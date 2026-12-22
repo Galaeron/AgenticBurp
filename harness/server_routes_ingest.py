@@ -74,11 +74,61 @@ class ToolRecommendRequest(_BaseModel):
     findings: list[dict] = []   # [{vulnerability_class, url|source_exchange_url}]
 
 
-def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
-    """The ingest routes, bound to the HarnessServer `srv`, added to `router`
-    (a new APIRouter when none is given)."""
-    router = APIRouter() if router is None else router
+def _plane_policy(srv: HarnessServer) -> tuple[dict, int | None]:
+    """The live policy the Burp plane executes a dispatched plan under: the
+    same two flags the Python SafetyGate reads for a run started now (live
+    active toggle over config, parsed strictly), and the run request ceiling
+    (runs.max_requests; None = no ceiling, as for RunContext)."""
+    flags = srv._live_validators_gate_config()
+    budget = srv.orchestrator.settings.runs.max_requests  # an int or None (config_model)
+    if budget is not None and budget < 0:
+        budget = 0  # a negative ceiling refuses every send rather than lifting the limit
+    return ({"active_enabled": flags["active_enabled"] is True,
+             "allow_mutating_replay": flags["allow_mutating_replay"] is True}, budget)
 
+async def _accept_plane_result(srv: HarnessServer, submission: PlaneValidationSubmission) -> dict:
+    """Record one Burp-plane result under its dispatch nonce, or raise its
+    refusal; then decide whether a retryable capability gets another attempt."""
+    from harness.evidence_ledger import EventType
+    accepted, reason = await asyncio.to_thread(store.persist_plane_submission, submission)
+    if not accepted:
+        if reason != "unknown_plan":
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, submission.plan_id,
+                                f"Burp result refused: {reason}",
+                                {"stage": "submission", "decision": "refused", "reason": reason,
+                                 "status": submission.status})
+        raise srv._plane_refusal(reason)
+    await _plane_ledger(EventType.VALIDATION_DECISION, submission.plan_id,
+                        f"Burp result accepted: {submission.status}",
+                        {"stage": "submission", "decision": "accepted", "status": submission.status,
+                         "confirmed": submission.confirmed, "confidence": submission.confidence,
+                         "executor": submission.executor})
+    log.info("Validation result received plan=%s status=%s confirmed=%s",
+             submission.plan_id, submission.status, submission.confirmed)
+
+    # Not confirmed on a retryable (xss/ssrf/business_logic, Burp-plane)
+    # capability: decide whether another attempt with a genuinely
+    # different payload is warranted -- see active_verification.py for
+    # why this exists (retry_policy.py and payload_library.py were fully
+    # built but never wired to any caller before this).
+    response: dict = {"accepted": True, "plan_id": submission.plan_id}
+    plan = await __import__("asyncio").to_thread(store.get_test_plan, submission.plan_id)
+    if plan is not None:
+        step = await active_verification.decide_next_step(
+            plan, submission, ollama_client=srv.orchestrator.ollama,
+            config=srv.orchestrator.settings,
+        )
+        if step.next_plan is not None:
+            await __import__("asyncio").to_thread(store.persist_retry_plan, step.next_plan)
+            response["next_plan"] = step.next_plan.model_dump()
+        if step.handover_required:
+            response["handover_required"] = True
+        if step.note:
+            response["note"] = step.note
+    return response
+
+def _add_plane_dispatch_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /test-plans/{plan_id}, /test-plans/{plan_id}/dispatch."""
     @router.get("/test-plans/{plan_id}", responses=documented(StoredTestPlan))
     async def test_plan(plan_id: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
@@ -87,18 +137,6 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         if not plan:
             raise HTTPException(status_code=404, detail="unknown test plan")
         return plan
-
-    def _plane_policy() -> tuple[dict, int | None]:
-        """The live policy the Burp plane executes a dispatched plan under: the
-        same two flags the Python SafetyGate reads for a run started now (live
-        active toggle over config, parsed strictly), and the run request ceiling
-        (runs.max_requests; None = no ceiling, as for RunContext)."""
-        flags = srv._live_validators_gate_config()
-        budget = srv.orchestrator.settings.runs.max_requests  # an int or None (config_model)
-        if budget is not None and budget < 0:
-            budget = 0  # a negative ceiling refuses every send rather than lifting the limit
-        return ({"active_enabled": flags["active_enabled"] is True,
-                 "allow_mutating_replay": flags["allow_mutating_replay"] is True}, budget)
 
     @router.post("/test-plans/{plan_id}/dispatch", responses=documented(PlaneDispatch))
     async def dispatch_test_plan(plan_id: str, req: PlanDispatchRequest,
@@ -110,7 +148,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         both on, and the plane stops at request_budget sends."""
         srv._require_auth(authorization)
         from harness.evidence_ledger import EventType
-        policy, budget = _plane_policy()
+        policy, budget = _plane_policy(srv)
         issued, reason, nonce = await asyncio.to_thread(
             store.issue_plane_dispatch, plan_id, req.source_exchange_hash,
             {**policy, "request_budget": budget})
@@ -126,6 +164,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         log.info("Burp dispatch issued plan=%s policy=%s budget=%s", plan_id, policy, budget)
         return {"plan_id": plan_id, "dispatch_nonce": nonce, "policy": policy, "request_budget": budget}
 
+
+def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /validation-results, /test-plans/{plan_id}/observations."""
     @router.post("/validation-results", responses=documented(ValidationResultAck))
     async def validation_result(submission: PlaneValidationSubmission, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
@@ -145,7 +186,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                                 {"stage": "submission", "decision": "refused",
                                  "reason": "observations_required", "status": submission.status})
             raise srv._plane_refusal("observations_required")
-        return await _accept_plane_result(submission)
+        return await _accept_plane_result(srv, submission)
 
     @router.post("/test-plans/{plan_id}/observations", responses=documented(ObservationVerdict))
     async def plan_observations(plan_id: str, submission: PlaneObservationSubmission,
@@ -167,52 +208,14 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                                  "reason": "observation_mismatch"})
             raise srv._plane_refusal("observation_mismatch")
         response = await _accept_plane_result(
-            plane_observations.as_plane_submission(plan_id, submission, verdict))
+            srv, plane_observations.as_plane_submission(plan_id, submission, verdict))
         return {**response, "status": verdict.status, "confidence": verdict.confidence,
                 "confirmed": verdict.confirmed, "summary": verdict.summary,
                 "evidence": verdict.evidence}
 
-    async def _accept_plane_result(submission: PlaneValidationSubmission) -> dict:
-        """Record one Burp-plane result under its dispatch nonce, or raise its
-        refusal; then decide whether a retryable capability gets another attempt."""
-        from harness.evidence_ledger import EventType
-        accepted, reason = await asyncio.to_thread(store.persist_plane_submission, submission)
-        if not accepted:
-            if reason != "unknown_plan":
-                await _plane_ledger(EventType.AUTHORIZATION_DECISION, submission.plan_id,
-                                    f"Burp result refused: {reason}",
-                                    {"stage": "submission", "decision": "refused", "reason": reason,
-                                     "status": submission.status})
-            raise srv._plane_refusal(reason)
-        await _plane_ledger(EventType.VALIDATION_DECISION, submission.plan_id,
-                            f"Burp result accepted: {submission.status}",
-                            {"stage": "submission", "decision": "accepted", "status": submission.status,
-                             "confirmed": submission.confirmed, "confidence": submission.confidence,
-                             "executor": submission.executor})
-        log.info("Validation result received plan=%s status=%s confirmed=%s",
-                 submission.plan_id, submission.status, submission.confirmed)
 
-        # Not confirmed on a retryable (xss/ssrf/business_logic, Burp-plane)
-        # capability: decide whether another attempt with a genuinely
-        # different payload is warranted -- see active_verification.py for
-        # why this exists (retry_policy.py and payload_library.py were fully
-        # built but never wired to any caller before this).
-        response: dict = {"accepted": True, "plan_id": submission.plan_id}
-        plan = await __import__("asyncio").to_thread(store.get_test_plan, submission.plan_id)
-        if plan is not None:
-            step = await active_verification.decide_next_step(
-                plan, submission, ollama_client=srv.orchestrator.ollama,
-                config=srv.orchestrator.settings,
-            )
-            if step.next_plan is not None:
-                await __import__("asyncio").to_thread(store.persist_retry_plan, step.next_plan)
-                response["next_plan"] = step.next_plan.model_dump()
-            if step.handover_required:
-                response["handover_required"] = True
-            if step.note:
-                response["note"] = step.note
-        return response
-
+def _add_analysis_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /analyze, /estimate."""
     @router.post("/analyze", response_model=AnalysisResponse)
     async def analyze(req: AnalysisRequest, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
@@ -256,6 +259,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             raise HTTPException(status_code=400, detail="urls must be non-empty")
         return srv.orchestrator.estimate_for_urls(req.urls)
 
+
+def _add_prioritize_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /prioritize."""
     @router.post("/prioritize", response_model=PrioritizeResponse)
     async def prioritize(req: PrioritizeRequest, authorization: str | None = Header(default=None)):
         """
@@ -295,6 +301,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
 
         return PrioritizeResponse(results=results, engagement_id=engagement_partition)
 
+
+def _add_budgeting_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /retry-agents, /plan-allocation."""
     @router.post("/retry-agents")
     async def retry_agents(req: RetryAgentsRequest, authorization: str | None = Header(default=None)):
         """F5 retry loop: re-run one specialist agent on one exchange up to the
@@ -335,6 +344,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             req.candidates, policy_overrides=req.policy_overrides or None,
             avg_agents_per_round=req.avg_agents_per_round)
 
+
+def _add_knowledge_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /scan/confidential, /knowledge, /knowledge."""
     @router.post("/scan/confidential")
     async def scan_confidential(exchange: HttpExchange, authorization: str | None = Header(default=None)):
         """Deterministic confidential-info scan (A4) of one response: secrets, PII,
@@ -367,6 +379,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         srv._require_read_auth(authorization)
         return {"notes": await __import__("asyncio").to_thread(store.list_knowledge_notes)}
 
+
+def _add_tools_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The ingest routes: /tools, /tools/recommend."""
     @router.get("/tools")
     async def tools_catalog(category: str = "", vulnerability_class: str = "",
                             authorization: str | None = Header(default=None)):
@@ -398,4 +413,16 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             raise HTTPException(status_code=400, detail="provide vulnerability_class (+url) or findings")
         return {"recommendations": [r.to_dict() for r in recs]}
 
+
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
+    """The ingest routes, bound to the HarnessServer `srv`, added to `router`
+    (a new APIRouter when none is given)."""
+    router = APIRouter() if router is None else router
+    _add_plane_dispatch_routes(srv, router)
+    _add_plane_results_routes(srv, router)
+    _add_analysis_routes(srv, router)
+    _add_prioritize_routes(srv, router)
+    _add_budgeting_routes(srv, router)
+    _add_knowledge_routes(srv, router)
+    _add_tools_routes(srv, router)
     return router
