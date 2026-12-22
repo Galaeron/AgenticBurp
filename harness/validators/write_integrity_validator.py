@@ -65,7 +65,7 @@ from .cross_identity_validator import (_PRIVILEGED_ROLE, _auth_signature,
                                        _distinct_other_principals, _object_lock, _principal_for,
                                        _source_identity, _stable)
 from harness.read_bodies import _masked_paths
-# ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
+# These helpers live in sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .write_integrity_support import (
     _absent, BUSINESS_RULE_TAMPER, _Case, CREATE_VALIDATION, _created_id, CROSS_IDENTITY_WRITE,
@@ -935,11 +935,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                             evidence=evidence, control_outcome="control_held" if _ok2xx(attack) else ""
                             ).with_artifacts(**artifacts)
 
-    # -- unauthorized update: write as someone else, read back as owner/admin (R11-5) --
+    # -- unauthorized update: write as someone else, read back as owner/admin --
 
 
     async def unauthorized_update(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
-        """R11-5. Snapshot one object as its owner (or an admin), change one
+        """Snapshot one object as its owner (or an admin), change one
         restorable scalar field of it as anonymous -- and, when anonymous is
         refused, as the capture's own non-owner session -- read it back as the
         reader, and write the snapshot back as the reader (as the writer if the
@@ -1161,7 +1161,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 f"Unauthorized update: {who} changed {field} of {path} (HTTP {attack.status}) and the "
                 f"{reader_kind}'s read-back shows it; {boundary}." + undone,
                 evidence=evidence + f"; boundary={boundary}", confidence=0.9)
-            # R11-1: name what this proves; an anonymous write is also missing authentication.
+            # Name what this proves; an anonymous write is also missing authentication.
             result.mechanism_classes = (("broken_access_control", "missing_authentication")
                                         if writer is None else ("broken_access_control",))
             return result.with_artifacts(**artifacts)
