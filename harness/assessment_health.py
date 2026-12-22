@@ -331,79 +331,122 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
     one case and one group (attempt_case_key). With one run the output is the
     single-run accounting, unchanged.
     """
-    runs, several = _run_scope(run_id)
+    accounting = _IssueAccounting(run_id, run_proofs, artifact_resolver)
+    accounting.reference(findings, proof_lookup)
+    accounting.mark_first_attempts()
+    for proof_id, proof in sorted(accounting.proofs.items()):
+        accounting.add_proof(proof_id, proof)
+    return accounting.summary(run_id)
 
-    def case_key(case):
-        return attempt_case_key(case) if several else case['case_id']
-    proofs = {p.get('proof_id'): p for p in run_proofs if p.get('proof_id')}
-    # Batch 08: the policy a confirmation was decided under travels on the finding
-    # (Finding.header_fingerprint, set by the confirm path). It is also
-    # persisted with the proof (store.proof_identity), which wins, so store-only
-    # proofs group as in-run ones; a proof and finding that both lack it read as
-    # unknown, which never merges routes.
-    policy_of = {}
-    for finding in findings:
-        if finding.get('proof_id') and finding.get('header_fingerprint'):
-            policy_of.setdefault(finding['proof_id'], finding['header_fingerprint'])
-    referenced, excluded = {}, []
-    cache = {}
-    candidate_cases = set()
-    for finding in findings:
-        case_id, proof_id = finding.get('case_id'), finding.get('proof_id')
-        if not finding.get('confirmed'):
-            status = finding.get('verification_state') or finding.get('status')
-            if status in ('not_confirmed', 'controlled_negative', 'refuted', 'blocked', 'error', 'skipped'):
+
+
+def _accounting_units() -> dict:
+    """What each of the accounting's counts counts."""
+    return {'confirmed_issues': 'proof-bound cases, each case counted once (compatibility count, '
+                                'not vulnerabilities)',
+            'vulnerabilities': 'structured, artifact-resolved vulnerability groups: one per proof-bound '
+                               'case and boundary, not per root cause (see vulnerability_root_causes)',
+            'root_causes': '<kind>_root_causes: ' + ISSUE_UNITS['root_causes'] + ', over the groups '
+                           'of that kind; a root cause proven under two kinds counts under each',
+            'observations': 'presentation groups retaining route/principal proof instances',
+            'tool_reported': 'cases whose only proof is an external tool detection the harness '
+                             'did not reproduce (neither confirmed nor a generic candidate)'}
+
+
+_HARDENING_VALIDATORS = ('csp_validator', 'crypto_validator', 'verbose_error_validator',
+                         'security_headers_validator', 'error_handling_validator',
+                         'content_exposure_validator')
+
+
+class _IssueAccounting:
+    """One confirmed_issue_accounting call: the run's proofs, the findings that
+    reference them, and the instances and groups built from them."""
+
+    def __init__(self, run_id, run_proofs, artifact_resolver) -> None:
+        self.runs, self.several = _run_scope(run_id)
+        self.artifact_resolver = artifact_resolver
+        self.proofs = {p.get('proof_id'): p for p in run_proofs if p.get('proof_id')}
+        self.policy_of: dict = {}
+        self.referenced: dict = {}
+        self.excluded: list = []
+        self.candidate_cases: set = set()
+        self.instances: list = []
+        self.groups: dict = {}
+        self.counted_cases: set = set()
+        self.tool_reported_cases: set = set()
+        self.first_attempt: dict = {}
+
+    def case_key(self, case):
+        return attempt_case_key(case) if self.several else case['case_id']
+
+    def reference(self, findings, proof_lookup) -> None:
+        """Which proof each confirmed finding references; the rest are candidates or excluded."""
+        # The policy a confirmation was decided under travels on the finding
+        # (Finding.header_fingerprint, set by the confirm path). It is also
+        # persisted with the proof (store.proof_identity), which wins, so store-only
+        # proofs group as in-run ones; a proof and finding that both lack it read as
+        # unknown, which never merges routes.
+        for finding in findings:
+            if finding.get('proof_id') and finding.get('header_fingerprint'):
+                self.policy_of.setdefault(finding['proof_id'], finding['header_fingerprint'])
+        cache: dict = {}
+        for finding in findings:
+            case_id, proof_id = finding.get('case_id'), finding.get('proof_id')
+            if not finding.get('confirmed'):
+                status = finding.get('verification_state') or finding.get('status')
+                if status in ('not_confirmed', 'controlled_negative', 'refuted', 'blocked', 'error', 'skipped'):
+                    continue
+                self.candidate_cases.add(case_id or finding.get('finding_id') or hashlib.sha256(
+                    json.dumps(finding, sort_keys=True, default=str).encode()).hexdigest())
                 continue
-            candidate_cases.add(case_id or finding.get('finding_id') or hashlib.sha256(
-                json.dumps(finding, sort_keys=True, default=str).encode()).hexdigest())
-            continue
-        if not case_id or not proof_id:
-            excluded.append({'case_id': case_id, 'proof_id': proof_id, 'reason': 'missing case/proof pointer'})
-            continue
-        if case_id not in cache:
-            cache[case_id] = proof_lookup(case_id)
-            proofs.update({p['proof_id']: p for p in cache[case_id] if p.get('proof_id')})
-        proof = next((p for p in cache[case_id] if p.get('proof_id') == proof_id), None)
-        if proof is None:
-            reason = 'proof not found for case'
-        elif (proof.get('case') or {}).get('run_id') not in runs:
-            reason = 'proof belongs to another run'
-        elif (proof.get('case') or {}).get('case_id') != case_id:
-            reason = 'proof belongs to another case'
-        elif proof.get('verdict') != 'confirmed':
-            reason = 'proof verdict is not confirmed'
-        else:
-            referenced.setdefault(proof_id, finding)
-            continue
-        excluded.append({'case_id': case_id, 'proof_id': proof_id, 'reason': reason})
+            if not case_id or not proof_id:
+                self.excluded.append({'case_id': case_id, 'proof_id': proof_id,
+                                      'reason': 'missing case/proof pointer'})
+                continue
+            if case_id not in cache:
+                cache[case_id] = proof_lookup(case_id)
+                self.proofs.update({p['proof_id']: p for p in cache[case_id] if p.get('proof_id')})
+            proof = next((p for p in cache[case_id] if p.get('proof_id') == proof_id), None)
+            if proof is None:
+                reason = 'proof not found for case'
+            elif (proof.get('case') or {}).get('run_id') not in self.runs:
+                reason = 'proof belongs to another run'
+            elif (proof.get('case') or {}).get('case_id') != case_id:
+                reason = 'proof belongs to another case'
+            elif proof.get('verdict') != 'confirmed':
+                reason = 'proof verdict is not confirmed'
+            else:
+                self.referenced.setdefault(proof_id, finding)
+                continue
+            self.excluded.append({'case_id': case_id, 'proof_id': proof_id, 'reason': reason})
 
-    instances, groups, counted_cases, tool_reported_cases = [], {}, set(), set()
-    # A reused result carries the original attempt's artifacts; it is a reference,
-    # never a second execution (batch 08).
-    first_attempt = {}
-    for proof in sorted(proofs.values(), key=lambda p: (p.get('created_at') or 0, p.get('proof_id'))):
-        if (proof.get('case') or {}).get('run_id') in runs and proof.get('executed')                 and proof.get('attack_artifact_id'):
-            first_attempt.setdefault((proof['attack_artifact_id'], proof.get('baseline_artifact_id') or ''),
-                                     proof['proof_id'])
-    for proof_id, proof in sorted(proofs.items()):
+    def mark_first_attempts(self) -> None:
+        """A reused result carries the original attempt's artifacts; it is a reference,
+        never a second execution."""
+        for proof in sorted(self.proofs.values(), key=lambda p: (p.get('created_at') or 0, p.get('proof_id'))):
+            if (proof.get('case') or {}).get('run_id') in self.runs and proof.get('executed') \
+                    and proof.get('attack_artifact_id'):
+                self.first_attempt.setdefault(
+                    (proof['attack_artifact_id'], proof.get('baseline_artifact_id') or ''), proof['proof_id'])
+
+    def add_proof(self, proof_id, proof) -> None:
+        """One proof of the run as an instance, grouped when a confirmed finding references it."""
         case = proof.get('case') or {}
-        if case.get('run_id') not in runs:
-            continue
-        finding = referenced.get(proof_id)
+        if case.get('run_id') not in self.runs:
+            return
+        finding = self.referenced.get(proof_id)
         validator = proof.get('validator', '')
         # The report's class (issues.issue_class), not the raw label: r9 grouped
         # "info_disclosure" and "information_disclosure" on one origin as two issues.
         cls = issue_class((finding or {}).get('vulnerability_class') or case.get('check_id') or validator)
-        claimed = ('hardening' if validator in ('csp_validator', 'crypto_validator', 'verbose_error_validator',
-                                                'security_headers_validator', 'error_handling_validator',
-                                                'content_exposure_validator')
+        claimed = ('hardening' if validator in _HARDENING_VALIDATORS
                    else 'reconnaissance' if validator in ('recon_validator', 'well_known_validator')
                    else 'vulnerability')
         refs = [proof.get('baseline_artifact_id'), proof.get('attack_artifact_id'),
                 *(proof.get('control_artifact_ids') or [])]
         structured = bool(proof.get('executed') and not proof.get('legacy', True)
                           and len(set(refs)) >= 3 and all(refs))
-        resolved = bool(structured and artifact_resolver and artifact_resolver(proof))
+        resolved = bool(structured and self.artifact_resolver and self.artifact_resolver(proof))
         # An external tool's detection the harness did not reproduce is its own tier:
         # never confirmed, never proof-bound, never folded into the generic candidates.
         tool_reported = is_tool_reported(proof)
@@ -414,98 +457,101 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
                     'baseline_artifact_id', 'attack_artifact_id', 'control_artifact_ids')}
         instance.update(case=dict(case), kind=kind, claimed_kind=claimed, artifacts_resolved=resolved,
                         referenced=bool(finding), exclusion_reason=reason,
-                        policy_fingerprint=proof.get('policy_fingerprint') or policy_of.get(proof_id, ''))
-        original = first_attempt.get((proof.get('attack_artifact_id') or '', proof.get('baseline_artifact_id') or ''))
+                        policy_fingerprint=proof.get('policy_fingerprint') or self.policy_of.get(proof_id, ''))
+        original = self.first_attempt.get((proof.get('attack_artifact_id') or '',
+                                           proof.get('baseline_artifact_id') or ''))
         if original and original != proof_id:
             instance['reuses_attempt_of'] = original
         if finding:
             if tool_reported:
-                tool_reported_cases.add(case_key(case))
+                self.tool_reported_cases.add(self.case_key(case))
                 instance['limitation'] = 'reported by an external tool; the harness did not reproduce it'
             else:
-                counted_cases.add(case_key(case))
-            parts = urlsplit(finding.get('url') or '')
-            origin = f'{parts.scheme}://{parts.hostname or ""}'
-            if parts.port:
-                origin += f':{parts.port}'
-            instance['route'] = origin + parts.path
-            # Site-policy observations may share a presentation group across routes;
-            # vulnerability claims merge only with an explicit root-cause identifier.
-            # Batch 08: a route-independent mechanism with a known policy fingerprint
-            # groups on (host, mechanism, boundary, check family, policy); an unknown
-            # policy never merges routes.
-            policy = instance['policy_fingerprint']
-            if claimed != 'vulnerability':
-                root = (origin, validator, cls)
-            elif finding.get('root_cause_id'):
-                root = finding['root_cause_id']
-            elif validator in ROUTE_INDEPENDENT_MECHANISMS and policy:
-                root = ('mechanism', validator, proof.get('validator_version') or '', policy)
-            else:
-                root = case_key(case)
-            boundary = (case.get('principal_id', ''), case.get('parameter_location', ''),
-                        case.get('parameter_name', ''), case.get('workflow_state_id', ''))
-            scope = sorted(runs) if several else next(iter(runs))
-            key = json.dumps([scope, kind, cls, validator, origin, root, boundary], sort_keys=True)
-            group = groups.setdefault(key, {'group_id': hashlib.sha256(key.encode()).hexdigest()[:20],
-                          'kind': kind, 'vulnerability_class': cls, 'principal_id': boundary[0],
-                          'proof_ids': [], 'case_ids': [], 'routes': [],
-                          'identity': {'host': origin, 'mechanism': validator, 'check_family': cls,
-                                       'principal_boundary': list(boundary), 'policy_fingerprint': policy
-                                       if claimed == 'vulnerability' else ''}})
-            group['proof_ids'].append(proof_id)
-            group['case_ids'] = sorted(set([*group['case_ids'], case['case_id']]))
-            group['routes'] = sorted(set([*group['routes'], instance['route']]))
-            # The root cause this instance shows (issues.root_cause_key), read
-            # from what its mechanism proved on the case's input and principal. An
-            # explicit root_cause_id on the finding stays the operator's decision.
-            rc_id = finding.get('root_cause_id') or _root_cause_id(finding, proof, case, validator)
-            if rc_id:
-                instance['root_cause_id'] = rc_id
-                group['root_cause_ids'] = sorted({*group.get('root_cause_ids', ()), rc_id})
-            if kind == 'candidate':
-                candidate_cases.add(case_key(case))
-                instance['limitation'] = 'legacy, missing controls or unresolved exchange artifacts'
-        instances.append(instance)
-    counts = {kind: sum(g['kind'] == kind for g in groups.values())
-              for kind in ('vulnerability', 'hardening', 'reconnaissance')}
-    root_causes = {kind: set() for kind in _ROOT_CAUSE_KINDS}
-    for group in groups.values():
-        root_causes[group['kind']].update(group.get('root_cause_ids', ()))
-    ledger_confirmed = [p for p in instances if p['verdict'] == 'confirmed' and p['kind'] != 'tool_reported']
-    orphans = [dict(e, repair='re-link the finding to a stored proof of this case and run, or re-run '
-                              'its check; the link is not shown as proof') for e in excluded
-               if e['reason'] in _ORPHAN_REASONS]
-    attempts = ({'run_id': list(run_id)[-1], 'attempt_run_ids': list(run_id)} if several
-                else {'run_id': next(iter(runs))})
-    return {'schema_version': 1, **attempts,
-            'units': {'confirmed_issues': 'proof-bound cases, each case counted once (compatibility count, '
-                                          'not vulnerabilities)',
-                      'vulnerabilities': 'structured, artifact-resolved vulnerability groups: one per proof-bound '
-                                         'case and boundary, not per root cause (see vulnerability_root_causes)',
-                      'root_causes': '<kind>_root_causes: ' + ISSUE_UNITS['root_causes'] + ', over the groups '
-                                     'of that kind; a root cause proven under two kinds counts under each',
-                      'observations': 'presentation groups retaining route/principal proof instances',
-                      'tool_reported': 'cases whose only proof is an external tool detection the harness '
-                                       'did not reproduce (neither confirmed nor a generic candidate)'},
-            'counts': {'proof_bound_cases': len(counted_cases),
-                       'ledger_confirmed_proof_instances': len(ledger_confirmed),
-                       'unreferenced_confirmed_proof_instances': sum(not p['referenced'] for p in ledger_confirmed),
-                       'vulnerabilities': counts['vulnerability'],
-                       **{f'{kind}_root_causes': len(root_causes[kind]) for kind in _ROOT_CAUSE_KINDS},
-                       'hardening_observations': counts['hardening'],
-                       'reconnaissance': counts['reconnaissance'],
-                       'candidate_cases': len(candidate_cases - tool_reported_cases),
-                       'tool_reported_cases': len(tool_reported_cases),
-                       'tool_reported_issues': sum(g['kind'] == 'tool_reported' for g in groups.values()),
-                       'excluded_records': len(excluded),
-                       'executed_attempts': len(set(first_attempt.values())),
-                       'reused_proof_references': sum(bool(p.get('reuses_attempt_of')) for p in instances),
-                       'orphaned_proof_links': len(orphans)},
-            'groups': list(groups.values()), 'proof_instances': instances, 'excluded': excluded,
-            'orphaned_proof_links': orphans,
-            'limitations': ['Presentation grouping is not proof of a shared root cause.',
-                           'Legacy confirmations are retained; they do not count as resolved vulnerabilities.']}
+                self.counted_cases.add(self.case_key(case))
+            self._group(instance, proof_id, finding, proof, case, cls, claimed)
+        self.instances.append(instance)
+
+    def _group(self, instance, proof_id, finding, proof, case, cls, claimed) -> None:
+        """Fold a referenced instance into its presentation group."""
+        validator, kind = proof.get('validator', ''), instance['kind']
+        parts = urlsplit(finding.get('url') or '')
+        origin = f'{parts.scheme}://{parts.hostname or ""}'
+        if parts.port:
+            origin += f':{parts.port}'
+        instance['route'] = origin + parts.path
+        # Site-policy observations may share a presentation group across routes;
+        # vulnerability claims merge only with an explicit root-cause identifier.
+        # A route-independent mechanism with a known policy fingerprint
+        # groups on (host, mechanism, boundary, check family, policy); an unknown
+        # policy never merges routes.
+        policy = instance['policy_fingerprint']
+        if claimed != 'vulnerability':
+            root = (origin, validator, cls)
+        elif finding.get('root_cause_id'):
+            root = finding['root_cause_id']
+        elif validator in ROUTE_INDEPENDENT_MECHANISMS and policy:
+            root = ('mechanism', validator, proof.get('validator_version') or '', policy)
+        else:
+            root = self.case_key(case)
+        boundary = (case.get('principal_id', ''), case.get('parameter_location', ''),
+                    case.get('parameter_name', ''), case.get('workflow_state_id', ''))
+        scope = sorted(self.runs) if self.several else next(iter(self.runs))
+        key = json.dumps([scope, kind, cls, validator, origin, root, boundary], sort_keys=True)
+        group = self.groups.setdefault(key, {'group_id': hashlib.sha256(key.encode()).hexdigest()[:20],
+                      'kind': kind, 'vulnerability_class': cls, 'principal_id': boundary[0],
+                      'proof_ids': [], 'case_ids': [], 'routes': [],
+                      'identity': {'host': origin, 'mechanism': validator, 'check_family': cls,
+                                   'principal_boundary': list(boundary), 'policy_fingerprint': policy
+                                   if claimed == 'vulnerability' else ''}})
+        group['proof_ids'].append(proof_id)
+        group['case_ids'] = sorted(set([*group['case_ids'], case['case_id']]))
+        group['routes'] = sorted(set([*group['routes'], instance['route']]))
+        # The root cause this instance shows (issues.root_cause_key), read
+        # from what its mechanism proved on the case's input and principal. An
+        # explicit root_cause_id on the finding stays the operator's decision.
+        rc_id = finding.get('root_cause_id') or _root_cause_id(finding, proof, case, validator)
+        if rc_id:
+            instance['root_cause_id'] = rc_id
+            group['root_cause_ids'] = sorted({*group.get('root_cause_ids', ()), rc_id})
+        if kind == 'candidate':
+            self.candidate_cases.add(self.case_key(case))
+            instance['limitation'] = 'legacy, missing controls or unresolved exchange artifacts'
+
+    def summary(self, run_id) -> dict:
+        """The accounting: units, counts, groups, instances, exclusions and orphaned links."""
+        groups, instances, excluded = self.groups, self.instances, self.excluded
+        counts = {kind: sum(g['kind'] == kind for g in groups.values())
+                  for kind in ('vulnerability', 'hardening', 'reconnaissance')}
+        root_causes: dict = {kind: set() for kind in _ROOT_CAUSE_KINDS}
+        for group in groups.values():
+            root_causes[group['kind']].update(group.get('root_cause_ids', ()))
+        ledger_confirmed = [p for p in instances if p['verdict'] == 'confirmed' and p['kind'] != 'tool_reported']
+        orphans = [dict(e, repair='re-link the finding to a stored proof of this case and run, or re-run '
+                                  'its check; the link is not shown as proof') for e in excluded
+                   if e['reason'] in _ORPHAN_REASONS]
+        attempts = ({'run_id': list(run_id)[-1], 'attempt_run_ids': list(run_id)} if self.several
+                    else {'run_id': next(iter(self.runs))})
+        return {'schema_version': 1, **attempts, 'units': _accounting_units(),
+                'counts': {'proof_bound_cases': len(self.counted_cases),
+                           'ledger_confirmed_proof_instances': len(ledger_confirmed),
+                           'unreferenced_confirmed_proof_instances': sum(not p['referenced']
+                                                                         for p in ledger_confirmed),
+                           'vulnerabilities': counts['vulnerability'],
+                           **{f'{kind}_root_causes': len(root_causes[kind]) for kind in _ROOT_CAUSE_KINDS},
+                           'hardening_observations': counts['hardening'],
+                           'reconnaissance': counts['reconnaissance'],
+                           'candidate_cases': len(self.candidate_cases - self.tool_reported_cases),
+                           'tool_reported_cases': len(self.tool_reported_cases),
+                           'tool_reported_issues': sum(g['kind'] == 'tool_reported' for g in groups.values()),
+                           'excluded_records': len(excluded),
+                           'executed_attempts': len(set(self.first_attempt.values())),
+                           'reused_proof_references': sum(bool(p.get('reuses_attempt_of')) for p in instances),
+                           'orphaned_proof_links': len(orphans)},
+                'groups': list(groups.values()), 'proof_instances': instances, 'excluded': excluded,
+                'orphaned_proof_links': orphans,
+                'limitations': ['Presentation grouping is not proof of a shared root cause.',
+                                'Legacy confirmations are retained; they do not count as resolved '
+                                'vulnerabilities.']}
 
 
 # r11's headline read "117 unique proof-backed vulnerabilities" from

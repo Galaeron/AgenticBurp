@@ -80,7 +80,7 @@ SIZE_MODULES = sorted(
     + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
     + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py",
-       "experiment.py", "experiment_cross_account.py"])
+       "experiment.py", "experiment_cross_account.py", "assessment_health.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
@@ -93,6 +93,8 @@ RATCHET: dict[str, int] = {
     "experiment.py:run_experiment_loop": 120,
     "experiment.py:translate_browser": 107,
     "experiment.py:_run_browser_experiment": 83,
+    # Split in the next commit.
+    "assessment_health.py:review_frontier": 89,
 }
 
 
