@@ -10,7 +10,7 @@ terminal approver (a confirmation not answered "y" in --confirm-timeout
 seconds is refused; --no-prompt refuses every confirmation), --steer FILE (each
 line appended is an operator note for the next turn). Every gate decision is
 written to the run's evidence ledger. Leads with a coded validator are proved
-by it (validators.ValidatorRegistry).
+by it (validators.registry.ValidatorRegistry).
 
 Exit 0 on a finished run, 2 when refused, 3 when the run paused on an
 environment failure: stderr names the cause and the state file, and
@@ -61,7 +61,7 @@ async def _main(args: argparse.Namespace) -> int:
     from harness.ollama_client import OllamaClient, backend_options
     from harness.unsafe_agent import approvals, operations
     from harness.unsafe_agent.loop import LocalModel
-    from harness.validators import ValidatorRegistry
+    from harness.validators.registry import ValidatorRegistry
 
     resume = None
     if args.resume is not None:

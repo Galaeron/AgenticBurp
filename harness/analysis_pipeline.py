@@ -70,7 +70,7 @@ class AnalysisPipeline:
         self._init_clients()
         
         # Initialize validator registry
-        from harness.validators import ValidatorRegistry
+        from harness.validators.registry import ValidatorRegistry
         self.validator_registry = ValidatorRegistry(config)
     
     def _init_clients(self) -> None:
