@@ -674,11 +674,32 @@ class CrossIdentityValidator(Validator):
         anonymous baseline is denied is a real bypass. An admin-role identity is
         excluded (an admin reaching an admin function is expected). Confirms only
         that unambiguous case; if every non-admin identity is denied, the control
-        held (not_confirmed)."""
+        held (not_confirmed). A driver over _admin_baseline, _bfla_match and
+        _bfla_verdict."""
         if self._reached(anon):
             return self._skip(fc, "the admin-namespaced endpoint is reachable ANONYMOUSLY -- that is a "
                                   "missing-authentication issue (auth_bypass), not a function-level "
                                   "authorization bypass; not this leg's confirmation")
+        admin_probe = await self._admin_baseline(exchange, idents)
+        have_admin_baseline = admin_probe is not None and self._reached(admin_probe)
+        tally = _ReadTally()
+        for ident in idents[:self.max_identities]:
+            if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
+                continue  # an admin reaching an admin function is expected, not a bypass
+            attempt = await self._tally_read(exchange.url, ident, tally)
+            if attempt is None:
+                continue
+            if self._reached(attempt):
+                confirmed = self._bfla_match(fc, exchange, ident, attempt, anon,
+                                             admin_probe if have_admin_baseline else None, tally)
+                if confirmed is not None:
+                    return confirmed
+            else:
+                tally.rejects += 1
+        return self._bfla_verdict(fc, exchange, tally, have_admin_baseline)
+
+    async def _admin_baseline(self, exchange: HttpExchange, idents: list):
+        """The first privileged identity's reached read of the function, else None."""
         # An admin namespace is a LEAD, not an entitlement specification. A
         # non-admin getting a 2xx there may be a legitimate delegated/read-only view.
         # To CONFIRM we need a privileged-DATA oracle: the non-admin must see the
@@ -694,99 +715,83 @@ class CrossIdentityValidator(Validator):
                     admin_probe = None   # refused/unsent: no baseline, not a denial
                 if admin_probe is not None:
                     break
-        have_admin_baseline = admin_probe is not None and self._reached(admin_probe)
+        return admin_probe
 
+    def _bfla_match(self, fc: str, exchange: HttpExchange, ident: dict, attempt, anon,
+                    admin_probe, tally: "_ReadTally") -> ValidationResult | None:
+        """A non-admin read that reached the function: confirmed when it matches the
+        admin baseline (`admin_probe`, None without one) and a declaration says
+        `ident` is not entitled; else counted on `tally`."""
         import harness.principals as _pr
-        considered = 0
-        rejects = 0
-        authorized = 0
-        undeclared = None   # first (identity, detail) admin-data match with no declaration
-        errored = 0
-        unsent = 0
-        unsent_why = ""
-        last_error = None
-        reached_unproven = None
-        for ident in idents[:self.max_identities]:
-            if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
-                continue  # an admin reaching an admin function is expected, not a bypass
-            try:
-                attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
-                errored += 1       # an errored probe is an UNKNOWN, not a denial
-                last_error = e
-                continue
-            if _not_reached(attempt):
-                unsent += 1        # a refused/unsent probe is an UNKNOWN too
-                unsent_why = self._unsent_reason(attempt)
-                continue
-            considered += 1
-            if self._reached(attempt):
-                # Confirm ONLY when the non-admin's response materially MATCHES the
-                # admin's -- i.e. it returned the same privileged data, not merely a
-                # 2xx on an admin-looking path -- AND a declaration says this identity
-                # is not entitled to the function. The admin namespace is a
-                # path-name lead, not a declaration of who may reach the function
-                # (a label never declares a route protected); a management
-                # view shared with all staff matches the admin's response identically.
-                sim = identity_compare.similarity(attempt.body, admin_probe.body) \
-                    if have_admin_baseline else 0.0
-                if have_admin_baseline and sim >= identity_compare.MATCH_THRESHOLD:
-                    detail = (f"Anonymous -> HTTP {anon.status} (denied); {ident['name']!r} -> HTTP "
-                              f"{attempt.status} returning content materially matching the admin "
-                              f"baseline (similarity {sim:.3f} >= {identity_compare.MATCH_THRESHOLD}).")
-                    accessor = _principal_for(ident)
-                    decision = self._ownership_decision(accessor, exchange.url, exchange.method)
-                    if decision == _pr.AuthzDecision.UNAUTHORIZED:
-                        return ValidationResult(
-                            validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=0.85,
-                            summary=f"Broken function-level authorization: non-privileged identity "
-                                    f"{ident['name']!r} (role {ident.get('role','?')!r}) obtained the same "
-                                    f"privileged response an admin sees at {exchange.url} while anonymous was denied.",
-                            evidence=f"{detail} The declared entitlement for "
-                                     f"{self._object_ref(exchange.url)!r} does not include "
-                                     f"{accessor.id!r}: a non-admin obtained the admin function's "
-                                     f"privileged data. {self._ownership_provenance(exchange)}"
-                        ).with_artifacts(baseline=admin_probe, attack=attempt, controls=[anon])
-                    if decision == _pr.AuthzDecision.AUTHORIZED:
-                        authorized += 1
-                        continue
-                    if undeclared is None:
-                        undeclared = (ident, detail)
-                    continue
-                reached_unproven = ident  # reached, but not proven to be a real bypass
-            else:
-                rejects += 1
-        if undeclared is not None:
-            return self._undeclared_lead(fc, exchange, *undeclared, function_level=True)
-        if authorized:
+        # Confirm ONLY when the non-admin's response materially MATCHES the
+        # admin's -- i.e. it returned the same privileged data, not merely a
+        # 2xx on an admin-looking path -- AND a declaration says this identity
+        # is not entitled to the function. The admin namespace is a
+        # path-name lead, not a declaration of who may reach the function
+        # (a label never declares a route protected); a management
+        # view shared with all staff matches the admin's response identically.
+        sim = identity_compare.similarity(attempt.body, admin_probe.body) \
+            if admin_probe is not None else 0.0
+        if admin_probe is None or sim < identity_compare.MATCH_THRESHOLD:
+            tally.reached_unproven = ident  # reached, but not proven to be a real bypass
+            return None
+        detail = (f"Anonymous -> HTTP {anon.status} (denied); {ident['name']!r} -> HTTP "
+                  f"{attempt.status} returning content materially matching the admin "
+                  f"baseline (similarity {sim:.3f} >= {identity_compare.MATCH_THRESHOLD}).")
+        accessor = _principal_for(ident)
+        decision = self._ownership_decision(accessor, exchange.url, exchange.method)
+        if decision == _pr.AuthzDecision.UNAUTHORIZED:
+            return ValidationResult(
+                validator=self.name, status="confirmed", finding_class=fc,
+                confidence=0.85,
+                summary=f"Broken function-level authorization: non-privileged identity "
+                        f"{ident['name']!r} (role {ident.get('role','?')!r}) obtained the same "
+                        f"privileged response an admin sees at {exchange.url} while anonymous was denied.",
+                evidence=f"{detail} The declared entitlement for "
+                         f"{self._object_ref(exchange.url)!r} does not include "
+                         f"{accessor.id!r}: a non-admin obtained the admin function's "
+                         f"privileged data. {self._ownership_provenance(exchange)}"
+            ).with_artifacts(baseline=admin_probe, attack=attempt, controls=[anon])
+        if decision == _pr.AuthzDecision.AUTHORIZED:
+            tally.authorized += 1
+        elif tally.undeclared is None:
+            tally.undeclared = (ident, detail)
+        return None
+
+    def _bfla_verdict(self, fc: str, exchange: HttpExchange, tally: "_ReadTally",
+                      have_admin_baseline: bool) -> ValidationResult:
+        """The BFLA result when no non-admin read confirmed a bypass."""
+        considered, rejects, errored, unsent = tally.considered, tally.rejects, tally.errored, tally.unsent
+        if tally.undeclared is not None:
+            return self._undeclared_lead(fc, exchange, *tally.undeclared, function_level=True)
+        if tally.authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
                 confidence=0.3,
-                summary=f"OBSERVATION (not confirmed): {authorized} principal(s) declared entitled "
+                summary=f"OBSERVATION (not confirmed): {tally.authorized} principal(s) declared entitled "
                         f"to {exchange.url} reached it; authorized access to the function, not a "
                         f"bypass. All {considered} configured non-privileged principals were evaluated.",
-                evidence=f"Declared entitlement authorized {authorized} of {considered} tested "
+                evidence=f"Declared entitlement authorized {tally.authorized} of {considered} tested "
                          f"principal(s) for {self._object_ref(exchange.url)!r}.",
                 control_outcome="inconclusive")
         if considered == 0:
             if unsent:
                 return self._blocked(
                     fc, f"function-level authorization NOT tested: {unsent} non-privileged identity "
-                        f"request(s) were not sent ({unsent_why}); a refused request is not evidence "
+                        f"request(s) were not sent ({tally.unsent_why}); a refused request is not evidence "
                         f"that the control held",
                     evidence=f"No response was obtained for {exchange.url}; this is not a negative result.")
             if errored:
                 return self._skip(fc, f"could not test a function-level bypass: every non-privileged probe "
-                                      f"errored ({errored}; last: {last_error}) -- an errored probe is an "
+                                      f"errored ({errored}; last: {tally.last_error}) -- an errored probe is an "
                                       f"unknown, never evidence that the control held")
             return self._skip(fc, "only privileged-role identities are configured -- cannot test a "
                                   "function-level bypass (an admin reaching an admin function is expected). "
                                   "Supply a lower-privilege identity's session to test BFLA")
-        if reached_unproven is not None:
+        if tally.reached_unproven is not None:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.4,
-                summary=f"OBSERVATION (not confirmed): non-privileged identity {reached_unproven['name']!r} "
+                summary=f"OBSERVATION (not confirmed): non-privileged identity {tally.reached_unproven['name']!r} "
                         f"reached the admin-namespaced function {exchange.url}, but this leg could not "
                         f"establish it returned the same PRIVILEGED data an admin sees "
                         f"({'no admin baseline configured' if not have_admin_baseline else 'the responses differed'}). "
@@ -802,15 +807,16 @@ class CrossIdentityValidator(Validator):
             # downgrade block in orchestrator_confirm treats as a refutation,
             # turning a network/scope failure into a confident clean bill of
             # health against a real BFLA lead. Report inconclusive, never held.
+            incomplete = self._incomplete_detail(errored, unsent, tally.unsent_why)
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Function-level authorization test INCONCLUSIVE: {rejects} non-privileged "
                         f"identity/identities were denied, but {errored + unsent} probe(s) "
-                        f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
+                        f"({incomplete}) could not be "
                         f"evaluated -- 'every non-privileged identity was denied' cannot be asserted.",
                 evidence=f"{considered} non-privileged identity/identities tested against {exchange.url} "
-                         f"({rejects} denied); {self._incomplete_detail(errored, unsent, unsent_why)}"
-                         f"{self._last_error_note(errored, last_error)}. An errored or unsent probe "
+                         f"({rejects} denied); {incomplete}"
+                         f"{self._last_error_note(errored, tally.last_error)}. An errored or unsent probe "
                          f"is an unknown, not a denial, so this is NOT reported as a held control.",
                 control_outcome="inconclusive")
         if rejects == considered:
