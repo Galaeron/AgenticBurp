@@ -1101,112 +1101,11 @@ def project_proofs(state, run_context):
 # Browser mechanisms are compilers/judges in the same controller, not validators
 # that infer execution from reflected text or guessed consumer URLs.
 def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True) -> "ExperimentPlan":
-    from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit
-    from harness.run_context import ScopePolicy
-    bindings = [b for b in section_of(run_context.config, 'engagement').browser_bindings or [] if b.get('hypothesis_id') == hypothesis_id]
-    kind = bindings[0].get('mechanism', '') if len(bindings) == 1 else ''
-    eid = experiment_id(kind, hypothesis_id, 'browser')
-    def blocked(reason):
-        return ExperimentPlan('blocked', missing=[reason], experiment_id=eid,
-                              hypothesis_id=hypothesis_id, object_name='browser', unblock={'hard':True})
-    if hypothesis_id not in {h.id for h in getattr(asm, 'chaining_hypotheses', [])}:
-        return blocked('existing semantic hypothesis required')
-    if len(bindings) != 1 or kind not in BROWSER_KINDS:
-        return blocked('one explicit supported browser binding required')
-    allowed = {'mechanism','hypothesis_id','session_ref'} | ({'route','location','parameter'} if kind == BROWSER_HASH else {'write_capture','pointer','consumer_url'})
-    if set(bindings[0]) - allowed:
-        return blocked('unsupported browser binding fields')
-    binding = dict(bindings[0])
-    session_ref = binding.get('session_ref', '')
-    session = run_context.sessions.get(session_ref)
-    if session is None or session.health == 'expired':
-        return blocked('registered nonexpired browser session required')
-    gate = run_context.gate.config
-    if not gate.active_enabled:
-        return blocked('active browser testing disabled')
-    context = run_context.experiment_context or {}
-    route = binding.get('route', '') if kind == BROWSER_HASH else binding.get('consumer_url', '')
-    if not isinstance(route, str) or urlsplit(route).scheme not in ('http','https') or urlsplit(route).username is not None:
-        return blocked('explicit HTTP consumer route required')
-    urls = [route]
-    from harness import security
-    binding['route_sha256'] = hashlib.sha256(route.encode()).hexdigest()
-    binding['route' if kind == BROWSER_HASH else 'consumer_url'] = security.sanitize_text(route)
-    body_template, write = '', None
-    if kind == BROWSER_HASH:
-        parsed = urlsplit(route)
-        fragment_path, separator, query = parsed.fragment.partition('?')
-        pairs = parse_qsl(query, keep_blank_values=True)
-        parameter = binding.get('parameter')
-        if binding.get('location') != 'fragment_query' or not fragment_path or not separator or sum(k == parameter for k,v in pairs) != 1:
-            return blocked('existing unique fragment-query parameter required')
-        phases = []
-        public_base = _browser_url_base(route)
-        for phase in (BASELINE, ATTACK, CONTROL):
-            url = public_base + '{{browser_url_suffix_' + phase + '}}'
-            phases.append((WorkflowStep(phase,'GET',url,session_ref,action='browser_visit', observation_marker='{{browser_marker_'+phase+'}}'),))
-    else:
-        if not gate.allow_mutating_replay:
-            return blocked('stored writes require mutating permission')
-        ceiling = getattr(gate, 'mutating_ceiling_by_check', {}).get('browser_stored_experiment', 0)
-        if ceiling < 3:
-            return blocked('explicit browser_stored_experiment mutating ceiling of at least 3 required')
-        captures = context.get('captured', ())
-        index = binding.get('write_capture')
-        if isinstance(index,bool) or not isinstance(index,int) or not 0 <= index < len(captures):
-            return blocked('existing write capture index required')
-        try:
-            write = _browser_capture(run_context,index)
-        except (ValueError,TypeError,KeyError,IndexError):
-            return blocked("valid observed write capture required")
-        if write.method.upper() not in ('POST','PUT','PATCH'):
-            return blocked('stored mechanism supports JSON POST/PUT/PATCH only')
-        headers = {str(k).lower():v for k,v in (write.request_headers or {}).items()}
-        if 'application/json' not in str(headers.get('content-type','')).lower():
-            return blocked('observed JSON write content type required')
-        try:
-            data = json.loads(write.request_body or '')
-            pointer = binding.get('pointer','')
-            if not isinstance(pointer,str) or not pointer.startswith('/'):
-                raise ValueError('pointer')
-            tokens = [t.replace('~1','/').replace('~0','~') for t in pointer[1:].split('/')]
-            container = data
-            for token in tokens[:-1]:
-                container = container[_array_index(token)] if isinstance(container,list) else container[token]
-            key = _array_index(tokens[-1]) if isinstance(container,list) else tokens[-1]
-            if not isinstance(container[key],str):
-                raise ValueError('existing string')
-            body_template = json.dumps(data)
-        except (ValueError,TypeError,KeyError,IndexError):
-            return blocked('existing JSON string pointer required')
-        if urlsplit(write.url).username is not None:
-            return blocked('credential-bearing write URL unsupported')
-        urls.append(write.url)
-        # Pin the actual captured write binding for applicability; credentials omitted.
-        binding['write'] = {'method':write.method.upper(),'url_sha256':hashlib.sha256(write.url.encode()).hexdigest(),'url':security.sanitize_text(write.url),
-                            'body_sha256':hashlib.sha256((write.request_body or '').encode()).hexdigest()}
-        phases = []
-        previous = ()
-        for phase in (BASELINE, ATTACK, CONTROL):
-            plant = 'plant_' + phase
-            body = '{{browser_body_' + phase + '}}'
-            phases.append((WorkflowStep(plant,write.method.upper(),_browser_url_base(write.url)+'{{browser_write_suffix}}',session_ref,
-                body_template=body,prerequisites=previous,content_type='application/json',require_success=True),
-                WorkflowStep(phase,'GET',_browser_url_base(route)+'{{browser_consumer_suffix}}',session_ref,prerequisites=(plant,),action='browser_visit',observation_marker='{{browser_marker_'+phase+'}}')))
-            previous = (phase,)
-    if any(not run_context.scope.in_scope(url) or ScopePolicy.origin_of(url) not in session.allowed_origins for url in urls):
-        return blocked('browser binding outside scope or registered identity origins')
-    exp = Experiment(eid,kind,hypothesis_id,{'browser':session_ref},{},
-        baseline_steps=phases[0],attack_steps=phases[1],control_steps=phases[2],
-        principals={'browser':session.principal_id},read_template='GET '+security.sanitize_text(route),
-        read_url_template=security.sanitize_text(route),binding=binding,
-        assertions='computed nonce execution only in attack; baseline and escaped control silent')
-    minimum = 6 if kind == BROWSER_STORED else 3
-    if check_cost and run_context.budget.remaining is not None and run_context.budget.remaining < minimum:
-        return blocked('insufficient request budget for complete browser protocol')
-    if check_cost and kind == BROWSER_STORED and run_context.gate.mutating_headroom(_browser_case(exp,run_context).case_id,'browser_stored_experiment')[0] < 3:
-        return blocked('insufficient same-case mutating allowance for three plants')
-    return ExperimentPlan('ready',exp,experiment_id=eid,hypothesis_id=hypothesis_id,object_name='browser')
+    """Compile the hypothesis's one declared browser binding into a ready plan, or a
+    blocked one naming the missing input. `check_cost` also requires the request
+    budget and same-case mutating allowance for the whole protocol. Sends nothing."""
+    from harness import experiment_browser
+    return experiment_browser.translate(hypothesis_id, asm, run_context, check_cost=check_cost)
 
 
 def _evaluate_browser(state, asm, run_context) -> None:
