@@ -89,6 +89,8 @@ ACTIVE_TRAFFIC_ROUTES = frozenset({
     ("POST", "/engagement/{host}/investigate"),
     ("POST", "/probe-missing-auth"),
     ("POST", "/active-probe"),
+    ("POST", "/unsafe-agent/runs"),
+    ("POST", "/unsafe-agent/runs/{run_id}/resume"),
 })
 ACTIVE_TRAFFIC_WHEN = {("POST", "/engagement/{host}/run"): "execute"}
 PASSIVE_RUN_ROUTES = {

@@ -329,6 +329,9 @@ class _AdmissionFixture(unittest.TestCase):
                 "exchange": self.exchange(), "hypothesis": "idor on report id", "specialty": "idor"}),
             ("POST", "/engagement/{host}/run"): (f"/engagement/{_IN_SCOPE}/run", {
                 "base_url": origin + "/", "execute": True, "max_targets": 1, "max_rounds": 1}),
+            ("POST", "/unsafe-agent/runs"): ("/unsafe-agent/runs", {
+                "target_url": origin + "/", "exchanges": [self.exchange()]}),
+            ("POST", "/unsafe-agent/runs/{run_id}/resume"): ("/unsafe-agent/runs/r1/resume", {}),
         }
 
     def assert_refused_without_sends(self, key):

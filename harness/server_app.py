@@ -39,7 +39,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 # The router modules, in registration order.
 ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
-                       "server_routes_investigate", "server_routes_data")
+                       "server_routes_investigate", "server_routes_data", "server_routes_unsafe_agent")
 
 
 def router_modules() -> tuple:

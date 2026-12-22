@@ -123,8 +123,11 @@ class ToolGate:
             if isinstance(answer, Awaitable):
                 answer = await answer
         approved = answer is True
-        actor = (getattr(self.approver, "actor", "operator") if self.approver is not None
-                 else "harness")
+        # The one who answered when the approver records it (QueueApprover), else its own name.
+        answered_by = getattr(self.approver, "answered_by", None)
+        answerer = answered_by.get(request.request_id) if isinstance(answered_by, dict) else None
+        actor = str(answerer or (getattr(self.approver, "actor", "operator")
+                                 if self.approver is not None else "harness"))
         self._record(request, state, actor, approved, label,
                      "yes" if approved else "no" if answer is False else "none")
         if approved:

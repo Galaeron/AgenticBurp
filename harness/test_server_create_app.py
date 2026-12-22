@@ -103,6 +103,18 @@ ROUTE_TABLE_BEFORE_CREATE_APP = sorted([
     ('PUT', '/engagement/{host}/access-matrix', 'server_routes_engagement', 'engagement_access_matrix_answer'),
     ('PUT', '/engagement/{host}/declarations', 'server_routes_engagement', 'engagement_declarations_save')
 ])
+# The routes added since, by router module: the unsafe-mode agent's.
+ROUTES_ADDED_SINCE = sorted([
+    ('GET', '/unsafe-agent/runs/{run_id}', 'server_routes_unsafe_agent', 'unsafe_agent_status'),
+    ('GET', '/unsafe-agent/runs/{run_id}/approvals', 'server_routes_unsafe_agent', 'unsafe_agent_approvals'),
+    ('POST', '/unsafe-agent/runs', 'server_routes_unsafe_agent', 'unsafe_agent_start'),
+    ('POST', '/unsafe-agent/runs/{run_id}/approvals/{request_id}', 'server_routes_unsafe_agent',
+     'unsafe_agent_answer'),
+    ('POST', '/unsafe-agent/runs/{run_id}/cancel', 'server_routes_unsafe_agent', 'unsafe_agent_cancel'),
+    ('POST', '/unsafe-agent/runs/{run_id}/pause', 'server_routes_unsafe_agent', 'unsafe_agent_pause'),
+    ('POST', '/unsafe-agent/runs/{run_id}/resume', 'server_routes_unsafe_agent', 'unsafe_agent_resume'),
+    ('POST', '/unsafe-agent/runs/{run_id}/steer', 'server_routes_unsafe_agent', 'unsafe_agent_steer'),
+])
 
 
 def _route_table(app) -> list:
@@ -123,7 +135,7 @@ class CreateAppTests(_TempStore):
     def test_create_app_serves_the_route_table_from_before_the_factory(self):
         from harness import server
         app = server.create_app(publish_token=lambda token: False)
-        self.assertEqual(_route_table(app), ROUTE_TABLE_BEFORE_CREATE_APP)
+        self.assertEqual(_route_table(app), sorted(ROUTE_TABLE_BEFORE_CREATE_APP + ROUTES_ADDED_SINCE))
 
     def test_negative_control_a_missing_router_changes_the_table(self):
         from harness import server
