@@ -461,6 +461,7 @@ public class HarnessPanel extends JPanel {
 
                 int n = 0;
                 int unverified = 0;
+                int unsafeReproduced = 0;
                 FindingSeverity highest = FindingSeverity.UNKNOWN;
                 for (AgentReport ar : entry.response().agent_reports) {
                     if (ar.findings == null) continue;
@@ -471,6 +472,7 @@ public class HarnessPanel extends JPanel {
                         if (f.confidence < MIN_REPORT_CONFIDENCE && !FindingPresentation.isConfirmed(f)) continue;
                         n++;
                         if (FindingPresentation.isUnverified(f)) unverified++;
+                        if (FindingPresentation.isUnsafeReproduced(f)) unsafeReproduced++;
                         FindingSeverity sev = FindingSeverity.fromString(f.severity);
                         if (sev.isAtLeast(highest)) highest = sev;
                     }
@@ -485,6 +487,10 @@ public class HarnessPanel extends JPanel {
                         ? String.format("[%d ▸%d] %s", n, runnable, entry.label())
                         : String.format("[%d] %s", n, entry.label()));
                 if (unverified > 0) label.setText(label.getText() + " (" + unverified + " unverified; manual verification)");
+                if (unsafeReproduced > 0) {
+                    label.setText(label.getText() + " (" + unsafeReproduced + " unsafe-reproduced; below confirmed)");
+                    if (!isSelected) label.setForeground(FindingPresentation.UNSAFE_RED);
+                }
                 if (n == 0) return label;
 
                 JPanel row = new JPanel(new BorderLayout(6, 0));

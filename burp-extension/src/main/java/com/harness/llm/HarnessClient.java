@@ -178,6 +178,11 @@ public class HarnessClient {
 
     /** A 403 to a request that asked for unsafe mode: the server's reason, cleaned for display. */
     static HarnessException unsafeRefusal(String body) {
+        return refusal(body, "the harness refused unsafe mode");
+    }
+
+    /** "Refused (403): <the server's detail>", or {@code fallback} when the body names none. */
+    static HarnessException refusal(String body, String fallback) {
         String reason = null;
         try {
             var detail = responseObject(body).get("detail");
@@ -187,7 +192,7 @@ public class HarnessClient {
         } catch (HarnessException unreadable) {
             reason = null;
         }
-        return failed("refused", "Refused (403): " + (reason == null ? "the harness refused unsafe mode" : reason));
+        return failed("refused", "Refused (403): " + (reason == null ? fallback : reason));
     }
 
     private static HarnessException failed(String kind, String message) {
@@ -1024,8 +1029,9 @@ public class HarnessClient {
     }
 
     /** POST /engagement/{host}/run -- the engagement driver (plan only unless execute and
-     * engagement.driver_execute). Carries unsafe_mode: true only while the operator has it on;
-     * a 403 then names the server's reason. */
+     * engagement.driver_execute). Carries unsafe_mode: true only while the operator has it on.
+     * Every 403 names the server's reason: the unsafe-mode refusal, or for a safe run the
+     * operating-profile / active-traffic denial. */
     public com.google.gson.JsonObject engagementRun(String host, String baseUrl, int maxTargets, int maxRounds,
                                                     boolean execute) throws HarnessException {
         boolean unsafe = unsafeModeOn;
@@ -1037,7 +1043,9 @@ public class HarnessClient {
                 .build();
         HttpResponse<String> resp = sendBounded(req);
         requireAuthenticatedResponse(resp);
-        if (unsafe && resp.statusCode() == 403) throw unsafeRefusal(resp.body());
+        if (resp.statusCode() == 403) {
+            throw unsafe ? unsafeRefusal(resp.body()) : refusal(resp.body(), "the harness refused the engagement run");
+        }
         if (resp.statusCode() != 200) throw httpFailure(resp.statusCode());
         return responseObject(resp.body());
     }
