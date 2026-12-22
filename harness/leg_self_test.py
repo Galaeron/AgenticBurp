@@ -143,6 +143,69 @@ def _cross_site_poc_enabled() -> bool:
         return False
 
 
+def _case_exchange(base_url, path, method, headers, body):
+    """One seed capture of a self-test case (the models import stays lazy)."""
+    from harness.models import HttpExchange
+    return HttpExchange(url=f"{base_url}{path}", method=method, request_headers=headers, request_body=body)
+
+
+def _case_get(base_url, path):
+    return _case_exchange(base_url, path, "GET", {}, "")
+
+
+def _case_profile_patch(base_url, path):
+    return _case_exchange(base_url, path, "PATCH", {"Content-Type": "application/json"}, '{"name": "alice"}')
+
+
+def _case_auth_post(base_url, path, body):
+    return _case_exchange(base_url, path, "POST", {"Content-Type": "application/json"}, body)
+
+
+def _case_comment_post(base_url, path):
+    return _case_exchange(base_url, path, "POST", {"Content-Type": "application/json"},
+                          '{"text": "hello world"}')
+
+
+def _case_pickle_cookie(base_url, path):
+    import base64, pickle
+    seed = base64.b64encode(pickle.dumps({"user": "alice"})).decode()
+    return _case_exchange(base_url, path, "GET", {"Cookie": f"session={seed}"}, "")
+
+
+def _case_csrf_poc(base_url, path):
+    # Form-urlencoded body (never JSON): a real cross-site <form> can
+    # only auto-submit application/x-www-form-urlencoded (or multipart)
+    # content, which is exactly the shape _cross_site_form_fields expects.
+    # The Origin header mirrors what a REAL capture of a legitimate
+    # same-origin submission would show -- letting the plain token-strip
+    # replay branch (which simply forwards whatever Origin the capture
+    # had) reach 2xx so execution falls through to the NEW cross-site-PoC
+    # branch, where the REAL browser's own (unforgeable) cross-origin
+    # Origin header is what the fixture's Origin-enforced control
+    # actually exercises and rejects.
+    return _case_exchange(
+        base_url, path, "POST",
+        {"Content-Type": "application/x-www-form-urlencoded",
+         "Cookie": "csrf_sid=leg-self-test-seed-session",
+         "Origin": base_url},
+        "note=seed")
+
+
+def _case_jwt_get(base_url, path):
+    import base64, json
+    h = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+    p = base64.urlsafe_b64encode(json.dumps({"role": "user", "sub": "alice"}).encode()).rstrip(b"=").decode()
+    seed = f"{h}.{p}.Z2FyYmFnZQ"
+    return _case_exchange(base_url, path, "GET", {"Authorization": f"Bearer {seed}"}, "")
+
+
+def _case_leg(name, **overrides):
+    # The self-test builds each leg through the one factory,
+    # scoped to the loopback fixture, with the shared OOB listener.
+    from harness.validators.factory import build_validator
+    return build_validator(name, allowed_hosts=["127.0.0.1"], collaborator=None, **overrides)
+
+
 def _default_cases() -> list[LegCase]:
     """The self-test's built-in leg roster -- one case per class the owned
     loopback fixture has a matched vulnerable/safe pair for. Deliberately a
@@ -150,128 +213,70 @@ def _default_cases() -> list[LegCase]:
     here simply never enters the run-derived live set and is treated as
     provisional, same as any other unverified class (fail-safe default, not
     an oversight to special-case)."""
-    from harness.models import HttpExchange
     from harness import browser_driver
-
-    def _get(base_url, path):
-        return HttpExchange(url=f"{base_url}{path}", method="GET",
-                            request_headers={}, request_body="")
-
-    def _profile_patch(base_url, path):
-        return HttpExchange(url=f"{base_url}{path}", method="PATCH",
-                            request_headers={"Content-Type": "application/json"},
-                            request_body='{"name": "alice"}')
-
-    def _auth_post(base_url, path, body):
-        return HttpExchange(url=f"{base_url}{path}", method="POST",
-                            request_headers={"Content-Type": "application/json"},
-                            request_body=body)
-
-    def _comment_post(base_url, path):
-        return HttpExchange(url=f"{base_url}{path}", method="POST",
-                            request_headers={"Content-Type": "application/json"},
-                            request_body='{"text": "hello world"}')
-
-    def _pickle_cookie(base_url, path):
-        import base64, pickle
-        seed = base64.b64encode(pickle.dumps({"user": "alice"})).decode()
-        return HttpExchange(url=f"{base_url}{path}", method="GET",
-                            request_headers={"Cookie": f"session={seed}"}, request_body="")
-
-    def _csrf_poc_exchange(base_url, path):
-        # Form-urlencoded body (never JSON): a real cross-site <form> can
-        # only auto-submit application/x-www-form-urlencoded (or multipart)
-        # content, which is exactly the shape _cross_site_form_fields expects.
-        # The Origin header mirrors what a REAL capture of a legitimate
-        # same-origin submission would show -- letting the plain token-strip
-        # replay branch (which simply forwards whatever Origin the capture
-        # had) reach 2xx so execution falls through to the NEW cross-site-PoC
-        # branch, where the REAL browser's own (unforgeable) cross-origin
-        # Origin header is what the fixture's Origin-enforced control
-        # actually exercises and rejects.
-        return HttpExchange(
-            url=f"{base_url}{path}", method="POST",
-            request_headers={"Content-Type": "application/x-www-form-urlencoded",
-                             "Cookie": "csrf_sid=leg-self-test-seed-session",
-                             "Origin": base_url},
-            request_body="note=seed")
-
-    def _jwt_get(base_url, path):
-        import base64, json
-        h = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).rstrip(b"=").decode()
-        p = base64.urlsafe_b64encode(json.dumps({"role": "user", "sub": "alice"}).encode()).rstrip(b"=").decode()
-        seed = f"{h}.{p}.Z2FyYmFnZQ"
-        return HttpExchange(url=f"{base_url}{path}", method="GET",
-                            request_headers={"Authorization": f"Bearer {seed}"}, request_body="")
-
-    def _leg(name, **overrides):
-        # The self-test builds each leg through the one factory,
-        # scoped to the loopback fixture, with the shared OOB listener.
-        from harness.validators.factory import build_validator
-        return build_validator(name, allowed_hosts=["127.0.0.1"], collaborator=None, **overrides)
 
     return [
         LegCase("ssti", "ssti",
-                lambda: _leg("ssti"),
-                lambda b: _get(b, "/ssti/render?q=seed"), lambda b: _get(b, "/ssti/echo?q=seed")),
+                lambda: _case_leg("ssti"),
+                lambda b: _case_get(b, "/ssti/render?q=seed"), lambda b: _case_get(b, "/ssti/echo?q=seed")),
 
         LegCase("open_redirect", "open_redirect",
-                lambda: _leg("open_redirect"),
-                lambda b: _get(b, "/redirect/open?url=/seed"), lambda b: _get(b, "/redirect/safe?url=/seed")),
+                lambda: _case_leg("open_redirect"),
+                lambda b: _case_get(b, "/redirect/open?url=/seed"), lambda b: _case_get(b, "/redirect/safe?url=/seed")),
 
         LegCase("ssrf", "ssrf",
-                lambda: _leg("ssrf", timeout=1.0),
-                lambda b: _get(b, "/ssrf/fetch?url=http://example.invalid/x"),
-                lambda b: _get(b, "/ssrf/safe?url=http://example.invalid/x")),
+                lambda: _case_leg("ssrf", timeout=1.0),
+                lambda b: _case_get(b, "/ssrf/fetch?url=http://example.invalid/x"),
+                lambda b: _case_get(b, "/ssrf/safe?url=http://example.invalid/x")),
 
         LegCase("mass_assignment", "mass_assignment",
-                lambda: _leg("sequence"),
-                lambda b: _profile_patch(b, "/account/profile"), lambda b: _profile_patch(b, "/account/profile-safe"),
+                lambda: _case_leg("sequence"),
+                lambda b: _case_profile_patch(b, "/account/profile"), lambda b: _case_profile_patch(b, "/account/profile-safe"),
                 setup=_reset("/account/reset")),
 
         LegCase("privilege escalation", "privilege_escalation",
-                lambda: _leg("sequence"),
-                lambda b: _profile_patch(b, "/account/profile"), lambda b: _profile_patch(b, "/account/profile-safe"),
+                lambda: _case_leg("sequence"),
+                lambda b: _case_profile_patch(b, "/account/profile"), lambda b: _case_profile_patch(b, "/account/profile-safe"),
                 setup=_reset("/account/reset")),
 
         LegCase("command_injection", "command_injection",
-                lambda: _leg("command_injection", timeout=1.0),
-                lambda b: _get(b, "/cmdi/ping?host=seed"), lambda b: _get(b, "/cmdi/safe?host=seed"),
+                lambda: _case_leg("command_injection", timeout=1.0),
+                lambda b: _case_get(b, "/cmdi/ping?host=seed"), lambda b: _case_get(b, "/cmdi/safe?host=seed"),
                 available=lambda: shutil.which("curl") is not None),
 
         LegCase("deserialization", "deserialization",
-                lambda: _leg("deserialization_oob", timeout=2.0),
-                lambda b: _pickle_cookie(b, "/deser/load"), lambda b: _pickle_cookie(b, "/deser/safe")),
+                lambda: _case_leg("deserialization_oob", timeout=2.0),
+                lambda b: _case_pickle_cookie(b, "/deser/load"), lambda b: _case_pickle_cookie(b, "/deser/safe")),
 
         LegCase("session_fixation", "session_fixation",
-                lambda: _leg("auth_sequence"),
-                lambda b: _auth_post(b, "/auth/login-fixation", '{"username": "alice", "password": "x"}'),
-                lambda b: _auth_post(b, "/auth/login-rotate", '{"username": "alice", "password": "x"}')),
+                lambda: _case_leg("auth_sequence"),
+                lambda b: _case_auth_post(b, "/auth/login-fixation", '{"username": "alice", "password": "x"}'),
+                lambda b: _case_auth_post(b, "/auth/login-rotate", '{"username": "alice", "password": "x"}')),
 
         LegCase("weak_password", "weak_password",
-                lambda: _leg("auth_sequence"),
-                lambda b: _auth_post(b, "/auth/register-weak", '{"username": "alice", "password": "alicepw123"}'),
-                lambda b: _auth_post(b, "/auth/register-strong", '{"username": "alice", "password": "alicepw123"}')),
+                lambda: _case_leg("auth_sequence"),
+                lambda b: _case_auth_post(b, "/auth/register-weak", '{"username": "alice", "password": "alicepw123"}'),
+                lambda b: _case_auth_post(b, "/auth/register-strong", '{"username": "alice", "password": "alicepw123"}')),
 
         LegCase("username_enumeration", "username_enumeration",
-                lambda: _leg("auth_sequence"),
-                lambda b: _auth_post(b, "/auth/login-enum", '{"username": "alice", "password": "alicepw"}'),
-                lambda b: _auth_post(b, "/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')),
+                lambda: _case_leg("auth_sequence"),
+                lambda b: _case_auth_post(b, "/auth/login-enum", '{"username": "alice", "password": "alicepw"}'),
+                lambda b: _case_auth_post(b, "/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')),
 
         # Stored XSS confirms only when the planted payload executes in a
         # browser, so without Playwright the case cannot
         # pass and is reported unavailable instead of run.
         LegCase("xss", "xss",
-                lambda: _leg("stored_xss"),
-                lambda b: _comment_post(b, "/stored/comments"), lambda b: _comment_post(b, "/stored/comments-safe"),
+                lambda: _case_leg("stored_xss"),
+                lambda b: _case_comment_post(b, "/stored/comments"), lambda b: _case_comment_post(b, "/stored/comments-safe"),
                 setup=_reset("/stored/reset"),
                 available=lambda: browser_driver.playwright_available(),
                 unavailable_reason="needs Playwright: stored XSS confirms only when the "
                                    "planted payload executes in a browser"),
 
         LegCase("jwt", "jwt",
-                lambda: _leg("jwt_forge"),
-                lambda b: _jwt_get(b, "/jwt/kid"), lambda b: _jwt_get(b, "/jwt/kid-safe")),
+                lambda: _case_leg("jwt_forge"),
+                lambda b: _case_jwt_get(b, "/jwt/kid"), lambda b: _case_jwt_get(b, "/jwt/kid-safe")),
 
         # cross-site browser PoC for CSRF -- gated on BOTH Playwright
         # being installed AND the operator explicitly opting into
@@ -286,11 +291,11 @@ def _default_cases() -> list[LegCase]:
         # against the mechanism/validator in
         # harness/test_leg_live_verification.py, not via this TP/NEG pairing.
         LegCase("csrf", "csrf",
-                lambda: _leg(
+                lambda: _case_leg(
                     "csrf", cross_site_poc_enabled=True,
                     cross_site_readback_url=lambda u: u.replace("/transfer", "/state")),
-                lambda b: _csrf_poc_exchange(b, "/csrf-poc/transfer"),
-                lambda b: _csrf_poc_exchange(b, "/csrf-poc/transfer-origin"),
+                lambda b: _case_csrf_poc(b, "/csrf-poc/transfer"),
+                lambda b: _case_csrf_poc(b, "/csrf-poc/transfer-origin"),
                 setup=_reset("/csrf-poc/reset"),
                 available=lambda: browser_driver.playwright_available() and _cross_site_poc_enabled()),
     ]
@@ -394,6 +399,39 @@ def _report(report_out: dict | None, marker: str, status: str, reason: str) -> N
         report_out[marker] = {"status": status, "reason": reason}
 
 
+def _fixture_up(base_url: str, health_timeout: float) -> bool:
+    """True once the fixture answers /health, False when `health_timeout` runs out first."""
+    deadline = time.time() + health_timeout
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(f"{base_url}/health", timeout=0.5).read()
+            return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def _run_case(case: LegCase, base_url: str, scoped_gate, live: set[str], report_out: dict | None) -> None:
+    """Run one case; add its marker to `live` when it passed. Never raises."""
+    try:
+        if not case.available():
+            # fail-safe: unavailable tool -- never counted as live
+            reason = case.unavailable_reason or "a required tool is unavailable"
+            log.info("leg self-test: case %r unavailable (%s) -- leaving it "
+                     "provisional this run", case.marker, reason)
+            _report(report_out, case.marker, "unavailable", reason)
+            return
+        passed, reason = _case_outcome(case, base_url, scoped_gate)
+        if passed:
+            live.add(case.marker)
+        _report(report_out, case.marker, "live" if passed else "failed", reason)
+    except Exception as exc:  # boundary: error outcome recorded
+        log.debug("leg self-test: case %r errored -- leaving it "
+                  "provisional this run", case.marker, exc_info=True)
+        _report(report_out, case.marker, "error",
+                f"the case raised {type(exc).__name__}")
+
+
 def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float = 5.0,
                   report_out: dict | None = None) -> frozenset:
     """Fire every self-test case against a fresh, in-process fixture
@@ -432,16 +470,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
 
     live: set[str] = set()
     try:
-        deadline = time.time() + health_timeout
-        up = False
-        while time.time() < deadline:
-            try:
-                urllib.request.urlopen(f"{base_url}/health", timeout=0.5).read()
-                up = True
-                break
-            except OSError:
-                time.sleep(0.05)
-        if not up:
+        if not _fixture_up(base_url, health_timeout):
             log.warning("leg self-test: fixture did not come up -- all confirmable "
                         "classes fall back to provisional this run")
             return frozenset()
@@ -460,24 +489,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
                                               "allow_mutating_replay": True}),
             allowed_hosts=["127.0.0.1"]))
         for case in cases:
-            try:
-                if not case.available():
-                    # fail-safe: unavailable tool -- never counted as live
-                    reason = case.unavailable_reason or "a required tool is unavailable"
-                    log.info("leg self-test: case %r unavailable (%s) -- leaving it "
-                             "provisional this run", case.marker, reason)
-                    _report(report_out, case.marker, "unavailable", reason)
-                    continue
-                passed, reason = _case_outcome(case, base_url, scoped_gate)
-                if passed:
-                    live.add(case.marker)
-                _report(report_out, case.marker, "live" if passed else "failed", reason)
-            except Exception as exc:  # boundary: error outcome recorded
-                log.debug("leg self-test: case %r errored -- leaving it "
-                          "provisional this run", case.marker, exc_info=True)
-                _report(report_out, case.marker, "error",
-                        f"the case raised {type(exc).__name__}")
-                continue
+            _run_case(case, base_url, scoped_gate, live, report_out)
     except Exception:  # boundary: logged
         log.warning("leg self-test crashed -- all confirmable classes fall back "
                     "to provisional this run", exc_info=True)

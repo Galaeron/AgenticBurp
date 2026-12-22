@@ -38,7 +38,7 @@ import socket
 import ssl
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from harness import global_throttle
@@ -529,9 +529,10 @@ async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], 
 
     If the target does not negotiate HTTP/2 the connection is closed with no
     request sent and mode is MODE_NOT_H2 (the caller falls back to its burst)."""
-    import h2.config
-    import h2.connection
-    import h2.events
+    # Imported first, as the send's steps need them: without h2 the call fails before admission.
+    import h2.config  # noqa: F401
+    import h2.connection  # noqa: F401
+    import h2.events  # noqa: F401
     if not requests:
         return WireResult(MODE_NOT_SENT)
     origins = {ScopePolicy.origin_of(r.url) for r in requests}
@@ -553,24 +554,52 @@ async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], 
         return _refuse_all(sends, _Refused("blocked", str(e), "destination_blocked"))
     except Exception as e:  # boundary: resolve failure, nothing sent
         return _refuse_all(sends, _Refused("error", f"resolve: {e}", f"error:resolve:{type(e).__name__}"))
-    url = requests[0].url
-    tls = _tls_context(ctx, url, ["h2"])
-    writer = None
+    run = _H2SinglePacket(ctx, sends, timeout, hold_ms)
     try:
+        refused = await run.connect(requests[0].url, host, address, port)
+        if refused is not None:
+            return refused
+        await run.release()
+        await run.read_responses()
+        return run.result()
+    finally:
+        if run.writer is not None:
+            await _close(run.writer)
+
+
+class _H2SinglePacket:
+    """One send_h2_single_packet call after admission: the connection, the streams
+    and what each stream answered. The caller closes `writer`."""
+
+    def __init__(self, ctx: "RunContext", sends: list, timeout: float, hold_ms: float) -> None:
+        self.ctx, self.sends, self.timeout, self.hold_ms = ctx, sends, timeout, hold_ms
+        self.writer: Any = None
+        self.streams: dict[int, int] = {}
+        self.status: dict[int, int] = {}
+        self.done: dict[int, float] = {}
+        self.errors: dict[int, str] = {}
+
+    async def connect(self, url: str, host: str, address: str, port: int) -> WireResult | None:
+        """Open the h2 connection and reserve the budget; a WireResult when nothing may be sent."""
+        import h2.config
+        import h2.connection
+        sends, timeout = self.sends, self.timeout
+        tls = _tls_context(self.ctx, url, ["h2"])
         try:
-            reader, writer = await _open(address, port, ssl_context=tls, server_hostname=host,
-                                         timeout=timeout)
+            self.reader, self.writer = await _open(address, port, ssl_context=tls, server_hostname=host,
+                                                   timeout=timeout)
         except Exception as e:  # boundary: connect failure, nothing sent
             return _refuse_all(sends, _Refused("error", f"connect: {e}", f"error:{type(e).__name__}"))
+        writer = self.writer
         if tls is not None and writer.get_extra_info("ssl_object").selected_alpn_protocol() != "h2":
             return WireResult(MODE_NOT_H2, error="target did not negotiate h2 by ALPN")
-        conn = h2.connection.H2Connection(h2.config.H2Configuration(
+        conn = self.conn = h2.connection.H2Connection(h2.config.H2Configuration(
             client_side=True, header_encoding="utf-8"))
         conn.initiate_connection()
         try:
             writer.write(conn.data_to_send())
             await writer.drain()
-            if not await _h2_settle(reader, writer, conn, min(timeout, 5.0)):
+            if not await _h2_settle(self.reader, writer, conn, min(timeout, 5.0)):
                 return WireResult(MODE_NOT_H2, error="target did not answer the h2 preface")
         except Exception as e:  # boundary: no h2 on this connection; no request was sent
             return WireResult(MODE_NOT_H2, error=f"h2 preface: {type(e).__name__}")
@@ -579,79 +608,90 @@ async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], 
                 f"target allows {conn.remote_settings.max_concurrent_streams} concurrent "
                 f"streams, fewer than {len(sends)}"))
         try:
-            await _reserve(ctx, sends)
+            await _reserve(self.ctx, sends)
         except _Refused as r:
             return _refuse_all(sends, r)
+        return None
 
-        streams: dict[int, int] = {}
+    async def release(self) -> None:
+        """Every request but its last body byte, then after hold_ms all last frames in one write."""
+        conn, writer, sends = self.conn, self.writer, self.sends
         for i, s in enumerate(sends):
             sid = conn.get_next_available_stream_id()
-            streams[sid] = i
+            self.streams[sid] = i
             conn.send_headers(sid, _h2_headers(s.request, s.headers), end_stream=False)
             if len(s.request.body) > 1:
                 conn.send_data(sid, s.request.body[:-1])
-        started = time.perf_counter()
+        self.started = time.perf_counter()
         writer.write(conn.data_to_send())
         await writer.drain()
-        await asyncio.sleep(hold_ms / 1000.0)
-        for sid, i in streams.items():
+        await asyncio.sleep(self.hold_ms / 1000.0)
+        for sid, i in self.streams.items():
             conn.send_data(sid, sends[i].request.body[-1:], end_stream=True)
-        final = conn.data_to_send()
-        released = time.perf_counter()
-        writer.write(final)          # every request's last frame: one write
+        self.final = conn.data_to_send()
+        self.released = time.perf_counter()
+        writer.write(self.final)          # every request's last frame: one write
         await writer.drain()
 
-        status: dict[int, int] = {}
-        hdrs: dict[int, list] = {sid: [] for sid in streams}
-        bodies: dict[int, bytearray] = {sid: bytearray() for sid in streams}
-        done: dict[int, float] = {}
-        errors: dict[int, str] = {}
-        deadline = time.monotonic() + timeout
+    async def read_responses(self) -> None:
+        """Read the streams' answers until each ended or failed, or the timeout."""
+        streams, conn, writer = self.streams, self.conn, self.writer
+        self.hdrs: dict[int, list] = {sid: [] for sid in streams}
+        self.bodies: dict[int, bytearray] = {sid: bytearray() for sid in streams}
+        deadline = time.monotonic() + self.timeout
         try:
-            while len(done) + len(errors) < len(streams) and time.monotonic() < deadline:
-                data = await asyncio.wait_for(reader.read(65536),
+            while len(self.done) + len(self.errors) < len(streams) and time.monotonic() < deadline:
+                data = await asyncio.wait_for(self.reader.read(65536),
                                               timeout=max(0.05, deadline - time.monotonic()))
                 if not data:
                     break
                 for ev in conn.receive_data(data):
-                    sid = int(getattr(ev, "stream_id", None) or 0)
-                    if isinstance(ev, h2.events.ResponseReceived):
-                        for raw_k, raw_v in ev.headers or ():
-                            k = raw_k.decode() if isinstance(raw_k, bytes) else str(raw_k)
-                            v = raw_v.decode() if isinstance(raw_v, bytes) else str(raw_v)
-                            if k == ":status":
-                                status[sid] = int(v)
-                            elif sid in hdrs:
-                                hdrs[sid].append((k, v))
-                    elif isinstance(ev, h2.events.DataReceived):
-                        if sid in bodies:
-                            bodies[sid] += ev.data or b""
-                        conn.acknowledge_received_data(ev.flow_controlled_length or 0, sid)
-                    elif isinstance(ev, h2.events.StreamEnded):
-                        done[sid] = time.perf_counter()
-                    elif isinstance(ev, h2.events.StreamReset):
-                        errors[sid] = f"stream reset (code {ev.error_code})"
-                    elif isinstance(ev, h2.events.ConnectionTerminated):
-                        for other in streams:
-                            if other not in done:
-                                errors.setdefault(other, "connection terminated")
+                    self._event(ev)
                 writer.write(conn.data_to_send())
                 await writer.drain()
         except Exception as e:  # boundary: sent; unanswered streams are errors below
             log.debug("h2 single-packet read stopped: %s", e)
+
+    def _event(self, ev) -> None:
+        import h2.events
+        sid = int(getattr(ev, "stream_id", None) or 0)
+        if isinstance(ev, h2.events.ResponseReceived):
+            for raw_k, raw_v in ev.headers or ():
+                k = raw_k.decode() if isinstance(raw_k, bytes) else str(raw_k)
+                v = raw_v.decode() if isinstance(raw_v, bytes) else str(raw_v)
+                if k == ":status":
+                    self.status[sid] = int(v)
+                elif sid in self.hdrs:
+                    self.hdrs[sid].append((k, v))
+        elif isinstance(ev, h2.events.DataReceived):
+            if sid in self.bodies:
+                self.bodies[sid] += ev.data or b""
+            self.conn.acknowledge_received_data(ev.flow_controlled_length or 0, sid)
+        elif isinstance(ev, h2.events.StreamEnded):
+            self.done[sid] = time.perf_counter()
+        elif isinstance(ev, h2.events.StreamReset):
+            self.errors[sid] = f"stream reset (code {ev.error_code})"
+        elif isinstance(ev, h2.events.ConnectionTerminated):
+            for other in self.streams:
+                if other not in self.done:
+                    self.errors.setdefault(other, "connection terminated")
+
+    def result(self) -> WireResult:
+        """One outcome and response per stream, in send order, and the dispatch record."""
+        done, errors = self.done, self.errors
         outcomes: list[ExecutionOutcome] = []
         responses: list[WireResponse | None] = []
-        for sid, i in streams.items():
-            s = sends[i]
+        for sid, i in self.streams.items():
+            s = self.sends[i]
             response = None
-            if sid in done and sid in status:
+            if sid in done and sid in self.status:
                 try:
-                    response = WireResponse(status[sid], hdrs[sid],
-                                            _decoded(bytes(bodies[sid]), hdrs[sid]))
+                    response = WireResponse(self.status[sid], self.hdrs[sid],
+                                            _decoded(bytes(self.bodies[sid]), self.hdrs[sid]))
                 except ValueError as e:
                     errors[sid] = str(e)
             if response is not None:
-                outcomes.append(_ok(s, response, (done[sid] - started) * 1000.0))
+                outcomes.append(_ok(s, response, (done[sid] - self.started) * 1000.0))
                 responses.append(response)
             else:
                 why = errors.get(sid, "no response")
@@ -659,13 +699,10 @@ async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], 
                 responses.append(None)
 
         def rel(t):
-            return round((t - released) * 1000.0, 3)
-        dispatch = {"mode": MODE_H2_SINGLE_PACKET, "copies": len(sends), "sent": len(sends),
-                    "spread_ms": 0.0, "final_write_bytes": len(final),
-                    "hold_ms": hold_ms,
-                    "complete_ms": [rel(done[sid]) if sid in done else None for sid in streams]}
+            return round((t - self.released) * 1000.0, 3)
+        dispatch = {"mode": MODE_H2_SINGLE_PACKET, "copies": len(self.sends), "sent": len(self.sends),
+                    "spread_ms": 0.0, "final_write_bytes": len(self.final),
+                    "hold_ms": self.hold_ms,
+                    "complete_ms": [rel(done[sid]) if sid in done else None for sid in self.streams]}
         return WireResult(MODE_H2_SINGLE_PACKET, outcomes=outcomes, responses=responses,
                           dispatch=dispatch)
-    finally:
-        if writer is not None:
-            await _close(writer)

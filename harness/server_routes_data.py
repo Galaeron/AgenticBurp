@@ -43,7 +43,16 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     """The data routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
+    _add_engagement_store_routes(srv, router)
+    _add_identity_routes(srv, router)
+    _add_suppression_routes(srv, router)
+    _add_observation_routes(srv, router)
+    _add_issue_merge_routes(srv, router)
+    return router
 
+
+def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The opt-in host wipe and the engagement-store close."""
     @router.delete("/engagement/{host}/evidence")
     async def wipe_engagement_evidence(host: str, authorization: str | None = Header(default=None)):
         """Opt-in, auth-gated wipe of everything this store
@@ -99,6 +108,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             log.warning("close engagement failed: %s", type(exc).__name__)
             raise HTTPException(status_code=500, detail="close failed before removal; nothing was removed") from None
 
+
+def _add_identity_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """Identities and sessions."""
     @router.post("/identities", responses=documented(IdentityInfo))
     async def create_identity(req: IdentityCreateRequest, authorization: str | None = Header(default=None)):
         """Registers a named test identity (see identity.py) -- replaces
@@ -138,6 +150,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         srv._require_read_auth(authorization)
         return await __import__("asyncio").to_thread(store.sessions_for_host, host)
 
+
+def _add_suppression_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """Finding suppressions."""
     @router.post("/findings/suppress")
     async def suppress_finding(req: SuppressFindingRequest, authorization: str | None = Header(default=None)):
         """
@@ -170,6 +185,10 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     # Analyst actions on retained observations (supplied captures that later
     # analyses of the same endpoint are given). Each acts within one pile:
     # engagement_id '' is the site's shared pile. Nothing here sends traffic.
+
+
+def _add_observation_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """Retained observations: read, correct attribution, delete."""
     @router.get("/observations/{observation_id}")
     async def get_observation(observation_id: str, authorization: str | None = Header(default=None),
                               engagement_id: str = Query(default="", max_length=128)):
@@ -213,6 +232,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         except LookupError as e:
             raise HTTPException(status_code=404, detail=str(e))
 
+
+def _add_issue_merge_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """Issue merges."""
     @router.post("/issues/{host}/merge")
     async def merge_issues(host: str, req: MergeIssuesRequest,
                            authorization: str | None = Header(default=None)):
@@ -245,5 +267,3 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         return await __import__("asyncio").to_thread(store.all_issue_merges, host)
-
-    return router
