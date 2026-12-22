@@ -108,6 +108,7 @@ harness.target_request_policy
 harness.tls_policy
 harness.tool_proxy
 harness.tool_runner
+harness.tool_runner_tags
 harness.transport_inventory
 
 [discovery]

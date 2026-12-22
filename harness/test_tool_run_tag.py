@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import tool_runner
+from harness import tool_runner, tool_runner_tags
 from harness.testing_fixtures.polling import wait_until
 
 _SLEEP = "import time; time.sleep(120)"
@@ -75,14 +75,14 @@ class _ToolThread(threading.Thread):
         self.tag, self.script, self.error, self.result = tag, script, None, None
 
     def run(self):
-        token = tool_runner.bind_run_tag(self.tag)
+        token = tool_runner_tags.bind_run_tag(self.tag)
         try:
             self.result = tool_runner.run_process([sys.executable, "-c", self.script],
                                                   timeout=60)
         except BaseException as exc:  # boundary: the test reads it
             self.error = exc
         finally:
-            tool_runner.unbind_run_tag(token)
+            tool_runner_tags.unbind_run_tag(token)
 
 
 class RunTagTests(unittest.TestCase):
@@ -101,16 +101,16 @@ class RunTagTests(unittest.TestCase):
     def _start(self, tag, name, **kw):
         thread = _ToolThread(tag, _parent_script(self.dir / name, **kw))
         thread.start()
-        self.addCleanup(tool_runner.kill_run, tag, wait=10)
+        self.addCleanup(tool_runner_tags.kill_run, tag, wait=10)
         return thread, self._pid(name)
 
     def test_children_carry_the_run_tag(self):
         script = "import os; print(os.environ.get('HARNESS_RUN'), os.environ.get('HARNESS_TOOL'))"
-        token = tool_runner.bind_run_tag("run-env")
+        token = tool_runner_tags.bind_run_tag("run-env")
         try:
             tagged = tool_runner.run_process([sys.executable, "-c", script], timeout=30)
         finally:
-            tool_runner.unbind_run_tag(token)
+            tool_runner_tags.unbind_run_tag(token)
         run_tag, tool_tag = tagged.stdout.split()
         self.assertEqual(run_tag, "run-env")
         self.assertEqual(len(tool_tag), 32)
@@ -118,7 +118,7 @@ class RunTagTests(unittest.TestCase):
         plain = tool_runner.run_process([sys.executable, "-c", script], timeout=30)
         self.assertEqual(plain.stdout.split()[0], f"harness-{os.getpid()}")
         with self.assertRaises(ValueError):
-            tool_runner.bind_run_tag("a=b")
+            tool_runner_tags.bind_run_tag("a=b")
 
     def test_kill_run_stops_the_tree_and_its_grandchild_only(self):
         victim, grandchild = self._start("run-A", "a.pid")
@@ -126,9 +126,9 @@ class RunTagTests(unittest.TestCase):
         untagged = subprocess.Popen([sys.executable, "-c", _SLEEP])
         self.addCleanup(untagged.wait, 10)
         self.addCleanup(untagged.kill)
-        wait_until(lambda: tool_runner.live_trees("run-A") == 1, timeout=10)
+        wait_until(lambda: tool_runner_tags.live_trees("run-A") == 1, timeout=10)
 
-        report = tool_runner.kill_run("run-A", wait=15)
+        report = tool_runner_tags.kill_run("run-A", wait=15)
         victim.join(15)
         self.assertEqual(report["trees"], 1)
         self.assertTrue(report["stopped"])
@@ -139,18 +139,18 @@ class RunTagTests(unittest.TestCase):
         self.assertIsNone(untagged.poll())
         self.assertTrue(bystander.is_alive())
         self.assertTrue(_alive(other_grandchild))
-        self.assertEqual(tool_runner.live_trees("run-B"), 1)
+        self.assertEqual(tool_runner_tags.live_trees("run-B"), 1)
 
     def test_emergency_stop_stops_every_run(self):
         first, g1 = self._start("run-C", "c.pid")
         second, g2 = self._start("run-D", "d.pid")
-        report = tool_runner.emergency_stop(wait=15)
+        report = tool_runner_tags.emergency_stop(wait=15)
         first.join(15)
         second.join(15)
         self.assertTrue(report["stopped"])
         for grandchild in (g1, g2):
             wait_until(lambda: not _alive(grandchild), timeout=10)
-        self.assertEqual(tool_runner.live_trees(), 0)
+        self.assertEqual(tool_runner_tags.live_trees(), 0)
 
     def test_orphaned_grandchild_dies_with_its_launch(self):
         thread, grandchild = self._start("run-E", "e.pid", exit_at_once=True)
@@ -162,8 +162,8 @@ class RunTagTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux: a setsid grandchild")
     def test_linux_grandchild_that_left_the_group_dies_by_its_tag(self):
         thread, grandchild = self._start("run-F", "f.pid", escape=True)
-        wait_until(lambda: tool_runner.live_trees("run-F") == 1, timeout=10)
-        report = tool_runner.kill_run("run-F", wait=15)
+        wait_until(lambda: tool_runner_tags.live_trees("run-F") == 1, timeout=10)
+        report = tool_runner_tags.kill_run("run-F", wait=15)
         thread.join(15)
         wait_until(lambda: not _alive(grandchild), timeout=10)
         self.assertTrue(report["stopped"])
@@ -194,22 +194,22 @@ class CancelRouteKillsTaggedToolsTests(unittest.TestCase):
         wait_until(lambda: pid_file.exists() and pid_file.read_text().strip(), timeout=20)
         grandchild = int(pid_file.read_text())
         self.addCleanup(_kill, grandchild)
-        self.addCleanup(tool_runner.kill_run, job_id, wait=10)
-        with patch.object(tool_runner, "kill_run", side_effect=kill_run):
+        self.addCleanup(tool_runner_tags.kill_run, job_id, wait=10)
+        with patch.object(tool_runner_tags, "kill_run", side_effect=kill_run):
             reply = case.client.post(f"/engagement/captured.example/investigate/{job_id}/cancel")
         self.assertEqual(reply.status_code, 200, reply.text)
         return job_id, grandchild
 
     def test_cancel_kills_the_jobs_tool_tree(self):
-        job_id, grandchild = self._run(kill_run=tool_runner.kill_run)
+        job_id, grandchild = self._run(kill_run=tool_runner_tags.kill_run)
         wait_until(lambda: not _alive(grandchild), timeout=15)
-        self.assertEqual(tool_runner.live_trees(job_id), 0)
+        self.assertEqual(tool_runner_tags.live_trees(job_id), 0)
 
     def test_control_without_kill_run_the_tool_outlives_the_cancel(self):
         job_id, grandchild = self._run(kill_run=lambda *a, **k: {})
         time.sleep(1.0)
         self.assertTrue(_alive(grandchild))
-        self.assertEqual(tool_runner.live_trees(job_id), 1)
+        self.assertEqual(tool_runner_tags.live_trees(job_id), 1)
 
 
 if __name__ == "__main__":
