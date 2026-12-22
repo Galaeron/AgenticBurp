@@ -270,20 +270,11 @@ class ChainMixin(
              how many escalations fire in this process lifetime.
         Plus the usual scope gate + throttle on every request."""
         from harness import engagement, role_crawl
-        from harness import task_graph
         parts = urlsplit(source_url)
         origin = f"{parts.scheme}://{parts.netloc}/"
 
         # Guard 1: drop caps whose derived identity was already escalated.
-        fresh: list = []
-        for cap in credential_caps:
-            tid = task_graph.make_id(
-                "recrawl_as_derived",
-                f"derived:{cap.get('kind', 'cred')}@{engagement.normalize_path(source_url)}")
-            t = st.graph.tasks.get(tid)
-            if t is not None and t.status == task_graph.DONE:
-                continue
-            fresh.append(cap)
+        fresh = self._escalation_fresh_caps(source_url, credential_caps, st)
         if not fresh:
             return
 
@@ -297,29 +288,14 @@ class ChainMixin(
         landed = False
         try:
             # Guard 2: verify each credential actually grants access before crawling.
-            verified: list = []
-            for cap in fresh:
-                if await self._credential_grants_access(source_url, cap.get("headers", {}),
-                                                        run_context=run_context):
-                    verified.append(cap)
-                else:
-                    log.info("engagement auto-escalate: learned credential did not verify -- discarding")
+            verified = await self._escalation_verified(source_url, fresh, run_context)
             if not verified:
                 return
 
             roles = [role_crawl.RoleSession(role="anonymous", headers={})]
             for cap in verified:
                 roles.append(role_crawl.RoleSession(role="derived", headers=cap.get("headers", {})))
-            session_refs = None
-            if run_context is not None:
-                from harness.run_context import ScopePolicy
-                session_refs = []
-                for index, role in enumerate(roles):
-                    ref = f"auto-escalate:{index}:{role.principal_id()}"
-                    run_context.sessions.register(
-                        ref, role.principal_id(), dict(role.headers or {}),
-                        allowed_origins=[ScopePolicy.origin_of(origin)], role=role.role)
-                    session_refs.append(ref)
+            session_refs = self._escalation_sessions(roles, origin, run_context)
             try:
                 result = await role_crawl.crawl_roles(
                     origin, roles, allowed_hosts=self.allowed_hosts, max_pages=20, max_endpoints=80,
@@ -339,6 +315,47 @@ class ChainMixin(
         finally:
             if not landed:   # unverified, failed or cancelled: the slot goes back
                 self._release_escalation(host)
+
+    def _escalation_fresh_caps(self, source_url: str, credential_caps: list, st) -> list:
+        """The caps whose derived identity has not been escalated yet (its
+        recrawl_as_derived task is not DONE)."""
+        from harness import engagement
+        from harness import task_graph
+        fresh: list = []
+        for cap in credential_caps:
+            tid = task_graph.make_id(
+                "recrawl_as_derived",
+                f"derived:{cap.get('kind', 'cred')}@{engagement.normalize_path(source_url)}")
+            t = st.graph.tasks.get(tid)
+            if t is not None and t.status == task_graph.DONE:
+                continue
+            fresh.append(cap)
+        return fresh
+
+    async def _escalation_verified(self, source_url: str, fresh: list, run_context) -> list:
+        """The caps whose credential grants access at `source_url`; the rest are discarded."""
+        verified: list = []
+        for cap in fresh:
+            if await self._credential_grants_access(source_url, cap.get("headers", {}),
+                                                    run_context=run_context):
+                verified.append(cap)
+            else:
+                log.info("engagement auto-escalate: learned credential did not verify -- discarding")
+        return verified
+
+    def _escalation_sessions(self, roles: list, origin: str, run_context) -> list[str] | None:
+        """Register an escalation-only session per role with the run (None without one)."""
+        if run_context is None:
+            return None
+        from harness.run_context import ScopePolicy
+        session_refs = []
+        for index, role in enumerate(roles):
+            ref = f"auto-escalate:{index}:{role.principal_id()}"
+            run_context.sessions.register(
+                ref, role.principal_id(), dict(role.headers or {}),
+                allowed_origins=[ScopePolicy.origin_of(origin)], role=role.role)
+            session_refs.append(ref)
+        return session_refs
 
     def _escalation_lock(self) -> threading.Lock:
         # On the instance, not the counts dict (tests replace that dict).
