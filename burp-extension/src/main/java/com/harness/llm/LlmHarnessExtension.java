@@ -81,6 +81,8 @@ public class LlmHarnessExtension implements BurpExtension {
         // native Target tab, not just the harness panel.
         HarnessToolsPanel toolsPanel = new HarnessToolsPanel(client,
                 (baseUrl, paths) -> SiteMapImporter.importEndpoints(api, baseUrl, paths));
+        toolsPanel.setTargetSource(() -> api.siteMap().requestResponses().stream()
+                .map(rr -> rr.request().url()).toList());
         api.userInterface().registerSuiteTab("Harness Tools", toolsPanel);
         api.userInterface().registerContextMenuItemsProvider(
                 new HarnessContextMenu(api, runner));
