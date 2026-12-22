@@ -483,7 +483,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         from urllib.parse import urlsplit
         from harness import identity_headers
         from harness.ownership_declarations import load_ownership
-        from harness.protected_routes import _target_of
+        from harness.route_globs import _target_of
         origin = (urlsplit(url).scheme.lower(), _target_of(url))
         cached = getattr(run_context, "_declared_ownership", {}) if run_context else {}
         self_observed = getattr(run_context, "self_ownership", None) if run_context else None
@@ -526,7 +526,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # cross-identity validator while that validator awaits a response.
         local = copy(self)
         registries = getattr(run_context, "_ownership_registries", {}) if run_context else {}
-        from harness.protected_routes import _target_of
+        from harness.route_globs import _target_of
         registry_key = (id(self), exchange.url.split(":", 1)[0].lower(), _target_of(exchange.url))
         registry = registries.get(registry_key)
         if registry is None:

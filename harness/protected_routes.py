@@ -42,6 +42,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from harness.path_keys import normalize_path
+from harness.route_globs import _DEFAULT_PORTS, _path_matches, _target_of
 
 log = logging.getLogger("harness.protected_routes")
 
@@ -50,7 +51,6 @@ CONFIG_KEY = "protected_paths"
 SOURCE_CONFIG = "config"
 SOURCE_ENGAGEMENT = "engagement"
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 _METHOD = re.compile(r"[A-Za-z]+")
 _MAX_PATTERN_CHARS = 1024
 
@@ -114,52 +114,6 @@ def parse_pattern(entry) -> tuple[str | None, tuple[str, ...]]:
     return method, segments
 
 
-def _segment_matches(glob: str, text: str) -> bool:
-    """`*` matches any run of characters within one segment. Linear two-pointer
-    wildcard match: one remembered star, so no exponential backtracking."""
-    g = t = 0
-    star = mark = -1
-    while t < len(text):
-        if g < len(glob) and glob[g] != "*" and glob[g] == text[t]:
-            g += 1
-            t += 1
-        elif g < len(glob) and glob[g] == "*":
-            star, mark = g, t
-            g += 1
-        elif star != -1:
-            g = star + 1
-            mark += 1
-            t = mark
-        else:
-            return False
-    while g < len(glob) and glob[g] == "*":
-        g += 1
-    return g == len(glob)
-
-
-def _path_matches(pattern: tuple[str, ...], path: tuple[str, ...]) -> bool:
-    """Segment-level match with `**` spanning zero or more segments. Dynamic
-    programming over (pattern index, path index): at most len(pattern) * len(path)
-    states."""
-    n, m = len(pattern), len(path)
-    # reach[j]: pattern[:i] matches path[:j]
-    reach = [True] + [False] * m
-    for i in range(n):
-        seg = pattern[i]
-        nxt = [False] * (m + 1)
-        if seg == "**":
-            seen = False
-            for j in range(m + 1):
-                seen = seen or reach[j]
-                nxt[j] = seen
-        else:
-            for j in range(m):
-                if reach[j] and _segment_matches(seg, path[j]):
-                    nxt[j + 1] = True
-        reach = nxt
-    return reach[m]
-
-
 def _parse_host_key(key) -> tuple[str, int | None]:
     """(lower-cased host, explicit port or None) for a config key, or ValueError."""
     if not isinstance(key, str):
@@ -186,20 +140,6 @@ def _parse_host_key(key) -> tuple[str, int | None]:
         if not port_text.isdigit() or not 0 < int(port_text) < 65536:
             raise ValueError(f"invalid port {port_text!r}")
         port = int(port_text)
-    return host, port
-
-
-def _target_of(url: str) -> tuple[str, int] | None:
-    """(lower-cased host, effective port) of a URL, or None when it has neither a
-    host nor a known port."""
-    try:
-        parts = urlsplit(url or "")
-        host = (parts.hostname or "").lower()
-        port = parts.port or _DEFAULT_PORTS.get((parts.scheme or "").lower())
-    except ValueError:
-        return None
-    if not host or port is None:
-        return None
     return host, port
 
 
