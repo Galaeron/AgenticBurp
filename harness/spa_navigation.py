@@ -275,6 +275,253 @@ async def _try_uploads(adapter, current: str, result: SpaCrawlResult, keys: set,
     return room
 
 
+class _ViewWalk:
+    """crawl_views' walk state: the queue, what was seen, and each pass's room left.
+    One walk per crawl_views call; its methods are the walk's steps."""
+
+    def __init__(self, adapter: ViewAdapter, start_url: str, *, in_scope, max_captured: int,
+                 declared_views: int, route_probes: int, uploads: int) -> None:
+        self.adapter = adapter
+        self.in_scope = in_scope
+        self.max_captured = max_captured
+        self.result = SpaCrawlResult(start_url=start_url)
+        self.origin = urlsplit(start_url)[:2]
+        self.queue: list[tuple[str, int, bool]] = [(start_url, 0, False)]
+        self.seen = {view_key(start_url)}
+        self.captured_keys: set = set()
+        self.seen_links: set = set()
+        self.declared_room = max(0, int(declared_views or 0))
+        self.declared_paths: list[str] = []
+        self.hash_hint = False
+        self.linked_views = 0
+        self.landed: set = set()      # where each opened view ended up (a redirect's target)
+        self.probe_room = max(0, int(route_probes or 0))
+        self.read_names: list[str] = []
+        self.probed: set = set()
+        self.baseline_text: str | None = None   # the first view's text (in-place denials)
+        self.text_of = getattr(adapter, "text", None)
+        self.upload_room = max(0, int(uploads or 0))
+        self.upload_keys: set = set()
+
+    def admit(self, url: str | None, depth: int, declared: bool = False) -> None:
+        result = self.result
+        if url is None:
+            result.skip("not_a_view")
+            return
+        if urlsplit(url)[:2] != self.origin or not self.in_scope(url):
+            result.skip("out_of_scope")
+            return
+        parts = urlsplit(url)
+        if _DESTRUCTIVE.search(parts.path) or _DESTRUCTIVE.search(parts.fragment):
+            result.skip("destructive")
+            return
+        if _DOWNLOAD.search(parts.path) or _DOWNLOAD.search(parts.fragment.split("?", 1)[0]):
+            result.skip("download")
+            return
+        if not declared and url not in self.seen_links and len(result.links) < 500:
+            self.seen_links.add(url)
+            result.links.append(url)
+        key = view_key(url)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.queue.append((url, depth, declared))
+
+    def capture(self, exchange: dict, note_view: str, how: str = "spa navigation") -> None:
+        key = (exchange.get("method"), exchange.get("url"), exchange.get("request_body"))
+        if key in self.captured_keys or len(self.result.exchanges) >= self.max_captured:
+            return
+        self.captured_keys.add(key)
+        exchange = dict(exchange)
+        exchange["analyst_note"] = ("driver_capture: JS-issued request observed on view "
+                                    f"{note_view} ({how})")
+        self.result.exchanges.append(exchange)
+
+    def stop_reason(self, cancel: Any, budget: Any, deadline: float | None) -> str:
+        """Why the walk stops before the next view ("" to go on)."""
+        if is_cancelled(cancel):
+            return "cancelled"
+        if deadline is not None and time.monotonic() >= deadline:
+            return "deadline"
+        if _budget_spent(budget):
+            return "budget"
+        return ""
+
+    async def absorb_scripts(self, current: str) -> None:
+        """The same-origin script bodies the views loaded since the last call:
+        the router-declared paths and the parameter names they read."""
+        from harness.client_routes import declared_views as declared_of, read_names_of
+        try:
+            bodies = await self.adapter.scripts()
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            self.result.errors.append(f"scripts {view_key(current)}: {describe_error(exc)}")
+            return
+        for body in bodies or ():
+            paths, hinted = declared_of(body)
+            self.hash_hint = self.hash_hint or hinted
+            self.declared_paths.extend(p for p in paths if p not in self.declared_paths)
+            for name in read_names_of(body):
+                if name not in self.read_names and len(self.read_names) < 64:
+                    self.read_names.append(name)
+
+    async def probe(self, current: str) -> None:
+        """Load `current` with a marker in each read name it lacks; record the
+        names the view showed or sent."""
+        from harness.client_routes import probe_url
+        result, adapter = self.result, self.adapter
+        key = view_key(current)
+        if key in self.probed:
+            return
+        have = _route_query_names(current)
+        names = [n for n in self.read_names if n not in have][:MAX_PROBE_NAMES]
+        if not names:
+            return
+        self.probed.add(key)
+        markers = _markers(names)
+        target = probe_url(current, markers)
+        if target is None or urlsplit(target)[:2] != self.origin or not self.in_scope(target):
+            result.skip("probe_out_of_scope")
+            return
+        self.probe_room -= 1
+        try:
+            await _open_probe(adapter, target)
+        except ViewRefused as exc:
+            result.skip("refused_redirect")
+            result.refused.append(f"probe {key}: {exc}")
+            return
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            result.errors.append(f"probe {key}: {describe_error(exc)}")
+            return
+        stayed = _same_view(adapter.current_url() or target, target)
+        text = ""
+        text_of = getattr(adapter, "text", None)
+        if stayed and callable(text_of):
+            try:
+                text = (await text_of() or "").lower()
+            except Exception as exc:  # boundary: error recorded in the result's errors
+                result.errors.append(f"probe text {key}: {describe_error(exc)}")
+        calls = await self._probe_calls(key)
+        if not stayed:
+            result.skip("probe_redirected")
+            return
+        sent = " ".join(f"{u} {b}" for _m, u, b in calls).lower()
+        found = [n for n, m in markers.items() if m in text or m in sent]
+        result.probes.append({"url": target, "view": key, "names": found, "calls": calls})
+
+    async def _probe_calls(self, key: str) -> list:
+        """The calls a route probe fired, each captured; (method, url, body) each."""
+        try:
+            fired = await self.adapter.drain()
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            fired = []
+            self.result.errors.append(f"probe capture {key}: {describe_error(exc)}")
+        calls = []
+        for exchange in fired:
+            calls.append((exchange.get("method") or "GET", exchange.get("url") or "",
+                          exchange.get("request_body") or ""))
+            self.capture(exchange, key, "route probe")
+        return calls
+
+    def mine_declared(self, current: str) -> None:
+        while self.declared_paths and self.declared_room > 0:
+            url = _declared_url(current, self.declared_paths.pop(0), self.hash_hint)
+            if url is None or view_key(url) in self.seen or view_key(url) in self.landed:
+                continue
+            before = len(self.queue)
+            self.admit(url, 1, declared=True)
+            if len(self.queue) > before:
+                self.declared_room -= 1
+
+    async def open_view(self, url: str) -> str | None:
+        """Open `url`; the URL the app landed on, or None when it could not be opened."""
+        try:
+            await self.adapter.open(url)
+        except ViewRefused as exc:
+            self.result.skip("refused_redirect")
+            self.result.refused.append(f"view {view_key(url)}: {exc}")
+            return None
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            self.result.errors.append(f"view {view_key(url)}: {describe_error(exc)}")
+            return None
+        current = self.adapter.current_url() or url
+        self.landed.add(view_key(current))
+        return current
+
+    async def guard_of(self, url: str, current: str, declared: bool) -> str:
+        """Why the opened view is guarded ("" when the app stayed on it)."""
+        result, text_of = self.result, self.text_of
+        guarded = ""
+        if self.baseline_text is None and not declared and self.declared_room > 0 and callable(text_of):
+            try:
+                self.baseline_text = (await text_of() or "").lower()
+            except Exception as exc:  # boundary: error recorded in the result's errors
+                self.baseline_text = ""
+                result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
+        if declared:
+            status_of = getattr(self.adapter, "status", None)
+            status = status_of() if callable(status_of) else None
+            if isinstance(status, int) and status >= 400:
+                guarded = f"{view_key(url)} -> status {status}"
+            elif not _same_view(current, url):
+                guarded = f"{view_key(url)} -> {view_key(current)}"
+            elif callable(text_of):
+                try:
+                    denial = _denial_in_place(await text_of() or "", self.baseline_text or "")
+                except Exception as exc:  # boundary: error recorded in the result's errors
+                    denial = ""
+                    result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
+                if denial:
+                    guarded = f"{view_key(url)} -> denied in place ({denial})"
+        return guarded
+
+    def record_view(self, url: str, declared: bool, guarded: str) -> None:
+        if guarded:
+            self.result.guarded.append(guarded)
+        else:
+            self.result.views.append(url)
+            if declared:
+                self.result.declared.append(view_key(url))
+            else:
+                self.linked_views += 1
+
+    async def capture_fired(self, url: str, current: str, guarded: str) -> None:
+        """The calls the opened view fired, tagged with the view (or where it landed)."""
+        result = self.result
+        try:
+            fired = await self.adapter.drain()
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            fired = []
+            result.errors.append(f"capture {view_key(url)}: {describe_error(exc)}")
+        for exchange in fired:
+            if len(result.view_calls) < 2000:
+                result.view_calls.append((current, exchange.get("method") or "GET",
+                                          exchange.get("url") or "", exchange.get("request_body") or ""))
+            self.capture(exchange, view_key(current if guarded else url))
+
+    async def follow_links(self, url: str, current: str, depth: int) -> None:
+        try:
+            targets = await self.adapter.links()
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            targets = []
+            self.result.errors.append(f"links {view_key(url)}: {describe_error(exc)}")
+        for raw in targets:
+            self.admit(resolve_view(current, raw), depth + 1)
+
+    async def extra_passes(self, current: str, guarded: str) -> None:
+        """The script, route-probe, upload and declared-route passes over the view."""
+        adapter = self.adapter
+        if (self.declared_room > 0 or self.probe_room > 0) and callable(getattr(adapter, "scripts", None)):
+            await self.absorb_scripts(current)
+        if self.probe_room > 0 and not guarded:
+            await self.probe(current)
+        if (self.upload_room > 0 and not guarded and callable(getattr(adapter, "file_inputs", None))
+                and callable(getattr(adapter, "upload", None))):
+            self.upload_room = await _try_uploads(adapter, current, self.result, self.upload_keys,
+                                                  self.upload_room)
+        if self.declared_room > 0 and callable(getattr(adapter, "scripts", None)):
+            self.mine_declared(current)
+
+
 async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_views: int = 30,
                       max_depth: int = 4, max_captured: int = 200, extra_views=(),
                       declared_views: int = 0, route_probes: int = 0,
@@ -319,228 +566,33 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
     request the page issued (held, never sent), or why there was none. A file
     input in a destructive-looking form is never tried. Every input tried or
     passed over is recorded in `uploads`; a captured request joins `exchanges`."""
-    result = SpaCrawlResult(start_url=start_url)
-    origin = urlsplit(start_url)[:2]
-    queue: list[tuple[str, int, bool]] = [(start_url, 0, False)]
-    seen = {view_key(start_url)}
-    captured_keys: set = set()
-    seen_links: set = set()
-    declared_room = max(0, int(declared_views or 0))
-    declared_paths: list[str] = []
-    hash_hint = False
-    linked_views = 0
-    landed: set = set()      # where each opened view ended up (a redirect's target)
-    probe_room = max(0, int(route_probes or 0))
-    read_names: list[str] = []
-    probed: set = set()
-    baseline_text: str | None = None   # the first view's text (in-place denials)
-    text_of = getattr(adapter, "text", None)
-    upload_room = max(0, int(uploads or 0))
-    upload_keys: set = set()
-
-    def admit(url: str | None, depth: int, declared: bool = False) -> None:
-        if url is None:
-            result.skip("not_a_view")
-            return
-        if urlsplit(url)[:2] != origin or not in_scope(url):
-            result.skip("out_of_scope")
-            return
-        parts = urlsplit(url)
-        if _DESTRUCTIVE.search(parts.path) or _DESTRUCTIVE.search(parts.fragment):
-            result.skip("destructive")
-            return
-        if _DOWNLOAD.search(parts.path) or _DOWNLOAD.search(parts.fragment.split("?", 1)[0]):
-            result.skip("download")
-            return
-        if not declared and url not in seen_links and len(result.links) < 500:
-            seen_links.add(url)
-            result.links.append(url)
-        key = view_key(url)
-        if key in seen:
-            return
-        seen.add(key)
-        queue.append((url, depth, declared))
-
-    def capture(exchange: dict, note_view: str, how: str = "spa navigation") -> None:
-        key = (exchange.get("method"), exchange.get("url"), exchange.get("request_body"))
-        if key in captured_keys or len(result.exchanges) >= max_captured:
-            return
-        captured_keys.add(key)
-        exchange = dict(exchange)
-        exchange["analyst_note"] = ("driver_capture: JS-issued request observed on view "
-                                    f"{note_view} ({how})")
-        result.exchanges.append(exchange)
-
-    async def absorb_scripts(current: str) -> None:
-        """The same-origin script bodies the views loaded since the last call:
-        the router-declared paths and the parameter names they read."""
-        nonlocal hash_hint
-        from harness.client_routes import declared_views as declared_of, read_names_of
-        try:
-            bodies = await adapter.scripts()
-        except Exception as exc:  # boundary: error recorded in the result's errors
-            result.errors.append(f"scripts {view_key(current)}: {describe_error(exc)}")
-            return
-        for body in bodies or ():
-            paths, hinted = declared_of(body)
-            hash_hint = hash_hint or hinted
-            declared_paths.extend(p for p in paths if p not in declared_paths)
-            for name in read_names_of(body):
-                if name not in read_names and len(read_names) < 64:
-                    read_names.append(name)
-
-    async def probe(current: str) -> None:
-        """Load `current` with a marker in each read name it lacks; record the
-        names the view showed or sent."""
-        nonlocal probe_room
-        from harness.client_routes import probe_url
-        key = view_key(current)
-        if key in probed:
-            return
-        have = _route_query_names(current)
-        names = [n for n in read_names if n not in have][:MAX_PROBE_NAMES]
-        if not names:
-            return
-        probed.add(key)
-        markers = _markers(names)
-        target = probe_url(current, markers)
-        if target is None or urlsplit(target)[:2] != origin or not in_scope(target):
-            result.skip("probe_out_of_scope")
-            return
-        probe_room -= 1
-        try:
-            await _open_probe(adapter, target)
-        except ViewRefused as exc:
-            result.skip("refused_redirect")
-            result.refused.append(f"probe {key}: {exc}")
-            return
-        except Exception as exc:  # boundary: error recorded in the result's errors
-            result.errors.append(f"probe {key}: {describe_error(exc)}")
-            return
-        stayed = _same_view(adapter.current_url() or target, target)
-        text = ""
-        text_of = getattr(adapter, "text", None)
-        if stayed and callable(text_of):
-            try:
-                text = (await text_of() or "").lower()
-            except Exception as exc:  # boundary: error recorded in the result's errors
-                result.errors.append(f"probe text {key}: {describe_error(exc)}")
-        try:
-            fired = await adapter.drain()
-        except Exception as exc:  # boundary: error recorded in the result's errors
-            fired = []
-            result.errors.append(f"probe capture {key}: {describe_error(exc)}")
-        calls = []
-        for exchange in fired:
-            calls.append((exchange.get("method") or "GET", exchange.get("url") or "",
-                          exchange.get("request_body") or ""))
-            capture(exchange, key, "route probe")
-        if not stayed:
-            result.skip("probe_redirected")
-            return
-        sent = " ".join(f"{u} {b}" for _m, u, b in calls).lower()
-        found = [n for n, m in markers.items() if m in text or m in sent]
-        result.probes.append({"url": target, "view": key, "names": found, "calls": calls})
-
-    async def mine_declared(current: str) -> None:
-        nonlocal declared_room
-        while declared_paths and declared_room > 0:
-            url = _declared_url(current, declared_paths.pop(0), hash_hint)
-            if url is None or view_key(url) in seen or view_key(url) in landed:
-                continue
-            before = len(queue)
-            admit(url, 1, declared=True)
-            if len(queue) > before:
-                declared_room -= 1
-
+    walk = _ViewWalk(adapter, start_url, in_scope=in_scope, max_captured=max_captured,
+                     declared_views=declared_views, route_probes=route_probes, uploads=uploads)
+    result = walk.result
     for extra in extra_views or ():
-        admit(resolve_view(start_url, extra), 1)
+        walk.admit(resolve_view(start_url, extra), 1)
 
-    while queue:
-        if is_cancelled(cancel):
-            result.stopped_by = "cancelled"
+    while walk.queue:
+        stop = walk.stop_reason(cancel, budget, deadline)
+        if stop:
+            result.stopped_by = stop
             break
-        if deadline is not None and time.monotonic() >= deadline:
-            result.stopped_by = "deadline"
-            break
-        if _budget_spent(budget):
-            result.stopped_by = "budget"
-            break
-        if linked_views >= max_views:
+        if walk.linked_views >= max_views:
             # A declared view has a cap of its own: only those still queued go on.
             result.stopped_by = "max_views"
-            queue = [entry for entry in queue if entry[2]]
-            if not queue:
+            walk.queue = [entry for entry in walk.queue if entry[2]]
+            if not walk.queue:
                 break
-        url, depth, declared = queue.pop(0)
-        try:
-            await adapter.open(url)
-        except ViewRefused as exc:
-            result.skip("refused_redirect")
-            result.refused.append(f"view {view_key(url)}: {exc}")
+        url, depth, declared = walk.queue.pop(0)
+        current = await walk.open_view(url)
+        if current is None:
             continue
-        except Exception as exc:  # boundary: error recorded in the result's errors
-            result.errors.append(f"view {view_key(url)}: {describe_error(exc)}")
-            continue
-        current = adapter.current_url() or url
-        landed.add(view_key(current))
-        guarded = ""
-        if baseline_text is None and not declared and declared_room > 0 and callable(text_of):
-            try:
-                baseline_text = (await text_of() or "").lower()
-            except Exception as exc:  # boundary: error recorded in the result's errors
-                baseline_text = ""
-                result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
-        if declared:
-            status_of = getattr(adapter, "status", None)
-            status = status_of() if callable(status_of) else None
-            if isinstance(status, int) and status >= 400:
-                guarded = f"{view_key(url)} -> status {status}"
-            elif not _same_view(current, url):
-                guarded = f"{view_key(url)} -> {view_key(current)}"
-            elif callable(text_of):
-                try:
-                    denial = _denial_in_place(await text_of() or "", baseline_text or "")
-                except Exception as exc:  # boundary: error recorded in the result's errors
-                    denial = ""
-                    result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
-                if denial:
-                    guarded = f"{view_key(url)} -> denied in place ({denial})"
-        if guarded:
-            result.guarded.append(guarded)
-        else:
-            result.views.append(url)
-            if declared:
-                result.declared.append(view_key(url))
-            else:
-                linked_views += 1
-        try:
-            fired = await adapter.drain()
-        except Exception as exc:  # boundary: error recorded in the result's errors
-            fired = []
-            result.errors.append(f"capture {view_key(url)}: {describe_error(exc)}")
-        for exchange in fired:
-            if len(result.view_calls) < 2000:
-                result.view_calls.append((current, exchange.get("method") or "GET",
-                                          exchange.get("url") or "", exchange.get("request_body") or ""))
-            capture(exchange, view_key(current if guarded else url))
+        guarded = await walk.guard_of(url, current, declared)
+        walk.record_view(url, declared, guarded)
+        await walk.capture_fired(url, current, guarded)
         if depth < max_depth and not guarded:
-            try:
-                targets = await adapter.links()
-            except Exception as exc:  # boundary: error recorded in the result's errors
-                targets = []
-                result.errors.append(f"links {view_key(url)}: {describe_error(exc)}")
-            for raw in targets:
-                admit(resolve_view(current, raw), depth + 1)
-        if (declared_room > 0 or probe_room > 0) and callable(getattr(adapter, "scripts", None)):
-            await absorb_scripts(current)
-        if probe_room > 0 and not guarded:
-            await probe(current)
-        if (upload_room > 0 and not guarded and callable(getattr(adapter, "file_inputs", None))
-                and callable(getattr(adapter, "upload", None))):
-            upload_room = await _try_uploads(adapter, current, result, upload_keys, upload_room)
-        if declared_room > 0 and callable(getattr(adapter, "scripts", None)):
-            await mine_declared(current)
+            await walk.follow_links(url, current, depth)
+        await walk.extra_passes(current, guarded)
     else:
         result.stopped_by = result.stopped_by or "exhausted"
     return result

@@ -373,7 +373,7 @@ class ConfigDefaultTests(unittest.TestCase):
 
     def test_orchestrator_reads_the_flag(self):
         from harness.orchestrator import Orchestrator
-        init_src = inspect.getsource(Orchestrator.__init__)
+        init_src = inspect.getsource(Orchestrator._init_engagement_toggles)
         self.assertIn("self.business_context_enabled", init_src)
         self.assertIn("business_context_agent.enabled(self.settings)", init_src)
 
