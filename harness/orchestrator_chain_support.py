@@ -327,33 +327,7 @@ async def _driver_scope(run, maximum):
 NO_APPLICABLE_LEG = "no_applicable_leg"
 
 
-_AUTHN_ONLY_MARKERS = ("broken authentication", "broken_authentication")
-
-
 from harness.validators.auth_sequence_validator import USER_ENUMERATION as _USER_ENUMERATION  # noqa: E402
-
-
-def _authentication_only_class(vc: str) -> bool:
-    """A broken-AUTHENTICATION claim with no authorization marker: the auth-sequence
-    leg's, not the cross-identity replay's (the access-control gate lists the
-    phrase only to cap denied claims)."""
-    low = (vc or "").lower()
-    if not any(m in low for m in _AUTHN_ONLY_MARKERS):
-        return False
-    return not any(m in low for m in access_control_gate._ACCESS_CONTROL_MARKERS
-                   if m not in _AUTHN_ONLY_MARKERS)
-
-
-def _missing_auth_class(vc: str, method: str) -> bool:
-    """Classes the credential-stripped replay (missing_auth_probe) tests: the explicit
-    missing-auth labels, and an unauthenticated / exposed-admin read claim that is
-    not itself an access-control (second identity) claim."""
-    low = (vc or "").strip().lower()
-    if low in ("auth_bypass", "missing_authentication", "missing authentication"):
-        return True
-    if (method or "GET").upper() != "GET" or access_control_gate._is_access_control_class(vc):
-        return False
-    return "unauthenticated" in low or (("expos" in low or "disclos" in low) and "admin" in low)
 
 
 def _access_control_shape_gap(exchange, xval=None) -> str:

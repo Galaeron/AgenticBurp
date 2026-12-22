@@ -3,4 +3,3 @@
 # lines as they are fixed. Format: <rule>: <importer> [(layer)] -> <imported> [(layer)]
 layers: harness.engagement (state) -> harness.client_routes (discovery)
 layers: harness.validators.jwt_forge_validator (detection) -> harness.issues (orchestration)
-layers: harness.validators.routing (detection) -> harness.orchestrator_chain_support (orchestration)
