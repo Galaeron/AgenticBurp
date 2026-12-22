@@ -164,7 +164,7 @@ harness.fast_path
 harness.feature_projection
 harness.github_advisories
 harness.header_noise_gate
-harness.iterative_agent
+harness.iterative_agent*
 harness.kev_check
 harness.leg_self_test
 harness.negative_controls

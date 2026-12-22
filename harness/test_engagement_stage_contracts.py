@@ -86,7 +86,7 @@ SIZE_MODULES = sorted(
     + ["orchestrator.py", "role_crawl.py", "crawler.py", "spa_navigation.py", "app_map.py",
        "report_generator.py", "report_sections.py"]
     # The agent loop, maintenance, data/report routers, experiment, health, wire and self-test modules.
-    + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py",
+    + ["iterative_agent.py", "iterative_agent_request.py", "store_maintenance.py", "server_routes_data.py",
        "experiment.py", "experiment_cross_account.py", "experiment_loop.py",
        "experiment_browser.py", "assessment_health.py",
        "server_routes_reports.py", "wire_raw.py", "leg_self_test.py"]
