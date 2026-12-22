@@ -6,7 +6,9 @@ read routes the page needs beside the existing API:
     GET  /ui, /ui/app.js, /ui/app.css     the page; public (it holds no data), served
                                           with a strict Content-Security-Policy
     GET  /ui/api/overview                 scope, operating profiles, run limits, master switch,
-                                          and the unsafe-mode status (read-only)
+                                          the unsafe-mode status (read-only), and for the
+                                          Unsafe agent page its limit caps and the server's
+                                          unsafe agent runs
     GET  /ui/api/runs                     the run manager: every investigation job (all hosts)
                                           with progress and counts, plus the past runs known
                                           only by their run manifest in runs.output_dir
@@ -81,7 +83,8 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # Served path -> (file in UI_DIR, media type). server_app._PUBLIC_READS lists these paths.
 # The scripts load in this order (index.html): app.js defines the shared helpers, each
 # view file adds its tab, boot.js starts the page.
-UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "boot.js")
+UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "unsafe_agent.js",
+              "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),
     **{f"/ui/{name}": (name, "text/javascript; charset=utf-8") for name in UI_SCRIPTS},
@@ -377,6 +380,24 @@ def unsafe_mode_view(settings: Any) -> dict:
     return {**view, "available": not refusal, "reason": refusal}
 
 
+def unsafe_agent_view(srv: Any, unsafe: dict) -> dict:
+    """What the Unsafe agent page needs beside the /unsafe-agent routes: the caps a
+    start's limits may lower (each at most this, above 0), and the server's unsafe
+    agent runs (id, status, target, times; listed only while unsafe mode is available,
+    as every /unsafe-agent route refuses otherwise)."""
+    from harness import server_routes_unsafe_agent as agent_routes
+    from harness.unsafe_agent.gates import Limits
+    caps = Limits()
+    runs = []
+    if unsafe.get("available"):
+        held = agent_routes.runs_of(srv).values()
+        runs = [{"run_id": r.run_id, "status": r.status, "target": r.target_url, "mode": r.mode,
+                 "started_at": r.started_at, "finished_at": r.finished_at}
+                for r in sorted(held, key=lambda r: r.started_at, reverse=True)]
+    return {"limits": {name: getattr(caps, name) for name in agent_routes.LIMIT_NAMES},
+            "modes": ["single", "wave", "parallel"], "runs": runs}
+
+
 class UnsafeRunIndex:
     """The unsafe-run index (unsafe_mode.INDEX_NAME) by run id, re-read only when the
     file's size or mtime changes."""
@@ -655,6 +676,7 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         """Scope, the operating profiles, run limits and the live master switch."""
         srv._require_read_auth(authorization)
         fields = InvestigateRequest.model_fields
+        unsafe = unsafe_mode_view(srv.settings)
         return {
             "allowed_hosts": list(srv.orchestrator.allowed_hosts or []),
             "active_enabled": bool(srv.orchestrator.validator_registry.active_enabled),
@@ -667,7 +689,8 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
             "run_bounds": {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
                            "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
             # Read-only: no UI route can turn the switch on or change the acknowledgement.
-            "unsafe_mode": unsafe_mode_view(srv.settings),
+            "unsafe_mode": unsafe,
+            "unsafe_agent": unsafe_agent_view(srv, unsafe),
         }
 
     @router.get("/ui/api/runs")
