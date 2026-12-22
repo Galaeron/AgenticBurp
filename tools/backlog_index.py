@@ -6,7 +6,7 @@ characters, too large to read in one context). `IMPROVEMENT_BACKLOG.md` is now g
 from the archive and lists only the items whose checkbox is not `[x]`: each one's heading
 line, verbatim, and its metadata line (Domain / Effort / Depends on / Mode) where it has
 one. IDs are the heading's first word and never change; a heading is the same text in both
-files, so `grep -n "### \\[ \\] P1-3" docs/IMPROVEMENT_BACKLOG_ARCHIVE.md` finds the item.
+files, so `grep -n "### \\[ \\] <ID>" docs/IMPROVEMENT_BACKLOG_ARCHIVE.md` finds the item.
 
     python tools/backlog_index.py --write   # regenerate IMPROVEMENT_BACKLOG.md from the archive
     python tools/backlog_index.py --check   # exit 1 if it is stale, over the limit, or inconsistent

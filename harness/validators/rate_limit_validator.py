@@ -331,7 +331,9 @@ class RateLimitValidator(Validator):
                 summary=f"No lockout or rate limit on failed logins at {where}: {completed} wrong "
                         f"passwords in a row for run identity {account!r} were each rejected with "
                         f"no throttle, and the real login still succeeded.",
-                evidence=evidence, raw_output=raw)
+                evidence=evidence, raw_output=raw,
+                impact_hits=completed, impact_trials=allowed,
+                impact_unit="wrong-password logins answered with no throttle or lockout")
         why = f"only {completed} of min_attempts {self.min_attempts} attempts were allowed"
         return ValidationResult(
             self.name, "not_confirmed", fc, confidence=0.4,
@@ -443,7 +445,9 @@ class RateLimitValidator(Validator):
                 self.name, "confirmed", fc, confidence=0.75,
                 summary=f"No limit on reset-answer guessing at {where}: {completed} wrong answers "
                         f"in a row were each rejected with no throttle or lockout.",
-                evidence=evidence)
+                evidence=evidence,
+                impact_hits=completed, impact_trials=allowed,
+                impact_unit="wrong reset answers answered with no throttle or lockout")
         why = ("validators.rate_limit.confirm_reset_answer is off (set false in config)"
                if not self.confirm_reset_answer else
                f"only {completed} of min_attempts {self.min_attempts} attempts were allowed")

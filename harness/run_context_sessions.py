@@ -1,4 +1,4 @@
-"""Run-context sessions and route health, split from run_context.py (ARC-9).
+"""Run-context sessions and route health, split from run_context.py.
 
 One persistent client and cookie jar per principal (SessionManager) and the
 per-route 5xx circuit (TransportHealth). Import these names from
@@ -50,7 +50,7 @@ class ManagedSession:
     # the credentials -- a token, decoded claims, a cache key -- must key it on
     # (session_id, generation) so a refreshed session never serves stale state.
     generation: int = 0
-    # R11-6: digests (never values) of the credentials this session held before a
+    # Digests (never values) of the credentials this session held before a
     # replace_headers. A capture made with an earlier token is still this
     # identity's request (run_tokens.issued_identity).
     retired_credentials: set = field(default_factory=set, repr=False)
@@ -62,7 +62,7 @@ class ManagedSession:
     auth_failures: int = 0           # 401s seen on sends that carried this session's credentials
     _probe: "HealthProbe | None" = field(default=None, repr=False)
     _refresh_fn: object = field(default=None, repr=False)
-    # R11-8 (b): the operator-declared login of this identity (its credentials,
+    # The operator-declared login of this identity (its credentials,
     # kept in memory only and never logged) and the base URL it resolves against.
     # Only an identity the run owns has one; legs that log in act only on it.
     login: dict | None = field(default=None, repr=False)
@@ -127,7 +127,7 @@ class SessionManager:
         return s
 
     async def unregister(self, session_id: str) -> None:
-        """Drop and close one session (I05: a learned credential's ephemeral
+        """Drop and close one session (a learned credential's ephemeral
         re-crawl session must not outlive that re-crawl inside the run)."""
         s = self._by_id.pop(session_id, None)
         if s is not None:
@@ -174,7 +174,7 @@ class SessionManager:
 
     def set_login(self, session_id: str, login: dict, base_url: str) -> None:
         """Keep this identity's declared login (role.login) for legs that must log
-        in as a run-owned identity (R11-8 b). In memory only; never logged."""
+        in as a run-owned identity. In memory only; never logged."""
         session = self._by_id.get(session_id)
         if session is None:
             raise ValueError(f"unknown session reference: {session_id}")

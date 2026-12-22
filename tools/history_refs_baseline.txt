@@ -1,21 +1,4 @@
 # History-reference baseline (review item 20). Backlog/ticket/review ids in comments and
 # docstrings per file (tools/history_refs.py). A file may only go DOWN: rewrite the comment
 # to say what the code does now, then lower or delete its line. Never add a line for new code.
-harness/config_model.py 3
-harness/orchestrator_chain.py 26
-harness/orchestrator_helpers.py 1
-harness/run_context.py 41
-harness/run_context_destination.py 5
-harness/run_context_requests.py 3
-harness/run_context_sessions.py 5
-harness/run_handoff.py 1
-harness/safety_gate.py 7
-harness/test_cross_identity_validator.py 4
-harness/test_orchestrator_detect.py 2
-harness/test_run_context.py 1
-harness/test_safety_gate.py 8
-harness/validators/cross_identity_validator.py 32
 harness/validators/factory.py 1
-harness/validators/registry.py 9
-harness/validators/write_integrity_validator.py 4
-tools/backlog_index.py 1

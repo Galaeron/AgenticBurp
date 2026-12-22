@@ -205,7 +205,7 @@ class SafetyGate:
     def __init__(self, config: SafetyGateConfig | None = None):
         self.config = config or SafetyGateConfig()
         self.audit_log: list[AuditLogEntry] = []
-        # Per-finding mutating-request accounting (R16): finding_id -> count of
+        # Per-finding mutating-request accounting: finding_id -> count of
         # mutating sends already reserved this run. Enforced against
         # min(config.max_mutating_requests_per_finding, HARD ceiling).
         self._mutating_counts: dict[str, int] = {}
@@ -217,7 +217,7 @@ class SafetyGate:
 
     def _reserve_mutating(self, finding_id: str | None, n: int,
                           validator_name: str | None = None) -> tuple[bool, int, int]:
-        """Atomically reserve `n` mutating sends against a finding's budget (R16).
+        """Atomically reserve `n` mutating sends against a finding's budget.
         Returns (ok, used_before, ceiling). A no-op that always succeeds when no
         finding_id is supplied (accounting is opt-in per call, so existing callers
         are unaffected) or n<=0."""
@@ -288,7 +288,7 @@ class SafetyGate:
         """Authorize a single (non-repeated) request.
 
         When `finding_id` is supplied, a MUTATING request is also counted against
-        that finding's mutating-request budget (R16): once
+        that finding's mutating-request budget: once
         max_mutating_requests_per_finding (capped by the hard ceiling) sends have
         been authorized for the finding, further mutating sends are denied. `count`
         is how many sends this authorization represents (>1 for a burst)."""
@@ -346,7 +346,7 @@ class SafetyGate:
                            "live target, distinct from ordinary read-only active probing.",
                 )
             else:
-                # Enforce the per-finding mutating-request ceiling (R16) when a
+                # Enforce the per-finding mutating-request ceiling when a
                 # finding_id is supplied -- previously this ceiling was declared in
                 # config but never counted, so N separate POSTs all passed.
                 ok, used, ceiling = self._reserve_mutating(finding_id, count, validator_name)
@@ -377,7 +377,7 @@ class SafetyGate:
         size can never exceed what the operator configured.
 
         When `finding_id` is supplied and the request is mutating, the WHOLE
-        effective burst is reserved against that finding's mutating budget (R16),
+        effective burst is reserved against that finding's mutating budget,
         atomically -- a burst that would exceed the remaining budget is denied.
         """
         # Base tier/enablement check only -- reserve the budget as a single
@@ -522,7 +522,7 @@ class GatedAsyncClient:
             # proof's baseline/attack/control (validators.base.artifact_id_of).
             response = outcome.to_httpx_response(method, str(request.url))
             if self.keeps_cookies:
-                # Refactor item 4: a plain httpx client keeps the cookies its answers
+                # A plain httpx client keeps the cookies its answers
                 # set; so does this one through the run, or a login / session-fixation
                 # / logout flow loses its session between steps. build_request (above)
                 # sends them back from the same jar unless the caller set a Cookie.
@@ -597,7 +597,7 @@ def reset_default_gate() -> None:
     _default_gate = None
 
 
-# ARC-11: validators.active_enabled as last set, and every change to it (the
+# validators.active_enabled as last set, and every change to it (the
 # /settings toggle, a registry rebuilt from config), so a run manifest records the
 # value a run started under and any flip made while it was live.
 _ACTIVE_ENABLED_MAX_CHANGES = 200

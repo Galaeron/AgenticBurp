@@ -1,5 +1,5 @@
-"""Typed request/outcome records and the ambient case/send-count scopes,
-split from run_context.py (ARC-9). Import these names from harness.run_context.
+"""Typed request/outcome records and the per-dispatch case view (CaseRun, bind_case),
+split from run_context.py. Import these names from harness.run_context.
 """
 from __future__ import annotations
 from typing import cast
@@ -89,14 +89,14 @@ class ExecutionOutcome:
 
 
 class CaseRun:
-    """One validator dispatch's view of its run (ticket 6 follow-up, batch 02, item 4).
+    """One validator dispatch's view of its run.
 
     The orchestrator binds the dispatched validator to this view (`bind_case`), so
     every send that job makes through its run's transport is recorded as a
     case-bound EXECUTION event under `case_ref` and counted in `send_counters` --
     passed explicitly with the run, not through a context variable. The view binds
     the record's case only: the record's finding_ref and the gate's per-finding
-    mutating ceiling (R16) stay keyed on the caller's own case_ref. Every other read
+    mutating ceiling stay keyed on the caller's own case_ref. Every other read
     and write goes to the run itself. Nested views keep the outer counters, so each
     enclosing count sees the sends made inside it."""
 

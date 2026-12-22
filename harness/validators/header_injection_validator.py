@@ -175,6 +175,10 @@ class HeaderInjectionValidator(Validator):
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
+                # Measured impact (confirmed only): parameters injected of parameters answered.
+                impact_hits=len(vulnerable_tests) if vulnerable else 0,
+                impact_trials=len(tests) - len(unsent) if vulnerable else 0,
+                impact_unit="query parameters injected a response header" if vulnerable else "",
             )
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"Header injection validation error: {e}")

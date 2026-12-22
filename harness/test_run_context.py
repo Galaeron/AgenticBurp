@@ -1,4 +1,4 @@
-"""Tests for Astra T03 -- run-scoped policy executor + scoped transport.
+"""Tests for run_context -- run-scoped policy executor + scoped transport.
 
 Uses a REAL loopback HTTP fixture (not a transport mock) so the assertions are on
 what the target actually received: cookies never cross sessions, an off-scope
@@ -307,10 +307,10 @@ class RunGateAcrossInvocationsTests(unittest.TestCase):
         self.assertIs(after_close, outer_default)
 
     def test_bare_create_and_manual_aclose_do_not_touch_the_ambient_gate(self):
-        # No `async with` -- __aenter__ never runs, so this must be a complete
-        # no-op for the ambient scope (unchanged from before this fix), which is
-        # what keeps the ~70 existing tests that construct a RunContext directly
-        # and never close it safe from leaking a gate into unrelated tests.
+        # No `async with` -- __aenter__ never runs. Building and closing a
+        # RunContext by hand leaves the fallback gate alone, so tests that
+        # construct a RunContext directly and never close it leak no gate into
+        # unrelated tests.
         outer_default = get_default_gate({"active_enabled": False})
         ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True})
         self.assertIs(get_default_gate(), outer_default)

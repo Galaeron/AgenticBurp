@@ -7,7 +7,7 @@ from harness.safety_gate import (
 
 
 class TestSafetyGateConfigFromDict(unittest.TestCase):
-    """R01: config validation parsed a typed view but `from_dict` re-read the
+    """Config validation parsed a typed view but `from_dict` re-read the
     ORIGINAL untyped dict with Python's naive bool(value) -- where bool("false")
     is True, since any nonempty string is truthy. A quoted `active_enabled:
     "false"` in config.local.yaml was therefore interpreted as enabled. The
@@ -421,7 +421,7 @@ _GATE_ROUTED_EXCEPTIONS = {
     # every send; it preflights each write with gate.authorize and is self-gated
     # on allow_mutating_replay.
     "write_integrity_validator.py",
-    # business_flow (R11-7) replays the run's captured cart/settlement/coupon/2FA
+    # business_flow replays the run's captured cart/settlement/coupon/2FA
     # writes only through the run executor (the SafetyGate authorizes every send),
     # needs allow_mutating_replay plus an explicit per-check ceiling, and its one
     # send helper refuses DELETE.
@@ -509,7 +509,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # mutating-method sqlmap.py:114-115 case is covered by
             # gate_routed_exceptions above, not this one.
             "sqlmap.py",
-            # sqlmap_policy.py (ARC-9: moved verbatim out of sqlmap.py). create_endpoint_reason
+            # sqlmap_policy.py (sqlmap.py's policy helpers). create_endpoint_reason
             # reads the captured method only to name a request ceiling and a reason string. The
             # module holds no gate call, client or sqlmap launch (harness/test_validator_split.py
             # pins that for every sibling), so the method is never sent from there.
@@ -544,17 +544,17 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # The module holds no client and sends nothing; its candidates are page
             # URLs the browser loads by GET navigation.
             "route_candidates.py",
-            # challenge_echo (R11-8 c): exchange.method appears only in a GET-only
+            # challenge_echo: exchange.method appears only in a GET-only
             # shape guard and as the route key that pairs captures. Its opt-in live
             # sends (challenge GETs hardcoded; the captured submission's own method)
             # go through the gate-routed RunContext executor, never a raw client.
             "challenge_echo_validator.py",
-            # password_change_session (R11-8 b): the captured change-password
+            # password_change_session: the captured change-password
             # flow is resent with its own method (and restored) through the run's
             # gate-routed transport (send_creds), charged to the check's mutating
             # ceiling; it holds no raw client.
             "password_change_validator.py",
-            # readiness.py (refactor item 5): ReadinessQuery.method upper-cases the
+            # readiness.py: ReadinessQuery.method upper-cases the
             # captured method once for the classes' readiness shape comparisons
             # (capability_for_check performs no I/O). The module holds no client,
             # gate call or transport, so the method is never sent from there.
@@ -608,12 +608,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         """
         The exchange.method grep above is blind to a HARDCODED mutating
         method: a literal `method="POST"` for a live send sails straight
-        past it -- which is exactly how the CORS preflight-bypass POST
-        (W-1) shipped an ungated state-changing request to the target and
-        was not caught. This flags any hardcoded POST/PUT/PATCH/DELETE in a
-        validator outside the set of files verified to route such sends
-        through the SafetyGate. On the pre-W-1 tree cors_validator.py
-        (raw httpx, not gate-routed) would be the violation.
+        past it, so a CORS preflight-bypass POST sent through a raw client
+        would ship an ungated state-changing request to the target unnoticed.
+        This flags any hardcoded POST/PUT/PATCH/DELETE in a validator outside
+        the set of files verified to route such sends through the SafetyGate
+        (a raw-httpx cors_validator.py, for one, would be the violation).
         """
         import re
         pat = re.compile(r'method\s*=\s*["\'](POST|PUT|PATCH|DELETE)', re.IGNORECASE)
@@ -731,9 +730,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
 
 
 class PerFindingMutationCeilingTests(unittest.TestCase):
-    """R16: max_mutating_requests_per_finding must actually be ENFORCED. Before
-    the fix it was declared in config but never counted, so N separate POSTs for
-    one finding all passed with a configured ceiling of one."""
+    """max_mutating_requests_per_finding must actually be ENFORCED: counted per
+    finding, so N separate POSTs for one finding cannot all pass under a
+    configured ceiling of one."""
 
     def _gate(self, ceiling=1):
         return SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True,

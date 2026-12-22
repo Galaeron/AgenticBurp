@@ -19,9 +19,9 @@ logic (authorization_boundary_compare):
                  entitled to it: a real broken-access-control finding. Sets
                  finding.confirmed and boosts confidence (via _validate_findings).
   - supported  -> the same response match, but ownership of the object was NOT
-                 declared (WL-04, RETIRED (review 2026-10-21): a resource shared
-                 with every logged-in user matches identically, so similarity
-                 alone cannot tell a crossing from authorized sharing). A lead
+                 declared (a resource shared with every logged-in user matches
+                 identically, so similarity alone cannot tell a crossing from
+                 authorized sharing). A lead
                  with manual-verification guidance; never a confirmation and
                  never a negative.
   - not_confirmed (deterministic REJECT) -> every other identity AND anon were
@@ -30,7 +30,7 @@ logic (authorization_boundary_compare):
   - skipped    -> no identities configured, out of scope, or a write while
                  mutating replay is off.
 
-Write leg (B1-T2, PUT/PATCH/DELETE): only with validators.allow_mutating_replay
+Write leg (PUT/PATCH/DELETE): only with validators.allow_mutating_replay
 and the run's safety gate. Owner baseline read, one write as a non-privileged
 other principal changing one field (a string to a unique marker; when the write
 carries no eligible string, a number or boolean to a distinct value of its type;
@@ -191,14 +191,14 @@ class _UnsentProbe(identity_compare.Probe):
     """A probe the executor refused or never sent (budget, safety gate, scope,
     cancellation). It still reads as status 0 / empty body, the 'policy-declined ->
     not reached' contract of ``_probe``, but carries why, so a caller can tell it
-    from a response (R10)."""
+    from a response."""
     outcome: str = ""
 
 
 def _not_reached(probe) -> bool:
     """True when no HTTP response was obtained for this probe. A request that was
     refused or never sent is neither a denial nor an authorization verdict: it must
-    never be compared as if the target had answered (R10). A real response never has
+    never be compared as if the target had answered. A real response never has
     status 0."""
     return isinstance(probe, _UnsentProbe) or (getattr(probe, "status", 0) or 0) <= 0
 
@@ -207,7 +207,7 @@ def _auth_signature(headers: dict | None) -> tuple:
     """A normalized fingerprint of the PRINCIPAL a set of request headers
     authenticates as: its Authorization value plus its Cookie header. Two header
     sets with the same signature are the SAME principal -- replaying one against
-    the other is self-comparison, never a cross-identity test (R10). An empty
+    the other is self-comparison, never a cross-identity test. An empty
     signature (no auth material) means an anonymous/unknown principal, for which
     no self-exclusion is possible."""
     headers = headers or {}
@@ -225,9 +225,9 @@ def _auth_signature(headers: dict | None) -> tuple:
 
 
 def _distinct_other_principals(idents: list, source_sig: tuple) -> list:
-    """The configured identities that are DISTINCT principals from the source
-    (R10): drop any whose credentials equal the source request's, and collapse
-    duplicate credentials so one principal supplied twice is not counted twice.
+    """The configured identities that are DISTINCT principals from the source:
+    drop any whose credentials equal the source request's, and collapse duplicate
+    credentials so one principal supplied twice is not counted twice.
     Two accounts with the SAME role but different credentials are kept -- that is
     exactly the same-role cross-user case the test must exercise."""
     out: list = []
@@ -245,7 +245,7 @@ def _distinct_other_principals(idents: list, source_sig: tuple) -> list:
 
 
 # Ids the harness derives from a CREDENTIAL rather than from an account name:
-# role_crawl.RoleSession.principal_id() with no name ("<role>#<8 hex>") and the R05
+# role_crawl.RoleSession.principal_id() with no name ("<role>#<8 hex>") and the
 # captured-session id store.captured_principal_id() mints ("captured:<hmac>"). Such
 # an id names a credential, not an account, so it cannot be matched against a
 # declared owner: the owner's own second session would read as "not the owner".
@@ -269,7 +269,7 @@ def _principal_for(ident: dict):
 
 def _source_identity(idents: list, source_sig: tuple) -> dict | None:
     """The configured identity whose credentials made the captured request, if it
-    is registered (WL-04: the capture may itself be the crossing, so its principal
+    is registered (the capture may itself be the crossing, so its principal
     must be resolvable to apply a declaration to it)."""
     if not source_sig:
         return None
@@ -280,7 +280,7 @@ def _source_identity(idents: list, source_sig: tuple) -> dict | None:
 
 
 _WRITE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
-# The write leg's skips, before any write, that the R11-5 update check can still run.
+# The write leg's skips, before any write, that the unauthorized-update check can still run.
 _UPDATE_FALLBACK_SKIPS = ("No restorable field in the captured write",
                           "Owner baseline did not return a restorable JSON object")
 
@@ -402,12 +402,12 @@ class CrossIdentityValidator(Validator):
         self.allowed_hosts = set(allowed_hosts or [])
         self.timeout = timeout
         self.max_identities = max_identities
-        # T02: an optional principals.OwnershipLedger. When supplied, a would-be
+        # An optional principals.OwnershipLedger. When supplied, a would-be
         # BOLA confirmation is checked against observed ownership first, so the
         # object's owner, an explicitly-shared principal, or a public object is NOT
         # reported as a boundary crossing. Default None keeps pre-T02 behavior.
         self.ownership = ownership
-        # T03: an optional run_context.RunContext. When supplied, every probe is sent
+        # An optional run_context.RunContext. When supplied, every probe is sent
         # through its Executor -- one gate/scope/budget decision with redirects
         # re-checked per hop -- instead of a bespoke httpx client. Default None keeps
         # the legacy direct path, so registry construction is unchanged until a run
@@ -416,7 +416,7 @@ class CrossIdentityValidator(Validator):
         # DELETE cannot be reversed generically. An operator must explicitly
         # declare that PUT recreates the exact resource before this leg deletes it.
         self.delete_restore_method = (delete_restore_method or "").upper()
-        # B1-T2: whether this registry's config permits mutating replay
+        # Whether this registry's config permits mutating replay
         # (validators.allow_mutating_replay). Off, a captured write never arms the
         # leg -- reads stay GET-only. On, the run's own safety gate still decides
         # every send (validate re-checks it before writing anything).
@@ -447,10 +447,10 @@ class CrossIdentityValidator(Validator):
     @staticmethod
     def shape_applies(exchange: HttpExchange) -> bool:
         """The request shapes this leg can test: a GET, or an object write (PUT/
-        PATCH/DELETE, B1-T2), that names an object to swap or reaches an
+        PATCH/DELETE), that names an object to swap or reaches an
         admin-namespaced function. Any other shape (a login POST, a collection read
         like /rest/memories/) is never sent here, so the leg's own "skipped" is not
-        recorded as having tested it (r5). Whether a write may arm the leg is a
+        recorded as having tested it. Whether a write may arm the leg is a
         policy question answered by write_admitted, not by shape."""
         if (exchange.method or "GET").upper() not in {"GET", *_WRITE_METHODS}:
             return False
@@ -463,7 +463,7 @@ class CrossIdentityValidator(Validator):
         Executor -- one policy path (scope + gate + budget,
         redirects re-checked per hop); a policy-declined send is reported as
         'not reached' (status 0, an ``_UnsentProbe``), never a crash."""
-        # Refactor item 4: only through the run (Validator's no-run guard).
+        # Only through the run (Validator's no-run guard).
         from harness.run_context import TypedRequest
         out = await self.run_context.executor().execute(
             TypedRequest("GET", url, headers=dict(headers or {})),
@@ -507,7 +507,7 @@ class CrossIdentityValidator(Validator):
             return None
         try:
             probe = await self._probe_identity(url, ident)
-        except Exception:  # boundary: no baseline: not a denial (R10)
+        except Exception:  # boundary: no baseline: not a denial
             return None
         if _not_reached(probe) or identity_compare.similarity(
                 probe.body, against.body) < identity_compare.MATCH_THRESHOLD:
@@ -518,13 +518,13 @@ class CrossIdentityValidator(Validator):
         return ValidationResult(validator=self.name, status="skipped", finding_class=fc, summary=why)
 
     def _blocked(self, fc: str, why: str, evidence: str = "") -> ValidationResult:
-        """The access-control check was refused or never sent (R10). Not a negative:
+        """The access-control check was refused or never sent. Not a negative:
         no control_outcome, so it is never read as a held control."""
         return ValidationResult(validator=self.name, status="blocked", finding_class=fc,
                                 confidence=0.0, summary=why, evidence=evidence)
 
     def _ownership_decision(self, principal, url: str, method: str | None = "GET"):
-        """WL-04 ownership gate: what the declared/observed ownership of the object
+        """Ownership gate: what the declared/observed ownership of the object
         at `url` says about `principal` reaching it. UNKNOWN when no ownership
         source is configured, when nothing is known about this object, or when the
         principal's id is only a credential alias (it cannot be compared with a
@@ -563,8 +563,8 @@ class CrossIdentityValidator(Validator):
 
     def _undeclared_lead(self, fc: str, exchange: HttpExchange, ident: dict, detail: str,
                          function_level: bool = False) -> ValidationResult:
-        """RETIRED (review 2026-10-21, WL-04): a response match with anonymous
-        denied used to confirm on its own. A resource legitimately shared with every
+        """A response match with anonymous denied never confirms on its
+        own. A resource legitimately shared with every
         authenticated user (a team announcement, a shared catalogue) produces the
         same match, so without declared ownership this is a LEAD, not a
         confirmation -- and not a negative either: status `supported` is neither a
@@ -634,7 +634,7 @@ class CrossIdentityValidator(Validator):
             return self._skip(fc, "the admin-namespaced endpoint is reachable ANONYMOUSLY -- that is a "
                                   "missing-authentication issue (auth_bypass), not a function-level "
                                   "authorization bypass; not this leg's confirmation")
-        # R11: an admin namespace is a LEAD, not an entitlement specification. A
+        # An admin namespace is a LEAD, not an entitlement specification. A
         # non-admin getting a 2xx there may be a legitimate delegated/read-only view.
         # To CONFIRM we need a privileged-DATA oracle: the non-admin must see the
         # SAME privileged content an ADMIN sees. Establish the admin baseline first.
@@ -643,10 +643,10 @@ class CrossIdentityValidator(Validator):
             if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
                 try:
                     admin_probe = await self._probe_identity(exchange.url, ident)
-                except Exception:  # boundary: no baseline: not a denial (R10)
+                except Exception:  # boundary: no baseline: not a denial
                     admin_probe = None
                 if admin_probe is not None and _not_reached(admin_probe):
-                    admin_probe = None   # refused/unsent: no baseline, not a denial (R10)
+                    admin_probe = None   # refused/unsent: no baseline, not a denial
                 if admin_probe is not None:
                     break
         have_admin_baseline = admin_probe is not None and self._reached(admin_probe)
@@ -671,7 +671,7 @@ class CrossIdentityValidator(Validator):
                 last_error = e
                 continue
             if _not_reached(attempt):
-                unsent += 1        # a refused/unsent probe is an UNKNOWN too (R10)
+                unsent += 1        # a refused/unsent probe is an UNKNOWN too
                 unsent_why = self._unsent_reason(attempt)
                 continue
             considered += 1
@@ -679,9 +679,9 @@ class CrossIdentityValidator(Validator):
                 # Confirm ONLY when the non-admin's response materially MATCHES the
                 # admin's -- i.e. it returned the same privileged data, not merely a
                 # 2xx on an admin-looking path -- AND a declaration says this identity
-                # is not entitled to the function (WL-04). The admin namespace is a
+                # is not entitled to the function. The admin namespace is a
                 # path-name lead, not a declaration of who may reach the function
-                # (RV-M M1: a label never declares a route protected); a management
+                # (a label never declares a route protected); a management
                 # view shared with all staff matches the admin's response identically.
                 sim = identity_compare.similarity(attempt.body, admin_probe.body) \
                     if have_admin_baseline else 0.0
@@ -828,12 +828,12 @@ class CrossIdentityValidator(Validator):
         if result.status == "skipped" and result.summary.startswith(_UPDATE_FALLBACK_SKIPS):
             # Nothing was written: the owner read or the captured body gave this leg
             # nothing to change. The update check reads the object as owner/admin and
-            # picks its field from that read (R11-5).
+            # picks its field from that read.
             return await self._unauthorized_update(finding, exchange, result.summary)
         return result
 
     async def _unauthorized_update(self, finding, exchange, why: str) -> ValidationResult:
-        """R11-5: where this write leg cannot run (no owner session, no second
+        """Where this write leg cannot run (no owner session, no second
         principal, no restorable field in the captured body, no owner object), a
         PUT/PATCH goes to write_integrity's unauthorized_update -- an anonymous
         write (then the capture's own session), read back as the owner or an admin,
@@ -1081,8 +1081,8 @@ class CrossIdentityValidator(Validator):
         ).with_artifacts(baseline=baseline, attack=attack, controls=controls)
 
     def _record_restore(self, attack, restore_sent: bool, restore_ok: bool, undo, url: str) -> None:
-        """Record the write leg's restore outcome on the run's change log (HU-5
-        run_changes.mark_restore): `restored`, or a loud `restore_failed`. Only a
+        """Record the write leg's restore outcome on the run's change log
+        (run_changes.mark_restore): `restored`, or a loud `restore_failed`. Only a
         write that went out and was recorded (it ended 2xx) has an entry to mark.
         Bookkeeping only: never raises, never sends."""
         artifact = getattr(attack, "artifact_id", "") if attack is not None else ""
@@ -1124,7 +1124,7 @@ class CrossIdentityValidator(Validator):
             return self._skip(fc, "no identities configured for this host -- supply another identity's "
                                   "session headers via POST /identities/session-headers (Autorize-style)")
 
-        # R10: reject SELF-COMPARISON. The captured request was made by some
+        # Reject SELF-COMPARISON. The captured request was made by some
         # principal (its Authorization/Cookie). Replaying it "as another identity"
         # that is really the SAME principal proves nothing -- a principal reaching
         # its own resource is not an access-control failure. Exclude the source
@@ -1148,7 +1148,7 @@ class CrossIdentityValidator(Validator):
             return ValidationResult(validator=self.name, status="error", finding_class=fc,
                                     summary=f"anonymous baseline probe failed: {e}")
         if _not_reached(anon):
-            # R10: the baseline was refused (budget, gate, scope, cancellation) or never
+            # The baseline was refused (budget, gate, scope, cancellation) or never
             # sent. Comparing an identity against an empty "denial" would claim a held
             # control the target never exercised.
             return self._blocked(
@@ -1181,14 +1181,14 @@ class CrossIdentityValidator(Validator):
                 last_error = e
                 continue
             if _not_reached(attempt):
-                unsent += 1        # a refused/unsent probe is an UNKNOWN too (R10)
+                unsent += 1        # a refused/unsent probe is an UNKNOWN too
                 unsent_why = self._unsent_reason(attempt)
                 continue
             considered += 1
             ev = identity_compare.evaluate(
                 "authorization_boundary_compare", False, candidate, candidate, attempt, anon)
             if ev.verdict == identity_compare.Verdict.CONFIRMED:
-                # WL-04 ownership gate (T02 made strict): a response match with
+                # Ownership gate (strict): a response match with
                 # anonymous denied is a boundary crossing ONLY when declared ownership
                 # says the principal that received it was not entitled to it.
                 #   UNAUTHORIZED accessor -> confirmed (the other identity crossed).

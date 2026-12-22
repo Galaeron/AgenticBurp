@@ -76,7 +76,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         self.assertIn("declared ownership", r.evidence.lower())
 
     def test_undeclared_ownership_is_a_supported_lead_not_a_confirmation(self):
-        """WL-04 (RETIRED similarity-only verdict): the same response match with no
+        """No similarity-only verdict: the same response match with no
         ownership declared is a lead carrying the analyst's next step -- never a
         confirmation (a resource shared with every logged-in user matches the same
         way) and never a negative (no held control)."""
@@ -106,7 +106,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
 
     def test_credential_alias_accessor_cannot_be_declared_unentitled(self):
         # An identity known only by a credential-derived alias -- role_crawl's
-        # "<role>#<hash>" for an unnamed account, or the R05 captured session's
+        # "<role>#<hash>" for an unnamed account, or a captured session's
         # "captured:<hmac>" -- could be the owner under another session, so a
         # declared owner cannot make it "not entitled": the result stays a lead.
         led = principals.OwnershipLedger()
@@ -135,7 +135,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         self.assertEqual(getattr(r, "control_outcome", ""), "control_held")  # clean denial => control held
 
     def test_errored_probe_is_inconclusive_not_restricted(self):
-        # REGRESSION (review 2026-10): one identity's probe ERRORS (network/scope
+        # REGRESSION: one identity's probe ERRORS (network/scope
         # failure); the other identity and anon are cleanly denied. An errored
         # probe is an UNKNOWN, not a denial -- so the leg must report INCONCLUSIVE,
         # never "access correctly restricted" (control_held, 0.8). The latter is
@@ -227,7 +227,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         ]:
             self.assertFalse(has_object_identifier(url), url)
 
-    # --- R10: reject self-comparison; distinct same-role principals ---
+    # --- reject self-comparison; distinct same-role principals ---
 
     def test_rejects_self_comparison_but_tests_distinct_same_role_user(self):
         """The captured request was made by alice (role user). alice must be
@@ -262,7 +262,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         self.assertEqual(probed, [None, "Bearer bob", "Bearer alice"])
 
     def test_only_source_principal_configured_skips(self):
-        """R10 NEGATIVE CONTROL: if the ONLY configured identity is the source
+        """NEGATIVE CONTROL: if the ONLY configured identity is the source
         principal, there is no distinct principal to test -- skip, never confirm
         a self-comparison as IDOR."""
         identity_headers.set_identity("localhost", "alice", {"Authorization": "Bearer alice"}, role="user")
@@ -373,7 +373,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         self.assertEqual(getattr(r, "control_outcome", ""), "control_held")
 
     def test_bfla_errored_probe_is_inconclusive_not_control_held(self):
-        # REGRESSION (review 2026-10): same partial-failure bug on the BFLA path.
+        # REGRESSION: the same partial failure on the BFLA path.
         # One non-privileged probe errors, the other is denied -> INCONCLUSIVE,
         # never "authorization holds" (control_held, 0.8).
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")

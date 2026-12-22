@@ -33,8 +33,9 @@ from harness.engagement_terms import EngagementTerms, TermsError
 
 log = logging.getLogger("harness.unsafe_mode")
 
-# The tier below confirmed for a finding a harness proof reproduced from an
-# unsafe-mode lead. Reserved here; no finding carries it yet.
+# The tier below confirmed for a lead with no coded validator whose baseline/proof
+# difference the harness reproduced by replay (harness.lead_proof). Only a lead
+# proved while unsafe mode is on can reach it; a stored finding never carries it.
 UNSAFE_REPRODUCED = "unsafe-reproduced"
 
 # The index of unsafe runs, one JSON line per run, beside the run manifests.
