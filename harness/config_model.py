@@ -213,6 +213,10 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
     # only with the engagement_terms acknowledgement (target, operator, start, end).
     "unsafe_mode.enabled": (StrictBool, False),
+    # Skip an agent whose class tested as a controlled negative on this host and
+    # shape before (pattern_memory.known_negatives); each skip is reported. Off:
+    # known negatives are only dispatched last.
+    "pattern_memory.skip_known_failures": (StrictBool, False),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.

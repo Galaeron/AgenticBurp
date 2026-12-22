@@ -106,3 +106,35 @@ covers acceptance cases C01, C03, C04, C08 and C09 through the real callers,
 with a canned consumer and zero target sends. These establish retrieval and
 transport only. Real-model usefulness (I14) and the Burp fields and UI
 (I07/I16) remain open.
+
+## Per-host negative memory (pattern memory)
+
+`harness/pattern_memory.py` also remembers, per host, what tested as a controlled
+negative, so a later run against the same host can put that dead end last. It is
+off unless `pattern_memory.enabled` is set.
+
+- **Recorded** (`Orchestrator._confirm_step_record`): a validator result that is a
+  controlled negative (`control_outcome.is_controlled_negative`: `not_confirmed`
+  with `control_held`). An error, a skip, an inconclusive negative or a failed
+  control is never recorded. A line holds the host (lower case, port when explicit,
+  no user info), vulnerability class, the finding signature and the exchange shape
+  (method, normalized path, parameter NAMES), validator name and version
+  (`mechanism_version`), the date and a config fingerprint. It never holds a value,
+  header, evidence or summary.
+- **Stored** in `<pattern file>.negatives.jsonl` beside the pattern log
+  (`harness/pattern_memory.negatives.jsonl` by default), append-only, compacted at
+  4000 lines. At most 200 entries per host (the newest) and 90 days are read.
+- **Cleared** by a later confirmed result for the same host, class and shape.
+- **Ignored** when the config fingerprint (the effective config without the
+  `pattern_memory` section) or the validator's version changed, or the validator is
+  gone.
+- **Used** at routing (`Orchestrator._apply_known_negatives`): agents whose class has
+  a current negative for this host and shape are dispatched last. With
+  `pattern_memory.skip_known_failures: true` (default false, set in
+  `config.local.yaml`) they are left out, and each skip is a `StageOutcome`
+  (`agent:<name>`, `skipped`, "known controlled negative on this host since
+  <date> (<validator>; ...)") in the analysis' `stage_outcomes`. A forced dispatch is
+  never changed, and an analysis that skipped an agent is not stored in the
+  hypothesis cache.
+
+Tests: `harness/test_pattern_memory_negatives.py`.

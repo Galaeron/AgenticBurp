@@ -25,6 +25,9 @@ from harness.orchestrator_detect_stages import (
 )
 from harness.orchestrator_helpers import log
 
+# The reason prefix of an agent skipped for a known negative on the host.
+KNOWN_NEGATIVE_REASON = "known controlled negative"
+
 # Response fields a cache hit never replays: they belong to this call.
 _CALL_FIELDS = {"effort_spent_tokens", "effort_usage_complete", "effort_budget_remaining",
                 "effort_budget_warning", "summary", "engagement_id", "captured_principal_id",
@@ -207,6 +210,8 @@ class DetectInferenceMixin(DetectHost):
             if not args.force_agents:
                 dispatch, agent_skips, hardening_keys = self._apply_hardening_reuse(
                     args.exchange, dispatch, args.run_context, ctx.engagement_partition)
+                dispatch, memory_skips = self._apply_known_negatives(args.exchange, dispatch)
+                agent_skips.extend(memory_skips)
             # Live activity feed: announce what this analysis is about to do so a UI can
             # render it in real time. Never fails into the analysis.
             from harness import activity_feed
@@ -288,6 +293,45 @@ class DetectInferenceMixin(DetectHost):
                     reason = f"{reason}; pattern_memory added {pattern_agents} for a familiar shape"
         return dispatch, reason
 
+    def _apply_known_negatives(self, exchange, dispatch: list[str]) -> tuple[list[str], list]:
+        """Order last (or, with pattern_memory.skip_known_failures, leave out) the agents
+        whose class tested as a controlled negative on this host and request shape.
+
+        Reads the host's negative memory only when pattern_memory.enabled. An entry
+        recorded under another config fingerprint or validator version is ignored
+        (pattern_memory.known_negatives). Returns (dispatch, skips): one StageOutcome
+        (status "skipped") per left-out agent, naming the date the negative was
+        recorded, so a skip is never silent."""
+        pm_cfg = self.settings.pattern_memory
+        if not pm_cfg.enabled or not dispatch:
+            return dispatch, []
+        from harness import pattern_memory
+        from harness.categories import canonicalize
+        entries = pattern_memory.known_negatives(
+            exchange.url, pattern_memory.shape_of(exchange),
+            path=pattern_memory.negatives_path(pm_cfg.path or pattern_memory.DEFAULT_PATH),
+            config_fingerprint=pattern_memory.memory_config_fingerprint(self.config),
+            validator_versions=pattern_memory.registry_versions(
+                getattr(self, "validator_registry", None)))
+        known: dict[str, dict] = {}
+        for entry in entries:  # newest first: keep each agent's latest negative
+            vc = entry.get("vulnerability_class") or ""
+            known.setdefault(canonicalize(vc) or vc, entry)
+        negative = [a for a in dispatch if a in known]
+        if not negative:
+            return dispatch, []
+        kept = [a for a in dispatch if a not in known]
+        if not pm_cfg.skip_known_failures:
+            return kept + negative, []
+        skips = [StageOutcome(
+            name=f"agent:{agent}", status="skipped",
+            reason=(f"{KNOWN_NEGATIVE_REASON} on this host since {known[agent].get('date')} "
+                    f"({known[agent].get('validator')}; pattern_memory.skip_known_failures)"))
+            for agent in negative]
+        log.info("pattern memory skipped %d agent(s) with a known negative on this host: %s",
+                 len(negative), ", ".join(negative))
+        return kept, skips
+
     async def _run_dispatch(self, args: AnalyzeArgs, ctx: AnalyzeContext,
                             dispatch: list[str]) -> list[AgentReport]:
         """Run the dispatched agents: a first batch, then the rest unless it ends early."""
@@ -330,7 +374,8 @@ class DetectInferenceMixin(DetectHost):
         if key.enabled and not any(
                 getattr(o, "status", "") == "failed" for o in stage_outcomes) and not any(
                 report.raw_error for report in reports) and not any(
-                (o.reason or "").startswith("already analysed") for o in agent_skips):
+                (o.reason or "").startswith(("already analysed", KNOWN_NEGATIVE_REASON))
+                for o in agent_skips):
             # Only the pre-proof half is stored (put_hypothesis refuses anything proof-shaped).
             cache.get_cache().put_hypothesis(
                 args.exchange,

@@ -312,6 +312,7 @@ class PackageRegistryChecksSettings(BaseModel):
 class PatternMemorySettings(BaseModel):
     enabled: bool
     path: str | None
+    skip_known_failures: bool
 
 
 class PrivacySettings(BaseModel):
