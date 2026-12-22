@@ -14,7 +14,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from harness import evidence_ledger, run_context
+from harness import evidence_ledger, run_context, run_context_sessions
 from harness.run_context import ExecutionOutcome, RunContext, TargetTransport, TransportHealth
 
 EXPIRED_EVENT = ("session alice expired: its credentials were rejected by the health probe; "
@@ -229,7 +229,7 @@ def _route_specific_401():
         return outs, probes_in_window
 
     try:
-        with patch.object(run_context, "_clock", clock):
+        with patch.object(run_context_sessions, "_clock", clock):
             outs, probes_in_window = asyncio.run(go())
         return {"statuses": [o.status for o in outs], "health": ctx.sessions.get("s1").health,
                 "probes_in_window": probes_in_window, "probes": srv.count("/whoami"),
@@ -375,7 +375,7 @@ class RouteCircuitTests(unittest.TestCase):
             if status >= 500:
                 state.errors_5xx += 1
                 if state.errors_5xx >= threshold:
-                    state.open, state.opened_at = True, run_context._clock()
+                    state.open, state.opened_at = True, run_context_sessions._clock()
         state = {"n": 0}
 
         def respond(path, auth, s):
@@ -410,7 +410,7 @@ class RouteCircuitTests(unittest.TestCase):
             await ctx.aclose()
             return outs
 
-        with patch.object(run_context, "_clock", clock):
+        with patch.object(run_context_sessions, "_clock", clock):
             outs = asyncio.run(go())
         self.assertEqual(outs["opened"], ["ok"] * 8 + ["route_unavailable"])
         self.assertEqual(outs["before_cooldown"], "route_unavailable")

@@ -429,7 +429,7 @@ class AddressPinTests(unittest.TestCase):
     def test_unpinned_router_sends_are_detected(self):
         """Fault injection: the router's client connects by name again."""
         self._visit_pinned(headers=None, extra_patches=[
-            patch("harness.run_context._pinned_backend", return_value=None)])
+            patch("harness.run_context_destination._pinned_backend", return_value=None)])
         self.assertTrue(self.internal.got,
                         "an unpinned router no longer reaches the rebound address -- vacuous")
 

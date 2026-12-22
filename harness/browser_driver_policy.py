@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from harness.run_context import ScopePolicy
+from harness.run_context_scope import ScopePolicy
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import cost
     from harness.run_context import RequestBudget

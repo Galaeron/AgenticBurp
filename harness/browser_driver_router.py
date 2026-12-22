@@ -15,7 +15,7 @@ from harness.browser_driver_policy import (
     evaluate_browser_request, is_cancelled,
 )
 from harness.browser_driver_uploads import _HELD_READS
-from harness.run_context import ScopePolicy
+from harness.run_context_scope import ScopePolicy
 
 log = logging.getLogger("harness.browser_driver")
 
@@ -406,7 +406,7 @@ class _IdentityRouter:
     async def _send(self, url: str, method: str, request_headers: dict, body, hop_cookies: dict):
         """One request the browser asked for, sent through the run's pinned
         client. The identity's headers and cookies go only to the exact run origin."""
-        from harness.run_context import _target_client
+        from harness import run_context_destination
         exact = ScopePolicy.origin_of(url) == self.run_origin
         headers = {k: v for k, v in request_headers.items()
                    if k.lower() not in _UNFORWARDED_REQUEST_HEADERS and not k.startswith(":")}
@@ -425,7 +425,7 @@ class _IdentityRouter:
         profile = self.tls.profile_for(url)
         client = self._clients.get(profile.pool_key)
         if client is None:
-            client = self._clients[profile.pool_key] = _target_client(
+            client = self._clients[profile.pool_key] = run_context_destination._target_client(
                 verify=profile.context, timeout=self.timeout_s, http2=False, pins=self.pins)
         client.cookies.clear()   # the browser's jar is the only cookie store
         return await client.send(client.build_request(method, url, headers=headers,

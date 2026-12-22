@@ -1,13 +1,13 @@
 """Guard for the runtime split: run_context, ollama_client and browser_driver are each a
-facade over sibling modules, and a patch on the facade must reach every caller exactly as
-when each was one module.
+facade over sibling modules that re-exports every sibling name.
 
-ollama_client's and browser_driver's siblings (alias None in FACADES) never import the facade:
-they import their owner modules, so a patch that must reach a sibling's own call goes on the
-owner. Their checks are that no sibling loads the facade and that every name tests patch on the
-facade is read by the facade's own code.
+Every sibling (alias None in FACADES) never imports its facade: it imports the modules that
+own the names it reads, so a patch that must reach a sibling's own call goes on the owner
+(run_context_sessions._clock, run_context_destination._target_client, the browser router's
+script budgets, ...). The checks are that no sibling loads the facade, that every name tests
+patch on the facade is read by the facade's own code, and reach tests that patch the owners.
 
-The contract: a sibling ends with `from harness import <facade> as <alias>` and reads, at call
+The alias contract below is kept as a checker (exercised on a synthetic spec): a sibling ends with `from harness import <facade> as <alias>` and reads, at call
 time, every name a test patches on the facade, and every facade name it does not bind itself,
 as `<alias>.<name>`. A sibling that copied a name at import (`from harness.run_context import
 _clock`) would keep the old object after `patch.object(run_context, "_clock", ...)`. The static
@@ -38,11 +38,13 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 from harness import browser_driver, browser_driver_router, ollama_client, run_context
+from harness import run_context_destination, run_context_sessions, security
 
 HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 FACADES = {
-    "run_context": ("_rc", ("run_context_sessions", "run_context_requests", "run_context_destination")),
+    "run_context": (None, ("run_context_scope", "run_context_sessions", "run_context_requests",
+                           "run_context_destination")),
     "ollama_client": (None, ("ollama_client_errors", "ollama_client_context", "ollama_client_wire",
                                        "ollama_client_window_guard")),
     "browser_driver": (None, ("browser_driver_policy", "browser_driver_router", "browser_driver_uploads")),
@@ -50,24 +52,30 @@ FACADES = {
 # What the test suite patched on each facade when the split landed; the live scan must
 # still find at least these (a check that the scan itself works).
 KNOWN_PATCHED = {
-    "run_context": {"TRANSPORT_CONTROLLED_HEADERS", "_clock", "_default_resolver",
-                    "_drop_transport_controlled", "_pinned_backend", "_target_client",
-                    "is_credential_header", "is_identity_credential_header",
-                    "standalone_context", "transport_for"},
+    "run_context": {"TRANSPORT_CONTROLLED_HEADERS", "_drop_transport_controlled",
+                    "is_credential_header", "standalone_context", "transport_for"},
     "ollama_client": {"MAX_TIMEOUT_RETRIES", "OllamaTransientError",
                       "_DROPPED_CONNECTION_ERRORS", "_MAX_TRANSIENT_RETRIES", "_backoff_sleep",
                       "_cancellation_requested", "_is_transient_status", "_strip_inline_thinking"},
     "browser_driver": {"_ROUTE_DRAIN_SECONDS", "available", "default_driver", "playwright_available"},
 }
 BUILTINS = set(dir(builtins))
+# Functions of a sibling that import their facade at call time, never at import:
+# CaseRun.target_transport builds the facade's TargetTransport over the case view.
+LOCAL_FACADE_IMPORTS = {"run_context": ("target_transport",)}
 
 
 def _source(name: str) -> str:
     return (HARNESS / f"{name}.py").read_text(encoding="utf-8-sig")
 
 
-def alias_import(facade: str) -> str:
-    return f"from harness import {facade} as {FACADES[facade][0]}"
+# The alias form of the contract, which no facade uses now: the checker's negative controls
+# run on this synthetic spec.
+ALIAS_SPEC = ("_rc", ("run_context_sessions", "run_context_requests", "run_context_destination"))
+
+
+def alias_import(facade: str, alias: str | None = None) -> str:
+    return f"from harness import {facade} as {alias or FACADES[facade][0]}"
 
 
 def top_level_definitions(source: str) -> set[str]:
@@ -162,21 +170,29 @@ def patched_names(facade: str) -> set[str]:
 # The contract checkers
 # ---------------------------------------------------------------------------
 
-def facade_violations(source: str, facade: str, patched: set[str]) -> list[str]:
+def facade_violations(source: str, facade: str, patched: set[str], spec=None) -> list[str]:
     """What breaks the facade contract in one sibling's source:
     - a function or class body that reads a patched name bare, or a name the sibling
       does not bind itself (it lives on the facade), or declares `global`;
     - a runtime import of the facade or of another sibling, other than the bound-last
       alias import;
     - an alias import that is not the sibling's last statement."""
-    alias, siblings = FACADES[facade]
+    alias, siblings = spec or FACADES[facade]
     problems = []
     tree = ast.parse(source)
     if alias is None:
+        # Annotation-only imports never run; a function-local import binds at call time
+        # (a patch still reaches it) and is allowed only where LOCAL_FACADE_IMPORTS names it.
+        guarded = {id(n) for st in tree.body if isinstance(st, ast.If)
+                   and ast.unparse(st.test) == "TYPE_CHECKING" for n in ast.walk(st)}
+        local = {id(n): fn.name for fn in ast.walk(tree)
+                 if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in ast.walk(fn)}
         return [f"line {n.lineno}: imports the facade" for n in ast.walk(tree)
-                if (isinstance(n, ast.ImportFrom) and (n.module == f"harness.{facade}" or (
+                if id(n) not in guarded
+                and local.get(id(n)) not in LOCAL_FACADE_IMPORTS.get(facade, ())
+                and ((isinstance(n, ast.ImportFrom) and (n.module == f"harness.{facade}" or (
                     n.module == "harness" and any(a.name == facade for a in n.names))))
-                or (isinstance(n, ast.Import) and any(a.name == f"harness.{facade}" for a in n.names))]
+                     or (isinstance(n, ast.Import) and any(a.name == f"harness.{facade}" for a in n.names)))]
     binds = runtime_bindings(source)
 
     def walk(table, prefix=""):
@@ -204,22 +220,23 @@ def facade_violations(source: str, facade: str, patched: set[str]) -> list[str]:
             problems.append(f"line {n.lineno}: from {n.module} import (binds facade names at import)")
         elif isinstance(n, ast.ImportFrom) and n.module == "harness":
             for a in n.names:
-                if a.name in siblings or (a.name == facade and ast.unparse(n) != alias_import(facade)):
+                if a.name in siblings or (a.name == facade and ast.unparse(n) != alias_import(facade, alias)):
                     problems.append(f"line {n.lineno}: {ast.unparse(n)}")
         elif isinstance(n, ast.Import):
             for a in n.names:
                 if a.name in own:
                     problems.append(f"line {n.lineno}: import {a.name}")
-    if not tree.body or ast.unparse(tree.body[-1]) != alias_import(facade):
-        problems.append(f"the last statement must be `{alias_import(facade)}` (import order)")
-    elif sum(ast.unparse(st) == alias_import(facade) for st in tree.body) != 1:
-        problems.append(f"`{alias_import(facade)}` appears more than once")
+    wanted = alias_import(facade, alias)
+    if not tree.body or ast.unparse(tree.body[-1]) != wanted:
+        problems.append(f"the last statement must be `{wanted}` (import order)")
+    elif sum(ast.unparse(st) == wanted for st in tree.body) != 1:
+        problems.append(f"`{wanted}` appears more than once")
     return problems
 
 
-def missing_on_facade(source: str, facade: str, module) -> list[str]:
+def missing_on_facade(source: str, facade: str, module, alias: str | None = None) -> list[str]:
     """`<alias>.<name>` reads of a name the facade does not have (a typo or an unexported name)."""
-    alias = FACADES[facade][0]
+    alias = alias or FACADES[facade][0]
     return sorted({n.attr for n in ast.walk(ast.parse(source))
                    if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                    and n.value.id == alias and not hasattr(module, n.attr)})
@@ -398,43 +415,52 @@ class FacadeShapeTests(unittest.TestCase):
 class ContractCheckerNegativeControls(unittest.TestCase):
     """The checkers must flag each way a sibling can bind a facade name at import."""
 
-    def check(self, source, facade="run_context"):
-        return facade_violations(source, facade, patched_names(facade))
+    def check(self, source, facade="run_context", spec=ALIAS_SPEC):
+        patched = patched_names(facade) | ({"_clock", "_default_resolver"} if spec else set())
+        return facade_violations(source, facade, patched, spec)
 
     def test_an_import_bound_copy_is_flagged(self):
-        found = self.check(BOUND_AT_IMPORT + f"\n{alias_import('run_context')}\n")
+        found = self.check(BOUND_AT_IMPORT + f"\n{alias_import('run_context', '_rc')}\n")
         self.assertTrue(any("from harness.run_context import" in p for p in found), found)
         self.assertTrue(any("reads patched _clock bare" in p for p in found), found)
 
     def test_a_local_copy_of_a_patched_name_is_flagged(self):
-        found = self.check(f"_clock = None\n\ndef f():\n    return _clock()\n\n{alias_import('run_context')}\n")
+        found = self.check(f"_clock = None\n\ndef f():\n    return _clock()\n\n{alias_import('run_context', '_rc')}\n")
         self.assertTrue(any("reads patched _clock bare" in p for p in found), found)
 
     def test_a_global_rebinding_is_flagged(self):
-        found = self.check(f"def f(c):\n    global _clock\n    _clock = c\n\n{alias_import('run_context')}\n")
+        found = self.check(f"def f(c):\n    global _clock\n    _clock = c\n\n{alias_import('run_context', '_rc')}\n")
         self.assertTrue(any("`global _clock`" in p for p in found), found)
 
     def test_a_facade_import_at_the_top_is_flagged(self):
-        found = self.check(f"{alias_import('run_context')}\n\ndef f():\n    return _rc._clock()\n")
+        found = self.check(f"{alias_import('run_context', '_rc')}\n\ndef f():\n    return _rc._clock()\n")
         self.assertTrue(any("last statement" in p for p in found), found)
 
     def test_importing_another_sibling_is_flagged(self):
         found = self.check(f"from harness.run_context_sessions import SessionManager\n\n"
-                           f"def f():\n    return SessionManager()\n\n{alias_import('run_context')}\n")
+                           f"def f():\n    return SessionManager()\n\n{alias_import('run_context', '_rc')}\n")
         self.assertTrue(any("from harness.run_context_sessions import" in p for p in found), found)
 
-    def test_a_real_sibling_mutated_back_to_a_bare_patched_read_is_flagged(self):
-        source = _source("run_context_destination")
-        self.assertIn("resolver or _rc._default_resolver", source)
-        found = self.check(source.replace("resolver or _rc._default_resolver", "resolver or _default_resolver", 1))
-        self.assertEqual(found, ["AddressPins.__init__: reads patched _default_resolver bare, "
-                                 "not as _rc._default_resolver"])
+    def test_a_local_facade_import_outside_the_named_functions_is_flagged(self):
+        source = _source("run_context_requests")
+        self.assertEqual(self.check(source, spec=None), [])
+        renamed = source.replace("def target_transport(self)", "def other_transport(self)", 1)
+        found = self.check(renamed, spec=None)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("imports the facade", found[0])
 
-    def test_a_real_sibling_mutated_to_load_its_facade_is_flagged(self):
+    def test_run_context_destination_mutated_to_load_its_facade_is_flagged(self):
+        source = _source("run_context_destination")
+        self.assertEqual(self.check(source, spec=None), [])
+        found = self.check(source + "\n\nfrom harness import run_context as _rc  # noqa: E402\n", spec=None)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("imports the facade", found[0])
+
+    def test_browser_driver_uploads_mutated_to_load_its_facade_is_flagged(self):
         source = _source("browser_driver_uploads")
-        self.assertEqual(self.check(source, "browser_driver"), [])
+        self.assertEqual(self.check(source, "browser_driver", None), [])
         found = self.check(source + "\n\nfrom harness import browser_driver as _bd  # noqa: E402\n",
-                           "browser_driver")
+                           "browser_driver", None)
         self.assertEqual(len(found), 1, found)
         self.assertIn("imports the facade", found[0])
 
@@ -442,7 +468,8 @@ class ContractCheckerNegativeControls(unittest.TestCase):
         self.assertEqual(self.check(READ_THROUGH_FACADE), [])
 
     def test_an_unexported_facade_read_is_flagged(self):
-        self.assertEqual(missing_on_facade("def f():\n    return _rc._no_such_name\n", "run_context", run_context),
+        self.assertEqual(missing_on_facade("def f():\n    return _rc._no_such_name\n", "run_context", run_context,
+                                           "_rc"),
                          ["_no_such_name"])
 
     def test_the_bytecode_check_sees_a_bare_load(self):
@@ -463,20 +490,23 @@ class ContractCheckerNegativeControls(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class RunContextReachTests(unittest.TestCase):
+    """Each name a sibling or the facade's own code reads is patched on its owner."""
+
     def test_clock_patch_reaches_the_route_circuit(self):
         health = run_context.TransportHealth()
         key = health.route_key("GET", "http://app.test/api/x")
-        with patch.object(run_context, "_clock", return_value=1000.0):
+        with patch.object(run_context_sessions, "_clock", return_value=1000.0):
             health.route_observed(key, 500, threshold=1)
         self.assertEqual(health._routes[key].opened_at, 1000.0)
-        with patch.object(run_context, "_clock", return_value=1005.0):
+        with patch.object(run_context_sessions, "_clock", return_value=1005.0):
             self.assertTrue(health.route_blocked(key, cooldown=10.0))
-        with patch.object(run_context, "_clock", return_value=1011.0):
+        with patch.object(run_context_sessions, "_clock", return_value=1011.0):
             self.assertFalse(health.route_blocked(key, cooldown=10.0), "the half-open probe is admitted")
 
     def test_clock_negative_control_a_module_bound_at_import_misses_the_patch(self):
         bound, through = synthetic_module(BOUND_AT_IMPORT), synthetic_module(READ_THROUGH_FACADE)
-        with patch.object(run_context, "_clock", return_value=-1.0):
+        # patch.multiple, so the patched-name scan does not count this synthetic control.
+        with patch.multiple(run_context, _clock=MagicMock(return_value=-1.0)):
             self.assertNotEqual(bound.now(), -1.0)
             self.assertEqual(through.now(), -1.0)
 
@@ -485,7 +515,7 @@ class RunContextReachTests(unittest.TestCase):
         sessions.register("s1", "alice", {"Authorization": "Bearer a"},
                           allowed_origins={"http://app.test"})
         self.assertEqual(sessions.bind_headers({"Authorization": "Bearer a"}), ("s1", {}))
-        with patch.object(run_context, "is_identity_credential_header", return_value=False) as mock:
+        with patch.object(security, "is_identity_credential_header", return_value=False) as mock:
             self.assertEqual(sessions.bind_headers({"Authorization": "Bearer a"}),
                              (None, {"Authorization": "Bearer a"}))
         self.assertTrue(mock.called)
@@ -493,14 +523,14 @@ class RunContextReachTests(unittest.TestCase):
     def test_target_client_patch_reaches_the_session_client(self):
         sentinel = object()
         session = run_context.ManagedSession("s1", "alice")
-        with patch.object(run_context, "_target_client", return_value=sentinel) as mock:
+        with patch.object(run_context_destination, "_target_client", return_value=sentinel) as mock:
             self.assertIs(session.client(5.0), sentinel)
         self.assertTrue(mock.called)
 
     def test_default_resolver_patch_reaches_address_pins(self):
         def fake(host):
             return "10.9.8.7"
-        with patch.object(run_context, "_default_resolver", fake):
+        with patch.object(run_context_destination, "_default_resolver", fake):
             pins = run_context.AddressPins()
             self.assertIs(pins.resolver, fake)
             self.assertEqual(asyncio.run(pins.address_for("app.test")), "10.9.8.7")
@@ -509,16 +539,32 @@ class RunContextReachTests(unittest.TestCase):
     def test_default_resolver_negative_control_a_module_bound_at_import_misses_the_patch(self):
         bound, through = synthetic_module(BOUND_AT_IMPORT), synthetic_module(READ_THROUGH_FACADE)
         marker = object()
-        with patch.object(run_context, "_default_resolver", marker):
+        with patch.multiple(run_context, _default_resolver=marker):
             self.assertIsNot(bound.resolver(), marker)
             self.assertIs(through.resolver(), marker)
 
     def test_pinned_backend_patch_reaches_the_target_client(self):
         pins = run_context.AddressPins(resolver=lambda host: "10.9.8.7")
-        with patch.object(run_context, "_pinned_backend", wraps=run_context._pinned_backend) as mock:
+        with patch.object(run_context_destination, "_pinned_backend",
+                          wraps=run_context_destination._pinned_backend) as mock:
             client = run_context._target_client(verify=False, timeout=1.0, http2=False, pins=pins)
         try:
             mock.assert_called_once_with(pins)
+        finally:
+            asyncio.run(client.aclose())
+
+    def test_control_a_facade_patch_does_not_reach_the_siblings(self):
+        health = run_context.TransportHealth()
+        key = health.route_key("GET", "http://app.test/api/x")
+        session = run_context.ManagedSession("s1", "alice")
+        sentinel = object()
+        with patch.multiple(run_context, _clock=MagicMock(return_value=-5.0),
+                            _target_client=MagicMock(return_value=sentinel)):
+            health.route_observed(key, 500, threshold=1)
+            client = session.client(5.0)
+        try:
+            self.assertNotEqual(health._routes[key].opened_at, -5.0)
+            self.assertIsNot(client, sentinel)
         finally:
             asyncio.run(client.aclose())
 
