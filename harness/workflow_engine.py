@@ -368,7 +368,7 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
                 # Preserve dependency records: later normal steps are emitted as blocked.
                 continue
     finally:
-        from harness import run_handoff
+        from harness import run_changes
         for cleanup_id in reversed(result.cleanup_registered):
             cleanup = by_id[cleanup_id]
             sr = await run_step(cleanup, is_cleanup=True, restore_ref=f"{workflow.id}:{cleanup.id}")
@@ -379,7 +379,7 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
             # The writes this cleanup undoes are restored, or loudly not.
             undone = [s.artifact_id for s in result.steps
                       if s.step_id in cleanup.prerequisites and s.status == StepStatus.PASSED]
-            run_handoff.mark_restore(
+            run_changes.mark_restore(
                 run_context, undone,
                 ok=(sr.status == StepStatus.CLEANED
                     and (sr.status_code is None or 200 <= sr.status_code < 300)),

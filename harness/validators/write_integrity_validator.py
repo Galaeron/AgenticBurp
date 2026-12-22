@@ -35,7 +35,7 @@ Every case follows one order:
   5. restore in ``finally`` (shielded from cancellation, inside
      each restore write carrying TypedRequest.restore_ref): DELETE each created object and verify it is gone,
      or write the snapshot value back and verify the object matches it; the
-     outcome is recorded on the run's change log (run_handoff.mark_restore) and in
+     outcome is recorded on the run's change log (run_changes.mark_restore) and in
      the evidence (restore=..., restore_succeeded=...). A failed restore is a loud
      ``error`` result naming what to clean up by hand.
 
@@ -724,9 +724,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
                   f"(restore HTTP {getattr(undo, 'status', None)}) on {url}")
         try:
-            from harness import run_handoff
+            from harness import run_changes
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
-            run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
+            run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
         stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
@@ -883,9 +883,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
                   f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
         try:
-            from harness import run_handoff
+            from harness import run_changes
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
-            run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
+            run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
         stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
@@ -1096,9 +1096,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
                   f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
         try:
-            from harness import run_handoff
+            from harness import run_changes
             ids = [getattr(a, "artifact_id", "") for _, a, _ in attempts]
-            run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
+            run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
 

@@ -507,8 +507,8 @@ class TargetTransport:
                 case_ref: str = "") -> None:
         """Offer one send's outcome to the run's change log and handoff (also
         used by wire_raw's sends). Bookkeeping only; never raises."""
-        from harness import run_handoff
-        run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
+        from harness import run_changes
+        run_changes.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=case_ref_of(self.ctx) or case_ref)
 
     async def _execute(self, request: TypedRequest, *, capability: str,
@@ -916,7 +916,7 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
 # ---------------------------------------------------------------------------
 
 def _new_change_log(run_id: str):
-    from harness.run_handoff import ChangeLog
+    from harness.run_changes import ChangeLog
     return ChangeLog(run_id)
 
 
@@ -986,7 +986,7 @@ class RunContext:
     # docs/PROTECTED_ROUTES.md patterns), set with the run's ownership. The write
     # checks match them alongside config authz.protected_paths. Empty: none declared.
     protected_paths: list = field(default_factory=list, repr=False, compare=False)
-    # HU-5: the run's target change log (run_handoff.ChangeLog; every non-read send
+    # HU-5: the run's target change log (run_changes.ChangeLog; every non-read send
     # that ended 2xx, in memory) and its handoff (run_handoff.RunHandoff, attached
     # by the server per job; None: no handoff is kept). Bookkeeping only.
     change_log: object = field(default=None, repr=False, compare=False)

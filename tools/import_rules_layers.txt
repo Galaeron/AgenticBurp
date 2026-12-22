@@ -103,6 +103,7 @@ harness.store*
 harness.browser_driver*
 harness.ffuf_runner
 harness.resource_governor
+harness.run_changes
 harness.run_context*
 harness.run_queue
 harness.run_tokens
