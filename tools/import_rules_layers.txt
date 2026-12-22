@@ -105,6 +105,7 @@ harness.store*
 [run]
 # The run's policy executor and every way it reaches the target.
 harness.browser_driver*
+harness.egress_proxy
 harness.ffuf_runner
 harness.resource_governor
 harness.run_changes
@@ -120,6 +121,7 @@ harness.target_request_policy
 harness.tls_policy
 harness.tool_proxy
 harness.tool_runner
+harness.tool_runner_sandbox
 harness.tool_runner_tags
 harness.tool_runner_tree
 harness.transport_inventory

@@ -356,6 +356,7 @@ class RunsSettings(BaseModel):
 
 class SecuritySettings(BaseModel):
     pin_connect_address: bool
+    tool_egress_proxy: bool
 
 
 class ServerSettings(BaseModel):

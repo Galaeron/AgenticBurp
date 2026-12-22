@@ -300,6 +300,11 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         from harness import engagement_terms
         engagement_terms.set_default(
             engagement_terms.EngagementTerms.from_section(self.settings.engagement_terms))
+        # Tool containers behind the egress-proxy allowlist (off by default); the
+        # decision lines go beside the run's other artifacts.
+        from harness import run_handoff, tool_runner_sandbox
+        tool_runner_sandbox.configure(enabled=self.settings.security.tool_egress_proxy,
+                                      log_dir=run_handoff.output_dir_for(self.settings))
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
