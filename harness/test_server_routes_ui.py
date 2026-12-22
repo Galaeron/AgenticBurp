@@ -6,6 +6,7 @@ investigation itself is a stub that waits to be cancelled; no target or provider
 import asyncio
 import copy
 import json
+import re
 import time
 import unittest
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from pathlib import Path
 
-from harness import activity_feed, events, run_manifest, server_app, server_routes_ui, store
+from harness import activity_feed, events, run_manifest, server_app, server_routes_ui, store, unsafe_mode
 from harness.instrumentation import RunInstrumentation
 from harness.models import Finding, HttpExchange
 from harness.test_pairing_contract import PairingCallerTests
@@ -90,7 +91,11 @@ class WebUiRouteTests(unittest.TestCase):
     # -- the page --------------------------------------------------------------
 
     def test_the_page_is_public_static_and_locked_down(self):
-        for path, media in (("/ui", "text/html"), ("/ui/app.js", "text/javascript"), ("/ui/app.css", "text/css")):
+        media_of = {".js": "text/javascript", ".css": "text/css"}
+        files = [(path, media_of.get(Path(name).suffix, "text/html"))
+                 for path, (name, _) in server_routes_ui.UI_FILES.items()]
+        self.assertGreater(len(files), 3, "the scripts are served one file per view")
+        for path, media in files:
             with self.subTest(path=path):
                 reply = self.client.get(path)
                 self.assertEqual(reply.status_code, 200)
@@ -101,10 +106,25 @@ class WebUiRouteTests(unittest.TestCase):
                 self.assertNotIn("unsafe-inline", csp)
                 self.assertEqual(reply.headers["x-content-type-options"], "nosniff")
                 self.assertNotIn("synthetic-r02-token", reply.text)
-        # The script never parses server data as HTML.
-        script = self.client.get("/ui/app.js").text
-        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-            self.assertNotIn(sink, script)
+        # No script parses server data as HTML.
+        for name in server_routes_ui.UI_SCRIPTS:
+            script = self.client.get(f"/ui/{name}").text
+            for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
+                         "new Function", "DOMParser"):
+                with self.subTest(script=name, sink=sink):
+                    self.assertNotIn(sink, script)
+        # The page loads exactly the served scripts, in order, and no inline script.
+        page = self.client.get("/ui").text
+        self.assertEqual(re.findall(r'<script src="/ui/([^"]+)" defer></script>', page), list(server_routes_ui.UI_SCRIPTS))
+        self.assertEqual(page.count("<script"), len(server_routes_ui.UI_SCRIPTS))
+        # Control: a script the page does not list is not served.
+        self.assertEqual(self.client.get("/ui/other.js").status_code, 401)
+
+    def test_the_script_split_keeps_each_file_small(self):
+        for name in server_routes_ui.UI_SCRIPTS:
+            with self.subTest(script=name):
+                lines = (server_routes_ui.UI_DIR / name).read_text(encoding="utf-8").count("\n")
+                self.assertLess(lines, 800)
 
     def test_public_reads_are_exactly_the_static_files(self):
         self.assertEqual(set(server_routes_ui.UI_FILES), {p for p in server_app._PUBLIC_READS if p.startswith("/ui")})
@@ -270,12 +290,14 @@ class WebUiRouteTests(unittest.TestCase):
 
     # -- the run manager ---------------------------------------------------------------
 
-    def _past_run(self, run_id, *, profile="laptop", secret=None):
-        """A run an earlier server process (or the CLI) wrote: its manifest and handoff only."""
+    def _past_run(self, run_id, *, profile="laptop", secret=None, unsafe=None):
+        """A run an earlier server process (or the CLI) wrote: its manifest and handoff only.
+        `unsafe`, when given, is the acknowledgement its manifest records."""
         out = Path(self.server.config["runs"]["output_dir"])
         config = {"operating_profile": profile,
                   **({"password": secret, "note": "token synthetic-r02-token"} if secret else {})}
         (out / f"{run_id}.json").write_text(json.dumps({
+            "unsafe_mode": unsafe_mode.manifest_block(unsafe),
             "schema_version": 1, "run_id": run_id, "target_identifier": HOST, "config": config,
             "started_at": 1000.0, "finished_at": 1090.0, "completion_status": "done",
             "request_count": 42, "confirmed_issues": 1,
@@ -445,6 +467,108 @@ class WebUiRouteTests(unittest.TestCase):
         self.assertFalse(routes[("POST", "/settings")]["active"])
         self.assertFalse(routes[("GET", "/health")]["mutating"])
         self.assertNotIn(("GET", "/ui"), routes)
+
+    # -- unsafe mode -------------------------------------------------------------------
+
+    def _unsafe_on(self, **terms):
+        """The switch on with a valid acknowledgement, as config.local.yaml would set it."""
+        from harness.config_model import build_config
+        from harness.test_unsafe_mode import ack_terms, unsafe_overlay
+        set_section(self.server, "engagement_terms", ack_terms(**terms))
+        section = build_config(unsafe_overlay()).typed.unsafe_mode
+        self.server.config["unsafe_mode"] = {"enabled": True}
+        for settings in {id(s): s for s in (self.server.settings, self.server.orchestrator.settings)}.values():
+            settings.unsafe_mode = section
+
+    def overview_unsafe(self):
+        return self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_mode"]
+
+    def test_overview_says_unsafe_mode_is_off_and_why(self):
+        view = self.overview_unsafe()
+        self.assertEqual(view, {"enabled": False, "available": False, "reason": server_routes_ui.UNSAFE_OFF_REASON})
+        self.assertIn("config.local.yaml", view["reason"])
+
+    def test_overview_offers_unsafe_mode_only_with_a_valid_acknowledgement(self):
+        self._unsafe_on()
+        view = self.overview_unsafe()
+        self.assertTrue(view["enabled"] and view["available"] and view["acknowledgement_valid"])
+        self.assertEqual(view["reason"], "")
+        self.assertEqual(view["acknowledgement"]["operator"], "Synthetic Operator")
+        self.assertEqual(view["acknowledgement"]["target"], HOST)
+        # The same status /health/details gives, plus the run-start answer.
+        self.assertEqual({k: view[k] for k in ("enabled", "acknowledgement", "acknowledgement_valid", "problems")},
+                         unsafe_mode.status(self.server.settings))
+        # Control: switch on but the acknowledged start has not come: offered nowhere, with the reason.
+        from harness.test_unsafe_mode import _today
+        self._unsafe_on(start=_today(5), end=_today(30))
+        view = self.overview_unsafe()
+        self.assertTrue(view["enabled"])
+        self.assertFalse(view["available"])
+        self.assertIn("not yet valid", view["reason"])
+
+    def test_an_unsafe_start_while_off_is_refused_403_with_its_reason(self):
+        build, built = self._profile_orchestrator(active=True)
+        with patch.object(server_routes_ui, "_build_profile_orchestrator", build):
+            for path, extra in ((START, {}), (PROFILE_START, {"operating_profile": "workstation"})):
+                with self.subTest(path=path):
+                    reply = self.client.post(path, json={"base_url": f"https://{HOST}/", "unsafe_mode": True, **extra},
+                                             headers=self.auth)
+                    self.assertEqual(reply.status_code, 403, reply.text)
+                    self.assertIn("unsafe mode is off", reply.json()["detail"])
+        self.assertEqual((self.calls, self.server._INVESTIGATE_JOBS), ([], {}))
+        out = Path(self.server.config["runs"]["output_dir"])
+        self.assertFalse((out / unsafe_mode.INDEX_NAME).exists())
+
+    def test_unsafe_runs_are_marked_and_safe_runs_are_not(self):
+        self._unsafe_on()
+        unsafe_job = self.start(unsafe_mode=True)
+        safe_job = self.start()
+        self.wait_calls(2)
+        self._past_run("pastsafe1")
+        self._past_run("pastunsafe", unsafe={"target": HOST, "operator": "Synthetic Operator",
+                                             "start": "2026-12-01", "end": "2026-12-31"})
+        self._past_run("pastindexed")
+        unsafe_mode.record_run(self.server.config["runs"]["output_dir"], run_id="pastindexed", target=HOST,
+                               ack={"target": HOST, "operator": "Indexed Operator"}, kind="investigate")
+        listed = self.client.get("/ui/api/runs", headers=self.auth).json()
+        rows = {r["job_id"]: r for r in listed["jobs"] + listed["records"]}
+        marks = {k: r["unsafe_mode"] for k, r in rows.items()}
+        self.assertEqual(marks, {unsafe_job["job_id"]: True, safe_job["job_id"]: False,
+                                 "pastsafe1": False, "pastunsafe": True, "pastindexed": True})
+        self.assertEqual(rows[unsafe_job["job_id"]]["unsafe_acknowledgement"]["operator"], "Synthetic Operator")
+        self.assertIsNone(rows[safe_job["job_id"]]["unsafe_acknowledgement"])
+        self.assertEqual(rows["pastindexed"]["unsafe_acknowledgement"]["operator"], "Indexed Operator")
+        # The run detail carries the same mark, both ways.
+        for job_id, expected in ((unsafe_job["job_id"], True), (safe_job["job_id"], False),
+                                 ("pastunsafe", True), ("pastsafe1", False)):
+            with self.subTest(job_id=job_id):
+                self.assertIs(self.client.get(f"/ui/api/runs/{job_id}", headers=self.auth).json()["unsafe_mode"], expected)
+        for job in (unsafe_job, safe_job):
+            self.assertEqual(self.client.post(f"{START}/{job['job_id']}/cancel", headers=self.auth).status_code, 200)
+            self.poll(job["job_id"], "cancelled")
+
+    def test_the_unsafe_index_is_reread_only_when_it_changes(self):
+        out = Path(self.server.config["runs"]["output_dir"])
+        index = server_routes_ui.UnsafeRunIndex()
+        self.assertEqual(index.runs(out), {})
+        unsafe_mode.record_run(out, run_id="r1", target=HOST, ack={}, kind="investigate")
+        first = index.runs(out)
+        self.assertEqual(set(first), {"r1"})
+        self.assertIs(index.runs(out), first)   # unchanged file: the cached map
+        with (out / unsafe_mode.INDEX_NAME).open("a", encoding="utf-8") as f:
+            f.write("not json\n")
+        unsafe_mode.record_run(out, run_id="r2", target=HOST, ack={}, kind="analyze")
+        self.assertEqual(set(index.runs(out)), {"r1", "r2"})
+
+    def test_no_ui_route_can_change_unsafe_mode(self):
+        writes = [(m, r.path) for r in self.server.app.routes
+                  if getattr(r, "path", "").startswith("/ui") for m in (getattr(r, "methods", None) or ())
+                  if m not in {"GET", "HEAD"}]
+        self.assertEqual(writes, [("POST", server_routes_ui.PROFILE_RUN_PATH)])
+        # The profile run asks for unsafe mode only through the gated request field.
+        fields = set(server_routes_ui.ProfileRunRequest.model_fields)
+        self.assertEqual(fields - set(server_routes_ui.InvestigateRequest.model_fields), {"operating_profile"})
+        self.assertFalse(any("engagement_terms" in f for f in fields))
 
     def test_overview_and_agents(self):
         overview = self.client.get("/ui/api/overview", headers=self.auth).json()
