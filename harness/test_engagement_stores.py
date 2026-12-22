@@ -20,7 +20,7 @@ from unittest import mock
 
 import yaml
 
-from harness import data_maintenance, store, store_layout, store_maintenance
+from harness import data_maintenance, data_maintenance_cli, store, store_layout, store_maintenance
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.server_app import make_app, server_of
 
@@ -373,7 +373,7 @@ class CloseCliTests(_StoreFixture):
     def _main(self, *argv) -> tuple[int, dict]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = data_maintenance.main(list(argv))
+            code = data_maintenance_cli.main(list(argv))
         return code, json.loads(out.getvalue())
 
     def test_cli_close_requires_the_repeated_id(self):

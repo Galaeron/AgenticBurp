@@ -18,7 +18,9 @@ given a line. RULES adds the constraints a layer cannot express (two families of
 layer that must stay apart).
 
 Imports are direct ones at any nesting level, function-local and TYPE_CHECKING ones
-included. The checker also reports the numbers to keep reducing: the largest import
+included. A module-level `if __name__ == "__main__":` block does not count: it runs
+only when the file is the program (the `__main__` module, a different module object),
+so its imports are an entry point's and can never close an import cycle. The checker also reports the numbers to keep reducing: the largest import
 cycle (every import), the largest cycle of the imports that run when a module is
 imported, and the modules loaded by `import harness.validators.base`.
 
@@ -94,14 +96,24 @@ def _is_type_checking(node: ast.If) -> bool:
         isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING")
 
 
+def _is_main_guard(node: ast.stmt) -> bool:
+    """A module-level `if __name__ == "__main__":` block."""
+    test = node.test if isinstance(node, ast.If) else None
+    return (isinstance(test, ast.Compare) and isinstance(test.left, ast.Name)
+            and test.left.id == "__name__" and len(test.comparators) == 1
+            and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value == "__main__")
+
+
 def _nodes(tree: ast.Module, mode: str) -> Iterable[ast.AST]:
-    """The nodes whose imports count in `mode`. RUNTIME and IMPORT_TIME skip
+    """The nodes whose imports count in `mode`. Every mode skips a module-level
+    `if __name__ == "__main__":` block. RUNTIME and IMPORT_TIME skip
     `if TYPE_CHECKING:` blocks; IMPORT_TIME also skips function bodies (class
     bodies do run)."""
+    body = [node for node in tree.body if not _is_main_guard(node)]
     if mode == ALL:
-        return ast.walk(tree)
+        return [n for node in body for n in ast.walk(node)]
     out: list[ast.AST] = []
-    todo: list[ast.AST] = list(tree.body)
+    todo: list[ast.AST] = list(body)
     while todo:
         node = todo.pop()
         if mode == IMPORT_TIME and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):

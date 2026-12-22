@@ -602,7 +602,7 @@ class LastRawReadConsumerTests(unittest.TestCase):
         return tmp / "config.yaml", tmp / "config.local.yaml"
 
     def test_retention_days_load_the_whole_config_strictly(self):
-        from harness import data_maintenance as dm
+        from harness import data_maintenance_cli as dm
         self.assertEqual(dm.configured_engagement_retention_days(*self._config_dir(None)), 0.0)
         local = "store:\n  engagement_retention_days: 7\n"
         self.assertEqual(dm.configured_engagement_retention_days(*self._config_dir(local)), 7.0)
@@ -620,7 +620,7 @@ class LastRawReadConsumerTests(unittest.TestCase):
         import io
         import json
         from unittest import mock
-        from harness import data_maintenance as dm
+        from harness import data_maintenance_cli as dm
         bad = ConfigError(["store.engagement_retention_day: unknown key"])
         out = io.StringIO()
         with mock.patch.object(config_model, "load_config", side_effect=bad), \
