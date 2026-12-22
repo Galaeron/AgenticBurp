@@ -3,11 +3,10 @@
 Finding identity (fingerprint), persistence, reads, suppressions and
 issue merges.
 
-Part of the split of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_findings.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import sqlite3
@@ -17,6 +16,8 @@ import json
 from urllib.parse import urlparse
 
 from harness.models import HttpExchange, Finding
+from harness import store_layout
+from harness import store_schema
 
 
 # Bump when finding_fingerprint's formula changes, so _connect re-fingerprints
@@ -54,7 +55,7 @@ def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: s
     fingerprint = hashlib.sha256("\x1f".join([
         host or "",
         (method or "").upper(),
-        _store._normalize_endpoint(url),
+        _normalize_endpoint(url),
         check,
         (parameter_location or "").lower(),
         # parameter_name is a case-sensitive input identity (e.g. `userId`
@@ -64,7 +65,7 @@ def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: s
         principal_id or "",
     ]).encode("utf-8")).hexdigest()
     if engagement_id:
-        return hashlib.sha256(json.dumps([_store._engagement_partition(engagement_id), fingerprint]).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([store_layout._engagement_partition(engagement_id), fingerprint]).encode()).hexdigest()
     return fingerprint
 
 
@@ -81,13 +82,13 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     """Store `findings` as sightings of run `run_id` ("" = no run named)."""
     if not findings:
         return
-    host = _store.host_of(exchange.url)
-    engagement_id = _store._engagement_partition(engagement_id)
+    host = host_of(exchange.url)
+    engagement_id = store_layout._engagement_partition(engagement_id)
     # Always record the captured principal. prior_findings_summary filters
     # by it in every partition, so storing "" for the default (host-wide) pile
     # made a site's earlier findings invisible to later analyses by the same
     # identity. The default-pile fingerprint is unchanged (dedupe/suppression).
-    captured_principal = _store.captured_principal_id(exchange)
+    captured_principal = store_layout.captured_principal_id(exchange)
     now = time.time()
     # Exact provenance. Prefer the capture driver's own id
     # (trusted transport field, not agent JSON); fall back to a stable content
@@ -96,13 +97,14 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     # bodies/headers still get distinct ids even without an explicit capture_id.
     # exchange_identity is shared with record_observation so the two
     # stay joinable; it returns the same id as before for legacy exchanges.
-    exchange_id, _ = _store.exchange_identity(exchange)
-    conn = _store._connect()
+    from harness import store_observations   # local: observations build on this module's helpers
+    exchange_id, _ = store_observations.exchange_identity(exchange)
+    conn = store_schema._connect()
     try:
         rows = []
         fingerprints = []
         for f in findings:
-            fingerprint = _store.finding_fingerprint(
+            fingerprint = finding_fingerprint(
                 host, exchange.method, exchange.url, f.vulnerability_class,
                 parameter_location=getattr(f, "parameter_location", "") or "",
                 parameter_name=getattr(f, "parameter_name", "") or "",
@@ -204,13 +206,13 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
 
     check = _check(finding.vulnerability_class)
     param = finding.parameter_name or ""
-    host = _store.host_of(exchange.url)
-    route = _store._normalize_endpoint(exchange.url)
+    host = host_of(exchange.url)
+    route = _normalize_endpoint(exchange.url)
     parts = urlsplit(exchange.url or "")
     base = f"{parts.scheme}://{parts.netloc}{parts.path}"
-    principal = _store.captured_principal_id(exchange) if principal_bound else None
-    engagement_id = _store._engagement_partition(engagement_id)
-    conn = _store._connect()
+    principal = store_layout.captured_principal_id(exchange) if principal_bound else None
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             """SELECT f.id, f.vulnerability_class, f.confirmed,
@@ -224,7 +226,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
                  AND f.engagement_id IN (?, '')""",
             (host, (exchange.method or "").upper(), exchange.url, base, len(base) + 1, base + "?",
              engagement_id)).fetchall()
-        same = [r for r in rows if _store._normalize_endpoint(r[5]) == route and _check(r[1]) == check
+        same = [r for r in rows if _normalize_endpoint(r[5]) == route and _check(r[1]) == check
                 and r[3] in (param, "") and (principal is None or r[6] == principal)]
         if accepts_class is not None:
             same = [r for r in same if r[8] == agent_name or _accepts(r[1])]
@@ -265,7 +267,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
             return 0
     finally:
         conn.close()
-    _store.persist_findings(exchange, agent_name, [finding], engagement_id=engagement_id,
+    persist_findings(exchange, agent_name, [finding], engagement_id=engagement_id,
                             run_id=run_id)
     return 1
 
@@ -285,7 +287,7 @@ def finding_observations(fingerprints: list[str] | None = None) -> dict[str, lis
     With `fingerprints` given, restricts to those; otherwise returns every
     fingerprint with at least one recorded observation.
     """
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         if fingerprints:
             placeholders = ",".join("?" for _ in fingerprints)
@@ -319,8 +321,8 @@ def prior_findings_summary(url: str, exclude_url: str | None = None, limit: int 
     more significant given what else is on this host", not to
     reconstruct full history.
     """
-    host = _store.host_of(url)
-    conn = _store._connect()
+    host = host_of(url)
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             """SELECT url, vulnerability_class, severity, confidence, summary
@@ -328,7 +330,7 @@ def prior_findings_summary(url: str, exclude_url: str | None = None, limit: int 
                AND (? IS NULL OR captured_principal_id = ?) AND url != COALESCE(?, '')
                AND vulnerability_class NOT LIKE 'potential-attack-chain:%'
                ORDER BY created_at DESC LIMIT ?""",
-            (host, _store._engagement_partition(engagement_id), captured_principal, captured_principal, exclude_url, limit),
+            (host, store_layout._engagement_partition(engagement_id), captured_principal, captured_principal, exclude_url, limit),
         ).fetchall()
     finally:
         conn.close()
@@ -352,7 +354,7 @@ def prior_findings_summary(url: str, exclude_url: str | None = None, limit: int 
     # at its source rather than trying to special-case every blocked
     # pattern this text might one day happen to also contain.
     lines = [
-        f"- [{sev}, confidence {conf:.2f}] {vclass} at {u}: {_store._strip_backticks(summary)}"
+        f"- [{sev}, confidence {conf:.2f}] {vclass} at {u}: {_strip_backticks(summary)}"
         for (u, vclass, sev, conf, summary) in rows
     ]
     return "\n".join(lines)
@@ -383,8 +385,8 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
     still tell which ones they are -- this flag controls whether they're
     in the list at all, not whether the suppressed status is visible.
     """
-    host = _store.host_of(url)
-    conn = _store._connect()
+    host = host_of(url)
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             """SELECT f.url, f.vulnerability_class, f.severity, f.confidence, f.summary,
@@ -411,7 +413,7 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
                  AND (? IS NULL OR f.captured_principal_id = ?)
                  AND (? IS NULL OR f.run_id = ?)
                ORDER BY f.created_at ASC""",
-            (_store._PROOF_IDENTITY_VERSION, host, _store._engagement_partition(engagement_id),
+            (store_schema._PROOF_IDENTITY_VERSION, host, store_layout._engagement_partition(engagement_id),
              captured_principal, captured_principal, run_id, run_id),
         ).fetchall()
     finally:
@@ -465,7 +467,7 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
              oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
              validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) in rows
     ]
-    _store._resolve_confirmation_proofs(results)
+    _resolve_confirmation_proofs(results)
     if not include_suppressed:
         results = [r for r in results if not r["suppressed"]]
     if not include_chains:
@@ -495,7 +497,7 @@ def _resolve_confirmation_proofs(results: list[dict]) -> None:
     ids = sorted({r["proof_id"] for r in pointed if r["proof_id"]})
     resolved: set[tuple[str, str]] = set()
     if ids:
-        conn = _store._connect()
+        conn = store_schema._connect()
         try:
             marks = ",".join("?" for _ in ids)
             resolved = {(pid, cid) for pid, cid in conn.execute(
@@ -543,7 +545,7 @@ def suppress_finding(fingerprint: str, reason: str = "") -> None:
     invasive change to `persist_findings`'s existing behavior and is a
     separate, deliberately-not-bundled decision for a future session.
     """
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             "INSERT OR REPLACE INTO finding_suppressions (fingerprint, reason, suppressed_at) VALUES (?, ?, ?)",
@@ -556,7 +558,7 @@ def suppress_finding(fingerprint: str, reason: str = "") -> None:
 
 def unsuppress_finding(fingerprint: str) -> bool:
     """Removes a suppression. Returns True if a row was actually removed."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         cur = conn.execute("DELETE FROM finding_suppressions WHERE fingerprint = ?", (fingerprint,))
         conn.commit()
@@ -566,7 +568,7 @@ def unsuppress_finding(fingerprint: str) -> bool:
 
 
 def is_suppressed(fingerprint: str) -> bool:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             "SELECT 1 FROM finding_suppressions WHERE fingerprint = ?", (fingerprint,)
@@ -578,7 +580,7 @@ def is_suppressed(fingerprint: str) -> bool:
 
 def list_suppressions() -> list[dict]:
     """All active suppressions, most recently suppressed first."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             "SELECT fingerprint, reason, suppressed_at FROM finding_suppressions ORDER BY suppressed_at DESC"
@@ -596,7 +598,7 @@ def record_issue_merge(host: str, source_id: str, target_id: str) -> None:
     grouping, so removing the row exactly restores the automatic split."""
     if source_id == target_id:
         raise ValueError("cannot merge an issue into itself")
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             "INSERT OR REPLACE INTO issue_merges (host, source_id, target_id, created_at) "
@@ -610,7 +612,7 @@ def record_issue_merge(host: str, source_id: str, target_id: str) -> None:
 
 def remove_issue_merge(host: str, source_id: str) -> bool:
     """Reverses a prior record_issue_merge. Returns True if a row was removed."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         cur = conn.execute(
             "DELETE FROM issue_merges WHERE host = ? AND source_id = ?", (host, source_id))
@@ -622,7 +624,7 @@ def remove_issue_merge(host: str, source_id: str) -> bool:
 
 def all_issue_merges(host: str) -> dict[str, str]:
     """{source_id: target_id} for every active merge override on `host`."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             "SELECT source_id, target_id FROM issue_merges WHERE host = ?", (host,)
@@ -630,8 +632,3 @@ def all_issue_merges(host: str) -> dict[str, str]:
     finally:
         conn.close()
     return {source_id: target_id for (source_id, target_id) in rows}
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

@@ -31,7 +31,7 @@ from unittest.mock import patch
 
 import httpx
 
-from harness import data_maintenance, evidence_ledger, evidence_redaction, security, store
+from harness import data_maintenance, evidence_ledger, evidence_redaction, security, store, store_proofs
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext, TypedRequest
 
@@ -469,7 +469,7 @@ class RedactionAssertionTests(_StoreCase):
             store.put_evidence_blob(self.SECRET_BLOB, unredacted="refuse")
         self.assertNotIn("hunter2", str(caught.exception))
         self.assertIsNone(store.get_evidence_blob(digest))
-        with patch.object(store, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
+        with patch.object(store_proofs, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
             with self.assertRaises(store.UnredactedEvidenceError):
                 store.put_evidence_blob(self.SECRET_BLOB)
             self.assertTrue(store.evidence_blob_resolves(store.put_evidence_blob(b'{"ok": true}')),
@@ -547,7 +547,7 @@ class RealCallerTests(unittest.IsolatedAsyncioTestCase):
         run_context._default_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         flags_before = store.evidence_blob_redaction_status()["unredacted_flags"]
         try:
-            with patch.object(store, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
+            with patch.object(store_proofs, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
                 outcome = await run_context.target_transport().execute(
                     TypedRequest(method="POST", url="https://a.test/login?password=url-secret-111",
                                  headers={"X-Trace": "t-1"},

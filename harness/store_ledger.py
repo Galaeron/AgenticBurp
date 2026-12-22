@@ -3,15 +3,17 @@
 ledger_events and the ledger_chain side table (the hash chain), written together in
 one transaction by persist_ledger_event.
 
-Split out of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_ledger.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import time
 import json
+from harness import store_layout
+from harness import store_schema
+from harness import store_writer
 
 
 # ---------------------------------------------------------------------------
@@ -52,7 +54,7 @@ def persist_ledger_event(event: dict, *, engagement_id: str = "",
         # float() first: the column is REAL, so the hash must cover the value read back.
         "created_at": float(event.get("created_at", time.time())),
     }
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT 1 FROM ledger_events WHERE event_id = ?",
@@ -100,8 +102,8 @@ def iter_ledger_chain_rows(db_path=None):
     store written before the hash chain existed: an event without a chain row (or a store without
     ledger_chain, or a column an older build never added) reads as the legacy
     defaults, so it verifies as "unchained legacy"."""
-    _store.drain_deferred_writes()
-    conn = _store._open_read_only(db_path)
+    store_writer.drain_deferred_writes()
+    conn = store_schema._open_read_only(db_path)
     try:
         present = {row[1] for row in conn.execute("PRAGMA table_info(ledger_events)")}
         if not present:
@@ -109,16 +111,16 @@ def iter_ledger_chain_rows(db_path=None):
         chained = bool(conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_chain'").fetchone())
         columns = []
-        for c in _store._LEDGER_CHAIN_COLUMNS:
+        for c in _LEDGER_CHAIN_COLUMNS:
             default = "0" if c == "seq" else "''"
-            if c in _store._LEDGER_CHAIN_LINK:
+            if c in _LEDGER_CHAIN_LINK:
                 columns.append(f"COALESCE(c.{c}, {default}) AS {c}" if chained else f"{default} AS {c}")
             else:
                 columns.append(f"e.{c}" if c in present else f"{default} AS {c}")
         join = " LEFT JOIN ledger_chain c ON c.event_id = e.event_id" if chained else ""
         order = "COALESCE(c.seq, 0), e.rowid" if chained else "e.rowid"
         for row in conn.execute(f"SELECT {', '.join(columns)} FROM ledger_events e{join} ORDER BY {order}"):
-            yield dict(zip(_store._LEDGER_CHAIN_COLUMNS, row))
+            yield dict(zip(_LEDGER_CHAIN_COLUMNS, row))
     finally:
         conn.close()
 
@@ -128,11 +130,11 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
     """All persisted ledger events for one finding, oldest first, as plain
     dicts shaped like LedgerEvent.to_dict() (ready for
     harness.evidence_ledger.ledger_from_store to replay)."""
-    _store.drain_deferred_writes()
-    conn = _store._connect()
+    store_writer.drain_deferred_writes()
+    conn = store_schema._connect()
     try:
         ownership = " AND engagement_id = ?" if engagement_id is not None else ""
-        params = (finding_ref, _store._engagement_partition(engagement_id)) if engagement_id is not None else (finding_ref,)
+        params = (finding_ref, store_layout._engagement_partition(engagement_id)) if engagement_id is not None else (finding_ref,)
         if captured_principal is not None:
             ownership += " AND captured_principal_id = ?"
             params += (captured_principal,)
@@ -168,15 +170,15 @@ def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | No
     `finding_refs` are dropped before querying; an empty/all-falsy
     `finding_refs` short-circuits to `{}` WITHOUT opening a connection at
     all, since there is nothing to fetch."""
-    _store.drain_deferred_writes()
+    store_writer.drain_deferred_writes()
     refs = [r for r in dict.fromkeys(finding_refs) if r]
     if not refs:
         return {}
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         placeholders = ",".join("?" for _ in refs)
         ownership = " AND engagement_id = ?" if engagement_id is not None else ""
-        params = refs + [_store._engagement_partition(engagement_id)] if engagement_id is not None else refs
+        params = refs + [store_layout._engagement_partition(engagement_id)] if engagement_id is not None else refs
         if captured_principal is not None:
             ownership += " AND captured_principal_id = ?"
             params = params + [captured_principal]
@@ -194,8 +196,3 @@ def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | No
             "provenance": json.loads(r[6] or "{}"), "created_at": r[7],
         })
     return out
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

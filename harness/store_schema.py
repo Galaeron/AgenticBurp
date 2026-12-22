@@ -3,11 +3,10 @@
 Every DDL string (run by the numbered migrations in store_migrations), the
 connect path (one-time setup per file) and the event-loop guard.
 
-Part of the split of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_schema.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import asyncio
@@ -17,6 +16,8 @@ import time
 import random
 import os
 from pathlib import Path
+from harness import store_state
+from harness import store_writer
 
 
 _SCHEMA = """
@@ -455,7 +456,7 @@ def _db_identity(conn: sqlite3.Connection) -> tuple[str, tuple] | None:
     """(absolute path, file identity) for the database `conn` is open on, or None
     when it cannot be read (no file yet, in-memory, or locked mid-setup)."""
     try:
-        st = os.stat(_store._db_path())
+        st = os.stat(store_writer._db_path())
         version = conn.execute("PRAGMA schema_version").fetchone()[0]
     except (OSError, sqlite3.Error):
         return None
@@ -466,14 +467,14 @@ def _db_identity(conn: sqlite3.Connection) -> tuple[str, tuple] | None:
     # schema_version (a fresh file reads 0).
     born = (st.st_ctime_ns if os.name == "nt"
             else getattr(st, "st_birthtime_ns", None) or int(getattr(st, "st_birthtime", 0) * 1e9))
-    return os.path.abspath(_store._db_path()), (st.st_dev, st.st_ino, born, version)
+    return os.path.abspath(store_writer._db_path()), (st.st_dev, st.st_ino, born, version)
 
 
 def timing_snapshot() -> dict:
     """Plain-data view of connection and snapshot-write timing."""
-    with _store._STATS_LOCK:
-        connect = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in _store._CONNECT_STATS.items()}
-        save = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in _store._SAVE_ENGAGEMENT_STATS.items()}
+    with store_state._STATS_LOCK:
+        connect = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in store_state._CONNECT_STATS.items()}
+        save = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in store_state._SAVE_ENGAGEMENT_STATS.items()}
     return {**connect, "save_engagement": save}
 
 
@@ -485,7 +486,7 @@ def _check_loop_guard() -> None:
     """Refuse (or record) a store connection opened on an event-loop thread.
     Async code reaches the store through asyncio.to_thread / run_in_executor, whose
     worker threads run no loop. Off unless harness.store._LOOP_GUARD is set."""
-    mode = _store._LOOP_GUARD
+    mode = store_state._LOOP_GUARD
     if not mode:
         return
     try:
@@ -493,52 +494,52 @@ def _check_loop_guard() -> None:
     except RuntimeError:
         return
     if mode == "record":
-        _store._LOOP_GUARD_HITS.append(traceback.extract_stack()[:-2])
+        store_state._LOOP_GUARD_HITS.append(traceback.extract_stack()[:-2])
         return
-    raise _store.StoreCallOnEventLoop(
+    raise StoreCallOnEventLoop(
         "store connection opened on the event-loop thread: wrap the call in asyncio.to_thread")
 
 
 def _connect() -> sqlite3.Connection:
-    _store._check_loop_guard()
+    _check_loop_guard()
     started = time.perf_counter()
     try:
-        return _store._connect_counted()
+        return _connect_counted()
     finally:
         elapsed_ms = (time.perf_counter() - started) * 1000.0
-        with _store._STATS_LOCK:
-            _store._CONNECT_STATS["connects"] += 1
-            _store._CONNECT_STATS["connect_ms"] += elapsed_ms
-            _store._CONNECT_STATS["max_connect_ms"] = max(_store._CONNECT_STATS["max_connect_ms"], elapsed_ms)
+        with store_state._STATS_LOCK:
+            store_state._CONNECT_STATS["connects"] += 1
+            store_state._CONNECT_STATS["connect_ms"] += elapsed_ms
+            store_state._CONNECT_STATS["max_connect_ms"] = max(store_state._CONNECT_STATS["max_connect_ms"], elapsed_ms)
 
 
 def _connect_counted() -> sqlite3.Connection:
     last_exc: sqlite3.OperationalError | None = None
-    for attempt in range(_store._CONNECT_MAX_ATTEMPTS):
-        conn = sqlite3.connect(_store._db_path(), timeout=10.0)
+    for attempt in range(_CONNECT_MAX_ATTEMPTS):
+        conn = sqlite3.connect(store_writer._db_path(), timeout=10.0)
         try:
-            identity = _store._db_identity(conn)
-            if identity is not None and _store._INITIALISED.get(identity[0]) == identity[1]:
+            identity = _db_identity(conn)
+            if identity is not None and store_state._INITIALISED.get(identity[0]) == identity[1]:
                 conn.execute("PRAGMA busy_timeout=10000")
-                with _store._STATS_LOCK:
-                    _store._CONNECT_STATS["skipped_initialisations"] += 1
+                with store_state._STATS_LOCK:
+                    store_state._CONNECT_STATS["skipped_initialisations"] += 1
                 return conn
             init_started = time.perf_counter()
-            _store._initialise_connection(conn)
-            after = _store._db_identity(conn)
+            _initialise_connection(conn)
+            after = _db_identity(conn)
             if after is not None:
-                with _store._INIT_LOCK:
-                    _store._INITIALISED[after[0]] = after[1]
-            with _store._STATS_LOCK:
-                _store._CONNECT_STATS["initialisations"] += 1
-                _store._CONNECT_STATS["init_ms"] += (time.perf_counter() - init_started) * 1000.0
+                with store_state._INIT_LOCK:
+                    store_state._INITIALISED[after[0]] = after[1]
+            with store_state._STATS_LOCK:
+                store_state._CONNECT_STATS["initialisations"] += 1
+                store_state._CONNECT_STATS["init_ms"] += (time.perf_counter() - init_started) * 1000.0
             return conn
         except sqlite3.OperationalError as exc:
             conn.close()
             if "locked" not in str(exc).lower():
                 raise
             last_exc = exc
-            time.sleep(_store._CONNECT_RETRY_BASE_SLEEP * (attempt + 1) + random.random() * 0.01)
+            time.sleep(_CONNECT_RETRY_BASE_SLEEP * (attempt + 1) + random.random() * 0.01)
         except BaseException:
             # Setup can fail outside SQLite's OperationalError class too.
             # Ownership transfers to the caller only after successful setup.
@@ -552,7 +553,8 @@ def _initialise_connection(conn: sqlite3.Connection) -> None:
     """Per-file connection setup: WAL, then the numbered migrations (store_migrations)."""
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=10000")
-    _store.migrate(conn)
+    from harness import store_migrations   # local: the migrations build on this module's DDL
+    store_migrations.migrate(conn)
 
 
 _PROOF_COLUMNS = (
@@ -576,13 +578,8 @@ _PROOF_SELECT = (
 def _open_read_only(db_path) -> sqlite3.Connection:
     """A read-only connection that never creates, migrates or locks the file --
     what a verifier run against a delivered copy of the store needs."""
-    _store._check_loop_guard()
-    path = Path(db_path if db_path is not None else _store._db_path())
+    _check_loop_guard()
+    path = Path(db_path if db_path is not None else store_writer._db_path())
     if not path.is_file():
         raise FileNotFoundError(f"no store at {path}")
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

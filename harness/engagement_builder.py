@@ -23,6 +23,7 @@ the fusion. Deterministic given the same live responses.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from urllib.parse import urlsplit
@@ -167,6 +168,229 @@ async def _add_form_templates(state, result, base_url, form_config, run_context,
              len(capture.skipped), len(capture.baselines))
 
 
+def _spa_view_entry(role, crawl, capture_config) -> dict:
+    """One principal's spa_navigation crawl, as `result.spa_views` lists it."""
+    return {"principal": role.principal_id(),
+            "views": len(crawl.views),
+            "exchanges": len(crawl.exchanges),
+            "refused": list(getattr(crawl, "refused", []) or []),
+            "declared": list(getattr(crawl, "declared", []) or []),
+            "guarded": list(getattr(crawl, "guarded", []) or []),
+            "probes": [{"view": p.get("view"), "names": p.get("names")}
+                       for p in getattr(crawl, "probes", None) or []],
+            **({"uploads": list(getattr(crawl, "uploads", []) or [])}
+               if capture_config.file_uploads else {}),
+            "stopped_by": crawl.stopped_by}
+
+
+async def _browser_captures(base_url: str, roles, run_context, capture_config, supplied: list,
+                            client_routes, *, per_principal: bool,
+                            extra_views) -> tuple[list[str], list[dict]]:
+    """Browser captures (driver_capture) as each crawl role, appended to `supplied` up
+    to 200 in all. Returns the errors and the spa_navigation view entries."""
+    seed_errors: list[str] = []
+    spa_views: list[dict] = []
+    if capture_config is None or not capture_config.enabled:
+        return seed_errors, spa_views
+    if run_context is None:
+        seed_errors.append("browser capture skipped: owning RunContext required")
+        return seed_errors, spa_views
+    from harness import driver_capture
+    spa = capture_config.spa_navigation
+    for role in role_crawl.crawl_roles_for(roles, per_principal):
+        if run_context.cancel.cancelled or len(supplied) >= 200:
+            break
+        try:
+            wait_ms = min(10000, max(0, capture_config.wait_ms))
+            room = min(200 - len(supplied),
+                       max(0, capture_config.max_captured))
+            if spa:
+                # Follow the app's client-side routes, recording each view's
+                # XHR/fetch calls (spa_navigation; off by default).
+                crawl = await driver_capture.crawl_spa(
+                    base_url, headers=role.norm_headers(), scope=run_context.scope,
+                    gate=run_context.gate, budget=run_context.budget,
+                    cancel=run_context.cancel, run_context=run_context, wait_ms=wait_ms, max_captured=room,
+                    max_views=max(1, capture_config.max_views),
+                    max_depth=max(0, capture_config.max_depth),
+                    declared_views=max(0, capture_config.declared_views),
+                    extra_views=extra_views,
+                    **_probe_kwargs(capture_config),
+                    # File inputs: a benign file attached, the upload held
+                    # and captured (driver_capture.file_uploads; off).
+                    **({"file_uploads": True, "max_uploads": max(
+                        0, capture_config.max_uploads)}
+                       if capture_config.file_uploads else {}))
+                supplied.extend(crawl.exchanges[:200 - len(supplied)])
+                _collect_spa_routes(client_routes, crawl)
+                spa_views.append(_spa_view_entry(role, crawl, capture_config))
+                seed_errors.extend("browser spa crawl: " + e for e in crawl.errors)
+                continue
+            observation = await driver_capture.capture_requests(
+                base_url, headers=role.norm_headers(), scope=run_context.scope,
+                gate=run_context.gate, budget=run_context.budget,
+                cancel=run_context.cancel, run_context=run_context, wait_ms=wait_ms, max_captured=room)
+            supplied.extend(observation.exchanges[:200 - len(supplied)])
+            if observation.load_error:
+                seed_errors.append("browser capture incomplete: " + observation.load_error)
+        except Exception as exc:  # boundary: error recorded in the result's errors
+            seed_errors.append("browser capture failed: " + type(exc).__name__)
+    return seed_errors, spa_views
+
+
+def _cookie_pairs(value) -> set[tuple[str, str]]:
+    pairs = set()
+    for part in str(value or "").split(";"):
+        name, sep, val = part.strip().partition("=")
+        if sep and name.strip():
+            pairs.add((name.strip(), val.strip()))
+    return pairs
+
+
+class _CaptureOwnership:
+    """Which supplied role owns a capture, judged by its identity headers and cookies."""
+
+    def __init__(self, roles) -> None:
+        self.identity_header_names = {"authorization", "cookie", "proxy-authorization",
+                                      "x-api-key", "x-auth-token"}
+        self.identity_header_names.update(k.lower() for role in roles for k in (role.headers or {}))
+        self.any_declared_cookie = {name for role in roles
+                                    for name, _ in _cookie_pairs(self.credentials(role.headers).get("cookie"))}
+
+    def credentials(self, headers) -> dict:
+        return {k.lower(): v for k, v in (headers or {}).items()
+                if k.lower() in self.identity_header_names}
+
+    def cookie_count(self, headers) -> int:
+        return len(_cookie_pairs(self.credentials(headers).get("cookie")))
+
+    def identity_cookies(self, pairs):
+        # Cookies that may identify someone: a name some supplied role declares, or
+        # a session-like name. Preference cookies (consent, language) are neither.
+        return {(n, v) for n, v in pairs
+                if n in self.any_declared_cookie or _SESSION_LIKE_COOKIE.search(n)}
+
+    def owns(self, role_headers, capture_headers) -> bool:
+        # AR-ID: a browser sends the declared session cookie next to cookies it or
+        # the server set, in any order. A role that declares cookies owns a capture
+        # carrying all of them; a role that declares none (anonymous, bearer-only)
+        # owns a capture whose cookies are all preferences, so an undeclared
+        # session is never relabelled. Every other identity header must match exactly.
+        declared, seen = self.credentials(role_headers), self.credentials(capture_headers)
+        declared_cookies = _cookie_pairs(declared.pop("cookie", ""))
+        seen_cookies = _cookie_pairs(seen.pop("cookie", ""))
+        if declared != seen:
+            return False
+        if declared_cookies:
+            return declared_cookies <= seen_cookies
+        return not self.identity_cookies(seen_cookies)
+
+
+def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[str]) -> list[tuple]:
+    """Each in-scope, same-origin supplied capture with the roles that own it (the most
+    specific declarations); the rest are recorded in `seed_errors`."""
+    from harness.models import HttpExchange
+    from harness.run_context import ScopePolicy
+    origin = ScopePolicy.origin_of(base_url)
+    ownership = _CaptureOwnership(roles)
+    seeds = []
+    for item in supplied:
+        try:
+            ex = item if isinstance(item, HttpExchange) else HttpExchange(**item)
+            if ScopePolicy.origin_of(ex.url) != origin or not scope.in_scope(ex.url):
+                seed_errors.append("capture ignored: outside engagement origin/scope")
+                continue
+            owners = [(index, r) for index, r in enumerate(roles)
+                      if ownership.owns(r.headers, ex.request_headers)]
+            if owners:
+                # The most specific declaration wins when one role's cookies are a
+                # subset of another's (e.g. session-only vs session+csrf).
+                most = max(ownership.cookie_count(r.headers) for _, r in owners)
+                owners = [(i, r) for i, r in owners if ownership.cookie_count(r.headers) == most]
+            if not owners:
+                # Header NAMES only: never a cookie or token value.
+                names = sorted(ownership.credentials(ex.request_headers)) or ["none"]
+                seed_errors.append("capture unbound: identity headers (" + ", ".join(names)
+                                   + ") match no supplied identity")
+                continue
+            seeds.append((ex, owners))
+        except (TypeError, ValueError):
+            seed_errors.append("capture ignored: invalid exchange")
+    return seeds
+
+
+def _crawl_options(seeds: list[tuple], *, per_principal: bool, discovery_ffuf: bool,
+                   discovery_ffuf_wordlist: str, discovery_ffuf_image: str,
+                   discovery_recursion_depth: int, discovery_recursion_max_requests: int) -> dict:
+    """crawl_roles' optional keywords, each passed only when it differs from its default."""
+    return {
+        **({"per_principal": True} if per_principal else {}),
+        **({"seed_paths": [urlsplit(ex.url).path for ex, _ in seeds]} if seeds else {}),
+        **({"discovery_ffuf": True} if discovery_ffuf else {}),
+        **({"discovery_ffuf_wordlist": discovery_ffuf_wordlist}
+           if discovery_ffuf_wordlist != "harness" else {}),
+        **({"discovery_ffuf_image": discovery_ffuf_image} if discovery_ffuf_image else {}),
+        **({"discovery_recursion_depth": discovery_recursion_depth,
+            "discovery_recursion_max_requests": discovery_recursion_max_requests}
+           if discovery_recursion_depth > 0 and discovery_recursion_max_requests > 0 else {}),
+    }
+
+
+def _fold_client_routes(state, result, client_routes, seeds: list[tuple]) -> None:
+    """Merge the crawl's client routes and the seeds' mined links into the state."""
+    client_routes.merge(getattr(result, "client_routes", None))
+    for ex, _owners in seeds:
+        _mine_capture_routes(client_routes, ex)
+    client_routes.finalize()
+    if client_routes.routes() or client_routes.api_links:
+        state.client_routes = client_routes
+        log.info("build_engagement: client routes %s", client_routes.summary())
+
+
+def _fuse_seeds(state, result, seeds: list[tuple], session_refs) -> None:
+    """Fold each bound supplied capture into the access matrix and the state."""
+    for ex, owners in seeds:
+        result.captured.append(ex.model_dump())
+        ep = state._ep(ex.method, engagement.normalize_path(ex.url))
+        access = next((entry for entry in result.endpoints
+                       if entry.method == ex.method and entry.path == ep.path), None)
+        if access is None:
+            access = role_crawl.EndpointAccess(method=ex.method, path=ep.path)
+            result.endpoints.append(access)
+        # The matrix row's template decides object-scoping, as ingest_role_crawl does.
+        ep.object_scoped = ep.object_scoped or access.object_scoped
+        # A supplied capture is ONE principal's observation of this
+        # operation. Record it per principal and MERGE it with the crawl's cells
+        # (another principal's cell is never overwritten); the role view is
+        # re-derived. Its time is the capture's own `captured_at` (unknown stays
+        # None, never fabricated).
+        reached = ex.response_status is not None and 200 <= ex.response_status < 300
+        for index, owner in owners:
+            observation = dict(
+                role=owner.role, status=ex.response_status, reachable=reached,
+                session_ref=session_refs[index] if session_refs is not None else None,
+                observed_at=ex.captured_at, source="seed_capture")
+            principal_id = role_crawl._matrix_principal_id(owner)
+            ep.record_principal_observation(principal_id, **observation)
+            access.record(principal_id, **observation)
+        state.record_template(ex.url, ex.method, ex)
+
+
+def _record_identities(state, result, roles, spa_views: list[dict]) -> None:
+    """The crawl's identity probes, the roles as identities, and the spa view entries."""
+    # Every probe the crawl sent is a replayable request AS the identity that
+    # sent it, so a check on an identity whose body (or 401) was not kept as a
+    # capture still has its own request to replay. (An identity the crawl never
+    # ran has none; the coverage drive's identity substitution covers it.)
+    for probe in getattr(result, "identity_probes", None) or []:
+        state.record_identity_probe(probe["url"], probe["method"], probe)
+    for r in roles:
+        state.ingest_identity(f"rolecrawl:{r.name or r.role}", r.role, source="seed")
+    if spa_views:
+        log.info("build_engagement: spa navigation %s", spa_views)
+        result.spa_views = spa_views
+
+
 async def build_engagement(
     base_url: str,
     roles: list[RoleSession],
@@ -198,205 +422,43 @@ async def build_engagement(
     # Browser/Burp captures are observations, not guessed endpoints. Keep their
     # original method/body/query and identity; never relabel authenticated traffic
     # as anonymous or import another origin's traffic into this engagement.
-    from harness.models import HttpExchange
     from harness.run_context import ScopePolicy
     from harness.client_routes import ClientRouteMap
-    seeds = []
-    seed_errors = []
-    spa_views: list[dict] = []
     # The app's client-side routes and their parameters (client_routes.py): from the
     # browser crawl's views, links and per-view calls, the HTML and scripts the
     # crawler fetched, and HTML or script captures supplied as seeds.
     client_routes = ClientRouteMap()
-    capture_config = _typed_capture_config(driver_capture_config)
     supplied = list(seed_exchanges or [])[:200]
-    if capture_config is not None and capture_config.enabled:
-        if run_context is None:
-            seed_errors.append("browser capture skipped: owning RunContext required")
-        else:
-            from harness import driver_capture
-            spa = capture_config.spa_navigation
-            for role in role_crawl.crawl_roles_for(roles, per_principal):
-                if run_context.cancel.cancelled or len(supplied) >= 200:
-                    break
-                try:
-                    wait_ms = min(10000, max(0, capture_config.wait_ms))
-                    room = min(200 - len(supplied),
-                               max(0, capture_config.max_captured))
-                    if spa:
-                        # Follow the app's client-side routes, recording each view's
-                        # XHR/fetch calls (spa_navigation; off by default).
-                        crawl = await driver_capture.crawl_spa(
-                            base_url, headers=role.norm_headers(), scope=run_context.scope,
-                            gate=run_context.gate, budget=run_context.budget,
-                            cancel=run_context.cancel, run_context=run_context, wait_ms=wait_ms, max_captured=room,
-                            max_views=max(1, capture_config.max_views),
-                            max_depth=max(0, capture_config.max_depth),
-                            declared_views=max(0, capture_config.declared_views),
-                            extra_views=extra_views,
-                            **_probe_kwargs(capture_config),
-                            # File inputs: a benign file attached, the upload held
-                            # and captured (driver_capture.file_uploads; off).
-                            **({"file_uploads": True, "max_uploads": max(
-                                0, capture_config.max_uploads)}
-                               if capture_config.file_uploads else {}))
-                        supplied.extend(crawl.exchanges[:200 - len(supplied)])
-                        _collect_spa_routes(client_routes, crawl)
-                        spa_views.append({"principal": role.principal_id(),
-                                          "views": len(crawl.views),
-                                          "exchanges": len(crawl.exchanges),
-                                          "refused": list(getattr(crawl, "refused", []) or []),
-                                          "declared": list(getattr(crawl, "declared", []) or []),
-                                          "guarded": list(getattr(crawl, "guarded", []) or []),
-                                          "probes": [{"view": p.get("view"), "names": p.get("names")}
-                                                     for p in getattr(crawl, "probes", None) or []],
-                                          **({"uploads": list(getattr(crawl, "uploads", []) or [])}
-                                             if capture_config.file_uploads else {}),
-                                          "stopped_by": crawl.stopped_by})
-                        seed_errors.extend("browser spa crawl: " + e for e in crawl.errors)
-                        continue
-                    observation = await driver_capture.capture_requests(
-                        base_url, headers=role.norm_headers(), scope=run_context.scope,
-                        gate=run_context.gate, budget=run_context.budget,
-                        cancel=run_context.cancel, run_context=run_context, wait_ms=wait_ms, max_captured=room)
-                    supplied.extend(observation.exchanges[:200 - len(supplied)])
-                    if observation.load_error:
-                        seed_errors.append("browser capture incomplete: " + observation.load_error)
-                except Exception as exc:  # boundary: error recorded in the result's errors
-                    seed_errors.append("browser capture failed: " + type(exc).__name__)
-    origin = ScopePolicy.origin_of(base_url)
+    seed_errors, spa_views = await _browser_captures(
+        base_url, roles, run_context, _typed_capture_config(driver_capture_config), supplied,
+        client_routes, per_principal=per_principal, extra_views=extra_views)
     scope = ScopePolicy(allowed_hosts=allowed_hosts or [])
-    identity_header_names = {"authorization", "cookie", "proxy-authorization", "x-api-key", "x-auth-token"}
-    identity_header_names.update(k.lower() for role in roles for k in (role.headers or {}))
-    def credentials(headers):
-        return {k.lower(): v for k, v in (headers or {}).items()
-                if k.lower() in identity_header_names}
-    def cookie_pairs(value):
-        pairs = set()
-        for part in str(value or "").split(";"):
-            name, sep, val = part.strip().partition("=")
-            if sep and name.strip():
-                pairs.add((name.strip(), val.strip()))
-        return pairs
-    any_declared_cookie = {name for role in roles
-                           for name, _ in cookie_pairs(credentials(role.headers).get("cookie"))}
-    def identity_cookies(pairs):
-        # Cookies that may identify someone: a name some supplied role declares, or
-        # a session-like name. Preference cookies (consent, language) are neither.
-        return {(n, v) for n, v in pairs
-                if n in any_declared_cookie or _SESSION_LIKE_COOKIE.search(n)}
-    def owns(role_headers, capture_headers):
-        # AR-ID: a browser sends the declared session cookie next to cookies it or
-        # the server set, in any order. A role that declares cookies owns a capture
-        # carrying all of them; a role that declares none (anonymous, bearer-only)
-        # owns a capture whose cookies are all preferences, so an undeclared
-        # session is never relabelled. Every other identity header must match exactly.
-        declared, seen = credentials(role_headers), credentials(capture_headers)
-        declared_cookies = cookie_pairs(declared.pop("cookie", ""))
-        seen_cookies = cookie_pairs(seen.pop("cookie", ""))
-        if declared != seen:
-            return False
-        if declared_cookies:
-            return declared_cookies <= seen_cookies
-        return not identity_cookies(seen_cookies)
-    for item in supplied:
-        try:
-            ex = item if isinstance(item, HttpExchange) else HttpExchange(**item)
-            if ScopePolicy.origin_of(ex.url) != origin or not scope.in_scope(ex.url):
-                seed_errors.append("capture ignored: outside engagement origin/scope")
-                continue
-            owners = [(index, r) for index, r in enumerate(roles)
-                      if owns(r.headers, ex.request_headers)]
-            if owners:
-                # The most specific declaration wins when one role's cookies are a
-                # subset of another's (e.g. session-only vs session+csrf).
-                most = max(len(cookie_pairs(credentials(r.headers).get("cookie"))) for _, r in owners)
-                owners = [(i, r) for i, r in owners
-                          if len(cookie_pairs(credentials(r.headers).get("cookie"))) == most]
-            if not owners:
-                # Header NAMES only: never a cookie or token value.
-                names = sorted(credentials(ex.request_headers)) or ["none"]
-                seed_errors.append("capture unbound: identity headers (" + ", ".join(names)
-                                   + ") match no supplied identity")
-                continue
-            seeds.append((ex, owners))
-        except (TypeError, ValueError):
-            seed_errors.append("capture ignored: invalid exchange")
+    seeds = _bind_seeds(supplied, roles, base_url, scope, seed_errors)
     if len(seed_exchanges or []) > 200:
         seed_errors.append("supplied captures truncated to 200")
     result = await role_crawl.crawl_roles(
-        base_url, roles,
-        allowed_hosts=allowed_hosts,
-        max_pages=crawl_max_pages,
-        max_endpoints=max_endpoints,
-        id_fill=id_fill,
-        active_discovery=active_discovery,
-        discovery_max_probes=discovery_max_probes,
-        run_context=run_context,
+        base_url, roles, allowed_hosts=allowed_hosts, max_pages=crawl_max_pages,
+        max_endpoints=max_endpoints, id_fill=id_fill, active_discovery=active_discovery,
+        discovery_max_probes=discovery_max_probes, run_context=run_context,
         session_refs=session_refs,
-        **({"per_principal": True} if per_principal else {}),
-        **({"seed_paths": [urlsplit(ex.url).path for ex, _ in seeds]} if seeds else {}),
-        **({"discovery_ffuf": True} if discovery_ffuf else {}),
-        **({"discovery_ffuf_wordlist": discovery_ffuf_wordlist}
-           if discovery_ffuf_wordlist != "harness" else {}),
-        **({"discovery_ffuf_image": discovery_ffuf_image} if discovery_ffuf_image else {}),
-        **({"discovery_recursion_depth": discovery_recursion_depth,
-            "discovery_recursion_max_requests": discovery_recursion_max_requests}
-           if discovery_recursion_depth > 0 and discovery_recursion_max_requests > 0 else {}),
-    )
+        **_crawl_options(seeds, per_principal=per_principal, discovery_ffuf=discovery_ffuf,
+                         discovery_ffuf_wordlist=discovery_ffuf_wordlist,
+                         discovery_ffuf_image=discovery_ffuf_image,
+                         discovery_recursion_depth=discovery_recursion_depth,
+                         discovery_recursion_max_requests=discovery_recursion_max_requests))
 
     state = engagement.EngagementState(host=host or _host_of(base_url))
     state.ingest_role_crawl(result.to_dict())
     result.errors.extend(seed_errors)
-    client_routes.merge(getattr(result, "client_routes", None))
-    for ex, _owners in seeds:
-        _mine_capture_routes(client_routes, ex)
-    client_routes.finalize()
-    if client_routes.routes() or client_routes.api_links:
-        state.client_routes = client_routes
-        log.info("build_engagement: client routes %s", client_routes.summary())
-    for ex, owners in seeds:
-        result.captured.append(ex.model_dump())
-        ep = state._ep(ex.method, engagement.normalize_path(ex.url))
-        access = next((entry for entry in result.endpoints
-                       if entry.method == ex.method and entry.path == ep.path), None)
-        if access is None:
-            access = role_crawl.EndpointAccess(method=ex.method, path=ep.path)
-            result.endpoints.append(access)
-        # The matrix row's template decides object-scoping, as ingest_role_crawl does.
-        ep.object_scoped = ep.object_scoped or access.object_scoped
-        # A supplied capture is ONE principal's observation of this
-        # operation. Record it per principal and MERGE it with the crawl's cells
-        # (another principal's cell is never overwritten); the role view is
-        # re-derived. Its time is the capture's own `captured_at` (unknown stays
-        # None, never fabricated).
-        reached = ex.response_status is not None and 200 <= ex.response_status < 300
-        for index, owner in owners:
-            observation = dict(
-                role=owner.role, status=ex.response_status, reachable=reached,
-                session_ref=session_refs[index] if session_refs is not None else None,
-                observed_at=ex.captured_at, source="seed_capture")
-            principal_id = role_crawl._matrix_principal_id(owner)
-            ep.record_principal_observation(principal_id, **observation)
-            access.record(principal_id, **observation)
-        state.record_template(ex.url, ex.method, ex)
+    _fold_client_routes(state, result, client_routes, seeds)
+    _fuse_seeds(state, result, seeds, session_refs)
     # Forms on the HTML documents the run fetched, as request templates
     # (engagement.form_templates; off by default). Mining is passive; the
     # baseline submit is a gated, restore-checked write (form_capture.py).
     form_config = _typed_form_config(form_templates_config)
     if form_config is not None and form_config.enabled:
         await _add_form_templates(state, result, base_url, form_config, run_context, scope)
-    # Every probe the crawl sent is a replayable request AS the identity that
-    # sent it, so a check on an identity whose body (or 401) was not kept as a
-    # capture still has its own request to replay. (An identity the crawl never
-    # ran has none; the coverage drive's identity substitution covers it.)
-    for probe in getattr(result, "identity_probes", None) or []:
-        state.record_identity_probe(probe["url"], probe["method"], probe)
-    for r in roles:
-        state.ingest_identity(f"rolecrawl:{r.name or r.role}", r.role, source="seed")
-    if spa_views:
-        log.info("build_engagement: spa navigation %s", spa_views)
-        result.spa_views = spa_views
+    _record_identities(state, result, roles, spa_views)
 
     log.info("build_engagement: %s -- %d endpoints, %d idor candidates, %d idor findings",
              base_url, len(result.endpoints), len(result.idor_candidates), len(result.idor_findings))
@@ -456,6 +518,32 @@ async def recrawl_state(base_url: str, roles: list[RoleSession], observations, *
     return state, captured
 
 
+def _short_hash(*parts: str) -> str:
+    return hashlib.sha1("\x00".join(parts).encode("utf-8", "ignore")).hexdigest()[:12]
+
+
+def _feature_capture_key(ex) -> tuple:
+    """A feature-crawl capture's dedupe key: method, path, query, and hashes of the
+    request body, the credential-bearing headers and the response body's start."""
+    sp = urlsplit(ex.url)
+    hdrs = ex.request_headers or {}
+    cred = " ".join(v for k, v in hdrs.items() if k.lower() in ("cookie", "authorization"))
+    return (ex.method, sp.path, sp.query, _short_hash(ex.request_body or ""), _short_hash(cred),
+            _short_hash((ex.response_body or "")[:4000]))
+
+
+def _feature_fetch_fn(role, fetch_fn, run_context):
+    """The fetch a role's feature crawl uses: the injected one, else the run's, bound
+    to the role's session."""
+    from harness import feature_workflow
+    if fetch_fn is not None:
+        return fetch_fn
+    if run_context is not None:
+        session_ref, _ = run_context.sessions.bind_headers(role.norm_headers())
+        return feature_workflow.run_context_fetch_fn(run_context, session_ref)
+    raise AssertionError("no fetch path")  # unreachable: refused before the loop
+
+
 async def feature_crawl_captures(
     base_url: str,
     roles: list[RoleSession],
@@ -490,12 +578,7 @@ async def feature_crawl_captures(
 
     Returns a list of `HttpExchange` (model objects, ready for
     review_captured_exchanges)."""
-    import hashlib
     from harness import feature_workflow
-    from urllib.parse import urlsplit
-
-    def _h(*parts: str) -> str:
-        return hashlib.sha1("\x00".join(parts).encode("utf-8", "ignore")).hexdigest()[:12]
 
     if fetch_fn is None and run_context is None:
         # There is no raw-client fallback. A caller with no run of its own builds
@@ -507,15 +590,8 @@ async def feature_crawl_captures(
     out: list = []
     for r in sweep_roles:
         try:
-            if fetch_fn is not None:
-                fx = fetch_fn
-            elif run_context is not None:
-                session_ref, _ = run_context.sessions.bind_headers(r.norm_headers())
-                fx = feature_workflow.run_context_fetch_fn(run_context, session_ref)
-            else:  # unreachable: refused before the loop
-                raise AssertionError("no fetch path")
             res = await feature_workflow.crawl_features(
-                base_url, r.role, r.norm_headers(), fetch_fn=fx,
+                base_url, r.role, r.norm_headers(), fetch_fn=_feature_fetch_fn(r, fetch_fn, run_context),
                 allowed_hosts=allowed_hosts, submit_forms=submit_forms,
                 seed_paths=seed_paths,
                 max_steps=max_steps, max_depth=max_depth, max_captured=max_captured)
@@ -527,11 +603,7 @@ async def feature_crawl_captures(
         if errors is not None:
             errors.extend({"phase": "feature_crawl", "error": e} for e in res.errors)
         for ex in res.captured:
-            sp = urlsplit(ex.url)
-            hdrs = ex.request_headers or {}
-            cred = " ".join(v for k, v in hdrs.items() if k.lower() in ("cookie", "authorization"))
-            key = (ex.method, sp.path, sp.query,
-                   _h(ex.request_body or ""), _h(cred), _h((ex.response_body or "")[:4000]))
+            key = _feature_capture_key(ex)
             if key in seen or len(out) >= max_captured:
                 continue
             seen.add(key)

@@ -2,17 +2,20 @@
 
 Structured proof records and the content-addressed evidence blob store.
 
-Part of the split of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_proofs.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import sqlite3
 import time
 import hashlib
 import json
+from harness import store_ledger
+from harness import store_schema
+from harness import store_state
+from harness import store_writer
 
 
 def persist_proof_record(proof) -> tuple[bool, str]:
@@ -29,10 +32,10 @@ def persist_proof_record(proof) -> tuple[bool, str]:
     if not proof.case.consistent:
         return False, "unknown_or_forged_case"
     c = proof.case
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
-            f"INSERT OR IGNORE INTO proof_records ({_store._PROOF_COLUMNS}) "
+            f"INSERT OR IGNORE INTO proof_records ({store_schema._PROOF_COLUMNS}) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (proof.proof_id, c.run_id, c.case_id, c.principal_id, c.request_template_id,
              c.check_id, c.parameter_location, c.parameter_name, c.workflow_state_id, c.finding_ref,
@@ -46,7 +49,7 @@ def persist_proof_record(proof) -> tuple[bool, str]:
             conn.execute(
                 "INSERT OR IGNORE INTO proof_identity (proof_id, policy_fingerprint, identity_version, "
                 "created_at) VALUES (?,?,?,?)",
-                (proof.proof_id, proof.policy_fingerprint, _store._PROOF_IDENTITY_VERSION, proof.created_at))
+                (proof.proof_id, proof.policy_fingerprint, store_schema._PROOF_IDENTITY_VERSION, proof.created_at))
         if getattr(proof, "evidence_source", ""):
             conn.execute(
                 "INSERT OR IGNORE INTO proof_evidence_source (proof_id, evidence_source, created_at) "
@@ -84,7 +87,7 @@ def _proof_row_to_dict(row) -> dict:
         "limitation": limitation, "created_at": created_at,
         "policy_fingerprint": policy_fingerprint or "",
         **({"evidence_source": evidence_source} if evidence_source else {}),
-        **_store._assessment_of(assessment_json),
+        **_assessment_of(assessment_json),
     }
 
 
@@ -102,12 +105,12 @@ def _assessment_of(assessment_json: str) -> dict:
 
 def proofs_for_case(case_id: str) -> list[dict]:
     """All proof attempts for one case, oldest first (append-only history)."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
-            f"SELECT {_store._PROOF_SELECT} WHERE p.case_id = ? ORDER BY p.created_at ASC",
+            f"SELECT {store_schema._PROOF_SELECT} WHERE p.case_id = ? ORDER BY p.created_at ASC",
             (case_id,)).fetchall()
-        return [_store._proof_row_to_dict(r) for r in rows]
+        return [_proof_row_to_dict(r) for r in rows]
     finally:
         conn.close()
 
@@ -117,7 +120,7 @@ def best_proof_for_case(case_id: str) -> dict | None:
     inconclusive/blocked > error; ties break to the most recent). A later weaker
     attempt never displaces an earlier stronger one."""
     from harness.evidence import Verdict
-    proofs = _store.proofs_for_case(case_id)
+    proofs = proofs_for_case(case_id)
     if not proofs:
         return None
     return max(proofs, key=lambda d: (Verdict(d["verdict"]).rank(), d["created_at"]))
@@ -152,9 +155,9 @@ class UnredactedEvidenceError(ValueError):
 def evidence_blob_redaction_status() -> dict:
     """Process-lifetime count of blobs stored under the "flag" policy that the
     redactors would still have changed, plus the policy in force."""
-    with _store._STATS_LOCK:
-        flags = _store._UNREDACTED_BLOB_FLAGS
-    return {"policy": _store.EVIDENCE_BLOB_UNREDACTED_POLICY, "unredacted_flags": flags,
+    with store_state._STATS_LOCK:
+        flags = store_state._UNREDACTED_BLOB_FLAGS
+    return {"policy": EVIDENCE_BLOB_UNREDACTED_POLICY, "unredacted_flags": flags,
             "lifetime": "process"}
 
 
@@ -171,7 +174,7 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
     """
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError(f"evidence blob data must be bytes, got {type(data).__name__}")
-    policy = unredacted or _store.EVIDENCE_BLOB_UNREDACTED_POLICY
+    policy = unredacted or EVIDENCE_BLOB_UNREDACTED_POLICY
     if policy not in ("flag", "refuse"):
         raise ValueError(f"unredacted must be 'flag' or 'refuse', got {policy!r}")
     from harness.evidence_redaction import redaction_findings
@@ -182,10 +185,10 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
     if findings:
         kinds = ", ".join(sorted({kind for kind, _ in findings}))
         if policy == "refuse":
-            raise _store.UnredactedEvidenceError(
+            raise UnredactedEvidenceError(
                 f"evidence blob not stored: {len(findings)} unredacted field(s) ({kinds})")
-        with _store._STATS_LOCK:
-            _store._UNREDACTED_BLOB_FLAGS += 1
+        with store_state._STATS_LOCK:
+            store_state._UNREDACTED_BLOB_FLAGS += 1
         import logging
         logging.getLogger("harness.store").warning(
             "evidence blob stored with %d unredacted field(s) (%s); the caller must redact "
@@ -194,12 +197,12 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
     # Called from the event loop (the run context records each send's blobs
     # from inside a coroutine), the INSERT is queued on the store writer thread. The
     # digest is known now; every blob reader drains the queue first.
-    _store.write_or_defer(_store._insert_evidence_blob, digest, bytes(data), time.time())
+    store_writer.write_or_defer(_insert_evidence_blob, digest, bytes(data), time.time())
     return digest
 
 
 def _insert_evidence_blob(digest: str, data: bytes, created_at: float) -> None:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             "INSERT OR IGNORE INTO evidence_blobs (sha256, data, created_at) VALUES (?, ?, ?)",
@@ -211,8 +214,8 @@ def _insert_evidence_blob(digest: str, data: bytes, created_at: float) -> None:
 
 def iter_evidence_blobs(db_path=None):
     """`(sha256, bytes)` for every stored blob, read-only, for the ledger verifier."""
-    _store.drain_deferred_writes()
-    conn = _store._open_read_only(db_path)
+    store_writer.drain_deferred_writes()
+    conn = store_schema._open_read_only(db_path)
     try:
         for digest, data in conn.execute("SELECT sha256, data FROM evidence_blobs ORDER BY sha256"):
             yield digest, bytes(data)
@@ -236,9 +239,9 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
     the caller's responsibility."""
     if not h:
         return None
-    _store.drain_deferred_writes()
+    store_writer.drain_deferred_writes()
     owns_conn = conn is None
-    c = conn if conn is not None else _store._connect()
+    c = conn if conn is not None else store_schema._connect()
     try:
         row = c.execute(
             "SELECT data FROM evidence_blobs WHERE sha256 = ?", (h,)).fetchone()
@@ -259,7 +262,7 @@ def evidence_blob_resolves(h: str, *, conn: "sqlite3.Connection | None" = None) 
     `conn`: optional shared connection, forwarded to get_evidence_blob (see
     its docstring) -- for batched reports. Omitted (the default),
     each call opens its own connection."""
-    data = _store.get_evidence_blob(h, conn=conn)
+    data = get_evidence_blob(h, conn=conn)
     if data is None:
         return False
     return hashlib.sha256(data).hexdigest() == h
@@ -267,12 +270,12 @@ def evidence_blob_resolves(h: str, *, conn: "sqlite3.Connection | None" = None) 
 
 def proofs_for_run(run_id: str) -> list[dict]:
     """Read every immutable proof attempt for exact run-level accounting."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
-            f"SELECT {_store._PROOF_SELECT} WHERE p.run_id = ? ORDER BY p.created_at ASC",
+            f"SELECT {store_schema._PROOF_SELECT} WHERE p.run_id = ? ORDER BY p.created_at ASC",
             (run_id,)).fetchall()
-        return [_store._proof_row_to_dict(row) for row in rows]
+        return [_proof_row_to_dict(row) for row in rows]
     finally:
         conn.close()
 
@@ -285,21 +288,16 @@ def stored_proof_artifacts_resolve(proof):
             *(proof.get('control_artifact_ids') or [])]
     if not case_id or not all(refs) or len(set(refs)) < 3:
         return False
-    events = _store.ledger_events_for(case_id)
+    events = store_ledger.ledger_events_for(case_id)
     if case.get('finding_ref') and case['finding_ref'] != case_id:
-        events += _store.ledger_events_for(case['finding_ref'])
+        events += store_ledger.ledger_events_for(case['finding_ref'])
     found = set()
     for event in events:
         data = event.get('data') or {}
         if (event.get('case_ref') == case_id and event.get('event_type') == 'execution'
                 and data.get('outcome') == 'ok' and data.get('artifact_id') in refs
                 and data.get('request') and data.get('response')
-                and _store.evidence_blob_resolves(data.get('request_blob', ''))
-                and _store.evidence_blob_resolves(data.get('response_blob', ''))):
+                and evidence_blob_resolves(data.get('request_blob', ''))
+                and evidence_blob_resolves(data.get('response_blob', ''))):
             found.add(data['artifact_id'])
     return all(ref in found for ref in refs)
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

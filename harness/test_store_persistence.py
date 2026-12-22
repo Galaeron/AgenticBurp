@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import evidence_ledger, store
+from harness import evidence_ledger, store, store_engagement, store_migrations, store_writer
 
 _FIXTURES = Path(__file__).resolve().parent / "testing_fixtures"
 _C1D0DB35_SQL = _FIXTURES / "state_schema_c1d0db35.sql"
@@ -161,7 +161,8 @@ class WriteBehindTests(_TempStore):
             evidence_ledger.emit(evidence_ledger.EventType.EXECUTION, "f-1", "send",
                                  ledger=evidence_ledger.EvidenceLedger())
 
-        with patch.object(store, "write_or_defer", lambda fn, *a, on_error=None, **k: fn(*a, **k)):
+        with patch.object(store_writer, "write_or_defer", lambda fn, *a, on_error=None, **k: fn(*a, **k)), \
+                patch.object(store, "write_or_defer", lambda fn, *a, on_error=None, **k: fn(*a, **k)):
             with self.assertRaises(store.StoreCallOnEventLoop):
                 asyncio.run(blob())
             asyncio.run(emit())      # emit swallows storage errors: the event is lost
@@ -316,7 +317,7 @@ class EngagementPartsTests(_TempStore):
             return real(conn, host, engagement_id, state)
 
         saved = store.save_engagement("ctl.example", _real_snapshot())
-        with patch.object(store, "_write_engagement_parts", rewrite_all):
+        with patch.object(store_engagement, "_write_engagement_parts", rewrite_all):
             again, _ = self._bytes_of(lambda: store.save_engagement("ctl.example", saved))
         self.assertGreater(again, len(json.dumps(saved)) * 0.9)
 
@@ -421,7 +422,7 @@ class MigrationTests(_TempStore):
         _build_c1d0db35(self.db)
         store._connect().close()
         store._INITIALISED.clear()
-        with patch.object(store, "_m1_baseline", side_effect=AssertionError("re-ran")):
+        with patch.object(store_migrations, "_m1_baseline", side_effect=AssertionError("re-ran")):
             store._connect().close()
 
     def test_a_fresh_database_is_created_at_the_latest_version(self):
@@ -458,9 +459,9 @@ class MigrationTests(_TempStore):
 
         migrations = (*store._MIGRATIONS, (store.LATEST_SCHEMA_VERSION + 1, "boom", "_m_boom"))
         store._INITIALISED.clear()
-        with patch.object(store, "_m_boom", half_done, create=True), \
-                patch.object(store, "_MIGRATIONS", migrations), \
-                patch.object(store, "LATEST_SCHEMA_VERSION", store.LATEST_SCHEMA_VERSION + 1):
+        with patch.object(store_migrations, "_m_boom", half_done, create=True), \
+                patch.object(store_migrations, "_MIGRATIONS", migrations), \
+                patch.object(store_migrations, "LATEST_SCHEMA_VERSION", store.LATEST_SCHEMA_VERSION + 1):
             with self.assertRaises(RuntimeError):
                 store._connect()
         self.assertNotIn("half_done", _tables(self.db))
@@ -520,7 +521,7 @@ class MigrationTests(_TempStore):
         store._INITIALISED.clear()
         calls = []
         real = store._m1_baseline
-        with patch.object(store, "_m1_baseline", side_effect=lambda c: (calls.append(1), real(c))):
+        with patch.object(store_migrations, "_m1_baseline", side_effect=lambda c: (calls.append(1), real(c))):
             store._connect().close()
         self.assertEqual(calls, [1])
 

@@ -208,6 +208,7 @@ harness.report_generator
 harness.report_negatives
 harness.run_handoff
 harness.run_manifest
+harness.unsafe_agent*
 harness.worklist_investigator
 harness.writeups
 

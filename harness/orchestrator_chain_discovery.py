@@ -20,26 +20,35 @@ from harness.orchestrator_helpers import log
 class ChainDiscoveryMixin:
     async def _engagement_stage_discovery(self, args: EngagementArgs) -> DiscoveryOut:
         """Setup and discovery: the run's clocks, instrumentation, journal, discovery, operator
-        declarations, retry/final-pass ledgers and review-stats seeds. Leaves everything the
-        later stages read on `ns`."""
+        declarations, retry/final-pass ledgers and review-stats seeds, each a step that
+        binds its part of the stage's output."""
         disc = DiscoveryOut()
         disc.discovery_max_endpoints = args.discovery_max_endpoints
         disc.objective_task = args.objective_task
+        self._discovery_step_open(args, disc)
+        await self._discovery_step_instrument(args, disc)
+        self._discovery_step_journal(args, disc)
+        await self._discovery_step_build(args, disc)
+        self._discovery_step_resume(args, disc)
+        self._discovery_step_seed(args, disc)
+        await self._discovery_step_feature_crawl(args, disc)
+        self._discovery_step_registry(args, disc)
+        return disc
+
+    def _discovery_step_open(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """Refuse cloud models, settle the objective and endpoint bound, and open the run queue
+        with its deadline and coverage request reserve."""
         # A cloud-suffixed model in any slot, without
         # ollama.allow_cloud_models, refuses the run here, before any model call.
         from harness import model_egress
         model_egress.refuse_cloud_models(
             self.config, model_egress.agent_models_of(getattr(self, "agent_manager", None)))
-        from harness import engagement_builder
-        from harness import worklist_investigator
         from harness import chain_linker
         # A runner declares its objective on the RunContext it owns; an
         # explicit `objective_task` argument still takes precedence.
         if disc.objective_task is None and args.run_context is not None:
             disc.objective_task = getattr(args.run_context, "objective_task", None)
         from harness import role_crawl
-        from harness.instrumentation import RunInstrumentation
-        from harness.assessment_health import new_review_stats
         # Stage reservations: the coverage drive runs last, so withhold its share of
         # the one run ceiling from every earlier stage (released just before the
         # drive), and bound the investigation stages by wall-clock time.
@@ -67,6 +76,10 @@ class ChainDiscoveryMixin:
         disc._coverage_hold, disc._run_budget = run_queue.reserve_requests(
             disc._queue, args.run_context, "coverage",
             self.coverage_request_reserve)
+
+    async def _discovery_step_instrument(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """The run's instrumentation and context-window preflight; opens the discovery phase."""
+        from harness.instrumentation import RunInstrumentation
         # E9: observation only. Each `phases.begin(...)` below closes the previous
         # phase and opens the next; nothing is reordered or skipped by it.
         disc._instr = RunInstrumentation(self, args.run_context, disc._run_budget)
@@ -89,6 +102,8 @@ class ChainDiscoveryMixin:
             self.ollama, ollama_models(self), run_id=getattr(_instr_run, "run_id", "") or "")
         disc._instr.phases.begin("discovery")
 
+    def _discovery_step_journal(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """The run journal and its fail-soft read/put helpers."""
         # E7: with a journal on the run, each finished unit is written as it completes, and
         # a journal that already holds units for this root job (an interrupted earlier
         # run, or the same run's earlier attempt) is resumed from instead of repeated.
@@ -119,6 +134,11 @@ class ChainDiscoveryMixin:
             _journal_put(f"phase:{name}", {"finished_at": time.time()})
         disc._journal_phase = _journal_phase
 
+    async def _discovery_step_build(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """Restore the journaled discovery, or build the engagement and journal it."""
+        from harness import engagement_builder
+        _journal_read, _journal_put = disc._journal_read, disc._journal_put
+        _journal_phase = disc._journal_phase
         _stored_discovery = _journal_read(lambda: disc._journal.get("discovery"), None) if disc._resuming else None
         if _stored_discovery is not None:
             try:
@@ -159,6 +179,12 @@ class ChainDiscoveryMixin:
         if args.run_context is not None and getattr(disc.state, "client_routes", None) is not None:
             args.run_context.client_routes = disc.state.client_routes
 
+    def _discovery_step_resume(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """The operator's declarations, the journal's finished units, the finish-stage ledgers and
+        the worklist's leg bound."""
+        from harness import run_queue
+        from harness import worklist_investigator
+        _journal_read, _journal_put = disc._journal_read, disc._journal_put
         # The operator's declarations for this engagement, added after discovery
         # (built or restored) so both paths carry them. Malformed entries are left to
         # the readers, which ignore them with a warning (fail closed).
@@ -203,6 +229,10 @@ class ChainDiscoveryMixin:
             self.settings.engagement.max_precondition_legs,
             time_boxed=disc._investigation_deadline is not None)
 
+    def _discovery_step_seed(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """The phase error list and review seeds, the captured request templates and the
+        sensitive-file findings."""
+        from harness.assessment_health import new_review_stats
         # Operator/capture supplied shapes (for example the runner's successful
         # login setup exchange) are first-class evidence. They do not trigger new
         # traffic here; they only prevent session-setup forms from disappearing at
@@ -254,6 +284,9 @@ class ChainDiscoveryMixin:
                 disc.state.ingest_findings(f"{args.base_url}{sf_path}", "GET",
                                          [sensitive_file_finding({"path": sf_path})])
 
+    async def _discovery_step_feature_crawl(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """Stateful agent-role feature crawling (default off), folded into the surface."""
+        from harness import engagement_builder
         # Stateful agent-role feature crawling (default off). Drive each role
         # through the app's real workflows and fold the captured, session-bearing
         # exchanges into the surface + content review -- the frontier gap
@@ -290,6 +323,8 @@ class ChainDiscoveryMixin:
                 log.warning("investigate_engagement: feature crawl failed: %s", e)
                 disc._errors.append({"phase": "feature_crawl", "error": f"{type(e).__name__}: {e}"})
 
+    def _discovery_step_registry(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """The run's one execution registry."""
         # E4/E2: the run's one execution registry, made before the header audit so the
         # audit's csp/cors checks are recorded in it and the model-review path (which
         # reads it through run_context) does not run them again for the same route and
@@ -299,4 +334,3 @@ class ChainDiscoveryMixin:
             disc._exec_registry = ExecutionRegistry(budget=getattr(args.run_context, "budget", None))
             if args.run_context is not None:
                 args.run_context.execution_registry = disc._exec_registry
-        return disc

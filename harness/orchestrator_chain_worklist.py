@@ -3,7 +3,7 @@ the chain rounds and second-order confirmation.
 
 Two stages of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
 (orchestrator_chain_stages.py). The worklist stage is a short driver over `_worklist_step_*`
-steps; `_WorklistSweep` holds the sweep callable (`_investigate`) every later round reuses."""
+steps and the rounds stage one over `_rounds_step_*` steps; `_WorklistSweep` holds the sweep callable (`_investigate`) every later round reuses."""
 from __future__ import annotations
 
 import time
@@ -444,15 +444,26 @@ class ChainWorklistMixin:
         """Chain rounds (re-test as a credential a finding leaked) and second-order
         auto-confirmation."""
         rounds_out = RoundsOut()
-        from harness import chain_linker
-        from harness import engagement_builder
-        from harness import role_crawl
         disc._instr.phases.begin("chain_rounds")
+        await self._rounds_step_chain(args, disc, wl, rounds_out)
+        disc._journal_phase("chain")
+
+        disc._instr.phases.begin("second_order")
+        await self._rounds_step_second_order(args, disc, wl)
+        self._rounds_step_flag_unconfirmable(disc, wl)
+        return rounds_out
+
+    async def _rounds_step_chain(self, args: EngagementArgs, disc: DiscoveryOut, wl: WorklistOut,
+                                 rounds_out: RoundsOut) -> None:
+        """Link findings into escalation edges and composed chains, then re-test as each
+        credential a finding leaked, round by round, within the chain-rounds deadline."""
+        from harness import chain_linker
         # Milestone C: link findings into escalation edges + composed chains, then
         # walk the closed loop -- re-test AS any credential a finding leaked.
         link = chain_linker.link_findings(disc.state, wl.all_findings, responses=wl._responses)
         rounds_out.chains = list(link["chain_findings"])
-        creds, rounds_out.rounds, seen_ident = link["credential_caps"], 0, set()
+        creds, rounds_out.rounds = link["credential_caps"], 0
+        seen_ident: set[str] = set()
         _chain_deadline = disc._queue.deadline_for("chain_rounds", disc._investigation_deadline)
         disc._instr.phases.set_budget("chain_rounds", disc._budget_left(_chain_deadline))
         while creds and rounds_out.rounds < args.max_chain_rounds:
@@ -462,175 +473,87 @@ class ChainWorklistMixin:
                                          f"{rounds_out.rounds + 1} of up to {args.max_chain_rounds} not started"})
                 break
             rounds_out.rounds += 1
-            derived = [role_crawl.RoleSession(role="anonymous", headers={})]
-            for c in creds:
-                ident = f"{c.get('kind')}@{c.get('source_url')}"
-                if ident in seen_ident:
-                    continue
-                if await self._credential_grants_access(c.get("source_url", args.base_url), c.get("headers", {})):
-                    derived.append(role_crawl.RoleSession(role="derived", headers=c.get("headers", {})))
-                    seen_ident.add(ident)
+            derived = await self._rounds_derived_identities(args, creds, seen_ident)
             if len(derived) < 2:
                 break
-            st2, rc2 = await engagement_builder.build_engagement(
-                args.base_url, derived, allowed_hosts=self.allowed_hosts,
-                crawl_max_pages=args.discovery_max_pages,
-                max_endpoints=disc.discovery_max_endpoints,
-                active_discovery=args.active_discovery,
-                discovery_max_probes=args.discovery_max_probes, run_context=args.run_context,
-                **self._discovery_ffuf_kw(), **self._discovery_recursion_kw())
-            outs2, new_findings = await wl._investigate(st2, derived, deadline=_chain_deadline)
-            _review_round = not (args.stop_on_confirm and any(f.get("confirmed") for f in new_findings))
-            _round_in_background = _review_round and wl._overlap is not None and wl._overlap.accepting
-            if _review_round and not _round_in_background:
-                await review_captured_exchanges(
-                    self, st2, getattr(rc2, "captured", None), run_context=args.run_context,
-                    seen=disc._reviewed_captures, errors=disc._errors, stats=disc._review_stats,
-                    max_reviews=self.capture_review_limit, deadline=wl._review_deadline,
-                    **disc._review_kwargs)
-            wl.outcomes.extend(outs2)
-            wl.all_findings.extend(new_findings)
-            # Merge the derived-identity state back into the primary state, so
-            # the surface + findings reachable ONLY as the leaked credential appear
-            # in the final summary/worklist/coverage/report -- not just in a local
-            # list. Also feed the re-crawl's responses into credential detection.
-            disc.state.merge_from(st2)
-            if args.run_context is not None and getattr(disc.state, "client_routes", None) is not None:
-                args.run_context.client_routes = disc.state.client_routes
-            if _round_in_background:   # reviewed into the merged state, in the background
-                wl._overlap.extend(list(getattr(rc2, "captured", None) or []))
-            wl._responses.update(wl._responses_from(getattr(rc2, "captured", None)))
+            await self._rounds_chain_round(args, disc, wl, derived, _chain_deadline)
             link = chain_linker.link_findings(disc.state, wl.all_findings, responses=wl._responses)
             rounds_out.chains = list(link["chain_findings"])
             creds = link["credential_caps"]
-        disc._journal_phase("chain")
 
-        disc._instr.phases.begin("second_order")
+    async def _rounds_derived_identities(self, args: EngagementArgs, creds, seen_ident: set) -> list:
+        """Anonymous plus every leaked credential not tried before that grants access
+        (added to `seen_ident`)."""
+        from harness import role_crawl
+        derived = [role_crawl.RoleSession(role="anonymous", headers={})]
+        for c in creds:
+            ident = f"{c.get('kind')}@{c.get('source_url')}"
+            if ident in seen_ident:
+                continue
+            if await self._credential_grants_access(c.get("source_url", args.base_url), c.get("headers", {})):
+                derived.append(role_crawl.RoleSession(role="derived", headers=c.get("headers", {})))
+                seen_ident.add(ident)
+        return derived
+
+    async def _rounds_chain_round(self, args: EngagementArgs, disc: DiscoveryOut, wl: WorklistOut,
+                                  derived: list, deadline) -> None:
+        """One chain round: discover and sweep as the derived identities, review its
+        captures, and merge its state, findings and responses into the run's."""
+        from harness import engagement_builder
+        st2, rc2 = await engagement_builder.build_engagement(
+            args.base_url, derived, allowed_hosts=self.allowed_hosts,
+            crawl_max_pages=args.discovery_max_pages,
+            max_endpoints=disc.discovery_max_endpoints,
+            active_discovery=args.active_discovery,
+            discovery_max_probes=args.discovery_max_probes, run_context=args.run_context,
+            **self._discovery_ffuf_kw(), **self._discovery_recursion_kw())
+        outs2, new_findings = await wl._investigate(st2, derived, deadline=deadline)
+        _review_round = not (args.stop_on_confirm and any(f.get("confirmed") for f in new_findings))
+        _round_in_background = _review_round and wl._overlap is not None and wl._overlap.accepting
+        if _review_round and not _round_in_background:
+            await review_captured_exchanges(
+                self, st2, getattr(rc2, "captured", None), run_context=args.run_context,
+                seen=disc._reviewed_captures, errors=disc._errors, stats=disc._review_stats,
+                max_reviews=self.capture_review_limit, deadline=wl._review_deadline,
+                **disc._review_kwargs)
+        wl.outcomes.extend(outs2)
+        wl.all_findings.extend(new_findings)
+        # Merge the derived-identity state back into the primary state, so
+        # the surface + findings reachable ONLY as the leaked credential appear
+        # in the final summary/worklist/coverage/report -- not just in a local
+        # list. Also feed the re-crawl's responses into credential detection.
+        disc.state.merge_from(st2)
+        if args.run_context is not None and getattr(disc.state, "client_routes", None) is not None:
+            args.run_context.client_routes = disc.state.client_routes
+        if _round_in_background:   # reviewed into the merged state, in the background
+            wl._overlap.extend(list(getattr(rc2, "captured", None) or []))
+        wl._responses.update(wl._responses_from(getattr(rc2, "captured", None)))
+
+    async def _rounds_step_second_order(self, args: EngagementArgs, disc: DiscoveryOut,
+                                        wl: WorklistOut) -> None:
+        """Second-order auto-confirmation over the findings' and the capture surface's
+        (write, read) pairs, when mutating replay is allowed."""
         # Second-order auto-confirmation (V22 SQLi / V17 IDOR): actively run the
         # plant->trigger differential over each composed (A,B) pair. The plant is a
         # mutating write, so this is gated on allow_mutating_replay; inert by
         # default. Confirmed pairs fold in as confirmed findings.
         try:
-            import json as _json
             import harness.chaining as _chaining
             import harness.second_order as _so
             if run_gate(args.run_context).config.allow_mutating_replay:
-                _MARK_FIELDS = ("q", "name", "value", "comment", "data", "note", "subject", "title")
-                # Plant AS an authenticated attacker/owner (never anonymously),
-                # and read AS the appropriate identity -- the planter for the SQLi
-                # differential, a DISTINCT identity for the cross-identity IDOR read.
-                _plant_headers, _other_headers = second_order_identities(args.roles)
-                _plant_send_headers = dict(_plant_headers)
-                _plant_send_headers.setdefault("Content-Type", "application/json")
-
-                async def _plant(a_url, marker, case_ref=""):
-                    await global_throttle.acquire()
-                    body = _json.dumps({f: marker for f in _MARK_FIELDS})
-                    # The plant travels the owning run's ONE TargetTransport
-                    # (scope + gate + request budget + evidence, under the run's TLS
-                    # trust), exactly like the read below -- never a separate
-                    # verify=False client that bypassed central accounting and trust.
-                    try:
-                        out = await _so.send_through_run(
-                            args.run_context, "POST", a_url, allowed_hosts=self.allowed_hosts,
-                            config=self.config, capability="second_order_plant",
-                            headers=_plant_send_headers, body=body, case_ref=case_ref)
-                    except Exception as e:  # boundary: logged at debug
-                        log.debug("second_order plant to %s failed: %s", a_url, e)
-                        return False
-                    # A failed write is surfaced, not silently swallowed -- the
-                    # confirmation must not proceed as if the value was stored. A
-                    # blocked/budget/scope/cancelled outcome (out.ok False) or a non-2xx/3xx
-                    # status is NOT a successful plant.
-                    if not (out.ok and out.status is not None and 200 <= out.status < 400):
-                        log.debug("second_order plant to %s returned %s/%s", a_url,
-                                  out.outcome, out.status)
-                        return False
-                    return True
-
-                async def _read(b_url, headers=None, case_ref=""):
-                    await global_throttle.acquire()
-                    # default the read identity to the PLANTER (so the SQLi differential
-                    # reads its own stored value back); a cross-identity read passes the
-                    # other identity explicitly.
-                    hdrs = _plant_headers if headers is None else headers
-                    hdrs = {k: v for k, v in (hdrs or {}).items() if (k or "").lower() != "content-type"}
-                    # second-order read through the single TargetTransport
-                    # (this run's when present, else standalone), sharing the plant's
-                    # case_ref so per-case accounting cannot be sidestepped.
-                    try:
-                        out = await _so.send_through_run(
-                            args.run_context, "GET", b_url, allowed_hosts=self.allowed_hosts,
-                            config=self.config, capability="second_order_read",
-                            headers=hdrs, case_ref=case_ref)
-                        return (out.body or "") if out.ok else ""
-                    except Exception:  # boundary: read error = no evidence; the candidate stays unconfirmed, never cleared
-                        return ""
-
-                async def _confirm_sqli(a_url, b_url):
-                    # One stable case ref ties the plant and the trigger-read
-                    # of THIS pair together, so per-case budget/evidence cannot be
-                    # bypassed by omitting the case identity on either leg.
-                    cr = f"second_order_sqli:{a_url}=>{b_url}"
-                    return await _so.confirm_second_order_sqli(
-                        plant=lambda m: _plant(a_url, m, case_ref=cr),
-                        trigger=lambda: _read(b_url, case_ref=cr))
-
-                async def _confirm_idor(a_url, b_url):
-                    if not _other_headers:
-                        # No DISTINCT second identity -> a cross-identity read would be a
-                        # self-comparison. Do not fake-confirm.
-                        return _so.SecondOrderResult(
-                            confirmed=False,
-                            reason="no distinct second identity configured for a cross-identity "
-                                   "second-order IDOR read (would be a self-comparison)")
-                    cr = f"second_order_idor:{a_url}=>{b_url}"
-                    return await _so.confirm_second_order_idor(
-                        plant=lambda m: _plant(a_url, m, case_ref=cr),
-                        read_as_other=lambda: _read(b_url, _other_headers, case_ref=cr))
-
+                oracles = _SecondOrderOracles(self, args)
                 _cands = _chaining.second_order_candidates(wl.all_findings)
                 _confirmed_so = await _so.auto_confirm_candidates(
-                    _cands, confirm_sqli=_confirm_sqli, confirm_idor=_confirm_idor,
+                    _cands, confirm_sqli=oracles.confirm_sqli, confirm_idor=oracles.confirm_idor,
                     is_allowed=lambda u: scope_discovery.is_host_allowed(u, self.allowed_hosts))
                 for cf in _confirmed_so:
                     wl.all_findings.append(cf)
                     disc.state.ingest_findings(cf["url"], "GET", [cf])
-                # Discovery-driven chain candidates: POST-that-stores +
-                # GET-that-renders pairs from the raw capture surface, catching
-                # chains the finding-based path misses. TYPED ROUTING: each pair is
-                # sent to the oracle its kind actually supports, never force-routed
-                # to SQLi. auto_confirm_candidates only has the boolean-SQLi and
-                # cross-identity oracles; a single-identity write->json-read pair
-                # fits the boolean-SQLi differential (as second_order_sqli), while
-                # an html-read (stored-XSS) pair is left to the stored_xss leg, not
-                # fake-confirmed here. Source the exchanges from the REAL capture
-                # store (rc.captured + feature_caps), not the never-populated
-                # state.captured_exchanges.
-                _all_exchanges = list(getattr(disc.rc, "captured", None) or [])
-                try:
-                    _all_exchanges.extend(disc.feature_caps)
-                except NameError:
-                    pass
-                _disc_cands = _chaining.discovery_chain_candidates(_all_exchanges)
-                _existing_pairs = {(c["a"].get("url"), c["b"].get("url")) for c in _cands}
-                _disc_as_so = []
-                for dc in _disc_cands:
-                    if dc.get("kind") != "second_order":
-                        continue  # stored_xss -> stored_xss leg, not the sqli/idor oracles
-                    if (dc["write_url"], dc["read_url"]) in _existing_pairs:
-                        continue
-                    _disc_as_so.append({
-                        "signature": "second_order_sqli",
-                        "kind": "sqli",
-                        "a": {"url": dc["write_url"], "vulnerability_class": "stored_write",
-                              "summary": f"write at {dc['write_url']}"},
-                        "b": {"url": dc["read_url"], "vulnerability_class": "sqli",
-                              "summary": f"read at {dc['read_url']}"},
-                    })
+                _disc_as_so = _second_order_discovery_pairs(disc, _cands)
                 if _disc_as_so:
                     _disc_confirmed = await _so.auto_confirm_candidates(
-                        _disc_as_so, confirm_sqli=_confirm_sqli, confirm_idor=_confirm_idor,
+                        _disc_as_so, confirm_sqli=oracles.confirm_sqli,
+                        confirm_idor=oracles.confirm_idor,
                         is_allowed=lambda u: scope_discovery.is_host_allowed(u, self.allowed_hosts))
                     for cf in _disc_confirmed:
                         wl.all_findings.append(cf)
@@ -639,11 +562,12 @@ class ChainWorklistMixin:
             log.warning("investigate_engagement: second-order auto-confirm failed: %s", e)
             disc._errors.append({"phase": "second_order_auto_confirm", "error": f"{type(e).__name__}: {e}"})
 
-        # Flag-only hand-off: an UNCONFIRMED finding whose class has no automated
-        # leg (and isn't business-logic, which has its own richer hand-off) is
-        # surfaced as a BLOCKED human-verification task -- reported-not-verified,
-        # never fabricated as confirmed and never dropped. This is the honest
-        # disposition for the no-leg classes (V2/V37 and any other).
+    def _rounds_step_flag_unconfirmable(self, disc: DiscoveryOut, wl: WorklistOut) -> None:
+        """Flag-only hand-off: an UNCONFIRMED finding whose class has no automated
+        leg (and isn't business-logic, which has its own richer hand-off) is
+        surfaced as a BLOCKED human-verification task -- reported-not-verified,
+        never fabricated as confirmed and never dropped. This is the honest
+        disposition for the no-leg classes (V2/V37 and any other)."""
         for f in wl.all_findings:
             if f.get("confirmed"):
                 continue
@@ -653,4 +577,129 @@ class ChainWorklistMixin:
                 continue
             if not disc.state.flag_business_logic(vc, url):
                 disc.state.flag_unconfirmable(vc, url)
-        return rounds_out
+
+
+def _second_order_discovery_pairs(disc: DiscoveryOut, cands: list) -> list[dict]:
+    """Discovery-driven chain candidates as second-order SQLi pairs, the finding-based
+    pairs left out."""
+    import harness.chaining as _chaining
+    # Discovery-driven chain candidates: POST-that-stores +
+    # GET-that-renders pairs from the raw capture surface, catching
+    # chains the finding-based path misses. TYPED ROUTING: each pair is
+    # sent to the oracle its kind actually supports, never force-routed
+    # to SQLi. auto_confirm_candidates only has the boolean-SQLi and
+    # cross-identity oracles; a single-identity write->json-read pair
+    # fits the boolean-SQLi differential (as second_order_sqli), while
+    # an html-read (stored-XSS) pair is left to the stored_xss leg, not
+    # fake-confirmed here. Source the exchanges from the REAL capture
+    # store (rc.captured + feature_caps), not the never-populated
+    # state.captured_exchanges.
+    _all_exchanges = list(getattr(disc.rc, "captured", None) or [])
+    try:
+        _all_exchanges.extend(disc.feature_caps)
+    except NameError:
+        pass
+    _disc_cands = _chaining.discovery_chain_candidates(_all_exchanges)
+    _existing_pairs = {(c["a"].get("url"), c["b"].get("url")) for c in cands}
+    _disc_as_so = []
+    for dc in _disc_cands:
+        if dc.get("kind") != "second_order":
+            continue  # stored_xss -> stored_xss leg, not the sqli/idor oracles
+        if (dc["write_url"], dc["read_url"]) in _existing_pairs:
+            continue
+        _disc_as_so.append({
+            "signature": "second_order_sqli",
+            "kind": "sqli",
+            "a": {"url": dc["write_url"], "vulnerability_class": "stored_write",
+                  "summary": f"write at {dc['write_url']}"},
+            "b": {"url": dc["read_url"], "vulnerability_class": "sqli",
+                  "summary": f"read at {dc['read_url']}"},
+        })
+    return _disc_as_so
+
+
+class _SecondOrderOracles:
+    """The second-order plant and read, sent through the owning run, and the SQLi and
+    cross-identity IDOR confirmations built on them."""
+
+    _MARK_FIELDS = ("q", "name", "value", "comment", "data", "note", "subject", "title")
+
+    def __init__(self, orch, args: EngagementArgs) -> None:
+        self.orch, self.args = orch, args
+        # Plant AS an authenticated attacker/owner (never anonymously),
+        # and read AS the appropriate identity -- the planter for the SQLi
+        # differential, a DISTINCT identity for the cross-identity IDOR read.
+        self.plant_headers, self.other_headers = second_order_identities(args.roles)
+        self.plant_send_headers = dict(self.plant_headers)
+        self.plant_send_headers.setdefault("Content-Type", "application/json")
+
+    async def plant(self, a_url, marker, case_ref=""):
+        import json as _json
+        import harness.second_order as _so
+        await global_throttle.acquire()
+        body = _json.dumps({f: marker for f in self._MARK_FIELDS})
+        # The plant travels the owning run's ONE TargetTransport
+        # (scope + gate + request budget + evidence, under the run's TLS
+        # trust), exactly like the read below -- never a separate
+        # verify=False client that bypassed central accounting and trust.
+        try:
+            out = await _so.send_through_run(
+                self.args.run_context, "POST", a_url, allowed_hosts=self.orch.allowed_hosts,
+                config=self.orch.config, capability="second_order_plant",
+                headers=self.plant_send_headers, body=body, case_ref=case_ref)
+        except Exception as e:  # boundary: logged at debug
+            log.debug("second_order plant to %s failed: %s", a_url, e)
+            return False
+        # A failed write is surfaced, not silently swallowed -- the
+        # confirmation must not proceed as if the value was stored. A
+        # blocked/budget/scope/cancelled outcome (out.ok False) or a non-2xx/3xx
+        # status is NOT a successful plant.
+        if not (out.ok and out.status is not None and 200 <= out.status < 400):
+            log.debug("second_order plant to %s returned %s/%s", a_url,
+                      out.outcome, out.status)
+            return False
+        return True
+
+    async def read(self, b_url, headers=None, case_ref=""):
+        import harness.second_order as _so
+        await global_throttle.acquire()
+        # default the read identity to the PLANTER (so the SQLi differential
+        # reads its own stored value back); a cross-identity read passes the
+        # other identity explicitly.
+        hdrs = self.plant_headers if headers is None else headers
+        hdrs = {k: v for k, v in (hdrs or {}).items() if (k or "").lower() != "content-type"}
+        # second-order read through the single TargetTransport
+        # (this run's when present, else standalone), sharing the plant's
+        # case_ref so per-case accounting cannot be sidestepped.
+        try:
+            out = await _so.send_through_run(
+                self.args.run_context, "GET", b_url, allowed_hosts=self.orch.allowed_hosts,
+                config=self.orch.config, capability="second_order_read",
+                headers=hdrs, case_ref=case_ref)
+            return (out.body or "") if out.ok else ""
+        except Exception:  # boundary: read error = no evidence; the candidate stays unconfirmed, never cleared
+            return ""
+
+    async def confirm_sqli(self, a_url, b_url):
+        import harness.second_order as _so
+        # One stable case ref ties the plant and the trigger-read
+        # of THIS pair together, so per-case budget/evidence cannot be
+        # bypassed by omitting the case identity on either leg.
+        cr = f"second_order_sqli:{a_url}=>{b_url}"
+        return await _so.confirm_second_order_sqli(
+            plant=lambda m: self.plant(a_url, m, case_ref=cr),
+            trigger=lambda: self.read(b_url, case_ref=cr))
+
+    async def confirm_idor(self, a_url, b_url):
+        import harness.second_order as _so
+        if not self.other_headers:
+            # No DISTINCT second identity -> a cross-identity read would be a
+            # self-comparison. Do not fake-confirm.
+            return _so.SecondOrderResult(
+                confirmed=False,
+                reason="no distinct second identity configured for a cross-identity "
+                       "second-order IDOR read (would be a self-comparison)")
+        cr = f"second_order_idor:{a_url}=>{b_url}"
+        return await _so.confirm_second_order_idor(
+            plant=lambda m: self.plant(a_url, m, case_ref=cr),
+            read_as_other=lambda: self.read(b_url, self.other_headers, case_ref=cr))

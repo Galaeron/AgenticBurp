@@ -94,11 +94,8 @@ class SelectModelRequest(_BaseModel):
     agent: str = ""
 
 
-def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
-    """The admin routes, bound to the HarnessServer `srv`, added to `router`
-    (a new APIRouter when none is given)."""
-    router = APIRouter() if router is None else router
-
+def _add_liveness_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /run-provenance, /health."""
     @router.get("/run-provenance")
     async def run_provenance(authorization: str | None = Header(default=None)):
         srv._require_read_auth(authorization)
@@ -114,6 +111,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         egress state are at the authenticated GET /health/details."""
         return {"status": "ok"}
 
+
+def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /health/details."""
     @router.get("/health/details")
     async def health_details(authorization: str | None = Header(default=None)):
         """Readiness, authenticated. `status` is "ok" only when the LLM
@@ -178,6 +178,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             "unsafe_mode": unsafe_mode.status(srv.settings),
         }
 
+
+def _add_pairing_telemetry_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /pairing/check, /telemetry."""
     @router.get("/pairing/check")
     async def pairing_check(authorization: str | None = Header(default=None)):
         """Authenticate a configured client without inference or state changes.
@@ -209,6 +212,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             "diagnostics": _telemetry.snapshot(run_id),
         }
 
+
+def _add_settings_read_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /settings."""
     @router.get("/settings")
     async def get_settings(authorization: str | None = Header(default=None)):
         """Runtime-tunable settings the UI exposes: the global request throttle and
@@ -244,6 +250,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             },
         }
 
+
+def _add_settings_update_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /settings."""
     @router.post("/settings")
     async def update_settings(req: SettingsRequest, authorization: str | None = Header(default=None)):
         """Apply runtime settings from the UI: retune the global throttle and/or the
@@ -297,6 +306,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                                        "validators, and/or coordinator")
         return changed
 
+
+def _add_models_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /models, /models/select."""
     @router.get("/models", responses=documented(ModelsInfo))
     async def list_models(authorization: str | None = Header(default=None)):
         """Model choices for the tester's dropdowns: local Ollama tags + the cloud
@@ -323,6 +335,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             raise HTTPException(status_code=400, detail="nothing to set: provide coordinator and/or agent_model")
         return result
 
+
+def _add_activity_effort_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /activity, /effort, /effort/confirm-overspend."""
     @router.get("/activity", responses=documented(ActivitySnapshot))
     async def activity(since: int = 0, limit: int = 100, authorization: str | None = Header(default=None)):
         """Live agent-activity feed (V1). Poll with the last seq you saw
@@ -355,6 +370,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         srv.orchestrator.effort_budget.confirm_overspend()
         return srv.orchestrator.effort_status()
 
+
+def _add_cache_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /cache/stats, /cache/clear, /cache/enable, /cache/disable."""
     @router.get("/cache/stats")
     async def cache_stats(authorization: str | None = Header(default=None)):
         """Get cache statistics (hits, misses, hit rate, etc.)."""
@@ -391,4 +409,17 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         cache.get_cache().set_enabled(False)
         return {"status": "ok", "cache_enabled": False}
 
+
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
+    """The admin routes, bound to the HarnessServer `srv`, added to `router`
+    (a new APIRouter when none is given)."""
+    router = APIRouter() if router is None else router
+    _add_liveness_routes(srv, router)
+    _add_readiness_routes(srv, router)
+    _add_pairing_telemetry_routes(srv, router)
+    _add_settings_read_routes(srv, router)
+    _add_settings_update_routes(srv, router)
+    _add_models_routes(srv, router)
+    _add_activity_effort_routes(srv, router)
+    _add_cache_routes(srv, router)
     return router

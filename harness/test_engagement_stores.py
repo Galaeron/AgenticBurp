@@ -20,7 +20,7 @@ from unittest import mock
 
 import yaml
 
-from harness import data_maintenance, store
+from harness import data_maintenance, store, store_layout, store_maintenance
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.server_app import make_app, server_of
 
@@ -221,10 +221,10 @@ class CloseRouteTests(_StoreFixture):
         # Force the separation off: every engagement maps to one directory and
         # the ownership manifest is not checked. The same close then removes
         # B's data too, which the test above would catch.
-        with mock.patch.object(store, "engagement_store_key", lambda engagement_id: "shared-store"), \
-                mock.patch.object(store, "_claim_engagement_dir",
+        with mock.patch.object(store_layout, "engagement_store_key", lambda engagement_id: "shared-store"), \
+                mock.patch.object(store_layout, "_claim_engagement_dir",
                                   lambda directory, engagement_id: directory.mkdir(parents=True, exist_ok=True)), \
-                mock.patch.object(store, "_manifest_engagement", lambda directory: _A):
+                mock.patch.object(store_layout, "_manifest_engagement", lambda directory: _A):
             self._seed_two_engagements()
             self.assertEqual(self._findings_in(_B, _URL_B), 1)
             resp = self._close(_A, _A)
@@ -350,7 +350,7 @@ class CrossProcessAndRecoveryTests(_StoreFixture):
                 raise PermissionError("locked")
             return real(engagement_id, **kwargs)
 
-        with mock.patch.object(store, "close_engagement", flaky):
+        with mock.patch.object(store_maintenance, "close_engagement", flaky):
             result = store.apply_engagement_retention(30, apply=True)
         self.assertEqual(result["failed"], [{"engagement_id": _A, "error_type": "PermissionError"}])
         self.assertEqual([receipt["engagement_id"] for receipt in result["closed"]], [_B])

@@ -73,24 +73,20 @@ CONFIRM_DRIVER_CALLS = (
     "_downgrade_cross_identity_rejects(results, dispatch.metas)",
 )
 
-# The engagement, analyze() and confirmation modules under the size limit.
+# The engagement, analyze(), confirmation and server-router modules under the size limit.
 SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
-    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"])
+    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
+    # The server routers whose handlers are module-level steps or handler-class methods.
+    + ["server_routes_investigate.py", "server_routes_ingest.py", "server_routes_admin.py",
+       "server_routes_active.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
-RATCHET = {
-    "worklist_investigator.py:investigate_worklist": 419,
-    "orchestrator_chain_discovery.py:ChainDiscoveryMixin._engagement_stage_discovery": 282,
-    "engagement_builder.py:build_engagement": 234,
-    "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 214,
-    "orchestrator_chain.py:ChainMixin._auto_escalate": 94,
-    "engagement_builder.py:feature_crawl_captures": 84,
-}
+RATCHET: dict[str, int] = {}
 
 
 def _functions(tree, prefix=""):

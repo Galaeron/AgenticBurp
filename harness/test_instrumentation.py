@@ -39,7 +39,7 @@ from harness import circuit_breaker as cb
 from harness import instrumentation
 from harness import ollama_client as oc
 from harness import run_manifest
-from harness import store
+from harness import store, store_engagement, store_schema
 from harness import test_smoke_investigate as smoke
 from harness import tool_runner as tr
 from harness.agents.base_agent import BaseAgent
@@ -203,7 +203,7 @@ class StoreInitTests(unittest.TestCase):
                 os.remove(str(self.db) + suffix)
 
     def _check_second_connect_skips_initialisation(self):
-        with patch.object(store, "_initialise_connection", wraps=store._initialise_connection) as init:
+        with patch.object(store_schema, "_initialise_connection", wraps=store._initialise_connection) as init:
             first = store._connect()
             first.close()
             second = store._connect()
@@ -232,7 +232,7 @@ class StoreInitTests(unittest.TestCase):
             found = real(conn)
             return None if found is None else (found[0], (next(counter),))
 
-        with patch.object(store, "_db_identity", always_different):
+        with patch.object(store_schema, "_db_identity", always_different):
             with self.assertRaises(AssertionError):
                 self._check_second_connect_skips_initialisation()
 
@@ -260,7 +260,7 @@ class StoreInitTests(unittest.TestCase):
             found = real(conn)
             return None if found is None else (found[0], ("same file",))
 
-        with patch.object(store, "_db_identity", frozen):
+        with patch.object(store_schema, "_db_identity", frozen):
             with self.assertRaises(AssertionError):
                 self._check_recreated_file_is_reinitialised()
 
@@ -289,7 +289,7 @@ class StoreInitTests(unittest.TestCase):
             found = real(conn)
             return None if found is None else (found[0], ("file",))
 
-        with patch.object(store, "_db_identity", file_only):
+        with patch.object(store_schema, "_db_identity", file_only):
             with self.assertRaises(AssertionError):
                 self._check_dropped_table_is_healed()
 
@@ -331,7 +331,7 @@ class StoreInitTests(unittest.TestCase):
             store._ENGAGEMENT_WRITE.bytes = 0
             return out
 
-        with patch.object(store, "_write_engagement", forget_size):
+        with patch.object(store_engagement, "_write_engagement", forget_size):
             with self.assertRaises(AssertionError):
                 self._check_save_engagement_records_bytes_and_ms()
 
