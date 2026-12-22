@@ -1,5 +1,5 @@
-"""I05-B connect-time destination policy (AddressPins and the pinned network
-backend) and the target client built on it, split from run_context.py (ARC-9). Import these names from
+"""Connect-time destination policy (AddressPins and the pinned network
+backend) and the target client built on it, split from run_context.py. Import these names from
 harness.run_context; this module reads run_context's names at call time,
 so a patched `run_context._default_resolver` reaches AddressPins.
 """
@@ -18,7 +18,7 @@ from harness.address_ranges import special_purpose_reason
 
 
 # ---------------------------------------------------------------------------
-# I05-B: connect-time destination policy -- one address per name for the whole run.
+# Connect-time destination policy -- one address per name for the whole run.
 #
 # ScopePolicy authorizes HOSTNAMES, not resolved addresses (see its docstring). A
 # name whose DNS answer changes during a run (DNS rebinding) could otherwise move a
@@ -35,7 +35,7 @@ from harness.address_ranges import special_purpose_reason
 # The pin sits in the httpcore network backend, so the Host header, TLS SNI and
 # certificate hostname checks stay on the name, and nothing changes for clients that
 # never open a socket (mock transports). ON by default; `security.pin_connect_address:
-# false` is an explicit opt-out. ARC-14: target clients never honour HTTP(S)_PROXY /
+# false` is an explicit opt-out. Target clients never honour HTTP(S)_PROXY /
 # ALL_PROXY from the environment (trust_env=False), so a proxy can never take over
 # resolving the target and bypass the pin; the harness has no configured upstream
 # proxy for target traffic. A name whose FIRST answer is private or loopback is
@@ -195,7 +195,7 @@ def _target_client(*, verify, timeout: float, http2: bool,
                    pins: "AddressPins | None") -> httpx.AsyncClient:
     """An httpx client for target traffic whose connections honour the run's pins.
 
-    ARC-14: trust_env=False on the client and its transport, so no environment
+    trust_env=False on the client and its transport, so no environment
     proxy (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is
     applied: every send connects to the pinned target address itself.
 

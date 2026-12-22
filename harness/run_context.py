@@ -1,34 +1,26 @@
 """
-run_context.py -- run-scoped policy executor + scoped transport (Astra T03; #3/R15/R17).
+run_context.py -- run-scoped policy executor + scoped transport.
 
-Three defects this closes, together:
+  - **Run isolation:** a `RunContext` bundles the per-run state -- its OWN gate,
+    scope, budget, cancellation, and session manager -- and is passed explicitly, so
+    nothing authoritative is shared between runs (shared *resource* limits like the
+    global throttle stay global; authorization and evidence never do).
 
-  - **#3 (run isolation):** authorization and evidence state were process-global (a
-    single default SafetyGate, hostname-indexed transient headers). Two runs could
-    contaminate each other. A `RunContext` bundles the per-run state -- its OWN gate,
-    scope, budget, cancellation, and session manager -- so nothing authoritative is
-    shared between runs (shared *resource* limits like the global throttle may stay
-    global; authorization/evidence may not).
+  - **Scope on every hop:** `ScopedGatedClient` runs with `follow_redirects=False`
+    and a MANUAL redirect loop, so scope is enforced before every hop, off-scope
+    redirects are blocked before the destination is ever contacted, credentials are
+    not forwarded across an origin boundary, and bytes/multipart bodies are
+    inspected like any other.
 
-  - **R17 (fragmented scope/transport):** the gate had no host policy, its wrapper
-    authorized only the FIRST request (httpx followed redirects internally, so a
-    redirect hop bypassed scope and credential rules), and bytes/multipart bodies
-    skipped inspection. `ScopedGatedClient` runs with `follow_redirects=False` and a
-    MANUAL redirect loop, so scope is enforced before every hop, off-scope redirects
-    are blocked before the destination is ever contacted, and credentials are not
-    forwarded across an origin boundary.
+  - **One send path:** one `TargetTransport` (alias `Executor`) routes every target
+    send through the SAME gate decision, scope check, and budget -- scripts, API, the
+    graph, the orchestrator's second-order / discovery-confirm reads and the
+    iterative agent all get identical allowed actions. Callers with no run of their
+    own reach it via `standalone_context()` / `transport_for()`.
 
-  - **R15 (settings not authoritative):** one `TargetTransport` (the class formerly
-    named `Executor`; that name is kept as an alias) routes every migrated send
-    through the SAME gate decision, scope check, and budget -- scripts, API, and the
-    graph all get identical allowed actions instead of each constructing validators
-    and clients their own way. As of W-16 the orchestrator's second-order /
-    discovery-confirm reads and the iterative agent are on it too, and callers with
-    no run of their own reach it via `standalone_context()` / `transport_for()`.
-
-Backward compatible: nothing here runs unless a caller builds a RunContext and uses
-its executor. Browser/container adapters are T08, not claimed here. Cookie jars are
-per session, never shared across principals.
+Nothing here runs unless a caller builds a RunContext and uses its executor.
+Browser and container adapters live outside this module. Cookie jars are per session,
+never shared across principals.
 """
 from __future__ import annotations
 
@@ -62,7 +54,7 @@ from harness.target_request_policy import TargetRequestPolicy
 if TYPE_CHECKING:
     from harness.config_settings import TransportSettings, ValidatorsSettings
 
-# ARC-9: parts of this module live in sibling modules; every name stays importable
+# Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
 from harness.run_context_sessions import (  # noqa: E402
     HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth,
@@ -85,7 +77,7 @@ _REDIRECT_TO_GET = frozenset({301, 302, 303})
 # narrower rule, kept only as a deprecated alias for tests that import it; nothing in
 # this module consults it.
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
-# ARC-6: request headers the HTTP client derives from the request itself. Host comes
+# Request headers the HTTP client derives from the request itself. Host comes
 # from the URL; the hop-by-hop set (RFC 9110 7.6.1, plus every Proxy-* name) and the
 # framing pair are computed for the bytes actually sent. A caller-supplied copy is
 # dropped here (a replayed exchange's `Connection: keep-alive` loses nothing) and
@@ -98,7 +90,7 @@ TRANSPORT_CONTROLLED_HEADERS = frozenset({"host"}) | _HOP_BY_HOP_HEADERS | _FRAM
 
 
 def is_transport_controlled_header(name) -> bool:
-    """True for a header name only the transport may set (ARC-6)."""
+    """True for a header name only the transport may set."""
     n = str(name or "").strip().lower()
     return n in TRANSPORT_CONTROLLED_HEADERS or n.startswith("proxy-")
 
@@ -141,7 +133,7 @@ def _session_expired_message(session) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Scope policy -- the single origin/host authority (R17)
+# Scope policy -- the single origin/host authority
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -149,7 +141,7 @@ class ScopePolicy:
     """Which origins a run may contact. FAIL CLOSED: an empty allow-list permits
     nothing, so a misconfigured scope never silently allows the whole internet.
 
-    P1-9 CONTRACT (read before relying on this for DNS-rebinding protection):
+    CONTRACT (read before relying on this for DNS-rebinding protection):
     `in_scope` is a HOSTNAME-STRING membership check against `allowed_hosts`. It
     does NOT resolve the hostname and does NOT pin the address httpx ultimately
     connects to -- DNS resolution happens later, inside httpx's own connect path,
@@ -161,7 +153,7 @@ class ScopePolicy:
     True, and the request proceeds to whatever address it resolves to at connect
     time. This policy authorizes hostnames, not resolved addresses; it is not an
     address-level rebinding defense. See harness/test_dns_resolution_boundary.py
-    for the characterization tests. I05-B: the address defense lives at the
+    for the characterization tests. The address defense lives at the
     connect instead -- every client a run builds pins each name to its first
     answer for the whole run and refuses special-purpose addresses (AddressPins)."""
     allowed_hosts: frozenset = frozenset()
@@ -248,7 +240,7 @@ class RequestBudget:
         return None if self._max is None else max(0, self._max - self._used)
 
     def state(self) -> dict:
-        """ARC-3: the ceiling's outcome for the run manifest. `exhausted` once a
+        """The ceiling's outcome for the run manifest. `exhausted` once a
         reservation was refused (or the ceiling is fully spent): the run stopped,
         or lost sends, on `budget_exhausted`."""
         with self._lock:
@@ -317,13 +309,12 @@ class CancelToken:
 
 
 # ---------------------------------------------------------------------------
-# Executor -- the single policy-bearing send path (R15/R17)
+# Executor -- the single policy-bearing send path
 # ---------------------------------------------------------------------------
 
 class TargetTransport:
-    """The single policy-bearing send path for target-directed traffic (R15/R17,
-    W-16). Every target send -- scripts, API, the graph loop, discovery, the
-    confirmation legs, and (W-16) the orchestrator's second-order/discovery-confirm
+    """The single policy-bearing send path for target-directed traffic. Every
+    target send -- scripts, API, the graph loop, discovery, the confirmation legs, and the orchestrator's second-order/discovery-confirm
     reads and the iterative agent -- goes through `execute()`/`send()` so scope, the
     safety gate, the request budget, credential-forwarding, manual redirects, and
     evidence capture are applied in ONE place. Constructed from a RunContext;
@@ -345,7 +336,7 @@ class TargetTransport:
         """Convenience wrapper over execute() for a single (method, url) send, so a
         raw `httpx` call site can migrate to the transport in one line. Pass
         max_redirects=0 to match a raw client's follow_redirects=False.
-        `allow_framing_headers` is execute()'s per-call opt-in (ARC-6)."""
+        `allow_framing_headers` is execute()'s per-call opt-in."""
         return await self.execute(
             TypedRequest(method=(method or "GET").upper(), url=url,
                          headers=dict(headers or {}), body=body, restore_ref=restore_ref),
@@ -395,7 +386,7 @@ class TargetTransport:
             request_ref=url, response_ref="" if status is None else f"HTTP {status}",
             actual_destination=ScopePolicy.origin_of(url), transport_outcome=outcome,
             session_ref=session_ref or "")
-        # P0-1: AUTHORIZATION_DECISION for every non-executed outcome (scope/gate/
+        # AUTHORIZATION_DECISION for every non-executed outcome (scope/gate/
         # budget/session denials -- nothing was sent) and EXECUTION for every
         # outcome that actually reached the network (real send or a transport
         # error), attached at the exact point the artifact is already built.
@@ -414,9 +405,9 @@ class TargetTransport:
                         "destination": artifact.actual_destination}
                 data['tls_trust'] = {**self.ctx.tls_policy.provenance(url),
                                      'client_profile_applied': executed and not outcome.startswith('error:resolve:')}
-                # FR-2 (F03): a REAL, content-addressed, hash-verified evidence
+                # A REAL, content-addressed, hash-verified evidence
                 # blob -- not just the human-readable "request"/"response"
-                # strings above -- so the P0-6 resolver can tell "we have a URL
+                # strings above -- so the evidence resolver can tell "we have a URL
                 # and a status code" from "a tester can actually replay this".
                 # `method` is only ever passed by the successful-send call site
                 # in execute(); every non-executed outcome (scope/gate/budget/
@@ -431,7 +422,7 @@ class TargetTransport:
                 # here is swallowed and recorded as a degraded marker; it must
                 # never turn a good send into a transport failure.
                 if method is not None:
-                    # R01: the EXECUTION event's own `data` dict must carry
+                    # The EXECUTION event's own `data` dict must carry
                     # `method` too, not just the redacted request blob's
                     # `req_record["method"]` below -- otherwise reproduction_
                     # recipe's `e.data.get("method")` is always None even for
@@ -488,10 +479,10 @@ class TargetTransport:
                       allow_framing_headers: bool = False) -> ExecutionOutcome:
         """Send one request through scope + gate + budget, following redirects
         MANUALLY so every hop is re-checked. Captures an artifact on every path,
-        including blocks and errors. HU-5: every outcome is then offered to the
+        including blocks and errors. Every outcome is then offered to the
         run's change log and handoff (bookkeeping only; it sends nothing).
 
-        ARC-6: Host, hop-by-hop, Proxy-* and framing headers are dropped from what
+        Host, hop-by-hop, Proxy-* and framing headers are dropped from what
         is sent. `allow_framing_headers=True` is a per-call opt-in, for a validator
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
@@ -517,7 +508,7 @@ class TargetTransport:
                        allow_cancelled_cleanup: bool = False,
                        allow_framing_headers: bool = False) -> ExecutionOutcome:
         ctx = self.ctx
-        # R16 accounting and the record's finding_ref: the caller's own case_ref,
+        # Per-finding mutation accounting and the record's finding_ref: the caller's own case_ref,
         # never the view's. The record's case: the dispatch's CaseRun view, if any.
         mutation_key = case_ref
         case_ref = case_ref_of(ctx) or case_ref
@@ -553,7 +544,7 @@ class TargetTransport:
         headers = dict(request.headers or {})
         body = request.body
 
-        # P0-1: PLANNED_ACTION -- the "what we intend to send" half of a finding's
+        # PLANNED_ACTION -- the "what we intend to send" half of a finding's
         # audit trail, recorded once per execute() call before any scope/gate/
         # budget decision. Read-only (case_ref-gated no-op otherwise); never
         # affects what is actually sent below.
@@ -600,7 +591,7 @@ class TargetTransport:
             if not decision.allowed:
                 return ExecutionOutcome(outcome="blocked", final_url=url, error=decision.reason,
                                         artifact=self._artifact(url, "blocked", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 2b. ARC-3 pace -- one slot from this ORIGIN's process-wide bucket
+            # 2b. Pace -- one slot from this ORIGIN's process-wide bucket
             #     (global_throttle), shared by every run and concurrent job, so the
             #     configured rate binds the target however many callers send. Each
             #     redirect hop is paced. A spent budget is refused at once, unpaced.
@@ -617,7 +608,7 @@ class TargetTransport:
                     else ctx.budget.reserve(1)):
                 return ExecutionOutcome(outcome="budget_exhausted", final_url=url,
                                         artifact=self._artifact(url, "budget_exhausted", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 3b. I05-B: the CONNECT target is pinned by the run's clients themselves
+            # 3b. The CONNECT target is pinned by the run's clients themselves
             #     (AddressPins, at the socket): one address per name for the whole
             #     run, special-purpose addresses refused. Scope, gate and credential
             #     forwarding keep keying on the name.
@@ -777,7 +768,7 @@ class TargetTransport:
 
     def _session_event(self, monitor, kind: str, session: ManagedSession, message: str,
                        **detail) -> None:
-        """Item 19: one `session.<kind>` event on the one stream (harness.events)
+        """One `session.<kind>` event on the one stream (harness.events)
         instead of two separate writes; its sink fills both readers' views, the
         freshness log (report session_events) and the transport health events."""
         from harness import events
@@ -864,8 +855,8 @@ class TargetTransport:
         return "ok" if out.status in probe.expect_status else "rejected"
 
 
-# Back-compat alias: TargetTransport was named Executor through Astra T03-T08. The
-# 37 `.executor()` call sites and the existing `Executor(...)` references keep working.
+# Alias: `Executor(...)` references and the `.executor()` call sites name the same
+# class as TargetTransport.
 Executor = TargetTransport
 
 
@@ -873,11 +864,11 @@ def standalone_context(allowed_hosts, *, config: dict | None = None, gate=None,
                        active_mode: bool = True, timeout: float = 15.0,
                        max_requests: int | None = None) -> "RunContext":
     """A minimal RunContext for a caller that has no run of its own but still wants
-    the ONE TargetTransport path instead of a raw httpx client (W-16 full closure).
+    the ONE TargetTransport path instead of a raw httpx client.
 
     Its scope is a HostAllowScope, so a send previously guarded by
     `scope_discovery.is_host_allowed(url, allowed_hosts)` uses the same strict
-    exact-host intersection as the gate. ARC-2: `active_mode` defaults to True, so
+    exact-host intersection as the gate. `active_mode` defaults to True, so
     an empty `allowed_hosts` admits no host. A caller that only replays traffic the
     operator supplied, and keeps the passive empty-scope admission, must pass
     active_mode=False explicitly (transport_for does, by its own default). Pass `gate` to
@@ -934,7 +925,7 @@ class RunContext:
     _default_client: httpx.AsyncClient | None = None
     _fixture_clients: dict = field(default_factory=dict, repr=False)
     tls_policy: TLSPolicy = field(default_factory=TLSPolicy.from_config, repr=False)
-    # I05-B: one connect address per name for the whole run (None = opted out).
+    # One connect address per name for the whole run (None = opted out).
     address_pins: "AddressPins | None" = field(default_factory=AddressPins, repr=False)
     target_policy: TargetRequestPolicy = field(default_factory=TargetRequestPolicy, repr=False)
     # E5a: the run's route circuits and one-time health events (see health_report).
@@ -946,7 +937,7 @@ class RunContext:
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
-    # AR-2 (LOOP half): a per-run Ollama circuit breaker + fail-open counter,
+    # A per-run Ollama circuit breaker + fail-open counter,
     # built in __aenter__ and named explicitly by the run's model calls (see
     # circuit_breaker.ollama_breaker_for, telemetry.counters_for), so
     # concurrent/sequential runs cannot poison each other's model-backend
@@ -968,7 +959,7 @@ class RunContext:
     # run, set by investigate_engagement, so a job cancelled before the engagement
     # returned still reports its phase_timings. None: no engagement started.
     instrumentation: object = field(default=None, repr=False, compare=False)
-    # LB-6: the run's caller-declared objective (objective_profiles.ObjectiveTask),
+    # The run's caller-declared objective (objective_profiles.ObjectiveTask),
     # or None, which means objective completion is never attempted. Set only by
     # the code that creates the run (a benchmark runner, a test), never by a model
     # or from observed content.
@@ -982,11 +973,11 @@ class RunContext:
     # once discovery is built or restored. The XSS legs read it to load the page
     # route that issued an API call (routes_for_api). None: no route is known.
     client_routes: object = field(default=None, repr=False, compare=False)
-    # R11-5: the engagement's declared protected_paths (EngagementState.protected_paths,
+    # The engagement's declared protected_paths (EngagementState.protected_paths,
     # docs/PROTECTED_ROUTES.md patterns), set with the run's ownership. The write
     # checks match them alongside config authz.protected_paths. Empty: none declared.
     protected_paths: list = field(default_factory=list, repr=False, compare=False)
-    # HU-5: the run's target change log (run_changes.ChangeLog; every non-read send
+    # The run's target change log (run_changes.ChangeLog; every non-read send
     # that ended 2xx, in memory) and its handoff (run_handoff.RunHandoff, attached
     # by the server per job; None: no handoff is kept). Bookkeeping only.
     change_log: object = field(default=None, repr=False, compare=False)
@@ -1145,7 +1136,7 @@ class RunContext:
         from harness import evidence_ledger
         await asyncio.to_thread(evidence_ledger.take_run_snapshot)
 
-        # AR-2 (LOOP half): this run's OWN Ollama circuit breaker and fail-open
+        # This run's OWN Ollama circuit breaker and fail-open
         # counters, so model-backend state cannot leak between concurrent or
         # sequential runs. Model calls for the run name it (staged(..., run=),
         # RunEffortBudget.run -> ollama_client.on_run / telemetry.counters_for).
