@@ -5,8 +5,11 @@ harness.ollama_client.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import httpx
+
+log = logging.getLogger("harness.ollama_client")
 
 
 # Context-window guard. Ollama does not say when it cuts a prompt: the reply
@@ -72,7 +75,7 @@ def _announce_warning(message: str, *, run_id: str = "", **detail) -> None:
         from harness import activity_feed
         activity_feed.publish("note", message, level="warn", run_id=run_id, **detail)
     except Exception:  # boundary: logged
-        _oc.log.debug("context window announcement failed", exc_info=True)
+        log.debug("context window announcement failed", exc_info=True)
 
 
 async def run_context_preflight(client, models, *, timeout: float = 5.0, run_id: str = "") -> dict | None:
@@ -87,7 +90,7 @@ async def run_context_preflight(client, models, *, timeout: float = 5.0, run_id:
     try:
         report = await asyncio.wait_for(preflight(models), timeout)
     except Exception as e:  # boundary: logged
-        _oc.log.debug("context preflight failed: %s", e)
+        log.debug("context preflight failed: %s", e)
         return None
     if not isinstance(report, dict):
         return None
@@ -118,4 +121,12 @@ def context_window_error(client, truncated_before: int) -> dict | None:
 
 
 # Bound last (ollama_client imports this module): read only at call time.
-from harness import ollama_client as _oc  # noqa: E402
+
+
+def is_cloud_model(model: str) -> bool:
+    """True for an Ollama cloud model (`gemma4:31b-cloud`, `glm-4.6:cloud`). Those
+    run off-host, ignore options.num_ctx and are not in /api/ps, so the context
+    guard and the preflight leave them alone. OllamaClient refuses them
+    unless `ollama.allow_cloud_models` is true (see parse_allow_cloud_models)."""
+    name = str(model or "").strip().lower()
+    return name.endswith("-cloud") or name.endswith(":cloud")

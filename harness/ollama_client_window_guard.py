@@ -1,6 +1,7 @@
 """The model-server context-window guard of OllamaClient: the discovered window a call
 runs in, the per-call truncation check and the engagement preflight. Split from
-ollama_client.py; OllamaClient inherits it, so import nothing from here.
+ollama_client.py; OllamaClient inherits it, so import nothing from here. It reads its
+constants and helpers on their owner modules at call time (a patch goes there).
 The probes that ask the server (GET /api/ps, /props, POST /api/show) stay on the
 client (transport_inventory lists them there).
 """
@@ -9,6 +10,10 @@ from __future__ import annotations
 import logging
 import time
 from typing import Any, Awaitable, Callable
+
+from harness import ollama_client_context, ollama_client_errors, ollama_client_wire
+
+log = logging.getLogger("harness.ollama_client")
 
 
 class _ContextWindowGuard:
@@ -45,7 +50,7 @@ class _ContextWindowGuard:
         if key not in cache:
             probe_key = probe_key or key
             probed_at = self._context_probed_at.get(probe_key)
-            if probed_at is None or time.monotonic() - probed_at >= _oc._CONTEXT_PROBE_RETRY_SECONDS:
+            if probed_at is None or time.monotonic() - probed_at >= ollama_client_context._CONTEXT_PROBE_RETRY_SECONDS:
                 self._context_probed_at[probe_key] = time.monotonic()
                 await probe()
         return cache.get(key) or None
@@ -67,21 +72,21 @@ class _ContextWindowGuard:
         endpoint); a failed one is retried at most once per
         _CONTEXT_PROBE_RETRY_SECONDS. Never raises."""
         try:
-            if self.api == _oc.API_OPENAI:
-                props = await self._cached_lookup(_oc._OPENAI_SERVER_KEY, self._context_windows,
+            if self.api == ollama_client_wire.API_OPENAI:
+                props = await self._cached_lookup(ollama_client_context._OPENAI_SERVER_KEY, self._context_windows,
                                                   self._probe_openai_window)
                 if self.num_ctx and (not props or self.num_ctx <= props):
                     return {"window": self.num_ctx, "source": "num_ctx", "model_max": None}
                 return {"window": props, "source": "props" if props else None, "model_max": None}
             if self.num_ctx:
                 return {"window": self.num_ctx, "source": "num_ctx", "model_max": None}
-            key = _oc._model_key(model)
+            key = ollama_client_context._model_key(model)
 
             async def show():
                 return await self._cached_lookup(key, self._show_windows,
                                                  lambda: self._probe_show_window(model),
                                                  probe_key=f"show:{key}")
-            if _oc.is_cloud_model(model):
+            if ollama_client_context.is_cloud_model(model):
                 length = await show()
                 return {"window": length, "source": "api_show" if length else None,
                         "model_max": length}
@@ -91,14 +96,14 @@ class _ContextWindowGuard:
                 return {"window": window, "source": "api_ps", "model_max": None}
             return {"window": None, "source": None, "model_max": await show()}
         except Exception as e:  # boundary: discovery is advisory: the budget falls back
-            _oc.log.debug("context window discovery failed: %s", type(e).__name__)
+            log.debug("context window discovery failed: %s", type(e).__name__)
             return {"window": None, "source": None, "model_max": None}
 
     def _window_key(self, model: str) -> str:
-        return _oc._OPENAI_SERVER_KEY if self.api == _oc.API_OPENAI else _oc._model_key(model)
+        return ollama_client_context._OPENAI_SERVER_KEY if self.api == ollama_client_wire.API_OPENAI else ollama_client_context._model_key(model)
 
     def _window_source(self) -> str:
-        return "props" if self.api == _oc.API_OPENAI else "api_ps"
+        return "props" if self.api == ollama_client_wire.API_OPENAI else "api_ps"
 
     async def _context_window(self, model: str, prompt_tokens=None) -> tuple[int | None, str | None]:
         """(window, source) a call to `model` runs in: the configured num_ctx, else
@@ -106,7 +111,7 @@ class _ContextWindowGuard:
         for a cloud model and when the window is not known. A cached window is
         looked up again when a prompt larger than it came back (the model was
         reloaded), at most once per _CONTEXT_PROBE_RETRY_SECONDS."""
-        if _oc.is_cloud_model(model):
+        if ollama_client_context.is_cloud_model(model):
             return None, None
         if self.num_ctx:
             return self.num_ctx, "num_ctx"
@@ -118,7 +123,7 @@ class _ContextWindowGuard:
         if cached and not (isinstance(prompt_tokens, int) and prompt_tokens > cached):
             return cached, source
         probed_at = self._context_probed_at.get(key)
-        if probed_at is None or time.monotonic() - probed_at >= _oc._CONTEXT_PROBE_RETRY_SECONDS:
+        if probed_at is None or time.monotonic() - probed_at >= ollama_client_context._CONTEXT_PROBE_RETRY_SECONDS:
             self._context_probed_at[key] = time.monotonic()
             await self._probe_context_windows()
             cached = self._context_windows.get(key)
@@ -132,33 +137,33 @@ class _ContextWindowGuard:
         have stopped it); count and report it first. A reply that reached the
         configured output cap raises OllamaOutputCappedError instead. A call too small to fill any
         plausible window, and any cloud-model call, costs no lookup."""
-        if _oc.is_cloud_model(model):
+        if ollama_client_context.is_cloud_model(model):
             return
         # The call's own cap: a capped reply's retry asks for more than the setting.
-        cap = _oc._payload_cap(payload) or self.max_output_tokens
+        cap = ollama_client_wire._payload_cap(payload) or self.max_output_tokens
         if (done_reason == "length" and cap
                 and isinstance(completion_tokens, int)
                 and completion_tokens >= cap):
             self.model_output_capped_count += 1
             measurement["outcome"] = "output_capped"
-            err = _oc.OllamaOutputCappedError(
+            err = ollama_client_errors.OllamaOutputCappedError(
                 f"Model '{model}': the reply reached its output cap "
                 f"({cap} tokens) before it finished; reply discarded")
             self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
-            _oc.log.warning("%s", err)
+            log.warning("%s", err)
             raise err
         window = source = kind = None
         prompt_chars = sum(len(m.get("content") or "") for m in payload.get("messages") or []
                            if isinstance(m, dict))
         if isinstance(prompt_tokens, int) and (
                 self.num_ctx or prompt_tokens + (completion_tokens or 0)
-                >= _oc._MIN_PLAUSIBLE_WINDOW // 2 - _oc._WINDOW_SLACK_TOKENS):
+                >= ollama_client_context._MIN_PLAUSIBLE_WINDOW // 2 - ollama_client_context._WINDOW_SLACK_TOKENS):
             window, source = await self._context_window(model, prompt_tokens)
             # An OpenAI-compatible server refuses an oversized prompt (HTTP 400,
             # see _send_once) instead of cutting it, so the characters-per-token
             # test for a silent cut does not apply: 0 characters disables it.
-            kind = _oc.context_overflow(prompt_tokens, completion_tokens,
-                                    0 if self.api == _oc.API_OPENAI else prompt_chars, window)
+            kind = ollama_client_context.context_overflow(prompt_tokens, completion_tokens,
+                                    0 if self.api == ollama_client_wire.API_OPENAI else prompt_chars, window)
         stopped_for_length = kind is None and done_reason == "length"
         if stopped_for_length:
             kind = "reply"
@@ -169,9 +174,9 @@ class _ContextWindowGuard:
         self._stage_row(stage)["context_truncated"] += 1
         measurement["outcome"] = "context_truncated"
         measurement["context_truncated"] = kind
-        larger = _oc.recommended_num_ctx(max(window or 0, _oc.ESTIMATED_LARGEST_PROMPT_TOKENS))
+        larger = ollama_client_context.recommended_num_ctx(max(window or 0, ollama_client_context.ESTIMATED_LARGEST_PROMPT_TOKENS))
         advice = (f"start the server with -c {larger} (per slot) and set ollama.num_ctx: {larger}"
-                  if self.api == _oc.API_OPENAI else
+                  if self.api == ollama_client_wire.API_OPENAI else
                   f"set ollama.num_ctx: {larger} in harness/config.local.yaml or use a cloud model")
         if kind == "prompt":
             what = (f"Ollama cut the {prompt_chars}-character prompt to {prompt_tokens} tokens "
@@ -185,15 +190,15 @@ class _ContextWindowGuard:
             what = (f"the reply stopped at the context limit (done_reason length, "
                     f"{prompt_tokens}+{completion_tokens} tokens"
                     + (f", {window}-token window per {source})" if window else ")"))
-        truncated = _oc.OllamaContextTruncatedError(
+        truncated = ollama_client_errors.OllamaContextTruncatedError(
             f"Model '{model}': {what}; reply discarded. {advice}",
             kind=kind, window=window, window_source=source)
         self.audit_logger.log_llm_error(model=model, error=truncated, run_id=run_id)
         first = (model, kind) not in self._context_warned
         self._context_warned.add((model, kind))
-        _oc.log.log(logging.WARNING if first else logging.INFO, "%s", truncated)
+        log.log(logging.WARNING if first else logging.INFO, "%s", truncated)
         if first:
-            _oc._announce_warning(str(truncated), model=model, context_truncated=kind, window=window,
+            ollama_client_context._announce_warning(str(truncated), model=model, context_truncated=kind, window=window,
                                   run_id=run_id)
         raise truncated
 
@@ -209,17 +214,17 @@ class _ContextWindowGuard:
         status (ok | too_small | unknown | cloud), context_length, source}],
         warnings: [str]}."""
         measured = max(self._max_prompt_tokens.values(), default=0)
-        largest = max(measured, _oc.ESTIMATED_LARGEST_PROMPT_TOKENS)
-        largest_source = "measured" if measured >= _oc.ESTIMATED_LARGEST_PROMPT_TOKENS else "estimated"
+        largest = max(measured, ollama_client_context.ESTIMATED_LARGEST_PROMPT_TOKENS)
+        largest_source = "measured" if measured >= ollama_client_context.ESTIMATED_LARGEST_PROMPT_TOKENS else "estimated"
         names = sorted({str(m).strip() for m in models or () if m and str(m).strip()})
-        if not self.num_ctx and any(not _oc.is_cloud_model(m) for m in names):
+        if not self.num_ctx and any(not ollama_client_context.is_cloud_model(m) for m in names):
             await self._probe_context_windows()
         rows: list[dict[str, Any]] = []
         warnings: list[str] = []
         window: int | None
         source: str | None
         for name in names:
-            if _oc.is_cloud_model(name):
+            if ollama_client_context.is_cloud_model(name):
                 rows.append({"model": name, "status": "cloud", "context_length": None, "source": None})
                 continue
             if self.num_ctx:
@@ -246,15 +251,12 @@ class _ContextWindowGuard:
                 f"({basis}). Ollama cuts a longer prompt to about half the window and still "
                 "answers it; on job 0574e29a0799 that cut 88 prompts. The guard now discards "
                 "those replies, so the calls fail instead. Set ollama.num_ctx: "
-                f"{_oc.recommended_num_ctx(largest)} in harness/config.local.yaml, or use a cloud model.")
+                f"{ollama_client_context.recommended_num_ctx(largest)} in harness/config.local.yaml, or use a cloud model.")
         for warning in warnings:  # announced by run_context_preflight, which knows the run
-            _oc.log.warning("%s", warning)
+            log.warning("%s", warning)
         if not warnings and any(r["status"] == "unknown" for r in rows):
-            _oc.log.info("context preflight: %s not loaded yet; each call is checked as it returns",
+            log.info("context preflight: %s not loaded yet; each call is checked as it returns",
                          ", ".join(r["model"] for r in rows if r["status"] == "unknown"))
         return {"num_ctx": self.num_ctx,
                 "largest_prompt": {"tokens": largest, "source": largest_source},
                 "models": rows, "warnings": warnings}
-
-
-from harness import ollama_client as _oc  # noqa: E402
