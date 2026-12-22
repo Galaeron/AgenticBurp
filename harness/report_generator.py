@@ -134,7 +134,7 @@ class ReportFinding:
     issue_id: str = ""
     # Explicit CONFIRMED/SUSPECTED/LEAD state (from confirmation_gate).
     lifecycle_state: str = "SUSPECTED"
-    # Why a LEAD is LEAD (confirmation_gate.LEAD_REASONS); "" otherwise.
+    # Why a LEAD is LEAD (finding_lifecycle.LEAD_REASONS); "" otherwise.
     lead_reason: str = ""
     # Oracle-verification axis (precision items #1/#2): "verified" only when the
     # oracle reproduced the finding N-of-N with a clean negative control; else
@@ -185,7 +185,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
     from harness import issues
     from harness.finding_triage import finding_triage, leg_tier
     vc = d.get("vulnerability_class", "")
-    from harness.confirmation_gate import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
+    from harness.finding_lifecycle import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
     state = d.get("lifecycle_state") or finding_lifecycle_state(d)
     return ReportFinding(
         url=d.get("url", ""),
@@ -348,7 +348,7 @@ def _rank_tuple(f: "ReportFinding") -> tuple:
     # Higher is better: confirmed first, then oracle-verified, then not a demoted LEAD
     # (so a collapse never shows a weaker verdict than a member has), then more-severe,
     # then higher confidence.
-    from harness.confirmation_gate import STATE_LEAD
+    from harness.finding_lifecycle import STATE_LEAD
     return (1 if f.confirmed else 0, 0 if f.tool_reported else 1,
             1 if f.verification_state == "verified" else 0,
             0 if f.lifecycle_state == STATE_LEAD else 1,
@@ -572,7 +572,7 @@ _LEAD_REASON_WORDS = (("refuted", "refuted by a held negative control"),
 
 def _lifecycle_line(findings: "list[ReportFinding]") -> str:
     """The headline's lifecycle totals, LEAD split by reason."""
-    from harness.confirmation_gate import lifecycle_counts
+    from harness.finding_lifecycle import lifecycle_counts
     counts = lifecycle_counts([{"lifecycle_state": f.lifecycle_state, "lead_reason": f.lead_reason,
                                 "confirmed": f.confirmed} for f in findings])
     by_reason = counts["lead_by_reason"]

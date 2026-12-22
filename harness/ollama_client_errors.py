@@ -216,4 +216,3 @@ def _cancellation_requested() -> bool:
 
 
 # Bound last (ollama_client imports this module): read only at call time.
-from harness import ollama_client as _oc  # noqa: E402

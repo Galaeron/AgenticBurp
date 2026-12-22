@@ -486,7 +486,7 @@ class Issue:
 
 def verdict_rank(m: dict) -> tuple:
     """Order observations strongest-verdict first, then severity, then confidence."""
-    from harness.confirmation_gate import STATE_LEAD, finding_lifecycle_state
+    from harness.finding_lifecycle import STATE_LEAD, finding_lifecycle_state
     return (1 if m.get("confirmed") else 0,
             1 if m.get("oracle_verified") else 0,
             0 if finding_lifecycle_state(m) == STATE_LEAD else 1,

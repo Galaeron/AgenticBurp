@@ -33,7 +33,7 @@ from unittest.mock import patch
 import httpx
 import yaml
 
-from harness import (cache, confirmation_gate, evidence_ledger, global_throttle,
+from harness import (cache, confirmation_gate, evidence_ledger, finding_lifecycle, global_throttle,
                      identity_headers, principals, report_generator, safety_gate,
                      sarif_adapter, store)
 from harness.models import HttpExchange
@@ -347,7 +347,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
         self.assertTrue(stored)
         for s in stored:
             self.assertFalse(s["confirmed"])
-            self.assertNotEqual(s["lifecycle_state"], confirmation_gate.STATE_CONFIRMED)
+            self.assertNotEqual(s["lifecycle_state"], finding_lifecycle.STATE_CONFIRMED)
             self.assertNotEqual(s["review_verdict"], "unconfirmed_hypothesis")   # not refuted
         issues = report_generator.export_issues_for_host(url)
         idor_issues = [i for i in issues if i["vulnerability_class"] == "idor"]

@@ -223,7 +223,7 @@ class ToolReportedLifecycleTests(unittest.TestCase):
             "review_verdict": "validator-confirmed", "evidence_source": "tool_reported"}
 
     def test_tool_reported_row_is_not_lifecycle_confirmed(self):
-        from harness.confirmation_gate import (STATE_CONFIRMED, STATE_SUSPECTED,
+        from harness.finding_lifecycle import (STATE_CONFIRMED, STATE_SUSPECTED,
                                                finding_lifecycle_state, lifecycle_counts,
                                                lifecycle_state)
         self.assertEqual(lifecycle_counts([self._ROW])[STATE_CONFIRMED], 0)
@@ -232,7 +232,7 @@ class ToolReportedLifecycleTests(unittest.TestCase):
                          STATE_SUSPECTED)
 
     def test_control_the_harness_own_proof_stays_confirmed(self):
-        from harness.confirmation_gate import STATE_CONFIRMED, finding_lifecycle_state
+        from harness.finding_lifecycle import STATE_CONFIRMED, finding_lifecycle_state
         own = {**self._ROW, "evidence_source": ""}
         self.assertEqual(finding_lifecycle_state(own), STATE_CONFIRMED)
         self.assertEqual(finding_lifecycle_state({k: v for k, v in own.items()

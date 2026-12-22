@@ -449,7 +449,7 @@ class OllamaCircuitBreaker(CircuitBreaker):
         # Use Ollama-specific defaults. A config-level, per-prompt or rate-limit
         # fault is not an outage (BREAKER_EXCLUDED_ERRORS) even when the first
         # caller of get_ollama_circuit_breaker passes no config.
-        from harness.ollama_client import BREAKER_EXCLUDED_ERRORS
+        from harness.ollama_client_errors import BREAKER_EXCLUDED_ERRORS
         ollama_config = CircuitBreakerConfig(
             failure_threshold=3,
             success_threshold=2,

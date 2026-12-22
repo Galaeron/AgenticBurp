@@ -4,7 +4,7 @@ soft-404 / wildcard fingerprints and the existence check.
 Part of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 
-`_host_in_scope` is read as `_asd.<name>` at call time (a test patches it on the facade).
+`_host_in_scope` is read on its owner, api_surface_data, at call time (a test patches it there).
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import secrets
 import logging
 from urllib.parse import urlsplit
 
+from harness import api_surface_data
 from harness.api_surface_data import Route, _header_value, _is_not_found
 
 
@@ -25,7 +26,7 @@ class _ProbeMixin:
         never touch the network. Returns (status, body, allow) or None on error.
         Throttled and scope-gated identically to the validator path."""
         url = self.base_url + path
-        if not _asd._host_in_scope(url, self.allowed_hosts):
+        if not api_surface_data._host_in_scope(url, self.allowed_hosts):
             return None
         if self.run_context is not None:
             from harness.run_context import TypedRequest
@@ -237,6 +238,3 @@ class _ProbeMixin:
         if 200 <= status < 300:
             self._bodies[path] = body
         return route
-
-
-from harness import api_surface_discovery as _asd  # noqa: E402

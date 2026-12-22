@@ -152,10 +152,10 @@ class EmptyScopeCallerTests(_Base):
         # pre-fix passive transport is not what is under test there: the check is.
         asyncio.run(send(self.fixture.base + "/probe"))
         self.assertEqual(self.sent, 0)
-        with patch("harness.api_surface_discovery._host_in_scope", lambda url, hosts: True):
+        with patch("harness.api_surface_data._host_in_scope", lambda url, hosts: True):
             asyncio.run(send(self.fixture.base + "/probe"))
         self.assertEqual(self.sent, 0, "the transport still refuses: two fences hold")
-        with patch("harness.api_surface_discovery._host_in_scope", lambda url, hosts: True), \
+        with patch("harness.api_surface_data._host_in_scope", lambda url, hosts: True), \
                 _force_passive():
             asyncio.run(send(self.fixture.base + "/probe"))
         self.assertGreaterEqual(self.sent, 1, "control: with both fences off it sends")

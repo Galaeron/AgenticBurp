@@ -3,7 +3,9 @@ the import path (a facade) over sibling modules, and a patch on the facade must 
 exactly as when each was one module.
 
 The contract (each facade's docstring): the facade owns the names tests patch; code that moved
-reads such a name as `<alias>.<name>` (`_ct`, `_asd`) at call time, never a copy bound at import.
+reads such a name as `<alias>.<name>` (`_ct`) at call time, never a copy bound at import.
+api_surface_discovery's moved modules never import the facade: they read the two names tests patch
+(`_host_in_scope`, `sensitive_file_verdict`) on their owners, and the tests patch the owners.
 A moved module that did `from harness.coverage_tracker import _fair_cells` would keep the old
 function after `patch.object(coverage_tracker, "_fair_cells", ...)`. The static checker finds that
 shape; the reach tests patch every such name and drive the moved code through its real caller; the
@@ -32,7 +34,7 @@ from types import SimpleNamespace
 from typing import NamedTuple
 from unittest.mock import MagicMock, patch
 
-from harness import api_surface_discovery as asd
+from harness import api_surface_data, api_surface_discovery as asd, api_surface_sensitive
 from harness import coverage_model, coverage_tracker
 from harness.coverage_model import CellStatus
 from harness.engagement import EngagementState
@@ -67,7 +69,9 @@ SPLITS = {
         "api_surface_discovery",
         ("api_surface_data", "api_surface_sensitive", "api_surface_probe", "api_surface_walk",
          "api_surface_mining"),
-        "_asd", frozenset({"_host_in_scope", "sensitive_file_verdict"}),
+        # The mixins read _host_in_scope / sensitive_file_verdict on their owners
+        # (api_surface_data, api_surface_sensitive), never through the facade.
+        None, frozenset(),
         ("_ProbeMixin", "_WalkMixin", "_MiningMixin"), "SurfaceDiscovery"),
 }
 
@@ -269,8 +273,8 @@ class FacadeShapeTests(unittest.TestCase):
 
     def test_a_lower_layer_caller_may_read_unpatched_data_only(self):
         self.assertFalse(bypasses_facade("api_surface_data", ["Route"]))
-        # Negative controls: a patched name, and a moved module that is not foundation data.
-        self.assertTrue(bypasses_facade("api_surface_data", ["_host_in_scope"]))
+        self.assertFalse(bypasses_facade("api_surface_data", ["_host_in_scope"]))   # read on its owner
+        # Negative control: a moved module that is not foundation data.
         self.assertTrue(bypasses_facade("api_surface_probe", ["anything"]))
         self.assertFalse(bypasses_facade("not_a_moved_module", ["Route"]))
 
@@ -281,7 +285,7 @@ class FacadeShapeTests(unittest.TestCase):
             self.assertEqual(missing, {}, facade_name)
         # the scan is not vacuous: it sees the names the patch tests use
         self.assertIn("_fair_cells", _scan_callers()["used"]["coverage_tracker"])
-        self.assertIn("_host_in_scope", _scan_callers()["used"]["api_surface_discovery"])
+        self.assertIn("sensitive_file_verdict", _scan_callers()["used"]["api_surface_discovery"])
         self.assertIn("REUSED_LEGACY_IDS", _scan_callers()["used"]["coverage_model"])
 
     def test_the_facade_class_is_composed_of_its_mixins_without_overlap(self):
@@ -600,7 +604,7 @@ class _Canned(asd.SurfaceDiscovery):
 class SurfaceReachTests(unittest.TestCase):
     def test_host_in_scope_reaches_the_probe(self):
         d = asd.SurfaceDiscovery("http://127.0.0.1:9", allowed_hosts=[])
-        with patch.object(asd, "_host_in_scope", return_value=False) as scope:
+        with patch.object(api_surface_data, "_host_in_scope", return_value=False) as scope:
             self.assertIsNone(asyncio.run(d._probe("GET", "/x")))
         scope.assert_called_once_with("http://127.0.0.1:9/x", [])
 
@@ -617,7 +621,7 @@ class SurfaceReachTests(unittest.TestCase):
         async def check(path, source):
             checked.append(path)
         d._check = check
-        with patch.object(asd, "_host_in_scope", return_value=True) as scope:
+        with patch.object(api_surface_data, "_host_in_scope", return_value=True) as scope:
             asyncio.run(d._mine_responses())
         self.assertTrue(scope.called)
         self.assertIn("/admin", checked)          # the patched scope let the off-host link through
@@ -628,7 +632,7 @@ class SurfaceReachTests(unittest.TestCase):
     def test_sensitive_file_verdict_reaches_the_sensitive_record(self):
         d = asd.SurfaceDiscovery("http://target.test")
         verdict = asd.SensitiveFileVerdict("dotenv", "confirmed", "patched verdict")
-        with patch.object(asd, "sensitive_file_verdict", return_value=verdict) as spy:
+        with patch.object(api_surface_sensitive, "sensitive_file_verdict", return_value=verdict) as spy:
             record = d._sensitive_record("/.env", asd.Route("/.env", 200, ("GET",), 12))
         spy.assert_called_once_with("/.env", 200, "")
         self.assertEqual((record["reason"], record["confirmed"]), ("patched verdict", True))
@@ -665,18 +669,16 @@ class SurfaceReachTests(unittest.TestCase):
             self.assertIn(name, asd.SurfaceDiscovery.discover.__code__.co_names)
 
     # --- negative controls ---
-    def test_control_a_stale_alias_does_not_see_a_patched_scope(self):
+    def test_control_a_facade_patch_does_not_reach_the_probe(self):
         d = asd.SurfaceDiscovery("http://127.0.0.1:9", allowed_hosts=[])
-        with stale_alias(asd, "api_surface_probe"), \
-                patch.object(asd, "_host_in_scope", return_value=False) as scope:
+        with patch.object(asd, "_host_in_scope", return_value=False) as scope:
             self.assertIsNone(asyncio.run(d._probe("GET", "/x")))     # the real check fails closed too
         self.assertFalse(scope.called)
 
-    def test_control_a_stale_alias_does_not_see_a_patched_verdict(self):
+    def test_control_a_facade_patch_does_not_reach_the_sensitive_record(self):
         d = asd.SurfaceDiscovery("http://target.test")
         verdict = asd.SensitiveFileVerdict("dotenv", "confirmed", "patched verdict")
-        with stale_alias(asd, "api_surface_mining"), \
-                patch.object(asd, "sensitive_file_verdict", return_value=verdict) as spy:
+        with patch.object(asd, "sensitive_file_verdict", return_value=verdict) as spy:
             record = d._sensitive_record("/.env", asd.Route("/.env", 200, ("GET",), 12))
         self.assertFalse(spy.called)
         self.assertNotEqual(record["reason"], "patched verdict")

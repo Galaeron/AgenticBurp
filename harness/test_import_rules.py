@@ -115,6 +115,22 @@ class TreeTests(unittest.TestCase):
         with mock.patch.object(import_rules, "validators_base_loads", return_value=0), redirect_stdout(out):
             self.assertEqual(import_rules.main([]), 0, out.getvalue())
 
+    def test_a_main_guard_import_does_not_count(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.py"
+            modules = {"harness.a": path, "harness.b": path, "harness.c": path}
+            path.write_text("import harness.c\n\nif __name__ == \"__main__\":\n    import harness.b\n",
+                            encoding="utf-8")
+            for mode in (import_rules.ALL, import_rules.RUNTIME, import_rules.IMPORT_TIME):
+                with self.subTest(mode=mode):
+                    self.assertEqual(import_rules.imports_of("harness.a", path, modules, mode=mode), {"harness.c"})
+            # Negative control: the same import under any other test counts.
+            path.write_text("import harness.c\n\nif __name__ == \"x\":\n    import harness.b\n",
+                            encoding="utf-8")
+            self.assertEqual(import_rules.imports_of("harness.a", path, modules), {"harness.b", "harness.c"})
+
     def test_cycle_kinds_and_cuts(self):
         g = {"a": {"b"}, "b": {"c"}, "c": {"a", "d"}, "d": {"c"}}
         self.assertEqual(import_rules.components(g), [["a", "b", "c", "d"]])
