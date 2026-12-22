@@ -600,7 +600,7 @@ class RaceConditionValidator(Validator):
 
     async def _race_fire(self, exchange: HttpExchange, headers: dict, burst_copies: int,
                          failures: SendFailures, label: str) -> tuple[list, dict]:
-        """Send the burst: one HTTP/2 frame batch when available, else concurrently released sends."""
+        """Send the burst: HTTP/2 frames sent together when available, else concurrently released sends."""
         def send_failed(e: Exception) -> None:
             failures.exception(label, e)
 
