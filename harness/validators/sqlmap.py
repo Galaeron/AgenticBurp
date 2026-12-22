@@ -209,7 +209,7 @@ class SqlmapValidator(SqlmapProbes, Validator):
         # alone, so a clean result is bound to it and to nothing else.
         only = None
         if getattr(finding, "parameter_only", False):
-            from .injection_targets import NAMED_PARAMETER_UNTESTED  # (cycle: it imports us)
+            from .injection_targets import NAMED_PARAMETER_UNTESTED
             loc, name = _named_input(finding)
             if loc == "path" and _marked_path_url(exchange.url, name) is None:
                 return ValidationResult(
@@ -224,7 +224,7 @@ class SqlmapValidator(SqlmapProbes, Validator):
                             "parameter of the replayed request, so it was not tested",
                     control_outcome=NAMED_PARAMETER_UNTESTED)
             only = [(loc, name)]
-        from .injection_targets import guessed_body  # (cycle: it imports us)
+        from .injection_targets import guessed_body
         if only is None and guessed_body(exchange):
             # The crawler's guessed body names no parameter of the endpoint;
             # only the query string's parameters are inputs to test.

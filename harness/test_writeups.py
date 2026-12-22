@@ -75,7 +75,7 @@ class WriteupCallerTests(unittest.TestCase):
         self.assertIn("On `GET /objects/{id}`, add a server-side object-level authorization check", remediation)
         self.assertIn("`bob` must get a denial (403 or 404) for `alice`'s object, and never its `secret`",
                       remediation)
-        self.assertIn(report_generator._remediation_for("idor"), remediation)   # generic part only
+        self.assertIn(writeups._remediation_for("idor"), remediation)   # generic part only
         with tempfile.TemporaryDirectory() as d:
             exports = self._export(export_markdown=True)
             paths = writeups.write_files(exports, d)
@@ -223,7 +223,7 @@ class FactBindingUnitTests(unittest.TestCase):
 
     def test_template_is_bound_and_absent_facts_are_not(self):
         md = writeups.render(self.FACTS)
-        hint = (report_generator._remediation_for("idor"),)
+        hint = (writeups._remediation_for("idor"),)
         self.assertEqual(writeups.fact_binding_violations(md, self.FACTS, allowed_text=hint), [])
         for bad in ("`ssn`", "user_email", "`GET /things/3/history`", "'u9'", "http://127.0.0.1:9/admin",
                     "account carol"):
@@ -280,7 +280,7 @@ class CapturedNamingUnitTests(unittest.TestCase):
         md = writeups.render(facts)
         self.assertIn(f"`u2` read an object of {writeups.UNMAPPED_CAPTURED} at", md)
         self.assertNotIn(f"`{writeups.UNMAPPED_CAPTURED}`", md)
-        hint = (report_generator._remediation_for("idor"),)
+        hint = (writeups._remediation_for("idor"),)
         self.assertEqual(writeups.fact_binding_violations(md, facts, allowed_text=hint), [])
 
 

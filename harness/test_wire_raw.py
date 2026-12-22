@@ -5,7 +5,7 @@ import asyncio
 import unittest
 from unittest import mock
 
-from harness import run_context, wire_raw
+from harness import run_context, run_context_destination, wire_raw
 from harness.run_context import RunContext
 from harness.testing_fixtures.wire_servers import H2Server, RawH1Server
 
@@ -62,7 +62,7 @@ class RawH1Tests(unittest.TestCase):
 
     def test_refused_destination_is_refused_before_connecting(self):
         # The name is in scope, but resolves to cloud metadata: AddressPins refuses it.
-        with mock.patch.object(run_context, "_default_resolver", lambda host: "169.254.169.254"), \
+        with mock.patch.object(run_context_destination, "_default_resolver", lambda host: "169.254.169.254"), \
                 mock.patch.object(wire_raw, "_open") as opened:
             ctx = _ctx(hosts=("meta.test",), max_requests=5)
             result = _run(ctx, lambda: wire_raw.send_raw_h1(
@@ -73,7 +73,7 @@ class RawH1Tests(unittest.TestCase):
         self.assertEqual(ctx.budget.used, 0)
 
     def test_control_an_allowed_destination_does_connect(self):
-        with mock.patch.object(run_context, "_default_resolver", lambda host: "127.0.0.1"):
+        with mock.patch.object(run_context_destination, "_default_resolver", lambda host: "127.0.0.1"):
             ctx = _ctx(hosts=("lab.test",), max_requests=5)
             result = _run(ctx, lambda: wire_raw.send_raw_h1(
                 ctx, "GET", f"http://lab.test:{self.server.port}/", capability="c"))
@@ -182,7 +182,7 @@ class H2SinglePacketTests(unittest.TestCase):
         self.assertEqual(server.accepted, 0)
 
     def test_refused_destination_is_refused_before_connecting(self):
-        with mock.patch.object(run_context, "_default_resolver", lambda host: "100.64.0.1"), \
+        with mock.patch.object(run_context_destination, "_default_resolver", lambda host: "100.64.0.1"), \
                 mock.patch.object(wire_raw, "_open") as opened:
             ctx = _ctx(hosts=("meta.test",), max_requests=10, config=self._H2)
             result = _run(ctx, lambda: wire_raw.send_h2_single_packet(

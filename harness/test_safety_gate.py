@@ -374,6 +374,10 @@ class TestDefaultGateSingleton(unittest.TestCase):
 # test_the_gate_routed_exceptions_actually_route_through_the_gate.
 _GATE_ROUTED_EXCEPTIONS = {
     "api_security_validator.py", "race_condition_validator.py", "sqlmap.py",
+    # sqlmap_probes.py: sqlmap.py's boolean and technique probes (SqlmapProbes, the
+    # validator's base class); each probe send goes through run_context.executor()
+    # after gate.classify / mutating_headroom -- verified below.
+    "sqlmap_probes.py",
     # ssrf/xxe replay the request as a live (possibly mutating) send but
     # route it through GatedAsyncClient -- verified in
     # test_the_gate_routed_exceptions_actually_route_through_the_gate.
@@ -559,6 +563,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # (capability_for_check performs no I/O). The module holds no client,
             # gate call or transport, so the method is never sent from there.
             "readiness.py",
+            # write_integrity_support.py: _is_create and chain_routes read the
+            # captured method to classify a capture (a create, a write the chain
+            # routes to this leg). The module holds no client, gate call or
+            # transport, so the method is never sent from there.
+            "write_integrity_support.py",
         }
 
         violations = []
@@ -667,6 +676,14 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         self.assertIn("gate.authorize(", write)
         self.assertIn("allow_mutating_replay", write)
         self.assertNotIn("httpx", write, "write_integrity_validator.py must not hold a raw client")
+
+        probes = (here / "validators" / "sqlmap_probes.py").read_text()
+        self.assertIn("run_context.executor().execute(", probes,
+                      "sqlmap_probes.py sends but not through the run executor")
+        self.assertIn("gate.classify(", probes)
+        # httpx only for its error types: no raw client is built there.
+        for raw in ("httpx.AsyncClient(", "httpx.Client(", "httpx.request(", "httpx.get(", "httpx.post("):
+            self.assertNotIn(raw, probes, "sqlmap_probes.py must not hold a raw client")
 
         flows = (here / "validators" / "business_flow_validator.py").read_text()
         self.assertIn("executor().execute(", flows,

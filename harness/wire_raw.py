@@ -129,8 +129,8 @@ def real_network(ctx: "RunContext") -> bool:
     factory or httpx send was replaced (a recorded, replayed or fake transport),
     keeps every send on that path: a wire send would go around it."""
     import httpx
-    from harness import run_context
-    factory = run_context._target_client
+    from harness import run_context, run_context_destination
+    factory = run_context_destination._target_client
     return (isinstance(ctx, run_context.RunContext)
             and getattr(factory, "__module__", "") == "harness.run_context_destination"
             and getattr(factory, "__qualname__", "") == "_target_client"

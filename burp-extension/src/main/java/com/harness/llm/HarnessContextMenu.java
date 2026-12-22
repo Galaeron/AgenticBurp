@@ -35,10 +35,19 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
 
     private final MontoyaApi api;
     private final AnalysisRunner runner;
+    // Where "Send to Unsafe agent tab" puts the selected exchanges (null: item not offered).
+    private java.util.function.Consumer<List<com.harness.llm.model.AnalysisModels.HttpExchange>> unsafeAgentSink;
 
     public HarnessContextMenu(MontoyaApi api, AnalysisRunner runner) {
         this.api = api;
         this.runner = runner;
+    }
+
+    /** Offers "Send to Unsafe agent tab": the selection becomes the agent's capture source
+     * there (only items on the acknowledged target are kept; nothing is sent until Start). */
+    public void setUnsafeAgentSink(
+            java.util.function.Consumer<List<com.harness.llm.model.AnalysisModels.HttpExchange>> sink) {
+        this.unsafeAgentSink = sink;
     }
 
     /** Multi-select agent picker. The agent list is fetched live from the
@@ -116,6 +125,13 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
             }
         }));
         items.add(chooseItem);
+
+        if (unsafeAgentSink != null) {
+            JMenuItem toUnsafe = new JMenuItem("Send to Unsafe agent tab (capture source)");
+            toUnsafe.addActionListener(e -> unsafeAgentSink.accept(
+                    selected.stream().map(AnalysisRunner::exchangeOf).toList()));
+            items.add(toUnsafe);
+        }
 
         // Only offered for a single selected request -- registering a
         // session links ONE specific captured exchange to ONE identity;
@@ -288,19 +304,10 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
         public void submit(HttpRequestResponse rr, List<String> forceAgents) {
             if (validationExecutor != null) validationExecutor.registerExchange(rr);
             HttpRequest req = rr.request();
-            HttpResponse resp = rr.response();
             String label = req.method() + " " + req.url();
             String requestId = java.util.UUID.randomUUID().toString();
 
-            var exchange = new com.harness.llm.model.AnalysisModels.HttpExchange();
-            exchange.url = req.url();
-            exchange.method = req.method();
-            exchange.request_headers = headersToMap(req.headers());
-            exchange.request_body = req.bodyToString();
-            exchange.response_status = resp != null ? (int) resp.statusCode() : null;
-            exchange.response_headers = resp != null ? headersToMap(resp.headers()) : new HashMap<>();
-            exchange.response_body = responseBodyForAnalysis(resp);
-            exchange.analyst_note = "";
+            var exchange = exchangeOf(rr);
 
             var analysisReq = new com.harness.llm.model.AnalysisModels.AnalysisRequest();
             analysisReq.exchange = exchange;
@@ -372,6 +379,22 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
                     }
                 }
             }.execute();
+        }
+
+        /** The plain HTTP exchange the harness reads for a Burp request/response. */
+        public static com.harness.llm.model.AnalysisModels.HttpExchange exchangeOf(HttpRequestResponse rr) {
+            HttpRequest req = rr.request();
+            HttpResponse resp = rr.response();
+            var exchange = new com.harness.llm.model.AnalysisModels.HttpExchange();
+            exchange.url = req.url();
+            exchange.method = req.method();
+            exchange.request_headers = headersToMap(req.headers());
+            exchange.request_body = req.bodyToString();
+            exchange.response_status = resp != null ? (int) resp.statusCode() : null;
+            exchange.response_headers = resp != null ? headersToMap(resp.headers()) : new HashMap<>();
+            exchange.response_body = responseBodyForAnalysis(resp);
+            exchange.analyst_note = "";
+            return exchange;
         }
 
         private static Map<String, String> headersToMap(List<HttpHeader> headers) {

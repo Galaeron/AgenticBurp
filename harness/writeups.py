@@ -38,6 +38,67 @@ import json
 import re
 from urllib.parse import urlsplit
 
+# Generic, uncontroversial, category-keyed remediation starting points.
+# Deliberately generic -- these are NOT claims about how this specific
+# target's code is structured, just the standard first-line mitigation
+# for the category. An analyst should always adapt these to what the
+# actual root cause turns out to be.
+_REMEDIATION_HINTS: dict[str, str] = {
+    "sqli": "Use parameterized queries / prepared statements everywhere user input reaches SQL; never build queries via string concatenation.",
+    "xss": "Apply context-aware output encoding at the point of rendering, and adopt a restrictive Content-Security-Policy without 'unsafe-inline'/'unsafe-eval' as defense in depth.",
+    "idor": "Enforce object-level authorization checks server-side on every request that accepts a resource identifier -- never rely on an identifier being 'hard to guess' as an access control.",
+    "ssrf": "Validate and allowlist destination hosts server-side after DNS resolution (not just the input string), and block requests to internal/link-local address ranges.",
+    "auth": "Review session token generation (entropy, rotation on login), cookie attributes (Secure/HttpOnly/SameSite), and CSRF protection on state-changing endpoints.",
+    "business_logic": "Add server-side validation of business rules (limits, sequencing, ownership) that doesn't rely on client-side enforcement or UI flow alone.",
+    "business_logic_enhanced": "Same as business_logic: enforce workflow/state rules server-side, independent of the order the client happens to call endpoints in.",
+    "misconfig": "Review server/framework configuration against current vendor hardening guidance; remove default credentials, debug endpoints, and verbose error output in production.",
+    "rate_limit": "Add server-side rate limiting keyed on account/IP/API-key for sensitive or resource-intensive endpoints.",
+    "jwt": "Enforce a single expected signing algorithm server-side (reject 'alg: none' and algorithm-confusion attempts), and validate signatures on every request.",
+    "xxe": "Disable external entity resolution and DTD processing in the XML parser configuration.",
+    "csrf": "Require a per-session, unpredictable CSRF token on all state-changing requests, validated server-side.",
+    "file_upload": "Validate file type by content (not extension/Content-Type alone), store uploads outside the web root, and serve them without execute permissions.",
+    "nosql": "Validate and sanitize input types before passing to NoSQL query operators; reject operator-shaped input ($ne, $gt, etc.) from untrusted fields.",
+    "command_injection": "Avoid shell invocation with user-controlled input entirely; use parameterized subprocess APIs and strict allowlisting if shell use is unavoidable.",
+    "ssti": "Avoid passing user input directly into template rendering; use a logic-less template engine or sandbox template execution.",
+    "open_redirect": "Validate redirect targets against an allowlist of known-safe destinations rather than accepting arbitrary URLs.",
+    "path_traversal": "Resolve user-supplied paths against a fixed base directory and reject any that escape it (canonicalize, then verify the prefix); never pass raw filenames to filesystem APIs.",
+    "info_disclosure": "Remove verbose error messages, stack traces, and internal identifiers from responses served to end users.",
+    "cors": "Set Access-Control-Allow-Origin to a specific, validated origin allowlist -- never reflect Origin unconditionally, especially alongside Access-Control-Allow-Credentials.",
+    "recon": "Remove or restrict access to discovery-relevant files/endpoints (.git, .env, API docs) not intended for public access.",
+    "http_request_smuggling": "Ensure front-end and back-end servers agree on request framing (Content-Length vs. Transfer-Encoding); prefer HTTP/2 end-to-end where possible.",
+    "web_cache_poisoning": "Include all inputs that affect the response (headers, params) in the cache key, or strip/normalize unkeyed inputs before the origin processes them.",
+    "oauth": "Enforce exact-match redirect_uri validation, require state on every authorization request, and require PKCE for public clients.",
+    "subdomain_takeover": "Remove the dangling DNS record, or claim the resource on the third-party provider before an attacker does.",
+    "crypto": "Enforce HTTPS with HSTS, set Secure/HttpOnly/SameSite on session cookies, and disable deprecated TLS versions/ciphers.",
+    "csp": "Add a restrictive Content-Security-Policy (no unsafe-inline/unsafe-eval) and frame-ancestors/X-Frame-Options to prevent framing.",
+    "header_injection": "Strip or encode CR/LF characters from any user input before it reaches a response header or outbound email header.",
+    "api_security": "Apply an explicit allowlist of bindable fields on create/update endpoints, and cap page-size/limit parameters server-side.",
+    "websocket": "Validate the Origin header on the WebSocket handshake server-side, and apply the same per-resource authorization checks to WebSocket messages as to equivalent REST endpoints.",
+    "race_condition": "Wrap the check-then-act sequence in a database transaction or distributed lock so concurrent requests can't both pass the check before either commits.",
+    "deserialization": "Avoid deserializing untrusted data with a format that carries type information (Java serialization, pickle, etc.); use a data-only format (JSON) instead, or a strict allowlist deserializer.",
+    "session_fixation": "Issue a new session identifier immediately after successful authentication; never continue using a pre-login session ID.",
+    "session_timeout": "Invalidate the session server-side on logout (not just client-side cookie clearing), and enforce an absolute/idle session timeout.",
+    "session_after_password_change": "Revoke every session and token of an account when its password changes (keep a per-account token generation or issued-at floor and reject tokens issued before the change).",
+    "session_expiry": "Give every session token an expiry: set an exp claim on issued JWTs (with a short lifetime and a refresh flow), and reject tokens without one server-side.",
+    "reset_token": "Generate password-reset/session tokens from a cryptographically secure RNG with at least 128 bits of entropy; never derive them from a timestamp, user id, email, or a sequential counter, and expire them after a short single use.",
+    "dom_xss": "Never pass client-side sources (location.hash/.search, document.referrer, postMessage data) into a dangerous sink (innerHTML, document.write, eval, jQuery .html()); use textContent or a sanitizer (e.g. DOMPurify) and treat all URL/DOM input as untrusted in client JS.",
+    "toctou": "Make the authorization check and the state change atomic: perform the privilege/ownership check inside the same transaction (or under a row/advisory lock) that commits the write, so two interleaved requests cannot both pass the check before either commits.",
+    "graphql": "Disable introspection in production, and enforce field-level authorization independent of the overall query being otherwise valid.",
+    "insecure_transport": "Serve the application only over HTTPS: redirect plain HTTP, send Strict-Transport-Security, and never accept credentials or tokens over cleartext.",
+    "missing_headers": "Set the standard security response headers host-wide (Content-Security-Policy, X-Content-Type-Options, frame-ancestors/X-Frame-Options, Referrer-Policy, HSTS on HTTPS).",
+    "bfla": "Enforce function-level authorization server-side on every privileged route and method (deny by default, check the caller's role), independent of what the UI exposes.",
+    "supply_chain": "Pin dependency versions, monitor for disclosed advisories against them, and remove exposed manifests/lockfiles from public access.",
+}
+
+_DEFAULT_REMEDIATION = ("Review the specific mechanism described in the evidence above and apply the "
+                         "standard mitigation for this vulnerability class; no category-specific "
+                         "guidance is available for this one yet.")
+
+
+def _remediation_for(vulnerability_class: str) -> str:
+    return _REMEDIATION_HINTS.get(vulnerability_class, _DEFAULT_REMEDIATION)
+
+
 TEMPLATE = "template"
 MODEL = "model"
 
@@ -493,7 +554,6 @@ def _steps_lines(facts: dict) -> list[str]:
 def render(facts: dict, *, impact: str | None = None, remediation: str | None = None) -> str:
     """The Markdown write-up. `impact`/`remediation` replace the template sentences
     (the model's rephrasing); everything else is always the template."""
-    from harness.report_generator import _remediation_for
     title = (f"{facts['vulnerability_class']} on "
              f"{_code(facts['method'] + ' ' + facts['endpoint_family'])}")
     lines = [f"# {title}", "",
@@ -674,7 +734,6 @@ def _model_rephrase(facts: dict, impact: str, remediation: str, config) -> dict 
 def draft(facts: dict, *, config: dict | None = None) -> dict:
     """{markdown, source, rejected} -- the template, or the model's rephrasing when
     enabled and fact-bound. A template that fails the check is never emitted."""
-    from harness.report_generator import _remediation_for
     # The fixed class hint and the proof's own verdict text are not drafted prose.
     hint = (_remediation_for(facts["vulnerability_class"]), facts["observed"])
     template = render(facts)

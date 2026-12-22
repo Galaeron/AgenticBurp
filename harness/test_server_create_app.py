@@ -170,7 +170,7 @@ class CreateAppTests(_TempStore):
                                                     + ROUTES_ADDED_SINCE))
 
     def test_the_burp_extension_paths_are_served(self):
-        paths = {path for _, path, _, _ in ROUTE_TABLE_BEFORE_CREATE_APP}
+        paths = {path for _, path, _, _ in ROUTE_TABLE_BEFORE_CREATE_APP + ROUTES_ADDED_SINCE}
         # HarnessClient is the extension's HTTP client to this server.
         java = next((REPO / "burp-extension").rglob("HarnessClient.java")).read_text(encoding="utf-8")
         literals = {lit.split("?")[0] for lit in re.findall(r'"(/[a-z][A-Za-z0-9_/{}.?=&-]*)"', java)}

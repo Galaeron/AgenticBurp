@@ -210,9 +210,23 @@ class RunnerObjectiveProfileTest(unittest.TestCase):
                             self._args(fx.base, profile=_admin_profile(fx.base)),
                             idor_confirms=True)
         self.assertEqual(art["objective"]["status"], COMPLETED, art["objective"])
+        self.assertNotIn("refused", art["objective"])
         self.assertEqual(art["objective"]["declared"]["mutation_level"], "read_only")
         self.assertEqual(art["objective"]["requests_used"], 2)
         self.assertGreaterEqual(fx.requests.count("/admin/secret"), 2)
+
+    def test_an_other_host_oracle_is_refused_when_read_and_the_run_goes_on(self):
+        with _Fixture("vulnerable") as fx:
+            profile = _admin_profile(fx.base)
+            profile["required_end_state"]["oracle_url"] = "http://evil.test/admin/secret"
+            art = self._run(fx, "/account?id=wiener", self._args(fx.base, profile=profile),
+                            idor_confirms=True)
+        objective = art["objective"]
+        self.assertEqual(objective["status"], NOT_ATTEMPTED, objective)
+        self.assertIn("is not the target host", objective["refused"])
+        self.assertIn("refused", objective["summary"])
+        self.assertEqual(objective["declared"]["oracle_url"], "http://evil.test/admin/secret")
+        self.assertNotIn("/admin/secret", fx.requests)
 
     def test_read_only_objective_does_not_complete_on_fixed_control(self):
         with _Fixture("fixed") as fx:

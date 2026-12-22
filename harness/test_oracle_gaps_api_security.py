@@ -26,8 +26,8 @@ from harness.orchestrator import Orchestrator
 from harness.run_context import RunContext
 from harness.test_default_history_caller import _config, _RecordingModel
 from harness.test_write_integrity import _Store, _seed
-from harness.validators.api_security_validator import (
-    ApiSecurityValidator, _credential_material, _jwt_claims, exposure_fields)
+from harness.validators.api_security_exposure import _credential_material, _jwt_claims, exposure_fields
+from harness.validators.api_security_validator import ApiSecurityValidator
 
 _MD5 = hashlib.md5(b"oracle-gap").hexdigest()
 _SHA1 = hashlib.sha1(b"oracle-gap").hexdigest()

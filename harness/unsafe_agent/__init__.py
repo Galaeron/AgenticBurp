@@ -176,6 +176,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
             proven = await executor.prove_all(registry=registry, run_context=run_context,
                                               run_id=run_context.run_id,
                                               unsafe_on=unsafe_mode.switch_on(loaded))
+            paused = executor.paused   # a sandbox refusal during the proofs
         else:
             proven = list(executor.leads)   # nothing is proved against a failed environment
     finally:

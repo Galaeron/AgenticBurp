@@ -374,7 +374,7 @@ class NoRemainderControlTest(_QueryServer):
         """Defect injection: no request-level attempt once the query case was
         tested alone, so the raw fragment is never loaded and the page reads
         NOT_DETECTED. The caller test above sees the sink."""
-        with patch("harness.coverage_tracker.REQUEST_LEVEL_INPUTS", {"path_traversal": "path"}):
+        with patch("harness.validators.injection_targets.REQUEST_LEVEL_INPUTS", {"path_traversal": "path"}):
             matrix, _result = _drive(self.qbase, ("/hash",))
         self.assertEqual(_case(self, matrix, "GET /hash", DOM).status, CellStatus.NOT_DETECTED)
 

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from harness import run_changes
 from harness.read_bodies import _masked_paths
 from .cross_identity_fields import _choose_write_field, _mutation_for, _stable
-from .write_integrity_support import (_RATING, _TAMPER_VALUE, UNAUTHORIZED_UPDATE, _field_of, _flat, _number,
+from .write_integrity_support import (_RATING, _TAMPER_VALUE, _tamper_field, UNAUTHORIZED_UPDATE, _field_of, _flat, _number,
                                      _object_of, _ok2xx, _pid, _refused, _same_value)
 
 # Moved code logs under the validator's logger, as the other siblings do.
@@ -504,7 +504,7 @@ class _TamperUpdate:
         tamper and the write-back; a skip (nothing was written) when they cannot
         be sent."""
         fc, tag, run, url, method = self.fc, self.TAG, self.run, self.url, self.method
-        self.key, self.label = self.leg._tamper_field(self.case.body)
+        self.key, self.label = _tamper_field(self.case.body)
         key = self.key
         if not key:
             return self.leg._skip(fc, f"{tag}: no positive quantity, rating, "

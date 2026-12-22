@@ -47,7 +47,8 @@ from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness.run_observations import RunObservations
 from harness.safety_gate import SafetyGate, SafetyGateConfig
-from harness.security import is_credential_header, is_identity_credential_header
+from harness import security
+from harness.security import is_credential_header, is_identity_credential_header  # noqa: F401
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
 
@@ -55,9 +56,14 @@ if TYPE_CHECKING:
     from harness.config_settings import TransportSettings, ValidatorsSettings
 
 # Parts of this module live in sibling modules; every name stays importable
-# from here. The siblings read this module's names at call time (patches reach them).
+# from here. The siblings never import this module: each reads a name tests patch
+# on its owner (run_context_sessions._clock, run_context_destination._target_client
+# and its resolver/backend/jar, security.is_identity_credential_header), and so does
+# this module's own code.
+from harness import run_context_destination, run_context_sessions  # noqa: E402
+from harness.run_context_scope import HostAllowScope, ScopePolicy  # noqa: E402
 from harness.run_context_sessions import (  # noqa: E402
-    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth,
+    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth, _clock,
 )
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
@@ -109,7 +115,6 @@ def _drop_transport_controlled(headers: dict, *, allow_framing: bool) -> dict:
     return kept
 # Interval clock for session rechecks and route-circuit cooldowns (a name, so tests
 # can advance it without sleeping).
-_clock = time.monotonic
 # E5a: a session that already answered a health probe is not probed again for this long.
 _SESSION_RECHECK_SECONDS = 30.0
 _HEALTH_CAPABILITY = "session_health"
@@ -135,67 +140,6 @@ def _session_expired_message(session) -> str:
 # ---------------------------------------------------------------------------
 # Scope policy -- the single origin/host authority
 # ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class ScopePolicy:
-    """Which origins a run may contact. FAIL CLOSED: an empty allow-list permits
-    nothing, so a misconfigured scope never silently allows the whole internet.
-
-    CONTRACT (read before relying on this for DNS-rebinding protection):
-    `in_scope` is a HOSTNAME-STRING membership check against `allowed_hosts`. It
-    does NOT resolve the hostname and does NOT pin the address httpx ultimately
-    connects to -- DNS resolution happens later, inside httpx's own connect path,
-    entirely outside this check. Consequently: (1) an unlisted hostname is always
-    refused, regardless of what it resolves to -- that is real and tested; but
-    (2) an ALREADY-ALLOWED hostname whose resolution changes between the scope
-    check and the actual connect (classic DNS rebinding) is NOT caught here --
-    the hostname string is still in `allowed_hosts`, so `in_scope` still returns
-    True, and the request proceeds to whatever address it resolves to at connect
-    time. This policy authorizes hostnames, not resolved addresses; it is not an
-    address-level rebinding defense. See harness/test_dns_resolution_boundary.py
-    for the characterization tests. The address defense lives at the
-    connect instead -- every client a run builds pins each name to its first
-    answer for the whole run and refuses special-purpose addresses (AddressPins)."""
-    allowed_hosts: frozenset = frozenset()
-    allowed_schemes: frozenset = frozenset({"http", "https"})
-
-    @staticmethod
-    def origin_of(url: str) -> str:
-        parsed = scope_lock.parse_scope_url(url)
-        return parsed.origin if parsed else ""
-
-    @staticmethod
-    def host_of(url: str) -> str:
-        return scope_lock.host_of(url)
-
-    def in_scope(self, url: str) -> bool:
-        return scope_lock.scope_matches(url, self.allowed_hosts,
-                                        allowed_schemes=self.allowed_schemes)
-
-    def same_origin(self, a: str, b: str) -> bool:
-        origin = self.origin_of(a)
-        return bool(origin) and origin == self.origin_of(b)
-
-
-@dataclass(frozen=True)
-class HostAllowScope(ScopePolicy):
-    """Discovery compatibility adapter using the shared strict intersection.
-
-    Bare hosts match exactly. Wildcard/CIDR/scheme/port forms grant no authority,
-    preserving strict ScopePolicy/gate denials across every adapter. Empty passive
-    admission remains compatible; active admission is closed. See SCOPE_POLICY.md.
-
-    `hosts` is the ORIGINAL list (kept as a tuple so the dataclass stays hashable);
-    the base `allowed_hosts` frozenset is left empty and unused by this subclass.
-    """
-    hosts: tuple = ()
-    active_mode: bool = False
-
-    def in_scope(self, url: str) -> bool:
-        return scope_lock.scope_matches(url, self.hosts,
-                                        allow_unset=not self.active_mode,
-                                        allowed_schemes=self.allowed_schemes)
-
 
 # ---------------------------------------------------------------------------
 # Budget + cancellation -- atomic, per run
@@ -359,7 +303,7 @@ class TargetTransport:
         max_redirects=0 to match a raw client's follow_redirects=False.
         """
         hdrs = dict(headers or {})
-        cred = {k: v for k, v in hdrs.items() if is_identity_credential_header(k)}
+        cred = {k: v for k, v in hdrs.items() if security.is_identity_credential_header(k)}
         session_ref = None
         if cred:
             session_ref, non_cred = self.ctx.sessions.bind_headers(hdrs)
@@ -369,7 +313,7 @@ class TargetTransport:
                                            ephemeral=True)
                 session_ref = sid
                 non_cred = {k: v for k, v in hdrs.items()
-                            if not is_identity_credential_header(k)}
+                            if not security.is_identity_credential_header(k)}
             hdrs = non_cred
         return await self.send(method, url, capability=capability, session_ref=session_ref,
                                headers=hdrs, body=body, case_ref=case_ref,
@@ -519,7 +463,7 @@ class TargetTransport:
                 outcome="unknown_session", final_url=request.url,
                 error=f"unknown session reference: {session_ref}",
                 artifact=self._artifact(request.url, "unknown_session", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-        if not session_ref and any(is_identity_credential_header(k) for k in (request.headers or {})):
+        if not session_ref and any(security.is_identity_credential_header(k) for k in (request.headers or {})):
             return ExecutionOutcome(
                 outcome="blocked", final_url=request.url,
                 error="credential-bearing request requires an explicit session reference",
@@ -619,7 +563,7 @@ class TargetTransport:
             # Without a session only identity credentials are withheld (and those
             # were refused above); a CSRF/idempotency header goes out as before H1.
             # A session's hop off its own origin drops every credential header.
-            withheld = is_identity_credential_header if session is None else is_credential_header
+            withheld = security.is_identity_credential_header if session is None else is_credential_header
             send_headers = {k: v for k, v in headers.items()
                             if credential_destination or not withheld(k)}
             if session and credential_destination:
@@ -805,7 +749,7 @@ class TargetTransport:
                 session.health = "suspect"
             return
         async with session.health_lock():
-            now = _clock()
+            now = run_context_sessions._clock()
             if session.health == "expired" or (
                     session._checked_at is not None
                     and now - session._checked_at < _SESSION_RECHECK_SECONDS):
@@ -828,7 +772,7 @@ class TargetTransport:
                     fresh = None
                 if isinstance(fresh, dict) and fresh:
                     self.ctx.sessions.replace_headers(session.session_id, fresh)
-                    session._checked_at = _clock()
+                    session._checked_at = run_context_sessions._clock()
                     return
                 if session._refreshes < limit:   # a failed attempt: re-check on the next 401
                     session.health, session._checked_at = "suspect", None
@@ -1091,12 +1035,12 @@ class RunContext:
         use_http2 = self.transport_settings().http2 is True
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
-                self._fixture_clients[profile.pool_key] = _target_client(
+                self._fixture_clients[profile.pool_key] = run_context_destination._target_client(
                     verify=profile.context, timeout=self.timeout, http2=use_http2,
                     pins=self.address_pins)
             return self._fixture_clients[profile.pool_key]
         if self._default_client is None:
-            self._default_client = _target_client(verify=profile.context, timeout=self.timeout,
+            self._default_client = run_context_destination._target_client(verify=profile.context, timeout=self.timeout,
                                                   http2=use_http2, pins=self.address_pins)
         return self._default_client
 

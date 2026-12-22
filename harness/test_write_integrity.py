@@ -498,7 +498,7 @@ class ChainRoutingTests(_RunCase, unittest.TestCase):
                             request_body=json.dumps(body))
 
     def test_chain_routes_creates_and_tamperable_business_findings(self):
-        from harness.validators.write_integrity_validator import chain_routes
+        from harness.validators.write_integrity_support import chain_routes
         self.assertTrue(chain_routes("mass_assignment", self.ex("POST", "/api/accounts", _ACCOUNT)))
         self.assertFalse(chain_routes("mass_assignment", self.ex("PUT", "/api/accounts/1", _ACCOUNT)))
         self.assertTrue(chain_routes("business_logic", self.ex("POST", "/api/items", _ITEM)))

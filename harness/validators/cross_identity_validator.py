@@ -70,7 +70,7 @@ from typing import TYPE_CHECKING, Any
 from harness import access_control_gate, identity_compare, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
-from . import readiness_rules
+from .readiness_rules import cross_identity as _cross_identity_readiness
 
 if TYPE_CHECKING:
     from harness import run_changes
@@ -419,7 +419,7 @@ class _WriteCase:
 class CrossIdentityValidator(Validator):
     name = "cross_identity"
     takes_ownership = True
-    readiness = classmethod(readiness_rules.cross_identity)
+    readiness = classmethod(_cross_identity_readiness)
     active = True  # sends live requests; only runs when validators.active_enabled
 
     def __init__(self, allowed_hosts: list[str] | None = None,

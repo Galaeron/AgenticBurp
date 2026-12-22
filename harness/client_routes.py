@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
+from harness.view_links import _DESTRUCTIVE, _DOWNLOAD, resolve_view
 from harness.route_templates import (
     PAGE, QUERY, ROUTE, SEGMENT, ok_param_name,
 )
@@ -84,7 +85,6 @@ def _clean_route_path(path: str) -> str | None:
 
 def _excluded(path: str) -> bool:
     """A route that looks destructive (logout, delete, ...) or is a file download."""
-    from harness.spa_navigation import _DESTRUCTIVE, _DOWNLOAD
     return bool(_DESTRUCTIVE.search(path) or _DOWNLOAD.search(path))
 
 
@@ -571,7 +571,6 @@ class ClientRouteMap:
         """Route links in an HTML document: an `href` is resolved against the page
         (a fragment route is a hash route; a same-origin link with a query is a page
         input); a router attribute value is a router path."""
-        from harness.spa_navigation import resolve_view
         if not body or not self._same_origin(page_url):
             return
         for m in _HTML_ROUTE_ATTR.finditer(body[:2_000_000]):

@@ -195,7 +195,7 @@ class CredentialNeedsSessionTests(_ExecutorCase):
         self.assertEqual(len(self.srv.received("/api/me")), 1)
 
     def test_control_with_the_old_three_name_rule_the_unsessioned_key_is_sent(self):
-        with patch.object(run_context, "is_identity_credential_header", _old_rule),                 patch.object(run_context, "is_credential_header", _old_rule):
+        with patch.object(security, "is_identity_credential_header", _old_rule),                 patch.object(run_context, "is_credential_header", _old_rule):
             out = self._send({"X-API-Key": KEY})
         self.assertTrue(out.ok)                                            # the old rule let it out
         self.assertEqual(self.srv.received("/api/me")[0]["headers"].get("x-api-key"), KEY)
@@ -264,7 +264,7 @@ class RoleBindingTests(_ExecutorCase):
 
     def test_control_with_the_old_rule_the_role_never_binds(self):
         ctx = self._registered_run()
-        with patch.object(run_context, "is_identity_credential_header", _old_rule):
+        with patch.object(security, "is_identity_credential_header", _old_rule):
             self.assertIsNone(ctx.sessions.bind_headers({"X-API-Key": KEY})[0])
             refs = []
             real = feature_workflow.run_context_fetch_fn
@@ -321,7 +321,7 @@ class RequestBindingHeaderTests(_ExecutorCase):
         self._check_binds_and_sends()
 
     def test_control_comparing_every_credential_header_breaks_the_binding(self):
-        with patch.object(run_context, "is_identity_credential_header", security.is_credential_header):
+        with patch.object(security, "is_identity_credential_header", security.is_credential_header):
             with self.assertRaises(AssertionError):
                 self._check_binds_and_sends()
 

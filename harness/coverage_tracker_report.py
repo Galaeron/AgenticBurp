@@ -4,14 +4,15 @@ checkpoint and restore, the phase ledger and the report.
 Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 
-`_listed_in_compact_ledger` and the logger are read as `_ct.<name>` at call time (a test patches
-the former on harness.coverage_tracker).
+This module never imports the facade: `_listed_in_compact_ledger` is read at call time on its
+owner, coverage_tracker_tables (a test patches it there), as is `log`.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 
+from harness import coverage_tracker_tables as _tables
 from harness.coverage_model import (
     ATTEMPT_SCHEMA_VERSION, CHECKS_BY_ID, CellStatus, CoverageMatrix,
 )
@@ -250,7 +251,7 @@ class _ReportMixin:
             return ledger
         kept, omitted = [], {}
         for row in rows:
-            if _ct._listed_in_compact_ledger(row):
+            if _tables._listed_in_compact_ledger(row):
                 kept.append(row)
             else:
                 omitted[row["check"]] = omitted.get(row["check"], 0) + 1
@@ -311,7 +312,4 @@ class _ReportMixin:
         try:
             self.on_checkpoint(self.checkpoint())
         except Exception as e:  # boundary: logged
-            _ct.log.warning("coverage checkpoint callback failed: %s", e)
-
-
-from harness import coverage_tracker as _ct  # noqa: E402
+            _tables.log.warning("coverage checkpoint callback failed: %s", e)

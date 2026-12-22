@@ -24,7 +24,7 @@ from unittest import mock
 
 import httpx
 
-from harness import run_context
+from harness import run_context, run_context_destination
 from harness.safety_gate import GatedAsyncClient
 from harness.testing_fixtures.fake_run import make_run
 
@@ -172,13 +172,13 @@ class RunCookieLeakTest(unittest.TestCase):
         self.assertEqual([c for c in sent if "sid=" in c or "csrf=" in c], [], sent)
 
     def test_negative_control_a_storing_run_jar_leaks_the_cookie(self):
-        real = run_context._target_client
+        real = run_context_destination._target_client
 
         def storing(**kwargs):
             client = real(**kwargs)
             client._cookies = httpx.Cookies()   # the jar the run's clients had before A4
             return client
-        with mock.patch.object(run_context, "_target_client", storing):
+        with mock.patch.object(run_context_destination, "_target_client", storing):
             sent = self._two_legs()
         self.assertIn("sid=s-123", sent[0], "control is vacuous: the old jar did not leak")
 

@@ -25,10 +25,10 @@ The result is the auditable report substrate (I2): summary counts, per-check
 rollups, and the explicit "not tested + why" list. Pure and deterministic -- no
 network, no LLM; it reconciles what the run already produced.
 
-The module is split by seam. This module stays the import path and owns the state
-tests patch (`time`, `REQUEST_LEVEL_INPUTS`, the logger); it re-exports every name below,
-and CoverageTracker is composed of three mixins whose code reads those names back through
-this module at call time:
+The module is split by seam. This module stays the import path: it re-exports every name
+below, and CoverageTracker is composed of three mixins. The mixins never import this module;
+they read the names tests patch on their owners (coverage_tracker_tables,
+validators.injection_targets) or as their own `time`:
 
     coverage_tracker_tables  status maps, confirmation tables, fair-share scheduling, helpers
     coverage_tracker_matrix  class resolution, build, recording, readiness
@@ -37,12 +37,9 @@ this module at call time:
 """
 from __future__ import annotations
 
-import logging
-import time
-
 from harness.categories import canonicalize
 from harness.coverage_model import CHECK_CATALOG, Check, CoverageMatrix, specific_class_token
-from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP, REQUEST_LEVEL_INPUTS
+from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP
 from harness.coverage_tracker_drive import _DriveMixin, _drive_order  # noqa: F401
 from harness.coverage_tracker_matrix import _MatrixMixin  # noqa: F401
 from harness.coverage_tracker_report import _ReportMixin  # noqa: F401
@@ -52,12 +49,10 @@ from harness.coverage_tracker_tables import (  # noqa: F401
     _PASSIVE_LEG_CONFIRMATIONS, _PEER_ORDER, _PHASE_TURN, _TRUST, _WRITE_METHODS, _attempt_facts,
     _check_of, _check_queues, _covered_status, _drive_volume, _executed, _fair_cells,
     _listed_in_compact_ledger, _passive_first, _peer_rank, _principal_of, _reaches, _role_of,
-    _spread_cells, _time_fair_cells, _trust, leg_table_problems, new_attempt_id,
+    _spread_cells, _time_fair_cells, _trust, leg_table_problems, log, new_attempt_id,
     resume_context_key,
 )
 
-
-log = logging.getLogger("harness.coverage_tracker")
 
 
 class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):

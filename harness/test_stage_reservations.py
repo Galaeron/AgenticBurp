@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from harness import (cache, coverage_tracker, engagement_builder, evidence_ledger, role_crawl,
+from harness import (cache, coverage_tracker, coverage_tracker_drive, engagement_builder, evidence_ledger, role_crawl,
                      safety_gate, store, worklist_investigator)
 from harness import worklist_investigator as wi
 from harness.coverage_model import CellStatus, CoverageMatrix
@@ -128,7 +128,7 @@ class CoverageDeadlineTests(unittest.TestCase):
                 clock.now += advance
             return _Negative()
 
-        with patch.object(coverage_tracker, "time", clock or time):
+        with patch.object(coverage_tracker_drive, "time", clock or time):
             report = asyncio.run(build_coverage_driven(
                 _coverage_endpoints(), ["user"], run_leg, budget=budget, deadline=deadline))
         return sent, report
@@ -144,7 +144,7 @@ class CoverageDeadlineTests(unittest.TestCase):
             return _Negative()
 
         self.case_names = []
-        with patch.object(coverage_tracker, "time", clock or time):
+        with patch.object(coverage_tracker_drive, "time", clock or time):
             report = asyncio.run(coverage_tracker.build_coverage_cases_driven(
                 state or _coverage_endpoints(), [SimpleNamespace(role="user")], run_case,
                 budget=100, deadline=deadline, driveable=driveable))

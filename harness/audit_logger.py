@@ -51,6 +51,7 @@ from threading import Lock
 
 from harness import events
 from harness.events_audit_chain import ChainedAuditFileHandler
+from harness.events_redaction import sanitize
 
 
 class AuditEventType(Enum):
@@ -312,77 +313,12 @@ class AuditLogger:
         )
         self.enable_file = False
     
-    # List of keys that should be redacted (exact match or substring).
-    # Module-level-equivalent constant kept as a class attribute so
-    # _sanitize_data and _sanitize_value (its recursive helper) share the
-    # exact same list at every depth.
-    _REDACTED_KEY_PATTERNS = [
-        'password', 'secret', 'api_key', 'auth_token', 'access_token',
-        'refresh_token', 'cookie', 'authorization', 'bearer',
-    ]
-
-    @classmethod
-    def _sanitize_value(cls, value: Any) -> Any:
-        """Recursively apply the same key/value redaction _sanitize_data
-        applies at the top level, to nested dicts AND lists at every
-        depth. A top-level-only sanitizer let a nested
-        credential (e.g. {"creds": {"password": "x"}}) survive into a
-        persisted audit event -- this closes that gap. Audit logs are not
-        model input (no detection-recall concern here), so this stays
-        thorough rather than narrow."""
-        if isinstance(value, dict):
-            return cls._sanitize_data(value)
-        if isinstance(value, list):
-            return [cls._sanitize_value(item) for item in value]
-        return value
-
-    @classmethod
-    def _sanitize_data(cls, data: dict) -> dict:
-        """Sanitize sensitive data from the event, recursing into nested
-        dicts and lists (see _sanitize_value) so a secret buried at any
-        depth is redacted, not only ones at the top level."""
-        sanitized = {}
-
-        for key, value in data.items():
-            # Check if key contains sensitive information
-            # Be careful: 'token' appears in 'prompt_tokens', 'completion_tokens'
-            # So we need exact matches for those
-            key_lower = key.lower()
-            should_redact = False
-
-            # Check for exact matches first
-            if key_lower in ['token', 'tokens']:
-                # Only redact if it's not prompt_tokens or completion_tokens
-                if key_lower not in ['prompt_tokens', 'completion_tokens', 'total_tokens']:
-                    should_redact = True
-            else:
-                # Check for substrings
-                for pattern in cls._REDACTED_KEY_PATTERNS:
-                    if pattern in key_lower:
-                        should_redact = True
-                        break
-
-            if should_redact:
-                sanitized[key] = "[REDACTED]"
-            # Check if value is a string that might contain sensitive info
-            elif isinstance(value, str):
-                if any(redacted in value.lower() for redacted in ['password=', 'token=', 'key=', 'secret=']):
-                    sanitized[key] = "[REDACTED]"
-                else:
-                    sanitized[key] = value
-            elif isinstance(value, (dict, list)):
-                sanitized[key] = cls._sanitize_value(value)
-            else:
-                sanitized[key] = value
-
-        return sanitized
-    
     def _log_event(self, event: AuditEvent) -> None:
         """Log an audit event."""
         with self._lock:
             # Sanitize data
-            event.data = self._sanitize_data(event.data)
-            event.context = self._sanitize_data(event.context)
+            event.data = sanitize(event.data)
+            event.context = sanitize(event.context)
             
             # The chain: with a file, the chained file sets previous_hash and
             # chain_hash on the record it writes (events_audit_chain); without
@@ -732,12 +668,6 @@ class AuditLogger:
                 'events_by_type': {},
                 'events_by_level': {},
             }
-
-
-def sanitize(data: dict) -> dict:
-    """The audit log's redaction (keys and values, at every depth), for any payload.
-    harness.events applies it to the copy every event tap receives."""
-    return AuditLogger._sanitize_data(data)
 
 
 # =============================================================================

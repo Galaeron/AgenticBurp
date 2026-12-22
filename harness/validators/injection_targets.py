@@ -5,14 +5,14 @@ Shared injection-point enumeration for the parameter-mutating confirmation legs
 Each of these legs needs the same two primitives the SSRF leg spells out inline:
 enumerate every settable parameter (query + JSON body + form body), and produce a
 copy of the exchange with ONE of them replaced by a payload. Factored here so the
-legs share one tested implementation instead of drifting copies -- the sqlmap
+legs share one tested implementation instead of drifting copies -- the sqlmap_params
 mutators (`_mutate_query_param` / `_mutate_json_param` / `_mutate_form_param`) are
 the low-level primitives; this wraps them with enumeration and a body/URL rebuild.
 """
 from __future__ import annotations
 
 from harness.models import HttpExchange
-from harness.validators.sqlmap import (
+from harness.validators.sqlmap_params import (
     _query_top_level_params, _json_top_level_params, _form_top_level_params,
     _mutate_query_param, _mutate_json_param, _mutate_form_param,
     _looks_like_json, _content_type_of,

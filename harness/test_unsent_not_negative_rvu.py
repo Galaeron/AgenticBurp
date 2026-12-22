@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, parse_qsl, unquote_plus, urlsplit
 import httpx
 
 from harness import run_context as run_context_module
+from harness import run_context_destination
 from harness.models import AgentReport
 from harness.run_context import _CREDENTIAL_HEADERS, RunContext, ScopePolicy
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
@@ -533,7 +534,7 @@ class SubdomainTakeoverUnsentTests(_RvuBase):
         # resolve one of them for real.
         def no_dns(host):
             raise AssertionError(f"unexpected DNS resolution of {host!r}")
-        patcher = patch.object(run_context_module, "_default_resolver", no_dns)
+        patcher = patch.object(run_context_destination, "_default_resolver", no_dns)
         patcher.start()
         self.addCleanup(patcher.stop)
 

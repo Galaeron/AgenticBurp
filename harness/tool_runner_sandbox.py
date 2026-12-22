@@ -33,17 +33,33 @@ not read HTTP_PROXY (measured: ffuf's direct connects hang on the internal
 network), so a profiled tool is also given its own proxy option (`-x`, `--proxy`);
 a tool that ignores both only fails to connect, it never gets out. If the network or the
 proxy cannot be set up the tool is not launched (EgressProxyUnavailable).
+
+Unsafe mode forces the proxy (`unsafe_mode_forced`). In a process whose
+config.local.yaml turns the unsafe-mode switch on (whether or not its
+acknowledgement is valid right now), and inside an unsafe-agent scope
+(`unsafe_scope`), every tool run goes through the egress proxy whatever
+`security.tool_egress_proxy` says, a run with no egress policy is refused, and no
+tool runs outside a container (HostToolRefused). There is no setting that turns
+this off; it only tightens. Each refusal is an EgressProxyUnavailable with a named
+reason, and inside an unsafe_scope it is also recorded there, so the unsafe agent
+pauses (sandbox_unavailable) even when a validator turned the exception into an
+error result.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import re
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import yaml
 
 PROXY_IMAGE = "harness/egress-proxy:1"
 PROXY_ALIAS = "egress-proxy"
@@ -139,6 +155,84 @@ def configure(*, enabled: bool, log_dir: Path | str | None = None,
 
 def settings() -> EgressSettings:
     return _SETTINGS
+
+
+# ---------------------------------------------------------------------------
+# unsafe mode forces the proxy
+# ---------------------------------------------------------------------------
+
+class HostToolRefused(EgressProxyUnavailable):
+    """Unsafe mode is on and a tool would run as a host process, not in a container."""
+
+
+FORCED_PREFIX = "unsafe mode forces the egress proxy: "
+_SCOPE: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar(
+    "harness_unsafe_tool_scope", default=None)
+_LOCAL_CACHE: dict[tuple, bool] = {}
+
+
+def _local_config_path() -> Path:
+    from harness import config_model
+    return Path(config_model.LOCAL_CONFIG_PATH)
+
+
+def local_switch_on() -> bool:
+    """Whether config.local.yaml turns the unsafe-mode switch on (acknowledgement
+    not checked). A local config that exists but cannot be read or parsed counts
+    as on: the process could not have loaded it as safe."""
+    path = _local_config_path()
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key not in _LOCAL_CACHE:
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            return True
+        section = data.get("unsafe_mode") if isinstance(data, dict) else None
+        _LOCAL_CACHE.clear()
+        _LOCAL_CACHE[key] = (isinstance(section, dict)
+                             and section.get("enabled") not in (None, False))
+    return _LOCAL_CACHE[key]
+
+
+def unsafe_mode_forced() -> bool:
+    """Whether tool runs here must go through the egress proxy because of unsafe mode."""
+    return _SCOPE.get() is not None or local_switch_on()
+
+
+@contextlib.contextmanager
+def unsafe_scope() -> Iterator[list[str]]:
+    """Tool runs inside this block are forced through the egress proxy; the list
+    it yields collects the reason of every refusal made inside it (worker threads
+    started with the copied context included)."""
+    reasons: list[str] = []
+    token = _SCOPE.set(reasons)
+    try:
+        yield reasons
+    finally:
+        _SCOPE.reset(token)
+
+
+def refusal(reason: str, kind: type[EgressProxyUnavailable] = EgressProxyUnavailable
+            ) -> EgressProxyUnavailable:
+    """The exception for a forced-proxy refusal, recorded in the current unsafe_scope."""
+    scope = _SCOPE.get()
+    if scope is not None:
+        scope.append(reason)
+    return kind(reason)
+
+
+def egress_state(configured: bool) -> dict:
+    """The effective tool-egress state for an operator view: `configured` is
+    `security.tool_egress_proxy`."""
+    forced = unsafe_mode_forced()
+    return {"configured": bool(configured), "forced_by_unsafe_mode": forced,
+            "effective": bool(configured) or forced}
 
 
 _TARGET_FLAGS = ("-u", "--url")

@@ -124,7 +124,7 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
         the cloud-egress record: which slots hold cloud models and whether
         ollama.allow_cloud_models opted in."""
         srv._require_read_auth(authorization)
-        from harness import model_egress, unsafe_mode
+        from harness import model_egress, tool_runner_sandbox, unsafe_mode
         import harness.telemetry as _telemetry
         from harness.ollama_client import is_cloud_model
         probe, probe_age = await srv._cached_backend_probe()
@@ -175,7 +175,11 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
             "dependency_lock": srv._dependency_lock,
             # Whether the unsafe-mode switch is on (read-only: config.local.yaml
             # only) and, when on, the acknowledgement and whether it is valid now.
-            "unsafe_mode": unsafe_mode.status(srv.settings),
+            # `tool_egress_proxy`: whether tool containers go through the egress
+            # proxy, and whether unsafe mode forces it (config.local.yaml's switch).
+            "unsafe_mode": {**unsafe_mode.status(srv.settings),
+                            "tool_egress_proxy": tool_runner_sandbox.egress_state(
+                                srv.settings.security.tool_egress_proxy)},
         }
 
 

@@ -206,7 +206,7 @@ class TestReportStructure(unittest.TestCase):
         import sys
         sys.path.insert(0, ".")
         from harness.categories import CANONICAL_CATEGORIES
-        from harness.report_generator import _REMEDIATION_HINTS
+        from harness.writeups import _REMEDIATION_HINTS
         missing = [c for c in CANONICAL_CATEGORIES if c not in _REMEDIATION_HINTS and c != "ai_llm" and c != "anomaly"]
         self.assertEqual(missing, [], f"Categories with no remediation guidance: {missing}")
 

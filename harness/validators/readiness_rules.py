@@ -28,11 +28,6 @@ def metrics_capture(exchange) -> bool:
                                  exchange.response_body or "")
 
 
-def sensitive_file_capture(exchange) -> bool:
-    from .exposure_leads import direct_file_sensitivity
-    return direct_file_sensitivity(exchange) is not None
-
-
 def cross_identity(cls, q):
     """Cross-identity replays a captured object request as other principals: it
     needs an authenticated principal and an anonymous control in the run, and a

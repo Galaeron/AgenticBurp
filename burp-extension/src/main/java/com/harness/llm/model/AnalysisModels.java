@@ -609,4 +609,28 @@ public class AnalysisModels {
         public String for_finding;
         public String target_url;
     }
+
+    // --- The unsafe-mode agent (POST /unsafe-agent/runs and its run routes).
+    // Bodies the extension sends; the server refuses unknown keys (422), so
+    // nothing here names a host, scope, phase or actor. The replies are read
+    // into UnsafeAgentModels.
+
+    public static class UnsafeAgentStartRequest {
+        public String target_url;
+        // Exactly one capture source: an earlier run of this server, or exchanges.
+        public String capture_run_id;
+        public List<HttpExchange> exchanges;
+        public String mode;
+        public String model;
+        // Only lower the agent's caps; absent names keep the cap.
+        public Map<String, Double> limits;
+    }
+
+    public static class UnsafeAgentAnswer {
+        public boolean approved;
+    }
+
+    public static class UnsafeAgentSteer {
+        public String note;
+    }
 }

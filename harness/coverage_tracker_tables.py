@@ -8,12 +8,16 @@ harness.coverage_tracker, the facade, not from this module.
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from collections import deque
 from typing import Any
 
 from harness.coverage_model import CHECKS_BY_ID, CellStatus, Check
 from harness.coverage_model_cells import RESULT_CELL_STATUS
+
+# The tracker's one logger: the facade and the drive and report mixins log through it.
+log = logging.getLogger("harness.coverage_tracker")
 
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})

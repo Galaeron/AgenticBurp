@@ -1,7 +1,8 @@
 """Connect-time destination policy (AddressPins and the pinned network
 backend) and the target client built on it, split from run_context.py. Import these names from
-harness.run_context; this module reads run_context's names at call time,
-so a patched `run_context._default_resolver` reaches AddressPins.
+harness.run_context. This module never imports that facade: it owns the resolver, the
+pinned backend and the cookie jar its client reads, so a test patches them here
+(`run_context_destination._default_resolver` reaches AddressPins).
 """
 from __future__ import annotations
 
@@ -69,7 +70,7 @@ class AddressPins:
     """Per-run name -> address pins; the first answer for a name holds for the run."""
 
     def __init__(self, resolver=None):
-        self.resolver = resolver or _rc._default_resolver
+        self.resolver = resolver or _default_resolver
         self._pins: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -208,11 +209,11 @@ def _target_client(*, verify, timeout: float, http2: bool,
     GatedAsyncClient keeps its own per-client jar for a leg's multi-step flow)."""
     transport = _CancelSafeTransport(verify=verify, http2=http2, trust_env=False)
     # X: always a cancel-safe backend; the pinned one when the run pins addresses.
-    transport._pool._network_backend = _rc._pinned_backend(pins) or _CancelSafeBackend()
+    transport._pool._network_backend = _pinned_backend(pins) or _CancelSafeBackend()
     # A CookieJar (not an httpx.Cookies, which the client would copy without its
     # policy) is used as-is, policy included.
     return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
-                             cookies=_rc._cookieless_jar(),
+                             cookies=_cookieless_jar(),
                              http2=http2, transport=transport, trust_env=False)
 
 
@@ -220,8 +221,5 @@ def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
     """The run's address pins, or None when security.pin_connect_address is off."""
     from harness import config_model
     pin = config_model.section_of(config, "security").pin_connect_address
-    return _rc.AddressPins() if pin else None
+    return AddressPins() if pin else None
 
-
-# Bound last (run_context imports this module): read only at call time.
-from harness import run_context as _rc  # noqa: E402

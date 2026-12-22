@@ -19,11 +19,9 @@ from harness.orchestrator import (
     bounded_gather,
     _carries_jwt,
     _jwt_identity,
-    _accepts_xml,
-    _has_url_param,
-    _has_injectable_param,
-    _has_file_shape,
-    _has_redirect_param,
+)
+from harness.exchange_shapes import (
+    _accepts_xml, _has_file_shape, _has_injectable_param, _has_redirect_param, _has_url_param,
 )
 
 # A structurally-valid JWT (header.payload.sig) the regex must recognise.

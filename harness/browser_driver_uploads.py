@@ -1,12 +1,14 @@
 """File-input helpers (crawl_spa(file_uploads=True)): hold, fill and submit a
 form with a benign file, split from browser_driver.py. Import these names
 (UPLOAD_CAPABILITY and view_key, a view's dedup key, included) from
-harness.browser_driver.
+harness.browser_driver. This module never imports that facade.
 """
 from __future__ import annotations
 
 import asyncio
 from urllib.parse import urlsplit
+
+from harness.browser_driver_policy import _quietly, _with_identity
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +76,7 @@ async def _submit_script_form(handle) -> str:
         for control in (await form.query_selector_all("input, textarea"))[:_MAX_FILLED_FIELDS]:
             kind = await control.evaluate(_FILLABLE_JS)
             if kind:
-                await _bd._quietly(control.fill(_BENIGN_FIELD_VALUES.get(kind, _BENIGN_TEXT),
+                await _quietly(control.fill(_BENIGN_FIELD_VALUES.get(kind, _BENIGN_TEXT),
                                             timeout=1000))
         try:
             await button.click(timeout=2000)
@@ -88,7 +90,7 @@ async def _submit_script_form(handle) -> str:
     except Exception:  # boundary: outcome 'failed' is reported
         return "failed"
     finally:
-        await _bd._quietly(form.dispose())
+        await _quietly(form.dispose())
 
 
 async def _await_hold(hold: dict, wait_ms: int) -> None:
@@ -168,7 +170,7 @@ async def _upload_file_input(page, router, desc: dict, *, gate, headers: dict | 
     others =(f"; {len(hold['aborted'])} other write(s) held and aborted"
               if hold["aborted"] else "")
     if hold["exchange"] is not None:
-        return (_bd._with_identity(hold["exchange"], router.run_origin, headers),
+        return (_with_identity(hold["exchange"], router.run_origin, headers),
                 f"held, not sent; benign .{ext} file{others}")
     if hold["reason"]:
         return None, hold["reason"] + others
@@ -184,4 +186,3 @@ async def _upload_file_input(page, router, desc: dict, *, gate, headers: dict | 
 
 
 # Bound last (browser_driver imports this module): read only at call time.
-from harness import browser_driver as _bd  # noqa: E402

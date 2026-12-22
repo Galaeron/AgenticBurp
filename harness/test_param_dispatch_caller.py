@@ -554,7 +554,7 @@ class PathTraversalPerPointCallerTest(_LoopbackDrive):
         """Defect injection: no request-level attempt once every parameter was
         tested alone, so the path segment is never probed and the route reads
         NOT_DETECTED. The path-segment test above sees it."""
-        with patch("harness.coverage_tracker.REQUEST_LEVEL_INPUTS", {}):
+        with patch("harness.validators.injection_targets.REQUEST_LEVEL_INPUTS", {}):
             matrix, key, cases = self._point_run("/downloads/view", 20)
         self.assertEqual(cases(TRAVERSAL)[""].status, CellStatus.NOT_DETECTED)
         self.assertEqual(matrix.get(*key(TRAVERSAL)).status, CellStatus.NOT_DETECTED)

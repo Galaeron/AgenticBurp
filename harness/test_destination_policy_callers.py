@@ -217,7 +217,7 @@ class DnsRebindingTests(_DestinationFixture, unittest.TestCase):
         first, internal = self._pair()
         self._sends([f"http://app.test:{first.port}/a"] * 2, hosts=["app.test"],
                     resolver=_Resolver({"app.test": ["127.0.0.1", "127.0.0.2"]}),
-                    extra_patches=[patch("harness.run_context._pinned_backend",
+                    extra_patches=[patch("harness.run_context_destination._pinned_backend",
                                          return_value=None)])
         self.assertTrue(internal.requests,
                         "unpinned clients no longer reach the rebound address -- vacuous")

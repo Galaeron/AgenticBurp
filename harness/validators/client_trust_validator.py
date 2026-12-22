@@ -63,13 +63,10 @@ from harness.trust_fields import (
     _json,
     _numeric,
     _parse,
+    _value_field,
     trust_fields,
 )
 
-# Fields whose value the SERVER should own; a client-supplied one is the bug.
-_VALUE_KEYS = re.compile(
-    r"^(price|amount|cost|total|subtotal|unit[_-]?price|fee|balance|discount|"
-    r"pay(?:ment)?_?amount|value)$", re.I)
 # Re-read targets that commonly render a stored cart/order amount.
 _SUMMARY_PATHS = ("/cart", "/basket", "/checkout", "/order", "/orders",
                   "/cart/summary", "/my-account")
@@ -77,13 +74,6 @@ _SUMMARY_PATHS = ("/cart", "/basket", "/checkout", "/order", "/orders",
 
 def _encode(fields: dict, kind: str) -> str:
     return json.dumps(fields) if kind == "json" else urlencode(fields)
-
-
-def _value_field(fields: dict) -> str | None:
-    for k, v in fields.items():
-        if _VALUE_KEYS.match(str(k)) and re.fullmatch(r"-?\d+", str(v) or ""):
-            return k
-    return None
 
 
 def _formats(cents: int) -> list[str]:

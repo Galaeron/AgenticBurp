@@ -1,12 +1,10 @@
-"""The one place a validator is built (refactor item 1).
+"""The one place a validator is built.
 
 Every production site -- the registry, the engagement legs, the coverage drive, a
 leg that runs another leg as a sub-step, the leg self-test -- gets its validator
-here, from the run's config and the run it will send under. Before this, several
-sites built validators by hand and drifted: the engagement path built the
-deserialization OOB leg with no collaborator (so its beacon used the shared
-default listener, not the configured one), and eight of its legs with neither
-the run nor their configured timeouts.
+here, from the run's config and the run it will send under, so each leg gets the
+configured collaborator (an OOB leg's beacon uses the configured listener, not a
+shared default), its configured timeout, and the run it sends under.
 
 `ValidatorFactory(config, collaborator=..., allowed_hosts=...)` reads
 `validators.<name>` for each leg's settings; `build(name, run_context=run,

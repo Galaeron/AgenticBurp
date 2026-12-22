@@ -11,9 +11,10 @@ from urllib.parse import urlsplit, urlunsplit
 from harness import naming
 from .sequence_validator import _PRIV_FIELDS
 from .write_integrity_support import (
+    _tamper_field,
     _Case, _EMAILISH, _field_of, _flat, _ID_SEGMENT, _ID_SUFFIX, _json_object, _LOGIN_PATH, _Made,
-    _MONEY, _NOT_LOGIN_PATH, _number, _PASSWORD_KEY, _PERSON_STEMS, _pid, _Plan, _polluted,
-    _QUANTITY, _RATING, _ref_stem, _same_value, _TAMPER_VALUE, _UNIQUE_KEY, _unique_keys,
+    _NOT_LOGIN_PATH, _number, _PASSWORD_KEY, _PERSON_STEMS, _pid, _Plan, _polluted,
+    _ref_stem, _same_value, _TAMPER_VALUE, _UNIQUE_KEY, _unique_keys,
     _uniquify,
 )
 
@@ -190,17 +191,8 @@ class _PlanningMixin:
             return None, ""
         return forged, whose
 
-    @staticmethod
-    def _tamper_field(obj: dict) -> tuple[str, str]:
-        """(field, kind) of the business number to tamper with, or ("", "")."""
-        for regex, label in ((_QUANTITY, "quantity"), (_RATING, "rating"), (_MONEY, "price/total")):
-            for key, value in obj.items():
-                if regex.match(_flat(key)) and (_number(value) or 0) > 0:
-                    return key, label
-        return "", ""
-
     def _plan_tamper(self, case: _Case):
-        key, label = self._tamper_field(case.body)
+        key, label = _tamper_field(case.body)
         if not key:
             return ("no positive quantity, rating, price or total field in the create "
                     "(discount-code reuse and expiry are not attempted: they need an "

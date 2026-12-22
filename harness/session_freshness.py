@@ -151,7 +151,7 @@ def login_refresher(run_context, login: dict, base_url: str):
     validators.allow_mutating_replay, like any POST) and the budget apply.
     Returns `async () -> dict | None`: the new credential headers, or None.
     Credentials stay in memory; nothing here logs or stores them."""
-    from harness.run_context import TypedRequest
+    from harness.run_context_requests import TypedRequest
     from urllib.parse import urljoin
 
     method = str(login.get("method") or "POST").upper()

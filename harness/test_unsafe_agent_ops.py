@@ -441,7 +441,7 @@ class PauseTests(unittest.TestCase):
                     mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", err):
                 code = cli.main(["--target", f"{BASE}/", "--capture", str(cap), "--model",
                                  "local-model:1b", "--no-record"])
-        from harness.validators import ValidatorRegistry
+        from harness.validators.registry import ValidatorRegistry
         self.assertEqual(code, cli.EXIT_PAUSED)
         self.assertIn("paused: model_unreachable", err.getvalue())
         self.assertIn("--resume", err.getvalue())

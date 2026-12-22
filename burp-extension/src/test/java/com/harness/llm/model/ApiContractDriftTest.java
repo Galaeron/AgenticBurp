@@ -97,6 +97,9 @@ class ApiContractDriftTest {
         SCHEMA_OF.put(AnalysisModels.SqlProbeObservation.class, "SqlProbeObservation");
         SCHEMA_OF.put(AnalysisModels.WorkflowReplayObservation.class, "WorkflowReplayObservation");
         SCHEMA_OF.put(AnalysisModels.ObservationVerdict.class, "ObservationVerdict");
+        SCHEMA_OF.put(AnalysisModels.UnsafeAgentStartRequest.class, "UnsafeAgentStartRequest");
+        SCHEMA_OF.put(AnalysisModels.UnsafeAgentAnswer.class, "UnsafeAgentAnswer");
+        SCHEMA_OF.put(AnalysisModels.UnsafeAgentSteer.class, "UnsafeAgentSteer");
     }
 
     /** The classes the extension serializes and sends to the server. */
@@ -121,7 +124,9 @@ class ApiContractDriftTest {
             AnalysisModels.DeserializationObservation.class, AnalysisModels.OAuthObservation.class,
             AnalysisModels.SmugglingObservation.class,
             AnalysisModels.SqlInjectionObservation.class, AnalysisModels.SqlProbeObservation.class,
-            AnalysisModels.WorkflowReplayObservation.class);
+            AnalysisModels.WorkflowReplayObservation.class,
+            AnalysisModels.UnsafeAgentStartRequest.class, AnalysisModels.UnsafeAgentAnswer.class,
+            AnalysisModels.UnsafeAgentSteer.class);
 
     /** Wire classes with no schema: ErrorBody reads the {"error": ...} body of a 500. */
     static final Set<Class<?>> NOT_IN_CONTRACT = Set.of(AnalysisModels.ErrorBody.class);
@@ -155,6 +160,29 @@ class ApiContractDriftTest {
         }
         assertEquals(List.of(), problems,
                 "AnalysisModels drifted from api/openapi.json (python -m harness.api_contract)");
+    }
+
+    static JsonObject paths() throws IOException {
+        String override = System.getProperty("harness.contract");
+        Path path = override != null ? Path.of(override) : Path.of("..", "api", "openapi.json");
+        if (!Files.exists(path)) path = Path.of("api", "openapi.json");
+        return JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject()
+                .getAsJsonObject("paths");
+    }
+
+    /** Each unsafe-agent route HarnessClient calls is in the contract with that method. */
+    @Test
+    void unsafeAgentRoutesAreInTheContract() throws IOException {
+        JsonObject paths = paths();
+        List<String> missing = new ArrayList<>();
+        for (String route : com.harness.llm.HarnessClient.UNSAFE_AGENT_ROUTES) {
+            String[] parts = route.split(" ", 2);
+            if (!paths.has(parts[1]) || !paths.getAsJsonObject(parts[1]).has(parts[0])) missing.add(route);
+        }
+        assertEquals(List.of(), missing, "HarnessClient calls unsafe-agent routes the server does not have");
+        assertEquals(8, com.harness.llm.HarnessClient.UNSAFE_AGENT_ROUTES.size());
+        // Negative control: a route the server does not have is reported.
+        assertFalse(paths.has("/unsafe-agent/runs/{run_id}/approve-all"));
     }
 
     // -- negative controls: the checker reports each kind of drift ------------

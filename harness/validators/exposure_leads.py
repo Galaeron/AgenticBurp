@@ -53,7 +53,7 @@ from harness import scope_lock
 from harness.categories import canonicalize
 from harness.evidence import status_confirms
 from .base import Validator, ValidationResult
-from .readiness_rules import captured_get_shape, metrics_capture, sensitive_file_capture
+from .readiness_rules import captured_get_shape, metrics_capture
 from .content_exposure_validator import _LISTING, _SAMPLE, is_metrics_exposition
 
 if TYPE_CHECKING:
@@ -1015,6 +1015,10 @@ def direct_file_sensitivity(exchange) -> tuple[str, Sensitivity] | None:
     found = classify_listed_file(leaf, exchange.response_status, exchange.response_headers,
                                  exchange.response_body or "")
     return (leaf, found) if found else None
+
+
+def sensitive_file_capture(exchange) -> bool:
+    return direct_file_sensitivity(exchange) is not None
 
 
 def _sensitive_file_class_matches(finding) -> bool:
