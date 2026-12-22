@@ -66,6 +66,7 @@ DETECT_DRIVER_CALLS = (
 # _validate_findings' steps, in the order the driver reaches them.
 CONFIRM_DRIVER_CALLS = (
     "call = self._confirm_step_admit(exchange, run_context, attribution)",
+    "if self._confirm_step_fold(call, exchange, finding, case, only_validators):",
     "validators = self._confirm_step_bind(call, finding, case, validators, only_validators)",
     "await self._confirm_step_record(call, exchange, result, plan, meta, out)",
     "await self._file_split_offs(",
