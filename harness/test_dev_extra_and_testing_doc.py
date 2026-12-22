@@ -30,7 +30,7 @@ IMPORT_PROVIDER = {
     "anyio": "httpx", "httpcore": "httpx",
     "pytest": "pytest", "flask": "flask", "werkzeug": "flask", "jinja2": "flask",
     "cryptography": "cryptography", "brotli": "brotli", "mitmproxy": "mitmproxy",
-    "playwright": "playwright",
+    "playwright": "playwright", "h2": "mitmproxy",
 }
 _TEST_FILES = ("harness/test_*.py", "harness/testing_fixtures/*.py", "testing/test_*.py",
                "evaluation_integrity/tests/test_*.py")

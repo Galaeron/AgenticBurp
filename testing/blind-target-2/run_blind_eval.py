@@ -526,7 +526,7 @@ def run_once(
     """
     from harness import store
     from harness import cache as cache_mod
-    from harness.coordinator import fail_open_stats, reset_fail_open_stats
+    from harness.telemetry import fail_open_stats, reset_fail_open_stats
     from harness.config_schema import config_fingerprint
 
     store._DB_PATH = str(state_db)
