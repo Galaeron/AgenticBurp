@@ -274,6 +274,13 @@ def no_run_result(validator, finding) -> ValidationResult:
         control_outcome="not_run")
 
 
+def class_key(label: str | None) -> str:
+    """The key a free-text class label is matched under: stripped, lowercased,
+    spaces and hyphens turned into underscores ("Stack Trace" -> "stack_trace"),
+    the form validators declare in finding_classes."""
+    return (label or "").strip().lower().replace(" ", "_").replace("-", "_")
+
+
 class Validator(ABC):
     name: str = "base"
     finding_classes: set[str] = set()
@@ -349,30 +356,33 @@ class Validator(ABC):
         return None
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
-        # Same free-text-vs-exact-match problem as planner.py had: an LLM
-        # writing "SQL Injection" instead of "sqli" must still match here.
-        # Fall back to the raw lowercase string too, so a validator whose
-        # finding_classes set happens to contain a phrase not yet in
-        # categories.py's synonym table (e.g. "sql injection" itself)
-        # still works during the transition.
+        # The model writes free text ("Stack Trace", "SQL Injection") while
+        # validators declare underscore keys: try the lowercased raw label and its
+        # class_key() form, each matched raw, canonically and by embedded token.
         raw = finding.vulnerability_class.lower()
-        category = canonicalize(finding.vulnerability_class)
+        return any(self._applies_label(label) for label in dict.fromkeys((raw, class_key(raw))))
+
+    def _applies_label(self, raw: str) -> bool:
+        # The raw lowercase string matches too, so a validator whose
+        # finding_classes set happens to contain a phrase not yet in
+        # categories.py's synonym table (e.g. "sql injection" itself) still works.
+        category = canonicalize(raw)
         fcs = self.finding_classes
         if raw in fcs or (category is not None and category in fcs):
             return True
-        # Review pt 6 -- synonym/canonical spelling mismatch: a validator may
-        # declare a SYNONYM in finding_classes (e.g. verbose_error lists
-        # "information_disclosure") while the agent writes the CANONICAL class
-        # ("info_disclosure"), or vice-versa. Compare on canonical identity so
-        # the two spellings of the same class never silently fail to route.
+        # Synonym/canonical spelling mismatch: a validator may declare a SYNONYM
+        # in finding_classes (e.g. verbose_error lists "information_disclosure")
+        # while the agent writes the CANONICAL class ("info_disclosure"), or
+        # vice-versa. Compare on canonical identity so the two spellings of the
+        # same class never silently fail to route.
         canon_fcs = {canonicalize(fc) or fc for fc in fcs}
         if category is not None and category in canon_fcs:
             return True
-        # Review pt 6 -- embedded-title token: the model often writes a
-        # specific finding TITLE that embeds an unambiguous class token
-        # ("Missing CSRF Token", "JWT None Algorithm") which canonicalize()
-        # deliberately leaves unmapped. Route on that token only when it maps
-        # to one of THIS validator's own classes -- never a global guess.
+        # Embedded-title token: the model often writes a specific finding TITLE
+        # that embeds an unambiguous class token ("Missing CSRF Token", "JWT None
+        # Algorithm") which canonicalize() deliberately leaves unmapped. Route on
+        # that token only when it maps to one of THIS validator's own classes --
+        # never a global guess.
         if category is None:
             tok = distinctive_token(raw)
             if tok is not None and tok in canon_fcs:
