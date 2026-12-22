@@ -306,11 +306,21 @@ class Executor:
 
     async def prove_all(self, *, registry: Any = None, run_context: Any = None,
                         run_id: str = "", unsafe_on: bool = True) -> list[leads.Lead]:
-        """Every lead after the harness proof call (lead_proof.prove)."""
+        """Every lead after the harness proof call (lead_proof.prove).
+
+        Proofs run in a tool_runner_sandbox.unsafe_scope: every tool they start goes
+        through the egress proxy. A sandbox refusal there (which a validator reports
+        as its own error result) pauses the run (sandbox_unavailable) and leaves
+        every lead unproved: nothing is proved against a failed environment."""
+        from harness import tool_runner_sandbox
         proven = []
-        for lead in self.leads:
-            proven.append(await lead_proof.prove(
-                lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
-                fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id))
+        with tool_runner_sandbox.unsafe_scope() as refusals:
+            for lead in self.leads:
+                proven.append(await lead_proof.prove(
+                    lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
+                    fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id))
+                if refusals:
+                    self.pause(SANDBOX_UNAVAILABLE, refusals[0][:300])
+                    return list(self.leads)
         self.leads = proven
         return proven

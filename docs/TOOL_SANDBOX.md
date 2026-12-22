@@ -36,6 +36,23 @@ their own proxy option (`-x`, `--proxy`): neither reads `HTTP_PROXY`.
 If the network or proxy cannot be set up, the tool is not launched
 (`EgressProxyUnavailable`). Only this path reports `destinations_enforced: true`.
 
+## Unsafe mode forces the proxy
+
+When `harness/config.local.yaml` turns `unsafe_mode.enabled` on (valid acknowledgement or
+not), and for every proof the unsafe agent runs, the egress proxy is on whatever
+`security.tool_egress_proxy` says, and no setting turns this off
+(`tool_runner_sandbox.unsafe_mode_forced`, applied in `tool_runner.run` and `run_process`,
+so it holds for server, orchestrator, lead-proof and unsafe-agent CLI runs alike). A tool
+run with no egress policy, a proxy that cannot be set up, a host program (sqlmap without
+its container image or Docker) and a `docker run` not on an egress-proxy network are all
+refused before launch with a reason starting `unsafe mode forces the egress proxy:`
+(`EgressProxyUnavailable`, `HostToolRefused` for the host cases). A validator reports it as
+its error result; the unsafe agent pauses (`sandbox_unavailable`) and proves nothing. The
+receipt's `egress_proxy` summary carries `forced_by_unsafe_mode: true`, and GET
+`/health/details` shows `unsafe_mode.tool_egress_proxy` (`configured`,
+`forced_by_unsafe_mode`, `effective`). `--network none` runs stay as they are: no route at
+all. Safe mode is unchanged: the proxy stays opt-in.
+
 Decision log: one JSON line per connection attempt in
 `<runs.output_dir>/<run id>.egress.jsonl` (`time, run_id, tool_tag, method, host, port,
 address, decision, reason`); no path, query, header or body is logged.

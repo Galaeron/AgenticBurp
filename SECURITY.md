@@ -84,7 +84,9 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   output stays a lead until a harness proof reproduces it (`unsafe-reproduced`,
   [0004](docs/adr/0004-tier-name-unsafe-reproduced.md)). It never adds stealth or detection
   evasion, post-exploitation, default brute force, automatic scope widening or a docker.sock
-  mount.
+  mount. While the switch is on, every tool runs in its container behind the egress proxy,
+  whatever `security.tool_egress_proxy` says; a tool that cannot be run that way is refused
+  ([docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md)).
 - **No target-class floor.** Nothing refuses government, military or intergovernmental targets
   as a class; authorization and the configured scope decide
   ([0006](docs/adr/0006-no-government-military-floor.md)).
