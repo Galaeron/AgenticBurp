@@ -26,14 +26,12 @@ OVER_LIMIT: dict[str, int] = {
     # Split by parallel work in flight (run_context*, unsafe_agent/*, store_*; ollama_client* and
     # model_egress; write_integrity* and race*; coverage_tracker* and orchestrator_chain_*).
     "run_context.py:TargetTransport._execute": 208,
-    "unsafe_agent/__init__.py:run_unsafe_agent": 152,
+    "unsafe_agent/run.py:run_unsafe_agent": 152,
     "store_findings.py:bind_confirmation_proof": 119,
     "store_findings.py:all_host_findings": 114,
     "ollama_client.py:OllamaClient.__init__": 161,
     "ollama_client.py:OllamaClient._send_with_retries": 101,
     "ollama_client.py:OllamaClient._send_once": 167,
-    "validators/write_integrity_validator.py:WriteIntegrityValidator._run_creates": 114,
-    "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
     "validators/ssrf_validator.py:SsrfValidator.validate": 112,
     "coverage_tracker_drive.py:_DriveMixin._drive_parameter_cases": 105,
     # Frozen migration data: the first schema, kept verbatim.
