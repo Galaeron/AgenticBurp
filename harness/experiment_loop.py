@@ -165,3 +165,110 @@ class _ExperimentLoop:
                             for t in ex.experiment_tasks(state) if t.status == task_graph.BLOCKED},
                 "deferred": [t.id for t in ex.experiment_tasks(state) if t.status == task_graph.READY],
                 "runs": self.runs, "planner": self.counts}
+
+
+# --- the verdict -----------------------------------------------------------------
+
+
+def judge(result, owner_marker: str | None = None, *, match_object: bool = False,
+          marker_key: str = "id", owner_tag: str = ""):
+    """experiment.judge's body (see its docstring)."""
+    judging = _Judging(result)
+    stop = (judging.check_baseline(owner_marker, match_object) or judging.check_control()
+            or judging.check_attack_sent())
+    return stop or judging.attack_verdict(match_object, marker_key, owner_tag)
+
+
+class _Judging:
+    """One verdict: the steps by id, their statuses and their cited artifacts; the
+    owner's marker and object once the baseline step has established them."""
+
+    def __init__(self, result) -> None:
+        self.result = result
+        steps = {s.step_id: s for s in result.steps}
+        self.steps = steps
+        self.statuses = {n: getattr(steps.get(n), "status_code", None)
+                         for n in (ex.BASELINE, ex.ATTACK, ex.CONTROL)}
+        self.artifacts = {n: (steps[n].artifact_id or "") if n in steps and steps[n].status == ex.StepStatus.PASSED
+                          else "" for n in (ex.BASELINE, ex.ATTACK, ex.CONTROL)}
+        self.expected = ""
+        self.owner_object = None
+
+    def inconclusive(self, reason: str, needs_tag: bool = False):
+        return ex.Judgement(ex.INCONCLUSIVE, reason, self.statuses, self.artifacts, needs_tag)
+
+    def passed(self, name: str) -> bool:
+        step = self.steps.get(name)
+        return step is not None and step.status == ex.StepStatus.PASSED
+
+    def check_baseline(self, owner_marker, match_object):
+        """Inconclusive unless the owner's read completed with a 2xx carrying the marker
+        (and, with `match_object`, an object at the marker's parent)."""
+        steps, statuses = self.steps, self.statuses
+        if not self.passed(ex.BASELINE):
+            stopped = next((s for s in self.result.steps if s.status in (
+                ex.StepStatus.BLOCKED, ex.StepStatus.FAILED, ex.StepStatus.CANCELLED)), None)
+            why = f"{stopped.step_id}: {stopped.reason}" if stopped else "no step ran"
+            return self.inconclusive(f"baseline did not complete ({why})")
+        if not ex._is_2xx(statuses[ex.BASELINE]):
+            return self.inconclusive(f"baseline read as the owner returned HTTP {statuses[ex.BASELINE]}, not 2xx")
+        seen = steps[ex.BASELINE].extracted.get(ex._OWNER_MARKER, "")
+        expected = seen if owner_marker is None else owner_marker
+        if not expected:
+            return self.inconclusive("the owner's marker is unknown: the baseline response does not carry it")
+        if seen != expected:
+            return self.inconclusive("baseline response lacks the owner's object id/marker")
+        self.expected = expected
+        self.owner_object = (ex._parse_object(steps[ex.BASELINE].extracted.get(ex._OWNER_OBJECT, ""))
+                             if match_object else None)
+        if match_object and self.owner_object is None:
+            return self.inconclusive("baseline response carries no object at the marker's parent")
+        return None
+
+    def check_control(self):
+        """Inconclusive unless the other principal's own read worked and its marker differs."""
+        if not self.passed(ex.CONTROL) or not ex._is_2xx(self.statuses[ex.CONTROL]):
+            return self.inconclusive(
+                f"control read of the other principal's own object returned HTTP {self.statuses[ex.CONTROL]}, "
+                f"not 2xx: its session or the endpoint is not shown to work")
+        if self.steps[ex.CONTROL].extracted.get(ex._CONTROL_MARKER, "") == self.expected:
+            return self.inconclusive("the marker does not distinguish the owner's object from the other "
+                                     "principal's own object", needs_tag=True)
+        return None
+
+    def check_attack_sent(self):
+        if not self.passed(ex.ATTACK):
+            return self.inconclusive("the attack read did not complete")
+        if len({v for v in self.artifacts.values() if v}) < 3:
+            return self.inconclusive("baseline, attack and control exchanges are not three distinct artifacts")
+        return None
+
+    def attack_verdict(self, match_object, marker_key, owner_tag):
+        """NEGATIVE on a denial, CONFIRMED on a 2xx carrying the owner's marker (and object)."""
+        steps, attack = self.steps, self.statuses[ex.ATTACK]
+        if attack in ex._DENIED:
+            return ex.Judgement(ex.NEGATIVE, f"attack read denied with HTTP {attack}; baseline and control "
+                                             f"were 2xx", self.statuses, self.artifacts)
+        if not ex._is_2xx(attack):
+            return self.inconclusive(f"attack returned HTTP {attack}: neither a denial nor an access")
+        if steps[ex.ATTACK].extracted.get(ex._ATTACK_MARKER, "") != self.expected:
+            return self.inconclusive(f"attack returned HTTP {attack} without the owner's marker: not a "
+                                     f"demonstrated crossing")
+        if match_object:
+            owner_object = self.owner_object
+            distinctive = ex._distinctive(
+                owner_object,
+                ex._parse_object(steps[ex.CONTROL].extracted.get(ex._CONTROL_OBJECT, "")),
+                marker_key, owner_tag)
+            if not distinctive:
+                return self.inconclusive(
+                    "the owner's object has no distinctive content to compare (only its id, "
+                    "volatile or trivial values, or nothing that differs from the other "
+                    "principal's own object)", needs_tag=True)
+            if not ex._object_matches(
+                    owner_object, ex._parse_object(steps[ex.ATTACK].extracted.get(ex._ATTACK_OBJECT, "")),
+                    ex._required_leaves(owner_object, distinctive, owner_tag)):
+                return self.inconclusive(
+                    "the attack response carries the id but not the owner's object")
+        return ex.Judgement(ex.CONFIRMED, f"attack read returned HTTP {attack} carrying the owner's "
+                                          f"marker", self.statuses, self.artifacts)

@@ -609,72 +609,9 @@ def judge(result: WorkflowResult, owner_marker: str | None = None, *,
       confirmed     attack 2xx carrying the owner's marker (the caller still has to
                     establish the ownership fact before it is a proof).
     """
-    steps = {s.step_id: s for s in result.steps}
-    statuses = {n: getattr(steps.get(n), "status_code", None) for n in (BASELINE, ATTACK, CONTROL)}
-    artifacts = {n: (steps[n].artifact_id or "") if n in steps and steps[n].status == StepStatus.PASSED
-                 else "" for n in (BASELINE, ATTACK, CONTROL)}
-
-    def inconclusive(reason: str, needs_tag: bool = False) -> Judgement:
-        return Judgement(INCONCLUSIVE, reason, statuses, artifacts, needs_tag)
-
-    def passed(name: str) -> bool:
-        step = steps.get(name)
-        return step is not None and step.status == StepStatus.PASSED
-
-    if not passed(BASELINE):
-        stopped = next((s for s in result.steps if s.status in (
-            StepStatus.BLOCKED, StepStatus.FAILED, StepStatus.CANCELLED)), None)
-        why = f"{stopped.step_id}: {stopped.reason}" if stopped else "no step ran"
-        return inconclusive(f"baseline did not complete ({why})")
-    if not _is_2xx(statuses[BASELINE]):
-        return inconclusive(f"baseline read as the owner returned HTTP {statuses[BASELINE]}, not 2xx")
-    seen = steps[BASELINE].extracted.get(_OWNER_MARKER, "")
-    expected = seen if owner_marker is None else owner_marker
-    if not expected:
-        return inconclusive("the owner's marker is unknown: the baseline response does not carry it")
-    if seen != expected:
-        return inconclusive("baseline response lacks the owner's object id/marker")
-    owner_object = (_parse_object(steps[BASELINE].extracted.get(_OWNER_OBJECT, ""))
-                    if match_object else None)
-    if match_object and owner_object is None:
-        return inconclusive("baseline response carries no object at the marker's parent")
-    if not passed(CONTROL) or not _is_2xx(statuses[CONTROL]):
-        return inconclusive(
-            f"control read of the other principal's own object returned HTTP {statuses[CONTROL]}, "
-            f"not 2xx: its session or the endpoint is not shown to work")
-    if steps[CONTROL].extracted.get(_CONTROL_MARKER, "") == expected:
-        return inconclusive("the marker does not distinguish the owner's object from the other "
-                            "principal's own object", needs_tag=True)
-    if not passed(ATTACK):
-        return inconclusive("the attack read did not complete")
-    if len({v for v in artifacts.values() if v}) < 3:
-        return inconclusive("baseline, attack and control exchanges are not three distinct artifacts")
-    attack = statuses[ATTACK]
-    if attack in _DENIED:
-        return Judgement(NEGATIVE, f"attack read denied with HTTP {attack}; baseline and control "
-                                   f"were 2xx", statuses, artifacts)
-    if _is_2xx(attack):
-        if steps[ATTACK].extracted.get(_ATTACK_MARKER, "") == expected:
-            if match_object:
-                distinctive = _distinctive(
-                    owner_object,
-                    _parse_object(steps[CONTROL].extracted.get(_CONTROL_OBJECT, "")),
-                    marker_key, owner_tag)
-                if not distinctive:
-                    return inconclusive(
-                        "the owner's object has no distinctive content to compare (only its id, "
-                        "volatile or trivial values, or nothing that differs from the other "
-                        "principal's own object)", needs_tag=True)
-                if not _object_matches(
-                        owner_object, _parse_object(steps[ATTACK].extracted.get(_ATTACK_OBJECT, "")),
-                        _required_leaves(owner_object, distinctive, owner_tag)):
-                    return inconclusive(
-                        "the attack response carries the id but not the owner's object")
-            return Judgement(CONFIRMED, f"attack read returned HTTP {attack} carrying the owner's "
-                                        f"marker", statuses, artifacts)
-        return inconclusive(f"attack returned HTTP {attack} without the owner's marker: not a "
-                            f"demonstrated crossing")
-    return inconclusive(f"attack returned HTTP {attack}: neither a denial nor an access")
+    from harness import experiment_loop
+    return experiment_loop.judge(result, owner_marker, match_object=match_object,
+                                 marker_key=marker_key, owner_tag=owner_tag)
 
 
 # --- one run -----------------------------------------------------------------------
