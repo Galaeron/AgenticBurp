@@ -1,0 +1,321 @@
+"""Container sandbox profiles and the egress-proxy network a tool run sits on.
+
+Sandbox profiles. Every hardened tool container already drops every capability,
+blocks privilege escalation and is capped in processes, memory and CPU
+(tool_runner._HARDENING_FLAGS). A catalog tool with a profile here also runs with a
+read-only root filesystem, a tmpfs only where that tool writes, and a fixed
+non-root uid. The writable paths were measured with `docker diff` after a real
+scan of a local target (2026-12-22, harness/sqlmap:1.10.9 and harness/ffuf:2.1.0):
+
+  sqlmap  /home/runner/.local/share/sqlmap  (history, output/<host>/log, target.txt)
+          /tmp                              (Python tempfile; sqlmap removes its temp
+                                             files, so docker diff does not show it, but
+                                             without it sqlmap warns "No usable temporary
+                                             directory found")
+  ffuf    /home/runner/.config/ffuf         (autocalibration, history, scraper)
+
+Both write under the image user's home, so the profile mounts one tmpfs there
+(owned by uid 1000, noexec). Without it sqlmap stops with "output device is
+mounted as read-only". An image with no profile (a custom image, a test image)
+keeps the flags it had before: read-only would break a tool whose write paths
+were never measured, so it is not applied blindly. Nothing from the host is ever
+mounted, and the docker socket never is.
+
+Egress proxy network (`security.tool_egress_proxy`, off by default). When on, a
+tool container that would reach the target through the host alias is put on a
+fresh internal docker network (no gateway, so no route out) whose only other
+member is an egress_proxy container. That proxy also sits on the default bridge,
+allows only the (host, port) destinations the tool's own argv names among the
+policy's allowed hosts, pins each to one address, and writes one JSON decision
+line per connection attempt; the lines are copied to
+`<runs.output_dir>/<run id>.egress.jsonl` when the run ends. ffuf and sqlmap do
+not read HTTP_PROXY (measured: ffuf's direct connects hang on the internal
+network), so a profiled tool is also given its own proxy option (`-x`, `--proxy`);
+a tool that ignores both only fails to connect, it never gets out. If the network or the
+proxy cannot be set up the tool is not launched (EgressProxyUnavailable).
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+PROXY_IMAGE = "harness/egress-proxy:1"
+PROXY_ALIAS = "egress-proxy"
+PROXY_PORT = 3128
+_DOCKER_STEP_TIMEOUT = 20.0
+_READY_TIMEOUT = 15.0
+_URL = re.compile(r"(?i)https?://[^\s,'\"<>]+")
+
+
+@dataclass(frozen=True)
+class SandboxProfile:
+    """Read-only root plus the tmpfs mounts and uid one catalog tool needs."""
+    tool: str
+    user: str
+    tmpfs: tuple[str, ...]
+    measured: str
+    proxy_flag: str = ""     # the tool's own proxy option; it ignores HTTP_PROXY
+
+    def proxy_args(self, proxy_url: str) -> list[str]:
+        """Arguments that send this tool's requests to `proxy_url` (behind the egress proxy)."""
+        return [self.proxy_flag, proxy_url] if self.proxy_flag else []
+
+    def docker_flags(self) -> list[str]:
+        flags = ["--read-only", "--user", self.user]
+        for mount in self.tmpfs:
+            flags += ["--tmpfs", mount]
+        return flags
+
+
+_HOME_TMPFS = "/home/runner:rw,nosuid,nodev,noexec,size=64m,uid=1000,gid=1000,mode=0700"
+_TMP_TMPFS = "/tmp:rw,nosuid,nodev,noexec,size=64m"
+
+PROFILES: dict[str, SandboxProfile] = {
+    "sqlmap": SandboxProfile("sqlmap", "1000:1000", (_HOME_TMPFS, _TMP_TMPFS),
+                             "/home/runner/.local/share/sqlmap, /tmp", "--proxy"),
+    "ffuf": SandboxProfile("ffuf", "1000:1000", (_HOME_TMPFS,),
+                           "/home/runner/.config/ffuf", "-x"),
+}
+# A run pins ffuf (and may pin sqlmap) to a bare image ID, which carries no name;
+# the tool category it runs under then says which catalog tool it is.
+_CATEGORY_TOOL = {"content_discovery": "ffuf", "sql_injection": "sqlmap"}
+
+# Images that keep today's flags, and why.
+NOT_READ_ONLY = {
+    "any image without a profile": "its write paths were never measured; read-only "
+                                   "could break the tool silently",
+}
+
+
+def _repository(image: str) -> str:
+    name = image.split("@", 1)[0]
+    last = name.rsplit("/", 1)[-1]
+    if ":" in last:
+        name = name[: len(name) - len(last)] + last.split(":", 1)[0]
+    return name
+
+
+def profile_for(image: str, category: str = "") -> SandboxProfile | None:
+    """The sandbox profile of a catalog tool image, or None to keep today's flags."""
+    repo = _repository(image)
+    if repo.startswith("harness/") and repo[len("harness/"):] in PROFILES:
+        return PROFILES[repo[len("harness/"):]]
+    if image.startswith("sha256:") and category in _CATEGORY_TOOL:
+        return PROFILES[_CATEGORY_TOOL[category]]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# egress proxy network
+# ---------------------------------------------------------------------------
+
+class EgressProxyUnavailable(RuntimeError):
+    """The internal network or the egress proxy could not be set up; nothing launched."""
+
+
+@dataclass
+class EgressSettings:
+    enabled: bool = False
+    proxy_image: str = PROXY_IMAGE
+    log_dir: Path | None = None
+
+
+_SETTINGS = EgressSettings()
+
+
+def configure(*, enabled: bool, log_dir: Path | str | None = None,
+              proxy_image: str = PROXY_IMAGE) -> None:
+    """Set the run's egress-proxy mode (orchestrator, at run start)."""
+    global _SETTINGS
+    _SETTINGS = EgressSettings(bool(enabled), proxy_image,
+                               Path(log_dir) if log_dir else None)
+
+
+def settings() -> EgressSettings:
+    return _SETTINGS
+
+
+_TARGET_FLAGS = ("-u", "--url")
+
+
+def _target_values(args) -> list[str]:
+    """The values of the tool's target options (-u / --url / --url=...)."""
+    tokens = [str(a) for a in args]
+    values = []
+    for i, token in enumerate(tokens):
+        flag, eq, value = token.partition("=")
+        if flag in _TARGET_FLAGS:
+            if eq:
+                values.append(value)
+            elif i + 1 < len(tokens):
+                values.append(tokens[i + 1])
+    return values
+
+
+def destinations_from_args(args, allowed_hosts) -> list[tuple[str, int]]:
+    """(host, port) pairs of the tool's target URLs (-u / --url) among `allowed_hosts`.
+
+    Only these are in the proxy's allowlist: an allowed host on a port the target
+    does not name (another service on the host) stays refused, and a URL elsewhere
+    in the argv (a header, POST data, a script) never becomes a destination."""
+    allowed = {h.lower() for h in allowed_hosts}
+    found: list[tuple[str, int]] = []
+    for arg in _target_values(args):
+        for url in _URL.findall(arg):
+            parts = urlsplit(url)
+            try:
+                port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+            except ValueError:
+                continue
+            host = (parts.hostname or "").lower()
+            if host in allowed and (host, port) not in found:
+                found.append((host, port))
+    return found
+
+
+def _pacing_interval() -> float:
+    from harness import global_throttle
+    state = global_throttle.throttle.audit_state()
+    rate = state.get("rate_per_second") or 0
+    return 1.0 / float(rate) if state.get("enabled") and rate else 0.0
+
+
+@dataclass
+class ProxyNetwork:
+    """One tool run's internal network and its egress proxy container.
+
+    `commands()` is pure (tests assert on it); `up()` runs them and waits for the
+    proxy's ready line; `down()` copies the decision lines out and removes both."""
+    docker: str
+    destinations: list[tuple[str, int]]
+    run_id: str
+    tool_tag: str
+    image: str = PROXY_IMAGE
+    min_interval: float = 0.0
+    host_alias: str = "host.docker.internal"
+    ident: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    decisions: list[dict] = field(default_factory=list)
+    _created: list[str] = field(default_factory=list)
+
+    @property
+    def network(self) -> str:
+        return f"harness_egress_{self.ident}"
+
+    @property
+    def proxy_name(self) -> str:
+        return f"harness_egress_proxy_{self.ident}"
+
+    @property
+    def proxy_url(self) -> str:
+        return f"http://{PROXY_ALIAS}:{PROXY_PORT}"
+
+    def proxy_config(self) -> str:
+        return json.dumps({"destinations": [list(d) for d in self.destinations],
+                           "run_id": self.run_id, "tool_tag": self.tool_tag,
+                           "port": PROXY_PORT, "min_interval": self.min_interval},
+                          sort_keys=True)
+
+    def commands(self) -> dict[str, list[str]]:
+        d = self.docker
+        return {
+            "network": [d, "network", "create", "--internal",
+                        "--label", "harness.egress=1", self.network],
+            "proxy": [d, "run", "-d", "--name", self.proxy_name, "--network", "bridge",
+                      "--add-host", f"{self.host_alias}:host-gateway",
+                      "--read-only", "--user", "65534:65534",
+                      "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+                      "--pids-limit", "64", "--memory", "128m", "--cpus", "0.5",
+                      "-e", f"HARNESS_EGRESS_CONFIG={self.proxy_config()}", self.image],
+            "attach": [d, "network", "connect", "--alias", PROXY_ALIAS,
+                       self.network, self.proxy_name],
+            "logs": [d, "logs", self.proxy_name],
+            "remove_proxy": [d, "rm", "-f", self.proxy_name],
+            "remove_network": [d, "network", "rm", self.network],
+        }
+
+    def _step(self, argv: list[str]) -> subprocess.CompletedProcess:
+        return subprocess.run(argv, capture_output=True, text=True,
+                              timeout=_DOCKER_STEP_TIMEOUT, stdin=subprocess.DEVNULL)
+
+    def up(self) -> "ProxyNetwork":
+        cmds = self.commands()
+        try:
+            for key, created in (("network", "network"), ("proxy", "proxy"), ("attach", "")):
+                done = self._step(cmds[key])
+                if done.returncode != 0:
+                    raise EgressProxyUnavailable(
+                        f"egress {key} step failed: {(done.stderr or '').strip()[:300]}")
+                if created:
+                    self._created.append(created)
+            self._wait_ready()
+        except (OSError, subprocess.TimeoutExpired, EgressProxyUnavailable) as exc:
+            self.down()
+            if isinstance(exc, EgressProxyUnavailable):
+                raise
+            raise EgressProxyUnavailable(f"egress proxy setup failed: {type(exc).__name__}") from exc
+        return self
+
+    def _wait_ready(self) -> None:
+        deadline = time.monotonic() + _READY_TIMEOUT
+        while time.monotonic() < deadline:
+            out = self._step(self.commands()["logs"])
+            if '"decision": "ready"' in (out.stdout or ""):
+                return
+            time.sleep(0.2)
+        raise EgressProxyUnavailable("egress proxy did not report ready")
+
+    def collect(self) -> list[dict]:
+        try:
+            out = self._step(self.commands()["logs"])
+        except (OSError, subprocess.TimeoutExpired):
+            return self.decisions
+        lines = []
+        for raw in (out.stdout or "").splitlines():
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(line, dict) and line.get("method") != "START":
+                lines.append(line)
+        self.decisions = lines
+        return lines
+
+    def down(self) -> None:
+        cmds = self.commands()
+        if "proxy" in self._created:
+            self.collect()
+            try:
+                self._step(cmds["remove_proxy"])
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if "network" in self._created:
+            try:
+                self._step(cmds["remove_network"])
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        self._created.clear()
+
+    def write_log(self, log_dir: Path | None) -> Path | None:
+        """Append this run's decision lines to <log_dir>/<run id>.egress.jsonl."""
+        if log_dir is None or not self.decisions:
+            return None
+        safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in self.run_id) or "run"
+        path = Path(log_dir) / f"{safe}.egress.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            for line in self.decisions:
+                fh.write(json.dumps(line, sort_keys=True) + "\n")
+        return path
+
+    def summary(self) -> dict:
+        allowed = sum(1 for d in self.decisions if d.get("decision") == "allowed")
+        refused = sum(1 for d in self.decisions if d.get("decision") == "refused")
+        return {"network": self.network, "proxy": self.proxy_name,
+                "destinations": [f"{h}:{p}" for h, p in self.destinations],
+                "allowed": allowed, "refused": refused}

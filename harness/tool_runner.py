@@ -33,12 +33,13 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
-from harness import engagement_terms
+from harness import engagement_terms, tool_runner_sandbox
 from harness.tool_runner_tree import BoundedSink, OwnedTree, ToolContainmentUnavailable, drain, wait_empty
-from harness.tool_runner_tags import TOOL_TAG_ENV, child_env, kill_tagged, new_launch_tags, register, unregister
+from harness.tool_runner_tags import (TOOL_TAG_ENV, child_env, current_run_tag, kill_tagged,
+                                      new_launch_tags, register, unregister)
 
 
 def _resolve_docker() -> str:
@@ -266,12 +267,11 @@ def localhost_url(url: str) -> str:
 # compromised or misbehaving tool WITHOUT restricting what an HTTP-making scanner
 # (sqlmap/ffuf) actually needs: drop every Linux capability and block privilege
 # escalation (an HTTP client needs neither), cap the process count and CPU/memory
-# so a fork bomb or runaway can't exhaust the host, and -- because docker_cmd
-# mounts nothing -- keep the mount surface empty. A read-only root filesystem is
-# deliberately NOT default here: sqlmap/ffuf write session/output files whose
-# paths must be tmpfs-mapped and verified per image on a live run first, so
-# enabling it blindly would silently break confirmation (green argv test, dead
-# tool). Pass harden=False to opt a specific run out.
+# so a fork bomb or runaway can't exhaust the host. Nothing from the host is
+# mounted (docker_cmd refuses a mount, a device or the docker socket). A catalog
+# tool also gets a read-only root, a tmpfs where it writes and a non-root uid
+# (tool_runner_sandbox.PROFILES, measured per tool). Pass harden=False to opt a
+# specific run out.
 _HARDENING_FLAGS = [
     "--security-opt", "no-new-privileges",
     "--cap-drop", "ALL",
@@ -286,11 +286,12 @@ _HARDENING_FLAGS = [
 # sandbox caps above bound host resources but NOT where those requests go, so a
 # tool-followed redirect or an out-of-scope probe can leave the intended target.
 # EgressPolicy is the seam that constrains that egress at `docker run`
-# construction time and is recorded in the run receipt. The CONCRETE network/
-# proxy containment is finalized+proven on the OWNER/live half (a real container
-# against two owned origins); here the offline guarantees are: the seam exists and
-# is threaded into the argv, a run that must enforce egress but has no policy FAILS
-# CLOSED, and the run goes through the force-clean wrapper below.
+# construction time and is recorded in the run receipt. With
+# `security.tool_egress_proxy` on, `run` puts the container on an internal network
+# whose only way out is an egress_proxy allowlist (tool_runner_sandbox.ProxyNetwork)
+# and only then does the receipt say destinations_enforced. A run that must enforce
+# egress but has no policy FAILS CLOSED, and every run goes through the force-clean
+# wrapper below.
 class EgressPolicyRequired(RuntimeError):
     """Raised when a run sets ``enforce_egress`` but supplies no EgressPolicy --
     an uncontrolled-egress tool launch is refused rather than run (fail closed)."""
@@ -308,17 +309,29 @@ class EgressPolicy:
     set) forces the tool's HTTP(S) egress through a controlled proxy; and
     ``allowed_hosts`` is the set of destinations the run is meant to reach (e.g.
     the in-container host alias). ``docker_flags`` renders this to argv so a test
-    can assert the seam without running docker."""
+    can assert the seam without running docker.
+
+    ``enforced`` is not a constructor argument: only ``through_proxy`` sets it,
+    when `run` has put the container on an egress-proxy network."""
     network: str = "bridge"
     proxy_url: str | None = None
     allowed_hosts: tuple[str, ...] = ()
+    enforced: bool = field(default=False, init=False)
+
+    def through_proxy(self, network: str, proxy_url: str) -> "EgressPolicy":
+        """This policy with the container on `network`, reaching out only via `proxy_url`."""
+        policy = EgressPolicy(network=network, proxy_url=proxy_url,
+                              allowed_hosts=self.allowed_hosts)
+        object.__setattr__(policy, "enforced", True)
+        return policy
 
     def docker_flags(self) -> list[str]:
         flags: list[str] = ["--network", self.network]
         if self.proxy_url:
             for var in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
                 flags += ["-e", f"{var}={self.proxy_url}"]
-            if self.allowed_hosts:
+            # Behind the egress proxy nothing bypasses it: no NO_PROXY.
+            if self.allowed_hosts and not self.enforced:
                 no_proxy = ",".join(self.allowed_hosts)
                 for var in ("NO_PROXY", "no_proxy"):
                     flags += ["-e", f"{var}={no_proxy}"]
@@ -326,7 +339,7 @@ class EgressPolicy:
 
     def describe(self) -> dict:
         return {"network": self.network, "proxy": self.proxy_url,
-                "allowed_hosts": list(self.allowed_hosts)}
+                "allowed_hosts": list(self.allowed_hosts), "enforced": self.enforced}
 
     def confinement(self) -> dict:
         """What this policy actually constrains, stated without overclaiming.
@@ -335,7 +348,12 @@ class EgressPolicy:
         sockets, and ``allowed_hosts`` lands in NO_PROXY -- hosts that BYPASS the
         proxy, not a firewall allowlist. Nothing here enforces a destination, and
         even ``--network none`` is docker's claim until a live proof runs against
-        a real container."""
+        a real container. The exception is an ``enforced`` policy: the container
+        sits on an internal network whose only member with a route out is the
+        egress proxy, which allows only the run's destinations."""
+        if self.enforced:
+            return {"mode": "egress_proxy", "destinations_enforced": True,
+                    "allowed_hosts_role": "proxy_allowlist", "proven": False}
         if self.network == "none":
             mode = "no_network"
         elif self.proxy_url:
@@ -383,16 +401,45 @@ def _is_cancelled(cancel) -> bool:
     return False
 
 
+# docker options that would hand the container a host path, a device, the docker
+# socket or the host's privileges. docker_cmd refuses them in any argv it builds.
+_FORBIDDEN_DOCKER_OPTIONS = ("-v", "--volume", "--mount", "--device", "--privileged",
+                             "--volumes-from", "--pid", "--ipc", "--userns", "--cap-add")
+
+
+class ForbiddenDockerOption(ValueError):
+    """A container argv asked for a host mount, a device or the docker socket."""
+
+
+def _check_no_host_access(options: list[str]) -> None:
+    tokens = [str(t) for t in options]
+    for i, text in enumerate(tokens):
+        flag, eq, value = text.partition("=")
+        if "docker.sock" in text or flag in _FORBIDDEN_DOCKER_OPTIONS or (
+                flag.startswith("-v") and not flag.startswith("--")):
+            raise ForbiddenDockerOption(f"refusing docker option {text!r}: host access")
+        if flag in ("--user", "-u"):
+            user = value if eq else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            if user.split(":", 1)[0] in ("0", "root", ""):
+                raise ForbiddenDockerOption(f"refusing docker option {text!r}: root user")
+
+
 def docker_cmd(image: str, args: list[str], *, add_host: bool = True,
                extra: list[str] | None = None, harden: bool = True,
-               egress: "EgressPolicy | None" = None) -> list[str]:
+               egress: "EgressPolicy | None" = None, category: str = "") -> list[str]:
     """The full `docker run` argv for `image` + `args`. Always ephemeral (--rm)
-    and, by default, sandbox-hardened (see _HARDENING_FLAGS). When an
-    `egress` policy is given, its network/proxy flags are added before the image. Pure/inspectable so callers (and tests) can assert on it without
-    running it."""
+    and, by default, sandbox-hardened (see _HARDENING_FLAGS) with the tool's
+    read-only profile when it has one (tool_runner_sandbox.profile_for). When an
+    `egress` policy is given, its network/proxy flags are added before the image.
+    A host mount, a device or the docker socket is refused (ForbiddenDockerOption).
+    Pure/inspectable so callers (and tests) can assert on it without running it."""
+    _check_no_host_access(list(extra or []))
     cmd = [DOCKER, "run", "--rm"]
     if harden:
         cmd += _HARDENING_FLAGS
+        profile = tool_runner_sandbox.profile_for(image, category)
+        if profile is not None:
+            cmd += profile.docker_flags()
     if add_host:
         cmd += ["--add-host", f"{_HOST_ALIAS}:host-gateway"]
     if egress is not None:
@@ -667,7 +714,12 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     `require_digest`; a pinned digest is passed to docker unchanged, so docker
     runs exactly that content, and the receipt records it.
 
-    `category`, `phase`, `target_url`: the engagement-terms check (ToolRefusedByTerms before docker)."""
+    `category`, `phase`, `target_url`: the engagement-terms check (ToolRefusedByTerms before docker).
+
+    With `security.tool_egress_proxy` on (tool_runner_sandbox.configure), a run with
+    an egress policy goes through an egress-proxy network: set up before launch
+    (EgressProxyUnavailable, nothing launched, when it cannot be), removed after,
+    its decision lines written beside the run's logs and summarised in the receipt."""
     refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
                                                      target_url=target_url)
     if refusal:
@@ -681,10 +733,52 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
             f"refusing to launch {image!r}: no egress policy configured for this run "
             "(PR-11/R02 fail-closed -- an uncontrolled-egress tool run is not allowed)")
     import uuid
-    started_wall, started = time.time(), time.monotonic()
     name = f"harness_{uuid.uuid4().hex[:12]}"
+    sandbox = tool_runner_sandbox.settings()
+    if not (sandbox.enabled and egress is not None and egress.network != "none"
+            and not egress.enforced):
+        return _launch(image, image_ref, args, name, timeout=timeout, add_host=add_host,
+                       extra=extra, egress=egress, cancel=cancel, receipt=receipt,
+                       max_output=max_output, category=category, phase=phase,
+                       target_url=target_url)
+    net = tool_runner_sandbox.ProxyNetwork(
+        docker=DOCKER, image=sandbox.proxy_image,
+        destinations=tool_runner_sandbox.destinations_from_args(args, egress.allowed_hosts),
+        run_id=current_run_tag(), tool_tag=f"{category or image}:{name}",
+        min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS)
+    try:
+        net.up()
+    except tool_runner_sandbox.EgressProxyUnavailable as exc:
+        if receipt is not None:
+            receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
+                            "refusal": str(exc)})
+        raise
+    # The tool's own proxy option, unless another program replaces its entrypoint.
+    replaced = any(str(t).startswith("--entrypoint") for t in extra or ())
+    profile = None if replaced else tool_runner_sandbox.profile_for(image, category)
+    if profile is not None:
+        args = profile.proxy_args(net.proxy_url) + list(args)
+    try:
+        return _launch(image, image_ref, args, name, timeout=timeout, add_host=False,
+                       extra=extra, egress=egress.through_proxy(net.network, net.proxy_url),
+                       cancel=cancel, receipt=receipt, max_output=max_output,
+                       category=category, phase=phase, target_url=target_url)
+    finally:
+        net.down()
+        log_path = net.write_log(sandbox.log_dir)
+        if receipt is not None:
+            receipt["egress_proxy"] = {**net.summary(),
+                                       "decision_log": str(log_path) if log_path else None}
+
+
+def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,
+            add_host: bool, extra, egress: "EgressPolicy | None", cancel, receipt: dict | None,
+            max_output: int, category: str, phase: str, target_url: str) -> tuple[int, str, str]:
+    """Launch one checked container run (see `run`) and clean it up."""
+    started_wall, started = time.time(), time.monotonic()
     cmd = docker_cmd(image, args, add_host=add_host,
-                     extra=["--name", name] + list(extra or []), egress=egress)
+                     extra=["--name", name] + list(extra or []), egress=egress,
+                     category=category)
     if receipt is not None:
         receipt.update({
             "tool_image": image,
