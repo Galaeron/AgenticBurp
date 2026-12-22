@@ -93,7 +93,7 @@ SIZE_MODULES = sorted(
     # The validators whose validate() / probes are drivers over named steps.
     + [f"validators/{name}.py" for name in (
         "sqlmap", "sqlmap_probes", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
-        "race_condition_validator", "command_injection_validator", "nosql_validator",
+        "race_condition_validator", "race_readback", "command_injection_validator", "nosql_validator",
         "path_traversal_validator", "registry",
         # The identity validators and the write-integrity update legs.
         "cross_identity_validator", "cross_identity_fields", "idor_read_validator",
@@ -105,8 +105,6 @@ MAX_LINES = 80
 RATCHET: dict[str, int] = {
     # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).
     "leg_self_test.py:_default_cases": 93,
-    # The read-back verdict of the race burst: not among the functions split so far.
-    "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
 }
 
 
