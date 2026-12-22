@@ -14,7 +14,6 @@ VALIDATORS = pathlib.Path(__file__).resolve().parent / "validators"
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
 RATCHET = {
-    "sqlmap.py:SqlmapValidator._boolean_probe_fallback": 218,
     "sqlmap.py:SqlmapValidator._technique_probe": 151,
 }
 

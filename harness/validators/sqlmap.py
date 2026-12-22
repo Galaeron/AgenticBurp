@@ -4,7 +4,7 @@ import os
 import secrets
 import tempfile
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl
 
@@ -57,6 +57,68 @@ class _ContainerLaunch:
     args: list[str]
     egress: object
     run_cmd: list[str]
+
+
+@dataclass(frozen=True)
+class _BooleanProbeSetup:
+    """What every boolean-probe send of one exchange shares: the capture, its body, headers and payloads."""
+    exchange: HttpExchange
+    body: str
+    body_kind: str | None
+    content_type: str
+    inferred_ct: str | None
+    headers: dict[str, str]
+    true_payload: str
+    false_payload: str
+
+
+@dataclass
+class _BooleanProbeTally:
+    """What the boolean probe has seen so far across the parameters it tried."""
+    error_anomalies: list[str] = field(default_factory=list)
+    attempts: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    had_clean_comparison: bool = False
+    cmd_desc: list[str] = field(default_factory=list)
+
+
+def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | None,
+                         content_type: str) -> _BooleanProbeSetup:
+    """The headers the probes send and a fresh marker's tautology/contradiction pair."""
+    headers = {
+        k: v for k, v in exchange.request_headers.items()
+        if k.lower() not in ("host", "content-length")
+    }
+    # Ensure a JSON/form body carries the Content-Type the server needs to
+    # parse it -- without this, a capture that lacked the header (e.g.
+    # request_headers={}) makes every payload return an identical
+    # unparsed-body response, silently defeating the differential. See
+    # _inferred_content_type_for_body for the full root-cause note.
+    inferred_ct = _inferred_content_type_for_body(body, content_type)
+    if inferred_ct is not None:
+        headers["Content-Type"] = inferred_ct
+    marker = "zq" + secrets.token_hex(4)
+    true_payload, false_payload = boolean_probe_payloads(marker)
+    return _BooleanProbeSetup(exchange, body, body_kind, content_type, inferred_ct, headers,
+                              true_payload, false_payload)
+
+
+def _boolean_probe_targets(setup: _BooleanProbeSetup, location: str,
+                           param: str) -> tuple[str, str, str, str] | None:
+    """(url A, url B, body A, body B) with `param` set to each payload; None when it cannot be mutated."""
+    exchange, body = setup.exchange, setup.body
+    if location == "query":
+        url_a = _mutate_query_param(exchange.url, param, setup.true_payload)
+        url_b = _mutate_query_param(exchange.url, param, setup.false_payload)
+        if url_a is None or url_b is None:
+            return None
+        return url_a, url_b, body, body
+    mutate = _mutate_json_param if setup.body_kind == "json" else _mutate_form_param
+    body_a = mutate(body, param, setup.true_payload)
+    body_b = mutate(body, param, setup.false_payload)
+    if body_a is None or body_b is None:
+        return None
+    return exchange.url, exchange.url, body_a, body_b
 
 
 class SqlmapValidator(Validator):
@@ -972,7 +1034,27 @@ class SqlmapValidator(Validator):
         """
         content_type = _content_type_of(exchange)
         body = exchange.request_body or ""
+        body_kind, candidates = self._boolean_probe_candidates(exchange, content_type, body, only_params)
+        if not candidates:
+            return None
+        setup = _boolean_probe_setup(exchange, body, body_kind, content_type)
+        # Baseline check so an endpoint that already returns DB-error-
+        # shaped text for perfectly ordinary input doesn't get flagged
+        # just for continuing to do so under a mutated value.
+        baseline_already_errors = _text_has_db_error_markers(exchange.response_body or "")
+        tally = _BooleanProbeTally()
+        for location, param in candidates:
+            confirmed = await self._boolean_probe_param(
+                finding, setup, location, param, baseline_already_errors, tally)
+            if confirmed is not None:
+                return confirmed
+        return self._boolean_probe_verdict(finding, tally)
 
+    def _boolean_probe_candidates(
+        self, exchange: HttpExchange, content_type: str, body: str,
+        only_params: list[tuple[str, str]] | None,
+    ) -> tuple[str | None, list[tuple[str, str]]]:
+        """The body kind (json, form or None) and the (location, name) parameters to probe, capped."""
         candidates: list[tuple[str, str]] = [("query", p) for p in _query_top_level_params(exchange.url)]
         body_kind = None
         if body:
@@ -988,139 +1070,120 @@ class SqlmapValidator(Validator):
             wanted = set(only_params)
             candidates = [(loc, p) for loc, p in candidates
                           if (("query" if loc == "query" else f"body_{body_kind}"), p) in wanted]
-        candidates = candidates[: self._MAX_PROBE_PARAMS]
-        if not candidates:
+        return body_kind, candidates[: self._MAX_PROBE_PARAMS]
+
+    async def _boolean_probe_param(
+        self, finding: Finding, setup: _BooleanProbeSetup, location: str, param: str,
+        baseline_already_errors: bool, tally: _BooleanProbeTally,
+    ) -> ValidationResult | None:
+        """Probe one parameter; the confirmed result, or None after recording the attempt in `tally`."""
+        targets = _boolean_probe_targets(setup, location, param)
+        if targets is None:
             return None
+        exchange = setup.exchange
+        label = f"{location}:{param}"
+        tally.cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
+        try:
+            resp_a, resp_b, stable = await self._boolean_probe_pairs(setup, location, targets)
+        except httpx.HTTPError as e:
+            tally.errors.append(f"{label}: probe failed ({e})")
+            return None
+        tally.had_clean_comparison = True
 
-        headers = {
-            k: v for k, v in exchange.request_headers.items()
-            if k.lower() not in ("host", "content-length")
-        }
-        # Ensure a JSON/form body carries the Content-Type the server needs to
-        # parse it -- without this, a capture that lacked the header (e.g.
-        # request_headers={}) makes every payload return an identical
-        # unparsed-body response, silently defeating the differential. See
-        # _inferred_content_type_for_body for the full root-cause note.
-        inferred_ct = _inferred_content_type_for_body(body, content_type)
-        if inferred_ct is not None:
-            headers["Content-Type"] = inferred_ct
-        # Baseline check so an endpoint that already returns DB-error-
-        # shaped text for perfectly ordinary input doesn't get flagged
-        # just for continuing to do so under a mutated value.
-        baseline_already_errors = _text_has_db_error_markers(exchange.response_body or "")
-        error_anomalies = []
-        attempts: list[str] = []
-        errors: list[str] = []
-        had_clean_comparison = False
-        marker = "zq" + secrets.token_hex(4)
-        true_payload, false_payload = boolean_probe_payloads(marker)
-
-        for location, param in candidates:
-            if location == "query":
-                url_a = _mutate_query_param(exchange.url, param, true_payload)
-                url_b = _mutate_query_param(exchange.url, param, false_payload)
-                if url_a is None or url_b is None:
-                    continue
-                target_a, target_b, body_a, body_b = url_a, url_b, body, body
-            else:
-                mutate = _mutate_json_param if body_kind == "json" else _mutate_form_param
-                body_a = mutate(body, param, true_payload)
-                body_b = mutate(body, param, false_payload)
-                if body_a is None or body_b is None:
-                    continue
-                target_a, target_b = exchange.url, exchange.url
-
-            label = f"{location}:{param}"
-            cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
+        evidence = (
+            f"{label}: tautology ({setup.true_payload}) -> HTTP {resp_a.status_code} "
+            f"({len(resp_a.content)}b); contradiction ({setup.false_payload}) -> "
+            f"HTTP {resp_b.status_code} ({len(resp_b.content)}b)"
+        )
+        both_db_errors = _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)
+        if not stable:
+            evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
+        elif _responses_differ(resp_a, resp_b) and not both_db_errors:
             try:
-                # Only through the run (Validator's no-run guard).
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
+                # The original value, replayed: the reference answer the
+                # differential is audited against (Ticket 6 proof baseline).
+                # Best effort: a proof send never changes the verdict.
+                baseline = await self._boolean_probe_send(setup, location, exchange.url, setup.body)
+            except Exception:  # boundary: no baseline: the differential cannot confirm
+                baseline = None
+            return ValidationResult(
+                self.name, "confirmed", finding.vulnerability_class,
+                confidence=0.85,
+                summary=f"Boolean-differential probe confirmed SQL injection via the "
+                        f"{label} parameter: flipping the injected predicate's truth "
+                        f"value (same syntax, true vs. false) changed the response.",
+                evidence=evidence, command=tally.cmd_desc,
+            ).with_artifacts(baseline=baseline, attack=resp_a, controls=[resp_b])
+        # A changed database-error signature is worth retaining for review,
+        # but without a differential it cannot establish exploitable injection.
+        if not baseline_already_errors and (_looks_like_db_error(resp_a) or _looks_like_db_error(resp_b)):
+            # A raw error alone is an anomaly, not proof of exploitable SQLi.
+            # Keep testing other parameters for an independent differential.
+            tally.error_anomalies.append(evidence)
+        tally.attempts.append(evidence)
+        return None
 
-                async def routed(url, probe_body):
-                    session_ref, request_headers = bind_session(self.run_context, headers)
-                    # CSRF/anti-forgery tokens are session-bound and often
-                    # single-use: the captured value is stale, so both probes
-                    # would fail identically and hide a real login injection.
-                    # Fetch a FRESH token in the SAME session (session_ref
-                    # keeps the cookie) and substitute it before sending.
-                    csrf = _csrf_field_name(probe_body or "", inferred_ct or content_type)
-                    if csrf and location == "body" and body_kind == "form":
-                        try:
-                            page = await self.run_context.executor().execute(
-                                TypedRequest("GET", exchange.url, headers=request_headers),
-                                capability="sqlmap_boolean_probe", session_ref=session_ref)
-                            tok = _extract_token(page.body or "", csrf) if page.ok else None
-                        except Exception:  # boundary: no CSRF token: sqlmap runs without it
-                            tok = None
-                        if tok:
-                            fresh = _mutate_form_param(probe_body, csrf, tok)
-                            if fresh is not None:
-                                probe_body = fresh
-                    outcome = await self.run_context.executor().execute(
-                        TypedRequest(exchange.method.upper(), url,
-                                     headers=request_headers, body=probe_body or None),
-                        capability="sqlmap_boolean_probe", session_ref=session_ref)
-                    if not outcome.ok:
-                        raise httpx.TransportError(outcome.error or outcome.outcome)
-                    # RunContext exposes decoded text; the consumer view
-                    # drops wire framing so httpx does not decode it twice.
-                    return outcome.to_httpx_response(exchange.method.upper(), url)
+    async def _boolean_probe_pairs(self, setup: _BooleanProbeSetup, location: str,
+                                   targets: tuple[str, str, str, str]):
+        """Send the tautology and the contradiction; (answer A, answer B, whether a difference repeated)."""
+        target_a, target_b, body_a, body_b = targets
+        resp_a = await self._boolean_probe_send(setup, location, target_a, body_a)
+        resp_b = await self._boolean_probe_send(setup, location, target_b, body_b)
+        # Two sequential answers also differ when the endpoint
+        # changes between calls (a notice or lockout after the first
+        # request, rotating content). Repeat the pair in reverse order:
+        # the differential counts only when each probe answers as it
+        # did the first time and the repeats still differ.
+        stable = True
+        if _responses_differ(resp_a, resp_b) and not (
+                _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)):
+            resp_b2 = await self._boolean_probe_send(setup, location, target_b, body_b)
+            resp_a2 = await self._boolean_probe_send(setup, location, target_a, body_a)
+            stable = (not _responses_differ(resp_a, resp_a2)
+                      and not _responses_differ(resp_b, resp_b2)
+                      and _responses_differ(resp_a2, resp_b2))
+        return resp_a, resp_b, stable
 
-                resp_a = await routed(target_a, body_a)
-                resp_b = await routed(target_b, body_b)
-                # Two sequential answers also differ when the endpoint
-                # changes between calls (a notice or lockout after the first
-                # request, rotating content). Repeat the pair in reverse order:
-                # the differential counts only when each probe answers as it
-                # did the first time and the repeats still differ.
-                stable = True
-                if _responses_differ(resp_a, resp_b) and not (
-                        _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)):
-                    resp_b2 = await routed(target_b, body_b)
-                    resp_a2 = await routed(target_a, body_a)
-                    stable = (not _responses_differ(resp_a, resp_a2)
-                              and not _responses_differ(resp_b, resp_b2)
-                              and _responses_differ(resp_a2, resp_b2))
-            except httpx.HTTPError as e:
-                errors.append(f"{label}: probe failed ({e})")
-                continue
-            had_clean_comparison = True
+    async def _boolean_probe_send(self, setup: _BooleanProbeSetup, location: str,
+                                  url: str, probe_body: str):
+        """One probe send through the run, with a fresh CSRF token in a form body."""
+        # Only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        exchange = setup.exchange
+        session_ref, request_headers = bind_session(self.run_context, setup.headers)
+        # CSRF/anti-forgery tokens are session-bound and often
+        # single-use: the captured value is stale, so both probes
+        # would fail identically and hide a real login injection.
+        # Fetch a FRESH token in the SAME session (session_ref
+        # keeps the cookie) and substitute it before sending.
+        csrf = _csrf_field_name(probe_body or "", setup.inferred_ct or setup.content_type)
+        if csrf and location == "body" and setup.body_kind == "form":
+            try:
+                page = await self.run_context.executor().execute(
+                    TypedRequest("GET", exchange.url, headers=request_headers),
+                    capability="sqlmap_boolean_probe", session_ref=session_ref)
+                tok = _extract_token(page.body or "", csrf) if page.ok else None
+            except Exception:  # boundary: no CSRF token: sqlmap runs without it
+                tok = None
+            if tok:
+                fresh = _mutate_form_param(probe_body, csrf, tok)
+                if fresh is not None:
+                    probe_body = fresh
+        outcome = await self.run_context.executor().execute(
+            TypedRequest(exchange.method.upper(), url,
+                         headers=request_headers, body=probe_body or None),
+            capability="sqlmap_boolean_probe", session_ref=session_ref)
+        if not outcome.ok:
+            raise httpx.TransportError(outcome.error or outcome.outcome)
+        # RunContext exposes decoded text; the consumer view
+        # drops wire framing so httpx does not decode it twice.
+        return outcome.to_httpx_response(exchange.method.upper(), url)
 
-            evidence = (
-                f"{label}: tautology ({true_payload}) -> HTTP {resp_a.status_code} "
-                f"({len(resp_a.content)}b); contradiction ({false_payload}) -> "
-                f"HTTP {resp_b.status_code} ({len(resp_b.content)}b)"
-            )
-            both_db_errors = _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)
-            if not stable:
-                evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
-            elif _responses_differ(resp_a, resp_b) and not both_db_errors:
-                try:
-                    # The original value, replayed: the reference answer the
-                    # differential is audited against (Ticket 6 proof baseline).
-                    # Best effort: a proof send never changes the verdict.
-                    baseline = await routed(exchange.url, body)
-                except Exception:  # boundary: no baseline: the differential cannot confirm
-                    baseline = None
-                return ValidationResult(
-                    self.name, "confirmed", finding.vulnerability_class,
-                    confidence=0.85,
-                    summary=f"Boolean-differential probe confirmed SQL injection via the "
-                            f"{label} parameter: flipping the injected predicate's truth "
-                            f"value (same syntax, true vs. false) changed the response.",
-                    evidence=evidence, command=cmd_desc,
-                ).with_artifacts(baseline=baseline, attack=resp_a, controls=[resp_b])
-            # A changed database-error signature is worth retaining for review,
-            # but without a differential it cannot establish exploitable injection.
-            if not baseline_already_errors and (_looks_like_db_error(resp_a) or _looks_like_db_error(resp_b)):
-                # A raw error alone is an anomaly, not proof of exploitable SQLi.
-                # Keep testing other parameters for an independent differential.
-                error_anomalies.append(evidence)
-            attempts.append(evidence)
-
-        if not had_clean_comparison:
-            if not errors:
+    def _boolean_probe_verdict(self, finding: Finding, tally: _BooleanProbeTally) -> ValidationResult | None:
+        """The verdict once no parameter confirmed: error, inconclusive, not_confirmed or None."""
+        if not tally.had_clean_comparison:
+            if not tally.errors:
                 return None  # every candidate param turned out not to be mutable after all
             # Every candidate's probe failed to even execute (network
             # error) -- this is "we don't know," not "tested, not
@@ -1129,21 +1192,21 @@ class SqlmapValidator(Validator):
             return ValidationResult(
                 self.name, "error", finding.vulnerability_class,
                 summary=f"boolean-probe fallback could not complete for any parameter: "
-                        f"{'; '.join(errors)}",
+                        f"{'; '.join(tally.errors)}",
             )
 
-        if error_anomalies:
+        if tally.error_anomalies:
             return ValidationResult(
                 self.name, "inconclusive", finding.vulnerability_class,
                 confidence=0.3,
                 summary="SQL injection candidate: payloads produced database errors without a "
                         "independent truth-value differential; independent controlled evidence is required",
-                evidence="; ".join(error_anomalies), command=cmd_desc)
+                evidence="; ".join(tally.error_anomalies), command=tally.cmd_desc)
         return ValidationResult(
             self.name, "not_confirmed", finding.vulnerability_class,
             confidence=0.1,
             summary="Boolean-differential probe did not establish SQL injection "
                     f"(no truth-value-dependent response difference observed across "
-                    f"{len(attempts)} parameter(s) tested)",
-            evidence="; ".join(attempts) if attempts else "; ".join(errors),
+                    f"{len(tally.attempts)} parameter(s) tested)",
+            evidence="; ".join(tally.attempts) if tally.attempts else "; ".join(tally.errors),
         )
