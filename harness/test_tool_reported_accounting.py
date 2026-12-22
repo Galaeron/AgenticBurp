@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from harness import store
-from harness.assessment_health import (confirmed_issue_accounting, confirmed_issue_inventory,
-                                       stored_proof_artifacts_resolve)
+from harness.assessment_health import confirmed_issue_accounting, confirmed_issue_inventory
+from harness.store import stored_proof_artifacts_resolve
 from harness.models import HttpExchange
 from harness.report_generator import generate_markdown_report, issue_exports
 from harness.test_confirmation_soundness_rve import _finding

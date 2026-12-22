@@ -38,7 +38,8 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from .routing import LabelRule
 from .base import Validator, ValidationResult
-from harness.client_routes import PAGE, ROUTE, SEGMENT, fragment_route
+from harness.client_routes import fragment_route
+from harness.route_templates import PAGE, ROUTE, SEGMENT
 from . import route_candidates
 from .injection_targets import NAMED_PARAMETER_UNTESTED, tested_inputs
 from .route_candidates import Candidate

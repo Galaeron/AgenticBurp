@@ -121,7 +121,7 @@ class ExposureCallerTests(unittest.TestCase):
     def assert_proof_bound(self, proofs):
         """The confirmation's proof names three distinct exchanges that strict
         accounting resolves to case-bound, executed sends with intact blobs."""
-        from harness.assessment_health import stored_proof_artifacts_resolve
+        from harness.store import stored_proof_artifacts_resolve
         mine = [p for p in proofs if p.get("validator") == "api_security_validator"
                 and p.get("attack_artifact_id")]
         self.assertEqual(len(mine), 1, proofs)

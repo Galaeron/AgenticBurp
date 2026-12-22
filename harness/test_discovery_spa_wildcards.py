@@ -113,7 +113,7 @@ class SpaDiscoveryCallerTests(unittest.IsolatedAsyncioTestCase):
 class WildcardDiscoveryCallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_ffuf_catchall_hit_is_rejected(self):
         from harness.ffuf_runner import FfufResult
-        from harness.api_surface_discovery import Route
+        from harness.api_surface_data import Route
         disc = SurfaceDiscovery("https://app.test", allowed_hosts=["app.test"],
                                 prefixes=[], nouns=[], collections=[], actions=[], sensitive_files=[],
                                 use_ffuf=True, max_probes=50)

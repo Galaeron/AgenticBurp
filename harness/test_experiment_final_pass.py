@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock, patch
 
 from harness import store, task_graph
 from harness.application_semantic_model import BusinessObject, ChainingHypothesis
-from harness.assessment_health import stored_proof_artifacts_resolve
+from harness.store import stored_proof_artifacts_resolve
 from harness.models import HttpExchange
 from harness.run_context import RunContext
 from harness.test_experiment_cycle import (_COMMENT_ID_BASE, _GATE, _NOTE_ID_BASE, _CycleCase,

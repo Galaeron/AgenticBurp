@@ -486,7 +486,7 @@ class ResumedProofTests(_EngagementBase):
         with self.assertRaises(_Crash):
             self._investigate(self._journal(), orch=orch, review=self._crash_in_review)
         with patch("harness.store.proofs_for_case", side_effect=proofs_for_case), \
-                patch("harness.assessment_health.stored_proof_artifacts_resolve", side_effect=resolves):
+                patch("harness.store.stored_proof_artifacts_resolve", side_effect=resolves):
             return self._investigate(self._journal(), orch=orch)
 
     def _confirmed(self, result):

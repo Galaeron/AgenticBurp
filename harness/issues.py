@@ -1072,7 +1072,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "confirmed": confirmed,
         # "confirmed" | "tool_reported" | "candidate" (see evidence_state).
         "evidence_state": state,
-        **__import__("harness.confirmation_gate", fromlist=["finding_triage"]).finding_triage(
+        **__import__("harness.finding_triage", fromlist=["finding_triage"]).finding_triage(
             {**best, "confirmed": confirmed}),
         # Oracle verification state must survive export, distinct
         # from the legacy `confirmed` (leg fired once) axis -- a consumer

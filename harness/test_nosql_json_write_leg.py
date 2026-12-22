@@ -27,7 +27,8 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_helpers import shape_precondition_legs
-from harness.role_crawl import RoleSession, _GENERIC_JSON_BODY
+from harness.models import GENERIC_JSON_BODY
+from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness.test_engagement_transport_callers import (
@@ -204,7 +205,7 @@ class NosqlJsonWriteDispatchTests(_EngagementCallerBase, unittest.TestCase):
         self.assertEqual(results, [])
 
     def test_control_guessed_body_opens_no_leg(self):
-        results, sent = self._engage(body=_GENERIC_JSON_BODY)
+        results, sent = self._engage(body=GENERIC_JSON_BODY)
         self.assertEqual(results, [])
         self.assertFalse([b for _, _, b in sent if "$ne" in b])
 
@@ -276,9 +277,9 @@ class NosqlTargetChoiceTests(unittest.TestCase):
         self.assertEqual(set(names), {"message", "note", "author", "reviewId", "id"})
 
     def test_guessed_body_and_a_leg_variant_of_it_are_not_targets(self):
-        variant = json.dumps({**json.loads(_GENERIC_JSON_BODY), "role": "admin",
+        variant = json.dumps({**json.loads(GENERIC_JSON_BODY), "role": "admin",
                               "isAdmin": True})
-        for body in (_GENERIC_JSON_BODY, variant):
+        for body in (GENERIC_JSON_BODY, variant):
             ex = _review_patch("http://t", body=body)
             self.assertTrue(guessed_body(ex), body)
             self.assertEqual(operator_targets(ex), [])
@@ -303,7 +304,7 @@ class NosqlTargetChoiceTests(unittest.TestCase):
         finding = Finding(vulnerability_class="NoSQL Injection", confidence=0.5,
                           severity="high", summary="s", evidence="e", suggested_test="t",
                           basis="derived", finding_id="f-guess")
-        exchange = _review_patch(base, body=_GENERIC_JSON_BODY)
+        exchange = _review_patch(base, body=GENERIC_JSON_BODY)
         config = {"server": {"allowed_hosts": ["127.0.0.1"]},
                   "validators": {"enabled": True, "active_enabled": True}}
 

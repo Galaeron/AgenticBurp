@@ -29,7 +29,8 @@ def _fake_discovery(paths):
         def __init__(self, base_url, headers=None, allowed_hosts=None, max_probes=6000, **kw):
             self.base_url = base_url
         async def discover(self):
-            from harness.api_surface_discovery import SurfaceResult, Route
+            from harness.api_surface_discovery import SurfaceResult
+            from harness.api_surface_data import Route
             return SurfaceResult(base_url=self.base_url,
                                  routes=[Route(path=p) for p in paths], probes_sent=len(paths))
     return _FakeDisc

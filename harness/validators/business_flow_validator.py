@@ -72,15 +72,17 @@ from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
 # These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
-from .business_flow_support import (
-    _amount_tampers, _AUTH_PATH, _CART_PATH, _Case, _claimed_kind, _CLASS_TOKENS, coupon_location,
-    COUPON_MISUSE, _COUPON_PATH, _doc, _Effect, _effect, _encode, endpoint_flow_kind,
-    FINDING_CLASSES, flow_kind, _GENERIC_CLASSES, _get, _leaves, _like, _MAX_AMOUNT_VARIANTS,
-    _MAX_CAPTURED, _MAX_PREREQS, _MAX_RACE_COPIES, _MAX_READS, _MAX_VARIANTS_HARD, MFA_DISABLE,
-    _MFA_OFF_PATH, _MFA_ON_PATH, _MFA_PATH, _norm, _number, _ok, _origin, _OTP_FIELD, _parse,
-    _path, _payment_fields, PAYMENT_TAMPER, _read_state, _record_amount, _refused, _SETTLE_PATH,
-    _STEP_UP, _Tamper, _top, totp_code, _TOTP_SECRET_KEYS, _with, _WRITE_METHODS,
-)
+from .business_flow_support import (_CART_PATH, _Case, _claimed_kind, _CLASS_TOKENS, _doc, _Effect,
+                                    _effect, _encode, FINDING_CLASSES, _GENERIC_CLASSES, _get,
+                                    _MAX_AMOUNT_VARIANTS, _MAX_CAPTURED, _MAX_PREREQS,
+                                    _MAX_RACE_COPIES, _MAX_READS, _MAX_VARIANTS_HARD, _MFA_ON_PATH,
+                                    _norm, _ok, _origin, _OTP_FIELD, _path, _read_state,
+                                    _record_amount, _refused, _top, totp_code, _TOTP_SECRET_KEYS,
+                                    _with)
+from harness.flow_kinds import (_amount_tampers, _AUTH_PATH, coupon_location, COUPON_MISUSE,
+                                _COUPON_PATH, flow_kind, _leaves, _like, MFA_DISABLE, _MFA_OFF_PATH,
+                                _MFA_PATH, _number, _parse, _payment_fields, _SETTLE_PATH, _STEP_UP,
+                                _Tamper, _WRITE_METHODS)
 
 log = logging.getLogger(__name__)
 

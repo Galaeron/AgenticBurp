@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import time as _time
 
-from harness import cache, chaining, coordinator, scope_discovery, store
+from harness import cache, chaining, coordinator, scope_discovery, store, telemetry
 from harness.circuit_breaker import ollama_breaker_for
 from harness.models import AgentReport, AnalysisResponse
 from harness.orchestrator_detect_stages import (
@@ -312,7 +312,7 @@ class DetectFindingsMixin(DetectHost):
             effort_budget_remaining=inference.budget.remaining,
             effort_budget_warning=summ.current_budget_reason,
             tool_recommendations=summ.tool_recommendations,
-            telemetry=coordinator.fail_open_stats(run_context) if hasattr(coordinator, "fail_open_stats") else {},
+            telemetry=telemetry.fail_open_stats(run_context),
             # This exchange's routing outcome as a flag. `in`, not `startswith`, so a
             # cloud-primary reason with the fallback nested inside is caught too.
             coordinator_fallback=coordinator.is_fallback_reason(inf.reason),

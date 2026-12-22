@@ -18,7 +18,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 from harness import store
 from harness import cache
-from harness import coordinator
+from harness import telemetry
 from harness.orchestrator import Orchestrator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
@@ -155,7 +155,7 @@ class SmokeDetectionTest(unittest.TestCase):
         return [f for report in resp.agent_reports for f in report.findings]
 
     def test_known_sqli_survives_pipeline(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = _build(detect=True)
         resp = asyncio.run(orch.analyze(_SQLI_EXCHANGE, bypass_cache=True))
 
@@ -175,7 +175,7 @@ class SmokeDetectionTest(unittest.TestCase):
         # coordinator must NOT have failed open to all agents (T4.1). A non-zero
         # count here means routing silently degraded to the fire-everything path.
         self.assertEqual(
-            coordinator.fail_open_stats()["count"], 0,
+            telemetry.fail_open_stats()["count"], 0,
             "coordinator failed open during normal detection -- routing silently fell back "
             "to dispatching all agents instead of the fast-path selection.",
         )

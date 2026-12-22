@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import httpx
-from harness.assessment_health import confirmed_issue_accounting, stored_proof_artifacts_resolve
+from harness.assessment_health import confirmed_issue_accounting
+from harness.store import stored_proof_artifacts_resolve
 from harness.run_manifest import RunManifest
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding
 from harness.test_default_history_caller import _exchange

@@ -29,7 +29,7 @@ from unittest.mock import patch
 
 import yaml
 
-from harness import cache, coordinator, engagement, prompt_budget, security, store
+from harness import cache, coordinator, engagement, prompt_budget, security, store, telemetry
 from harness.agents.base_agent import BaseAgent
 from harness.agents.plugin import get_plugin_system
 from harness.models import AgentReport, Finding, HttpExchange
@@ -338,7 +338,7 @@ class CaptureReviewElisionTest(unittest.TestCase):
 
     def _review(self, num_ctx, max_body_chars=None, window=None):
         from harness.orchestrator import Orchestrator, review_captured_exchanges
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = Orchestrator(_review_config(num_ctx, max_body_chars))
         stub = _RecordingOllama(window)
         orch.ollama = stub

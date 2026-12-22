@@ -19,7 +19,7 @@ from harness.coverage_model import derive_input_cases_from_template
 from harness.engagement import EngagementState, READ_BUILT_BODY, template_body_is_read_built
 from harness.models import Finding, HttpExchange
 from harness.orchestrator_helpers import shape_precondition_legs
-from harness.role_crawl import _GENERIC_JSON_BODY
+from harness.models import GENERIC_JSON_BODY
 from harness.validators.injection_targets import guessed_body, param_targets
 from harness.validators.nosql_validator import operator_targets
 from harness.validators.sqlmap import SqlmapValidator
@@ -46,7 +46,7 @@ def _get(path=_ITEM, doc=_READ, status=200):
                         response_headers={"Content-Type": "application/json"})
 
 
-def _write(body=_GENERIC_JSON_BODY, method="PUT", path=_ITEM):
+def _write(body=GENERIC_JSON_BODY, method="PUT", path=_ITEM):
     return HttpExchange(url=_BASE + path, method=method, request_body=body,
                         request_headers=dict(_AUTH, **{"Content-Type": "application/json"}),
                         response_status=400, response_body="{}")
@@ -97,7 +97,7 @@ class ReadBuiltTemplateTest(_RunCase, unittest.TestCase):
         # another object's guessed capture keeps its own (guessed) body
         other = worklist_investigator._read_built_over_guess(
             dict(nodes[0]["capture"]["template"], path_ids=["8"]), ep.template)
-        self.assertEqual(other["body"], _GENERIC_JSON_BODY)
+        self.assertEqual(other["body"], GENERIC_JSON_BODY)
 
     def test_control_a_captured_body_is_never_replaced(self):
         real = '{"name": "Banana", "price": 2}'

@@ -22,7 +22,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from harness import tool_runner
-from harness.api_surface_discovery import Route
+from harness.api_surface_data import Route
 
 logger = logging.getLogger(__name__)
 

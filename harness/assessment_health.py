@@ -294,30 +294,6 @@ def confirmed_issue_inventory(findings, run_id, proof_lookup):
     return list(proven.values())
 
 
-def stored_proof_artifacts_resolve(proof):
-    """Require exact case-bound successful execution events and intact evidence blobs."""
-    from harness import store
-    case = proof.get('case') or {}
-    case_id = case.get('case_id')
-    refs = [proof.get('baseline_artifact_id'), proof.get('attack_artifact_id'),
-            *(proof.get('control_artifact_ids') or [])]
-    if not case_id or not all(refs) or len(set(refs)) < 3:
-        return False
-    events = store.ledger_events_for(case_id)
-    if case.get('finding_ref') and case['finding_ref'] != case_id:
-        events += store.ledger_events_for(case['finding_ref'])
-    found = set()
-    for event in events:
-        data = event.get('data') or {}
-        if (event.get('case_ref') == case_id and event.get('event_type') == 'execution'
-                and data.get('outcome') == 'ok' and data.get('artifact_id') in refs
-                and data.get('request') and data.get('response')
-                and store.evidence_blob_resolves(data.get('request_blob', ''))
-                and store.evidence_blob_resolves(data.get('response_blob', ''))):
-            found.add(data['artifact_id'])
-    return all(ref in found for ref in refs)
-
-
 # Mechanisms whose proven flaw is a host trust policy, not a route: the same policy
 # fingerprint on several routes is one issue with several locations. One set,
 # shared with the report path's issue key (issues.py).

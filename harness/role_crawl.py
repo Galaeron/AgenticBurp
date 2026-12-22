@@ -39,7 +39,9 @@ from harness import crawler
 from harness import engagement as _engagement
 from harness import global_throttle
 import harness.missing_auth_probe as map_
-from harness.models import PLACEHOLDER_BODY_NOTE, Finding, HttpExchange
+from harness.models import (
+    GENERIC_JSON_BODY, GUESSED_BODY_HEURISTICS, PLACEHOLDER_BODY_NOTE, Finding, HttpExchange,
+)
 
 log = logging.getLogger("harness.role_crawl")
 
@@ -102,22 +104,6 @@ def _split_discovered_endpoint(endpoint: str) -> tuple[str, str]:
 # purpose-built confirmation flow and is excluded from speculative crawl.
 _NON_GET_PREFERENCE = ("POST", "PUT", "PATCH")
 
-# No OpenAPI spec and no HTML form means no schema to build a body from --
-# guess a minimal, generically-plausible one from common field-name
-# conventions in the path, rather than sending an empty body that trips a
-# uniform error across every identity and gets a real POST/PUT-only endpoint
-# misread as unreachable.
-_BODY_HEURISTICS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("login", "signin", "sign-in", "authenticate"),
-     '{"username": "probe_user", "password": "ProbeUser123!"}'),
-    (("regist", "signup", "sign-up"),
-     '{"username": "probe_user", "password": "ProbeUser123!", "email": "probe@example.com"}'),
-    (("password", "reset"),
-     '{"password": "ProbeUser123!", "new_password": "ProbeUser123!"}'),
-    (("profile", "account", "settings", "/me"),
-     '{"name": "Probe User", "email": "probe@example.com"}'),
-)
-_GENERIC_JSON_BODY = '{"name": "probe", "value": "probe"}'
 
 # Endpoints whose own path names them as a search/filter/query surface but
 # were discovered with no captured query string -- probe with a plausible
@@ -142,16 +128,10 @@ def _synthesize_body(method: str, path: str) -> tuple[str, str]:
     if method == "GET":
         return "", ""
     low = path.lower()
-    for keywords, body in _BODY_HEURISTICS:
+    for keywords, body in GUESSED_BODY_HEURISTICS:
         if any(k in low for k in keywords):
             return body, "application/json"
-    return _GENERIC_JSON_BODY, "application/json"
-
-
-def synthesized_bodies() -> frozenset[str]:
-    """Every body _synthesize_body can return: a template carrying one of these
-    holds the crawler's guess, not a captured request's parameters."""
-    return frozenset([_GENERIC_JSON_BODY, *(body for _, body in _BODY_HEURISTICS)])
+    return GENERIC_JSON_BODY, "application/json"
 
 
 def _synthesize_query(path: str) -> str:

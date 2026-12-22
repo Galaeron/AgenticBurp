@@ -335,7 +335,7 @@ class ServerAndManifestCallerTests(unittest.TestCase):
                           side_effect=lambda c: [p for p in proofs if p["case"]["case_id"] == c]), \
                 patch.object(store, "proofs_for_run", return_value=proofs), \
                 patch.object(fixture.server, "_attempt_findings", return_value=stored), \
-                patch.object(assessment_health, "stored_proof_artifacts_resolve", return_value=True):
+                patch.object(store, "stored_proof_artifacts_resolve", return_value=True):
             done = fixture.poll(fixture.start(), "done")
         manifest = json.loads(Path(done["manifest_path"]).read_text())
         for result in (done["result"], manifest):

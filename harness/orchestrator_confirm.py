@@ -1,8 +1,8 @@
 """orchestrator_confirm.py -- ConfirmMixin mixin for Orchestrator.
 
 Confirmation/validation: coverage-proof binding, the _validate_findings
-fan-out (with its nested _confirm/_cached_validate dispatch), and the
-active-probe / retry-agent entry points.
+fan-out (a short driver over the `_confirm_step_*` steps and the module-level
+helpers before ConfirmMixin), and the active-probe / retry-agent entry points.
 
 Split out of orchestrator.py verbatim; `self` state is initialised in
 Orchestrator.__init__ and resolved across mixins via the MRO.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -70,6 +71,188 @@ def _require_standalone_probe_scope(url: str, allowed_hosts) -> None:
             "active probe refused: no server.allowed_hosts configured; a standalone "
             "probe sends model-chosen requests and fails closed without an explicit scope")
     raise ProbeScopeRefused("active probe refused: " + scope_lock.out_of_scope_reason(url, allowed_hosts))
+
+
+@dataclass
+class _ConfirmCall:
+    """One _validate_findings call: its run, the run's execution registry (None when
+    the run has none), the ledger owner and what each finding's case is made from."""
+    run_context: Any
+    registry: ExecutionRegistry | None
+    attribution: Any
+    template_id: str
+    capture_principal: str
+
+    def case_for(self, finding, report, report_index: int, finding_index: int):
+        """The finding's test case (its finding_id is set here when it has none)."""
+        from harness.categories import canonicalize
+        check = canonicalize(finding.vulnerability_class) or (finding.vulnerability_class or "")
+        finding_ref = finding.finding_id or evidence._short(
+            report.agent, report_index, finding_index, finding.vulnerability_class,
+            finding.summary, finding.evidence, finding.suggested_test, finding.basis)
+        finding.finding_id = finding_ref
+        return evidence.TestCaseRef.make(
+            run_id=self.run_context.run_id,
+            request_template_id=finding.request_template_id or self.template_id,
+            check_id=check, principal_id=finding.principal_id or self.capture_principal or "captured",
+            parameter_location=finding.parameter_location,
+            parameter_name=finding.parameter_name,
+            workflow_state_id=finding.workflow_state_id,
+            finding_ref=finding_ref,
+        )
+
+
+@dataclass
+class _ConfirmDispatch:
+    """The validator jobs of one call, with their plans and (original finding,
+    validator, exact case, routed finding), in parallel lists."""
+    jobs: list = field(default_factory=list)
+    plans: list = field(default_factory=list)
+    metas: list = field(default_factory=list)
+
+    def add(self, work, plan, finding, validator, case, routed) -> None:
+        if plan is not None and routed is not finding:
+            plan = plan.model_copy(update={"finding_class": finding.vulnerability_class})
+        self.jobs.append(work)
+        self.plans.append(plan)
+        self.metas.append((finding, validator, case, routed))
+
+
+@dataclass
+class _ConfirmOutput:
+    """What one call returns (its reports and proofs) and the proofs it files apart."""
+    output: list[ValidationReport] = field(default_factory=list)
+    proofs: list[dict] = field(default_factory=list)
+    split_offs: list = field(default_factory=list)  # (proof, validator, source finding, proved class)
+
+
+def _routed_finding(validator, finding, agent, exchange):
+    """The finding the validator is run on: `finding` itself, or a private copy
+    labelled with the producing agent when only that label applies; None when
+    neither applies. Applicability must survive validators' plan/validate rechecks;
+    the copy retains the original evidence and case coordinates."""
+    applies = getattr(validator, "applies", None)
+    if agent and applies is not None and not applies(finding, exchange):
+        candidate = finding.model_copy(deep=True, update={"vulnerability_class": agent})
+        if not applies(candidate, exchange):
+            return None
+        return candidate
+    return finding
+
+
+def _bound_result(result, finding, validator, routed, exchange, out: _ConfirmOutput):
+    """The result as this finding's verdict. Results may come from a cache, so the
+    shared value is never mutated.
+
+    A result reached via the agent-fallback (`routed` carries the bare
+    PRODUCING-AGENT name, e.g. "auth", a routing token, not a claim) confirms this
+    finding only when the validator echoes that token back as its finding_class. A
+    validator that returns some OTHER hardcoded class naming a sub-check it ran
+    (auth_sequence's session_fixation/weak_password/username_enumeration/2fa_bypass)
+    could otherwise stamp confirmed=True on a finding it was never about (a
+    confirmed username-enumeration result validated an unrelated
+    cleartext_transmission finding in 6/30 findings per run). auth_sequence's own
+    dispatch also declines an unrelated check (AuthSequenceValidator._which_checks).
+
+    A confirmation is this finding's proof only when the validator's mechanism is
+    the finding's class. A leg routed here by path or response evidence (the
+    .well-known probe, the exposure oracle) that proved something else leaves this
+    finding's verdict open; its proof is filed as a finding of the class it does
+    prove (`out.split_offs`). An observation never confirms a vulnerability class."""
+    from dataclasses import replace
+    if routed is not finding:
+        if result.confirmed and not _fallback_result_binds(result, routed):
+            result = replace(
+                result, status="skipped",
+                finding_class=finding.vulnerability_class,
+                summary=(
+                    f"{result.validator} confirmed {result.finding_class!r} via the "
+                    f"agent-fallback route (producing agent {routed.vulnerability_class!r}), "
+                    f"which does not match this finding's own class "
+                    f"{finding.vulnerability_class!r} -- not treated as confirmation of "
+                    f"this finding."),
+            )
+        else:
+            result = replace(result, finding_class=finding.vulnerability_class)
+    if result.confirmed and not proves_finding_class(validator, result, routed, exchange):
+        proved_class = mechanism_class_of(validator, result)
+        out.split_offs.append((result, validator, finding, proved_class))
+        result = replace(
+            result, status="skipped", confidence=0.0,
+            finding_class=finding.vulnerability_class,
+            summary=(f"{result.validator} proved {proved_class!r}, not this finding's "
+                     f"class {finding.vulnerability_class!r}; filed as its own "
+                     f"{proved_class!r} finding ({result.summary})"))
+    return result
+
+
+async def _persist_plan_submission(exchange, result, plan) -> None:
+    """Persist the validator's plan and record the result against it."""
+    if plan is not None and not await asyncio.to_thread(
+            store.persist_test_plans, exchange, [plan]):
+        # The plan id is already stored for another capture of this
+        # request (one that differs only in a cache-buster parameter):
+        # that row holds its own result; this capture's proof record
+        # is kept, and no submission is bound to a foreign capture.
+        return
+    if plan is None:
+        return
+    # One confirmation policy (store.capability_can_confirm): a plan
+    # whose capability cannot confirm (CSP/header and recon
+    # validators) records what it saw as an observation. The proof
+    # record is unchanged; the accounting labels it hardening
+    # or reconnaissance, so submitting confirmed=True here only
+    # produced a refusal warning per result.
+    observed = bool(result.confirmed) and not store.capability_can_confirm(plan.capability)
+    submission = ValidationSubmission(
+        plan_id=plan.id,
+        status="observed" if observed else result.status,
+        confidence=result.confidence,
+        confirmed=result.confirmed and not observed,
+        summary=f"observation: {result.summary}" if observed else result.summary,
+        evidence=result.evidence or result.raw_output,
+        executor=f"{plan.execution_plane}:{plan.capability}",
+        source_exchange_hash=plan.source_exchange_hash,
+    )
+    ok, reason = await asyncio.to_thread(store.persist_validation_submission, submission)
+    if not ok:
+        log.warning(
+            "failed to persist local-tool validation result for plan %s: %s",
+            plan.id, reason
+        )
+
+
+def _downgrade_cross_identity_rejects(results, metas) -> None:
+    """Deterministic cross-identity REJECT -> downgrade. A validator normally may only
+    CONFIRM, never lower a finding -- but an ACTIVE cross-identity probe that showed
+    every other identity and the anon baseline were denied is direct, non-LLM evidence
+    the single-exchange access-control hypothesis is false, exactly like
+    access_control_gate's denial rule. Confidence and severity are capped so the guess
+    stops reading as actionable, while it is kept (at low) for audit.
+
+    cross_identity_validator returns status="not_confirmed" for THREE outcomes -- a
+    genuine control-held reject, an ownership-authorized observation, and a BFLA
+    reached-but-unproven observation. Only the first is a refutation;
+    control_outcome=="control_held" is the discriminator (getattr for older/foreign
+    ValidationResult instances that predate the field)."""
+    for result, meta in zip(results, metas):
+        finding, validator, _case, _routed = meta
+        if (not isinstance(result, Exception)
+                and result.validator == "cross_identity"
+                and result.status == "not_confirmed"
+                and getattr(result, "control_outcome", "") == "control_held"
+                and not finding.confirmed
+                and finding.confidence > _CROSS_IDENTITY_REJECT_CAP):
+            finding.original_confidence = finding.confidence
+            finding.confidence = _CROSS_IDENTITY_REJECT_CAP
+            if finding.severity not in ("info", "low"):
+                finding.severity = "low"
+            finding.review_verdict = "downgraded"
+            finding.review_note = (finding.review_note or "") + (
+                " " if finding.review_note else "") + (
+                "Cross-identity probe: access correctly restricted (every configured other "
+                "identity and the anonymous baseline were denied), so this single-exchange "
+                "access-control claim is not demonstrated.")
 
 
 class ConfirmMixin:
@@ -206,55 +389,29 @@ class ConfirmMixin:
         run_context=None,
         deadline: float | None = None,
     ) -> dict:
-        """Drive the iterative agent (F4) against one captured exchange, then
-        integrate its result through F2 (pivot_memory): hold the findings as
-        unconfirmed, build independent-verification plans, remember them, and
-        combine + pivot over the host's history. Returns both the raw iterative
-        result and the integration outcome.
+        """Drive the iterative agent (F4) against one captured exchange, then integrate its
+        result through F2 (pivot_memory): hold the findings as unconfirmed, build
+        independent-verification plans, remember them, and combine + pivot over the host's
+        history. Returns both the raw iterative result and the integration outcome.
 
-        Off unless iterative_agent.enabled is set in config -- this is a
-        fundamentally more active mode than the passive pipeline. Mutating steps
-        remain gated by the safety gate on top of that flag. Scope is enforced
-        against allowed_hosts inside the agent. `deadline` (a time.monotonic()
-        value) is the owning run's: the agent's model-retry waits stop short of it."""
+        Off unless iterative_agent.enabled is set in config -- a fundamentally more active
+        mode than the passive pipeline. Mutating steps remain gated by the safety gate on
+        top of that flag; scope is enforced against allowed_hosts inside the agent.
+        `deadline` (a time.monotonic() value) is the owning run's: the agent's model-retry
+        waits stop short of it."""
         if not self.iterative_agent_enabled:
             raise RuntimeError(
                 "iterative agent is disabled (set iterative_agent.enabled in config.yaml)")
 
         from harness.iterative_agent import IterativeAgent
-        from harness import pivot_memory
-        from harness import activity_feed
-        from harness.run_context import standalone_context
+        from harness import activity_feed, pivot_memory
 
         # Phase 4 cloud-coordinator seam: the iterative agent's reasoning runs on
         # the cloud model when the seam is toggled on (else local).
         chosen_model = model or self.reasoning_model()
         effective_budget = step_budget or self.iterative_agent_max_steps
-        # The probe must spend the OWNING run's budget and travel its ONE
-        # TargetTransport. Inside an engagement, run_context is the engagement's
-        # (passed by investigate_engagement), and the agent borrows it. A
-        # standalone probe (e.g. the /active-probe endpoint, which passes no
-        # run_context) owns ONE properly-configured context for the WHOLE probe,
-        # with an explicit request ceiling, closed in the finally below -- never
-        # a throwaway per-send client that escapes all accounting.
-        # The ceiling defaults to a generous multiple of the step budget
-        # (each step issues at most one send) and is overridable via
-        # config iterative_agent.max_requests.
-        owned_ctx = None
-        probe_ctx = run_context
+        probe_ctx, owned_ctx = self._probe_context(exchange, run_context, effective_budget)
         _ia_cfg = self.settings.iterative_agent
-        if probe_ctx is None:
-            # No owning run means no run scope to inherit; refuse before
-            # building the context or calling the model.
-            _require_standalone_probe_scope(exchange.url, self.allowed_hosts)
-            _cfg_max = _ia_cfg.max_requests
-            ceiling = effective_budget * 2 + 10 if _cfg_max is None else _cfg_max
-            if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
-                raise ValueError("iterative_agent.max_requests must be a nonnegative integer")
-            owned_ctx = standalone_context(self.allowed_hosts, config=self.config,
-                                           gate=self._standalone_probe_gate(), active_mode=True,
-                                           max_requests=ceiling)
-            probe_ctx = owned_ctx
         async def experiment_handoff(action):
             return await self._handoff_experiment(action, probe_ctx)
         agent = IterativeAgent(
@@ -300,6 +457,34 @@ class ConfirmMixin:
             # lifetime belongs to investigate_engagement.
             if owned_ctx is not None:
                 await owned_ctx.aclose()
+
+    def _probe_context(self, exchange, run_context, effective_budget):
+        """(the run the probe sends through, the context this call owns or None).
+
+        The probe must spend the OWNING run's budget and travel its ONE
+        TargetTransport. Inside an engagement, run_context is the engagement's
+        (passed by investigate_engagement), and the agent borrows it. A
+        standalone probe (e.g. the /active-probe endpoint, which passes no
+        run_context) owns ONE properly-configured context for the WHOLE probe,
+        with an explicit request ceiling, closed by run_active_probe -- never
+        a throwaway per-send client that escapes all accounting.
+        The ceiling defaults to a generous multiple of the step budget
+        (each step issues at most one send) and is overridable via
+        config iterative_agent.max_requests."""
+        from harness.run_context import standalone_context
+        if run_context is not None:
+            return run_context, None
+        # No owning run means no run scope to inherit; refuse before
+        # building the context or calling the model.
+        _require_standalone_probe_scope(exchange.url, self.allowed_hosts)
+        _cfg_max = self.settings.iterative_agent.max_requests
+        ceiling = effective_budget * 2 + 10 if _cfg_max is None else _cfg_max
+        if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
+            raise ValueError("iterative_agent.max_requests must be a nonnegative integer")
+        owned_ctx = standalone_context(self.allowed_hosts, config=self.config,
+                                       gate=self._standalone_probe_gate(), active_mode=True,
+                                       max_requests=ceiling)
+        return owned_ctx, owned_ctx
 
     async def _review_iterative_findings(self, exchange, specialty, findings, plans, *,
                                          model="", run_context=None) -> dict:
@@ -562,10 +747,9 @@ class ConfirmMixin:
 
     async def _file_split_offs(self, exchange, reports, split_offs, case_for, run_context,
                                output, proofs, attribution=None) -> None:
-        """File each proof a validator reached for a finding of another class
-        as one finding of the class it proves, in its own report appended to
-        `reports` -- once per (validator, class, proof) per run, and not when a
-        finding of that class in `reports` already rests on that validator."""
+        """File each proof a validator reached for a finding of another class as one finding
+        of the class it proves, in its own report appended to `reports` -- once per (validator,
+        class, proof) per run, and not when a finding of that class there rests on that validator."""
         from harness.issues import issue_class
         seen = getattr(run_context, "_r11_split_offs", None)
         if seen is None:
@@ -648,40 +832,75 @@ class ConfirmMixin:
     ) -> tuple[list[ValidationReport], list[dict]]:
         """Run bounded, opt-in validators against model-generated hypotheses.
 
-        Validators receive the original captured exchange, never a model-
-        generated URL or shell command. This makes the LLM a planner and
-        evidence extractor while deterministic/tool-backed validators are
-        the confirmation layer.
-
-        `only_validators`, a set of Validator.name values, restricts dispatch to
-        those validators (plan_dispatch runs one plan's capability this way).
-
-        `attribution` (evidence_ledger.LedgerAttribution) is the calling
-        analysis' ledger owner. Each case is registered with it on the run
-        before its validators run, so the transport's rows for that case carry it.
-
-        Each validator's own .plan() is persisted and the result is
-        recorded through the same persist_validation_submission gate the
-        Burp extension's typed executors use -- previously this method
-        surfaced results only in the API response and the in-memory
-        Finding.confirmed flag, never writing to validation_runs at all.
-        That meant every local_tool (sqlmap) result -- confirmed or not --
-        was invisible to anything that reads validation_runs, including
-        the coverage ledger: a real, live-confirmed SQL injection would
-        have been indistinguishable from "never tested" to that ledger.
+        Validators receive the original captured exchange, never a model-generated URL
+        or shell command: the LLM is a planner and evidence extractor, the
+        deterministic/tool-backed validators the confirmation layer. `only_validators`
+        (Validator.name values) restricts dispatch (plan_dispatch runs one plan's
+        capability this way). `attribution` (evidence_ledger.LedgerAttribution) is the
+        calling analysis' ledger owner, registered for each case before its validators
+        run. A short driver over the `_confirm_step_*` steps (`_ConfirmCall`,
+        `_ConfirmDispatch`, `_ConfirmOutput` carry their inputs and outputs).
         """
-        # Central scope backstop. No validator is dispatched against an
-        # exchange whose host is out of scope -- regardless of whether each
-        # validator also self-enforces. Self-enforcement is defense-in-depth,
-        # not the boundary: one validator constructed without allowed_hosts
-        # (e.g. the pre-W-1 CORS validator) would otherwise send unscoped live
-        # traffic. analyze()'s entry-point check covers the captured-exchange
-        # path; this guards every other route into validator dispatch (the
-        # graph loop, autonomous discovery, credential re-tests).
-        # active_mode=True here makes an EMPTY scope fail closed: live
-        # validators must never dispatch against an undeclared scope once active
-        # testing is on. Passive analysis (the agent path) is unaffected -- only
-        # this live-send dispatch is gated.
+        call = self._confirm_step_admit(exchange, run_context, attribution)
+        if call is None:
+            return [], []
+        run_context = call.run_context
+        from harness.run_context import bind_case
+        dispatch = _ConfirmDispatch()
+        for report_index, report in enumerate(reports):
+            for finding_index, finding in enumerate(report.findings):
+                case = call.case_for(finding, report, report_index, finding_index)
+                if attribution is not None:
+                    run_context.case_attribution[case.case_id] = attribution
+                validators = self.validator_registry.for_finding(
+                    finding, exchange, agent=report.agent, run_context=run_context)
+                validators = self._confirm_step_bind(call, finding, case, validators, only_validators)
+                for validator in validators:
+                    # The job's own copy sends under its case, so every send it makes
+                    # is a case-bound exchange artifact its result can name.
+                    validator = bind_case(validator, case.case_id)
+                    routed = _routed_finding(validator, finding, report.agent, exchange)
+                    if routed is None:
+                        continue
+                    if call.registry is None:
+                        work = self._maybe_replay(validator, routed, exchange)
+                    else:
+                        # Ask the run's registry first, so a check the worklist
+                        # or the coverage drive already ran on this shape is not run
+                        # again. The run still happens inside this case's scope.
+                        work = call.registry.run(
+                            validator, routed, exchange, case_ref=case.case_id,
+                            call=functools.partial(self._maybe_replay, validator, routed, exchange))
+                    dispatch.add(work, validator.plan(routed, exchange), finding, validator, case, routed)
+        if not dispatch.jobs:
+            return [], []
+        # Bound this phase's concurrency instead of firing every finding x validator
+        # job at once: unbounded fan-out let dozens of live probes hit the target
+        # simultaneously. Mutating validators already serialise through the safety
+        # gate's per-finding budget. The getattr default tolerates test instances
+        # built via object.__new__ (which bypass __init__).
+        results = await bounded_gather(dispatch.jobs, getattr(self, "max_concurrent_validations", 6))
+        out = _ConfirmOutput()
+        for result, plan, meta in zip(results, dispatch.plans, dispatch.metas):
+            await self._confirm_step_record(call, exchange, result, plan, meta, out)
+        if out.split_offs:
+            await self._file_split_offs(exchange, reports, out.split_offs, call.case_for,
+                                        run_context, out.output, out.proofs, attribution)
+        _downgrade_cross_identity_rejects(results, dispatch.metas)
+        # Every verdict of this call is recorded and bound above: a step that acts on
+        # the validated findings as they arrive goes here.
+        return out.output, out.proofs
+
+    def _confirm_step_admit(self, exchange, run_context, attribution) -> _ConfirmCall | None:
+        """The call's run, registry and case maker; None when the exchange is out of scope.
+
+        Central scope backstop: no validator is dispatched against an exchange whose
+        host is out of scope, whether or not each validator also self-enforces (one
+        constructed without allowed_hosts would otherwise send unscoped live traffic).
+        analyze()'s entry-point check covers the captured-exchange path; this guards
+        every other route into validator dispatch (the graph loop, autonomous
+        discovery, credential re-tests). active_mode makes an EMPTY scope fail closed
+        once active testing is on; passive analysis is unaffected."""
         _active = getattr(self.validator_registry, "active_enabled", False)
         if not scope_discovery.is_host_allowed(
             exchange.url, getattr(self, "allowed_hosts", []), active_mode=_active
@@ -696,10 +915,7 @@ class ConfirmMixin:
             from harness import telemetry
             telemetry.record_event("validator_dispatch_scope_denied",
                                    run_id=getattr(run_context, "run_id", "") or "")
-            return [], []
-        jobs = []
-        plans: list = []
-        metas: list = []  # (original finding, validator, exact case, routed finding) parallel to jobs
+            return None
         if run_context is None:
             from harness.run_context import RunContext
             # Fallback create for direct callers that pass no context (the real
@@ -713,393 +929,203 @@ class ConfirmMixin:
                 allowed_hosts=getattr(self, "allowed_hosts", []),
                 config=_cfg,
                 gate_config=per_run_gate_config(_cfg, getattr(self, "validator_registry", None)))
-        _run_id = run_context.run_id
         registry = getattr(run_context, "execution_registry", None)
-        if not isinstance(registry, ExecutionRegistry):
-            registry = None
-        _template_id = evidence._short(
-            (exchange.method or "").upper(), exchange.url or "", exchange.request_body or "")
-        from harness.categories import canonicalize as _vf_canon
         # The identity whose credentials the capture carries: a finding naming no
         # principal is that identity's, not an anonymous "captured" one (r9 split
         # one forged-JWT root cause between the user's name and "captured").
-        _sessions = getattr(run_context, "sessions", None)
-        _capture_principal = (_sessions.identity_principal(exchange.request_headers or {})
-                              if hasattr(_sessions, "identity_principal") else "")
+        sessions = getattr(run_context, "sessions", None)
+        return _ConfirmCall(
+            run_context=run_context,
+            registry=registry if isinstance(registry, ExecutionRegistry) else None,
+            attribution=attribution,
+            template_id=evidence._short(
+                (exchange.method or "").upper(), exchange.url or "", exchange.request_body or ""),
+            capture_principal=(sessions.identity_principal(exchange.request_headers or {})
+                               if hasattr(sessions, "identity_principal") else ""))
 
-        def _case_for(finding, report, report_index: int, finding_index: int):
-            check = _vf_canon(finding.vulnerability_class) or (finding.vulnerability_class or "")
-            finding_ref = finding.finding_id or evidence._short(
-                report.agent, report_index, finding_index, finding.vulnerability_class,
-                finding.summary, finding.evidence, finding.suggested_test, finding.basis)
-            finding.finding_id = finding_ref
-            return evidence.TestCaseRef.make(
-                run_id=_run_id,
-                request_template_id=finding.request_template_id or _template_id,
-                check_id=check, principal_id=finding.principal_id or _capture_principal or "captured",
-                parameter_location=finding.parameter_location,
-                parameter_name=finding.parameter_name,
-                workflow_state_id=finding.workflow_state_id,
-                finding_ref=finding_ref,
-            )
-
-        from harness.run_context import bind_case
-        for report_index, report in enumerate(reports):
-            for finding_index, finding in enumerate(report.findings):
-                case = _case_for(finding, report, report_index, finding_index)
-                if attribution is not None:
-                    run_context.case_attribution[case.case_id] = attribution
-                validators = self.validator_registry.for_finding(
-                    finding, exchange, agent=report.agent, run_context=run_context)
-                if only_validators is not None:
-                    validators = [v for v in validators
-                                  if getattr(v, "name", "") in only_validators]
-                bind_context = getattr(self.validator_registry, "bind_run_context", None)
-                if bind_context is not None:
-                    validators = bind_context(validators, run_context)
-                if not validators and only_validators is None:
-                    # An honest "never tested" record -- this finding's class
-                    # has no applicable confirmation leg, so no VALIDATION_DECISION
-                    # will ever be emitted for it below. Recorded as an OBSERVATION
-                    # (never VALIDATION_DECISION/FINDING_REVISION), so
-                    # reconstruct()'s `complete` stays False for it, exactly as it
-                    # should for a finding that was never actually confirmed or
-                    # refuted. Read-only bookkeeping; does not affect dispatch.
-                    try:
-                        from harness import evidence_ledger
-                        evidence_ledger.emit(
-                            evidence_ledger.EventType.OBSERVATION, finding.finding_id,
-                            f"no confirmation validator available for class "
-                            f"{finding.vulnerability_class!r}",
-                            data={"not_tested": f"no validator applies to "
-                                                 f"vulnerability_class={finding.vulnerability_class!r}",
-                                  "reason_code": "no_applicable_leg"},
-                            provenance=evidence_ledger.Provenance.capture(
-                                config=getattr(self, "config", {})),
-                            case_ref=case.case_id, run_id=getattr(run_context, "run_id", "") or "",
-                            attribution=attribution)
-                    except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
-                        pass
-                for validator in validators:
-                    # The job's own copy sends under its case, so every send it makes
-                    # is a case-bound exchange artifact its result can name.
-                    validator = bind_case(validator, case.case_id)
-                    # Applicability must survive validators' plan/validate rechecks.
-                    # Prefer the original label per validator; route only a private
-                    # copy, retaining the original evidence and case coordinates.
-                    routed = finding
-                    applies = getattr(validator, "applies", None)
-                    if report.agent and applies is not None and not applies(finding, exchange):
-                        candidate = finding.model_copy(
-                            deep=True, update={"vulnerability_class": report.agent})
-                        if not applies(candidate, exchange):
-                            continue
-                        routed = candidate
-                    if registry is None:
-                        work = self._maybe_replay(validator, routed, exchange)
-                    else:
-                        # E4: ask the run's registry first, so a check the worklist
-                        # or the coverage drive already ran on this shape is not run
-                        # again. The run still happens inside this case's scope.
-                        work = registry.run(
-                            validator, routed, exchange, case_ref=case.case_id,
-                            call=functools.partial(self._maybe_replay, validator, routed, exchange))
-                    jobs.append(work)
-                    plan = validator.plan(routed, exchange)
-                    if plan is not None and routed is not finding:
-                        plan = plan.model_copy(update={"finding_class": finding.vulnerability_class})
-                    plans.append(plan)
-                    metas.append((finding, validator, case, routed))
-        if not jobs:
-            return [], []
-        # Bound this phase's concurrency instead of firing every
-        # finding x validator job at once. Unbounded fan-out let dozens of live
-        # probes hit the target simultaneously (agent concurrency did not cover
-        # this phase). Mutating validators already serialise through the safety
-        # gate's per-finding budget.
-        # getattr default tolerates test instances built via object.__new__
-        # (which bypass __init__); real, config-constructed instances carry the
-        # config value set in __init__.
-        results = await bounded_gather(jobs, getattr(self, "max_concurrent_validations", 6))
-        output: list[ValidationReport] = []
-        proofs: list[dict] = []
-        split_offs: list = []  # (proof, validator, source finding, proved class)
-        for result, plan, meta in zip(results, plans, metas):
-            finding, validator, case, routed = meta
-            if isinstance(result, Exception):
-                log.warning("validator failed: %s", result)
-                # Count the crashed leg so a run where a validator throws on
-                # every exchange (and thus confirms nothing) is visible at
-                # /telemetry, not just in the logs.
-                from harness import telemetry
-                telemetry.record_swallowed_exception(
-                    f"validator_dispatch.{getattr(validator, 'name', 'validator')}", result,
-                    run_id=getattr(run_context, "run_id", "") or "")
-                # Preserve the operational failure as an ERROR proof: a
-                # crashed leg is recorded honestly, never dropped and never read as
-                # a boundary that held.
-                summary = f"validator failed: {type(result).__name__}: {result}"[:300]
-                try:
-                    ep = evidence.ProofRecord.from_validation_result(
-                        case=case,
-                        validator=getattr(validator, "name", "validator"),
-                        validator_version=getattr(validator, "version", ""),
-                        status="error", confirmed=False, observed_result=str(result)[:300],
-                        limitation=summary)
-                    ok, reason = await asyncio.to_thread(store.persist_proof_record, ep)
-                    if ok:
-                        proofs.append(ep.to_dict())
-                    else:
-                        log.warning("failed to persist validator error proof: %s", reason)
-                        summary = f"proof persistence failed: {reason}"
-                except Exception as e:  # boundary: proof bookkeeping must never break analysis
-                    log.warning("proof bookkeeping failed for errored validator: %s", e)
-                    summary = f"proof persistence failed: {e}"
-                # Return the failed attempt on the same path that records it,
-                # so the operator sees why confirmation did not run.
-                output.append(ValidationReport(
-                    validator=getattr(validator, "name", "validator"), status="error",
-                    finding_class=finding.vulnerability_class, confirmed=False,
-                    summary=summary, evidence=str(result)[:300],
-                    url=getattr(exchange, "url", ""), method=getattr(exchange, "method", ""),
-                    parameter=getattr(finding, "parameter_name", ""),
-                    principal_id=getattr(finding, "principal_id", "")))
-                continue
-            # Results may come from a cache; never mutate the shared value.
-            if routed is not finding:
-                from dataclasses import replace
-                # `routed` was only reached via the agent-fallback (its own
-                # declared classes matched nothing on `finding` directly --
-                # see ValidatorRegistry.for_finding): `routed.vulnerability_class`
-                # is the bare PRODUCING-AGENT name (e.g. "auth", "sqli"), a
-                # routing token, not a claim. A well-behaved validator echoes
-                # whatever class it was handed back in `result.finding_class`
-                # (sqlmap, cross_identity, crypto, ... all do), so this is a
-                # no-op for them. But a validator that instead returns some
-                # OTHER hardcoded class naming a specific sub-check it ran
-                # (auth_sequence's session_fixation/weak_password/
-                # username_enumeration/2fa_bypass) can fire a check wholly
-                # unrelated to `finding`'s real claim and still report
-                # confirmed=True -- which must never be stamped onto a
-                # finding it was never actually about. Reproduced bug:
-                # REPORT_2026-10-15_decisive_reproducibility.md (a confirmed
-                # username-enumeration result validating an unrelated
-                # cleartext_transmission finding, 6/30 per run, 3/3 runs).
-                # This check is the general backstop; auth_sequence's own
-                # dispatch is additionally hardened (see
-                # AuthSequenceValidator._which_checks) so it declines to run
-                # an unrelated check at all, rather than running it and
-                # relying on this catch after the fact.
-                if result.confirmed and not _fallback_result_binds(result, routed):
-                    result = replace(
-                        result, status="skipped",
-                        finding_class=finding.vulnerability_class,
-                        summary=(
-                            f"{result.validator} confirmed {result.finding_class!r} via the "
-                            f"agent-fallback route (producing agent {routed.vulnerability_class!r}), "
-                            f"which does not match this finding's own class "
-                            f"{finding.vulnerability_class!r} -- not treated as confirmation of "
-                            f"this finding."),
-                    )
-                else:
-                    result = replace(result, finding_class=finding.vulnerability_class)
-            # A confirmation is this finding's proof only when the validator's
-            # mechanism is the finding's class. A leg routed here by path or
-            # response evidence (the .well-known probe, the exposure oracle) that
-            # proved something else leaves this finding's verdict open; its proof
-            # is filed below as a finding of the class it does prove. An
-            # observation never confirms a vulnerability class.
-            if result.confirmed and not proves_finding_class(validator, result, routed, exchange):
-                from dataclasses import replace
-                proved_class = mechanism_class_of(validator, result)
-                split_offs.append((result, validator, finding, proved_class))
-                result = replace(
-                    result, status="skipped", confidence=0.0,
-                    finding_class=finding.vulnerability_class,
-                    summary=(f"{result.validator} proved {proved_class!r}, not this finding's "
-                             f"class {finding.vulnerability_class!r}; filed as its own "
-                             f"{proved_class!r} finding ({result.summary})"))
-            output.append(ValidationReport(
-                validator=result.validator,
-                status=result.status,
-                finding_class=result.finding_class,
-                confidence=result.confidence,
-                confirmed=result.confirmed,
-                summary=result.summary,
-                evidence=result.evidence,
-                # Case identity for this validation attempt -- lets the
-                # confirmation gate bind a controlled negative to the SAME
-                # parameter it actually tested, not just the class.
-                url=getattr(exchange, "url", ""),
-                method=getattr(exchange, "method", ""),
-                parameter=getattr(finding, "parameter_name", ""),
-                # Bind this validation attempt to the principal it ran
-                # under, so the gate can't let a negative from one principal
-                # suppress a finding discovered under a different principal.
-                principal_id=getattr(finding, "principal_id", ""),
-                control_outcome=getattr(result, "control_outcome", "") or "",
-                manual_verification=getattr(result, "manual_verification", "") or "",
-            ))
-            # A check that cannot confirm automatically but leaves a
-            # human-verifiable candidate surfaces its steps as the finding's next
-            # step (Burp details pane, reports, API). Guidance, never authority.
-            if getattr(result, "manual_verification", "") and not result.confirmed:
-                _previous = (finding.suggested_test or "").strip()
-                finding.manual_verification = result.manual_verification
-                finding.suggested_test = result.manual_verification + (
-                    f"\n\nAgent suggestion: {_previous}"
-                    if _previous and result.manual_verification not in _previous else "")
-            # VALIDATION_DECISION -- "why was it
-            # concluded (vulnerable or not)" -- plus the case-bound structured
-            # proof for this attempt, built/persisted together by
-            # _persist_confirmation_proof so PASS1 (here) and PASS2
-            # (orchestrator_chain.py) share one mechanism instead of two.
-            # Recorded for every reached verdict (confirmed, not_confirmed,
-            # skipped), not only confirmations, so a REFUTED/UNVERIFIED
-            # finding's reconstruction is just as complete, and each attempt
-            # gets its OWN proof (unique proof_id). Additive -- the class-keyed
-            # confirmed-flag binding below stays as the compatibility view.
+    def _confirm_step_bind(self, call: _ConfirmCall, finding, case, validators, only_validators) -> list:
+        """The finding's validators, restricted to `only_validators` and bound to the run.
+        With none (and no restriction), an honest "never tested" record: no
+        VALIDATION_DECISION will ever be emitted for this finding's class. Recorded as
+        an OBSERVATION (never VALIDATION_DECISION/FINDING_REVISION), so reconstruct()'s
+        `complete` stays False for it, as it should for a finding that was never
+        actually confirmed or refuted. Read-only bookkeeping; does not affect dispatch."""
+        if only_validators is not None:
+            validators = [v for v in validators
+                          if getattr(v, "name", "") in only_validators]
+        bind_context = getattr(self.validator_registry, "bind_run_context", None)
+        if bind_context is not None:
+            validators = bind_context(validators, call.run_context)
+        if not validators and only_validators is None:
             try:
-                ok, proof_dict, reason = await self._persist_confirmation_proof(
-                    case=case, validator_name=result.validator, run_id=getattr(run_context, "run_id", "") or "",
-                    attribution=attribution,
-                    validator_version=getattr(validator, "version", ""),
-                    status=result.status, confirmed=result.confirmed,
-                    observed_result=observed_result_of(result),
-                    expected_invariant=getattr(validator, "expected_invariant", ""),
-                    proof_artifacts=proof_artifact_kwargs(result),
-                    limitation=proof_limitation_of(result),
-                    finding_ref=finding.finding_id,
-                    ledger_summary=(
-                        f"{result.validator}: {result.status}"
-                        + (" (confirmed)" if result.confirmed else "")
-                        + (f" -- {result.summary}" if result.summary else "")),
-                    ledger_data={"validator": result.validator, "status": result.status,
-                                 "confirmed": result.confirmed, "confidence": result.confidence,
-                                 "evidence": (result.evidence or "")[:1000]},
-                )
-                if ok:
-                    proofs.append(proof_dict)
-                    if result.confirmed:
-                        # Confirmed, proof_id, case_id and confirmed_by_leg
-                        # (Step 4: the STRUCTURED leg name, not regex-parsed evidence)
-                        # are set together by the one writer.
-                        confirmation_gate.confirm_finding(
-                            finding, {**(proof_dict or {}), "case_id": case.case_id},
-                            leg=result.validator)
-                        finding.confidence = max(finding.confidence, result.confidence)
-                        # An earlier review verdict is an annotation (kept in
-                        # review_note), never a demotion of a finding a
-                        # deterministic leg just proved (r5: proven
-                        # jwt/idor rows stayed "downgraded").
-                        if (not finding.review_verdict
-                                or confirmation_gate.is_demoting_verdict(finding.review_verdict)):
-                            finding.review_verdict = "validator-confirmed"
-                        finding.review_note = (finding.review_note or "") + (
-                            " " if finding.review_note else "") + result.summary
-                        # Shape-precondition placeholders start with empty evidence.
-                        # Preserve any agent evidence; otherwise retain the
-                        # confirming validator's observation on the finding.
-                        if not finding.evidence:
-                            finding.evidence = result.evidence or finding.evidence
-                        # E2: the header policy a csp/cors confirmation rests on (issue grouping).
-                        finding.header_fingerprint = (getattr(result, "header_fingerprint", "")
-                                                      or finding.header_fingerprint)
-                        # P0.1-WIRE: oracle gate runs (or no-ops, per config)
-                        # at the exact moment a finding is first confirmed.
-                        if routed is finding:
-                            await self._oracle_gate(finding, exchange)
-                        else:
-                            await self._oracle_gate(finding, exchange, routing_finding=routed)
-                else:
-                    log.warning("failed to persist proof for %s: %s", result.validator, reason)
-                    output[-1] = ValidationReport(
-                        validator=result.validator, status="error",
-                        finding_class=result.finding_class, confidence=0.0, confirmed=False,
-                        summary=f"proof persistence failed: {reason}", evidence=result.evidence,
-                        url=getattr(exchange, "url", ""), method=getattr(exchange, "method", ""),
-                        parameter=getattr(finding, "parameter_name", ""))
-            except Exception as e:  # boundary: error outcome recorded
-                log.warning("proof bookkeeping failed for %s: %s", result.validator, e)
-                output[-1] = ValidationReport(
-                    validator=result.validator, status="error",
-                    finding_class=result.finding_class, confidence=0.0, confirmed=False,
-                    summary=f"proof persistence failed: {e}", evidence=result.evidence,
-                    url=getattr(exchange, "url", ""), method=getattr(exchange, "method", ""),
-                    parameter=getattr(finding, "parameter_name", ""))
-            if plan is not None and not await asyncio.to_thread(
-                    store.persist_test_plans, exchange, [plan]):
-                # The plan id is already stored for another capture of this
-                # request (one that differs only in a cache-buster parameter):
-                # that row holds its own result; this capture's proof record
-                # above is kept, and no submission is bound to a foreign capture.
-                plan = None
-            if plan is not None:
-                # One confirmation policy (store.capability_can_confirm): a plan
-                # whose capability cannot confirm (CSP/header and recon
-                # validators) records what it saw as an observation. The proof
-                # record above is unchanged; the accounting labels it hardening
-                # or reconnaissance, so submitting confirmed=True here only
-                # produced a refusal warning per result.
-                observed = bool(result.confirmed) and not store.capability_can_confirm(
-                    plan.capability)
-                submission = ValidationSubmission(
-                    plan_id=plan.id,
-                    status="observed" if observed else result.status,
-                    confidence=result.confidence,
-                    confirmed=result.confirmed and not observed,
-                    summary=f"observation: {result.summary}" if observed else result.summary,
-                    evidence=result.evidence or result.raw_output,
-                    executor=f"{plan.execution_plane}:{plan.capability}",
-                    source_exchange_hash=plan.source_exchange_hash,
-                )
-                ok, reason = await asyncio.to_thread(
-                    store.persist_validation_submission, submission
-                )
-                if not ok:
-                    log.warning(
-                        "failed to persist local-tool validation result for plan %s: %s",
-                        plan.id, reason
-                    )
+                from harness import evidence_ledger
+                evidence_ledger.emit(
+                    evidence_ledger.EventType.OBSERVATION, finding.finding_id,
+                    f"no confirmation validator available for class "
+                    f"{finding.vulnerability_class!r}",
+                    data={"not_tested": f"no validator applies to "
+                                         f"vulnerability_class={finding.vulnerability_class!r}",
+                          "reason_code": "no_applicable_leg"},
+                    provenance=evidence_ledger.Provenance.capture(
+                        config=getattr(self, "config", {})),
+                    case_ref=case.case_id, run_id=getattr(call.run_context, "run_id", "") or "",
+                    attribution=call.attribution)
+            except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
+                pass
+        return validators
 
-        if split_offs:
-            await self._file_split_offs(exchange, reports, split_offs, _case_for,
-                                        run_context, output, proofs, attribution)
+    async def _confirm_step_record(self, call: _ConfirmCall, exchange, result, plan, meta,
+                                   out: _ConfirmOutput) -> None:
+        """Record one validator's result: its report, proof, finding binding and plan
+        submission (an error proof when the validator raised)."""
+        finding, validator, case, routed = meta
+        if isinstance(result, Exception):
+            await self._confirm_step_errored(call, exchange, result, finding, validator, case, out)
+            return
+        result = _bound_result(result, finding, validator, routed, exchange, out)
+        out.output.append(ValidationReport(
+            validator=result.validator,
+            status=result.status,
+            finding_class=result.finding_class,
+            confidence=result.confidence,
+            confirmed=result.confirmed,
+            summary=result.summary,
+            evidence=result.evidence,
+            # Case identity for this validation attempt -- lets the
+            # confirmation gate bind a controlled negative to the SAME
+            # parameter it actually tested, not just the class.
+            url=getattr(exchange, "url", ""),
+            method=getattr(exchange, "method", ""),
+            parameter=getattr(finding, "parameter_name", ""),
+            # Bind this validation attempt to the principal it ran
+            # under, so the gate can't let a negative from one principal
+            # suppress a finding discovered under a different principal.
+            principal_id=getattr(finding, "principal_id", ""),
+            control_outcome=getattr(result, "control_outcome", "") or "",
+            manual_verification=getattr(result, "manual_verification", "") or "",
+        ))
+        # A check that cannot confirm automatically but leaves a
+        # human-verifiable candidate surfaces its steps as the finding's next
+        # step (Burp details pane, reports, API). Guidance, never authority.
+        if getattr(result, "manual_verification", "") and not result.confirmed:
+            _previous = (finding.suggested_test or "").strip()
+            finding.manual_verification = result.manual_verification
+            finding.suggested_test = result.manual_verification + (
+                f"\n\nAgent suggestion: {_previous}"
+                if _previous and result.manual_verification not in _previous else "")
+        await self._confirm_step_proof(call, exchange, result, finding, validator, case, routed, out)
+        await _persist_plan_submission(exchange, result, plan)
 
-        # Deterministic cross-identity REJECT -> downgrade. A validator normally
-        # may only CONFIRM (above), never lower a finding -- but an ACTIVE
-        # cross-identity probe that showed every other identity and the anon
-        # baseline were denied is direct, non-LLM evidence the single-exchange
-        # access-control hypothesis is false, exactly like access_control_gate's
-        # denial rule. Cap confidence and severity so the guess stops reading as
-        # actionable, while keeping it (at low) for audit.
-        #
-        # cross_identity_validator returns status="not_confirmed" for
-        # THREE distinct outcomes -- a genuine control-held reject (every
-        # considered identity + anon denied), an ownership-authorized
-        # observation, and a BFLA reached-but-unproven observation. Only the
-        # first is a real refutation; the other two are inconclusive leads
-        # that must not be capped/demoted/stamped "access correctly
-        # restricted". control_outcome=="control_held" is the discriminator
-        # (getattr for safety against older/foreign ValidationResult
-        # instances that predate the field).
-        for result, meta in zip(results, metas):
-            finding, validator, _case, _routed = meta
-            if (not isinstance(result, Exception)
-                    and result.validator == "cross_identity"
-                    and result.status == "not_confirmed"
-                    and getattr(result, "control_outcome", "") == "control_held"
-                    and not finding.confirmed
-                    and finding.confidence > _CROSS_IDENTITY_REJECT_CAP):
-                finding.original_confidence = finding.confidence
-                finding.confidence = _CROSS_IDENTITY_REJECT_CAP
-                if finding.severity not in ("info", "low"):
-                    finding.severity = "low"
-                finding.review_verdict = "downgraded"
-                finding.review_note = (finding.review_note or "") + (
-                    " " if finding.review_note else "") + (
-                    "Cross-identity probe: access correctly restricted (every configured other "
-                    "identity and the anonymous baseline were denied), so this single-exchange "
-                    "access-control claim is not demonstrated.")
+    async def _confirm_step_errored(self, call: _ConfirmCall, exchange, result, finding,
+                                    validator, case, out: _ConfirmOutput) -> None:
+        """A validator raised. Count the crashed leg so a run where a validator throws
+        on every exchange (and thus confirms nothing) is visible at /telemetry, and
+        preserve the failure as an ERROR proof: recorded honestly, never dropped and
+        never read as a boundary that held."""
+        log.warning("validator failed: %s", result)
+        from harness import telemetry
+        telemetry.record_swallowed_exception(
+            f"validator_dispatch.{getattr(validator, 'name', 'validator')}", result,
+            run_id=getattr(call.run_context, "run_id", "") or "")
+        summary = f"validator failed: {type(result).__name__}: {result}"[:300]
+        try:
+            ep = evidence.ProofRecord.from_validation_result(
+                case=case,
+                validator=getattr(validator, "name", "validator"),
+                validator_version=getattr(validator, "version", ""),
+                status="error", confirmed=False, observed_result=str(result)[:300],
+                limitation=summary)
+            ok, reason = await asyncio.to_thread(store.persist_proof_record, ep)
+            if ok:
+                out.proofs.append(ep.to_dict())
+            else:
+                log.warning("failed to persist validator error proof: %s", reason)
+                summary = f"proof persistence failed: {reason}"
+        except Exception as e:  # boundary: proof bookkeeping must never break analysis
+            log.warning("proof bookkeeping failed for errored validator: %s", e)
+            summary = f"proof persistence failed: {e}"
+        # Return the failed attempt on the same path that records it,
+        # so the operator sees why confirmation did not run.
+        out.output.append(ValidationReport(
+            validator=getattr(validator, "name", "validator"), status="error",
+            finding_class=finding.vulnerability_class, confirmed=False,
+            summary=summary, evidence=str(result)[:300],
+            url=getattr(exchange, "url", ""), method=getattr(exchange, "method", ""),
+            parameter=getattr(finding, "parameter_name", ""),
+            principal_id=getattr(finding, "principal_id", "")))
 
-        return output, proofs
+    async def _confirm_step_proof(self, call: _ConfirmCall, exchange, result, finding, validator,
+                                  case, routed, out: _ConfirmOutput) -> None:
+        """VALIDATION_DECISION -- "why was it concluded (vulnerable or not)" -- plus the
+        case-bound structured proof for this attempt, built/persisted together by
+        _persist_confirmation_proof, the one mechanism the analyze() and engagement
+        paths share. Recorded for every reached verdict (confirmed, not_confirmed,
+        skipped), so a REFUTED/UNVERIFIED finding's reconstruction is just as complete,
+        and each attempt gets its OWN proof (unique proof_id). A failure replaces the
+        attempt's report with an error one."""
+        try:
+            ok, proof_dict, reason = await self._persist_confirmation_proof(
+                case=case, validator_name=result.validator, run_id=getattr(call.run_context, "run_id", "") or "",
+                attribution=call.attribution,
+                validator_version=getattr(validator, "version", ""),
+                status=result.status, confirmed=result.confirmed,
+                observed_result=observed_result_of(result),
+                expected_invariant=getattr(validator, "expected_invariant", ""),
+                proof_artifacts=proof_artifact_kwargs(result),
+                limitation=proof_limitation_of(result),
+                finding_ref=finding.finding_id,
+                ledger_summary=(
+                    f"{result.validator}: {result.status}"
+                    + (" (confirmed)" if result.confirmed else "")
+                    + (f" -- {result.summary}" if result.summary else "")),
+                ledger_data={"validator": result.validator, "status": result.status,
+                             "confirmed": result.confirmed, "confidence": result.confidence,
+                             "evidence": (result.evidence or "")[:1000]},
+            )
+            if ok:
+                out.proofs.append(proof_dict)
+                if result.confirmed:
+                    await self._confirm_step_bind_proof(exchange, result, finding, case, routed, proof_dict)
+                return
+            log.warning("failed to persist proof for %s: %s", result.validator, reason)
+            failure = f"proof persistence failed: {reason}"
+        except Exception as e:  # boundary: error outcome recorded
+            log.warning("proof bookkeeping failed for %s: %s", result.validator, e)
+            failure = f"proof persistence failed: {e}"
+        out.output[-1] = ValidationReport(
+            validator=result.validator, status="error",
+            finding_class=result.finding_class, confidence=0.0, confirmed=False,
+            summary=failure, evidence=result.evidence,
+            url=getattr(exchange, "url", ""), method=getattr(exchange, "method", ""),
+            parameter=getattr(finding, "parameter_name", ""))
+
+    async def _confirm_step_bind_proof(self, exchange, result, finding, case, routed, proof_dict) -> None:
+        """Mark the finding confirmed by its persisted proof, then run the oracle gate."""
+        # Confirmed, proof_id, case_id and confirmed_by_leg (the STRUCTURED leg
+        # name, not regex-parsed evidence) are set together by the one writer.
+        confirmation_gate.confirm_finding(
+            finding, {**(proof_dict or {}), "case_id": case.case_id},
+            leg=result.validator)
+        finding.confidence = max(finding.confidence, result.confidence)
+        # An earlier review verdict is an annotation (kept in review_note), never a
+        # demotion of a finding a deterministic leg just proved (r5: proven
+        # jwt/idor rows stayed "downgraded").
+        if (not finding.review_verdict
+                or confirmation_gate.is_demoting_verdict(finding.review_verdict)):
+            finding.review_verdict = "validator-confirmed"
+        finding.review_note = (finding.review_note or "") + (
+            " " if finding.review_note else "") + result.summary
+        # Shape-precondition placeholders start with empty evidence.
+        # Preserve any agent evidence; otherwise retain the
+        # confirming validator's observation on the finding.
+        if not finding.evidence:
+            finding.evidence = result.evidence or finding.evidence
+        # The header policy a csp/cors confirmation rests on (issue grouping).
+        finding.header_fingerprint = (getattr(result, "header_fingerprint", "")
+                                      or finding.header_fingerprint)
+        # The oracle gate runs (or no-ops, per config) at the exact moment a
+        # finding is first confirmed.
+        if routed is finding:
+            await self._oracle_gate(finding, exchange)
+        else:
+            await self._oracle_gate(finding, exchange, routing_finding=routed)

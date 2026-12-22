@@ -12,9 +12,8 @@ from dataclasses import dataclass
 from enum import Enum
 from urllib.parse import parse_qsl
 
-from harness.client_routes import (
-    PAGE, SEGMENT, route_params_of_template, route_segments_of_template,
-)
+from harness.route_templates import (PAGE, SEGMENT, route_params_of_template,
+                                     route_segments_of_template)
 
 
 # ---------------------------------------------------------------------------

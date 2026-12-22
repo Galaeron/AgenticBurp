@@ -327,7 +327,7 @@ def resume_finding(finding: dict, root_job_id: str, *, proofs_for_case=None, res
         from harness import store
         proofs_for_case = store.proofs_for_case
     if resolves is None:
-        from harness.assessment_health import stored_proof_artifacts_resolve as resolves
+        from harness.store import stored_proof_artifacts_resolve as resolves
     try:
         proof = next((p for p in proofs_for_case(case_id) if p.get("proof_id") == proof_id), None)
         names_exchanges = proof is not None and any(

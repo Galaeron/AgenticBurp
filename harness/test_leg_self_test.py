@@ -3,7 +3,7 @@
 Exercises harness/leg_self_test.py (fires confirmation legs against the
 owned loopback fixture testing/leg-verification/vuln_fixture.py and its
 paired negative controls) and the wiring of its result through the existing
-`live_verified_markers` override seam in confirmation_gate.leg_tier() /
+`live_verified_markers` override seam in finding_triage.leg_tier() /
 apply_confirmation_suppression(), plus the caching/fail-safe wrapper added to
 ConfirmMixin (orchestrator_confirm.get_run_derived_live_markers).
 
@@ -21,7 +21,8 @@ import threading
 import unittest
 
 from harness import leg_self_test
-from harness.confirmation_gate import apply_confirmation_suppression, leg_tier
+from harness.confirmation_gate import apply_confirmation_suppression
+from harness.finding_triage import leg_tier
 from harness.leg_self_test import LegCase, run_self_test
 from harness.models import AgentReport, Finding
 from harness.validators.base import ValidationResult, Validator

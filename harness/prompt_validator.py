@@ -491,7 +491,7 @@ class PromptValidator:
         #
         # Found live, against a real Juice Shop run: this check used to
         # apply identically to both prompt types, and the shared
-        # _COMMON_RULES boilerplate every one of this project's 36
+        # common-rules boilerplate every one of this project's 36
         # specialist agents includes in its system prompt contains the
         # literal text "; so" -- which trips the shell-command-chaining
         # pattern (`\b(;\s*\w+|...)\b`) below. That pattern (and most of
@@ -514,7 +514,7 @@ class PromptValidator:
         # to this project's own test suite because
         # test_prompt_validator.py's coverage of validate_system_prompt()
         # only used a short hand-written example ("You are a helpful
-        # assistant"), never the actual, full _COMMON_RULES text -- the
+        # assistant"), never the actual, full common-rules text -- the
         # gap this project's own tests couldn't see is exactly the gap a
         # live run against a real target exists to close.
         #
