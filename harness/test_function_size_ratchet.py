@@ -36,7 +36,6 @@ OVER_LIMIT: dict[str, int] = {
     "config_schema.py:resolve_operating_profile": 103,
     "confirmation_gate.py:apply_confirmation_suppression": 142,
     "evidence_ledger.py:_assess_completeness": 123,
-    "fast_path.py:select_fast_path_agents": 104,
     "feature_workflow.py:crawl_features": 125,
     "orchestrator_review.py:review_captured_exchanges": 105,
     "orchestrator_review.py:_review_captured_exchanges": 148,
