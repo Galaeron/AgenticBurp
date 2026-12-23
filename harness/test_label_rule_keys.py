@@ -55,7 +55,8 @@ class NarrowedDeclarationTest(unittest.TestCase):
             self.assertEqual(label_leg(label), "reset_token", label)
 
     def test_jwt_labels_still_reach_jwt_forge(self):
-        for label in ("JWT None Algorithm", "JWT Algorithm Confusion", "jwt", "algorithm_confusion"):
+        for label in ("JWT None Algorithm", "JWT Algorithm Confusion", "jwt", "algorithm_confusion",
+                      "algorithm confusion", "Algorithm-Confusion", "jwt_algorithm_confusion"):
             self.assertEqual(label_leg(label), "jwt_forge", label)
 
     def test_websocket_hijacking_is_not_xss(self):
