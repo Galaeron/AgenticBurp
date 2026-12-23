@@ -22,7 +22,7 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
-from harness import issues
+from harness import issues, issues_header_policy
 from harness.categories import canonicalize
 from harness.engagement import EngagementState
 from harness.execution_registry import ExecutionRegistry, execution_key
@@ -471,7 +471,8 @@ class HostPolicyIssueCallerTests(_AuditBase):
         site = _Site()
         orch = self._setup(site, {"csp": CspValidator(allowed_hosts=HOSTS)})
         state, *_ = self._both(orch, [_page(site, p) for p in ("/pages/a", "/pages/c")], [])
-        with patch.object(issues, "_HEADER_POLICY_CLASSES", frozenset()):
+        with patch.object(issues, "_HEADER_POLICY_CLASSES", frozenset()), \
+                patch.object(issues_header_policy, "_HEADER_POLICY_CLASSES", frozenset()):
             _, grouped = self._issues(state)
         self.assertEqual(len(grouped), 2)                        # one per route
         _, grouped = self._issues(state)
@@ -563,7 +564,8 @@ class HostPolicyIssueTests(unittest.TestCase):
 
     def test_control_without_the_host_grouping_every_route_is_an_issue(self):
         findings = [_csp_finding(i, _SPELLINGS[i % 3]) for i in range(30)]
-        with patch.object(issues, "_HEADER_POLICY_CLASSES", frozenset()):
+        with patch.object(issues, "_HEADER_POLICY_CLASSES", frozenset()), \
+                patch.object(issues_header_policy, "_HEADER_POLICY_CLASSES", frozenset()):
             self.assertEqual(len(issues.group_findings_into_issues(findings)), 30)
 
     def test_the_nonce_does_not_split_one_policy(self):

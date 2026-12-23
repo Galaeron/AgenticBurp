@@ -27,11 +27,9 @@ MODULE_LINE_LIMIT = 1200
 # The tests that prove patches still reach the moved code: server.py (test_server_router_split),
 # store.py (test_store_facade), coverage_model.py, coverage_tracker.py, api_surface_discovery.py
 # (test_coverage_split), the four validators (test_validator_split), run_context.py,
-# ollama_client.py, browser_driver.py (test_runtime_split_facade).
-OVERSIZED_CEILING = {
-    "engagement.py": 1446,
-    "issues.py": 1226,
-}
+# ollama_client.py, browser_driver.py (test_runtime_split_facade); engagement.py and issues.py
+# (test_host_level_reuse, test_issue_class_variants patch both homes of a moved name).
+OVERSIZED_CEILING: dict[str, int] = {}
 
 _MODULE_REF = re.compile(r"^harness\.(orchestrator\w*)\.(\w+)((?:\.\w+)*)$")
 
