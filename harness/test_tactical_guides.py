@@ -19,6 +19,10 @@ from unittest.mock import AsyncMock
 import harness.agents as agents_pkg
 from harness.agents.base_agent import BaseAgent
 from harness.models import HttpExchange
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _NoGuideAgent(BaseAgent):

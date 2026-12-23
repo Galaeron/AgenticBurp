@@ -20,6 +20,10 @@ from unittest.mock import AsyncMock, patch
 
 from harness.models import HttpExchange, Finding
 from harness.agents.base_agent import BaseAgent, _neutralize_fence_breakout, _FENCE_SHAPE_RE
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class DummyAgent(BaseAgent):

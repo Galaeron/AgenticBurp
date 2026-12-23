@@ -16,6 +16,10 @@ from pathlib import Path
 from harness import categories, issues, store, writeups
 from harness import report_generator as rg
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 HOST = "http://127.0.0.1:3003"
 A = "captured:aaaa"

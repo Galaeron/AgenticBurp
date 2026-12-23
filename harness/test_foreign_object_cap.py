@@ -20,6 +20,10 @@ from harness.test_b1_write_authz import _Fixture
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 from harness.validators.base import ValidationResult, proof_artifact_kwargs
 from harness.validators.idor_read_validator import IdorReadValidator
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _finding(cls="idor"):

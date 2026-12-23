@@ -18,6 +18,10 @@ from harness.coordinator import Coordinator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 from harness.prompt_budget import PromptBudget, fit_agent_prompts
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 _BODY = json.dumps({"items": [{"id": i, "name": f"item-{i}"} for i in range(40)],
                     "password": "CANARY-PASSWORD-p9q8", "note": "plain text"})
