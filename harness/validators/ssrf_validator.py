@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, parse_qsl, unquote, quote
 
 import httpx
@@ -106,6 +108,23 @@ def _candidate_params(exchange: HttpExchange) -> list[tuple[str, str]]:
             if k.lower() in _URL_PARAM_NAMES or _URL_VALUE.match(unquote(v or "")):
                 out.append(("body", k))
     return out
+
+
+@dataclass
+class _SsrfRun:
+    """One validate call: the request, its URL-shaped targets, the collaborator, the
+    sends made, and every send that got no response as ("blocked" | "error" |
+    "delivered", description): a check that never reached the target is not a negative."""
+    finding: Finding
+    exchange: HttpExchange
+    cands: list
+    coverage: Any
+    tested: Any
+    collab: Any
+    method: str
+    headers: dict
+    unsent: list = field(default_factory=list)
+    sends: int = 0
 
 
 class SsrfValidator(Validator):
@@ -212,76 +231,102 @@ class SsrfValidator(Validator):
         cands, coverage = select_targets(finding, shaped, len(shaped) + 1,
                                          available=param_targets(exchange))
         if not cands:
-            if getattr(finding, "parameter_only", False):
-                return ValidationResult(
-                    self.name, "skipped", "ssrf",
-                    summary=f"the {finding.parameter_location or 'unnamed'} parameter "
-                            f"{finding.parameter_name!r} is not a parameter of the replayed "
-                            "request, so it was not tested",
-                    control_outcome=NAMED_PARAMETER_UNTESTED)
-            return self._skip("no URL-shaped parameter to redirect to a collaborator")
+            return self._no_ssrf_target(finding)
         tested = tested_inputs(finding, cands)
         if not self.oob_callbacks_enabled:
-            # The in-band differential uses alternate loopback ports as fetch
-            # controls. Those are separate services outside an exact target
-            # origin's authorization too, so disabled callback policy skips the
-            # entire SSRF leg before sending any probes or opening a listener.
-            return ValidationResult(
-                self.name, "inconclusive", "ssrf", confidence=0.0,
-                summary="SSRF check incomplete: its alternate-host probes and out-of-band callbacks are disabled by policy",
-                evidence=("This check requires a separately authorized internal-service or callback target. "
-                          "No SSRF probe was sent and no callback listener was opened."))
+            return self._ssrf_disabled_by_policy()
         collab = self.collab()
-        method = (exchange.method or "GET").upper()
-        headers = {k: v for k, v in (exchange.request_headers or {}).items()
-                   if k.lower() not in ("host", "content-length")}
+        run = _SsrfRun(finding, exchange, cands, coverage, tested, collab,
+                       (exchange.method or "GET").upper(),
+                       {k: v for k, v in (exchange.request_headers or {}).items()
+                        if k.lower() not in ("host", "content-length")})
         # 1) In-band differential: fast (two loopback reads) and needs no reachable
         #    collaborator, but it is a CANDIDATE signal only. An app that
         #    merely validates URL syntax (rejects port 1, accepts port 80) answers
         #    the two probes differently without ever making a request.
         # Every send that got no response, as ("blocked" | "error", description):
         # a check that never reached the target is not a negative.
-        unsent: list[tuple[str, str]] = []
-        sends = 0
-        inband = await self._inband_differential(exchange, cands, method, headers, unsent)
-        sends += 2 * len(cands[:2])
+        inband = await self._inband_differential(exchange, cands, run.method, run.headers, run.unsent)
+        run.sends += 2 * len(cands[:2])
         # 2) Out-of-band proof: the target calling back to a unique collaborator
         #    URL is independent fetch evidence (blind SSRF included).
         for loc, param in cands:
-            token = collab.token()
-            url, body = self._mutated(exchange, loc, param, collab.url(token))
-            sends += 1
-            # Routes the (possibly mutating) replay through the safety gate --
-            # a non-GET send needs the allow_mutating_replay opt-in.
-            reply = await self._send(method, url, headers, body, unsent,
-                                     f"out-of-band send via {loc} {param!r}")
-            if reply is None and unsent[-1][0] != "delivered":
-                continue  # never reached the target: no callback to wait for
-            if await collab.wait_for_hit(token, timeout=self.timeout):
-                lost = (f" The send itself got no response ({unsent[-1][1].rpartition(': ')[2]}), "
-                        f"but the callback shows the request was delivered." if reply is None else "")
-                # Ticket 6 proof exchanges: the original request replayed (baseline)
-                # and the same parameter pointed at a closed loopback port, a URL
-                # that is not the collaborator (control). Neither is a verdict input.
-                baseline = control = None
-                if self.run_context is not None:  # outside a run they would name nothing
-                    baseline = await self._proof_send(method, exchange.url, headers,
-                                                      exchange.request_body or "", "proof baseline")
-                    ctrl_url, ctrl_body = self._mutated(exchange, loc, param, self._INBAND_CLOSED)
-                    # Rules out the request alone causing the callback; named only if answered.
-                    control = await self._proof_send(method, ctrl_url, headers, ctrl_body,
-                                                     "proof control")
-                return ValidationResult(
-                    self.name, "confirmed", "ssrf", confidence=0.95,
-                    summary=f"SSRF confirmed: the server fetched an attacker-controlled URL placed in "
-                            f"the {loc} parameter {param!r}.",
-                    evidence=f"Set {loc} param {param!r} to a unique collaborator URL; the target called "
-                             f"back to it out-of-band, proving server-side request forgery (blind-safe)."
-                             + lost, tested_parameters=tested).with_artifacts(baseline=baseline, attack=reply, controls=[control])
-            if reply is None:
-                kind, why = unsent[-1]
-                unsent[-1] = (kind, f"{why} after the request was sent; no callback within "
+            confirmed = await self._oob_attempt(run, loc, param)
+            if confirmed is not None:
+                return confirmed
+        return self._ssrf_unconfirmed(run, inband)
+
+    def _no_ssrf_target(self, finding: Finding) -> ValidationResult:
+        """No parameter to redirect: the named one is not in the request, or none is URL-shaped."""
+        if getattr(finding, "parameter_only", False):
+            return ValidationResult(
+                self.name, "skipped", "ssrf",
+                summary=f"the {finding.parameter_location or 'unnamed'} parameter "
+                        f"{finding.parameter_name!r} is not a parameter of the replayed "
+                        "request, so it was not tested",
+                control_outcome=NAMED_PARAMETER_UNTESTED)
+        return self._skip("no URL-shaped parameter to redirect to a collaborator")
+
+    def _ssrf_disabled_by_policy(self) -> ValidationResult:
+        """The in-band differential uses alternate loopback ports as fetch
+        controls. Those are separate services outside an exact target
+        origin's authorization too, so disabled callback policy skips the
+        entire SSRF leg before sending any probes or opening a listener."""
+        return ValidationResult(
+            self.name, "inconclusive", "ssrf", confidence=0.0,
+            summary="SSRF check incomplete: its alternate-host probes and out-of-band callbacks are disabled by policy",
+            evidence=("This check requires a separately authorized internal-service or callback target. "
+                      "No SSRF probe was sent and no callback listener was opened."))
+
+    async def _oob_attempt(self, run: _SsrfRun, loc: str, param: str) -> ValidationResult | None:
+        """Point one parameter at a unique collaborator URL: confirmed when the target
+        calls back, else None (a send that got no response is noted in run.unsent)."""
+        token = run.collab.token()
+        url, body = self._mutated(run.exchange, loc, param, run.collab.url(token))
+        run.sends += 1
+        # Routes the (possibly mutating) replay through the safety gate --
+        # a non-GET send needs the allow_mutating_replay opt-in.
+        reply = await self._send(run.method, url, run.headers, body, run.unsent,
+                                 f"out-of-band send via {loc} {param!r}")
+        if reply is None and run.unsent[-1][0] != "delivered":
+            return None  # never reached the target: no callback to wait for
+        if await run.collab.wait_for_hit(token, timeout=self.timeout):
+            return await self._oob_confirmed(run, loc, param, reply)
+        if reply is None:
+            kind, why = run.unsent[-1]
+            run.unsent[-1] = (kind, f"{why} after the request was sent; no callback within "
                                     f"{self.timeout:g}s")
+        return None
+
+    async def _oob_confirmed(self, run: _SsrfRun, loc: str, param: str, reply) -> ValidationResult:
+        """The confirmed result for a collaborator hit, with its proof exchanges."""
+        exchange = run.exchange
+        lost = (f" The send itself got no response ({run.unsent[-1][1].rpartition(': ')[2]}), "
+                f"but the callback shows the request was delivered." if reply is None else "")
+        # Ticket 6 proof exchanges: the original request replayed (baseline)
+        # and the same parameter pointed at a closed loopback port, a URL
+        # that is not the collaborator (control). Neither is a verdict input.
+        baseline = control = None
+        if self.run_context is not None:  # outside a run they would name nothing
+            baseline = await self._proof_send(run.method, exchange.url, run.headers,
+                                              exchange.request_body or "", "proof baseline")
+            ctrl_url, ctrl_body = self._mutated(exchange, loc, param, self._INBAND_CLOSED)
+            # Rules out the request alone causing the callback; named only if answered.
+            control = await self._proof_send(run.method, ctrl_url, run.headers, ctrl_body,
+                                             "proof control")
+        return ValidationResult(
+            self.name, "confirmed", "ssrf", confidence=0.95,
+            summary=f"SSRF confirmed: the server fetched an attacker-controlled URL placed in "
+                    f"the {loc} parameter {param!r}.",
+            evidence=f"Set {loc} param {param!r} to a unique collaborator URL; the target called "
+                     f"back to it out-of-band, proving server-side request forgery (blind-safe)."
+                     + lost, tested_parameters=run.tested).with_artifacts(
+                         baseline=baseline, attack=reply, controls=[control])
+
+    def _ssrf_unconfirmed(self, run: _SsrfRun, inband: str | None) -> ValidationResult:
+        """No callback: a candidate (in-band differential), incomplete (unsent sends),
+        collaborator unavailable, or not confirmed."""
+        unsent, cands = run.unsent, run.cands
         failed = "; ".join(w for _, w in unsent[:4])
         if inband is not None:
             return ValidationResult(
@@ -294,16 +339,16 @@ class SsrfValidator(Validator):
                                   "a collaborator the target can reach."
                          + (f" Sends that got no response: {failed}." if unsent else ""))
         if unsent:
-            answered = sends - len(unsent)
+            answered = run.sends - len(unsent)
             refused = any(kind == "blocked" for kind, _ in unsent)
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "ssrf",
                 confidence=0.0,
-                summary=f"SSRF check incomplete: {len(unsent)} of {sends} send(s) got no response "
+                summary=f"SSRF check incomplete: {len(unsent)} of {run.sends} send(s) got no response "
                         f"({failed}); not a negative result",
                 evidence=f"Tried {len(cands)} URL-shaped parameter(s); no collaborator hit was seen, "
                          f"but a send that never reached the target cannot show one.")
-        unavailable = _collab.unavailable_result(collab, exchange.url, self.name, "ssrf")
+        unavailable = _collab.unavailable_result(run.collab, run.exchange.url, self.name, "ssrf")
         if unavailable is not None:
             return unavailable
         return ValidationResult(
@@ -312,8 +357,8 @@ class SsrfValidator(Validator):
             evidence=f"Tried {len(cands)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in cands)}); no collaborator hit and the "
                      f"response did not depend on internal-target reachability."
-                     + coverage_note(coverage, finding),
-            control_outcome=coverage, tested_parameters=tested)
+                     + coverage_note(run.coverage, run.finding),
+            control_outcome=run.coverage, tested_parameters=run.tested)
 
     # A served vs a closed loopback port on the same host: identical URL strings
     # (so echo cancels), differing only in whether a server-side fetch succeeds.
