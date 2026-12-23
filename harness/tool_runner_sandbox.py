@@ -44,17 +44,25 @@ this off; it only tightens. Each refusal is an EgressProxyUnavailable with a nam
 reason, and inside an unsafe_scope it is also recorded there, so the unsafe agent
 pauses (sandbox_unavailable) even when a validator turned the exception into an
 error result.
+
+The live egress proof record (`proof_problem`). tools/egress_proxy_live_proof.py
+writes PROOF_RECORD (in the user's home, so it belongs to this machine) after each
+run: passed or not, its checks, the machine name and the id of the proxy image it
+proved. The unsafe agent's bash and browser tools run only while that record says
+every check passed (the agent-shell checks included), on this machine, for the
+proxy image installed now; a rebuilt proxy image needs a new proof.
 """
 from __future__ import annotations
 
 import contextlib
 import contextvars
 import json
+import platform
 import re
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -97,6 +105,11 @@ PROFILES: dict[str, SandboxProfile] = {
                              "/home/runner/.local/share/sqlmap, /tmp", "--proxy"),
     "ffuf": SandboxProfile("ffuf", "1000:1000", (_HOME_TMPFS,),
                            "/home/runner/.config/ffuf", "-x"),
+    # The unsafe agent's bash and browser container (docker/agent-shell.Dockerfile).
+    # Not measured yet (the image is built by the owner): bash and curl write under
+    # /tmp, chromium its profile under the home directory and /tmp.
+    "agent-shell": SandboxProfile("agent-shell", "1000:1000", (_HOME_TMPFS, _TMP_TMPFS),
+                                  "assumed: /home/runner, /tmp (measure after the first build)"),
 }
 # A run pins ffuf (and may pin sqlmap) to a bare image ID, which carries no name;
 # the tool category it runs under then says which catalog tool it is.
@@ -295,6 +308,10 @@ class ProxyNetwork:
     host_alias: str = "host.docker.internal"
     # The run's traffic marker (header, value) the proxy adds to plaintext requests.
     marker: tuple[str, str] | None = None
+    # Agent-shell mode (egress_proxy.AgentPolicy): {"max_requests", "allow_writes"}.
+    agent: dict | None = None
+    # The proxy's ready line: its destinations, pinned addresses and pin refusals.
+    ready: dict = field(default_factory=dict)
     ident: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     decisions: list[dict] = field(default_factory=list)
     _created: list[str] = field(default_factory=list)
@@ -315,7 +332,8 @@ class ProxyNetwork:
         return json.dumps({"destinations": [list(d) for d in self.destinations],
                            "run_id": self.run_id, "tool_tag": self.tool_tag,
                            "port": PROXY_PORT, "min_interval": self.min_interval,
-                           **({"marker": list(self.marker)} if self.marker else {})},
+                           **({"marker": list(self.marker)} if self.marker else {}),
+                           **({"agent": dict(self.agent)} if self.agent is not None else {})},
                           sort_keys=True)
 
     def commands(self) -> dict[str, list[str]]:
@@ -363,9 +381,19 @@ class ProxyNetwork:
         while time.monotonic() < deadline:
             out = self._step(self.commands()["logs"])
             if '"decision": "ready"' in (out.stdout or ""):
+                self.ready = _ready_state(out.stdout or "")
                 return
             time.sleep(0.2)
         raise EgressProxyUnavailable("egress proxy did not report ready")
+
+    def pin_problem(self, host: str) -> str:
+        """Why the running proxy does not pin `host` to one address, or ""."""
+        name = host.lower().rstrip(".")
+        if name in (self.ready.get("pin_refusals") or {}):
+            return f"the egress proxy refused {name}: {self.ready['pin_refusals'][name]}"
+        if not (self.ready.get("pins") or {}).get(name):
+            return f"the egress proxy did not pin {name} to an address"
+        return ""
 
     def collect(self) -> list[dict]:
         try:
@@ -416,3 +444,93 @@ class ProxyNetwork:
         return {"network": self.network, "proxy": self.proxy_name,
                 "destinations": [f"{h}:{p}" for h, p in self.destinations],
                 "allowed": allowed, "refused": refused}
+
+
+def _ready_state(logs: str) -> dict:
+    """The allowlist the proxy described in its ready line ({} when unreadable)."""
+    for raw in logs.splitlines():
+        try:
+            line = json.loads(raw)
+            state = json.loads(line["reason"]) if line.get("decision") == "ready" else None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if isinstance(state, dict):
+            return state
+    return {}
+
+
+# ---------------------------------------------------------------------------
+# the live egress proof record
+# ---------------------------------------------------------------------------
+
+PROOF_RECORD = Path.home() / ".agenticvibe" / "egress-proof.json"
+PROOF_COMMAND = "python tools/egress_proxy_live_proof.py --build"
+# The checks a record must hold, passed, for the agent's bash and browser tools.
+AGENT_SHELL_CHECKS = ("agent_get_passes", "agent_marker_set", "agent_write_refused",
+                      "agent_tunnel_refused", "agent_budget_capped",
+                      "agent_out_of_scope_refused")
+
+
+def proof_record_path() -> Path:
+    return PROOF_RECORD
+
+
+def machine_name() -> str:
+    return platform.node() or "unknown"
+
+
+def proxy_image_id(docker: str, image: str = PROXY_IMAGE) -> str:
+    """The local id of the proxy image ("" when Docker or the image is missing);
+    `docker` is the docker CLI (tool_runner.DOCKER)."""
+    try:
+        done = subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}", image],
+                              capture_output=True, text=True, timeout=_DOCKER_STEP_TIMEOUT,
+                              stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return (done.stdout or "").strip() if done.returncode == 0 else ""
+
+
+def write_proof_record(checks: dict, *, image_id: str, path: Path | None = None) -> Path:
+    """Record one live proof run (the proof tool calls this after every run)."""
+    path = path or proof_record_path()
+    passed = bool(checks) and all(v is True for v in checks.values())
+    record = {"passed": passed, "checks": {k: v is True for k, v in checks.items()},
+              "machine": machine_name(), "proxy_image": PROXY_IMAGE,
+              "proxy_image_id": image_id,
+              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
+    return path
+
+
+def proof_problem(*, image_id: Callable[[], str], path: Path | None = None) -> str:
+    """Why there is no usable live egress proof on this machine, or "".
+
+    Usable: the record exists, says passed, every check (the agent-shell checks
+    included) is true, it was made on this machine, and it proved the proxy image
+    installed now (`image_id()`, e.g. proxy_image_id). Anything else fails closed."""
+    path = path or proof_record_path()
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return f"no live egress proof is recorded on this machine ({path})"
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        return f"the live egress proof record {path} cannot be read ({type(exc).__name__})"
+    if not isinstance(record, dict) or record.get("passed") is not True:
+        return f"the last live egress proof ({path}) did not pass"
+    raw_checks = record.get("checks")
+    checks: dict = raw_checks if isinstance(raw_checks, dict) else {}
+    missing = [c for c in AGENT_SHELL_CHECKS if checks.get(c) is not True]
+    if missing or not all(v is True for v in checks.values()):
+        return (f"the live egress proof ({path}) does not hold the agent-shell checks "
+                f"({', '.join(missing) or 'a check failed'})")
+    if record.get("machine") != machine_name():
+        return f"the live egress proof ({path}) was made on another machine"
+    current = image_id()
+    if not current:
+        return f"the egress proxy image {PROXY_IMAGE} is not installed"
+    if record.get("proxy_image_id") != current:
+        return (f"the egress proxy image changed since the live egress proof "
+                f"({path}); prove the image installed now")
+    return ""

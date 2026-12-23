@@ -102,6 +102,17 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   mount. While the switch is on, every tool runs in its container behind the egress proxy,
   whatever `security.tool_egress_proxy` says; a tool that cannot be run that way is refused
   ([docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md)).
+- **The unsafe agent's bash and browser tools (off by default).** `unsafe_agent.shell_tools: true`
+  gives the agent a shell (curl) and a headless browser. They run only after a passing live
+  egress proof recorded on this machine for the installed proxy image
+  (`python tools/egress_proxy_live_proof.py --build`), only against a plain http target, and
+  each command only in a fresh hardened container (read-only root, non-root, no host mounts, no
+  docker socket) whose one way out is the egress proxy pinned to the target's host and port. That
+  proxy refuses tunnels, adds the run's marker, caps the command at the run's remaining sends and
+  refuses writes unless the operator approved them for that command. Every command goes to the
+  audit log. Residual risk: what the command does inside its container (CPU, memory, its own
+  output) is bounded only by the container's caps and a 60 s timeout, and the proof is a point in
+  time: re-run it after Docker or network changes.
 - **No target-class floor.** Nothing refuses government, military or intergovernmental targets
   as a class; authorization and the configured scope decide
   ([0006](docs/adr/0006-no-government-military-floor.md)).

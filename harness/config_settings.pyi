@@ -441,6 +441,7 @@ class UnsafeAgentLimitsSettings(BaseModel):
 
 class UnsafeAgentSettings(BaseModel):
     limits: UnsafeAgentLimitsSettings
+    shell_tools: bool
 
 
 class UnsafeModeSettings(BaseModel):

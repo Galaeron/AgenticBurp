@@ -16,8 +16,17 @@ Through the real tool_runner.run path with security.tool_egress_proxy on:
      metadata address (rebinding) and another port on the in-scope host (each
      refused, 403), and direct connections without the proxy (no route);
   2. ffuf and sqlmap scan the loopback server through the proxy, read-only;
-  3. every connection attempt is a line in <out>/<run id>.egress.jsonl.
-Exit 0 only when every expectation holds; the report is printed as JSON.
+  3. every connection attempt is a line in <out>/<run id>.egress.jsonl;
+  4. agent-shell mode (the unsafe agent's bash and browser tools), through the
+     same launch the agent uses (unsafe_agent.shell.launch_in_sandbox) with a cap
+     of 3 requests: an in-scope GET carrying a forged marker passes and reaches
+     the server with the run's marker instead, a POST is refused (no operator
+     approval), a CONNECT tunnel is refused, an out-of-scope name is refused, and
+     the fourth GET is refused (send budget); the server never sees the POST.
+Exit 0 only when every expectation holds; the report is printed as JSON. Every run
+writes the proof record (tool_runner_sandbox.PROOF_RECORD, in your home folder):
+the agent's bash and browser tools run only while it says every check passed, on
+this machine, for the proxy image installed now.
 """
 from __future__ import annotations
 
@@ -33,6 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from harness import tool_runner, tool_runner_sandbox, tool_runner_tags  # noqa: E402
+from harness.unsafe_agent import shell  # noqa: E402
 
 ALIAS = tool_runner._HOST_ALIAS
 REBIND = "rebind.test"
@@ -70,11 +80,54 @@ print(json.dumps(out))
 '''
 
 
+_AGENT_PROBE = r'''
+import json, socket, sys, urllib.request, urllib.error
+url = sys.argv[1]
+host, port = url.split("//", 1)[1].rstrip("/").rsplit(":", 1)
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://egress-proxy:3128"}))
+def send(u, method="GET", data=None):
+    req = urllib.request.Request(u, data=data, method=method,
+                                 headers={"X-Harness-Run": "forged"})
+    try:
+        with opener.open(req, timeout=8) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception as e:
+        return type(e).__name__
+def tunnel():
+    try:
+        s = socket.create_connection(("egress-proxy", 3128), timeout=8)
+        s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+        line = s.recv(64).split(b"\r\n", 1)[0].decode("latin-1")
+        s.close()
+        return int(line.split(" ")[1])
+    except Exception as e:
+        return type(e).__name__
+out = {"get": send(url + "/agent-get"), "post": send(url + "/agent-post", "POST", b"a=1"),
+       "connect": tunnel(), "out_of_scope": send("http://decoy.invalid/"),
+       "get2": send(url + "/agent-get"), "get3": send(url + "/agent-get"),
+       "get4_over_budget": send(url + "/agent-get")}
+print(json.dumps(out))
+'''
+AGENT_MARKER = ("X-Harness-Run", "egress-proof")
+SEEN: list[dict] = []
+
+
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def do_POST(self):
+        SEEN.append({"method": "POST", "path": self.path})
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
+        if self.path.startswith("/agent-"):
+            SEEN.append({"method": "GET", "path": self.path,
+                         "marker": self.headers.get_all(AGENT_MARKER[0]) or []})
         body = b"<html>ok</html>" if self.path in ("/", "/admin", "/?id=1") else b""
         self.send_response(200 if body else 404)
         self.send_header("Content-Length", str(len(body)))
@@ -155,6 +208,7 @@ def main() -> int:
             "harness/ffuf:2.1.0", ["-u", f"http://{ALIAS}:{port}/FUZZ", "-w", "/wordlist.txt",
                                    "-mc", "200", "-t", "4", "-s", "-maxtime", "30"],
             timeout=180, egress=plain, receipt=r2, category="content_discovery"))
+        report["agent_shell"] = _agent_stage(port)
         report["sqlmap"] = _stage(lambda r3: tool_runner.run(
             "harness/sqlmap:1.10.9", ["-u", f"http://{ALIAS}:{port}/?id=1", "--batch",
                                       "--level", "1", "--risk", "1", "--threads", "1",
@@ -193,6 +247,7 @@ def main() -> int:
                                            for x in lines),
     }
     checks["ffuf_found_admin"] = "admin" in report["ffuf"].get("output", "")
+    checks.update(_agent_checks(report["agent_shell"]))
     report["checks"] = checks
     for stage in ("ffuf", "sqlmap"):
         report[stage].pop("output", None)
@@ -200,8 +255,47 @@ def main() -> int:
     nets = _docker("network", "ls", "--filter", "label=harness.egress=1", "--format", "{{.Name}}")
     report["leftovers"] = (leftovers.stdout + nets.stdout).split()
     checks["cleaned_up"] = not report["leftovers"]
+    record = tool_runner_sandbox.write_proof_record(
+        checks, image_id=tool_runner_sandbox.proxy_image_id(tool_runner.DOCKER))
+    report["proof_record"] = str(record)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if all(checks.values()) else 1
+
+
+def _agent_stage(port: int) -> dict:
+    """The agent-shell launch with the probe above, capped at 3 requests, no writes."""
+    SEEN.clear()
+    try:
+        launch = shell.launch_in_sandbox(
+            ["-c", _AGENT_PROBE, f"http://{ALIAS}:{port}"], image="harness/sqlmap:1.10.9",
+            host=ALIAS, port=port, run_id="egress-proof", tool_tag="agent-shell-proof",
+            marker=AGENT_MARKER, max_requests=3, allow_writes=False, timeout=120,
+            entrypoint="python")
+    except Exception as exc:  # boundary: a failed stage is reported, the proof goes on
+        return {"error": f"{type(exc).__name__}: {str(exc)[-300:]}", "seen": list(SEEN)}
+    try:
+        probe = json.loads(launch.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        probe = {"unreadable": (launch.stdout + launch.stderr)[-500:]}
+    return {"rc": launch.returncode, "probe": probe, "seen": list(SEEN),
+            "allowed": sum(1 for d in launch.decisions if d.get("decision") == "allowed")}
+
+
+def _agent_checks(stage: dict) -> dict:
+    probe = stage.get("probe") if isinstance(stage.get("probe"), dict) else {}
+    seen = stage.get("seen") or []
+    gets = [s for s in seen if s.get("method") == "GET"]
+    return {
+        "agent_get_passes": probe.get("get") == 200,
+        "agent_marker_set": bool(gets) and all(s.get("marker") == [AGENT_MARKER[1]]
+                                               for s in gets),
+        "agent_write_refused": probe.get("post") == 403
+        and not any(s.get("method") == "POST" for s in seen),
+        "agent_tunnel_refused": probe.get("connect") == 403,
+        "agent_out_of_scope_refused": probe.get("out_of_scope") == 403,
+        "agent_budget_capped": probe.get("get4_over_budget") == 403
+        and stage.get("allowed") == 3 and len(gets) == 3,
+    }
 
 
 if __name__ == "__main__":
