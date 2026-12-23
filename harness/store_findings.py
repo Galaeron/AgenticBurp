@@ -11,6 +11,8 @@ store_state.
 from __future__ import annotations
 import sqlite3
 import time
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 from harness.models import HttpExchange, Finding
@@ -101,6 +103,105 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
         conn.close()
 
 
+@dataclass(frozen=True)
+class _ProofBinding:
+    """One bind_confirmation_proof call: the proof, and the route, class, parameter
+    and principal a stored row must match to be bound."""
+    finding: Finding
+    agent_name: str
+    accepts_class: Any
+    proof_note: str
+    check: str
+    param: str
+    host: str
+    route: str
+    base: str
+    principal: str | None
+    engagement_id: str
+
+
+def _proof_check_class(cls: str) -> str:
+    """The class reading the confirmation class gate uses, so a proof binds the rows
+    the gate would let it confirm ("potential_idor" beside "idor"). The
+    fingerprint keeps legacy_canonicalize; this only picks rows to bind."""
+    from harness.categories import finding_class
+    return finding_class(cls)
+
+
+def _proof_binding(exchange: HttpExchange, finding: Finding, agent_name: str, engagement_id: str,
+                   principal_bound: bool, accepts_class, proof_note: str) -> _ProofBinding:
+    """The binding's match keys, read from the proven exchange and finding."""
+    from urllib.parse import urlsplit
+    check = _proof_check_class(finding.vulnerability_class)
+    param = finding.parameter_name or ""
+    host = host_of(exchange.url)
+    route = store_rows._normalize_endpoint(exchange.url)
+    parts = urlsplit(exchange.url or "")
+    base = f"{parts.scheme}://{parts.netloc}{parts.path}"
+    principal = store_layout.captured_principal_id(exchange) if principal_bound else None
+    return _ProofBinding(finding, agent_name, accepts_class, proof_note, check, param, host, route,
+                         base, principal, store_rows._engagement_partition(engagement_id))
+
+
+def _proof_candidate_rows(conn, exchange: HttpExchange, b: _ProofBinding) -> list:
+    """The stored rows on the proof's host, method and route, of its class and
+    parameter (and principal, when bound), that its validator speaks for."""
+    rows = conn.execute(
+        """SELECT f.id, f.vulnerability_class, f.confirmed,
+                  COALESCE(fi.parameter_name, ''), f.fingerprint, f.url,
+                  COALESCE(f.captured_principal_id, ''), COALESCE(f.review_verdict, ''),
+                  f.agent FROM findings f
+           LEFT JOIN finding_inputs fi ON fi.fingerprint = f.fingerprint
+                                      AND fi.case_id = f.case_id
+           WHERE f.host = ? AND f.method = ?
+             AND (f.url IN (?, ?) OR substr(f.url, 1, ?) = ?)
+             AND f.engagement_id IN (?, '')""",
+        (b.host, (exchange.method or "").upper(), exchange.url, b.base, len(b.base) + 1, b.base + "?",
+         b.engagement_id)).fetchall()
+    same = [r for r in rows if store_rows._normalize_endpoint(r[5]) == b.route
+            and _proof_check_class(r[1]) == b.check
+            and r[3] in (b.param, "") and (b.principal is None or r[6] == b.principal)]
+    if b.accepts_class is not None:
+        same = [r for r in same if r[8] == b.agent_name or _proof_accepts(b.accepts_class, r[1])]
+    return same
+
+
+def _proof_accepts(accepts_class, cls: str) -> bool:
+    try:
+        return bool(accepts_class(cls))
+    except Exception:  # boundary: fails closed: the proof binds no rows of that class
+        return False
+
+
+def _bind_proof_rows(conn, same: list, b: _ProofBinding) -> list:
+    """Mark the unconfirmed candidate rows confirmed by the proof; returns those bound.
+    One row per fingerprint can carry the proof's case (the findings index is
+    unique on fingerprint + case_id): the oldest unconfirmed row takes it and a
+    same-identity duplicate stays as it was (it groups into the same issue)."""
+    finding = b.finding
+    bound = []
+    for r in sorted({r[0]: r for r in same if not r[2]}.values()):
+        notes = []
+        if r[7] and r[7] != "validator-confirmed":
+            notes.append(f"prior review verdict '{r[7]}' superseded by "
+                         f"{b.agent_name} proof {finding.proof_id}")
+        if b.proof_note:
+            notes.append(b.proof_note)
+        try:
+            conn.execute(
+                """UPDATE findings SET confirmed = 1, proof_id = ?, case_id = ?,
+                        review_verdict = 'validator-confirmed',
+                        confidence = MAX(confidence, ?),
+                        evidence = COALESCE(evidence, '') || ?
+                    WHERE id = ? AND confirmed = 0""",
+                (finding.proof_id, finding.case_id, float(finding.confidence or 0.0),
+                 "".join(" || " + n for n in notes), r[0]))
+        except sqlite3.IntegrityError:
+            continue
+        bound.append(r)
+    return bound
+
+
 def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name: str, *,
                             engagement_id: str = "", principal_bound: bool = False,
                             accepts_class=None, proof_note: str = "", run_id: str = "") -> int:
@@ -139,77 +240,19 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     evidence with the proof that superseded it, never dropped silently."""
     if not (finding.confirmed and finding.proof_id and finding.case_id):
         return 0
-    from urllib.parse import urlsplit
-    from harness.categories import finding_class
-
-    def _check(cls: str) -> str:
-        # The class reading the confirmation class gate uses, so a proof binds the rows
-        # the gate would let it confirm ("potential_idor" beside "idor"). The
-        # fingerprint keeps legacy_canonicalize; this only picks rows to bind.
-        return finding_class(cls)
-
-    def _accepts(cls: str) -> bool:
-        try:
-            return bool(accepts_class(cls))
-        except Exception:  # boundary: fails closed: the proof binds no rows of that class
-            return False
-
-    check = _check(finding.vulnerability_class)
-    param = finding.parameter_name or ""
-    host = host_of(exchange.url)
-    route = store_rows._normalize_endpoint(exchange.url)
-    parts = urlsplit(exchange.url or "")
-    base = f"{parts.scheme}://{parts.netloc}{parts.path}"
-    principal = store_layout.captured_principal_id(exchange) if principal_bound else None
-    engagement_id = store_rows._engagement_partition(engagement_id)
+    b = _proof_binding(exchange, finding, agent_name, engagement_id, principal_bound,
+                       accepts_class, proof_note)
     conn = store_schema._connect()
     try:
-        rows = conn.execute(
-            """SELECT f.id, f.vulnerability_class, f.confirmed,
-                      COALESCE(fi.parameter_name, ''), f.fingerprint, f.url,
-                      COALESCE(f.captured_principal_id, ''), COALESCE(f.review_verdict, ''),
-                      f.agent FROM findings f
-               LEFT JOIN finding_inputs fi ON fi.fingerprint = f.fingerprint
-                                          AND fi.case_id = f.case_id
-               WHERE f.host = ? AND f.method = ?
-                 AND (f.url IN (?, ?) OR substr(f.url, 1, ?) = ?)
-                 AND f.engagement_id IN (?, '')""",
-            (host, (exchange.method or "").upper(), exchange.url, base, len(base) + 1, base + "?",
-             engagement_id)).fetchall()
-        same = [r for r in rows if store_rows._normalize_endpoint(r[5]) == route and _check(r[1]) == check
-                and r[3] in (param, "") and (principal is None or r[6] == principal)]
-        if accepts_class is not None:
-            same = [r for r in same if r[8] == agent_name or _accepts(r[1])]
-        # One row per fingerprint can carry the proof's case (the findings index is
-        # unique on fingerprint + case_id): the oldest unconfirmed row takes it and a
-        # same-identity duplicate stays as it was (it groups into the same issue).
-        bound = []
+        same = _proof_candidate_rows(conn, exchange, b)
         now = time.time()
-        for r in sorted({r[0]: r for r in same if not r[2]}.values()):
-            notes = []
-            if r[7] and r[7] != "validator-confirmed":
-                notes.append(f"prior review verdict '{r[7]}' superseded by "
-                             f"{agent_name} proof {finding.proof_id}")
-            if proof_note:
-                notes.append(proof_note)
-            try:
-                conn.execute(
-                    """UPDATE findings SET confirmed = 1, proof_id = ?, case_id = ?,
-                            review_verdict = 'validator-confirmed',
-                            confidence = MAX(confidence, ?),
-                            evidence = COALESCE(evidence, '') || ?
-                        WHERE id = ? AND confirmed = 0""",
-                    (finding.proof_id, finding.case_id, float(finding.confidence or 0.0),
-                     "".join(" || " + n for n in notes), r[0]))
-            except sqlite3.IntegrityError:
-                continue
-            bound.append(r)
+        bound = _bind_proof_rows(conn, same, b)
         if bound:
             # The row's recorded input is keyed by its case; re-key it to the proof's.
             conn.executemany(
                 "INSERT OR IGNORE INTO finding_inputs (fingerprint, case_id, parameter_location, "
                 "parameter_name, created_at) VALUES (?, ?, ?, ?, ?)",
-                sorted({(r[4], finding.case_id, finding.parameter_location or "", param, now)
+                sorted({(r[4], finding.case_id, finding.parameter_location or "", b.param, now)
                         for r in bound}))
             conn.commit()
             return len(bound)
@@ -217,7 +260,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
             return 0
     finally:
         conn.close()
-    persist_findings(exchange, agent_name, [finding], engagement_id=engagement_id,
+    persist_findings(exchange, agent_name, [finding], engagement_id=b.engagement_id,
                             run_id=run_id)
     return 1
 

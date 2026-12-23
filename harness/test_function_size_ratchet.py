@@ -27,7 +27,6 @@ OVER_LIMIT: dict[str, int] = {
     # model_egress; write_integrity* and race*; coverage_tracker* and orchestrator_chain_*).
     "run_context.py:TargetTransport._execute": 208,
     "unsafe_agent/run.py:run_unsafe_agent": 152,
-    "store_findings.py:bind_confirmation_proof": 119,
     "store_findings.py:all_host_findings": 114,
     "validators/ssrf_validator.py:SsrfValidator.validate": 112,
     "coverage_tracker_drive.py:_DriveMixin._drive_parameter_cases": 105,
