@@ -1,6 +1,6 @@
 {
   "config_path": "harness/config.yaml",
-  "hash": "5d01050c9d53699c22121f362c947eac3eb5a779c95148c5b8c75614dda2afe3",
+  "hash": "c078abcc5bd713729c4c75cd5fde24bd67afafe5364befdab33bcb7740023d68",
   "manifest": "config-safety-defaults",
   "rationale": {
     "adaptive_respin.enabled": "adaptive respin loop; ships disabled",
@@ -14,7 +14,6 @@
     "reporting.gate_uncorroborated_catchall": "uncorroborated catch-all gating default",
     "reporting.quarantine_unverified_leads": "lead quarantine reporting default",
     "server.enable_wipe_endpoint": "destructive host-wipe endpoint; must ship disabled",
-    "server.require_read_auth": "sensitive-read auth toggle default",
     "validators.active_enabled": "PASSIVE DEFAULT: active target probing must ship false",
     "validators.allow_mutating_replay": "MUTATION GATE: state-changing replay must ship false",
     "validators.enabled": "master validator switch"
@@ -31,7 +30,6 @@
     "reporting.gate_uncorroborated_catchall": false,
     "reporting.quarantine_unverified_leads": false,
     "server.enable_wipe_endpoint": false,
-    "server.require_read_auth": false,
     "validators.active_enabled": false,
     "validators.allow_mutating_replay": false,
     "validators.enabled": true

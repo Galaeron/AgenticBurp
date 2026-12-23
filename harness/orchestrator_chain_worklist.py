@@ -54,21 +54,29 @@ class _WorklistSweep:
         self.orch, self.args, self.disc, self.legs, self.wl = orch, args, disc, legs, wl
         self.sweep_outcomes: list[dict] = []
 
-    async def investigate(self, st, rs, deadline=_RUN_DEADLINE):
+    async def investigate(self, st, rs, deadline=_RUN_DEADLINE, only=None, summary_out=None):
         # One summary per sweep, folded into worklist_summary: the main sweep,
-        # every recrawl round and every chain round share it, so the run reports
-        # every sweep beside outcomes aggregated over all of them.
+        # every recrawl round, every chain round and the coverage gap feed share it,
+        # so the run reports every sweep beside outcomes aggregated over all of them.
+        # `only` limits the sweep to the "METHOD path" keys it names (the gap feed);
+        # `summary_out`, when given, also gets this sweep's own summary and, as
+        # "legs", the shape-leg dispatches this sweep made (the precondition leg log).
         from harness import worklist_investigator
         args, disc, legs = self.args, self.disc, self.legs
         if deadline is _RUN_DEADLINE:
             deadline = disc._investigation_deadline
         sweep: dict = {}
+        leg_log = getattr(legs._precondition, "leg_log", None)
+        legs_before = len(leg_log) if isinstance(leg_log, list) else 0
         outs = await worklist_investigator.investigate_worklist(
             legs._probe, st, args.base_url, rs, confirm_fn=legs._confirm, precondition_fn=legs._precondition,
             max_nodes=args.max_nodes, step_budget=args.step_budget, summary_out=sweep,
             max_precondition_legs=disc._max_precondition_legs,
-            stop_on_confirm=args.stop_on_confirm, deadline=deadline,
+            stop_on_confirm=args.stop_on_confirm, deadline=deadline, only_endpoints=only,
             **disc._worklist_kwargs)
+        if summary_out is not None:
+            summary_out.update(sweep)
+            summary_out["legs"] = list(leg_log[legs_before:]) if isinstance(leg_log, list) else []
         self.sweep_outcomes.extend(outs)
         _fold_worklist_summary(self.wl.worklist_summary, sweep, self.sweep_outcomes)
         timed_out = (sweep.get("skipped_by_reason") or {}).get("time_budget", 0)

@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import data_maintenance, store, store_layout, store_observations
+from harness import data_maintenance, store, store_observations, store_rows
 from harness.models import HttpExchange
 
 _URL = "https://shop.example/api/orders/1001"
@@ -121,7 +121,7 @@ class DuplicateRuleTests(_TempStore):
     def test_fault_without_a_stable_key_replays_duplicate(self):
         """Fault injection: a per-call identity breaks idempotency, and the replay
         count assertion notices."""
-        with patch.object(store_observations, "exchange_identity", lambda e: (uuid.uuid4().hex[:16], "content")):
+        with patch.object(store_rows, "exchange_identity", lambda e: (uuid.uuid4().hex[:16], "content")):
             store.record_observation(_exchange(capture_id="cap-1"))
             store.record_observation(_exchange(capture_id="cap-1"))
         self.assertNotEqual(self._count(), 1)
@@ -205,7 +205,7 @@ class RetrievalScopeTests(_TempStore):
 
     def test_fault_collapsing_piles_is_detected(self):
         """Fault injection: dropping the pile from the key merges named piles."""
-        with patch.object(store_layout, "_engagement_partition", lambda e: ""):
+        with patch.object(store_rows, "_engagement_partition", lambda e: ""):
             store.record_observation(_exchange(), engagement_id="review-1")
             leaked = self._select(_exchange('{"id": 1001}'), engagement_id="review-2")
         self.assertNotEqual(leaked["selected"], [])
@@ -233,7 +233,7 @@ class RetrievalScopeTests(_TempStore):
         self.assertIn("capture time unknown", store.observation_context_block(selection))
 
     def test_fault_replacing_capture_time_with_arrival_order_is_detected(self):
-        with patch.object(store_observations, "_supplied_capture_fields", lambda e: {}):
+        with patch.object(store_rows, "_supplied_capture_fields", lambda e: {}):
             store.record_observation(_exchange('{"state": "placed"}', captured_at=200.0))
             store.record_observation(_exchange('{"state": "new"}', captured_at=100.0))
         selection = self._select(_exchange('{"state": "shipped"}', captured_at=300.0))

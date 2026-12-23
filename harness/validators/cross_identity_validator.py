@@ -70,6 +70,7 @@ from typing import TYPE_CHECKING, Any
 from harness import access_control_gate, identity_compare, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .impact_count import ImpactCount, count_rest, counting_enabled
 from .readiness_rules import cross_identity as _cross_identity_readiness
 
 if TYPE_CHECKING:
@@ -146,6 +147,11 @@ _ADMIN_NAMESPACE = re.compile(
 _PRIVILEGED_ROLE = re.compile(
     r"admin|administrator|superuser|root|manager|supervisor|staff|operator|"
     r"moderator|sysadmin", re.IGNORECASE)
+
+
+# Measured impact: of the other identities whose read was answered, those that crossed.
+IMPACT_BOLA = "other identities read the object without entitlement"
+IMPACT_BFLA = "non-privileged identities obtained the admin function's privileged response"
 
 
 def is_admin_namespaced(url: str) -> bool:
@@ -658,28 +664,42 @@ class CrossIdentityValidator(Validator):
         excluded (an admin reaching an admin function is expected). Confirms only
         that unambiguous case; if every non-admin identity is denied, the control
         held (not_confirmed). A driver over _admin_baseline, _bfla_match and
-        _bfla_verdict."""
+        _bfla_verdict; a confirmation then counts the rest (_count_identities)."""
         if self._reached(anon):
             return self._skip(fc, "the admin-namespaced endpoint is reachable ANONYMOUSLY -- that is a "
                                   "missing-authentication issue (auth_bypass), not a function-level "
                                   "authorization bypass; not this leg's confirmation")
         admin_probe = await self._admin_baseline(exchange, idents)
         have_admin_baseline = admin_probe is not None and self._reached(admin_probe)
+        baseline = admin_probe if have_admin_baseline else None
         tally = _ReadTally()
-        for ident in idents[:self.max_identities]:
-            if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
-                continue  # an admin reaching an admin function is expected, not a bypass
+        pool = [i for i in idents[:self.max_identities] if not _PRIVILEGED_ROLE.search(i.get("role", "") or "")]
+        for n, ident in enumerate(pool):
             attempt = await self._tally_read(exchange.url, ident, tally)
             if attempt is None:
                 continue
             if self._reached(attempt):
-                confirmed = self._bfla_match(fc, exchange, ident, attempt, anon,
-                                             admin_probe if have_admin_baseline else None, tally)
+                confirmed = self._bfla_match(fc, exchange, ident, attempt, anon, baseline, tally)
                 if confirmed is not None:
-                    return confirmed
+                    return await self._count_identities(
+                        exchange.url, pool[n + 1:], tally, confirmed, IMPACT_BFLA,
+                        lambda who, read: self._reached(read) and self._bfla_match(
+                            fc, exchange, who, read, anon, baseline, tally) is not None)
             else:
                 tally.rejects += 1
         return self._bfla_verdict(fc, exchange, tally, have_admin_baseline)
+
+    async def _count_identities(self, url: str, rest: list, tally: "_ReadTally",
+                                confirmed: ValidationResult, unit: str, is_hit) -> ValidationResult:
+        """The measured impact of `confirmed` (active mode only): each identity in `rest` reads `url`,
+        `is_hit` judges it; trials are the reads answered, and an errored or unsent read ends the count."""
+        if not counting_enabled(self.run_context):
+            return confirmed
+        return (await count_rest(
+            ImpactCount(unit, hits=1, trials=tally.considered), rest,
+            lambda ident: self._tally_read(url, ident, tally), is_hit,
+            lambda: (f"a read was not sent ({tally.unsent_why})" if tally.unsent
+                     else f"a read failed ({tally.last_error})" if tally.errored else ""))).stamp(confirmed)
 
     async def _admin_baseline(self, exchange: HttpExchange, idents: list):
         """The first privileged identity's reached read of the function, else None."""
@@ -1212,9 +1232,10 @@ class CrossIdentityValidator(Validator):
     async def _bola_reads(self, read: "_ReadCase", anon, tally: "_ReadTally") -> ValidationResult | None:
         """Each distinct identity's read compared with the capture and the
         anonymous baseline; the first confirmed crossing, else None (`tally` holds
-        the counts)."""
+        the counts); a crossing by the other identity then counts the rest."""
         candidate = identity_compare.Probe(read.exchange.response_status or 0, read.exchange.response_body or "")
-        for ident in read.distinct[:self.max_identities]:
+        pool = read.distinct[:self.max_identities]
+        for n, ident in enumerate(pool):
             attempt = await self._tally_read(read.exchange.url, ident, tally)
             if attempt is None:
                 continue
@@ -1222,12 +1243,25 @@ class CrossIdentityValidator(Validator):
                 "authorization_boundary_compare", False, candidate, candidate, attempt, anon)
             if ev.verdict == identity_compare.Verdict.CONFIRMED:
                 crossing = await self._bola_crossing(read, ident, ev, attempt, anon, tally)
+                if crossing is not None and self._bola_hit(read, anon, ident, attempt):
+                    return await self._count_identities(
+                        read.exchange.url, pool[n + 1:], tally, crossing, IMPACT_BOLA,
+                        lambda who, got: self._bola_hit(read, anon, who, got))
                 if crossing is not None:
                     return crossing
                 continue
             if ev.verdict == identity_compare.Verdict.REJECTED:
                 tally.rejects += 1
         return None
+
+    def _bola_hit(self, read: "_ReadCase", anon, ident: dict, attempt) -> bool:
+        """`ident`'s read matches the capture, anonymous denied, and ownership does not entitle it."""
+        import harness.principals as _pr
+        ex = read.exchange
+        captured = identity_compare.Probe(ex.response_status or 0, ex.response_body or "")
+        ev = identity_compare.evaluate("authorization_boundary_compare", False, captured, captured, attempt, anon)
+        return (ev.verdict == identity_compare.Verdict.CONFIRMED and self._ownership_decision(
+            _principal_for(ident), ex.url, ex.method) == _pr.AuthzDecision.UNAUTHORIZED)
 
     async def _bola_crossing(self, read: "_ReadCase", ident: dict, ev, attempt, anon,
                              tally: "_ReadTally") -> ValidationResult | None:

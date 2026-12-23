@@ -28,6 +28,12 @@ Every violation that existed when its rule was added is listed in
 tools/import_rules_allowed.txt. A violation not in that file fails; an entry that no
 longer occurs is reported (delete it). The numbers may not grow past CEILINGS; lower
 a ceiling whenever a cut shrinks its number.
+
+A cycle kept on purpose is named in the layers file's [named cycles] section, one line
+per cycle: its members (short names, without `harness.`), " -- ", and why a cut would
+cost more than it gives. The cycle numbers leave out a cycle whose members are exactly
+a named line; once it gains or loses a member it counts again, and a named line that
+matches no cycle is reported (update or delete it).
 """
 from __future__ import annotations
 
@@ -47,6 +53,8 @@ LAYERS_FILE = Path(__file__).with_name("import_rules_layers.txt")
 # Not checked as sources: tests and test fixtures may import anything.
 EXEMPT_SOURCES = ("harness.test_*", "harness.*.test_*", "harness.testing_fixtures*")
 
+NAMED_CYCLES = "named cycles"   # the layers-file section of cycles kept on purpose
+
 LAYER_RULE = "layers"
 UNMAPPED_RULE = "unmapped-module"
 
@@ -63,7 +71,7 @@ RULES: list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = [
 # import_time_cycle only those that run when the module is imported. validators_base_loads
 # includes read_bodies (stdlib-only read-shape rules cross_identity_validator imports,
 # which validators/__init__ loads through registry).
-CEILINGS = {"largest_cycle": 8, "import_time_cycle": 1, "validators_base_loads": 6}
+CEILINGS = {"largest_cycle": 1, "import_time_cycle": 1, "validators_base_loads": 6}
 
 # Import modes: every import; every import but `if TYPE_CHECKING:` ones (what can run);
 # only those that run when the module is imported.
@@ -167,8 +175,10 @@ class LayerMap:
     """The layers of tools/import_rules_layers.txt, lowest first, and the module
     names and patterns of each."""
 
-    def __init__(self, layers: list[str], lines: list[tuple[str, str]]):
+    def __init__(self, layers: list[str], lines: list[tuple[str, str]],
+                 named_cycles: list[tuple[frozenset[str], str]] | None = None):
         self.layers = layers
+        self.named_cycles = list(named_cycles or [])
         self.rank = {name: i for i, name in enumerate(layers)}
         self.exact: dict[str, str] = {}
         self.patterns: list[tuple[str, str]] = []
@@ -184,20 +194,31 @@ class LayerMap:
     def parse(cls, text: str) -> LayerMap:
         layers: list[str] = []
         lines: list[tuple[str, str]] = []
+        named: list[tuple[frozenset[str], str]] = []
+        in_named = False
         for number, raw in enumerate(text.splitlines(), 1):
             line = raw.split("#", 1)[0].strip()
             if not line:
                 continue
             if line.startswith("[") and line.endswith("]"):
                 name = line[1:-1].strip()
+                in_named = name == NAMED_CYCLES
+                if in_named:
+                    continue
                 if not name or name in layers:
                     raise ValueError(f"line {number}: empty or repeated layer [{name}]")
                 layers.append(name)
+            elif in_named:
+                members, sep, reason = line.partition(" -- ")
+                names = frozenset(f"harness.{m}" for m in members.split())
+                if not sep or not reason.strip() or len(names) < 2:
+                    raise ValueError(f"line {number}: a named cycle is '<two or more modules> -- <reason>'")
+                named.append((names, reason.strip()))
             elif not layers:
                 raise ValueError(f"line {number}: {line!r} comes before the first [layer]")
             else:
                 lines.append((line, layers[-1]))
-        return cls(layers, lines)
+        return cls(layers, lines, named)
 
     @classmethod
     def load(cls, path: Path = LAYERS_FILE) -> LayerMap:
@@ -308,9 +329,11 @@ def components(g: dict[str, set[str]]) -> list[list[str]]:
     return sorted(found, key=lambda c: (-len(c), c))
 
 
-def largest_cycle(g: dict[str, set[str]]) -> int:
-    """Size of the largest strongly connected component."""
-    comps = components(g)
+def largest_cycle(g: dict[str, set[str]], named: Iterable[frozenset[str]] = ()) -> int:
+    """Size of the largest strongly connected component whose members are not exactly
+    one of the `named` cycles."""
+    keep = set(named)
+    comps = [c for c in components(g) if frozenset(c) not in keep]
     return len(comps[0]) if comps else (1 if g else 0)
 
 
@@ -361,6 +384,7 @@ def cycle_report(layer_map: LayerMap, out=print) -> None:
     def kind(src: str, dst: str) -> str:
         return edge_kind(src, dst, g_run, g_imp)
 
+    reasons = dict(layer_map.named_cycles)
     for label, g in (("every import", g_all), ("import-time imports", g_imp)):
         comps = components(g)
         out(f"== cycles, {label}: sizes {[len(c) for c in comps]}")
@@ -368,8 +392,10 @@ def cycle_report(layer_map: LayerMap, out=print) -> None:
             members = set(comp)
             edges = [(s, d) for s in comp for d in sorted(g[s] & members)]
             kinds = {k: sum(1 for s, d in edges if kind(s, d) == k) for k in ("top", "local", "type")}
+            reason = reasons.get(frozenset(comp))
             out(f"-- {len(comp)} modules, {len(edges)} edges ({kinds['top']} top, {kinds['local']} local,"
-                f" {kinds['type']} type): {' '.join(_short(m) for m in comp)}")
+                f" {kinds['type']} type): {' '.join(_short(m) for m in comp)}"
+                + (f"\n   named: {reason}" if reason else ""))
         cuts = greedy_cuts(g)
         if cuts:
             out(f"-- edges that split the largest cycle most, cut in this order ({label}):")
@@ -415,12 +441,15 @@ def read_allowed() -> set[str]:
     return {line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")}
 
 
-def check(found: set[str], allowed: set[str], numbers: dict[str, int]) -> tuple[list[str], list[str]]:
+def check(found: set[str], allowed: set[str], numbers: dict[str, int],
+          stale_named: Iterable[frozenset[str]] = ()) -> tuple[list[str], list[str]]:
     """(failures, notes): a violation not allowed and a number past its ceiling fail;
-    an allowed entry that no longer occurs is a note."""
+    an allowed entry or a named cycle that no longer occurs is a note."""
     failures = [f"NEW VIOLATION {v}" for v in sorted(found - allowed)]
     failures += [f"CEILING EXCEEDED {k}={v} > {CEILINGS[k]}" for k, v in numbers.items() if v > CEILINGS[k]]
     notes = [f"stale allowed entry (no longer occurs, delete it): {v}" for v in sorted(allowed - found)]
+    notes += [f"stale named cycle (no cycle has exactly these members, update or delete it): "
+              f"{' '.join(sorted(_short(m) for m in names))}" for names in stale_named]
     return failures, notes
 
 
@@ -437,12 +466,13 @@ def main(argv: list[str] | None = None) -> int:
         cycle_report(layer_map)
         return 0
     g = graph()
-    numbers = {"largest_cycle": largest_cycle(g),
-               "import_time_cycle": largest_cycle(graph(mode=IMPORT_TIME)),
+    named = [names for names, _reason in layer_map.named_cycles]
+    numbers = {"largest_cycle": largest_cycle(g, named),
+               "import_time_cycle": largest_cycle(graph(mode=IMPORT_TIME), named),
                "validators_base_loads": validators_base_loads()}
     found = violations(g, layer_map)
     print(f"source_modules={len(g)} " + " ".join(f"{k}={v}" for k, v in numbers.items())
-          + f" violations={len(found)}")
+          + f" violations={len(found)} named_cycles={len(named)}")
     if args.metrics:
         return 0
     if args.write_baseline:
@@ -453,7 +483,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {len(found)} entries to {ALLOWED_FILE.name}")
         return 0
 
-    failures, notes = check(found, read_allowed(), numbers)
+    present = {frozenset(c) for c in components(g)}
+    failures, notes = check(found, read_allowed(), numbers, [n for n in named if n not in present])
     for line in failures + notes:
         print(line)
     return 1 if failures else 0

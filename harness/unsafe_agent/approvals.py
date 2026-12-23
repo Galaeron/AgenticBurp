@@ -35,11 +35,17 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlsplit
 
-from harness.unsafe_agent.gates import ToolDecision
+
+class ToolDecision(str, Enum):
+    ALLOW = "allow"
+    CONFIRM = "confirm"
+    DENY = "deny"
+
 
 _STRICTNESS = {ToolDecision.ALLOW: 0, ToolDecision.CONFIRM: 1, ToolDecision.DENY: 2}
 _RULE_KEYS = frozenset({"tool", "method", "path_prefix", "argv_prefix", "decision", "name"})

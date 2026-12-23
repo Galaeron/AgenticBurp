@@ -9,7 +9,10 @@ the leg is the first validator class, in ENGAGEMENT_ORDER, whose
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+
+from .base import class_key
 
 
 @dataclass(frozen=True)
@@ -17,7 +20,10 @@ class LabelRule:
     """A validator's declaration of the free-text labels it confirms on the
     engagement path. A lower-cased label matches when it contains any `phrases`
     entry, contains every word of some `together` group, equals one of `exact`,
-    or matches `pattern`; and contains none of `excludes`."""
+    or matches `pattern`; and contains none of `excludes`. Its class_key matches
+    the same way against the declaration keyed with class_key, as
+    Validator.applies matches both forms, so "SQL-Injection" and "sql_injection"
+    reach a declared "sql injection"."""
     phrases: tuple[str, ...] = ()
     together: tuple[tuple[str, ...], ...] = ()
     exact: frozenset[str] = frozenset()
@@ -26,13 +32,21 @@ class LabelRule:
     extra: object = field(default=None, compare=False)   # callable(low) -> bool
 
     def matches(self, low: str) -> bool:
-        if any(x in low for x in self.excludes):
+        # Both passes always run: a label already in key form ("weak_token") must
+        # still reach a spaced declaration ("weak token") through the keyed pass.
+        # An exclude in either form excludes the label from both passes.
+        key = class_key(low)
+        if any(x in low or class_key(x) in key for x in self.excludes):
             return False
-        return (any(p in low for p in self.phrases)
-                or any(all(w in low for w in group) for group in self.together)
-                or low in self.exact
-                or (self.pattern is not None and bool(self.pattern.search(low)))
-                or (self.extra is not None and bool(self.extra(low))))
+        return self._matches(low, str) or self._matches(key, class_key)
+
+    def _matches(self, text: str, norm: Callable[[str], str]) -> bool:
+        """`text` against the declaration with every declared string passed through `norm`."""
+        return (any(norm(p) in text for p in self.phrases)
+                or any(all(norm(w) in text for w in group) for group in self.together)
+                or text in {norm(e) for e in self.exact}
+                or (self.pattern is not None and bool(self.pattern.search(text)))
+                or (self.extra is not None and bool(self.extra(text))))
 
 
 # Engagement legs by the factory name of the validator that runs them, in match

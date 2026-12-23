@@ -51,8 +51,7 @@ class PairingCallerTests(unittest.TestCase):
         # overrides, no live ephemeral-token lockfile.
         from harness import config_model, server
         config = config_model.load_config(local_path=Path(self.tmp.name) / "absent.yaml").data
-        config_model.deep_merge(config, {"server": {"host": "127.0.0.1", "auth_token": "synthetic-r02-token",
-                                                    "require_read_auth": True}})
+        config_model.deep_merge(config, {"server": {"host": "127.0.0.1", "auth_token": "synthetic-r02-token"}})
         app = server.create_app(config, orchestrator=FakePassiveOrchestrator(config),
                                 publish_token=lambda token: False)
         self.srv = app.state.harness_server

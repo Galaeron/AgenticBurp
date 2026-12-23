@@ -63,6 +63,22 @@ class _RetryBudgetSettings(_BaseModel):
                                                     allow_inf_nan=False)
 
 
+class _UnsafeAgentLimits(_BaseModel):
+    # The unsafe agent's limits for the next run: any value above zero, no upper
+    # bound (server_routes_unsafe_agent.set_limits checks them). Unknown keys are refused.
+    model_config = ConfigDict(extra="forbid")
+    max_turns: int | None = Field(None, gt=0, strict=True)
+    max_tokens: int | None = Field(None, gt=0, strict=True)
+    max_sends: int | None = Field(None, gt=0, strict=True)
+    wall_clock_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False)
+    recon_steps: int | None = Field(None, gt=0, strict=True)
+
+
+class _UnsafeAgentSettings(_BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limits: _UnsafeAgentLimits
+
+
 class SettingsRequest(_BaseModel):
     # Global outbound throttle ceiling (requests/sec; 0 = unlimited). None -> leave as-is.
     # Finite and >= 0 (a negative or NaN rate used to become "unlimited").
@@ -83,6 +99,9 @@ class SettingsRequest(_BaseModel):
     # (bool). Enabling sends real exchange content to the cloud model -- see the
     # config.yaml note. Any omitted -> unchanged.
     coordinator: _CoordinatorToggles | None = None
+    # The unsafe agent's limits for the next run (`unsafe_agent.limits.*` over the
+    # config); a run's start body may still set its own.
+    unsafe_agent: _UnsafeAgentSettings | None = None
 
 
 class SelectModelRequest(_BaseModel):
@@ -221,14 +240,15 @@ def _add_settings_read_routes(srv: HarnessServer, router: APIRouter) -> None:
     """The administration routes: /settings."""
     @router.get("/settings")
     async def get_settings(authorization: str | None = Header(default=None)):
-        """Runtime-tunable settings the UI exposes: the global request throttle and
-        the default per-vulnerability retry budget. Reflects the live values, which
-        a request may have changed since startup."""
+        """Runtime-tunable settings the UI exposes: the global request throttle,
+        the default per-vulnerability retry budget and the unsafe agent's limits.
+        Reflects the live values, which a request may have changed since startup."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         from harness import global_throttle
         from harness.target_request_policy import TargetRequestPolicy
         from harness import llm_provider as _llm_provider
+        from harness import server_routes_unsafe_agent as _unsafe_agent
         p = srv.orchestrator.retry_budget_policy
         return {
             'target_policy': TargetRequestPolicy.from_config(srv.orchestrator.config).status(),
@@ -244,6 +264,9 @@ def _add_settings_read_routes(srv: HarnessServer, router: APIRouter) -> None:
             # Cloud-coordinator reasoning seam (Phase 4): whether the iterative agent
             # runs on the cloud model (sends real content off-host).
             "coordinator": srv.orchestrator.cloud_reasoning_state(),
+            # The unsafe agent's limits for the next run: effective (config plus
+            # runtime changes), configured, and each change with its source.
+            "unsafe_agent": _unsafe_agent.limits_state(srv),
             # P2.2: redacted per-role provider diagnostics -- provider name, model,
             # whether a remote provider is configured, and whether its API-key env
             # var is PRESENT (never its value). Lets an operator confirm which
@@ -304,10 +327,16 @@ def _add_settings_update_routes(srv: HarnessServer, router: APIRouter) -> None:
         if req.coordinator is not None and "cloud_reasoning" in req.coordinator.model_fields_set:
             # Cloud-coordinator reasoning seam (Phase 4). In-memory, not persisted.
             changed["coordinator"] = srv.orchestrator.set_cloud_reasoning(req.coordinator.cloud_reasoning)
+        limits = req.unsafe_agent.limits.model_dump(exclude_none=True) if req.unsafe_agent else {}
+        if limits:
+            # Logged with source "settings" and copied into every live unsafe agent
+            # run; applies to the next run.
+            from harness import server_routes_unsafe_agent as _unsafe_agent
+            changed["unsafe_agent"] = _unsafe_agent.set_limits(srv, limits, source="settings")
         if not changed:
             raise HTTPException(status_code=400,
                                 detail="nothing to set: provide throttle_rps, retry_budget, "
-                                       "validators, and/or coordinator")
+                                       "validators, coordinator, and/or unsafe_agent")
         return changed
 
 

@@ -14,18 +14,8 @@ from harness.validators.cors_validator import CorsValidator
 from harness.validators.csp_validator import CspValidator
 from harness.validators.oauth_validator import OAuthValidator
 from harness.validators.header_injection_validator import HeaderInjectionValidator
-from harness.validators.subdomain_takeover_validator import SubdomainTakeoverValidator
 from harness.validators.web_cache_poisoning_validator import WebCachePoisoningValidator
 from harness.validators.recon_validator import ReconValidator
-
-
-class _LoopbackTakeover(SubdomainTakeoverValidator):
-    def __init__(self, url, **kwargs):
-        super().__init__(**kwargs)
-        self.url = url
-
-    def _fingerprint_url(self, host):
-        return self.url
 
 
 async def _probe(name, ctx, base, allowed):
@@ -42,8 +32,6 @@ async def _probe(name, ctx, base, allowed):
     if name == 'header_injection':
         return await HeaderInjectionValidator(run_context=ctx)._probe_param(
             HttpExchange(url=base + '/redirect?next=home', method='GET'), 'next')
-    if name == 'takeover':
-        return await _LoopbackTakeover(base + '/', run_context=ctx)._check_fingerprint('unused.github.io')
     if name == 'web_cache':
         return await WebCachePoisoningValidator(run_context=ctx)._send(base + '/account')
     if name == 'recon':
@@ -51,7 +39,7 @@ async def _probe(name, ctx, base, allowed):
     raise AssertionError(f'Unknown validator case: {name}')
 
 
-CASES = ('cors', 'csp', 'oauth', 'header_injection', 'takeover', 'web_cache', 'recon')
+CASES = ('cors', 'csp', 'oauth', 'header_injection', 'web_cache', 'recon')
 
 
 class ValidatorTransportContractTests(unittest.TestCase):
@@ -84,8 +72,6 @@ class ValidatorTransportContractTests(unittest.TestCase):
             self.assertFalse(result.vulnerable)
             if name == 'oauth' and allowed:
                 self.assertTrue(result.checked)
-            if name == 'takeover' and not allowed:
-                self.assertFalse(result.checked)
 
     def test_allowed_requests_use_exactly_one_send_and_budget(self):
         for name in CASES:

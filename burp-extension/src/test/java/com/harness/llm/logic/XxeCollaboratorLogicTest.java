@@ -3,7 +3,6 @@ package com.harness.llm.logic;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 
 import static com.harness.llm.logic.XxeCollaboratorLogic.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -49,35 +48,5 @@ public final class XxeCollaboratorLogicTest {
         assertTrue(payload.contains("abc123.collaborator.example"));
         assertTrue(payload.contains("<!ENTITY xxe SYSTEM"));
         assertTrue(payload.contains("&xxe;"));
-    }
-
-    @Test
-    @DisplayName("non-XML request -> invalid, not a finding either way")
-    void nonXmlIsInvalid() {
-        Evidence e = evaluate(false, List.of());
-        assertEquals(Verdict.INVALID, e.verdict());
-    }
-
-    @Test
-    @DisplayName("XML request with an observed interaction -> confirmed")
-    void interactionObservedIsConfirmed() {
-        Evidence e = evaluate(true, List.of("DNS"));
-        assertEquals(Verdict.CONFIRMED, e.verdict());
-        assertTrue(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("XML request with no interaction observed -> inconclusive, not proof of safety")
-    void noInteractionIsInconclusive() {
-        Evidence e = evaluate(true, List.of());
-        assertEquals(Verdict.INCONCLUSIVE, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("null interaction list is treated the same as empty")
-    void nullInteractionListIsInconclusive() {
-        Evidence e = evaluate(true, null);
-        assertEquals(Verdict.INCONCLUSIVE, e.verdict());
     }
 }

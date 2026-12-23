@@ -261,7 +261,7 @@ class OwnershipLedger:
         return out
 
     def declare_pattern(self, target_url, method, segments, fact):
-        from harness.protected_routes import _target_of
+        from harness.route_globs import _target_of
         # Exact paths outrank globs, then more literal characters; method wins ties.
         score = (not any('*' in s or s == '{id}' for s in segments),
                  sum(len(s.replace('*', '')) for s in segments),
@@ -290,7 +290,7 @@ class OwnershipLedger:
         reference's application, path and method."""
         if not self._patterns:
             return []
-        from harness.protected_routes import _target_of, _path_matches
+        from harness.route_globs import _target_of, _path_matches
         match = re.match(r"run:[^|]*\|app:([^|]*)\|tenant:[^|]*\|resource:(.*)", object_ref)
         if not match:
             return []

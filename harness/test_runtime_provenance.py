@@ -47,8 +47,7 @@ class RuntimeProvenanceTests(_RunCase, unittest.TestCase):
 
         base = load_config(local_path=Path(__file__).with_name("no-such-local-config.yaml"))
         cfg = copy.deepcopy(base.data)
-        cfg.setdefault("server", {}).update(auth_token="synthetic-provenance-token",
-                                            require_read_auth=True)
+        cfg.setdefault("server", {}).update(auth_token="synthetic-provenance-token")
         app = server.create_app(cfg, orchestrator=NS(), publish_token=lambda token: False)
         client = TestClient(app, base_url="http://localhost")
         self.addCleanup(client.close)

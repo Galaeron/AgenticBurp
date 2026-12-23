@@ -24,7 +24,8 @@ import json
 import sys
 from pathlib import Path
 
-from harness.unsafe_agent import MODES, UnsafeAgentRefused, run_unsafe_agent
+from harness.unsafe_agent.precondition import UnsafeAgentRefused
+from harness.unsafe_agent.run import MODES, run_unsafe_agent
 
 EXIT_REFUSED = 2
 EXIT_PAUSED = 3

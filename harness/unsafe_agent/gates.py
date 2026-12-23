@@ -14,29 +14,29 @@ rules (approvals.py) can only make a state stricter. Each decision is logged
 with its actor, the rule it matched and its answer, and handed to the sink
 (the run's ledger) when one is set.
 
-Budgets. Turns, model tokens, sends (500 by default) and wall-clock seconds.
+Budgets. Turns, model tokens, sends and wall-clock seconds (with the recon step
+count, the settings `unsafe_agent.limits.*`; Limits.from_settings reads them).
 The last `wrap_up_turns` turns, and the last `wrap_up_seconds`, are a reserve:
 in it the agent may only propose leads and finish, so a run always ends with
 time to prove what it found.
 """
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Any
+
+from harness.unsafe_agent import approvals
+from harness.unsafe_agent.approvals import ToolDecision
 
 RECON, ACTIVE = "recon", "active"
 PHASES = (RECON, ACTIVE)
 
-DEFAULT_MAX_SENDS = 500
-
-
-class ToolDecision(str, Enum):
-    ALLOW = "allow"
-    CONFIRM = "confirm"
-    DENY = "deny"
+# The budgets the settings (`unsafe_agent.limits.*`) and a run's start body set;
+# the wrap-up reserve stays the agent's own.
+SETTABLE_LIMITS = ("max_turns", "max_tokens", "max_sends", "wall_clock_seconds", "recon_steps")
 
 
 # An approver: an object with `ask(request)` (approvals.CliApprover,
@@ -97,7 +97,6 @@ class ToolGate:
     async def decide(self, tool: str, args: dict, *, agent: str, base_method: str = "",
                      base_url: str = "") -> str:
         """"" when the call may run, else the refusal."""
-        from harness.unsafe_agent import approvals
         state = self.classify(tool, args, base_method=base_method)
         request = approvals.request_of(tool, args, agent=agent, base_method=base_method,
                                        base_url=base_url)
@@ -147,24 +146,41 @@ class ToolGate:
 
 @dataclass(frozen=True)
 class Limits:
+    """A run's budgets. The field defaults equal the config_model defaults of
+    `unsafe_agent.limits.*`; a run's limits come from from_settings, which reads
+    the configured values (any value above zero, no upper bound)."""
     max_turns: int = 40
     max_tokens: int = 400_000
-    max_sends: int = DEFAULT_MAX_SENDS
+    max_sends: int = 500
     wall_clock_seconds: float = 1800.0
     wrap_up_turns: int = 2
     wrap_up_seconds: float = 120.0
     recon_steps: int = 12
 
     @classmethod
-    def from_mapping(cls, values: dict | None) -> "Limits":
+    def from_settings(cls, config: Any, overrides: dict | None = None) -> "Limits":
+        """The configured `unsafe_agent.limits` of `config` (typed settings, a
+        LoadedConfig or a dict), with `overrides` (a run's own values) over them."""
+        from harness import config_model
+        section = config_model.section_of(config, "unsafe_agent").limits
+        base = cls(**{name: getattr(section, name) for name in SETTABLE_LIMITS})
+        return cls.from_mapping(overrides, base=base)
+
+    @classmethod
+    def from_mapping(cls, values: dict | None, *, base: "Limits | None" = None) -> "Limits":
+        """`base` (default: the field defaults) with `values` over it. A settable
+        budget must be above zero; the wrap-up reserve may be zero."""
         values = dict(values or {})
         unknown = set(values) - set(cls.__dataclass_fields__)
         if unknown:
             raise ValueError(f"unknown unsafe agent limits {sorted(unknown)}")
-        limits = cls(**values)
+        limits = dataclasses.replace(base or cls(), **values)
         for name in cls.__dataclass_fields__:
-            if getattr(limits, name) < 0:
-                raise ValueError(f"unsafe agent limit {name} is negative")
+            value = getattr(limits, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+                raise ValueError(f"unsafe agent limit {name} must be a number")
+            if value < 0 or (value == 0 and name in SETTABLE_LIMITS):
+                raise ValueError(f"unsafe agent limit {name} must be above zero")
         return limits
 
 

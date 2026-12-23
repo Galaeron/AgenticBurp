@@ -30,7 +30,12 @@ import java.util.function.Supplier;
  * nothing to start: enabling it stays in config.local.yaml on the harness. The target is the
  * acknowledged one, shown read-only. The capture source is either the Burp items sent here with
  * "Send to Unsafe agent tab" (only items on the target are kept; the tab says how many were
- * dropped) or an earlier unsafe agent run id. Limits can only lower the agent's caps.
+ * dropped) or an earlier unsafe agent run id.
+ *
+ * <p>Limits. The server's limits (GET /settings, "unsafe_agent") are shown and edited here; Apply
+ * sends the changed ones with POST /settings and they apply to the next run. Any value above zero is
+ * accepted, with no upper bound. When the harness cannot be reached the tab says so and shows no
+ * numbers. A run may set its own limits (blank keeps the server's).
  *
  * <p>While a run is live the tab polls its status: phase, budgets used / cap, pause cause and leads
  * by tier (confirmed first; unsafe-reproduced is below confirmed and never counted as confirmed).
@@ -39,15 +44,9 @@ import java.util.function.Supplier;
  */
 public final class UnsafeAgentPanel extends JPanel {
 
-    /** The agent's own caps (harness unsafe_agent gates.Limits defaults); the server re-checks every value. */
-    static final Map<String, Double> CAPS = new LinkedHashMap<>();
-    static {
-        CAPS.put("max_turns", 40.0);
-        CAPS.put("max_tokens", 400_000.0);
-        CAPS.put("max_sends", 500.0);
-        CAPS.put("wall_clock_seconds", 1800.0);
-        CAPS.put("recon_steps", 12.0);
-    }
+    /** The limits the server reports and a run may set (their values come from the server). */
+    static final List<String> LIMIT_NAMES = List.of("max_turns", "max_tokens", "max_sends",
+            "wall_clock_seconds", "recon_steps");
     private static final java.util.Set<String> WHOLE = java.util.Set.of("max_turns", "max_tokens", "max_sends", "recon_steps");
     static final String[] MODES = {"single", "wave", "parallel"};
     private static final int MAX_TEXT = 2000;
@@ -75,6 +74,13 @@ public final class UnsafeAgentPanel extends JPanel {
     private final JComboBox<String> modeCombo = new JComboBox<>(MODES);
     private final JTextField modelField = new JTextField("", 16);
     private final Map<String, JTextField> limitFields = new LinkedHashMap<>();
+    /** The server's limits as last read; null when they could not be read. */
+    private Map<String, Double> serverLimits;
+    /** Why serverLimits is null. */
+    private String limitsProblem = "not read yet";
+    private final Map<String, JTextField> serverLimitFields = new LinkedHashMap<>();
+    private final JLabel serverLimitsLabel = new JLabel();
+    private final JButton applyLimitsBtn = new JButton("Apply server limits");
     private final JButton startBtn = new JButton("Start unsafe agent");
     private final JTextArea statusArea = area();
     private final DefaultListModel<String> approvalRows = new DefaultListModel<>();
@@ -126,14 +132,27 @@ public final class UnsafeAgentPanel extends JPanel {
         north.add(row(new JLabel("Capture source:"), fromSelection, clear, fromRun, captureRunField));
         north.add(row(captureLabel));
         north.add(row(new JLabel("Mode:"), modeCombo, new JLabel("Local model (blank: harness default):"), modelField));
+        JButton reloadLimits = new JButton("Reload");
+        reloadLimits.addActionListener(e -> refreshLimits());
+        applyLimitsBtn.addActionListener(e -> applyLimitsClicked());
+        List<Component> server = new ArrayList<>();
+        server.add(new JLabel("Server limits (next run):"));
         List<Component> limits = new ArrayList<>();
-        limits.add(new JLabel("Limits (blank keeps the cap; only lower):"));
-        for (Map.Entry<String, Double> cap : CAPS.entrySet()) {
+        limits.add(new JLabel("This run's limits (blank keeps the server's):"));
+        for (String name : LIMIT_NAMES) {
+            JTextField s = new JTextField("", 7);
+            serverLimitFields.put(name, s);
+            server.add(new JLabel(name));
+            server.add(s);
             JTextField f = new JTextField("", 6);
-            limitFields.put(cap.getKey(), f);
-            limits.add(new JLabel(cap.getKey() + " \u2264 " + number(cap.getValue())));
+            limitFields.put(name, f);
+            limits.add(new JLabel(name));
             limits.add(f);
         }
+        server.add(applyLimitsBtn);
+        server.add(reloadLimits);
+        north.add(row(server.toArray(new Component[0])));
+        north.add(row(serverLimitsLabel));
         north.add(row(limits.toArray(new Component[0])));
         north.add(row(startBtn));
         add(north, BorderLayout.NORTH);
@@ -161,6 +180,7 @@ public final class UnsafeAgentPanel extends JPanel {
         add(all, BorderLayout.CENTER);
         renderAvailability();
         renderRun();
+        renderLimits();
     }
 
     private static JTextArea area() {
@@ -184,6 +204,7 @@ public final class UnsafeAgentPanel extends JPanel {
     /** Shows the unsafe-mode status the harness reported at the last Test Connection
      * (LLM Harness tab); the server checks it again on every call. */
     public void refreshStatus() {
+        refreshLimits();
         if (synchronous) { applyStatus(readStatus()); return; }
         new SwingWorker<UnsafeModeStatus, Void>() {
             @Override protected UnsafeModeStatus doInBackground() { return readStatus(); }
@@ -334,9 +355,9 @@ public final class UnsafeAgentPanel extends JPanel {
         return req;
     }
 
-    /** Why `text` is not a valid lowered limit `name`, or null. */
+    /** Why `text` is not a valid limit `name` (a number above zero; whole for counts), or null.
+     * There is no upper bound. */
     static String limitProblem(String name, String text) {
-        double cap = CAPS.get(name);
         double v;
         try {
             v = Double.parseDouble(text);
@@ -344,9 +365,104 @@ public final class UnsafeAgentPanel extends JPanel {
             return name + " must be a number";
         }
         if (Double.isNaN(v) || Double.isInfinite(v) || v <= 0) return name + " must be above 0";
-        if (v > cap) return name + " can only lower the cap: at most " + number(cap);
         if (WHOLE.contains(name) && v != Math.floor(v)) return name + " must be a whole number";
+        if (WHOLE.contains(name) && v > Long.MAX_VALUE) return name + " is too large to send";
         return null;
+    }
+
+    // -- the server's limits -------------------------------------------------------
+
+    /** Reads the server's limits (GET /settings) and shows them, or says they cannot be read. */
+    public void refreshLimits() {
+        if (synchronous) { applyLimits(readLimits()); return; }
+        new SwingWorker<Object, Void>() {
+            @Override protected Object doInBackground() { return readLimits(); }
+            @Override protected void done() {
+                try { applyLimits(get()); } catch (Exception e) { applyLimits(e); }
+            }
+        }.execute();
+    }
+
+    private Object readLimits() {
+        try {
+            return client.unsafeAgentLimits();
+        } catch (Exception e) {
+            return e;
+        }
+    }
+
+    /** `result`: the server's limits block, or the exception reading it. */
+    private void applyLimits(Object result) {
+        if (result instanceof com.google.gson.JsonObject block) {
+            Map<String, Double> values = new LinkedHashMap<>();
+            com.google.gson.JsonObject limits = block.getAsJsonObject("limits");
+            for (String name : LIMIT_NAMES) {
+                JsonElement e = limits.get(name);
+                if (e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) values.put(name, e.getAsDouble());
+            }
+            serverLimits = values.size() == LIMIT_NAMES.size() ? values : null;
+            limitsProblem = serverLimits == null ? "the harness reported incomplete limits" : null;
+        } else {
+            serverLimits = null;
+            Throwable t = result instanceof Throwable th ? th : null;
+            limitsProblem = "the harness could not be reached ("
+                    + clean(t == null || t.getMessage() == null ? "no reply" : t.getMessage()) + ")";
+        }
+        renderLimits();
+    }
+
+    private void renderLimits() {
+        for (String name : LIMIT_NAMES) {
+            JTextField f = serverLimitFields.get(name);
+            f.setText(serverLimits == null ? "" : number(serverLimits.get(name)));
+            f.setEnabled(serverLimits != null);
+        }
+        applyLimitsBtn.setEnabled(serverLimits != null);
+        serverLimitsLabel.setText(serverLimits == null
+                ? "Server limits unavailable: " + limitsProblem + "; no values shown."
+                : "Server limits (from the harness): " + describe(serverLimits)
+                  + ". Any value above 0; applies to the next run.");
+    }
+
+    private static String describe(Map<String, Double> values) {
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Double> e : values.entrySet()) parts.add(e.getKey() + " " + number(e.getValue()));
+        return String.join(", ", parts);
+    }
+
+    /** The server limits the operator changed, typed for the server (whole numbers as integers);
+     * null when a value is invalid (the reason is shown). */
+    Map<String, Number> changedServerLimits() {
+        Map<String, Number> changed = new LinkedHashMap<>();
+        for (String name : LIMIT_NAMES) {
+            String text = serverLimitFields.get(name).getText().trim();
+            String problem = text.isEmpty() ? name + " must be above 0" : limitProblem(name, text);
+            if (problem != null) {
+                out.setText("Nothing was sent: " + problem);
+                return null;
+            }
+            double v = Double.parseDouble(text);
+            if (serverLimits != null && v == serverLimits.get(name)) continue;
+            changed.put(name, WHOLE.contains(name) ? (Number) (long) v : (Number) v);
+        }
+        return changed;
+    }
+
+    void applyLimitsClicked() {
+        if (serverLimits == null) {
+            out.setText("Nothing was sent: the server's limits could not be read (" + limitsProblem + ").");
+            return;
+        }
+        Map<String, Number> changed = changedServerLimits();
+        if (changed == null) return;
+        if (changed.isEmpty()) {
+            out.setText("Nothing was sent: no server limit changed.");
+            return;
+        }
+        dispatch("Applying server limits...", () -> {
+            com.google.gson.JsonObject block = client.setUnsafeAgentLimits(changed);
+            return () -> { applyLimits(block); out.setText("Server limits changed for the next run: " + changed + "."); };
+        });
     }
 
     void startClicked() {
@@ -634,6 +750,9 @@ public final class UnsafeAgentPanel extends JPanel {
     JButton startButton() { return startBtn; }
     JButton approveButton() { return approveBtn; }
     JTextField limitField(String name) { return limitFields.get(name); }
+    JTextField serverLimitField(String name) { return serverLimitFields.get(name); }
+    String serverLimitsText() { return serverLimitsLabel.getText(); }
+    JButton applyLimitsButton() { return applyLimitsBtn; }
     JTextField steerInput() { return steerField; }
     JRadioButton runSourceButton() { return fromRun; }
     JTextField captureRunInput() { return captureRunField; }

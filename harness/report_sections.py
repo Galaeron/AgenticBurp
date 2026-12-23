@@ -298,3 +298,43 @@ def closing_lines(routed: RoutedFindings, tested_clean: list[dict] | None) -> li
     if r.appendix:
         lines.extend(rg._render_scanner_appendix(r.appendix))
     return lines
+
+
+def _cell(value) -> str:
+    return str(value if value is not None else "").replace("|", "\\|").replace("\n", " ")
+
+
+def gap_feedback_lines(gap_feedback: dict | None, *, limit: int = 50) -> list[str]:
+    """The coverage gap feed (the coverage section's `gap_feedback`): the gaps fed back
+    to the worklist with their outcome, the gaps not fed with the reason, and the cap.
+    No lines when the run had no gap."""
+    gf = gap_feedback if isinstance(gap_feedback, dict) else {}
+    fed = [g for g in gf.get("fed") or [] if isinstance(g, dict)]
+    not_fed = [g for g in gf.get("not_fed") or [] if isinstance(g, dict)]
+    if not fed and not not_fed:
+        return []
+    lines = ["## Coverage Gaps Fed Back", "",
+             f"_Untested cells left after the coverage pass: {len(fed)} fed to one more worklist "
+             f"sweep (cap {gf.get('cap')} per run), {len(not_fed)} not fed; "
+             f"{gf.get('still_untested', 0)} fed gap(s) still untested._", ""]
+    if fed:
+        lines += ["| Identity | Endpoint | Check | Outcome | Status after | Worklist | Reason |",
+                  "|---|---|---|---|---|---|---|"]
+        lines += ["| " + " | ".join(_cell(g.get(k)) for k in (
+            "identity", "endpoint", "check", "outcome", "status_after", "worklist", "reason")) + " |"
+            for g in fed[:limit]]
+        if len(fed) > limit:
+            lines.append(f"_... {len(fed) - limit} more fed gap(s)._")
+        lines.append("")
+    if not_fed:
+        by_reason = gf.get("not_fed_by_reason") or {}
+        lines.append("**Not fed (reason x count):** " + ", ".join(
+            f"{_cell(reason)} x{count}" for reason, count in sorted(by_reason.items())))
+        lines.append("")
+        lines += ["| Identity | Endpoint | Check | Status | Reason |", "|---|---|---|---|---|"]
+        lines += ["| " + " | ".join(_cell(g.get(k)) for k in (
+            "identity", "endpoint", "check", "status", "reason")) + " |" for g in not_fed[:limit]]
+        if len(not_fed) > limit:
+            lines.append(f"_... {len(not_fed) - limit} more gap(s) not fed._")
+        lines.append("")
+    return lines

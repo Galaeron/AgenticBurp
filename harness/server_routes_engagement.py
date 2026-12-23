@@ -30,7 +30,7 @@ def _declarations_target(host: str, base_url: str) -> tuple[str, int]:
     """(host, effective port) the saved declarations are keyed on, from base_url,
     after checking the route host names the same host."""
     from urllib.parse import urlsplit
-    from harness.protected_routes import _target_of
+    from harness.route_globs import _target_of
     target = _target_of(base_url or "")
     if target is None:
         raise HTTPException(status_code=400, detail="base_url has no resolvable host and port")

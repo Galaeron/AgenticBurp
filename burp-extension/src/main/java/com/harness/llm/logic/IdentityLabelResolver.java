@@ -8,7 +8,7 @@ import java.util.Map;
  * given a set of candidate exchange fingerprints and the sessions known
  * for the current host, produce a display label for each candidate.
  *
- * Deliberately Montoya-free (see IdentityCompareLogic's docstring for
+ * Deliberately Montoya-free (see IdentityCandidateResolver's docstring for
  * why this project keeps decision logic separate from Montoya-dependent
  * I/O) -- this class takes plain fingerprints/strings in, plain strings
  * out, so it can be unit-tested in an environment with no Montoya jar

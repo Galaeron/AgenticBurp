@@ -715,7 +715,7 @@ public class HarnessClient {
      * All named identities registered via POST /identities -- see
      * identity.Identity. Used to populate the "which identity is this
      * session" picker when registering a new session, and to resolve
-     * IdentityCompareLogic's picker labels alongside sessionsForHost().
+     * identityCompare()'s picker labels alongside sessionsForHost().
      */
     public List<IdentityInfo> listIdentities() throws HarnessException {
         HttpRequest req = newRequestBuilder("/identities", Duration.ofSeconds(timeoutSeconds))
@@ -755,7 +755,7 @@ public class HarnessClient {
     /**
      * Registers a session linking `exchangeHash` (the same SHA-256
      * fingerprint ValidationExecutor.exchangeFingerprint() computes --
-     * see IdentityCompareLogic's docstring for the verified match
+     * see ExchangeFingerprint for the verified match
      * between this and harness/planner.py::exchange_fingerprint()) to
      * an existing identity. This is the write side that makes
      * sessionsForHost() return anything at all -- without a caller of
@@ -892,6 +892,39 @@ public class HarnessClient {
         java.util.Map<String, Object> body = new java.util.HashMap<>();
         body.put("validators", validators);
         return postJson("/settings", body, shortTimeout());
+    }
+
+    /** GET /settings -- the unsafe agent's limits block: {limits (effective: config plus
+     * runtime changes), configured, changes}. Throws when the harness is unreachable or
+     * reports no limits, so a caller never shows numbers the server did not just give. */
+    public com.google.gson.JsonObject unsafeAgentLimits() throws HarnessException {
+        return unsafeAgentBlock(getSettings());
+    }
+
+    /** POST /settings {"unsafe_agent": {"limits": ...}} -- change the server's unsafe agent
+     * limits for the next run (any value above zero; no upper bound). A 422 carries the
+     * server's reason. Returns the updated limits block. */
+    public com.google.gson.JsonObject setUnsafeAgentLimits(java.util.Map<String, Number> limits)
+            throws HarnessException {
+        java.util.Map<String, Object> body = java.util.Map.of("unsafe_agent", java.util.Map.of("limits", limits));
+        HttpRequest req = newRequestBuilder("/settings", shortTimeout())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(body))).build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() == 422) throw unsafeAgentRejection(422, resp.body());
+        if (resp.statusCode() != 200) throw httpFailure(resp.statusCode());
+        return unsafeAgentBlock(responseObject(resp.body()));
+    }
+
+    private static com.google.gson.JsonObject unsafeAgentBlock(com.google.gson.JsonObject settings)
+            throws HarnessException {
+        var block = settings == null ? null : settings.get("unsafe_agent");
+        if (block == null || !block.isJsonObject() || !block.getAsJsonObject().has("limits")
+                || !block.getAsJsonObject().get("limits").isJsonObject()) {
+            throw failed("malformed", "the harness reports no unsafe agent limits");
+        }
+        return block.getAsJsonObject();
     }
 
     /** POST /identities/session-headers -- supply ANOTHER identity's real session

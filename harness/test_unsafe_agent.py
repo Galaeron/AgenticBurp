@@ -12,8 +12,8 @@ import unittest
 from harness import config_model
 from harness.unsafe_agent import http_send, precondition
 from harness.unsafe_agent.executor import TOOLS, Executor, StepContext
-from harness.unsafe_agent.gates import (ACTIVE, Budgets, Limits, PhaseGate, ToolDecision,
-                                        ToolGate)
+from harness.unsafe_agent.approvals import ToolDecision
+from harness.unsafe_agent.gates import ACTIVE, Budgets, Limits, PhaseGate, ToolGate
 from harness.unsafe_agent.loop import fenced
 from harness.unsafe_agent.loop_control import (AxisLedger, Progress, ReconBudget, axes_of,
                                                check_replan, fingerprint)
@@ -327,6 +327,22 @@ class ExecutorTests(unittest.TestCase):
         proven = run(ex.prove_all())
         self.assertEqual(proven[0].state, "lead")
         self.assertTrue(proven[0].counterevidence)
+
+    def test_prove_all_keeps_harness_controls_in_the_traffic_log(self):
+        from unittest import mock
+        from harness import lead_proof
+        ex, _, ref = _executor()
+        run(ex.execute("propose_lead", {"vulnerability_class": "sqli",
+                                        "url": f"https://{HOST}/items?id=7", "baseline_ref": ref[:12]}))
+        seen = {}
+
+        async def prove(lead, **kwargs):
+            seen.update(kwargs)
+            return lead
+        with mock.patch.object(lead_proof, "prove", prove):
+            run(ex.prove_all())
+        # A route-2 control the harness sends is stored, so its ref lands in control_artifact_ids.
+        self.assertEqual(seen["record_exchange"], ex.traffic.add)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,8 @@ from __future__ import annotations
 import logging
 from urllib.parse import urlsplit
 from harness.principals import OwnershipLedger, OwnershipFact
-from harness.protected_routes import parse_pattern, _parse_host_key, _target_of, _key_matches
+from harness.protected_routes import parse_pattern, _parse_host_key, _key_matches
+from harness.route_globs import _target_of
 
 log = logging.getLogger(__name__)
 

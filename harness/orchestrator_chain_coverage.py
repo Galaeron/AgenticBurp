@@ -96,6 +96,7 @@ class ChainCoverageMixin:
                 # applicable leg-backed cell, recording the real leg status.
                 drive = _CoverageDrive(self, args, disc, legs, wl, cov)
                 await drive.run(coverage_kwargs)
+                await self._coverage_step_gap_feed(args, disc, wl, cov)
             else:
                 cov.coverage = coverage_tracker.build_coverage(disc.state, args.roles,
                                                                investigated_keys=cov.investigated_keys)
@@ -127,6 +128,53 @@ class ChainCoverageMixin:
                 "coverage", time.monotonic() + self.coverage_drive_seconds + cov._coverage_rollover,
                 clamp=bool(cov._coverage_rollover))
         disc._instr.phases.set_budget("coverage_drive", disc._budget_left(cov._coverage_deadline))
+
+    async def _coverage_step_gap_feed(self, args: EngagementArgs, disc: DiscoveryOut, wl: WorklistOut,
+                                      cov: CoverageOut) -> None:
+        """Feed the drive's gap cells (coverage_tracker_gaps) back to the worklist: one
+        bounded sweep over the endpoints they name, through the run's worklist sweep, so
+        nothing is sent on a new path. Passive mode, a spent request budget, a passed
+        deadline or a refusal keeps a gap reported, not fed; a gap is fed once per run.
+        The coverage section's `gap_feedback` lists what was fed with its outcome and what
+        was not, with the reason. A run with no gap is left as it was."""
+        from harness import coverage_tracker
+        from harness import coverage_tracker_gaps as gaps
+        if not cov._coverage_trackers or not isinstance(cov.coverage, dict):
+            return
+        tracker = cov._coverage_trackers[-1]
+        picked = gaps.select_gaps(
+            tracker, active=bool(getattr(self.validator_registry, "active_enabled", False)),
+            budget_left=getattr(disc._run_budget, "remaining", None), already_fed=tracker.gap_fed)
+        fed, not_fed = picked["fed"], picked["not_fed"]
+        if not (fed or not_fed or picked["already_fed"]):
+            return
+        deadline = disc._investigation_deadline
+        if fed and deadline is not None and time.monotonic() >= deadline:
+            not_fed, fed = not_fed + gaps.deferred(fed, gaps.NOT_FED_TIME), []
+        if fed:
+            tracker.gap_fed.update((g["identity"], g["endpoint"], g["check"]) for g in fed)
+            sweep: dict = {}
+            try:
+                outs, found = await wl._investigate(disc.state, args.roles, deadline=deadline,
+                                                    only=gaps.endpoints_of(fed), summary_out=sweep)
+            except Exception as e:  # boundary: error recorded in the result's errors
+                log.warning("investigate_engagement: coverage gap feed failed: %s", e)
+                disc._errors.append({"phase": "coverage_gap_feed", "error": f"{type(e).__name__}: {e}"})
+                outs, found = [], []
+            for o in outs:
+                o["gap_feed"] = True
+            wl.outcomes.extend(outs)
+            wl.all_findings.extend(found)
+            # The sweep's shape legs report verdicts, not findings, for a clean run:
+            # record them on the fed cells so a clean sweep reads as not_detected.
+            recorded = gaps.record_fed_legs(tracker, fed, sweep.get("legs") or [])
+            cov.coverage = coverage_tracker.refresh_after_retry_rounds(
+                tracker, cov.coverage, disc.state, args.roles, investigated_keys=cov.investigated_keys,
+                recorded=recorded)
+            fed = gaps.fed_outcomes(tracker, fed, outs, sweep.get("skipped") or [])
+            log.info("investigate_engagement: coverage gap feed -- %d gap(s) fed, %d still untested",
+                     len(fed), sum(1 for g in fed if g["outcome"] == "still_untested"))
+        cov.coverage["gap_feedback"] = gaps.report(gaps.GAP_FEED_CAP, fed, not_fed, picked["already_fed"])
 
     def _coverage_step_checkpoint(self, disc: DiscoveryOut, cov: CoverageOut) -> dict:
         """The drive's tracker/checkpoint keywords. A caller's checkpoint wins; otherwise

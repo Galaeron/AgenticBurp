@@ -151,7 +151,8 @@ class ReplayRouteTests(unittest.TestCase):
         send = _reproducing_send()
         proven = _prove(_lead(), registry=_Registry([]), unsafe_on=True, send=send)
         self.assertEqual(proven.state, UNSAFE_REPRODUCED)
-        self.assertEqual(len(send.calls), 2 * lead_proof.DEFAULT_ROUNDS)
+        # Baseline, proof and the harness-built control, every round.
+        self.assertEqual(len(send.calls), 3 * lead_proof.DEFAULT_ROUNDS)
         self.assertEqual(proven.proof["verdict"], "inconclusive", "never a confirming proof")
         self.assertEqual(proven.proof["measured_impact"].split(" ")[:3], ["2", "of", "2"])
 
@@ -203,6 +204,173 @@ class ReplayRouteTests(unittest.TestCase):
                       fetch_blob=_Blobs(foreign, PROOF_DOC))
         self.assertEqual(lead.state, TIER_LEAD)
         self.assertIn("not the lead's shop.test", " ".join(lead.counterevidence))
+
+
+POST_URL = "http://shop.test/cart"
+POST_BASE = {"url": POST_URL, "method": "POST",
+             "request_headers": {"Content-Type": "application/x-www-form-urlencoded",
+                                 "Content-Length": "16", "Cookie": "sid=abc; lang=en"},
+             "request_body": "qty=1&item=mug%201", "response_status": 200,
+             "response_headers": {}, "response_body": "<p>1 mug in cart</p>"}
+# The proof changes qty and adds a debug header: two differing parts.
+POST_PROOF = dict(POST_BASE, request_body="qty=-5&item=mug%201",
+                  request_headers=dict(POST_BASE["request_headers"], **{"X-Debug": "1",
+                                                                       "Content-Length": "17"}),
+                  response_body="<p>refund issued: -5 mugs</p>")
+
+
+def _post_lead(**kw) -> leads.Lead:
+    fields = dict(vulnerability_class="business logic", url=POST_URL, method="POST",
+                  parameter_location="body", parameter_name="qty",
+                  baseline_ref=_blob(POST_BASE)[0], proof_ref=_blob(POST_PROOF)[0],
+                  claimed_oracle="refund issued")
+    fields.update(kw)
+    return leads.Lead(**fields)
+
+
+class _TargetSend:
+    """A target stand-in for the POST lead: the oracle shows when qty is negative
+    (`leaky_control` makes it show whenever X-Debug is set, so the control leaks).
+    `budget` sends are allowed; past it every send is refused, as the run's cap does."""
+    def __init__(self, *, leaky_control: bool = False, budget: int = 99,
+                 refuse_control: bool = False):
+        self.leaky, self.budget, self.refuse_control, self.calls = leaky_control, budget, refuse_control, []
+
+    async def __call__(self, request: dict) -> dict:
+        if len(self.calls) >= self.budget:
+            raise RuntimeError("refused: the run's send budget is spent")
+        if self.refuse_control and "qty=1&" in (request["body"] or "") and "X-Debug" in request["headers"]:
+            raise RuntimeError("refused: write not approved")
+        self.calls.append(request)
+        debug = "X-Debug" in request["headers"]
+        if "qty=-" in (request["body"] or "") or (self.leaky and debug):
+            return {"response_status": 200, "response_body": "<p>refund issued</p>"}
+        return {"response_status": 200, "response_body": "<p>1 mug in cart</p>"}
+
+
+def _prove_post(lead=None, **kw):
+    kw.setdefault("fetch_blob", _Blobs(POST_BASE, POST_PROOF))
+    kw.setdefault("unsafe_on", True)
+    return asyncio.run(lead_proof.prove(lead or _post_lead(), **kw))
+
+
+def _req(doc: dict) -> dict:
+    return lead_proof._request_of(doc)
+
+
+class HarnessControlTests(unittest.TestCase):
+    def test_the_control_differs_from_the_proof_only_in_the_mutated_part(self):
+        base, proof = _req(POST_BASE), _req(POST_PROOF)
+        parts, why = lead_proof.mutated_parts(_post_lead(), base, proof)
+        self.assertEqual((parts, why), ([("body", "qty")], ""))
+        control = lead_proof.control_request(base, proof, parts)
+        c_parts, p_parts = lead_proof.request_parts(control), lead_proof.request_parts(proof)
+        self.assertEqual([k for k in set(c_parts) | set(p_parts) if c_parts.get(k) != p_parts.get(k)],
+                         [("body", "qty")])
+        self.assertEqual(control["body"], "qty=1&item=mug%201")
+        self.assertEqual(control["method"], "POST", "a write proof keeps a write control")
+        self.assertEqual(control["headers"]["X-Debug"], "1", "the proof's other changes stay")
+        self.assertNotIn("Content-Length", control["headers"])
+
+    def test_query_json_cookie_and_header_parts_are_restored_alone(self):
+        cases = [
+            ({"url": "http://a.test/p?x=1&id=2&y=3", "headers": {}, "body": None},
+             {"url": "http://a.test/p?x=1&id=2%27&y=3", "headers": {}, "body": None},
+             "query", "id", "http://a.test/p?x=1&id=2&y=3"),
+            ({"url": "http://a.test/p", "headers": {}, "body": '{"role": "user", "n": 1}'},
+             {"url": "http://a.test/p", "headers": {}, "body": '{"role": "admin", "n": 1}'},
+             "json", "role", None),
+            ({"url": "http://a.test/p", "headers": {"Cookie": "sid=1; uid=7"}, "body": None},
+             {"url": "http://a.test/p", "headers": {"Cookie": "sid=1; uid=8"}, "body": None},
+             "cookie", "uid", None),
+            ({"url": "http://a.test/p", "headers": {"X-User": "7"}, "body": None},
+             {"url": "http://a.test/p", "headers": {"X-User": "8"}, "body": None},
+             "header", "X-User", None),
+        ]
+        for base, proof, location, name, url in cases:
+            with self.subTest(location=location):
+                base, proof = dict(base, method="GET"), dict(proof, method="GET")
+                lead = _lead(parameter_location=location, parameter_name=name)
+                parts, _ = lead_proof.mutated_parts(lead, base, proof)
+                self.assertEqual(len(parts), 1)
+                control = lead_proof.control_request(base, proof, parts)
+                self.assertEqual(lead_proof.request_parts(control), lead_proof.request_parts(base))
+                if url:
+                    self.assertEqual(control["url"], url)
+
+    def test_a_control_that_holds_gives_unsafe_reproduced_with_control_evidence(self):
+        send, kept = _TargetSend(), []
+
+        def record(doc):
+            kept.append(doc)
+            return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+
+        lead = _prove_post(send=send, record_exchange=record)
+        self.assertEqual(lead.state, UNSAFE_REPRODUCED)
+        self.assertEqual(len(send.calls), 3 * lead_proof.DEFAULT_ROUNDS,
+                         "every control send goes through the given (budgeted) send")
+        controls = [a for a in lead.attempts if a.get("control")]
+        self.assertEqual([a["control"] for a in controls], ["held", "held"])
+        self.assertFalse(any(a["control_oracle_present"] for a in controls))
+        self.assertEqual(len(lead.proof["control_artifact_ids"]), 1)
+        self.assertEqual(kept[0]["request_body"], "qty=1&item=mug%201")
+        self.assertIn("held in 2 of 2 rounds", lead.proof["observed_result"])
+        self.assertEqual(lead.proof["counterevidence"], ["no coded validator judged this lead"])
+        self.assertEqual(lead.proof["verdict"], "inconclusive", "still never a confirmation")
+
+    def test_a_control_that_shows_the_oracle_is_not_reproduced(self):
+        lead = _prove_post(send=_TargetSend(leaky_control=True))
+        self.assertEqual(lead.state, TIER_LEAD)
+        said = " ".join(lead.counterevidence)
+        self.assertIn("showed the proof's result (the claimed oracle)", said)
+        self.assertIn("not reproduced", said)
+        self.assertIn("oracle present", said)
+
+    def test_a_status_only_lead_whose_control_shows_the_status_is_not_reproduced(self):
+        # GET lead with no oracle: a target that fails on any quote, even the control's header.
+        proof = dict(PROOF_DOC, request_headers={"X-Trace": "'"})
+        fetch = _Blobs(BASE_DOC, proof)
+        lead = _lead(proof_ref=_blob(proof)[0], claimed_oracle="", quotes=())
+
+        async def send(request):
+            bad = "'" in request["url"] or "'" in str(request["headers"])
+            return PROOF_DOC if bad else BASE_DOC
+
+        lead = asyncio.run(lead_proof.prove(lead, unsafe_on=True, send=send, fetch_blob=fetch))
+        self.assertEqual(lead.state, TIER_LEAD)
+        self.assertIn("control status 500", " ".join(lead.counterevidence))
+
+    def test_a_refused_control_keeps_todays_tier_with_the_reason(self):
+        send = _TargetSend(refuse_control=True)
+        lead = _prove_post(send=send)
+        self.assertEqual(lead.state, UNSAFE_REPRODUCED)
+        self.assertEqual(len(send.calls), 4, "one refusal ends the control for this lead")
+        self.assertIn("write not approved", lead.proof["limitation"])
+        self.assertIn("no harness-built control exchange held in every round: the control "
+                      "send was refused or failed", " ".join(lead.proof["counterevidence"]))
+
+    def test_a_spent_budget_on_the_control_keeps_todays_tier_with_the_reason(self):
+        send = _TargetSend(budget=5)  # round two's control is the sixth send
+        lead = _prove_post(send=send)
+        self.assertEqual(lead.state, UNSAFE_REPRODUCED)
+        self.assertEqual(len(send.calls), 5)
+        self.assertIn("held in 1 of 2 rounds", lead.proof["observed_result"])
+        self.assertIn("send budget is spent", lead.proof["limitation"])
+
+    def test_an_unnamed_mutated_part_sends_no_control_and_says_why(self):
+        send = _TargetSend()
+        lead = _prove_post(_post_lead(parameter_location="", parameter_name=""), send=send)
+        self.assertEqual(lead.state, UNSAFE_REPRODUCED)
+        self.assertEqual(len(send.calls), 4, "no control was built, so none was sent")
+        self.assertIn("differs from the baseline in 2 parts", lead.proof["limitation"])
+
+    def test_route_one_is_unchanged_and_sends_no_control(self):
+        send = _reproducing_send()
+        lead = _prove(_lead(), registry=_Registry([_Validator("confirmed")]), unsafe_on=True,
+                      send=send)
+        self.assertEqual(lead.state, TIER_CONFIRMED)
+        self.assertEqual(send.calls, [])
+        self.assertEqual(lead.proof["control_artifact_ids"], ["c-art"])
 
 
 class StateChangeTests(unittest.TestCase):

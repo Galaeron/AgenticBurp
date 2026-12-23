@@ -167,6 +167,10 @@ class OllamaClient(_ContextWindowGuard):
     Minimal wrapper around Ollama's /api/chat endpoint.
     Docs: https://github.com/ollama/ollama/blob/main/docs/api.md
     """
+    # Calls sent to a cloud model, and the secrets redacted from their prompts
+    # (class defaults; _redact_for_cloud counts per instance).
+    model_cloud_call_count = 0
+    model_cloud_redacted_count = 0
 
     def __init__(self, base_url: str, timeout_seconds: float = 120.0,
                  num_ctx: int | None = None, seed: int | None = None,
@@ -366,11 +370,14 @@ class OllamaClient(_ContextWindowGuard):
                            "output_capped": self.model_output_capped_count,
                            "output_capped_retried": self.model_output_capped_retry_count,
                            "output_capped_recovered": self.model_output_capped_recovered_count,
-                           "cloud_refused": self.model_cloud_refused_count},
+                           "cloud_refused": self.model_cloud_refused_count,
+                           "cloud_calls": self.model_cloud_call_count,
+                           "cloud_redacted": self.model_cloud_redacted_count},
                 # Which wire protocol served the run, and its output cap.
                 "backend": {"api": self.api, "max_output_tokens": self.max_output_tokens,
                             "reasoning_effort": self.reasoning_effort,
-                            "allow_cloud_models": self.allow_cloud_models},
+                            "allow_cloud_models": self.allow_cloud_models,
+                            "cloud_redaction": True},
                 # Whether this run measured reasoning mode: the configured
                 # setting plus the calls that actually sent think on.
                 "think": {**think_setting(self.think),
@@ -479,10 +486,21 @@ class OllamaClient(_ContextWindowGuard):
                 event_type="cloud_model_refused", message=str(err), severity="warning", run_id=run_id)
         raise err
 
+    def _redact_for_cloud(self, system_prompt, user_prompt) -> tuple:
+        """The prompt pair with cookies, tokens and the run's session secrets
+        replaced (cloud_redaction); counted for the run's metrics."""
+        from harness import cloud_redaction
+        system_prompt, user_prompt, counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
+        self.model_cloud_call_count += 1
+        self.model_cloud_redacted_count += sum(counts.values())
+        return system_prompt, user_prompt
+
     async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None,
                     stage: str = UNLABELLED, breaker=None):
         """Keep consumption independent of successful JSON parsing."""
         self._refuse_cloud_model(model, getattr(breaker, "run_id", "") or "")
+        if is_cloud_model(model):
+            system_prompt, user_prompt = self._redact_for_cloud(system_prompt, user_prompt)
         started = time.monotonic()
         self.model_attempted_count += 1
         row = self._stage_row(stage)

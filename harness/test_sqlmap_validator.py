@@ -649,8 +649,12 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
         self.assertTrue(result.confirmed)
         self.assertIn("body:email", result.summary)
         # The reversed repeat sends the pair again in reverse order; then the run
-        # replays the original value as the proof baseline (Ticket 6).
-        self.assertEqual([status for _, status in login.answers], [200, 401, 401, 200, 200])
+        # replays the original value as the proof baseline (Ticket 6). Active mode
+        # then compares the remaining parameter (password, hashed: no flip) for the
+        # measured impact only.
+        self.assertEqual([status for _, status in login.answers],
+                         [200, 401, 401, 200, 200, 401, 401])
+        self.assertEqual((result.impact_hits, result.impact_trials), (1, 2))
 
     async def test_control_a_parameterized_login_with_the_same_accounts_is_not_confirmed(self):
         login = _SqliteLogin(self._ACCOUNTS, parameterized=True)

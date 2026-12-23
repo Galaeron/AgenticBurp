@@ -33,6 +33,7 @@ throughout the rest of this project:
 """
 
 from __future__ import annotations
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,8 @@ from harness.effort import CallKind, EffortLedger
 from harness.engagement import normalize_path
 from harness.categories import canonicalize
 from harness.writeups import _remediation_for
+
+log = logging.getLogger("harness.report_generator")
 
 if TYPE_CHECKING:
     from harness.config_settings import ReportingSettings
@@ -352,7 +355,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                               engagement_id: str | None = None,
                               captured_principal: str | None = None,
                               scanner_overlap_appendix: bool = False,
-                              tested_clean: list[dict] | None = None) -> str:
+                              tested_clean: list[dict] | None = None, gap_feedback: dict | None = None) -> str:
     """
     Build a submission-ready Markdown report from store.all_host_findings()
     -shaped dicts (or anything with the same keys). Chain hypotheses
@@ -404,6 +407,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     `tested_clean`: the precise negatives (report_negatives.tested_clean_entries).
     When given, a "Tested Clean" section lists them, and a report with zero
     findings states that as its result. None (the default) renders neither.
+    `gap_feedback`: the run's coverage gap feed (report_sections.gap_feedback_lines).
     """
     from harness import report_sections as rs
     generated_at = generated_at or datetime.now(timezone.utc)
@@ -418,7 +422,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     lines.extend(rs.unconfirmed_lines(routed.unconfirmed, recon_map))
     lines.extend(rs.chain_lines(routed.chains))
     lines.extend(rs.leads_lines(routed.leads_bucket, recon_map))
-    lines.extend(rs.closing_lines(routed, tested_clean))
+    lines.extend(rs.closing_lines(routed, tested_clean) + rs.gap_feedback_lines(gap_feedback))
 
     # Include metadata/headlines and chain sections in the shared export policy.
     return security.sanitize_text("\n".join(lines))
@@ -777,6 +781,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         captured_principal=captured_principal,
         scanner_overlap_appendix=reporting.scanner_overlap_appendix,
         tested_clean=_tested_clean_for(host, findings),
+        gap_feedback=_gap_feedback_for(host, config),
     )
     from harness import access_matrix, app_map, lead_tiers, run_handoff
     # Each section is "" unless its report option is on. The UNSAFE MODE banner
@@ -789,6 +794,18 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
             + run_handoff.report_section(host, config)
             + app_map.report_section(host, config=config, engagement_id=engagement_id)
             + evidence_bundle.digest_footer(evidence_bundle.current_evidence_digest()))
+
+
+def _gap_feedback_for(host: str, config: Any) -> dict | None:
+    """The newest run handoff's coverage gap feed for `host`, or None."""
+    from harness import run_handoff
+    try:
+        handoff = run_handoff.latest_for_host(host, run_handoff.output_dir_for(config)).get("handoff")
+    except Exception as exc:  # boundary: logged; the report renders without the section
+        log.warning("gap feedback for the report failed (%s)", type(exc).__name__)
+        return None
+    gap_feedback = (handoff or {}).get("coverage_gap_feedback")
+    return gap_feedback if isinstance(gap_feedback, dict) else None
 
 
 def _tested_clean_for(host: str, findings: list[dict]) -> list[dict]:

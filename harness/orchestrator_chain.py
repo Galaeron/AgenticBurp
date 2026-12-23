@@ -519,7 +519,7 @@ class ChainMixin(
         if ledger is not None:
             return ledger
         from urllib.parse import urlsplit
-        from harness.protected_routes import _target_of
+        from harness.route_globs import _target_of
         origin = (urlsplit(base_url).scheme.lower(), _target_of(base_url))
         cached = getattr(run_context, "_declared_ownership", None)
         cached = cached if isinstance(cached, dict) else {}

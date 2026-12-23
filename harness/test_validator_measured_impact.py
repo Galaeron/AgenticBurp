@@ -1,6 +1,11 @@
 """Measured impact on validator results: which legs count a set they send in full
 (impact_hits of impact_trials, with a unit) and why every other leg leaves 0.
 
+sqli, IDOR and cross-identity decide their verdict at the first hit, then (active
+mode only) keep going over the candidates they already enumerated, within every
+cap, and count (validators/impact_count.py). A cap or gate refusal ends the count
+("counted until ..."), never the verdict; passive mode sends nothing new.
+
 A leg measures impact only when its confirm path sends a counted set whatever
 each answer is (a burst, every query parameter, every candidate host, a whole
 wrong-password run), so the denominator is what it sent and the hits can be
@@ -32,7 +37,13 @@ MEASURED = {
     "business_flow_validator": "concurrent settlements accepted",
     "rate_limit_validator": "wrong-password logins answered with no throttle or lockout",
     "header_injection_validator": "query parameters injected a response header",
-    "subdomain_takeover_validator": "candidate hosts matched an unclaimed-resource fingerprint",
+    # Counted past the first hit (impact_count.ImpactCount); a second unit in brackets.
+    "sqlmap": "reported injection points reproduced by the harness "
+              "(boolean probe: parameters answered a stable truth-value differential)",
+    "idor_read_validator": "foreign ids returned another account's protected object",
+    "cross_identity_validator": "other identities read the object without entitlement "
+                                "(BFLA: non-privileged identities obtained the admin function's "
+                                "privileged response)",
 }
 
 _FIRST_HIT = "its confirm path returns at the first hit, so the sends before it are no denominator"
@@ -50,7 +61,6 @@ NOT_MEASURED = {
     "command_injection_validator": _FIRST_HIT,
     "content_exposure_validator": _ONE_PROBE,
     "cors_validator": _CHECKS,
-    "cross_identity_validator": _FIRST_HIT,
     "crypto_validator": _CHECKS,
     "csp_validator": _CHECKS,
     "csrf_validator": _ONE_PROBE,
@@ -61,7 +71,6 @@ NOT_MEASURED = {
     "exposure_leads": _FIRST_HIT,
     "file_upload_validator": _ONE_PROBE,
     "http_request_smuggling_validator": _FIRST_HIT,
-    "idor_read_validator": _FIRST_HIT,
     "jwt_forge_validator": _FIRST_HIT,
     "nosql_validator": _FIRST_HIT,
     "oauth_validator": _CHECKS,
@@ -72,11 +81,10 @@ NOT_MEASURED = {
     "reset_token_validator": _NEVER,
     "security_headers_validator": _CHECKS,
     "sequence_validator": _ONE_PROBE,
-    "sqlmap": (_FIRST_HIT + "; its reproduction replicates must all hit, so hits equal trials by "
-               "construction"),
     "ssrf_validator": _FIRST_HIT,
     "ssti_validator": _FIRST_HIT,
     "stored_xss_validator": _ONE_PROBE,
+    "subdomain_takeover_validator": "it judges one host from DNS and the captured answer; nothing is counted",
     "verb_tamper_validator": _NEVER,
     "verbose_error_validator": _ONE_PROBE,
     "web_cache_poisoning_validator": _NEVER,
@@ -103,10 +111,11 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(set(modules), set(MEASURED) | set(NOT_MEASURED))
         for name, unit in MEASURED.items():
             self.assertTrue(unit, name)
-            self.assertIn("impact_trials=", modules[name], name)
+            self.assertTrue("impact_trials=" in modules[name] or "ImpactCount(" in modules[name], name)
         for name, why in NOT_MEASURED.items():
             self.assertTrue(why, name)
             self.assertNotIn("impact_trials=", modules[name], name)
+            self.assertNotIn("ImpactCount(", modules[name], name)
 
 
 def _proof(result) -> ProofRecord:
@@ -270,11 +279,9 @@ class RateLimitImpactTests(unittest.TestCase):
         self.assertEqual(_counts(result), (0, 0, ""))
 
 
-# ---------------------------------------------------------------- header injection / takeover
+# ---------------------------------------------------------------- header injection
 from harness.validators.header_injection_validator import (  # noqa: E402
     HeaderInjectionTestResult, HeaderInjectionValidator)
-from harness.validators.subdomain_takeover_validator import (  # noqa: E402
-    SubdomainTakeoverValidator, TakeoverTestResult)
 
 
 class ProbeSetImpactTests(unittest.TestCase):
@@ -301,25 +308,340 @@ class ProbeSetImpactTests(unittest.TestCase):
         self.assertEqual(result.status, "not_confirmed", result.summary)
         self.assertEqual(_counts(result), (0, 0, ""))
 
-    def _takeover(self, outcomes):
-        leg = SubdomainTakeoverValidator(run_context=object())
-        checks = [TakeoverTestResult(f"Fingerprint: h{i}", not v, "high" if v else "low", "d", "e",
-                                     vulnerable=v, failure=f)
-                  for i, (v, f) in enumerate(outcomes)]
-        with patch.object(leg, "_extract_candidate_hostnames", return_value=[f"h{i}" for i in range(len(checks))]), \
-                patch.object(leg, "_check_fingerprint", AsyncMock(side_effect=checks)):
-            return asyncio.run(leg.validate(_finding("subdomain_takeover"),
-                                            HttpExchange(url="http://127.0.0.1/", method="GET")))
 
-    def test_takeover_counts_matched_of_answered_hosts(self):
-        result = self._takeover([(True, ""), (False, ""), (False, "timeout")])
+
+# ---------------------------------------------------------------- counted past the first hit
+import re  # noqa: E402
+from urllib.parse import parse_qsl, urlsplit  # noqa: E402
+
+import httpx  # noqa: E402
+
+from harness import identity_compare, identity_headers, principals  # noqa: E402
+from harness.testing_fixtures.fake_run import enclosed_case, register_identities, run_for, use_policy  # noqa: E402
+from harness.validators import impact_count  # noqa: E402
+from harness.validators.cross_identity_validator import (  # noqa: E402
+    IMPACT_BFLA, IMPACT_BOLA, CrossIdentityValidator, _UnsentProbe)
+from harness.validators.idor_read_validator import IMPACT_UNIT, IdorReadValidator  # noqa: E402
+from harness.validators.sqlmap import SqlmapValidator  # noqa: E402
+from harness.validators.sqlmap_probes import IMPACT_PARAMS  # noqa: E402
+
+_CountCase = enclosed_case(["t.test", "localhost"])
+_PASSIVE = {"active_enabled": False, "allow_mutating_replay": False}
+
+
+def _verdict(result):
+    """What the verdict is made of, with the probe's random marker masked."""
+    def mask(text):
+        return re.sub(r"zq[0-9a-f]{8}", "zq*", text or "")
+    return (result.status, result.confidence, mask(result.summary), mask(result.evidence),
+            [mask(c) for c in result.command], bool(result.attack_artifact_id))
+
+
+class _no_counting:
+    """Counting switched off in every leg that counts: the behaviour before it existed."""
+    _USERS = ("sqlmap", "sqlmap_probes", "idor_read_validator", "cross_identity_validator")
+
+    def __init__(self, counting=False):
+        self._patches = [] if counting else [
+            patch(f"harness.validators.{m}.counting_enabled", return_value=False) for m in self._USERS]
+
+    def __enter__(self):
+        for p in self._patches:
+            p.start()
+
+    def __exit__(self, *_exc):
+        for p in self._patches:
+            p.stop()
+
+
+class SqliCountTests(_CountCase, unittest.TestCase):
+    """The boolean probe compares every enumerated parameter after the confirming one."""
+    URL = "http://t.test/items?p0=a&p1=b&p2=c&p3=d"
+
+    def _run(self, injectable, url=URL, run=None, counting=True):
+        sent = []
+
+        async def app(_client, method, url, headers=None, content=None, **_kw):
+            sent.append(url)
+            values = dict(parse_qsl(urlsplit(url).query))
+            body = b"x" * 40
+            for name in injectable:
+                if "'1'='1" in values.get(name, ""):
+                    body = b"x" * 600
+                elif "'1'='2" in values.get(name, ""):
+                    body = b"y" * 10
+            return httpx.Response(200, content=body, request=httpx.Request(method, url))
+        leg = self.leg(SqlmapValidator(binary="sqlmap"))
+        if run is not None:
+            leg.run_context = run
+        with patch("httpx.AsyncClient.request", app), \
+                _no_counting(counting):
+            result = asyncio.run(leg._boolean_probe_fallback(
+                _finding("sqli"), HttpExchange(url=url, method="GET")))
+        return result, sent
+
+    def test_counts_every_parameter_after_the_first_hit(self):
+        result, sent = self._run({"p0", "p2"})
         self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertEqual(_counts(result), (1, 2, MEASURED["subdomain_takeover_validator"]))
+        self.assertEqual(_counts(result), (2, 4, IMPACT_PARAMS))
+        self.assertEqual(_proof(result).measured_impact,
+                         "2 of 4 parameters answered a stable truth-value differential")
+        # 4 + baseline for p0; then p1 (2), p2 (4), p3 (2).
+        self.assertEqual(len(sent), 13)
 
-    def test_takeover_negative_measures_nothing(self):
-        result = self._takeover([(False, ""), (False, "")])
+    def test_verdict_and_first_sends_are_unchanged(self):
+        counted, sent = self._run({"p0", "p2"})
+        before, sent_before = self._run({"p0", "p2"}, counting=False)
+        self.assertEqual(_verdict(counted), _verdict(before))
+        self.assertEqual(_counts(before), (0, 0, ""))
+        self.assertEqual(len(sent_before), 5)
+        self.assertEqual([re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent[:5]],
+                         [re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent_before])
+
+    def test_hits_before_the_first_are_counted_as_misses(self):
+        result, _sent = self._run({"p3"})
+        self.assertEqual(_counts(result), (1, 4, IMPACT_PARAMS))
+
+    def test_the_parameter_cap_bounds_the_count(self):
+        url = "http://t.test/items?" + "&".join(f"p{i}=v" for i in range(8))
+        result, _sent = self._run({f"p{i}" for i in range(8)}, url=url)
+        self.assertEqual(_counts(result), (5, 5, IMPACT_PARAMS))   # _MAX_PROBE_PARAMS
+
+    def test_a_budget_refusal_ends_the_count_not_the_verdict(self):
+        run = run_for(self, ["t.test"], max_requests=7)
+        result, sent = self._run({"p0", "p1", "p2"}, run=run)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        hits, trials, unit = _counts(result)
+        self.assertEqual((hits, trials), (1, 1))
+        self.assertIn("counted until a send was refused or failed", unit)
+        self.assertEqual(len(sent), 7)
+
+    def test_negative_measures_nothing(self):
+        result, _sent = self._run(set())
         self.assertEqual(result.status, "not_confirmed", result.summary)
         self.assertEqual(_counts(result), (0, 0, ""))
+
+    def test_passive_mode_sends_nothing_new(self):
+        use_policy(self, _PASSIVE)
+        counted, sent = self._run({"p0", "p2"})
+        before, sent_before = self._run({"p0", "p2"}, counting=False)
+        self.assertEqual(len(sent), len(sent_before))
+        self.assertEqual(_counts(counted), (0, 0, ""))
+        self.assertEqual(_verdict(counted), _verdict(before))
+
+    def test_a_write_method_sends_nothing_new(self):
+        leg = self.leg(SqlmapValidator(binary="sqlmap"))
+        setup = SimpleNamespace(exchange=HttpExchange(url=self.URL, method="PUT"))
+        count = impact_count.ImpactCount(IMPACT_PARAMS)
+        self.assertFalse(asyncio.run(leg._boolean_probe_count_rest(setup, [("query", "p1")], count)))
+        self.assertEqual(count.trials, 0)
+
+
+class SqlmapPointCountTests(_CountCase, unittest.TestCase):
+    """sqlmap's reported points: each eligible point is reproduced, the count is per point."""
+
+    def _confirm(self, outcomes, counting=True):
+        leg = self.leg(SqlmapValidator(binary="sqlmap"))
+        calls = []
+
+        async def reproduce(_finding, _exchange, point, count):
+            calls.append(point["parameter"])
+            hit = outcomes[point["parameter"]]
+            if hit is None:
+                count.stop("a send was refused or failed (budget)")
+                return None, "x"
+            count.add(hit)
+            return (ValidationResult("sqlmap", "confirmed" if hit else "not_confirmed", "sqli",
+                                     evidence="e"), "a true/false differential")
+        points = [{"place": "query", "parameter": p, "type": "boolean-based blind", "title": "t",
+                   "payload": "id=1 AND 1=1"} for p in outcomes]
+        with patch("harness.validators.sqlmap.parse_injection_points", return_value=points), \
+                patch.object(leg, "_reproduce_point", side_effect=reproduce), \
+                _no_counting(counting):
+            result = asyncio.run(leg._sqlmap_confirmation(
+                _finding("sqli"), HttpExchange(url="http://t.test/i?a=1&b=2&c=3", method="GET"),
+                "sqlmap output", ["sqlmap"]))
+        return result, calls
+
+    def test_counts_every_eligible_point(self):
+        result, calls = self._confirm({"a": True, "b": False, "c": True})
+        self.assertEqual(calls, ["a", "b", "c"])
+        self.assertEqual(_counts(result), (2, 3, MEASURED["sqlmap"].split(" (")[0]))
+
+    def test_a_refusal_ends_the_count(self):
+        result, calls = self._confirm({"a": True, "b": None, "c": True})
+        self.assertEqual(calls, ["a", "b"])
+        self.assertEqual(result.impact_trials, 1)
+        self.assertIn("counted until a send was refused or failed (budget)", result.impact_unit)
+
+    def test_without_counting_the_first_hit_ends_it(self):
+        counted, _ = self._confirm({"a": True, "b": False, "c": True})
+        before, calls = self._confirm({"a": True, "b": False, "c": True}, counting=False)
+        self.assertEqual(calls, ["a"])
+        self.assertEqual(_counts(before), (0, 0, ""))
+        self.assertEqual((counted.status, counted.summary, counted.evidence),
+                         (before.status, before.summary, before.evidence))
+
+
+class IdorCountTests(_CountCase, unittest.TestCase):
+    """Every foreign id after the confirming one is read; the per-finding object cap ends it."""
+    URL = "http://t.test/api/orders/10"
+    ALICE = {"11", "12", "13"}   # declared another account's
+
+    def setUp(self):
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
+
+    def _run(self, run=None, counting=True, candidates=("13",)):
+        sent = []
+
+        async def app(_client, method, url, headers=None, content=None, **_kw):
+            sent.append(url)
+            oid = urlsplit(url).path.rsplit("/", 1)[-1]
+            if "Cookie" not in (headers or {}):
+                return httpx.Response(401, text="", request=httpx.Request(method, url))
+            if oid in {"9", "10", "11", "12", "13"}:
+                return httpx.Response(200, text=f"Order {oid}: item list and address " + oid * 30,
+                                      request=httpx.Request(method, url))
+            return httpx.Response(404, text="Not found", request=httpx.Request(method, url))
+        ledger = principals.OwnershipLedger()
+        for oid in self.ALICE:
+            ledger.declare(f"http://t.test/api/orders/{oid}", owner="alice")
+        ledger.declare("http://t.test/api/orders/9", owner="wiener")
+        leg = self.leg(IdorReadValidator(allowed_hosts=["t.test"], candidate_ids=list(candidates),
+                                         ownership=ledger))
+        if run is not None:
+            leg.run_context = run
+        leg.run_context.sessions.register("wiener", "wiener", {"Cookie": "session=wiener"},
+                                          allowed_origins=["http://t.test"],
+                                          principal=principals.Principal(id="wiener"))
+        exchange = HttpExchange(url=self.URL, method="GET", request_headers={"Cookie": "session=wiener"},
+                                response_status=200)
+        with patch("httpx.AsyncClient.request", app), \
+                _no_counting(counting):
+            result = asyncio.run(leg.validate(_finding("idor"), exchange))
+        return result, sent
+
+    def test_counts_foreign_ids_until_the_object_cap(self):
+        # 11 confirms; 9 is the reader's own (miss); 12 confirms; 13 is over the cap of 3.
+        result, _sent = self._run()
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(_counts(result),
+                         (2, 3, IMPACT_UNIT + " (counted until the foreign-object cap "
+                                              "(foreign_object_cap))"))
+
+    def test_every_candidate_counted_within_the_cap(self):
+        result, _sent = self._run(candidates=())
+        self.assertEqual(_counts(result), (2, 3, IMPACT_UNIT))
+
+    def test_verdict_is_unchanged(self):
+        counted, sent = self._run()
+        before, sent_before = self._run(counting=False)
+        self.assertEqual(_verdict(counted), _verdict(before))
+        self.assertEqual(_counts(before), (0, 0, ""))
+        self.assertEqual(sent[:len(sent_before)], sent_before)
+        self.assertGreater(len(sent), len(sent_before))
+
+    def test_a_budget_refusal_ends_the_count_not_the_verdict(self):
+        # own, absent, 11 + its anonymous control, 9 + control: the read of 12 is refused.
+        result, sent = self._run(run=run_for(self, ["t.test"], max_requests=6))
+        self.assertEqual(result.status, "confirmed", result.summary)
+        hits, trials, unit = _counts(result)
+        self.assertEqual((hits, trials), (1, 2))
+        self.assertIn("counted until GET http://t.test/api/orders/12: refused", unit)
+
+    def test_passive_mode_sends_nothing_new(self):
+        use_policy(self, _PASSIVE)
+        counted, sent = self._run()
+        before, sent_before = self._run(counting=False)
+        self.assertEqual(len(sent), len(sent_before))
+        self.assertEqual(_counts(counted), (0, 0, ""))
+
+
+class _Responder(CrossIdentityValidator):
+    def __init__(self, responder, **kw):
+        super().__init__(**kw)
+        self.responder, self.sent = responder, []
+
+    async def _probe(self, url, headers, session_ref=None):
+        self.sent.append(headers.get("Authorization", "anonymous"))
+        return self.responder(headers)
+
+    async def validate(self, finding, exchange):
+        register_identities(self.run_context, exchange.url)
+        return await super().validate(finding, exchange)
+
+
+class CrossIdentityCountTests(_CountCase, unittest.TestCase):
+    """Every distinct identity after the confirming one reads the object."""
+    DATA = "OWNER-SECRET-DATA-12345 order history and address"
+
+    def setUp(self):
+        identity_headers.clear()
+        self.addCleanup(identity_headers.clear)
+
+    def _bola(self, readers, unsent=(), counting=True):
+        for name in ("bob", "carol", "dave"):
+            identity_headers.set_identity("localhost", name, {"Authorization": f"Bearer {name}"})
+        ledger = principals.OwnershipLedger()
+        ledger.declare("http://localhost/api/tickets/1", owner="alice")
+
+        def respond(headers):
+            who = (headers.get("Authorization") or "").removeprefix("Bearer ")
+            if who in unsent:
+                return _UnsentProbe(0, "", outcome="budget_exhausted")
+            return identity_compare.Probe(*((200, self.DATA) if who in readers else (403, "Forbidden")))
+        leg = self.leg(_Responder(respond, allowed_hosts=["localhost"], ownership=ledger))
+        exchange = HttpExchange(url="http://localhost/api/tickets/1", method="GET", request_headers={},
+                                request_body="", response_status=200, response_headers={},
+                                response_body=self.DATA)
+        with _no_counting(counting):
+            result = asyncio.run(leg.validate(_finding("insecure_direct_object_reference"), exchange))
+        return result, leg.sent
+
+    def test_counts_every_identity_after_the_first_crossing(self):
+        result, sent = self._bola({"bob", "dave"})
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(_counts(result), (2, 3, IMPACT_BOLA))
+        self.assertEqual(sent, ["anonymous", "Bearer bob", "Bearer carol", "Bearer dave"])
+
+    def test_verdict_is_unchanged(self):
+        counted, _ = self._bola({"bob", "dave"})
+        before, sent_before = self._bola({"bob", "dave"}, counting=False)
+        self.assertEqual(_verdict(counted), _verdict(before))
+        self.assertEqual(sent_before, ["anonymous", "Bearer bob"])
+        self.assertEqual(_counts(before), (0, 0, ""))
+
+    def test_an_unsent_read_ends_the_count_not_the_verdict(self):
+        result, sent = self._bola({"bob", "dave"}, unsent={"carol"})
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(_counts(result),
+                         (1, 1, IMPACT_BOLA + " (counted until a read was not sent (budget_exhausted))"))
+        self.assertEqual(sent, ["anonymous", "Bearer bob", "Bearer carol"])
+
+    def test_passive_mode_sends_nothing_new(self):
+        use_policy(self, _PASSIVE)
+        counted, sent = self._bola({"bob", "dave"})
+        self.assertEqual(sent, ["anonymous", "Bearer bob"])
+        self.assertEqual(_counts(counted), (0, 0, ""))
+
+    def test_bfla_counts_every_non_privileged_identity(self):
+        admin = "ADMIN USER LIST: alice, bob, carol, dave, eve, frank ..."
+        identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
+        identity_headers.set_identity("localhost", "dave", {"Authorization": "Bearer dave"}, role="user")
+        identity_headers.set_identity("localhost", "root", {"Authorization": "Bearer root"}, role="admin")
+        ledger = principals.OwnershipLedger()
+        ledger.declare("http://localhost/api/admin/users", shared_with={"root"})
+
+        def respond(headers):
+            if headers.get("Authorization") in ("Bearer carol", "Bearer dave", "Bearer root"):
+                return identity_compare.Probe(200, admin)
+            return identity_compare.Probe(401, "Unauthorized")
+        leg = self.leg(_Responder(respond, allowed_hosts=["localhost"], ownership=ledger))
+        result = asyncio.run(leg.validate(_finding("broken_access_control"), HttpExchange(
+            url="http://localhost/api/admin/users", method="GET", request_headers={}, request_body="",
+            response_status=200, response_headers={}, response_body="")))
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(_counts(result), (2, 2, IMPACT_BFLA))
 
 
 if __name__ == "__main__":

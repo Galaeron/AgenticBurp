@@ -209,9 +209,3 @@ def captured_principal_id(exchange: HttpExchange) -> str:
     finally:
         conn.close()
     return "captured:" + hmac.new(key, json.dumps(credentials).encode(), hashlib.sha256).hexdigest()
-
-
-def _engagement_partition(engagement_id: str) -> str:
-    if not isinstance(engagement_id, str) or len(engagement_id) > 128:
-        raise ValueError("engagement_id must be a string of at most 128 characters")
-    return engagement_id

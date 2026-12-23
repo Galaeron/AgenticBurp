@@ -80,7 +80,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | SESS-03 | Session fixation | V | auth_sequence |
 | SESS-04 | Exposed session variables | A | Tokens in URLs are redacted, never reported |
 | SESS-05 | CSRF | V | `csrf_validator` (catalog says manual; docstring says SESS-09) |
-| SESS-06 | Logout | P | Java plane only: `SessionLifecycleLogic.java` (`execution_planes.py:219`); no Python leg, so no SafetyGate |
+| SESS-06 | Logout | P | Burp plane only: the arm posts the replay, Python judges (`plane_arms.judge_logout_invalidation`); no Python leg, so no SafetyGate |
 | SESS-07 | Session timeout | A | — |
 | SESS-08 | Session puzzling | N | — |
 | SESS-09 | Session hijacking | A | Preconditions only (cookie flags, HSTS) |

@@ -126,7 +126,7 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `POST /findings/suppress` / `DELETE /findings/suppress/{fingerprint}` / `GET /findings/suppressions` | Suppress a finding fingerprint, reverse it, list suppressions |
 | `POST /issues/{host}/merge` / `DELETE /issues/{host}/merge/{source_id}` / `GET /issues/{host}/merges` | Operator override that two issues are one; reverse it; list merges |
 | `GET /findings/{ref}/evidence` | Evidence ledger reconstruction + reproduction recipe |
-| `GET /settings` / `POST /settings` | Runtime toggles: active validation, cross-identity, throttle, cloud reasoning |
+| `GET /settings` / `POST /settings` | Runtime toggles: active validation, cross-identity, throttle, cloud reasoning, unsafe agent limits |
 | `GET /models` / `POST /models/select` | Local and cloud model choices; set the coordinator and agent models |
 | `GET /cache/stats` / `POST /cache/clear` / `POST /cache/enable` / `POST /cache/disable` | Analysis-result cache |
 | `GET /knowledge` / `POST /knowledge` | Retrievable knowledge notes (methodology, house rules, remembered findings) |
@@ -151,6 +151,11 @@ answers 403 unless `unsafe_mode.enabled: true` is set in `harness/config.local.y
 start and end that cover now, and a request whose target host is that target. Auth comes first (401), and starting
 or resuming a run also needs active traffic enabled. A run whose acknowledgement lapses is cancelled on its next
 request. One run at a time per server; runs live in memory, and a paused run's state file stays in `runs.output_dir`.
+A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 400000, `max_sends` 500,
+`wall_clock_seconds` 1800, `recon_steps` 12 by default; any value above zero, no upper bound). `POST /settings`
+`{"unsafe_agent": {"limits": {...}}}` changes them for the next run (logged, and listed in every live run's
+`limit_changes`); `GET /settings` returns `unsafe_agent.limits` (effective), `configured` and `changes`. A start
+body's `limits` override them for that run.
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns
@@ -161,9 +166,13 @@ result only under the plan's current, unconsumed nonce, for a plan that holds no
 `POST /test-plans/{id}/observations` takes the same nonce, executor and binding with one typed
 observation for the plan's capability (e.g. `csp_clickjacking`); the harness judges it with its own
 validator's judge and returns the recorded `{status, confidence, confirmed, summary, evidence}`. Burp makes
-no verdict for those capabilities (review item 12): `/validation-results` takes a verdict only from the arms
-waiting on an owner decision (`plane_observations.VERDICT_POSTERS`), and from any other capability only
-`inconclusive` or `error` (else `observations_required`). A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
+no verdict for any capability: every arm posts observations, and `/validation-results` takes only the
+plumbing statuses `inconclusive` and `error` (else `observations_required`; a Burp jar older than the
+harness, which still posts its own verdicts, gets that 422 and must be upgraded with it). Burp Collaborator
+(`controlled_callback_probe`, `xxe_validation`) runs in active mode only (judged under the policy stored with
+the plan's dispatch, not the live toggle when the observation arrives), and an interaction counts only for
+its own payload id inside its send window; `subdomain_takeover_detection` is passive on both planes (DNS
+CNAME chain plus the captured answer; the local leg sends nothing either). `POST /sessions` returns the new id as both `id` and `session_id`. A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |
 |---|---|
@@ -205,10 +214,10 @@ Any agent not in a family falls back to a solo call. The critique pass and the a
 
 The validators are registered in `ValidatorRegistry.__init__()`, each togglable. Matched to findings via `for_finding()` based on vulnerability class. Categories:
 
-**Passive (no network):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection).
+**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer).
 
 **Active (gated by `validators.active_enabled`):**
-- **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon, subdomain_takeover
+- **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon
 - **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port
 - **Replay/forge:** jwt_forge, sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token
@@ -233,7 +242,7 @@ Java plugin using Burp's Montoya API. Connects to `http://localhost:8787`. Regis
 - **"Harness Tools" tab** -- `HarnessToolsPanel` with model selection, discovery controls, active testing toggles, budget/effort display, tool catalog, confidential scan, activity feed.
 - **Context menu** -- `HarnessContextMenu` for right-click "Send to LLM Harness" from Proxy/Repeater/Target.
 - **`ValidationExecutor`** -- executes test plans returned by the server using Burp's HTTP stack.
-- **`logic/` package** -- the client-side modules: most are per-vulnerability-class deterministic checks (SQLi, XSS, SSRF, XXE, JWT forgery, CSRF, mass assignment, etc.), plus shared identity/URL/pool-comparison helpers (`IdentityCompareLogic`, `UrlIdentifierDiff`, `PoolCandidateResolver`, `WorkflowReplayLogic`) they build on.
+- **`logic/` package** -- the client-side modules: most are per-vulnerability-class deterministic checks (SQLi, XSS, SSRF, XXE, JWT forgery, CSRF, mass assignment, etc.), plus shared identity/URL/pool helpers (`IdentityCandidateResolver`, `UrlIdentifierDiff`, `PoolCandidateResolver`) they build on.
 
 ### Configuration
 
@@ -300,7 +309,12 @@ ollama:
   that still overflows is discarded and the run is marked `degraded`.
 - `ollama.allow_cloud_models` is `false`: a model named `*-cloud` or `*:cloud`
   runs on Ollama's cloud and sends exchange content off this machine, so a run
-  that would use one is refused before its first model call (HTTP 409).
+  that would use one is refused before its first model call (HTTP 409). The unsafe
+  agent honours the same switch. With it on, every prompt to a cloud model or a remote
+  provider has its cookies, credential headers, bearer tokens, JWTs, API-key-shaped
+  strings and the run's session and identity secrets replaced by numbered placeholders
+  (`harness/cloud_redaction.py`); the run manifest and `/health/details` record the
+  cloud models under `model_egress` with `cloud_redaction: true`.
 - `ollama.rate_limit` paces model calls (shipped: `enabled: true`, `burst_calls: 10`,
   `calls_per_minute: 10`, `max_wait_seconds: 300`). Raising or disabling it
   loosens a safeguard, so do that in `config.local.yaml` only. The run manifest

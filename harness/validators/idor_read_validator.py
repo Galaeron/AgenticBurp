@@ -58,6 +58,7 @@ from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from .impact_count import ImpactCount, counting_enabled
 from .send_failures import SendFailures
 
 # Query keys that carry an object reference an IDOR would swap.
@@ -75,6 +76,9 @@ _LOGIN_WALL = ("sign in", "log in", "login", "please authenticate", "unauthor",
 _LOGIN_SEGMENT = re.compile(r"^(log[-_]?[io]n|sign[-_]?(in|on)|o?auth2?|authenticate|authorize"
                             r"|sso|sessions?|cas)(\.\w+)?$", re.IGNORECASE)
 _REDIRECT = (301, 302, 303, 307, 308)
+# The measured impact of a confirmation: of the foreign ids read, those that
+# returned another account's protected object the same way the confirming one did.
+IMPACT_UNIT = "foreign ids returned another account's protected object"
 
 
 def _locate_id(exchange: HttpExchange):
@@ -270,6 +274,16 @@ def _session_accounts(session, self_owned) -> dict[str, set[str]]:
     return keys
 
 
+def _under_cap(objects, url: str) -> bool:
+    """Whether reading `url` fits this finding's foreign-object cap, without claiming it."""
+    tracker = getattr(objects, "tracker", None)
+    if tracker is None:
+        return True
+    object_id = run_changes.foreign_object_id(url)
+    touched = tracker.touched(objects.key)
+    return not object_id or object_id in touched or len(touched) < tracker.cap
+
+
 def _distinct(sa, ba: str, sb, bb: str) -> bool:
     if sa != sb:
         return True
@@ -306,6 +320,9 @@ class _IdorRead:
     protected_at: tuple = (None, "")
     two_why: str = ""
     failures: SendFailures = field(default_factory=SendFailures)
+    # The control reads (unauthenticated, second identity): never part of the
+    # verdict's failure accounting, only of whether the measured impact is whole.
+    control_failures: SendFailures = field(default_factory=SendFailures)
 
 
 class IdorReadValidator(Validator):
@@ -406,7 +423,8 @@ class IdorReadValidator(Validator):
             return "the run has no second identity"
         return ""
 
-    async def _two_principal(self, exchange, foreign_url, b_own, b_f, markers, anon_headers):
+    async def _two_principal(self, exchange, foreign_url, b_own, b_f, markers, anon_headers,
+                             failures=None):
         """Show the protected foreign object belongs to ANOTHER run identity:
         (a) an owner-naming field in it (userId, ownerId, customerId, email, ...)
         holds one of identity B's own account keys (from B's token claims or B's
@@ -444,7 +462,7 @@ class IdorReadValidator(Validator):
                               f"(value redacted)")
                 continue
             creds = {k: v for k, v in (owner.headers or {}).items() if is_identity_credential_header(k)}
-            read = await self._get(foreign_url, dict(anon_headers, **creds))
+            read = await self._get(foreign_url, dict(anon_headers, **creds), failures)
             if read is None:
                 return None, f"the second identity {owner.principal_id}'s read failed or was blocked"
             s_b, b_b, _ = read
@@ -467,8 +485,8 @@ class IdorReadValidator(Validator):
                         objects: "run_changes.FindingObjects") -> ValidationResult:
         """Baseline, absent-id control, then each admitted foreign id until one
         confirms (or, with no two-principal check, the first protected one): a
-        driver over _idor_open, _idor_foreign_object, _idor_protected, _idor_owned
-        and _idor_verdict."""
+        driver over _idor_open, _idor_try and _idor_verdict. A confirmation then
+        counts the remaining foreign ids (_idor_count_rest, active mode only)."""
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
@@ -480,20 +498,69 @@ class IdorReadValidator(Validator):
         probe = await self._idor_open(exchange, loc, objects)
         if isinstance(probe, ValidationResult):
             return probe
-        for cand in probe.foreigns:
-            foreign = await self._idor_foreign_object(probe, cand)
-            if foreign is None:
-                continue
-            foreign_url, s_f, b_f = foreign
-            denied = await self._idor_protected(probe, foreign_url, s_f, b_f)
-            if denied is None:
-                continue
-            owned = await self._idor_owned(probe, foreign_url, s_f, b_f, denied)
+        for i, cand in enumerate(probe.foreigns):
+            owned = await self._idor_try(probe, cand)
             if isinstance(owned, ValidationResult):
-                return owned
+                return await self._idor_count_rest(probe, probe.foreigns[i + 1:], owned)
             if owned and probe.unready:
                 break   # without a two-principal check the first protected object ends it
         return self._idor_verdict(probe)
+
+    async def _idor_try(self, p: "_IdorRead", cand) -> "ValidationResult | bool | None":
+        """One foreign id: a confirmation, True/False from _idor_owned, or None when
+        it gave no protected foreign object."""
+        foreign = await self._idor_foreign_object(p, cand)
+        if foreign is None:
+            return None
+        foreign_url, s_f, b_f = foreign
+        denied = await self._idor_protected(p, foreign_url, s_f, b_f)
+        if denied is None:
+            return None
+        return await self._idor_owned(p, foreign_url, s_f, b_f, denied)
+
+    async def _idor_count_rest(self, p: "_IdorRead", rest: list,
+                               confirmed: ValidationResult) -> ValidationResult:
+        """The measured impact of `confirmed`: the remaining foreign ids are read
+        the same way and those that also confirm are counted (active mode only;
+        otherwise nothing more is sent and the result is returned as it is).
+        Trials are foreign reads that were answered. The foreign-object cap, a
+        refused or failed read, or a refused control read ends the count; the
+        verdict is `confirmed` whatever the count finds."""
+        if not counting_enabled(self.run_context):
+            return confirmed
+        count = ImpactCount(IMPACT_UNIT, hits=1,
+                            trials=p.failures.attempted - len(p.failures.failures))
+        self._idor_count_stop(p, count, (0, 0, 0))
+        for cand in rest:
+            if not count.stopped and not _under_cap(p.objects, _with_id(p.exchange, p.kind, p.key, cand)):
+                # Checked before admitting, so the count never adds a refusal to the verdict's evidence.
+                count.stop(f"the foreign-object cap ({run_changes.FOREIGN_OBJECT_CAP_REASON})")
+            if count.stopped:
+                break
+            before = (len(p.objects.refused), len(p.failures.failures),
+                      len(p.control_failures.failures))
+            sent = p.failures.attempted
+            try:
+                owned = await self._idor_try(p, cand)
+            except Exception as exc:  # boundary: a counting read never changes the verdict
+                count.stop(f"a read failed ({type(exc).__name__})")
+                break
+            if self._idor_count_stop(p, count, before) or p.failures.attempted == sent:
+                continue
+            count.add(isinstance(owned, ValidationResult))
+        return count.stamp(confirmed)
+
+    @staticmethod
+    def _idor_count_stop(p: "_IdorRead", count: ImpactCount, before: tuple) -> bool:
+        """Stop `count` when the cap, a foreign read or a control read refused or
+        failed since `before` (refused objects, failures, control failures)."""
+        if len(p.objects.refused) > before[0]:
+            count.stop(f"the foreign-object cap ({run_changes.FOREIGN_OBJECT_CAP_REASON})")
+        elif len(p.failures.failures) > before[1]:
+            count.stop(p.failures.failures[-1])
+        elif len(p.control_failures.failures) > before[2]:
+            count.stop(p.control_failures.failures[-1])
+        return bool(count.stopped)
 
     async def _idor_open(self, exchange: HttpExchange, loc, objects) -> "ValidationResult | _IdorRead":
         """The own-object baseline and the absent-id control; the probe's state,
@@ -571,7 +638,7 @@ class IdorReadValidator(Validator):
                 f"the absent-id control {p.missing_failed}, so the endpoint was not shown to "
                 f"tell a real object from an absent one")
             return None
-        anon = await self._get(foreign_url, p.anon_headers)
+        anon = await self._get(foreign_url, p.anon_headers, p.control_failures)
         if anon is None:
             p.candidate = p.candidate or (
                 "the unauthenticated control read of the foreign object was blocked or failed")
@@ -627,7 +694,7 @@ class IdorReadValidator(Validator):
         if not p.unready:
             shown, why = await self._two_principal(
                 exchange, foreign_url, p.b_own, b_f, _object_markers(b_f, p.b_own, p.b_miss),
-                p.anon_headers)
+                p.anon_headers, p.control_failures)
             if shown:
                 return self._idor_two_principal(p, s_f, denied, shown)
             p.two_why = p.two_why or why

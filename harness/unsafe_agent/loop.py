@@ -90,11 +90,13 @@ class Model(Protocol):
 
 
 class LocalModel:
-    """A local model through the harness's model client (chat_json_metered)."""
+    """A model through the harness's model client (chat_json_metered): a local
+    model, or a cloud model when the client allows them (`allow_cloud_models`,
+    the client's copy of `ollama.allow_cloud_models`)."""
 
     def __init__(self, client: Any, name: str, temperature: float = 0.2):
         from harness.unsafe_agent.precondition import UnsafeAgentRefused, model_refusal
-        reason = model_refusal(name)
+        reason = model_refusal(name, getattr(client, "allow_cloud_models", False) is True)
         if reason:
             raise UnsafeAgentRefused(reason)
         self.client, self.name, self.temperature = client, name, temperature

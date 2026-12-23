@@ -17,6 +17,7 @@ import re
 from urllib.parse import urlparse
 
 from harness.models import HttpExchange
+from harness import store_rows
 from harness import store_findings
 from harness import store_layout
 from harness import store_proofs
@@ -37,8 +38,6 @@ _OBSERVATION_EVIDENCE_MAX_BYTES = 64 * 1024
 _OBSERVATION_KEYS_MAX = 32
 _OBSERVATION_LABEL_MAX = 64
 _ATTRIBUTION_FIELDS = ("principal_ref", "role", "tenant", "session_ref")
-_CAPTURE_FIELD_DEFAULTS = {"captured_at": None, "capture_source": "",
-                           "completeness": "unknown", "state_version": None}
 # Structural labels rendered into prompts: no whitespace, quotes, backticks or
 # shell punctuation. Analyst attribution labels may also contain spaces.
 _UNSAFE_STRUCTURAL = re.compile(r"[^A-Za-z0-9_.:@/+\-]")
@@ -60,32 +59,6 @@ class ObservationDeleted(LookupError):
     """The observation was deleted by the analyst; only its tombstone remains."""
 
 
-def _supplied_capture_fields(exchange) -> dict:
-    """The optional capture fields the client actually supplied (absent = unknown)."""
-    return {name: getattr(exchange, name, default)
-            for name, default in _CAPTURE_FIELD_DEFAULTS.items()
-            if getattr(exchange, name, default) != default}
-
-
-def exchange_identity(exchange) -> tuple[str, str]:
-    """(exchange_id, source) shared by finding provenance and observations.
-
-    The capture driver's own id wins ("client"). Otherwise the id is the content
-    hash persist_findings has always used ("content"). Supplied optional capture
-    fields join that hash only when present, so a legacy exchange keeps its old
-    id, and the same body captured at two different times stays two captures.
-    """
-    capture_id = getattr(exchange, "capture_id", "") or ""
-    if capture_id:
-        return capture_id, "client"
-    from harness import cache as _cache
-    content = _cache.ExchangeCache.compute_exchange_hash(exchange)
-    supplied = _supplied_capture_fields(exchange)
-    if supplied:
-        content = hashlib.sha256(json.dumps([content, supplied], sort_keys=True).encode()).hexdigest()
-    return content[:16], "content"
-
-
 def _observation_host(url: str) -> str:
     """Scope host without URL userinfo, so a credential in a URL never becomes
     part of a stored key."""
@@ -95,7 +68,7 @@ def _observation_host(url: str) -> str:
 def _observation_endpoint(url: str) -> str:
     from urllib.parse import urlsplit, urlunsplit
     parts = urlsplit(url or "")
-    return store_findings._normalize_endpoint(urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2])))
+    return store_rows._normalize_endpoint(urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2])))
 
 
 def _observation_id(host: str, engagement_id: str, exchange_id: str) -> str:
@@ -123,7 +96,7 @@ def _observation_digest(exchange, key: bytes) -> str:
         "request_headers": strip(exchange.request_headers), "request_body": exchange.request_body,
         "response_status": exchange.response_status,
         "response_headers": strip(exchange.response_headers), "response_body": exchange.response_body,
-        "capture": _supplied_capture_fields(exchange),
+        "capture": store_rows._supplied_capture_fields(exchange),
     }, sort_keys=True, default=str)
     return hmac.new(key, b"observation-digest-v1\x1f" + canonical.encode(), hashlib.sha256).hexdigest()
 
@@ -165,7 +138,7 @@ def _observation_evidence(exchange) -> tuple[bytes, bool]:
     doc = {"url": clean.url, "method": clean.method,
            "request_headers": clean.request_headers, "request_body": clean.request_body,
            "response_status": clean.response_status, "response_headers": clean.response_headers,
-           "response_body": clean.response_body, "capture": _supplied_capture_fields(exchange)}
+           "response_body": clean.response_body, "capture": store_rows._supplied_capture_fields(exchange)}
 
     def encoded() -> bytes:
         return json.dumps(doc, sort_keys=True, default=str).encode("utf-8", "surrogatepass")
@@ -241,19 +214,19 @@ def record_observation(exchange: HttpExchange, *, engagement_id: str = "",
     Credentials are never stored: the evidence is the sanitized exchange, the
     captured context is the existing keyed label and the digest is keyed.
     """
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     host = _observation_host(exchange.url)
     if not host:
         raise ValueError("an observation needs an absolute URL with a host")
     declared = clean_observation_attribution(attribution)
     if captured_principal is None:
         captured_principal = store_layout.captured_principal_id(exchange)
-    exchange_id, id_source = exchange_identity(exchange)
+    exchange_id, id_source = store_rows.exchange_identity(exchange)
     observation_id = _observation_id(host, engagement_id, exchange_id)
     facts = _observation_facts(exchange)
     evidence, truncated = _observation_evidence(exchange)
     evidence_hash = hashlib.sha256(evidence).hexdigest()
-    supplied = _supplied_capture_fields(exchange)
+    supplied = store_rows._supplied_capture_fields(exchange)
     now = time.time() if now is None else now
     from harness import security
     result = {"observation_id": observation_id, "exchange_id": exchange_id}
@@ -341,7 +314,7 @@ def select_observations(url: str, *, engagement_id: str = "", captured_principal
     capture order. `digest` changes whenever the selection, an attribution
     revision, a deletion or an evidence expiry changes.
     """
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     host = _observation_host(url)
     endpoint = _observation_endpoint(url)
     current = {**_unknown_attribution(), **clean_observation_attribution(attribution)}
@@ -464,7 +437,7 @@ def correct_observation_attribution(observation_id: str, *, engagement_id: str =
     `expected_revision` must be the current revision (optimistic concurrency, as
     in mutate_engagement). Earlier revisions stay on record.
     """
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     declared = clean_observation_attribution(attribution)
     if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
         raise ValueError("expected_revision must be an integer")
@@ -506,7 +479,7 @@ def delete_observation(observation_id: str, *, engagement_id: str = "",
     label, URL and evidence go). The evidence blob is deleted unless another
     observation or a ledger event still references it. A tombstone is never
     selected again and its id resolves as deleted."""
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     now = time.time() if now is None else now
     conn = store_schema._connect()
     try:
@@ -539,7 +512,7 @@ def delete_observation(observation_id: str, *, engagement_id: str = "",
 def resolve_observation_refs(observation_ids: list[str], *, engagement_id: str = "") -> dict[str, str]:
     """Citation check: each id -> resolved | evidence_unavailable | deleted |
     unknown, within one pile. An id from another pile is unknown here."""
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     ids = [i for i in dict.fromkeys(observation_ids) if i]
     out = {i: "unknown" for i in ids}
     if not ids:
@@ -563,7 +536,7 @@ def resolve_observation_refs(observation_ids: list[str], *, engagement_id: str =
 def get_observation(observation_id: str, *, engagement_id: str = "") -> dict | None:
     """One observation within its pile, with its attribution history; a
     tombstone shows only that it was deleted. None when unknown here."""
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     conn = store_schema._connect()
     try:
         row = conn.execute(

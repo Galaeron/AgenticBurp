@@ -780,31 +780,20 @@ class PlaywrightDriver:
         if is_cancelled(cancel):
             obs.load_error = "cancelled before navigation"
             return obs
-        plan = CrossSitePlan(attacker_url=attacker_url, victim_url=victim_url,
-                             victim_method=(victim_method or "POST").upper(),
-                             readback_url=readback_url)
+        plan = CrossSitePlan(attacker_url=attacker_url, victim_url=victim_url, readback_url=readback_url,
+                             victim_method=(victim_method or "POST").upper())
         try:
             from playwright.async_api import async_playwright
         except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
-
-        fields = form_fields or {}
-        inputs_html = "".join(
-            f'<input type="hidden" name="{html.escape(str(k), quote=True)}" '
-            f'value="{html.escape(str(v), quote=True)}">'
-            for k, v in fields.items())
-        attacker_html = (
-            "<!doctype html><html><body>"
-            f'<form id="csrf-poc-form" action="{html.escape(victim_url, quote=True)}" '
-            f'method="{plan.victim_method}">{inputs_html}</form>'
-            '<script>document.getElementById("csrf-poc-form").submit();</script>'
-            "</body></html>")
-
+        call = _CrossSiteSubmit(
+            plan=plan, obs=obs, cancel=cancel, timeout_ms=self.launch_timeout_ms,
+            attacker_html=_csrf_poc_html(victim_url, plan.victim_method, form_fields or {}),
+            cookie=_victim_cookie(cookie_name, cookie_value, cookie_domain, same_site, secure))
         try:
             async with async_playwright() as p:
-                connected = bool(self.cdp_endpoint)
-                if connected:
+                if self.cdp_endpoint:
                     browser = await p.chromium.connect_over_cdp(
                         self.cdp_endpoint, timeout=self.launch_timeout_ms)
                 else:
@@ -812,99 +801,7 @@ class PlaywrightDriver:
                 context = None
                 try:
                     context = await browser.new_context()
-
-                    cookie: dict = {"name": cookie_name, "value": cookie_value,
-                                    "domain": cookie_domain, "path": "/",
-                                    "secure": bool(secure)}
-                    if same_site is not None:
-                        cookie["sameSite"] = same_site
-                    try:
-                        await context.add_cookies([cookie])
-                    except Exception as e:  # boundary: error recorded on the result
-                        obs.load_error = f"failed to seed victim cookie: {e}"
-                        return obs
-
-                    responses: dict[str, int] = {}
-
-                    async def _record_response(resp) -> None:
-                        try:
-                            if resp.url in (plan.victim_url, plan.readback_url):
-                                responses[resp.url] = resp.status
-                        except Exception:  # boundary: Playwright listener; must not raise into the browser
-                            pass
-
-                    async def _handle_route(route, request):
-                        if is_cancelled(cancel):
-                            try:
-                                await route.abort()
-                            except Exception:  # boundary: cleanup
-                                pass
-                            return
-                        decision = evaluate_cross_site_submit_request(
-                            url=request.url, method=request.method,
-                            resource_type=request.resource_type,
-                            is_navigation=request.is_navigation_request(), plan=plan)
-                        if decision.fulfill_locally:
-                            try:
-                                await route.fulfill(status=200, content_type="text/html",
-                                                    body=attacker_html)
-                            except Exception:  # boundary: cleanup
-                                pass
-                            return
-                        if not decision.allow:
-                            log.info("browser_driver.cross_site_submit: blocked %s %s (%s)",
-                                     request.method, request.url, decision.reason)
-                            try:
-                                await route.abort()
-                            except Exception:  # boundary: cleanup
-                                pass
-                            return
-                        # Allowed to the real network -- continue UNCHANGED.
-                        # No header is ever added or removed here: the
-                        # browser's own cookie jar + SameSite logic is the
-                        # entire credential-delivery mechanism this primitive
-                        # exists to observe, never to control.
-                        try:
-                            await route.continue_()
-                        except Exception:  # boundary: cleanup
-                            pass
-
-                    await context.route("**/*", _handle_route)
-                    page = await context.new_page()
-                    page.on("response",
-                            lambda r: __import__("asyncio").create_task(_record_response(r)))
-
-                    if is_cancelled(cancel):
-                        obs.load_error = "cancelled before navigation"
-                        return obs
-
-                    await page.goto(attacker_url, timeout=self.launch_timeout_ms,
-                                    wait_until="commit")
-                    try:
-                        await page.wait_for_url(victim_url, timeout=self.launch_timeout_ms)
-                    except Exception as e:  # boundary: error recorded on the result
-                        obs.load_error = f"cross-site submission did not reach the victim: {e}"
-                        return obs
-                    await page.wait_for_load_state("load")
-                    obs.submitted = True
-                    obs.submit_status = responses.get(victim_url)
-
-                    if is_cancelled(cancel):
-                        obs.load_error = "cancelled before readback"
-                        return obs
-                    try:
-                        readback_resp = await page.goto(
-                            readback_url, timeout=self.launch_timeout_ms, wait_until="load")
-                    except Exception as e:  # boundary: error recorded on the result
-                        obs.load_error = f"independent readback navigation failed: {e}"
-                        return obs
-                    if readback_resp is not None:
-                        obs.readback_status = readback_resp.status
-                        try:
-                            obs.readback_body = await readback_resp.text()
-                        except Exception as e:  # boundary: an unreadable readback is an error, not "no state change"
-                            obs.readback_body = ""
-                            obs.load_error = f"independent readback body unreadable: {type(e).__name__}"
+                    await call.run(context)
                 finally:
                     if context is not None:
                         await _close_context(context)
@@ -915,6 +812,142 @@ class PlaywrightDriver:
         except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         return obs
+
+
+def _csrf_poc_html(victim_url: str, method: str, fields: dict) -> str:
+    """The attacker page: a hidden form carrying `fields` to `victim_url`, auto-submitted."""
+    inputs_html = "".join(
+        f'<input type="hidden" name="{html.escape(str(k), quote=True)}" '
+        f'value="{html.escape(str(v), quote=True)}">'
+        for k, v in fields.items())
+    return (
+        "<!doctype html><html><body>"
+        f'<form id="csrf-poc-form" action="{html.escape(victim_url, quote=True)}" '
+        f'method="{method}">{inputs_html}</form>'
+        '<script>document.getElementById("csrf-poc-form").submit();</script>'
+        "</body></html>")
+
+
+def _victim_cookie(name: str, value: str, domain: str, same_site: str | None,
+                   secure: bool) -> dict:
+    """The victim's session cookie; `sameSite` is omitted when `same_site` is None, so
+    Chromium applies its own default to the freshly set cookie."""
+    cookie: dict = {"name": name, "value": value, "domain": domain, "path": "/",
+                    "secure": bool(secure)}
+    if same_site is not None:
+        cookie["sameSite"] = same_site
+    return cookie
+
+
+@dataclass
+class _CrossSiteSubmit:
+    """One cross_site_submit call inside its browser context: the plan its route policy
+    permits, the attacker page it fulfils, the victim cookie it seeds, the observation it
+    fills, and the status of each response for the victim and readback URLs."""
+    plan: CrossSitePlan
+    obs: CrossSiteSubmitObservation
+    cancel: "asyncio.Event | Callable[[], bool] | None"
+    timeout_ms: int
+    attacker_html: str
+    cookie: dict
+    responses: dict[str, int] = field(default_factory=dict)
+
+    async def run(self, context) -> None:
+        """Seed the cookie, install the route policy, submit, then read back."""
+        try:
+            await context.add_cookies([self.cookie])
+        except Exception as e:  # boundary: error recorded on the result
+            self.obs.load_error = f"failed to seed victim cookie: {e}"
+            return
+        await context.route("**/*", self.handle_route)
+        page = await context.new_page()
+        page.on("response",
+                lambda r: __import__("asyncio").create_task(self.record_response(r)))
+        if is_cancelled(self.cancel):
+            self.obs.load_error = "cancelled before navigation"
+            return
+        if await self.submit(page):
+            await self.readback(page)
+
+    async def record_response(self, resp) -> None:
+        try:
+            if resp.url in (self.plan.victim_url, self.plan.readback_url):
+                self.responses[resp.url] = resp.status
+        except Exception:  # boundary: Playwright listener; must not raise into the browser
+            pass
+
+    async def handle_route(self, route, request):
+        """Fulfil the attacker page locally, continue a planned request unchanged, and
+        abort everything else (and everything once cancelled)."""
+        if is_cancelled(self.cancel):
+            try:
+                await route.abort()
+            except Exception:  # boundary: cleanup
+                pass
+            return
+        decision = evaluate_cross_site_submit_request(
+            url=request.url, method=request.method,
+            resource_type=request.resource_type,
+            is_navigation=request.is_navigation_request(), plan=self.plan)
+        if decision.fulfill_locally:
+            try:
+                await route.fulfill(status=200, content_type="text/html",
+                                    body=self.attacker_html)
+            except Exception:  # boundary: cleanup
+                pass
+            return
+        if not decision.allow:
+            log.info("browser_driver.cross_site_submit: blocked %s %s (%s)",
+                     request.method, request.url, decision.reason)
+            try:
+                await route.abort()
+            except Exception:  # boundary: cleanup
+                pass
+            return
+        # Allowed to the real network -- continue UNCHANGED.
+        # No header is ever added or removed here: the
+        # browser's own cookie jar + SameSite logic is the
+        # entire credential-delivery mechanism this primitive
+        # exists to observe, never to control.
+        try:
+            await route.continue_()
+        except Exception:  # boundary: cleanup
+            pass
+
+    async def submit(self, page) -> bool:
+        """Load the attacker page and wait for its form to land on the victim URL.
+        False (with load_error set) when it did not, or when cancelled after it did."""
+        obs, plan = self.obs, self.plan
+        await page.goto(plan.attacker_url, timeout=self.timeout_ms, wait_until="commit")
+        try:
+            await page.wait_for_url(plan.victim_url, timeout=self.timeout_ms)
+        except Exception as e:  # boundary: error recorded on the result
+            obs.load_error = f"cross-site submission did not reach the victim: {e}"
+            return False
+        await page.wait_for_load_state("load")
+        obs.submitted = True
+        obs.submit_status = self.responses.get(plan.victim_url)
+        if is_cancelled(self.cancel):
+            obs.load_error = "cancelled before readback"
+            return False
+        return True
+
+    async def readback(self, page) -> None:
+        """The independent GET-only readback in the same context."""
+        obs = self.obs
+        try:
+            readback_resp = await page.goto(
+                self.plan.readback_url, timeout=self.timeout_ms, wait_until="load")
+        except Exception as e:  # boundary: error recorded on the result
+            obs.load_error = f"independent readback navigation failed: {e}"
+            return
+        if readback_resp is not None:
+            obs.readback_status = readback_resp.status
+            try:
+                obs.readback_body = await readback_resp.text()
+            except Exception as e:  # boundary: an unreadable readback is an error, not "no state change"
+                obs.readback_body = ""
+                obs.load_error = f"independent readback body unreadable: {type(e).__name__}"
 
 
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):

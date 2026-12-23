@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The "Unsafe agent" tab against a fake harness: a real HarnessClient over a loopback
- * HttpServer that answers the eight /unsafe-agent routes and records every request.
+ * HttpServer that answers the eight /unsafe-agent routes and /settings, and records every request.
  */
 public final class UnsafeAgentPanelTest {
 
@@ -48,11 +48,16 @@ public final class UnsafeAgentPanelTest {
             + " \"operator\": \"op\", \"start\": null, \"end\": \"2026-01-01T00:00:00+00:00\"}}}";
     private static final String RUNS = "/unsafe-agent/runs";
     private static final String RUN = RUNS + "/r1";
+    /** GET /settings with server limits that differ from the harness defaults (read, not assumed). */
+    private static final String SETTINGS = "{\"throttle\": {}, \"unsafe_agent\": {\"limits\": {\"max_turns\": 60,"
+            + " \"max_tokens\": 400000, \"max_sends\": 777, \"wall_clock_seconds\": 3600.0, \"recon_steps\": 12},"
+            + " \"configured\": {}, \"changes\": []}}";
 
     private HttpServer server;
     /** "METHOD path" -> reply body (200), or "METHOD path#status" -> status code. */
     private final Map<String, String> replies = new ConcurrentHashMap<>();
     private final List<String[]> requests = Collections.synchronizedList(new ArrayList<>());
+    private final List<String[]> settingsRequests = Collections.synchronizedList(new ArrayList<>());
     private final List<String> confirms = new ArrayList<>();
     private HarnessClient client;
     private UnsafeAgentPanel panel;
@@ -64,6 +69,7 @@ public final class UnsafeAgentPanelTest {
             String key = exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath();
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             if (key.contains("/unsafe-agent/")) requests.add(new String[] {key, body});
+            if (key.endsWith("/settings")) settingsRequests.add(new String[] {key, body});
             String code = replies.get(key + "#status");
             int status = code != null ? Integer.parseInt(code) : replies.containsKey(key) ? 200 : 404;
             byte[] reply = replies.getOrDefault(key, "{\"detail\": \"unknown unsafe agent run\"}")
@@ -78,6 +84,7 @@ public final class UnsafeAgentPanelTest {
         replies.put("GET /health", "{\"status\": \"ok\"}");
         replies.put("GET /pairing/check", "{\"status\": \"authenticated\"}");
         replies.put("GET /health/details", ON);
+        replies.put("GET /settings", SETTINGS);
         client = new HarnessClient("http://127.0.0.1:" + server.getAddress().getPort(), 5);
         client.setBearerToken("pairing-token-for-test");
         assertTrue(client.connectionCheck());
@@ -223,13 +230,13 @@ public final class UnsafeAgentPanelTest {
     }
 
     @Test
-    @DisplayName("limits can only lower the caps: above the cap, zero or fractional turns send nothing")
-    void limitsOnlyLower() {
+    @DisplayName("run limits: zero, fractional turns or text send nothing; any value above zero is sent, no cap")
+    void runLimitsHaveNoCap() {
         runServed();
         panel.addCaptured(List.of(exchange("http://shop.test/a")));
-        panel.limitField("max_turns").setText("41");
+        panel.limitField("max_turns").setText("ten");
         panel.startClicked();
-        assertEquals("Nothing was sent: max_turns can only lower the cap: at most 40", panel.outputText());
+        assertEquals("Nothing was sent: max_turns must be a number", panel.outputText());
         panel.limitField("max_turns").setText("0");
         panel.startClicked();
         assertEquals("Nothing was sent: max_turns must be above 0", panel.outputText());
@@ -238,13 +245,88 @@ public final class UnsafeAgentPanelTest {
         assertEquals("Nothing was sent: max_turns must be a whole number", panel.outputText());
         assertEquals(List.of(), keys());
 
-        panel.limitField("max_turns").setText("10");
+        panel.limitField("max_turns").setText("100000");
         panel.limitField("wall_clock_seconds").setText("90.5");
         panel.startClicked();
         JsonObject limits = JsonParser.parseString(bodyOf("POST " + RUNS)).getAsJsonObject().getAsJsonObject("limits");
         assertEquals(Set.of("max_turns", "wall_clock_seconds"), limits.keySet());
-        assertEquals(10.0, limits.get("max_turns").getAsDouble());
+        assertEquals(100000.0, limits.get("max_turns").getAsDouble());
         assertEquals(90.5, limits.get("wall_clock_seconds").getAsDouble());
+    }
+
+    @Test
+    @DisplayName("server limits: the tab shows the values GET /settings returns, with no constant of its own")
+    void serverLimitsAreRead() {
+        assertEquals("60", panel.serverLimitField("max_turns").getText());
+        assertEquals("777", panel.serverLimitField("max_sends").getText());
+        assertEquals("3600", panel.serverLimitField("wall_clock_seconds").getText());
+        assertTrue(panel.serverLimitsText().contains("max_sends 777"), panel.serverLimitsText());
+        assertTrue(panel.applyLimitsButton().isEnabled());
+        replies.put("GET /settings", SETTINGS.replace("777", "12345"));
+        panel.refreshLimits();
+        assertEquals("12345", panel.serverLimitField("max_sends").getText());
+    }
+
+    @Test
+    @DisplayName("server limits: Apply sends only the changed ones (counts as integers, no cap) and shows the reply")
+    void serverLimitsApply() {
+        panel.applyLimitsClicked();
+        assertEquals("Nothing was sent: no server limit changed.", panel.outputText());
+        panel.serverLimitField("max_sends").setText("0");
+        panel.applyLimitsClicked();
+        assertEquals("Nothing was sent: max_sends must be above 0", panel.outputText());
+        panel.serverLimitField("max_sends").setText("2.5");
+        panel.applyLimitsClicked();
+        assertEquals("Nothing was sent: max_sends must be a whole number", panel.outputText());
+        assertEquals(1, settingsRequests.size(), "only the initial GET");
+
+        replies.put("POST /settings", SETTINGS.replace("777", "5000000"));
+        panel.serverLimitField("max_sends").setText("5000000");
+        panel.serverLimitField("wall_clock_seconds").setText("7200.5");
+        panel.applyLimitsClicked();
+        String[] post = settingsRequests.get(settingsRequests.size() - 1);
+        assertEquals("POST /settings", post[0]);
+        JsonObject sent = JsonParser.parseString(post[1]).getAsJsonObject();
+        assertEquals(Set.of("unsafe_agent"), sent.keySet());
+        JsonObject limits = sent.getAsJsonObject("unsafe_agent").getAsJsonObject("limits");
+        assertEquals(Set.of("max_sends", "wall_clock_seconds"), limits.keySet());
+        assertEquals("5000000", limits.get("max_sends").toString(), "a count is sent as an integer");
+        assertEquals(7200.5, limits.get("wall_clock_seconds").getAsDouble());
+        assertEquals("5000000", panel.serverLimitField("max_sends").getText(), "the server's reply is shown");
+        assertTrue(panel.outputText().startsWith("Server limits changed for the next run"), panel.outputText());
+    }
+
+    @Test
+    @DisplayName("server limits: a 422 shows the server's reason")
+    void serverLimitsRejected() {
+        replies.put("POST /settings", "{\"detail\": [{\"loc\": [\"body\", \"unsafe_agent\"], \"msg\": \"too odd\"}]}");
+        replies.put("POST /settings#status", "422");
+        panel.serverLimitField("max_turns").setText("61");
+        panel.applyLimitsClicked();
+        assertEquals("ERROR: Rejected (422): [\"body\",\"unsafe_agent\"] too odd", panel.outputText());
+        assertTrue(panel.serverLimitsText().contains("max_turns 60"), "the server's values stay shown");
+    }
+
+    @Test
+    @DisplayName("server limits offline: the tab says so, shows no numbers and sends nothing")
+    void serverLimitsOffline() {
+        replies.put("GET /settings#status", "500");
+        panel.refreshLimits();
+        assertEquals("", panel.serverLimitField("max_sends").getText());
+        assertFalse(panel.applyLimitsButton().isEnabled());
+        assertTrue(panel.serverLimitsText().startsWith("Server limits unavailable: the harness could not be reached"),
+                panel.serverLimitsText());
+        assertTrue(panel.serverLimitsText().contains("no values shown"), panel.serverLimitsText());
+        int before = settingsRequests.size();
+        panel.applyLimitsClicked();
+        assertTrue(panel.outputText().startsWith("Nothing was sent: the server's limits could not be read"),
+                panel.outputText());
+        assertEquals(before, settingsRequests.size());
+        server.stop(0);
+        replies.remove("GET /settings#status");
+        panel.refreshLimits();
+        assertEquals("", panel.serverLimitField("max_turns").getText());
+        assertTrue(panel.serverLimitsText().startsWith("Server limits unavailable"), panel.serverLimitsText());
     }
 
     @Test

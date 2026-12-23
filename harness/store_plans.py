@@ -298,6 +298,26 @@ def issue_plane_dispatch(plan_id: str, source_exchange_hash: str,
         conn.close()
 
 
+def plane_dispatch_policy(plan_id: str) -> dict | None:
+    """The policy issue_plane_dispatch stored with the plan's latest dispatch,
+    or None when the plan was never dispatched (or its stored policy does not
+    parse as an object). The plane ran under this policy, so a judge reads it
+    rather than the live flags at the time the observation arrives."""
+    conn = store_schema._connect()
+    try:
+        row = conn.execute("SELECT policy_json FROM plane_dispatches WHERE plan_id = ?",
+                           (plan_id,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    try:
+        policy = json.loads(row[0])
+    except ValueError:
+        return None
+    return policy if isinstance(policy, dict) else None
+
+
 def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, str]:
     """Record a Burp-plane result under its dispatch nonce.
 

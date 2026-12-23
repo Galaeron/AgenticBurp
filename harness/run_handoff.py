@@ -83,6 +83,7 @@ class RunHandoff:
         self._touched: set[tuple[str, str]] = set()
         self._skipped: dict[tuple[str, str], dict] = {}
         self._worklist_skipped: list[dict] = []
+        self._gap_feedback: dict | None = None   # the result's coverage gap feed, at finish
         self.lead_recommendations: dict = {
             "status": "not_provided",
             "note": "Slot for the manual checks HU-2's leads recommend "
@@ -170,6 +171,8 @@ class RunHandoff:
                 {"method": (s.get("method") or "GET").upper(), "path": s.get("path") or "",
                  "reason": s.get("reason") or ""}
                 for s in (summary.get("skipped") or []) if isinstance(s, dict)][:_LIST_CAP]
+            gap_feedback = ((result or {}).get("coverage") or {}).get("gap_feedback")
+            self._gap_feedback = gap_feedback if isinstance(gap_feedback, dict) else None
         self.persist()
 
     # -- views --------------------------------------------------------------
@@ -229,6 +232,7 @@ class RunHandoff:
             phases = self._phases()
             enumerated = self._captures_enumerated
             worklist_skipped = list(self._worklist_skipped)
+            gap_feedback = self._gap_feedback
         changes = self.change_log.summary()
         failed = self.change_log.failed_restores()
         return {
@@ -247,6 +251,8 @@ class RunHandoff:
                 "phases_not_run": phases["not_run"],
             },
             "lead_recommendations": self.lead_recommendations,
+            # coverage_tracker_gaps.report: what the coverage gap feed fed, and why not.
+            "coverage_gap_feedback": gap_feedback,
             "changes": {**changes, "failed_restores": failed,
                         "log": str(self.change_log.path) if self.change_log.path else None},
         }

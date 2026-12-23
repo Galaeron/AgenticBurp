@@ -481,6 +481,44 @@
         "title": "CloseEngagementRequest",
         "type": "object"
       },
+      "CollaboratorObservation": {
+        "description": "controlled_callback_probe and xxe_validation. active_mode: the dispatch\npolicy's active_enabled (passive runs send no payload). applicable: a\ncallback-shaped parameter (SSRF) or an XML body (XXE) was found.\ncollaborator_available: Burp could generate a payload.",
+        "properties": {
+          "active_mode": {
+            "default": false,
+            "title": "Active Mode",
+            "type": "boolean"
+          },
+          "applicable": {
+            "default": false,
+            "title": "Applicable",
+            "type": "boolean"
+          },
+          "collaborator_available": {
+            "default": false,
+            "title": "Collaborator Available",
+            "type": "boolean"
+          },
+          "interactions": {
+            "items": {
+              "$ref": "#/components/schemas/OobInteractionObservation"
+            },
+            "maxItems": 200,
+            "title": "Interactions",
+            "type": "array"
+          },
+          "payloads": {
+            "items": {
+              "$ref": "#/components/schemas/OobPayloadObservation"
+            },
+            "maxItems": 10,
+            "title": "Payloads",
+            "type": "array"
+          }
+        },
+        "title": "CollaboratorObservation",
+        "type": "object"
+      },
       "CommandInjectionObservation": {
         "description": "command_injection_validation: a timing differential on `parameter`, the\ncaptured request replayed once as the baseline, then each probe.",
         "properties": {
@@ -1618,6 +1656,64 @@
         "title": "HttpExchange",
         "type": "object"
       },
+      "IdentityCompareObservation": {
+        "description": "cross_identity_compare / authorization_boundary_compare: identity A's\nreplayed request (source), identity B's (candidate), A's credentials\nagainst B's resource (attempt: B's object id swapped in for IDOR, A's own\nrequest for a same-URL boundary) and that attempt with Cookie and\nAuthorization removed (anon, null when not sent). `unavailable` names why\nno comparison ran (no_candidates, cancelled, unknown_fingerprint).",
+        "properties": {
+          "anon": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identifier_changed": {
+            "default": false,
+            "title": "Identifier Changed",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Unavailable",
+            "type": "string"
+          }
+        },
+        "title": "IdentityCompareObservation",
+        "type": "object"
+      },
       "IdentityCreateRequest": {
         "properties": {
           "name": {
@@ -1963,6 +2059,49 @@
           "note"
         ],
         "title": "KnowledgeNoteRequest",
+        "type": "object"
+      },
+      "LogoutInvalidationObservation": {
+        "description": "logout_invalidation_compare: the pre-logout protected exchange picked from\nthe pool (as captured), the same request replayed after the logout, and\nthat replay with Cookie and Authorization removed (anon, null when not\nsent).",
+        "properties": {
+          "anon": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "post_logout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pre_logout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolProbeObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Unavailable",
+            "type": "string"
+          }
+        },
+        "title": "LogoutInvalidationObservation",
         "type": "object"
       },
       "MassAssignmentObservation": {
@@ -2484,6 +2623,65 @@
         "title": "ObservationVerdict",
         "type": "object"
       },
+      "OobInteractionObservation": {
+        "description": "One interaction the Collaborator client returned: its id (the payload\nit belongs to), type (DNS, HTTP, SMTP) and time (epoch ms).",
+        "properties": {
+          "payload_id": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Payload Id",
+            "type": "string"
+          },
+          "time_ms": {
+            "default": -1,
+            "title": "Time Ms",
+            "type": "integer"
+          },
+          "type": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "OobInteractionObservation",
+        "type": "object"
+      },
+      "OobPayloadObservation": {
+        "description": "One Collaborator payload placed in the request: its interaction id and\nhost name, the parameter it went into (\"\" = the XML body), whether the send went out and\nwhen (epoch ms).",
+        "properties": {
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "payload_host": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Payload Host",
+            "type": "string"
+          },
+          "payload_id": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Payload Id",
+            "type": "string"
+          },
+          "sent": {
+            "default": false,
+            "title": "Sent",
+            "type": "boolean"
+          },
+          "sent_at_ms": {
+            "default": -1,
+            "title": "Sent At Ms",
+            "type": "integer"
+          }
+        },
+        "title": "OobPayloadObservation",
+        "type": "object"
+      },
       "OpenRedirectObservation": {
         "description": "open_redirect_validation: one probe that set `parameter` to `injected_url`\n(an off-origin URL), sent without following redirects.",
         "properties": {
@@ -2620,6 +2818,16 @@
       "PlaneObservationSubmission": {
         "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results.",
         "properties": {
+          "collaborator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollaboratorObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "command_injection": {
             "anyOf": [
               {
@@ -2712,6 +2920,16 @@
               }
             ]
           },
+          "identity_compare": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdentityCompareObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "info_disclosure": {
             "anyOf": [
               {
@@ -2726,6 +2944,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/JwtObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logout_invalidation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LogoutInvalidationObservation"
               },
               {
                 "type": "null"
@@ -2792,6 +3020,16 @@
               }
             ]
           },
+          "session_fixation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionFixationObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "smuggling": {
             "anyOf": [
               {
@@ -2822,6 +3060,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SstiObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subdomain_takeover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubdomainTakeoverObservation"
               },
               {
                 "type": "null"
@@ -2963,6 +3211,24 @@
           "status"
         ],
         "title": "PlaneValidationSubmission",
+        "type": "object"
+      },
+      "PoolProbeObservation": {
+        "description": "One response: status_code -1 = no response; body capped at 65536.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "PoolProbeObservation",
         "type": "object"
       },
       "PrioritizeRequest": {
@@ -3448,7 +3714,7 @@
       },
       "SessionCreated": {
         "additionalProperties": true,
-        "description": "POST /sessions reply. The new session's id is `id` here, `session_id`\nin GET /hosts/{host}/sessions.",
+        "description": "POST /sessions reply. The new session's id is in both `id` and\n`session_id` (the name GET /hosts/{host}/sessions uses).",
         "properties": {
           "exchange_hash": {
             "title": "Exchange Hash",
@@ -3470,15 +3736,49 @@
             "default": "",
             "title": "Label",
             "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "session_id",
           "identity_id",
           "host",
           "exchange_hash"
         ],
         "title": "SessionCreated",
+        "type": "object"
+      },
+      "SessionFixationObservation": {
+        "description": "session_fixation_compare (nothing sent): the Set-Cookie name -> value\npairs (first per name) of the captured exchange and of the other exchange\npicked from the pool (one is pre-login, the other post-login).",
+        "properties": {
+          "other_cookies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 100,
+            "title": "Other Cookies",
+            "type": "object"
+          },
+          "source_cookies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 100,
+            "title": "Source Cookies",
+            "type": "object"
+          },
+          "unavailable": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Unavailable",
+            "type": "string"
+          }
+        },
+        "title": "SessionFixationObservation",
         "type": "object"
       },
       "SessionHeadersRequest": {
@@ -3616,6 +3916,16 @@
               }
             ],
             "title": "Throttle Rps"
+          },
+          "unsafe_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_UnsafeAgentSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "validators": {
             "anyOf": [
@@ -3969,6 +4279,49 @@
         "title": "StoredTestPlan",
         "type": "object"
       },
+      "SubdomainTakeoverObservation": {
+        "description": "subdomain_takeover_detection (no request to the target): the captured\nexchange's host, its CNAME chain as resolved by DNS (dns_resolved false =\nthe lookup failed or was not made), and the captured response.",
+        "properties": {
+          "cname_chain": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Cname Chain",
+            "type": "array"
+          },
+          "dns_resolved": {
+            "default": false,
+            "title": "Dns Resolved",
+            "type": "boolean"
+          },
+          "host": {
+            "default": "",
+            "maxLength": 253,
+            "title": "Host",
+            "type": "string"
+          },
+          "response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Response Body",
+            "type": "string"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          }
+        },
+        "title": "SubdomainTakeoverObservation",
+        "type": "object"
+      },
       "SuppressFindingRequest": {
         "properties": {
           "fingerprint": {
@@ -4214,7 +4567,14 @@
           },
           "limits": {
             "additionalProperties": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
             },
             "title": "Limits",
             "type": "object"
@@ -4720,6 +5080,86 @@
           }
         },
         "title": "_RetryBudgetSettings",
+        "type": "object"
+      },
+      "_UnsafeAgentLimits": {
+        "additionalProperties": false,
+        "properties": {
+          "max_sends": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Sends"
+          },
+          "max_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tokens"
+          },
+          "max_turns": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turns"
+          },
+          "recon_steps": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recon Steps"
+          },
+          "wall_clock_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Clock Seconds"
+          }
+        },
+        "title": "_UnsafeAgentLimits",
+        "type": "object"
+      },
+      "_UnsafeAgentSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/_UnsafeAgentLimits"
+          }
+        },
+        "required": [
+          "limits"
+        ],
+        "title": "_UnsafeAgentSettings",
         "type": "object"
       },
       "_ValidatorToggles": {
@@ -8227,7 +8667,7 @@
     },
     "/settings": {
       "get": {
-        "description": "Runtime-tunable settings the UI exposes: the global request throttle and\nthe default per-vulnerability retry budget. Reflects the live values, which\na request may have changed since startup.",
+        "description": "Runtime-tunable settings the UI exposes: the global request throttle,\nthe default per-vulnerability retry budget and the unsafe agent's limits.\nReflects the live values, which a request may have changed since startup.",
         "operationId": "get_settings_settings_get",
         "parameters": [
           {

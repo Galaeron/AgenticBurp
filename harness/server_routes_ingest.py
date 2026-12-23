@@ -174,13 +174,12 @@ def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:
         # It cannot change a plan's target or turn a model assertion into a
         # confirmation; the server accepts the result as evidence for the plan,
         # once, under the nonce POST /test-plans/{plan_id}/dispatch issued.
-        # A verdict only from the arms still waiting on an owner decision;
-        # every other capability posts its observations and Python judges them.
+        # Plumbing statuses only: every arm posts its observations and Python
+        # judges them (an older jar's verdict is refused observations_required).
         from harness import plane_observations
         from harness.evidence_ledger import EventType
         plan = await asyncio.to_thread(store.get_test_plan, submission.plan_id)
-        if plan is not None and not plane_observations.accepts_verdict(
-                plan.get("capability") or "", submission.status, submission.confirmed):
+        if plan is not None and not plane_observations.accepts_verdict(submission.status, submission.confirmed):
             await _plane_ledger(EventType.AUTHORIZATION_DECISION, submission.plan_id,
                                 "Burp result refused: observations_required",
                                 {"stage": "submission", "decision": "refused",
@@ -200,7 +199,13 @@ def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:
         plan = await asyncio.to_thread(store.get_test_plan, plan_id)
         if plan is None:
             raise srv._plane_refusal("unknown_plan")
-        verdict = plane_observations.judge(plan, submission)
+        # The Collaborator judges refuse an interaction-based result unless the
+        # policy stored with this plan's dispatch had active mode on: the plane
+        # ran under that policy, whatever the live toggle says now. A plan never
+        # dispatched has no policy and is judged passive.
+        policy = await asyncio.to_thread(store.plane_dispatch_policy, plan_id) or {}
+        verdict = plane_observations.judge(
+            {**plan, "active_enabled": policy.get("active_enabled") is True}, submission)
         if verdict is None:
             await _plane_ledger(EventType.AUTHORIZATION_DECISION, plan_id,
                                 "Burp observation refused: observation_mismatch",

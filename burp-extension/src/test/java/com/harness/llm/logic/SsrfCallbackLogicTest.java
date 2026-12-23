@@ -3,41 +3,11 @@ package com.harness.llm.logic;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 
 import static com.harness.llm.logic.SsrfCallbackLogic.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 public final class SsrfCallbackLogicTest {
-
-    @Test
-    @DisplayName("interaction observed on one candidate -> CONFIRMED")
-    void interactionIsConfirmed() {
-        CallbackAttempt hit = new CallbackAttempt("profileImage", "abc123.oastify.com", List.of("HTTP"));
-        CallbackAttempt miss = new CallbackAttempt("callback", "def456.oastify.com", List.of());
-        Evidence ev = evaluate(List.of(miss, hit));
-        assertEquals(Verdict.CONFIRMED, ev.verdict, "expected CONFIRMED, got " + ev.verdict + " (" + ev.summary + ")");
-        assertTrue(ev.confirmed);
-        assertTrue(ev.confidence > 0.85);
-    }
-
-    @Test
-    @DisplayName("no interaction on any candidate -> INCONCLUSIVE, never claims a negative")
-    void noInteractionIsInconclusiveNotRejected() {
-        CallbackAttempt a = new CallbackAttempt("url", "abc.oastify.com", List.of());
-        CallbackAttempt b = new CallbackAttempt("redirect", "def.oastify.com", List.of());
-        Evidence ev = evaluate(List.of(a, b));
-        assertEquals(Verdict.INCONCLUSIVE, ev.verdict, "expected INCONCLUSIVE, got " + ev.verdict);
-        assertFalse(ev.confirmed, "absence of an interaction must never be reported as confirmed-safe");
-    }
-
-    @Test
-    @DisplayName("no candidate parameters at all -> INVALID, nothing was tested")
-    void noCandidatesIsInvalid() {
-        Evidence ev = evaluate(List.of());
-        assertEquals(Verdict.INVALID, ev.verdict);
-        assertFalse(ev.confirmed);
-    }
 
     @Test
     @DisplayName("classic SSRF-shaped param names are recognized")

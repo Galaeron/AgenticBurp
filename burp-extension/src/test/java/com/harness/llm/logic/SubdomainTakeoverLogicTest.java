@@ -2,46 +2,34 @@ package com.harness.llm.logic;
 
 import org.junit.jupiter.api.Test;
 
-import static com.harness.llm.logic.SubdomainTakeoverLogic.*;
+import java.util.List;
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 public final class SubdomainTakeoverLogicTest {
 
     @Test
-    void knownFingerprintIsALeadNotConfirmed() {
-        Evidence ev = evaluate(404, "<html>There isn't a GitHub Pages site here.</html>");
-        assertEquals(Verdict.SUPPORTED, ev.verdict());
-        assertFalse(ev.confirmed());
+    void followsTheChainNormalized() {
+        Map<String, String> dns = Map.of("www.example.com", "Shop.Example.NET.", "shop.example.net", "x.github.io.");
+        assertEquals(List.of("shop.example.net", "x.github.io"),
+                SubdomainTakeoverLogic.cnameChain("WWW.example.com", dns::get));
     }
 
     @Test
-    void s3FingerprintIsALeadNotConfirmed() {
-        Evidence ev = evaluate(404, "<Error><Code>NoSuchBucket</Code></Error>");
-        assertEquals(Verdict.SUPPORTED, ev.verdict());
-        assertFalse(ev.confirmed());
+    void noCnameIsAnEmptyChain() {
+        assertEquals(List.of(), SubdomainTakeoverLogic.cnameChain("example.com", n -> null));
     }
 
     @Test
-    void applicationProjectNotFoundIsNotConfirmed() {
-        // An application's own 404 wording matches the
-        // Surge.sh fingerprint; with no DNS/provider evidence it is a lead.
-        Evidence ev = evaluate(404, "Project not found");
-        assertFalse(ev.confirmed());
-        assertNotEquals(Verdict.CONFIRMED, ev.verdict());
+    void stopsAtALoopAndAtTheHopLimit() {
+        assertEquals(List.of("b", "a"), SubdomainTakeoverLogic.cnameChain("a", n -> n.equals("a") ? "b" : "a"));
+        assertEquals(SubdomainTakeoverLogic.MAX_HOPS,
+                SubdomainTakeoverLogic.cnameChain("h", n -> n + "x").size());
     }
 
     @Test
-    void plain404NoFingerprintIsSupported() {
-        assertEquals(Verdict.SUPPORTED, evaluate(404, "generic not found page").verdict());
-    }
-
-    @Test
-    void ok200NoFingerprintIsRejected() {
-        assertEquals(Verdict.REJECTED, evaluate(200, "<html>welcome</html>").verdict());
-    }
-
-    @Test
-    void nullBodyIsRejected() {
-        assertEquals(Verdict.REJECTED, evaluate(200, null).verdict());
+    void aFailedLookupIsNullNotAnEmptyChain() {
+        assertNull(SubdomainTakeoverLogic.cnameChain("example.com", n -> { throw new IllegalStateException("down"); }));
     }
 }

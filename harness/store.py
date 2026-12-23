@@ -1,14 +1,17 @@
 """harness.store: the SQLite state store, as a facade over its repository modules.
 
 Callers outside the store keep importing from here: every store name (functions, classes,
-constants and the state) is bound on this module. The code lives in twelve modules:
+constants and the state) is bound on this module. The code lives in fourteen modules:
 
     store_state         the mutable process state (database path, selection, locks, stats)
-    store_schema        connection, DDL and the event-loop guard
+    store_ddl           the DDL strings and their version constants
+    store_rows          row keys (partition, finding fingerprint, exchange identity) and the
+                        engagement-snapshot row codec; nothing in it connects
+    store_schema        connection and the event-loop guard
     store_migrations    the numbered schema migrations and their runner (schema_version)
     store_writer        the write-behind queue for evidence written from the event loop
     store_layout        engagement store selection; engagement/principal context
-    store_findings      findings, fingerprints, suppressions, issue merges
+    store_findings      findings, suppressions, issue merges
     store_observations  exchange observations
     store_plans         test plans, submissions, plane/plan dispatch
     store_proofs        proof records and the content-addressed evidence blobs
@@ -39,15 +42,23 @@ if TYPE_CHECKING:   # bound at run time by _state.add_mirror below
         _LOOP_GUARD_HITS, _WRITE_BEHIND, _WRITE_BEHIND_LOCK, _DB_OVERRIDE, _DEFERRED_WRITE_STATS, _LOOP_WAITERS,
         _UNREDACTED_BLOB_FLAGS,
     )
-from harness.store_schema import (
+from harness.store_ddl import (
     _SCHEMA, _PLAN_SCHEMA, _CHAIN_SCHEMA, _COVERAGE_SCHEMA, _IDENTITY_SCHEMA, _EVIDENCE_SCHEMA,
     _PROOF_IDENTITY_VERSION, _PROOF_IDENTITY_SCHEMA, _PROOF_EVIDENCE_SOURCE_SCHEMA, _PROOF_ASSESSMENT_SCHEMA,
     _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA,
     _PLAN_DISPATCH_VERSION, _PLAN_DISPATCH_SCHEMA, _PLANE_DISPATCH_VERSION, _PLANE_DISPATCH_SCHEMA,
-    _LEDGER_SCHEMA, _LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_SCHEMA, _EVIDENCE_BLOB_SCHEMA,
-    _PRINCIPAL_SCHEMA, _ISSUE_MERGE_SCHEMA, _OBSERVATION_SCHEMA,
+    _LEDGER_SCHEMA, _LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_SCHEMA, _EVIDENCE_BLOB_SCHEMA, _PRINCIPAL_SCHEMA,
+    _ISSUE_MERGE_SCHEMA, _OBSERVATION_SCHEMA,
+)
+from harness.store_rows import (
+    _engagement_partition, _FINGERPRINT_ALGO_VERSION, _normalize_endpoint, finding_fingerprint,
+    _CAPTURE_FIELD_DEFAULTS, _supplied_capture_fields, exchange_identity, _SPLIT_KEYS, _engagement_rows,
+    _read_engagement_parts, _write_engagement_parts,
+)
+from harness.store_schema import (
     _CONNECT_MAX_ATTEMPTS, _CONNECT_RETRY_BASE_SLEEP, _db_identity, timing_snapshot, _connect,
-    _connect_counted, _initialise_connection, StoreCallOnEventLoop, _check_loop_guard, _PROOF_COLUMNS, _PROOF_SELECT, _open_read_only,
+    _connect_counted, _initialise_connection, StoreCallOnEventLoop, _check_loop_guard, _PROOF_COLUMNS,
+    _PROOF_SELECT, _open_read_only,
 )
 from harness.store_writer import (
     _WRITER_THREAD_NAME, on_event_loop, _db_path, _writer, _run_deferred, defer_write, _hold_loop_open,
@@ -59,37 +70,34 @@ from harness.store_migrations import (
     expected_tables, schema_version, _refuse_newer, _missing_tables, migrate,
 )
 from harness.store_layout import (
-    ENGAGEMENT_ENV_VAR, _ENGAGEMENTS_DIRNAME, _EXPORTS_DIRNAME, _ENGAGEMENT_DB_NAME,
-    _ENGAGEMENT_MANIFEST, _ENGAGEMENT_LOCK, _CLOSING_PREFIX, _STORE_LAYOUT_VERSION,
-    EngagementStoreActive, _named_engagement_id, engagement_store_key, active_engagement,
-    legacy_store_path, engagements_root, engagement_store_dir, engagement_store_path,
-    _manifest_engagement, _claim_engagement_dir, _hold_store_lock, _release_store_lock,
+    ENGAGEMENT_ENV_VAR, _ENGAGEMENTS_DIRNAME, _EXPORTS_DIRNAME, _ENGAGEMENT_DB_NAME, _ENGAGEMENT_MANIFEST,
+    _ENGAGEMENT_LOCK, _CLOSING_PREFIX, _STORE_LAYOUT_VERSION, EngagementStoreActive, _named_engagement_id,
+    engagement_store_key, active_engagement, legacy_store_path, engagements_root, engagement_store_dir,
+    engagement_store_path, _manifest_engagement, _claim_engagement_dir, _hold_store_lock, _release_store_lock,
     interrupted_closes, select_engagement_store, captured_principal_id,
-    _engagement_partition,
 )
 from harness.store_findings import (
-    _FINGERPRINT_ALGO_VERSION, _normalize_endpoint, finding_fingerprint, host_of, persist_findings,
-    bind_confirmation_proof, finding_observations, _strip_backticks, prior_findings_summary,
-    all_host_findings, _resolve_confirmation_proofs, suppress_finding, unsuppress_finding,
-    is_suppressed, list_suppressions, record_issue_merge, remove_issue_merge, all_issue_merges,
+    host_of, persist_findings, bind_confirmation_proof, finding_observations, _strip_backticks,
+    prior_findings_summary, all_host_findings, _resolve_confirmation_proofs, suppress_finding,
+    unsuppress_finding, is_suppressed, list_suppressions, record_issue_merge, remove_issue_merge,
+    all_issue_merges,
 )
 from harness.store_observations import (
     _OBSERVATION_FACTS_MAX_BYTES, _OBSERVATION_EVIDENCE_MAX_BYTES, _OBSERVATION_KEYS_MAX,
-    _OBSERVATION_LABEL_MAX, _ATTRIBUTION_FIELDS, _CAPTURE_FIELD_DEFAULTS, _UNSAFE_STRUCTURAL,
-    _UNSAFE_ATTRIBUTION, _CREDENTIAL_SHAPED, ObservationRevisionConflict, ObservationDeleted,
-    _supplied_capture_fields, exchange_identity, _observation_host, _observation_endpoint,
+    _OBSERVATION_LABEL_MAX, _ATTRIBUTION_FIELDS, _UNSAFE_STRUCTURAL, _UNSAFE_ATTRIBUTION, _CREDENTIAL_SHAPED,
+    ObservationRevisionConflict, ObservationDeleted, _observation_host, _observation_endpoint,
     _observation_id, _structural_label, _store_key, _observation_digest, _observation_facts,
-    _observation_evidence, clean_observation_attribution, _unknown_attribution,
-    _current_attributions, record_observation, _attribution_join, select_observations,
-    observation_context_block, _blob_still_referenced, correct_observation_attribution,
-    delete_observation, resolve_observation_refs, get_observation,
+    _observation_evidence, clean_observation_attribution, _unknown_attribution, _current_attributions,
+    record_observation, _attribution_join, select_observations, observation_context_block,
+    _blob_still_referenced, correct_observation_attribution, delete_observation, resolve_observation_refs,
+    get_observation,
 )
 from harness.store_plans import (
     _persist_test_plans_for, persist_test_plans, persist_retry_plan, get_test_plan,
     get_lineage_attempts, _CONFIRMATION_CAPABILITIES, capability_can_confirm,
     _CONTENT_REFUSAL_MESSAGES, _submission_content_refusal, persist_validation_submission,
     _PLANE_DISPATCHABLE_STATUSES, PLANE_REFUSAL_REASONS, _nonce_digest, issue_plane_dispatch,
-    persist_plane_submission, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
+    persist_plane_submission, plane_dispatch_policy, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
 )
 from harness.store_proofs import (
     persist_proof_record, _proof_row_to_dict, _assessment_of, proofs_for_case, best_proof_for_case,
@@ -103,14 +111,13 @@ from harness.store_ledger import (
     ledger_events_for, ledger_events_for_many,
 )
 from harness.store_engagement import (
-    EngagementRevisionConflict, _SPLIT_KEYS, _engagement_rows, _read_engagement_parts,
-    _write_engagement_parts, _read_engagement, _write_engagement, save_engagement,
-    load_engagement, mutate_engagement, save_knowledge_note, list_knowledge_notes,
-    is_chain_already_detected, mark_chain_detected, _NO_ACTIVE_VALIDATOR, set_coverage_override,
-    clear_coverage_override, coverage_report, save_identity, list_identities, get_identity,
-    save_session, sessions_for_host, save_ownership_fact, _ownership_row_to_dict,
-    get_ownership_fact, ownership_facts_all, set_identity_principal_meta,
-    get_identity_principal_meta, save_engagement_declarations, load_engagement_declarations,
+    EngagementRevisionConflict, _read_engagement, _write_engagement, save_engagement, load_engagement,
+    mutate_engagement, save_knowledge_note, list_knowledge_notes, is_chain_already_detected,
+    mark_chain_detected, _NO_ACTIVE_VALIDATOR, set_coverage_override, clear_coverage_override,
+    coverage_report, save_identity, list_identities, get_identity, save_session, sessions_for_host,
+    save_ownership_fact, _ownership_row_to_dict, get_ownership_fact, ownership_facts_all,
+    set_identity_principal_meta, get_identity_principal_meta, save_engagement_declarations,
+    load_engagement_declarations,
 )
 from harness.store_maintenance import (
     purge_evidence_blobs_older_than, apply_retention_policy, apply_retention_from_config,

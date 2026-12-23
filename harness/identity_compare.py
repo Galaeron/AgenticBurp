@@ -4,15 +4,10 @@ from enum import Enum
 from typing import Optional
 
 """
-Python port of burp-extension's IdentityCompareLogic.java (cross_identity_compare
-/ authorization_boundary_compare decision logic). Direct, line-for-line port --
-not a redesign -- so the already-proven design (source/candidate/attempt/anon
-4-probe comparison with an anonymous-baseline check to rule out "this is just
-a public resource") carries over exactly. Keep this in sync with the Java
-original by hand; there is no shared source of truth between the two, the
-same class of risk this project's own comments already flag elsewhere
-(e.g. exchange_fingerprint()/exchangeFingerprint(), HarnessPanel.java's
-IMPLEMENTED_BURP_CAPABILITIES).
+The cross_identity_compare / authorization_boundary_compare rule: the
+source/candidate/attempt/anon 4-probe comparison, with an anonymous baseline
+to rule out "this is just a public resource". The Python legs and the Burp
+plane's observations (plane_arms.judge_identity_compare) both judge with it.
 """
 
 
@@ -51,8 +46,7 @@ class Probe:
 class Evidence:
     verdict: Verdict
     confidence: float
-    # Derived from `verdict` (evidence.verdict_of_plane); kept positional
-    # for parity with the Java IdentityCompareLogic.Evidence. A contradiction is refused.
+    # Derived from `verdict` (evidence.verdict_of_plane). A contradiction is refused.
     confirmed: bool
     summary: str
     detail: str
@@ -84,8 +78,7 @@ def _shingles(s: str) -> set[str]:
 
 
 def similarity(a: Optional[str], b: Optional[str]) -> float:
-    """Trigram Jaccard similarity -- see IdentityCompareLogic.similarity()'s
-    own comment for why this metric was chosen over a prefix/length-ratio
+    """Trigram Jaccard similarity, chosen over a prefix/length-ratio
     heuristic (tolerant of a single differing token like a CSRF/session
     value anywhere in the body, without scoring two different bodies of
     equal length as automatically 50% similar)."""
