@@ -45,6 +45,20 @@ class SmugglingTestResult:
         }
 
 
+@dataclass(frozen=True)
+class _FramingProbe:
+    """One CL/TE framing test: the POST it sends and how its result reads."""
+    test_type: str             # cl_te or te_cl
+    label: str                 # CL.TE or TE.CL, as the details and logs spell it
+    headers: dict
+    body: str
+    length_in_evidence: bool   # the "suspected" evidence also gives the probe answer's length
+
+    def result(self, vulnerable: bool, severity: str, detail: str, evidence: str,
+               confidence: float) -> SmugglingTestResult:
+        return SmugglingTestResult(test_type=self.test_type, vulnerable=vulnerable, severity=severity,
+                                   detail=detail, evidence=evidence, confidence=confidence)
+
 def is_unexpected_response(status: int, body: str | None, original_status: int | None) -> bool:
     """Whether a probe's response is unexpected (a potential smuggling anomaly, a
     CANDIDATE only): a status other than the captured exchange's, a 404 (the
@@ -407,13 +421,10 @@ class HttpRequestSmugglingValidator(Validator):
         
         Front-end uses Content-Length, back-end uses Transfer-Encoding.
         """
-        # Build CL.TE payload
         # POST with both Content-Length and Transfer-Encoding
         # Body: "0\r\n\r\nGET /404 HTTP/1.1\r\nHost: example.com\r\n\r\n"
-        
         smuggled_request = "GET /404 HTTP/1.1\r\nHost: " + base_url.split('//')[1] + "\r\n\r\n"
         body = "0\r\n\r\n" + smuggled_request
-        
         # Content-Length is the length of "0\r\n\r\n" (6 bytes)
         headers = {
             "Content-Length": "6",
@@ -421,199 +432,75 @@ class HttpRequestSmugglingValidator(Validator):
             "User-Agent": self.user_agent,
             "Connection": "keep-alive",
         }
-        
-        try:
-            # Send the smuggled request
-            response1 = await self._send_raw_request(
-                "POST",  # smuggling technique requires a body-bearing method; never replay the captured method
-                exchange.url,
-                failures=failures,
-                headers=headers,
-                body=body,
-            )
-            
-            if response1 is None:
-                return SmugglingTestResult(
-                    test_type="cl_te",
-                    vulnerable=False,
-                    severity="low",
-                    detail="Could not send CL.TE test request",
-                    evidence="",
-                    confidence=0.0,
-                )
-            
-            # Send a follow-up request on the same connection
-            # If vulnerable, this might return the smuggled request's response
-            followup_headers = {
-                "User-Agent": self.user_agent,
-                "Connection": "keep-alive",
-            }
-            
-            # Wait a moment for the smuggled request to be processed
-            await asyncio.sleep(0.5)
-            
-            response2 = await self._send_raw_request(
-                "GET",
-                exchange.url,
-                failures=failures,
-                headers=followup_headers,
-                body="",
-            )
-            
-            # Check if the follow-up request returned the smuggled response
-            if response2 and response2.status_code == 404:
-                return SmugglingTestResult(
-                    test_type="cl_te",
-                    vulnerable=True,
-                    severity="critical",
-                    detail="CL.TE vulnerability confirmed - smuggled request was processed",
-                    evidence=f"Smuggled GET /404 returned 404 in follow-up request",
-                    confidence=0.95,
-                )
-            
-            # Alternative detection: check if response contains unexpected content
-            if response1 and self._is_unexpected_response(response1, exchange):
-                return SmugglingTestResult(
-                    test_type="cl_te",
-                    vulnerable=True,
-                    severity="critical",
-                    detail="CL.TE vulnerability suspected - unexpected response received",
-                    evidence=f"Response status: {response1.status_code}, content length: {len(response1.text)}",
-                    confidence=0.85,
-                )
-            
-            return SmugglingTestResult(
-                test_type="cl_te",
-                vulnerable=False,
-                severity="low",
-                detail="No CL.TE vulnerability detected",
-                evidence="",
-                confidence=0.1,
-            )
-            
-        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
-            log.debug(f"CL.TE test error: {e}")
-            if failures is not None:
-                failures.exception("CL.TE test", e)
-            return SmugglingTestResult(
-                test_type="cl_te",
-                vulnerable=False,
-                severity="low",
-                detail=f"CL.TE test failed: {e}",
-                evidence="",
-                confidence=0.0,
-            )
-    
+        return await self._run_framing_probe(
+            _FramingProbe("cl_te", "CL.TE", headers, body, length_in_evidence=True), exchange, failures)
+
     async def _test_te_cl(self, base_url: str, exchange: HttpExchange, failures=None) -> SmugglingTestResult:
         """
         Test for TE.CL vulnerability.
         
         Front-end uses Transfer-Encoding, back-end uses Content-Length.
         """
-        # Build TE.CL payload
-        # POST with both Content-Length and Transfer-Encoding: chunked
-        # Body: chunked encoding with Content-Length that doesn't match
-        
-        smuggled_request = "GET /404 HTTP/1.1\r\nHost: " + base_url.split('//')[1] + "\r\n\r\n"
-        
-        # We'll send: chunk size (hex) + data + chunk size 0
-        # Content-Length should be smaller than the actual chunked body
-        chunk_data = smuggled_request
-        chunk_size = len(chunk_data)
-        chunk_size_hex = format(chunk_size, 'x')
-        
-        # Body: chunk_size_hex\r\nchunk_data\r\n0\r\n\r\n
+        # POST with both Content-Length and Transfer-Encoding: chunked; the chunked body
+        # is chunk_size_hex\r\nchunk_data\r\n0\r\n\r\n, with the smuggled request as the chunk.
+        chunk_data = "GET /404 HTTP/1.1\r\nHost: " + base_url.split('//')[1] + "\r\n\r\n"
+        chunk_size_hex = format(len(chunk_data), 'x')
         body = f"{chunk_size_hex}\r\n{chunk_data}\r\n0\r\n\r\n"
-        
-        # Set Content-Length to be smaller than actual body
-        # This should cause back-end to process only part of the body
-        content_length = len(f"{chunk_size_hex}\r\n") + 4  # Just the chunk header + 4 bytes
-        
+        # Content-Length is smaller than the body: just the chunk header + 4 bytes, so a
+        # back end that frames by Content-Length processes only part of it.
+        content_length = len(f"{chunk_size_hex}\r\n") + 4
         headers = {
             "Content-Length": str(content_length),
             "Transfer-Encoding": "chunked",
             "User-Agent": self.user_agent,
             "Connection": "keep-alive",
         }
-        
+        return await self._run_framing_probe(
+            _FramingProbe("te_cl", "TE.CL", headers, body, length_in_evidence=False), exchange, failures)
+
+    async def _run_framing_probe(self, probe: _FramingProbe, exchange: HttpExchange,
+                                 failures=None) -> SmugglingTestResult:
+        """The probe POST, then (after a pause) a follow-up GET whose 404 would be the smuggled
+        request's answer. A send error makes the result incomplete, never "no anomaly"."""
         try:
-            # Send the TE.CL test request
-            response1 = await self._send_raw_request(
+            first = await self._send_raw_request(
                 "POST",  # smuggling technique requires a body-bearing method; never replay the captured method
                 exchange.url,
                 failures=failures,
-                headers=headers,
-                body=body,
+                headers=probe.headers,
+                body=probe.body,
             )
-            
-            if response1 is None:
-                return SmugglingTestResult(
-                    test_type="te_cl",
-                    vulnerable=False,
-                    severity="low",
-                    detail="Could not send TE.CL test request",
-                    evidence="",
-                    confidence=0.0,
-                )
-            
-            # Send follow-up request
-            await asyncio.sleep(0.5)
-            
-            followup_headers = {
-                "User-Agent": self.user_agent,
-                "Connection": "keep-alive",
-            }
-            
-            response2 = await self._send_raw_request(
+            if first is None:
+                return probe.result(False, "low", f"Could not send {probe.label} test request", "", 0.0)
+            await asyncio.sleep(0.5)  # let the smuggled request be processed
+            follow = await self._send_raw_request(
                 "GET",
                 exchange.url,
                 failures=failures,
-                headers=followup_headers,
+                headers={"User-Agent": self.user_agent, "Connection": "keep-alive"},
                 body="",
             )
-            
-            # Check if smuggled request was processed
-            if response2 and response2.status_code == 404:
-                return SmugglingTestResult(
-                    test_type="te_cl",
-                    vulnerable=True,
-                    severity="critical",
-                    detail="TE.CL vulnerability confirmed - smuggled request was processed",
-                    evidence=f"Smuggled GET /404 returned 404 in follow-up request",
-                    confidence=0.95,
-                )
-            
-            if response1 and self._is_unexpected_response(response1, exchange):
-                return SmugglingTestResult(
-                    test_type="te_cl",
-                    vulnerable=True,
-                    severity="critical",
-                    detail="TE.CL vulnerability suspected - unexpected response received",
-                    evidence=f"Response status: {response1.status_code}",
-                    confidence=0.85,
-                )
-            
-            return SmugglingTestResult(
-                test_type="te_cl",
-                vulnerable=False,
-                severity="low",
-                detail="No TE.CL vulnerability detected",
-                evidence="",
-                confidence=0.1,
-            )
-            
+            return self._framing_verdict(probe, first, follow, exchange)
         except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
-            log.debug(f"TE.CL test error: {e}")
+            log.debug(f"{probe.label} test error: {e}")
             if failures is not None:
-                failures.exception("TE.CL test", e)
-            return SmugglingTestResult(
-                test_type="te_cl",
-                vulnerable=False,
-                severity="low",
-                detail=f"TE.CL test failed: {e}",
-                evidence="",
-                confidence=0.0,
-            )
+                failures.exception(f"{probe.label} test", e)
+            return probe.result(False, "low", f"{probe.label} test failed: {e}", "", 0.0)
+
+    def _framing_verdict(self, probe: _FramingProbe, first, follow, exchange: HttpExchange) -> SmugglingTestResult:
+        """A 404 follow-up is the smuggled answer; an unexpected probe answer is a suspicion."""
+        if follow and follow.status_code == 404:
+            return probe.result(True, "critical",
+                                f"{probe.label} vulnerability confirmed - smuggled request was processed",
+                                "Smuggled GET /404 returned 404 in follow-up request", 0.95)
+        if first and self._is_unexpected_response(first, exchange):
+            evidence = f"Response status: {first.status_code}"
+            if probe.length_in_evidence:
+                evidence += f", content length: {len(first.text)}"
+            return probe.result(True, "critical",
+                                f"{probe.label} vulnerability suspected - unexpected response received",
+                                evidence, 0.85)
+        return probe.result(False, "low", f"No {probe.label} vulnerability detected", "", 0.1)
     
     async def _test_te_te(self, base_url: str, exchange: HttpExchange, failures=None) -> SmugglingTestResult:
         """
