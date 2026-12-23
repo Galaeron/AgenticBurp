@@ -1,13 +1,19 @@
 """sitemap.xml and Next.js build-data seeding: the parsers and the crawler's use of
 them (local fixtures, mocked network)."""
 import asyncio
+import gzip
 import json
 import unittest
+import zlib
 from unittest.mock import patch
 
+import httpx
+
 from harness import crawler, discovery_seeds, global_throttle
+from harness.api_surface_discovery import SurfaceDiscovery, template_probe_paths
 from harness.test_crawler import _Resp
 
+_REAL_DECOMPRESSOBJ = zlib.decompressobj
 _NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
 
 
@@ -233,6 +239,221 @@ class CrawlerSeedingTests(unittest.TestCase):
             "</body>", '<script src="/_next/static/b2/_buildManifest.js"></script></body>')
         self._crawl({"http://t.test/": page, manifest: _MANIFEST})
         self.assertEqual(self.sent.count(manifest), 1)
+
+
+
+def _gz_text(xml: str) -> str:
+    """A gzip body as a transport that kept its bytes one-to-one hands it over."""
+    return gzip.compress(xml.encode("utf-8")).decode("latin-1")
+
+
+class GzipSitemapTests(unittest.TestCase):
+    def test_gzipped_urlset_is_read(self):
+        parsed = discovery_seeds.parse_sitemap(_gz_text(_urlset("http://t.test/gz-page")))
+        self.assertEqual(parsed.page_urls, ["http://t.test/gz-page"])
+        self.assertEqual(parsed.skipped, "")
+
+    def test_decompression_bomb_stops_at_the_cap(self):
+        bomb = gzip.compress(b"<" + b" " * (discovery_seeds.MAX_SITEMAP_CHARS * 3))
+        self.assertLess(len(bomb), 50_000)
+        produced: list[int] = []
+
+        class _Recording:
+            """The real inflater, recording how many bytes each call produced."""
+            def __init__(self, wbits):
+                self._inner = _REAL_DECOMPRESSOBJ(wbits)
+
+            def decompress(self, data, max_length=0):
+                out = self._inner.decompress(data, max_length)
+                produced.append(len(out))
+                return out
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+        with patch("zlib.decompressobj", _Recording):
+            parsed = discovery_seeds.parse_sitemap(bomb.decode("latin-1"))
+        self.assertIn("decompresses past", parsed.skipped)
+        self.assertEqual(parsed.page_urls, [])
+        # Inflation itself stops one byte past the cap: the bomb is never expanded.
+        self.assertEqual(produced, [discovery_seeds.MAX_SITEMAP_CHARS + 1])
+        # Negative control: a body just under the cap decompresses and parses.
+        doc = _urlset("http://t.test/a")
+        fits = doc + " " * (discovery_seeds.MAX_SITEMAP_CHARS - len(doc))
+        self.assertEqual(discovery_seeds.parse_sitemap(_gz_text(fits)).page_urls, ["http://t.test/a"])
+
+    def test_bad_truncated_and_lossy_gzip_are_skipped_with_a_reason(self):
+        good = _gz_text(_urlset("http://t.test/a"))
+        self.assertIn("not a valid gzip",
+                      discovery_seeds.parse_sitemap("\x1f\x8b\x08\x00garbage-not-deflate").skipped)
+        self.assertIn("truncated", discovery_seeds.parse_sitemap(good[:len(good) // 2]).skipped)
+        lossy = gzip.compress(_urlset("http://t.test/a").encode()).decode("utf-8", errors="replace")
+        self.assertIn("bytes are lost", discovery_seeds.parse_sitemap(lossy).skipped)
+
+    def test_crawler_seeds_from_a_gzipped_sitemap(self):
+        global_throttle.configure(0)
+        pages = {"http://t.test/": "<html>home</html>",
+                 "http://t.test/robots.txt": "Sitemap: http://t.test/sitemap.xml.gz\n",
+                 "http://t.test/sitemap.xml.gz": _gz_text(_urlset("http://t.test/from-gz"))}
+
+        async def fake_get(_client, method, url, headers=None, **_kw):
+            return _Resp(pages.get(url.split("#", 1)[0], ""))
+        with patch("httpx.AsyncClient.request", fake_get):
+            r = asyncio.run(crawler.crawl("http://t.test/", allowed_hosts=["t.test"], max_depth=0))
+        self.assertEqual(r.seed_sources.get("/from-gz"), "sitemap")
+
+
+class _TextOnly:
+    """A stub client's response that carries only `.text` (no bytes)."""
+    def __init__(self, text, status=200, headers=None):
+        self.text, self.status_code, self.headers = text, status, dict(headers or {})
+
+
+def _gzip_site(sitemap_response):
+    """A fake httpx request: robots names /sitemap.xml.gz, served by `sitemap_response`."""
+    async def fake_request(_client, method, url, headers=None, **_kw):
+        url = url.split("#", 1)[0]
+        if url == "http://t.test/sitemap.xml.gz":
+            return sitemap_response()
+        if url == "http://t.test/robots.txt":
+            return _Resp("Sitemap: http://t.test/sitemap.xml.gz\n")
+        return _Resp("<html>home</html>" if url == "http://t.test/" else "")
+    return fake_request
+
+
+class RawGzipBodyTests(unittest.TestCase):
+    """A raw application/gzip sitemap: the transport keeps the response bytes, and
+    the sitemap parser inflates those rather than the utf-8-decoded text."""
+    _RAW = gzip.compress(_urlset("http://t.test/from-raw-gz").encode())
+
+    def _crawl(self, sitemap_response):
+        global_throttle.configure(0)
+        with patch("httpx.AsyncClient.request", _gzip_site(sitemap_response)):
+            return asyncio.run(crawler.crawl("http://t.test/", allowed_hosts=["t.test"], max_depth=0))
+
+    def test_raw_gzip_body_through_the_transport_parses(self):
+        r = self._crawl(lambda: httpx.Response(200, content=self._RAW,
+                                               headers={"content-type": "application/gzip"},
+                                               request=httpx.Request("GET", "http://t.test/sitemap.xml.gz")))
+        self.assertEqual(r.seed_sources.get("/from-raw-gz"), "sitemap")
+        self.assertFalse([s for s in r.discovery_skipped if "sitemap.xml.gz" in s])
+
+    def test_text_only_stub_keeps_the_lost_bytes_reason(self):
+        lossy = self._RAW.decode("utf-8", errors="replace")
+        r = self._crawl(lambda: _TextOnly(lossy, headers={"content-type": "application/gzip"}))
+        self.assertNotIn("/from-raw-gz", r.seed_sources)
+        self.assertTrue([s for s in r.discovery_skipped if "bytes are lost" in s], r.discovery_skipped)
+
+    def test_outcome_carries_the_response_bytes_without_a_copy(self):
+        from harness.run_context import standalone_context
+        resp = httpx.Response(200, content=self._RAW, request=httpx.Request("GET", "http://t.test/s"))
+        stubs = iter([resp, _TextOnly("plain")])
+
+        async def fake_request(_client, method, url, **_kw):
+            return next(stubs)
+
+        async def go():
+            ctx = standalone_context(["t.test"])
+            tt = ctx.target_transport()
+            return (await tt.send("GET", "http://t.test/s", capability="crawler"),
+                    await tt.send("GET", "http://t.test/t", capability="crawler"))
+        global_throttle.configure(0)
+        with patch("httpx.AsyncClient.request", fake_request):
+            with_bytes, text_only = asyncio.run(go())
+        self.assertIs(with_bytes.body_bytes, resp.content)
+        self.assertIsNone(text_only.body_bytes)
+        self.assertEqual(text_only.body, "plain")
+
+    def test_raw_bomb_still_stops_at_the_cap(self):
+        bomb = gzip.compress(b"<" + b" " * (discovery_seeds.MAX_SITEMAP_CHARS * 3))
+        produced: list[int] = []
+
+        class _Recording:
+            def __init__(self, wbits):
+                self._inner = _REAL_DECOMPRESSOBJ(wbits)
+
+            def decompress(self, data, max_length=0):
+                out = self._inner.decompress(data, max_length)
+                produced.append(len(out))
+                return out
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+        with patch("zlib.decompressobj", _Recording):
+            parsed = discovery_seeds.parse_sitemap(bomb.decode("utf-8", errors="replace"), bomb)
+        self.assertIn("decompresses past", parsed.skipped)
+        self.assertEqual(produced, [discovery_seeds.MAX_SITEMAP_CHARS + 1])
+        # Control: the same raw bytes under the cap parse; non-gzip raw bytes leave the text as is.
+        self.assertEqual(discovery_seeds.parse_sitemap("", self._RAW).page_urls, ["http://t.test/from-raw-gz"])
+        self.assertEqual(discovery_seeds.parse_sitemap(_urlset("http://t.test/p"), b"<?xml").page_urls,
+                         ["http://t.test/p"])
+
+
+class _TemplateDiscovery(SurfaceDiscovery):
+    """Discovery with a canned responder: known paths answer 200, the rest 404."""
+    def __init__(self, known, **kw):
+        super().__init__("http://t.test", allowed_hosts=["t.test"], use_ffuf=False,
+                         prefixes=[], nouns=[], collections=[], actions=[], sensitive_files=[], **kw)
+        self.known = known
+        self.sent: list[str] = []
+
+    async def _probe(self, method, path):
+        self.sent.append(path)
+        return (200, self.known[path], "") if path in self.known else (404, "", "")
+
+
+class RouteTemplateDiscoveryTests(unittest.TestCase):
+    def test_template_probe_paths(self):
+        self.assertEqual(template_probe_paths("/api/posts/:id"), ["/api/posts", "/api/posts/1"])
+        self.assertEqual(template_probe_paths("/api/users/:userId/orders/:order_id"),
+                         ["/api/users", "/api/users/1/orders/1"])
+        self.assertEqual(template_probe_paths("/docs/:slug"), ["/docs"])   # no guessed slug
+        self.assertEqual(template_probe_paths("/:locale/home"), [])
+        self.assertEqual(template_probe_paths("/static/about"), [])
+
+    def test_discovery_probes_templates_and_mines_real_ids(self):
+        known = {"/api/posts": '[{"id": 7, "title": "x"}]', "/api/posts/1": '{"id": 1}',
+                 "/api/posts/7": '{"id": 7}', "/docs": "<html>docs</html>"}
+        disc = _TemplateDiscovery(known, route_templates=["/api/posts/:id", "/docs/:slug"],
+                                  max_probes=200)
+        res = asyncio.run(disc.discover())
+        paths = {r.path for r in res.routes}
+        self.assertIn("/api/posts", paths)
+        self.assertIn("/api/posts/1", paths)
+        self.assertNotIn("/docs/1", disc.sent)
+        self.assertLessEqual(res.probes_sent, 200)
+        # Negative control: without the templates none of these is probed.
+        bare = _TemplateDiscovery(known, max_probes=200)
+        asyncio.run(bare.discover())
+        self.assertNotIn("/api/posts", bare.sent)
+
+    def test_templates_respect_the_probe_budget(self):
+        templates = [f"/api/c{i}/:id" for i in range(50)]
+        disc = _TemplateDiscovery({}, route_templates=templates, max_probes=10)
+        res = asyncio.run(disc.discover())
+        self.assertLessEqual(res.probes_sent, 10)
+        self.assertLessEqual(len(disc.sent), 10)
+
+    def test_role_crawl_passes_crawl_templates_to_discovery(self):
+        from harness import role_crawl
+        from harness.api_surface_data import SurfaceResult
+        from harness.role_crawl import RoleSession
+        captured = {}
+
+        async def fake_crawl(base_url, **kw):
+            r = crawler.CrawlResult(base_url=base_url)
+            r.route_templates = {"/api/posts/:id"}
+            return r
+
+        async def fake_discover(self):
+            captured["templates"] = list(self.route_templates)
+            return SurfaceResult(base_url=self.base_url)
+
+        with patch("harness.crawler.crawl", fake_crawl), \
+             patch("harness.api_surface_discovery.SurfaceDiscovery.discover", fake_discover):
+            asyncio.run(role_crawl.crawl_roles(
+                "http://t.test/", [RoleSession("user", {"Authorization": "Bearer u"})],
+                allowed_hosts=["t.test"], active_discovery=True))
+        self.assertEqual(captured.get("templates"), ["/api/posts/:id"])
 
 
 if __name__ == "__main__":

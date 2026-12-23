@@ -25,41 +25,9 @@ SKIPPED_PARTS = ("testing_fixtures", "run-output", "__pycache__")
 OVER_LIMIT: dict[str, int] = {
     # Split by parallel work in flight (run_context*, unsafe_agent/*, store_*; ollama_client* and
     # model_egress; write_integrity* and race*; coverage_tracker* and orchestrator_chain_*).
-    "run_context.py:TargetTransport._execute": 208,
-    "unsafe_agent/run.py:run_unsafe_agent": 152,
     # Frozen migration data: the first schema, kept verbatim.
     "store_migrations.py:_m1_baseline": 261,
     # Not split yet.
-    "agents/base_agent.py:BaseAgent._user_prompt": 124,
-    "browser_driver.py:PlaywrightDriver.visit": 127,
-    "browser_driver.py:PlaywrightDriver.spa_views": 138,
-    "config_schema.py:resolve_operating_profile": 103,
-    "confirmation_gate.py:apply_confirmation_suppression": 142,
-    "evidence_ledger.py:_assess_completeness": 123,
-    "fast_path.py:select_fast_path_agents": 104,
-    "feature_workflow.py:crawl_features": 125,
-    "missing_auth_probe.py:probe": 109,
-    "orchestrator_helpers.py:shape_precondition_findings": 101,
-    "orchestrator_review.py:review_captured_exchanges": 105,
-    "orchestrator_review.py:_review_captured_exchanges": 148,
-    "orchestrator_review.py:universal_header_audit": 130,
-    "pivot_memory.py:integrate": 116,
-    "planner.py:plans_for_findings": 123,
-    "prompt_budget.py:fit_agent_prompts": 133,
-    "prompt_validator.py:PromptValidator._validate_prompt": 136,
-    "scope_discovery.py:discover_from_scope_change": 113,
-    "tool_runner.py:run_process": 112,
-    "tool_runner.py:run": 103,
-    "validators/api_security_validator.py:ApiSecurityValidator._probe_exposure": 146,
-    "validators/api_security_validator.py:ApiSecurityValidator._probe_mass_assignment": 125,
-    "validators/browser_xss_validator.py:BrowserXssValidator.validate": 120,
-    "validators/dom_xss_validator.py:DomXssValidator.validate": 142,
-    "validators/file_upload_validator.py:FileUploadValidator._after_upload": 131,
-    "validators/open_redirect_validator.py:OpenRedirectValidator.validate": 113,
-    "validators/sequence_validator.py:SequenceValidator.validate_from_read": 140,
-    "validators/toctou_validator.py:ToctouValidator.validate": 145,
-    "workflow_engine.py:execute_workflow": 140,
-    "writeups.py:_proof_facts": 115,
 }
 
 

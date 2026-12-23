@@ -11,6 +11,8 @@ Seeded generic findings on an .invalid host; no network, no model.
 """
 from __future__ import annotations
 
+import re
+
 import asyncio
 import shutil
 import tempfile
@@ -117,7 +119,10 @@ class ReportAppendixTests(_Store):
         # The default output equals generate_markdown_report without the new kwarg.
         findings = store.all_host_findings(_URL, include_chains=True)
         direct = report_generator.generate_markdown_report(store.host_of(_URL), findings)
-        self.assertEqual(_undated(default), _undated(direct))
+        # The traffic marker line (OH-28) is always on; the rest is byte-identical.
+        marker_line = re.compile(r"\n\*\*Traffic marker:\*\*[^\n]*\n")
+        self.assertEqual(len(marker_line.findall(default)), 1)
+        self.assertEqual(_undated(marker_line.sub("", default)), _undated(direct))
         self.assertNotIn(_APPENDIX, default)
         for marker in ("HDR-2", "HDR-3", "CSP-1", "CORS-1", "ERR-1", "SQLI-1"):
             self.assertIn(marker, default, marker)

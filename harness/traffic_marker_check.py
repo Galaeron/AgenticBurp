@@ -3,8 +3,10 @@
 A run refuses to start when its marker is on but unusable (traffic_marker.problems),
 or when a send path does not carry it: `self_check` drives each path (TargetTransport
 and the raw/h2 wire send over a fake transport, the ffuf and sqlmap argv builders,
-the egress proxy's request rewrite) with a probe run and names every path whose
-output lacks the marker. Nothing leaves the process. Turning the marker off is
+the egress proxy's request rewrite) with a probe run, and the sends made without a
+run (GatedAsyncClient with no RunContext over a stub client, ffuf's and sqlmap's
+argv with no run) with traffic_marker.outside_run()'s marker, and names every path
+whose output lacks its marker. Nothing leaves the process. Turning the marker off is
 allowed and logged.
 """
 from __future__ import annotations
@@ -91,6 +93,39 @@ def _check_tools(marker: traffic_marker.Marker) -> list[str]:
     return failing
 
 
+async def _check_outside_run() -> list[str]:
+    """The sends made without a run -- GatedAsyncClient with no RunContext (over a
+    stub client), ffuf's launch argv and sqlmap's command with no run -- each carry
+    traffic_marker.outside_run()'s marker. Run where no marker is bound."""
+    from harness import ffuf_runner, safety_gate
+    from harness.models import HttpExchange
+    from harness.validators import sqlmap
+    expected = traffic_marker.outside_run()
+    if not expected.enabled:
+        return []
+    failing = []
+    url = f"http://{_PROBE_HOST}/item?id=1"
+    gate = safety_gate.SafetyGate(safety_gate.SafetyGateConfig(allowed_hosts=frozenset({_PROBE_HOST})))
+    gated = safety_gate.GatedAsyncClient(gate, "traffic_marker_check")
+    await gated._client.aclose()
+    stub = _StubClient()
+    gated._client = stub  # type: ignore[assignment]
+    await gated.request("GET", url, headers={expected.header.lower(): "spoofed"})
+    if not stub.sent or not _carries(stub.sent[-1], expected) or _named(stub.sent[-1], expected) != 1:
+        failing.append("gated_client_no_run")
+    if f"{expected.header}: {expected.value}" not in ffuf_runner.launch_args(url):
+        failing.append("ffuf_no_run")
+    cmd, _ = sqlmap.SqlmapValidator()._request_step_command(
+        HttpExchange(url=url, method="GET"), None, sqlmap._LaunchLimits(False, "", 0, ""))
+    if f"{expected.header}: {expected.value}" not in cmd:
+        failing.append("sqlmap_no_run")
+    return failing
+
+
+def _named(headers: dict, marker: traffic_marker.Marker) -> int:
+    return sum(1 for k in headers if str(k).lower() == marker.header.lower())
+
+
 _CHECKED: dict[tuple, list[str]] = {}
 _CHECK_LOCK = threading.Lock()
 
@@ -116,6 +151,12 @@ def self_check(config: Any) -> list[str]:
         failing += _check_tools(marker)
     except Exception as exc:  # boundary: a crashing check is a failing path, named
         failing.append(f"tool_argv ({type(exc).__name__}: {exc})")
+    try:
+        # A pool thread starts with an empty context: no run's marker is bound there.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            failing += pool.submit(asyncio.run, _check_outside_run()).result()
+    except Exception as exc:  # boundary: a crashing check is a failing path, named
+        failing.append(f"outside_run ({type(exc).__name__}: {exc})")
     with _CHECK_LOCK:
         _CHECKED[key] = list(failing)
     return failing

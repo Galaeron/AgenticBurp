@@ -99,6 +99,8 @@ harness.client_routes
 harness.confirmation_gate
 harness.data_maintenance
 harness.engagement
+harness.engagement_capture
+harness.engagement_review
 harness.engagement_policy
 harness.evidence_ledger
 harness.evidence_bundle
@@ -205,6 +207,7 @@ harness.experiment*
 harness.instrumentation
 harness.issue_retest
 harness.issues
+harness.issues_header_policy
 harness.lead_proof
 harness.lead_tiers
 harness.leads

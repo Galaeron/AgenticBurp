@@ -215,7 +215,14 @@ The unsafe agent (unsafe mode only) stops at its budgets: `unsafe_agent.limits.m
 Unsafe agent page (Server limits: **Apply server limits**) or with
 `POST /settings` `{"unsafe_agent": {"limits": {"max_sends": 2000}}}`. Any value above zero is accepted;
 there is no upper bound. A change made at run time applies to the next run and is logged; a run's own
-limits (the start form or body) override them for that run.
+limits (the start form or body) override them for that run. In the Burp tab, Apply first lists each
+changed limit as `name old -> new` and asks; Cancel sends nothing.
+
+In the Burp "Unsafe agent" tab each pending approval shows its kind. **Harness proof replay** (agent
+`harness:proof`) is the harness asking once before a lead's proof replay sends writes: it shows the lead,
+the first write's method and URL, and the most writing sends the replay may make (fewer go out when a
+round does not reproduce). Denied or unanswered, nothing is replayed and the lead stays a lead. Every
+other request is an **Agent tool call**. Both are answered with Approve / Deny, one at a time.
 
 ## 4. Performance — why a request can take minutes, and the knob to change it
 

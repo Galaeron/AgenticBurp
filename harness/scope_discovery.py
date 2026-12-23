@@ -30,6 +30,8 @@ across all of an exchange's findings at once.
 """
 from __future__ import annotations
 import logging
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -92,85 +94,41 @@ async def discover_from_scope_change(
     case, not an error); only construction-level misconfiguration (a
     missing config section) is allowed to surface as an exception.
     """
-    from harness import config_model
-    from harness.target_request_policy import TargetRequestPolicy
-    settings = config_model.settings_from(config)  # a dict is parsed strictly
-    discovery_cfg = settings.autonomous_discovery
-    target_policy = TargetRequestPolicy.from_config(settings)
-    if target_policy.captured_only:
+    gate = _discovery_gate(config, findings)
+    if gate is None:
         return []
-    if not discovery_cfg.enabled:
-        return []
-
-    trigger_categories = discovery_cfg.trigger_categories
-    if not _should_trigger(findings, trigger_categories):
-        return []
-
+    discovery_cfg, target_policy = gate
     candidate_paths = discovery_cfg.candidate_paths
     max_requests = discovery_cfg.max_new_requests_per_trigger
 
     parsed = urlparse(exchange.url)
-    base = f"{parsed.scheme}://{parsed.netloc}"
-
-    carried_headers = {
-        k: v for k, v in exchange.request_headers.items()
-        if k.lower() in ("authorization", "cookie")
-    }
+    probe = _DiscoveryProbe(
+        base=f"{parsed.scheme}://{parsed.netloc}",
+        netloc=parsed.netloc,
+        source_url=exchange.url,
+        carried_headers={
+            k: v for k, v in exchange.request_headers.items()
+            if k.lower() in ("authorization", "cookie")
+        },
+        allowed_hosts=allowed_hosts,
+        target_policy=target_policy,
+        run_context=run_context,
+    )
 
     discovered: list[HttpExchange] = []
     # No raw client. Without a run the probes send through a standalone one
     # (transport_for): scope, budget and the connect-time pin apply, and an empty
     # scope admits no host.
-    _tt, _owned = (None, None)
+    _owned = None
     if run_context is None:
         from harness.run_context import transport_for
-        _tt, _owned = transport_for(None, allowed_hosts=allowed_hosts or [],
-                                    active_mode=True, timeout=10.0)
+        probe.transport, _owned = transport_for(None, allowed_hosts=allowed_hosts or [],
+                                                active_mode=True, timeout=10.0)
     try:
         for path in candidate_paths[:max_requests]:
-            candidate_url = base + path
-            if not is_host_allowed(candidate_url, allowed_hosts):
-                log.warning(
-                    "scope_discovery: skipping %s -- outside server.allowed_hosts scope", candidate_url
-                )
-                continue
-            if target_policy.denial_reason(candidate_url):
-                continue
-            try:
-                if run_context is not None:
-                    from harness.run_context import TypedRequest
-                    session_ref, request_headers = run_context.sessions.bind_headers(carried_headers)
-                    outcome = await run_context.executor().execute(
-                        TypedRequest("GET", candidate_url, headers=request_headers),
-                        capability="scope_discovery", session_ref=session_ref)
-                    if not outcome.ok:
-                        continue
-                    status, response_headers, response_body = (
-                        outcome.status, outcome.headers, outcome.body)
-                else:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    outcome = await _tt.send_creds("GET", candidate_url,
-                                                   capability="scope_discovery",
-                                                   headers=carried_headers, max_redirects=0)
-                    if not outcome.ok:
-                        continue
-                    status, response_headers, response_body = (
-                        outcome.status, outcome.headers, outcome.body)
-            except httpx.HTTPError as e:
-                log.debug("scope_discovery: %s unreachable (%s) -- normal, not an error", candidate_url, e)
-                continue
-
-            discovered.append(HttpExchange(
-                url=candidate_url,
-                method="GET",
-                request_headers={"Host": parsed.netloc, **carried_headers},
-                request_body="",
-                response_status=status,
-                response_headers=dict(response_headers or {}),
-                response_body=response_body or "",
-                analyst_note=f"Autonomous discovery, triggered by a confirmed finding on {exchange.url}",
-            ))
+            found = await _probe_path(probe, path)
+            if found is not None:
+                discovered.append(found)
     finally:
         if _owned is not None:
             await _owned.aclose()
@@ -181,3 +139,78 @@ async def discover_from_scope_change(
             exchange.url, min(len(candidate_paths), max_requests), len(discovered),
         )
     return discovered
+
+
+@dataclass
+class _DiscoveryProbe:
+    """One trigger's probe run: where it sends, with which credentials, under which policy."""
+    base: str
+    netloc: str
+    source_url: str
+    carried_headers: dict[str, str]
+    allowed_hosts: list[str]
+    target_policy: Any
+    run_context: Any
+    transport: Any = None
+
+
+def _discovery_gate(config: dict, findings: list[Finding]) -> tuple[Any, Any] | None:
+    """(discovery settings, target policy) when this exchange triggers discovery, else None."""
+    from harness import config_model
+    from harness.target_request_policy import TargetRequestPolicy
+    settings = config_model.settings_from(config)  # a dict is parsed strictly
+    discovery_cfg = settings.autonomous_discovery
+    target_policy = TargetRequestPolicy.from_config(settings)
+    if target_policy.captured_only:
+        return None
+    if not discovery_cfg.enabled:
+        return None
+    if not _should_trigger(findings, discovery_cfg.trigger_categories):
+        return None
+    return discovery_cfg, target_policy
+
+
+async def _probe_path(probe: _DiscoveryProbe, path: str) -> HttpExchange | None:
+    """GET one candidate path with the carried credentials; the exchange, or None when
+    the path is out of scope, denied, unreachable or not answered."""
+    candidate_url = probe.base + path
+    if not is_host_allowed(candidate_url, probe.allowed_hosts):
+        log.warning(
+            "scope_discovery: skipping %s -- outside server.allowed_hosts scope", candidate_url
+        )
+        return None
+    if probe.target_policy.denial_reason(candidate_url):
+        return None
+    try:
+        outcome = await _send_probe(probe, candidate_url)
+    except httpx.HTTPError as e:
+        log.debug("scope_discovery: %s unreachable (%s) -- normal, not an error", candidate_url, e)
+        return None
+    if not outcome.ok:
+        return None
+    return HttpExchange(
+        url=candidate_url,
+        method="GET",
+        request_headers={"Host": probe.netloc, **probe.carried_headers},
+        request_body="",
+        response_status=outcome.status,
+        response_headers=dict(outcome.headers or {}),
+        response_body=outcome.body or "",
+        analyst_note=f"Autonomous discovery, triggered by a confirmed finding on {probe.source_url}",
+    )
+
+
+async def _send_probe(probe: _DiscoveryProbe, candidate_url: str) -> Any:
+    """Send the GET through the run's executor, or else the standalone transport."""
+    run_context = probe.run_context
+    if run_context is not None:
+        from harness.run_context import TypedRequest
+        session_ref, request_headers = run_context.sessions.bind_headers(probe.carried_headers)
+        return await run_context.executor().execute(
+            TypedRequest("GET", candidate_url, headers=request_headers),
+            capability="scope_discovery", session_ref=session_ref)
+    from harness import global_throttle
+    await global_throttle.acquire()
+    return await probe.transport.send_creds("GET", candidate_url,
+                                            capability="scope_discovery",
+                                            headers=probe.carried_headers, max_redirects=0)

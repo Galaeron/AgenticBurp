@@ -9,7 +9,9 @@ harness's traffic apart, run by run. Every send path adds it:
 - the sandboxed tools, on their own argv (ffuf `-H`, sqlmap `-H`);
 - the egress proxy, to a plaintext request that lacks it (an HTTPS tunnel it cannot
   read is covered by the tool's argv);
-- the Burp plane, which receives the marker with each plan dispatch.
+- the Burp plane, which receives the marker with each plan dispatch;
+- a send made without a run (GatedAsyncClient with no RunContext, ffuf or sqlmap
+  launched for no run), with outside_run()'s marker: run id `harness-<pid>`.
 
 A run refuses to start when the marker is on but unusable (`problems`), and the
 start check (traffic_marker_check) proves each send path above carries it over a
@@ -173,16 +175,23 @@ def current() -> Marker | None:
     return _BOUND.get()
 
 
-def for_tool(run_context) -> Marker:
-    """The marker a tool launched for `run_context` sends; without a run, the bound
-    marker, else the configured one under this process's run tag."""
-    if run_context is not None:
-        return of(run_context)
+def outside_run() -> Marker:
+    """The marker a send made without a run carries (GatedAsyncClient with no
+    RunContext, a host tool launched for no run): the marker of the run bound to
+    this context, else the configured one (config.yaml) whose run id is this
+    context's run tag -- the tag bound with tool_runner_tags.bind_run_tag, else this
+    process's own `harness-<pid>`. Raises TrafficMarkerRefused when it is on but
+    unusable."""
     marker = current()
     if marker is not None:
         return marker
     from harness import tool_runner_tags
     return build(None, tool_runner_tags.current_run_tag())
+
+
+def for_tool(run_context) -> Marker:
+    """The marker a tool launched for `run_context` sends; without a run, outside_run()."""
+    return of(run_context) if run_context is not None else outside_run()
 
 
 def dispatch_block(config: Any, run_id: str) -> dict | None:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from harness import assessment_health, issues, store
+from harness import assessment_health, issues, issues_header_policy, store
 from harness.assessment_health import confirmed_issue_accounting
 from harness.categories import (canonicalize, distinctive_token, grouping_class, is_lead_label,
                                 legacy_canonicalize)
@@ -72,7 +72,8 @@ class IssueGroupingTests(unittest.TestCase):
         self.assertEqual(len(grouped[0].members), 3)
 
     def test_control_the_raw_label_fallback_splits_them(self):
-        with patch.object(issues, "issue_class", _pre_r11_2_issue_class):
+        with patch.object(issues, "issue_class", _pre_r11_2_issue_class), \
+                patch.object(issues_header_policy, "issue_class", _pre_r11_2_issue_class):
             grouped = issues.group_findings_into_issues(
                 [_finding(vc, n) for n, vc in enumerate(METRICS)])
         self.assertEqual(len(grouped), 3)

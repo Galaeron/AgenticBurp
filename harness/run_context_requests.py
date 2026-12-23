@@ -51,6 +51,9 @@ class ExecutionOutcome:
     final_url: str = ""
     error: str = ""
     artifact: "evidence.ExchangeArtifact | None" = None
+    # The response's own bytes (the decoded body as httpx holds it, no copy), or
+    # None for a stub client's response that carries only `.text`.
+    body_bytes: bytes | None = field(default=None, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -68,8 +71,8 @@ class ExecutionOutcome:
         return getattr(self.artifact, "artifact_id", "") or ""
 
     # Response contract: `body` is the DECODED text (the transport already
-    # undid Content-Encoding); `headers` are the ORIGINAL wire headers, kept
-    # as-is for evidence. The raw wire bytes are not carried here.
+    # undid Content-Encoding) and `body_bytes` the same body before text
+    # decoding; `headers` are the ORIGINAL wire headers, kept as-is for evidence.
     _FRAMING_HEADERS = ("content-encoding", "content-length", "transfer-encoding")
 
     def to_httpx_response(self, method: str, url: str) -> "httpx.Response":

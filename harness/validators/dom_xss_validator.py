@@ -38,6 +38,8 @@ from harness import scope_lock
 
 import logging
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from harness import global_throttle
@@ -100,6 +102,33 @@ def _unmatched_signal(obs) -> tuple[str, str]:
         return ("a page error was raised, but no computed value was shown; check manually",
                 f"error {str(obs.page_errors[0])[:120]!r}")
     return "", ""
+
+
+@dataclass
+class _DomSweep:
+    """One validation's candidate sweep: the browser, the challenge, and what the
+    visits saw short of a confirmation."""
+    driver: Any
+    exchange: HttpExchange
+    a: int
+    b: int
+    expected: str
+    tested: Any
+    visit_kw: dict
+    errors: list[str] = field(default_factory=list)
+    signal: tuple[str, str, str] | None = None  # (url, note, detail) of the first candidate
+
+
+def _served_note(c: Candidate, served) -> str:
+    """Why an execution from a server-bound input (query, history route path) is
+    a candidate only: the server returned the payload, or the document was not kept."""
+    which = {PAGE: "page query", QUERY: "query"}.get(c.location, "page path")
+    return (f"the payload executed from the {which}, but the server "
+            "returned it in the document (reflected XSS, browser_xss's "
+            "verdict)" if served else
+            f"the payload executed from the {which}, but the document "
+            "the server returned was not kept, so a server reflection "
+            "cannot be ruled out")
 
 
 class DomXssValidator(Validator):
@@ -246,36 +275,9 @@ class DomXssValidator(Validator):
             # so the verdict is bound to it. Any other input is not tested at all.
             only = (finding.parameter_name or "").strip()
             location = (finding.parameter_location or "").strip().lower()
-            why = "is not a client-side route input of the replayed URL"
-            if location == route_candidates.FRAGMENT:
-                # The request-level remainder: the raw fragment names no parameter.
-                reachable = True
-            elif location == QUERY:
-                reachable = bool(only) and only in route_candidates.query_names(exchange.url)
-                if not reachable:
-                    why = "is not a query parameter of the replayed URL"
-                elif route_candidates.renders_script(exchange) is False:
-                    # A JSON or plain-text answer runs no page script: nothing
-                    # there reads location.search. The page that issued the
-                    # call is tested through its route.
-                    reachable = False
-                    why = ("is answered with a document no page script runs in (not HTML), "
-                           "so nothing there reads location.search")
-            elif location == SEGMENT:
-                reachable = bool(only) and only in route_candidates.segment_names(exchange.url)
-                if not reachable:
-                    why = "is not a path segment of the replayed URL's route"
-            else:
-                reachable = bool(only) and (
-                    location == PAGE
-                    or (location == ROUTE
-                        and fragment_route(urlsplit(exchange.url).fragment) is not None))
-            if not reachable:
-                return ValidationResult(
-                    validator=self.name, status="skipped", finding_class="dom_xss",
-                    summary=(f"the {finding.parameter_location or 'unnamed'} parameter {only!r} "
-                             f"{why}, so it was not tested"),
-                    control_outcome=NAMED_PARAMETER_UNTESTED)
+            unreachable = self._dom_unreachable(finding, exchange, only, location)
+            if unreachable is not None:
+                return unreachable
         tested = tested_inputs(finding, [only] if only is not None else [])
 
         a, b, expected = _challenge()
@@ -290,63 +292,104 @@ class DomXssValidator(Validator):
                 validator=self.name, status="skipped", finding_class="dom_xss",
                 summary=f"no candidate URL places a payload in {location or 'an'} input {only!r}",
                 control_outcome=NAMED_PARAMETER_UNTESTED)
-        errors: list[str] = []
-        signal: tuple[str, str, str] | None = None  # (url, note, detail) of the first candidate
         visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel,
                          run_context=rc)
                     if rc is not None else {})
+        sweep = _DomSweep(driver, exchange, a, b, expected, tested, visit_kw)
         for c in candidates:
-            url = c.url
-            if not self._host_allowed(route_candidates.origin_of(url)):
-                errors.append(f"{url[:120]}: out of scope")
-                continue
-            await global_throttle.acquire(self.run_context)
-            try:
-                # Drive the browser AS the captured identity, not anonymously.
-                obs = await driver.visit(url, wait_ms=self.wait_ms,
-                                         headers=exchange.request_headers, **visit_kw)
-            except Exception as e:  # boundary: error recorded in the result's errors
-                errors.append(f"{url[:120]}: {e.__class__.__name__}")
-                continue
-            if getattr(obs, "load_error", None):
-                errors.append(f"{url[:120]}: {obs.load_error}")
-                continue
-            # An exact console message, or dialog message,
-            # equal to the computed product. A page that logs or shows the
-            # fragment text carries a*b, not the product, so it never confirms.
-            how = ("console" if any(str(m).strip() == expected for m in obs.console) else
-                   "dialog" if expected in _dialog_messages(obs) else "")
-            if how and (c.location in (PAGE, QUERY) or (
-                    c.location == SEGMENT and route_candidates.segment_sent(c.url))):
-                # The query (or a history route's path) reaches the server.
-                # Execution is DOM-based only when the document the server
-                # returned did not carry the payload.
-                served = route_candidates.served_payload(obs, c.payload)
-                if served is not False:
-                    which = {PAGE: "page query", QUERY: "query"}.get(c.location, "page path")
-                    if signal is None:
-                        signal = (url, (f"the payload executed from the {which}, but the server "
-                                        "returned it in the document (reflected XSS, browser_xss's "
-                                        "verdict)" if served else
-                                        f"the payload executed from the {which}, but the document "
-                                        "the server returned was not kept, so a server reflection "
-                                        "cannot be ruled out"),
-                                  f"computed product {expected}")
-                    continue
-            if how:
-                summary, evidence = self._executed(c, how, expected, a, b)
-                return ValidationResult(
-                    validator=self.name, status="confirmed", finding_class="dom_xss",
-                    confidence=0.95, summary=summary, evidence=evidence,
-                    raw_output=obs.all_text()[:800], tested_parameters=tested)
-            note, detail = _unmatched_signal(obs)
-            if note and signal is None:
-                signal = (url, note, detail)
+            confirmed = await self._dom_visit(sweep, c)
+            if confirmed is not None:
+                return confirmed
+        return self._dom_unconfirmed(sweep, candidates)
+
+    def _dom_unreachable(self, finding: Finding, exchange: HttpExchange, only: str,
+                         location: str) -> ValidationResult | None:
+        """The skipped result when the named input is not a client-side route input
+        of the replayed URL, else None."""
+        why = "is not a client-side route input of the replayed URL"
+        if location == route_candidates.FRAGMENT:
+            # The request-level remainder: the raw fragment names no parameter.
+            reachable = True
+        elif location == QUERY:
+            reachable = bool(only) and only in route_candidates.query_names(exchange.url)
+            if not reachable:
+                why = "is not a query parameter of the replayed URL"
+            elif route_candidates.renders_script(exchange) is False:
+                # A JSON or plain-text answer runs no page script: nothing
+                # there reads location.search. The page that issued the
+                # call is tested through its route.
+                reachable = False
+                why = ("is answered with a document no page script runs in (not HTML), "
+                       "so nothing there reads location.search")
+        elif location == SEGMENT:
+            reachable = bool(only) and only in route_candidates.segment_names(exchange.url)
+            if not reachable:
+                why = "is not a path segment of the replayed URL's route"
+        else:
+            reachable = bool(only) and (
+                location == PAGE
+                or (location == ROUTE
+                    and fragment_route(urlsplit(exchange.url).fragment) is not None))
+        if reachable:
+            return None
+        return ValidationResult(
+            validator=self.name, status="skipped", finding_class="dom_xss",
+            summary=(f"the {finding.parameter_location or 'unnamed'} parameter {only!r} "
+                     f"{why}, so it was not tested"),
+            control_outcome=NAMED_PARAMETER_UNTESTED)
+
+    async def _dom_visit(self, sweep: _DomSweep, c: Candidate) -> ValidationResult | None:
+        """Load one candidate URL: the confirmed result when it executed from a
+        client-side source, else None (errors and the first signal kept on sweep)."""
+        url, expected = c.url, sweep.expected
+        if not self._host_allowed(route_candidates.origin_of(url)):
+            sweep.errors.append(f"{url[:120]}: out of scope")
+            return None
+        await global_throttle.acquire(self.run_context)
+        try:
+            # Drive the browser AS the captured identity, not anonymously.
+            obs = await sweep.driver.visit(url, wait_ms=self.wait_ms,
+                                           headers=sweep.exchange.request_headers, **sweep.visit_kw)
+        except Exception as e:  # boundary: error recorded in the result's errors
+            sweep.errors.append(f"{url[:120]}: {e.__class__.__name__}")
+            return None
+        if getattr(obs, "load_error", None):
+            sweep.errors.append(f"{url[:120]}: {obs.load_error}")
+            return None
+        # An exact console message, or dialog message,
+        # equal to the computed product. A page that logs or shows the
+        # fragment text carries a*b, not the product, so it never confirms.
+        how = ("console" if any(str(m).strip() == expected for m in obs.console) else
+               "dialog" if expected in _dialog_messages(obs) else "")
+        if how and (c.location in (PAGE, QUERY) or (
+                c.location == SEGMENT and route_candidates.segment_sent(c.url))):
+            # The query (or a history route's path) reaches the server.
+            # Execution is DOM-based only when the document the server
+            # returned did not carry the payload.
+            served = route_candidates.served_payload(obs, c.payload)
+            if served is not False:
+                if sweep.signal is None:
+                    sweep.signal = (url, _served_note(c, served), f"computed product {expected}")
+                return None
+        if how:
+            summary, evidence = self._executed(c, how, expected, sweep.a, sweep.b)
+            return ValidationResult(
+                validator=self.name, status="confirmed", finding_class="dom_xss",
+                confidence=0.95, summary=summary, evidence=evidence,
+                raw_output=obs.all_text()[:800], tested_parameters=sweep.tested)
+        note, detail = _unmatched_signal(obs)
+        if note and sweep.signal is None:
+            sweep.signal = (url, note, detail)
+        return None
+
+    def _dom_unconfirmed(self, sweep: _DomSweep, candidates: list[Candidate]) -> ValidationResult:
+        """No candidate confirmed: inconclusive on a signal, else not_confirmed (or error)."""
+        errors, expected = sweep.errors, sweep.expected
         n = len(candidates)
         what = ("fragment payload(s)" if {c.location for c in candidates} == {route_candidates.FRAGMENT}
                 else f"candidate URL(s){route_candidates.kinds(candidates)}")
-        if signal is not None:
-            url, note, detail = signal
+        if sweep.signal is not None:
+            url, note, detail = sweep.signal
             return ValidationResult(
                 validator=self.name, status="inconclusive", finding_class="dom_xss",
                 confidence=0.0,
@@ -363,4 +406,4 @@ class DomXssValidator(Validator):
             evidence=(f"Tried {n} {what}; neither the console nor a dialog showed the computed "
                       f"product {expected}."
                       + (f" Errors: {'; '.join(errors[:3])}" if errors else "")),
-            tested_parameters=tested if status == "not_confirmed" else ())
+            tested_parameters=sweep.tested if status == "not_confirmed" else ())

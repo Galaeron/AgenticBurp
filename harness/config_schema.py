@@ -520,6 +520,23 @@ def resolve_operating_profile(
     name = (profile_name or "none").strip().lower()
     if name in ("", "none", "unset", "null", "default"):
         return config
+    preset = _checked_preset(name, profile_name)
+    result = copy.deepcopy(config)
+    for dotted_path, preset_value in preset.items():
+        if _knob_is_explicit(config, dotted_path, explicit_keys):
+            # Operator's explicit value wins; the profile leaves it alone.
+            continue
+        _set_dotted(result, dotted_path, preset_value)
+
+    if name in _SAFETY_AUTHORITATIVE_PROFILES:
+        _force_passive_off(result, name)
+
+    return result
+
+
+def _checked_preset(name: str, profile_name: str | None) -> dict:
+    """The named profile's preset; ValueError for an unknown name or a preset that
+    touches unsafe mode."""
     if name not in OPERATING_PROFILES:
         raise ValueError(
             f"Unknown operating_profile {profile_name!r}; valid values are "
@@ -533,53 +550,50 @@ def resolve_operating_profile(
     if unsafe_keys:
         raise ValueError(f"operating_profile {name!r} sets {', '.join(unsafe_keys)}: an "
                          f"operating profile can never set unsafe mode (config.local.yaml only)")
-    result = copy.deepcopy(config)
-    for dotted_path, preset_value in preset.items():
-        if explicit_keys is not None:
-            # Provenance available: the operator touched this knob iff its
-            # dotted path is in the known explicit-set. current-vs-baseline
-            # is irrelevant here -- an explicit value equal to the baseline
-            # (e.g. an explicit `false` matching the shipped default) still
-            # counts as explicit and still wins.
-            is_explicit = dotted_path in explicit_keys
-        else:
-            # Fallback (documented residual limitation -- see module
-            # comment): no provenance, so fall back to the baseline
-            # heuristic. Cannot distinguish an explicit value equal to the
-            # baseline from an untouched default.
-            current = _get_dotted(config, dotted_path)
-            baseline = _PROFILE_KNOB_DEFAULTS.get(dotted_path, _MISSING)
-            is_explicit = (
-                current is not _MISSING and baseline is not _MISSING and current != baseline
+    return preset
+
+
+def _knob_is_explicit(config: dict, dotted_path: str, explicit_keys: set[str] | None) -> bool:
+    """Whether the operator set this knob, so the profile must leave it alone."""
+    if explicit_keys is not None:
+        # Provenance available: the operator touched this knob iff its
+        # dotted path is in the known explicit-set. current-vs-baseline
+        # is irrelevant here -- an explicit value equal to the baseline
+        # (e.g. an explicit `false` matching the shipped default) still
+        # counts as explicit and still wins.
+        return dotted_path in explicit_keys
+    # Fallback (documented residual limitation -- see module
+    # comment): no provenance, so fall back to the baseline
+    # heuristic. Cannot distinguish an explicit value equal to the
+    # baseline from an untouched default.
+    current = _get_dotted(config, dotted_path)
+    baseline = _PROFILE_KNOB_DEFAULTS.get(dotted_path, _MISSING)
+    return (
+        current is not _MISSING and baseline is not _MISSING and current != baseline
+    )
+
+
+def _force_passive_off(result: dict, name: str) -> None:
+    """Core safety guarantee: passive-only (and any future
+    safety-authoritative profile) must NEVER leave an active/mutating/
+    discovery/engagement/cloud flag on, even if the incoming config had
+    it explicitly True and even for knobs the preset dict never
+    mentions. Applied last, after the general per-knob/explicit-override
+    loop, so nothing there can re-enable what this forces off."""
+    for dotted_path in _PASSIVE_FORCE_OFF_KNOBS:
+        current = _get_dotted(result, dotted_path)
+        if current not in (_MISSING, False, None):
+            _log.warning(
+                "operating_profile=%r is safety-authoritative: forcing "
+                "%s from %r to False (was explicitly or previously "
+                "enabled in the incoming config).",
+                name, dotted_path, current,
             )
-        if is_explicit:
-            # Operator's explicit value wins; the profile leaves it alone.
-            continue
-        _set_dotted(result, dotted_path, preset_value)
-
-    if name in _SAFETY_AUTHORITATIVE_PROFILES:
-        # Core safety guarantee: passive-only (and any future
-        # safety-authoritative profile) must NEVER leave an active/mutating/
-        # discovery/engagement/cloud flag on, even if the incoming config had
-        # it explicitly True and even for knobs the preset dict above never
-        # mentions. Applied last, after the general per-knob/explicit-override
-        # loop, so nothing above can re-enable what this forces off.
-        for dotted_path in _PASSIVE_FORCE_OFF_KNOBS:
-            current = _get_dotted(result, dotted_path)
-            if current not in (_MISSING, False, None):
-                _log.warning(
-                    "operating_profile=%r is safety-authoritative: forcing "
-                    "%s from %r to False (was explicitly or previously "
-                    "enabled in the incoming config).",
-                    name, dotted_path, current,
-                )
-            # Unconditional: force to False even if the key was absent from
-            # the incoming config, so passive-only can never leave this knob
-            # in a state where some other reader's own default would treat
-            # missing-as-True.
-            # An integer knob is forced to 0 (== False, so every reader sees the
-            # same "off"), keeping the result valid for the typed config (G2).
-            _set_dotted(result, dotted_path,
-                        0 if dotted_path in _PASSIVE_FORCE_ZERO_KNOBS else False)
-
-    return result
+        # Unconditional: force to False even if the key was absent from
+        # the incoming config, so passive-only can never leave this knob
+        # in a state where some other reader's own default would treat
+        # missing-as-True.
+        # An integer knob is forced to 0 (== False, so every reader sees the
+        # same "off"), keeping the result valid for the typed config (G2).
+        _set_dotted(result, dotted_path,
+                    0 if dotted_path in _PASSIVE_FORCE_ZERO_KNOBS else False)

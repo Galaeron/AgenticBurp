@@ -302,21 +302,8 @@ async def probe(
     path = shape.path if isinstance(shape, CallShape) else shape[1]
     url = _build_url(base_url, path, id_fill)
     outcome = ProbeOutcome(method=method, url=url, classification="skipped")
-
-    if run_context is None:
-        outcome.classification = "error"
-        outcome.note = ("no run context: the probe sends only through a run "
-                        "(build one with run_context.standalone_context())")
-        return outcome
-
-    if not _host_allowed(url, allowed_hosts):
-        outcome.classification = "skipped"
-        outcome.note = (f"out of scope: {urlsplit(url).hostname}" if allowed_hosts
-                        else "no scope configured: nothing is sent (set server.allowed_hosts)")
-        return outcome
-
-    if method not in _SAFE_METHODS and not include_mutating:
-        outcome.note = f"mutating method {method} not probed (include_mutating is off)"
+    if _not_sendable(outcome, allowed_hosts=allowed_hosts, include_mutating=include_mutating,
+                     run_context=run_context):
         return outcome
 
     unauth_headers = _strip_auth(baseline_headers)
@@ -342,32 +329,67 @@ async def probe(
 
     # Not served anonymously. Optionally check whether ANY token is accepted --
     # a distinct, weaker weakness (auth present but not validated).
-    if send_garbage_token:
-        garb_headers = dict(unauth_headers)
-        garb_headers["Authorization"] = _GARBAGE_TOKEN
-        from harness.run_context import ScopePolicy
-        garbage_ref = "missing-auth:garbage"
-        run_context.sessions.register(
-            garbage_ref, garbage_ref, {"Authorization": _GARBAGE_TOKEN},
-            allowed_origins=[ScopePolicy.origin_of(url)], role="negative-control",
-            ephemeral=True)
-        garb_headers = {k: v for k, v in garb_headers.items()
-                        if k.lower() != "authorization"}
-        g_status, g_body = await _send(
-            method, url, garb_headers, run_context=run_context,
-            session_ref=garbage_ref)
-        if g_status is not None:
-            outcome.garbage_status = g_status
-            outcome.garbage_len = len((g_body or "").strip())
-            if _substantive(g_status, g_body):
-                outcome.classification = "any_token_accepted"
-                outcome.finding = _finding("any_token_accepted", method, url, outcome, expected_protected)
-                return outcome
+    if send_garbage_token and await _any_token_accepted(
+            outcome, unauth_headers, run_context=run_context,
+            expected_protected=expected_protected):
+        return outcome
 
     outcome.classification = "protected" if status in (401, 403) or (300 <= status < 400) else "inconclusive"
     outcome.note = f"unauth -> {status}" + (
         f", garbage token -> {outcome.garbage_status}" if send_garbage_token else "")
     return outcome
+
+
+def _not_sendable(outcome: ProbeOutcome, *, allowed_hosts: list[str] | None,
+                  include_mutating: bool, run_context) -> bool:
+    """True (with the outcome's classification and note set) when nothing may be sent:
+    no run, out of scope, or a mutating method that is not enabled."""
+    method, url = outcome.method, outcome.url
+    if run_context is None:
+        outcome.classification = "error"
+        outcome.note = ("no run context: the probe sends only through a run "
+                        "(build one with run_context.standalone_context())")
+        return True
+
+    if not _host_allowed(url, allowed_hosts):
+        outcome.classification = "skipped"
+        outcome.note = (f"out of scope: {urlsplit(url).hostname}" if allowed_hosts
+                        else "no scope configured: nothing is sent (set server.allowed_hosts)")
+        return True
+
+    if method not in _SAFE_METHODS and not include_mutating:
+        outcome.note = f"mutating method {method} not probed (include_mutating is off)"
+        return True
+    return False
+
+
+async def _any_token_accepted(outcome: ProbeOutcome, unauth_headers: dict[str, str], *,
+                              run_context, expected_protected: bool) -> bool:
+    """Replay with a never-issued bearer token; True (with the finding set) when the
+    endpoint serves a substantive payload to it."""
+    method, url = outcome.method, outcome.url
+    garb_headers = dict(unauth_headers)
+    garb_headers["Authorization"] = _GARBAGE_TOKEN
+    from harness.run_context import ScopePolicy
+    garbage_ref = "missing-auth:garbage"
+    run_context.sessions.register(
+        garbage_ref, garbage_ref, {"Authorization": _GARBAGE_TOKEN},
+        allowed_origins=[ScopePolicy.origin_of(url)], role="negative-control",
+        ephemeral=True)
+    garb_headers = {k: v for k, v in garb_headers.items()
+                    if k.lower() != "authorization"}
+    g_status, g_body = await _send(
+        method, url, garb_headers, run_context=run_context,
+        session_ref=garbage_ref)
+    if g_status is None:
+        return False
+    outcome.garbage_status = g_status
+    outcome.garbage_len = len((g_body or "").strip())
+    if _substantive(g_status, g_body):
+        outcome.classification = "any_token_accepted"
+        outcome.finding = _finding("any_token_accepted", method, url, outcome, expected_protected)
+        return True
+    return False
 
 
 async def probe_call_shapes(

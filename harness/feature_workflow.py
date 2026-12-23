@@ -33,6 +33,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from typing import Any
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlencode, urlunsplit
 
@@ -424,105 +425,141 @@ async def crawl_features(
     and by form signature for submits. Bounded by max_steps and max_depth so a
     large app can't fan out unbounded."""
     result = FeatureCrawlResult(base_url=base_url, role=role)
-    origin = f"{urlsplit(base_url).scheme}://{urlsplit(base_url).netloc}"
     seeds = seed_paths or ["/"]
-    # queue items: (url, depth). start with GETs of the seeds.
-    queue: list[tuple[str, int]] = [(urljoin(base_url + "/", s.lstrip("/")), 0) for s in seeds]
-    seen_get: set[str] = set()
-    seen_form: set[tuple] = set()
-
-    async def _do(method, url, body, extra_headers=None):
-        if not scope_lock.host_in_scope(url, allowed_hosts):
-            return None
-        try:
-            request_headers = dict(headers or {})
-            request_headers.update(extra_headers or {})
-            return await fetch_fn(method, url, request_headers, body)
-        except Exception as e:  # boundary: one bad request must not sink the walk
-            result.errors.append(f"{method} {url}: {e.__class__.__name__}")
-            return None
-
-    def _capture(method, url, body, resp, extra_headers=None):
-        if len(result.captured) >= max_captured:
-            return
-        request_headers = dict(headers or {})
-        request_headers.update(extra_headers or {})
-        result.captured.append(HttpExchange(
-            url=url, method=method, request_headers=request_headers,
-            request_body=body or "",
-            response_status=getattr(resp, "status_code", None),
-            response_headers=dict(getattr(resp, "headers", {}) or {}),
-            response_body=getattr(resp, "text", "") or "",
-            analyst_note=f"feature_workflow crawl as '{role}' ({method})",
-        ))
-
-    while queue and result.steps < max_steps:
-        url, depth = queue.pop(0)
-        if url in seen_get or not _same_origin(url, base_url):
+    crawl = _FeatureCrawl(
+        result=result, base_url=base_url, role=role, headers=headers, fetch_fn=fetch_fn,
+        allowed_hosts=allowed_hosts, submit_forms=submit_forms, max_depth=max_depth,
+        max_captured=max_captured,
+        origin=f"{urlsplit(base_url).scheme}://{urlsplit(base_url).netloc}",
+        # queue items: (url, depth). start with GETs of the seeds.
+        queue=[(urljoin(base_url + "/", s.lstrip("/")), 0) for s in seeds],
+    )
+    while crawl.queue and result.steps < max_steps:
+        url, depth = crawl.queue.pop(0)
+        if url in crawl.seen_get or not _same_origin(url, base_url):
             continue
-        seen_get.add(url)
-        resp = await _do("GET", url, None)
-        result.steps += 1
-        if resp is None:
-            continue
-        _capture("GET", url, None, resp)
-        body = getattr(resp, "text", "") or ""
-        resp_headers = dict(getattr(resp, "headers", {}) or {})
-
-        # Enqueue links (HTML anchors + JSON HATEOAS) for the next depth.
-        if depth < max_depth:
-            links = extract_links(body, url) if _looks_html(resp_headers, body) else []
-            links += extract_json_links(body, url)
-            for link in links:
-                if (link.startswith(origin) and link not in seen_get
-                        and not _destructive_navigation(link)):
-                    queue.append((link, depth + 1))
-
-        # Submit forms found on this page (the workflow-driving step).
-        if submit_forms and _looks_html(resp_headers, body):
-            for form in extract_forms(body, url):
-                if _destructive_navigation(form.action):
-                    continue
-                sig = form.signature()
-                if sig in seen_form:
-                    continue
-                seen_form.add(sig)
-                if form.method == "GET":
-                    # a GET form is really a filtered navigation -> enqueue.
-                    target = form.action
-                    q = form.body()
-                    if q:
-                        target = target + ("&" if "?" in target else "?") + q
-                    if depth < max_depth and target.startswith(origin):
-                        queue.append((target, depth + 1))
-                    continue
-                sub_body = form.body()
-                enctype = form.enctype or "application/x-www-form-urlencoded"
-                # `form.body()` is URL encoded.  Advertising that body as
-                # multipart without a boundary makes otherwise valid forms fail
-                # with 400 (notably Academy comment workflows).  For multipart
-                # forms that contain no actual file control, normalize the live
-                # submit and captured replay shape to URL encoding.  File-bearing
-                # forms keep their declared type and remain for the upload path.
-                has_file = any((field.type or "").lower() == "file"
-                               for field in form.fields)
-                if enctype.lower().startswith("multipart/form-data") and not has_file:
-                    enctype = "application/x-www-form-urlencoded"
-                form_headers = {"Content-Type": enctype}
-                sub_resp = await _do(form.method, form.action, sub_body, form_headers)
-                result.steps += 1
-                if sub_resp is None:
-                    continue
-                result.forms_submitted += 1
-                _capture(form.method, form.action, sub_body, sub_resp, form_headers)
-                # follow the result page (a create usually redirects/renders the object)
-                loc = _redirect_location(sub_resp, form.action)
-                if loc and depth < max_depth and loc.startswith(origin) and loc not in seen_get:
-                    queue.append((loc, depth + 1))
+        await _crawl_page(crawl, url, depth)
 
     log.info("feature_workflow: crawled %s as %r -- %d steps, %d forms submitted, %d captured",
              base_url, role, result.steps, result.forms_submitted, len(result.captured))
     return result
+
+
+@dataclass
+class _FeatureCrawl:
+    """One crawl_features walk: its settings, its BFS queue and what it has seen."""
+    result: FeatureCrawlResult
+    base_url: str
+    role: str
+    headers: dict
+    fetch_fn: Any
+    allowed_hosts: list[str] | None
+    submit_forms: bool
+    max_depth: int
+    max_captured: int
+    origin: str
+    queue: list[tuple[str, int]]
+    seen_get: set[str] = field(default_factory=set)
+    seen_form: set[tuple] = field(default_factory=set)
+
+
+async def _crawl_send(crawl: _FeatureCrawl, method, url, body, extra_headers=None):
+    """One request through fetch_fn; None when out of scope or it failed (recorded)."""
+    if not scope_lock.host_in_scope(url, crawl.allowed_hosts):
+        return None
+    try:
+        request_headers = dict(crawl.headers or {})
+        request_headers.update(extra_headers or {})
+        return await crawl.fetch_fn(method, url, request_headers, body)
+    except Exception as e:  # boundary: one bad request must not sink the walk
+        crawl.result.errors.append(f"{method} {url}: {e.__class__.__name__}")
+        return None
+
+
+def _crawl_capture(crawl: _FeatureCrawl, method, url, body, resp, extra_headers=None) -> None:
+    if len(crawl.result.captured) >= crawl.max_captured:
+        return
+    request_headers = dict(crawl.headers or {})
+    request_headers.update(extra_headers or {})
+    crawl.result.captured.append(HttpExchange(
+        url=url, method=method, request_headers=request_headers,
+        request_body=body or "",
+        response_status=getattr(resp, "status_code", None),
+        response_headers=dict(getattr(resp, "headers", {}) or {}),
+        response_body=getattr(resp, "text", "") or "",
+        analyst_note=f"feature_workflow crawl as '{crawl.role}' ({method})",
+    ))
+
+
+async def _crawl_page(crawl: _FeatureCrawl, url: str, depth: int) -> None:
+    """GET one node, capture it, enqueue its links and submit its forms."""
+    crawl.seen_get.add(url)
+    resp = await _crawl_send(crawl, "GET", url, None)
+    crawl.result.steps += 1
+    if resp is None:
+        return
+    _crawl_capture(crawl, "GET", url, None, resp)
+    body = getattr(resp, "text", "") or ""
+    resp_headers = dict(getattr(resp, "headers", {}) or {})
+
+    # Enqueue links (HTML anchors + JSON HATEOAS) for the next depth.
+    if depth < crawl.max_depth:
+        links = extract_links(body, url) if _looks_html(resp_headers, body) else []
+        links += extract_json_links(body, url)
+        for link in links:
+            if (link.startswith(crawl.origin) and link not in crawl.seen_get
+                    and not _destructive_navigation(link)):
+                crawl.queue.append((link, depth + 1))
+
+    # Submit forms found on this page (the workflow-driving step).
+    if crawl.submit_forms and _looks_html(resp_headers, body):
+        for form in extract_forms(body, url):
+            if _destructive_navigation(form.action):
+                continue
+            sig = form.signature()
+            if sig in crawl.seen_form:
+                continue
+            crawl.seen_form.add(sig)
+            if form.method == "GET":
+                _enqueue_get_form(crawl, form, depth)
+                continue
+            await _submit_form(crawl, form, depth)
+
+
+def _enqueue_get_form(crawl: _FeatureCrawl, form: FormAction, depth: int) -> None:
+    """A GET form is really a filtered navigation -> enqueue."""
+    target = form.action
+    q = form.body()
+    if q:
+        target = target + ("&" if "?" in target else "?") + q
+    if depth < crawl.max_depth and target.startswith(crawl.origin):
+        crawl.queue.append((target, depth + 1))
+
+
+async def _submit_form(crawl: _FeatureCrawl, form: FormAction, depth: int) -> None:
+    """Submit one non-GET form with benign defaults, capture it, follow its result page."""
+    sub_body = form.body()
+    enctype = form.enctype or "application/x-www-form-urlencoded"
+    # `form.body()` is URL encoded.  Advertising that body as
+    # multipart without a boundary makes otherwise valid forms fail
+    # with 400 (notably Academy comment workflows).  For multipart
+    # forms that contain no actual file control, normalize the live
+    # submit and captured replay shape to URL encoding.  File-bearing
+    # forms keep their declared type and remain for the upload path.
+    has_file = any((f.type or "").lower() == "file" for f in form.fields)
+    if enctype.lower().startswith("multipart/form-data") and not has_file:
+        enctype = "application/x-www-form-urlencoded"
+    form_headers = {"Content-Type": enctype}
+    sub_resp = await _crawl_send(crawl, form.method, form.action, sub_body, form_headers)
+    crawl.result.steps += 1
+    if sub_resp is None:
+        return
+    crawl.result.forms_submitted += 1
+    _crawl_capture(crawl, form.method, form.action, sub_body, sub_resp, form_headers)
+    # follow the result page (a create usually redirects/renders the object)
+    loc = _redirect_location(sub_resp, form.action)
+    if loc and depth < crawl.max_depth and loc.startswith(crawl.origin) and loc not in crawl.seen_get:
+        crawl.queue.append((loc, depth + 1))
 
 
 def _redirect_location(resp, fallback: str) -> str | None:
