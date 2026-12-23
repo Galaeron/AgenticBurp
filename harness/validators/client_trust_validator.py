@@ -375,6 +375,24 @@ class _StateRun:
     refused_by_gate: str = ""
 
 
+@dataclass
+class _StateReport:
+    """What a server-owned-field verdict reports whatever its status: the writes
+    sent (evidence), the cleanup line, the artifacts, and the first tamper that
+    took hold. One per verdict."""
+    name: str
+    cleanup: str
+    evidence: str
+    artifacts: dict
+    hit: _Obs | None
+
+    def result(self, status, summary, confidence=0.0, extra="", attack=None):
+        return ValidationResult(
+            self.name, status, "business_logic", confidence=confidence,
+            summary=summary + self.cleanup, evidence=self.evidence + (" " + extra if extra else "")
+        ).with_artifacts(attack=attack.resp if attack is not None else None, **self.artifacts)
+
+
 class ClientTrustValidator(Validator):
     name = "client_trust"
 
@@ -612,9 +630,7 @@ class ClientTrustValidator(Validator):
             run.refused_by_gate = e.decision.reason
         except httpx.HTTPError as e:
             run.errors.append(f"{e.__class__.__name__}")
-        return self._state_verdict(exchange, cand, run.label, run.ctl, run.tries, run.leftovers,
-                                   run.restored, run.errors, run.refresh_failures,
-                                   run.refused_by_gate, run.stateful, run.on_item)
+        return self._state_verdict(run)
 
     async def _state_tampers(self, run: "_StateRun", client) -> None:
         """Each tamper in turn (a state read before and after for a stateful field
@@ -784,12 +800,21 @@ class ClientTrustValidator(Validator):
                 weak.append(echo)
         return list(dict.fromkeys(strong)), list(dict.fromkeys(weak))
 
-    def _state_verdict(self, exchange, cand, label, ctl, tries, leftovers, restored, errors,
-                       refresh_failures, refused_by_gate, stateful, on_item) -> ValidationResult:
+    def _state_verdict(self, run: "_StateRun") -> ValidationResult:
+        """The server-owned-field verdict: a driver over _state_report (what was sent
+        and left behind), _state_decided (a confirmation, a refused or unusable
+        control) and _state_undecided (a lead, an incomplete or a held result)."""
+        report = self._state_report(run)
+        decided = self._state_decided(run, report)
+        return decided if decided is not None else self._state_undecided(run, report)
+
+    def _state_report(self, run: "_StateRun") -> "_StateReport":
+        """The writes sent, the cleanup line, the first tamper that took hold and the artifacts."""
+        exchange, cand, ctl, tries, leftovers, restored = (
+            run.exchange, run.cand, run.ctl, run.tries, run.leftovers, run.restored)
         method = (exchange.method or "POST").upper()
         path = urlsplit(exchange.url).path or "/"
         key = cand.key
-        fc = "business_logic"
         sent = [f"control {key}={cand.original!r} -> " + (f"HTTP {ctl.status}" if ctl.status is not None
                                                           else ctl.error or "not sent")]
         sent += [f"{key}={t.value!r} -> " + (f"HTTP {t.status}" if t.status is not None else t.error or "no answer")
@@ -807,21 +832,21 @@ class ClientTrustValidator(Validator):
             cleanup += f" The object was written back to {key}={cand.original!r} and the read-back verified it."
         elif restored is False:
             cleanup += f" RESTORE FAILED: the write-back of {key}={cand.original!r} did not read back."
-        elif on_item and any(t.ok for t in tries):
+        elif run.on_item and any(t.ok for t in tries):
             cleanup += f" The write-back of {key}={cand.original!r} was sent but no read could verify it."
         hit = next((t for t in tries if t.strong), None)
-        if hit is not None and stateful and not on_item:
+        if hit is not None and run.stateful and not run.on_item:
             cleanup += (" The accepted tamper changed the principal's standing and this leg knows no "
                         "route to undo it; an operator must revert it.")
         evidence = f"{method} {path}: " + "; ".join(sent) + "."
         artifacts = dict(baseline=ctl.resp, controls=[o.read for o in [ctl] + tries if o.read is not None])
+        return _StateReport(self.name, cleanup, evidence, artifacts, hit)
 
-        def result(status, summary, confidence=0.0, extra="", attack=None):
-            return ValidationResult(
-                self.name, status, fc, confidence=confidence,
-                summary=summary + cleanup, evidence=evidence + (" " + extra if extra else "")
-            ).with_artifacts(attack=attack.resp if attack is not None else None, **artifacts)
-
+    def _state_decided(self, run: "_StateRun", report: "_StateReport") -> ValidationResult | None:
+        """A gate refusal before any tamper, a tamper that took hold, or a control
+        that leaves the tampers undecidable; else None."""
+        cand, ctl, tries, refused_by_gate = run.cand, run.ctl, run.tries, run.refused_by_gate
+        key, label, hit, result = cand.key, run.label, report.hit, report.result
         if refused_by_gate and not tries:
             return result("blocked", f"Client-trust check incomplete: the safety gate refused a write "
                                      f"({refused_by_gate}); not a negative result")
@@ -850,6 +875,7 @@ class ClientTrustValidator(Validator):
                           f"accepted (HTTP {ctl.status}), so an accepted unpaid {key} would prove nothing; "
                           f"no payment-source tamper was sent")
         if cand.family != "payment" and not ctl.ok:
+            refresh_failures = run.refresh_failures
             why = (f" (the in-session CSRF token could not be refreshed: {'; '.join(refresh_failures[:2])})"
                    if refresh_failures else "")
             return result("inconclusive",
@@ -859,6 +885,14 @@ class ClientTrustValidator(Validator):
         if not tries:
             return result("inconclusive", f"Client-trust check not decided: the untampered control "
                                           f"returned HTTP {ctl.status}; no tamper was sent")
+        return None
+
+    def _state_undecided(self, run: "_StateRun", report: "_StateReport") -> ValidationResult:
+        """Tampers were sent and none took hold: a lead, an incomplete check, or the
+        server holding its own value."""
+        cand, tries, errors, refresh_failures, refused_by_gate = (
+            run.cand, run.tries, run.errors, run.refresh_failures, run.refused_by_gate)
+        key, label, on_item, result = cand.key, run.label, run.on_item, report.result
         lead = next((t for t in tries if t.weak), None)
         if lead is not None:
             return result("supported",
