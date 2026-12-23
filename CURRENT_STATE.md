@@ -10,8 +10,9 @@
 - In neither: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
   `fix/cross-request-main-issues`, `main-checkout-snapshot-20261101` (split it per
   docs/I01_CANDIDATE_MANIFEST_2026-10-17.md) and the `origin/vibe/*` branches.
-- The main checkout (`reconciliation-backlog`) has many uncommitted files, including its own
-  `NOTES.md`, `CLAUDE.md`, `AGENTS.md` and `CURRENT_STATE.md`. Leave them; reconcile on merge.
+- The owner's main checkout (`reconciliation-backlog`, uncommitted files included) is on GitHub as
+  `pc-snapshot-20261223`. Compared 2026-12-23: no code is missing here; four documents were taken. Its
+  benchmark scripts, old notes and the `improve-loop` command stay on that branch.
 
 ## What the audit batches changed that a new agent must know
 - Every route that sends target traffic needs `validators.active_enabled` (a1); standalone probes
@@ -32,10 +33,11 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- Reconciliation, 2026-12-23, cloud container, Python 3.14.6 with the lock, Playwright 1.63.0: each of the
-  614 `harness/test_*.py` modules in its own process: 609 pass (3 through pytest, 3 on a rerun), 5 fail in this
-  container as they do on `web-ui-runs` (names in NOTES.md). smoke exits 0 (290). native 38, testing/ 453, evaluation 60,
-  precondition 74 OK. ruff, mypy, import rules, error policy OK. Java (JDK 17): `clean test shadowJar`, 278 tests.
+- Merged tip, 2026-12-23, cloud container, Python 3.14.6 with the lock: 613 `harness/test_*.py` modules, one process
+  each: 609 pass; 4 fail one test each here (names in NOTES.md). native 38, testing/ 453,
+  evaluation 60, precondition 74 OK. ruff, mypy, import rules, error policy, manifests OK.
+- CI run 51429059023 on `cc7f5e40` (only documents changed after it): Java, static checks, dependency audit and
+  nightly precision pass; the Windows full suite was still running when this was written.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
   Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle
@@ -50,7 +52,7 @@
 - 2026-11-14 oracle run (each leg aimed at its endpoint by hand): 22 of 60 confirmed, 20 of 98 solved.
 
 ## Open work (priority order)
-0. Owner: STATE-1 (decide the ~40 local-only files, move the root to `main`); the decisions #33-#35 list;
+0. Owner: STATE-1 (move the root to `main`; its local-only files are in `pc-snapshot-20261223`); the decisions #33-#35 list;
    drop the tornado allowlist entries once mitmproxy allows tornado>=6.6.1 (expiry 2027-01-31 fails main's
    audit). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
 0b. PR #38 owner: review the cookie design (per-session jars gone; test_run_context's cookie test changed);
