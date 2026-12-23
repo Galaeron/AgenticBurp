@@ -25,6 +25,7 @@ import harness.run_manifest as _run_manifest
 from harness import security, store, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
+from harness import traffic_marker, traffic_marker_check
 from harness.server_admission import _ACTIVE_TRAFFIC, admit_unsafe_mode
 from harness.server_routes_active import _role_sessions
 from harness.server_routes_engagement import _declarations_target
@@ -118,6 +119,10 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             srv.orchestrator.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager))
     except OllamaCloudModelRefusedError as e:
         raise srv._cloud_run_refused(e)
+    try:  # an unusable traffic marker, or a send path that drops it: 409, no job
+        traffic_marker_check.check_run_start(srv.orchestrator.settings)
+    except traffic_marker.TrafficMarkerRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
     srv._require_target_fetch(req.base_url, bulk=True)
     if not req.base_url:
         raise HTTPException(status_code=400, detail="base_url is required")

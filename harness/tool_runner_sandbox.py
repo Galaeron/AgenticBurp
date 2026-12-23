@@ -293,6 +293,8 @@ class ProxyNetwork:
     image: str = PROXY_IMAGE
     min_interval: float = 0.0
     host_alias: str = "host.docker.internal"
+    # The run's traffic marker (header, value) the proxy adds to plaintext requests.
+    marker: tuple[str, str] | None = None
     ident: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     decisions: list[dict] = field(default_factory=list)
     _created: list[str] = field(default_factory=list)
@@ -312,7 +314,8 @@ class ProxyNetwork:
     def proxy_config(self) -> str:
         return json.dumps({"destinations": [list(d) for d in self.destinations],
                            "run_id": self.run_id, "tool_tag": self.tool_tag,
-                           "port": PROXY_PORT, "min_interval": self.min_interval},
+                           "port": PROXY_PORT, "min_interval": self.min_interval,
+                           **({"marker": list(self.marker)} if self.marker else {})},
                           sort_keys=True)
 
     def commands(self) -> dict[str, list[str]]:

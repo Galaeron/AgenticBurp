@@ -232,6 +232,7 @@ Mutating validators are gated by `safety_gate.py` -- hard ceilings on burst size
 |---|---|
 | `safety_gate.py` | Checkpoint for mutating/amplifying requests. Hard ceilings baked into code; config can only restrict further. Every gated decision is logged. |
 | `run_context.py` | Per-run isolation: own safety gate, scope, budget, cancellation. `TargetTransport` wraps httpx with manual redirect loop -- scope enforced before every hop, credentials not forwarded across origins. |
+| `traffic_marker.py` | Every request to a target carries a marker header (`traffic_marker.header`, default `X-Harness-Run: <run id>`; on by default): the transport, raw/HTTP-2 sends, tool argv, the egress proxy (plaintext) and the Burp plane add it. A run refuses to start when it is on but unusable or a send path drops it (`traffic_marker_check.py`). |
 | `scope_lock.py` | Single `host_in_scope()` function shared by all validators and the gate. Fail-open when unconfigured; fail-closed once `allowed_hosts` is set. Hostname check only (no DNS pinning). |
 
 ### Burp Suite Extension (`burp-extension/`)

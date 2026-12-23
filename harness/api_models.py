@@ -92,12 +92,20 @@ class PlanePolicy(_Reply):
     allow_mutating_replay: bool
 
 
+class PlaneTrafficMarker(_Reply):
+    """The marker header the Burp plane adds to every send of a dispatched plan."""
+    header: str
+    value: str
+
+
 class PlaneDispatch(_Reply):
-    """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling."""
+    """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.
+    traffic_marker null = the marker is off (traffic_marker.enabled: false)."""
     plan_id: str
     dispatch_nonce: str
     policy: PlanePolicy
     request_budget: Optional[int] = None
+    traffic_marker: Optional[PlaneTrafficMarker] = None
 
 
 class ValidationResultAck(_Reply):

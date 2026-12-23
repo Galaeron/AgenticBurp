@@ -76,6 +76,29 @@ public final class HarnessClientDispatchTest {
     }
 
     @Test
+    @DisplayName("the dispatch's traffic marker is read; absent or null means off; malformed fails the dispatch")
+    void dispatchReadsTheTrafficMarker() throws Exception {
+        HarnessClient.PlaneDispatch off = client.dispatchPlan("p 1", "hash-1");
+        assertEquals(null, off.markerHeader);
+        assertEquals(null, off.markerValue);
+        String base = reply.substring(0, reply.length() - 1);
+        reply = base + ", \"traffic_marker\": {\"header\": \"X-Harness-Run\", \"value\": \"plan-p1\"}}";
+        HarnessClient.PlaneDispatch on = client.dispatchPlan("p 1", "hash-1");
+        assertEquals("X-Harness-Run", on.markerHeader);
+        assertEquals("plan-p1", on.markerValue);
+        reply = base + ", \"traffic_marker\": null}";
+        assertEquals(null, client.dispatchPlan("p 1", "hash-1").markerHeader);
+        for (String bad : new String[] {"{\"header\": \"Bad Header\", \"value\": \"v\"}",
+                "{\"header\": \"X-Harness-Run\", \"value\": \"a\\r\\nInjected: 1\"}",
+                "{\"header\": \"X-Harness-Run\", \"value\": \"\"}", "\"X-Harness-Run\""}) {
+            reply = base + ", \"traffic_marker\": " + bad + "}";
+            HarnessClient.HarnessException e = assertThrows(HarnessClient.HarnessException.class,
+                    () -> client.dispatchPlan("p 1", "hash-1"), bad);
+            assertTrue(e.getMessage().contains("traffic marker"), e.getMessage());
+        }
+    }
+
+    @Test
     @DisplayName("a refused dispatch is an exception: the executor sends nothing")
     void refusedDispatchThrows() {
         status = 409;

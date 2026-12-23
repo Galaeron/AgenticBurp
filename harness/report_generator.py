@@ -754,7 +754,8 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     opt-in never loses recall.
 
     The report opens with the UNSAFE MODE banner when an unsafe-mode run targeted
-    the host (unsafe_mode_banner), then `preface`, then the findings.
+    the host (unsafe_mode_banner), then `preface`, then the findings; the line
+    naming the traffic marker header its runs sent precedes the digest footer.
 
     The report ends with the evidence digest it was written against
     (evidence_bundle.digest_footer). `expect_evidence_digest` (e.g. read back with
@@ -783,7 +784,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         tested_clean=_tested_clean_for(host, findings),
         gap_feedback=_gap_feedback_for(host, config),
     )
-    from harness import access_matrix, app_map, lead_tiers, run_handoff
+    from harness import access_matrix, app_map, lead_tiers, run_handoff, traffic_marker
     # Each section is "" unless its report option is on. The UNSAFE MODE banner
     # opens the report when any unsafe-mode run targeted this host ("" otherwise);
     # the explored-leads section follows the findings only when leads were recorded.
@@ -793,6 +794,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
             + app_map.report_section(host, config=config, engagement_id=engagement_id)
+            + traffic_marker.report_line(config)
             + evidence_bundle.digest_footer(evidence_bundle.current_evidence_digest()))
 
 

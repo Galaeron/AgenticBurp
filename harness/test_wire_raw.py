@@ -44,7 +44,10 @@ class RawH1Tests(unittest.TestCase):
         self.assertEqual(result.response.status, 200)
         expected = (f"POST /cart?a=1 HTTP/1.1\r\nHost: 127.0.0.1:{self.server.port}\r\n"
                     "Content-Length: 6\r\nTransfer-Encoding: chunked\r\n"
-                    "Transfer-encoding: identity\r\nX-Odd:   spaced \r\n\r\n").encode() + body
+                    "Transfer-encoding: identity\r\nX-Odd:   spaced \r\n"
+                    # The run's traffic marker follows the caller's headers, which keep
+                    # their order and spelling.
+                    f"X-Harness-Run: {ctx.run_id}\r\n\r\n").encode() + body
         self.assertEqual(result.sent, expected)
         self.assertEqual(self.server.received, [expected])
         self.assertEqual(ctx.budget.used, 1)

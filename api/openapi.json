@@ -2782,7 +2782,7 @@
       },
       "PlaneDispatch": {
         "additionalProperties": true,
-        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.",
+        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.\ntraffic_marker null = the marker is off (traffic_marker.enabled: false).",
         "properties": {
           "dispatch_nonce": {
             "title": "Dispatch Nonce",
@@ -2805,6 +2805,16 @@
               }
             ],
             "title": "Request Budget"
+          },
+          "traffic_marker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaneTrafficMarker"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3138,6 +3148,26 @@
           "allow_mutating_replay"
         ],
         "title": "PlanePolicy",
+        "type": "object"
+      },
+      "PlaneTrafficMarker": {
+        "additionalProperties": true,
+        "description": "The marker header the Burp plane adds to every send of a dispatched plan.",
+        "properties": {
+          "header": {
+            "title": "Header",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "header",
+          "value"
+        ],
+        "title": "PlaneTrafficMarker",
         "type": "object"
       },
       "PlaneValidationSubmission": {

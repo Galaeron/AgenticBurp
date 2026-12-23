@@ -189,6 +189,11 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "security.pin_connect_address": (StrictBool, True),
     # Tool containers reach out only through the egress-proxy allowlist (tool_runner_sandbox).
     "security.tool_egress_proxy": (StrictBool, False),
+    # The marker header every request to a target carries (traffic_marker.py): on by
+    # default; `value` is a template whose `{run_id}` is the run's id.
+    "traffic_marker.enabled": (StrictBool, True),
+    "traffic_marker.header": (StrictStr, "X-Harness-Run"),
+    "traffic_marker.value": (StrictStr, "{run_id}"),
     # Ownership the harness observes for a second principal (self_ownership.enabled).
     "authz.self_observed_ownership": (StrictBool, False),
     # The owner's opt-in to leave self-service throwaway accounts in place when no

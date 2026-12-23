@@ -144,6 +144,9 @@ class RunManifest:
         # Whether the run is an unsafe-mode run, and the acknowledgement it ran under.
         from harness import unsafe_mode as _unsafe_mode
         data["unsafe_mode"] = _unsafe_mode.manifest_block(redact(unsafe_mode) if unsafe_mode else None)
+        # The traffic marker header this run's requests carry (or that it is off).
+        from harness import traffic_marker
+        data["traffic_marker"] = traffic_marker.manifest_block(config, run_id)
         manifest = cls(data, out)
         manifest._persist(append_ledger=True)
         if unsafe_mode is not None:

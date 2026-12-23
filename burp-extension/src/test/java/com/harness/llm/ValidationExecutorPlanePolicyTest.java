@@ -74,6 +74,30 @@ final class ValidationExecutorPlanePolicyTest {
     }
 
     @Test
+    @DisplayName("every send of a dispatched plan carries the dispatch's traffic marker, replacing a captured copy")
+    void everySendCarriesTheTrafficMarker() throws Exception {
+        FakeMontoya.Dispatcher marked = (planId, hash) -> new HarnessClient.PlaneDispatch(FakeMontoya.NONCE,
+                new PlanePolicy(true, true, PlanePolicy.NO_BUDGET), "X-Harness-Run", "plan-run-1");
+        HttpRequest captured = request("PATCH", "/profile", "{\"name\":\"sample\"}",
+                headers("Content-Type", "application/json", "x-harness-run", "stale-capture"));
+        Run run = executeUnder(marked, "api_security_validation", captured,
+                Reply.of(200, "{\"name\":\"sample\"}"), persistingTarget());
+        assertFalse(run.sent().isEmpty());
+        for (HttpRequest r : run.sent()) {
+            assertEquals("plan-run-1", FakeMontoya.headerOf(r, "X-Harness-Run"), r.method() + " " + r.path());
+            assertEquals(1, r.headers().stream().filter(h -> h.name().equalsIgnoreCase("X-Harness-Run")).count());
+        }
+    }
+
+    @Test
+    @DisplayName("a dispatch without a marker (the harness has it off) sends the requests unchanged")
+    void noMarkerLeavesRequestsUnchanged() throws Exception {
+        Run run = massAssignment(policy(true, true, PlanePolicy.NO_BUDGET));
+        assertFalse(run.sent().isEmpty());
+        for (HttpRequest r : run.sent()) assertNull(FakeMontoya.headerOf(r, "X-Harness-Run"));
+    }
+
+    @Test
     @DisplayName("allow_mutating_replay=false: the mutating arm sends no write and reports the refusal")
     void mutatingArmRefusedWhileMutatingReplayIsOff() throws Exception {
         checkMutatingArmRefused(massAssignment(policy(true, false, PlanePolicy.NO_BUDGET)));
