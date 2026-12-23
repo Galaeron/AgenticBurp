@@ -1282,9 +1282,12 @@ public final class ValidationExecutor {
         if (o.host == null) o.host = "";
         o.response_status = resp == null ? null : (int) resp.statusCode();
         o.response_body = resp == null ? "" : capText(resp.bodyToString(), POOL_BODY_LIMIT);
-        List<String> chain = SubdomainTakeoverLogic.cnameChain(o.host);
+        SubdomainTakeoverLogic.Chain chain = SubdomainTakeoverLogic.resolve(o.host);
         o.dns_resolved = chain != null;
-        if (chain != null) o.cname_chain = chain;
+        if (chain != null) {
+            o.cname_chain = chain.names();
+            o.cname_dangling = chain.dangling();
+        }
         ObservationSubmission s = new ObservationSubmission();
         s.subdomain_takeover = o;
         observe(plan, source, s);

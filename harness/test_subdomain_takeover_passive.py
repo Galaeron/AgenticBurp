@@ -8,10 +8,11 @@ faked at the validator's cname_chain seam."""
 from __future__ import annotations
 
 import asyncio
-import socket
 import unittest
 from unittest.mock import patch
 
+import dns.exception
+import dns.resolver
 import httpx
 
 from harness import plane_arms as pa
@@ -36,7 +37,8 @@ def _recording(sent):
 
 
 class PassiveTakeoverCallerTests(_RvuBase, unittest.TestCase):
-    def _run(self, *, chain, status=404, body=UNCLAIMED, url="http://docs.shop.invalid/", active=True):
+    def _run(self, *, chain, status=404, body=UNCLAIMED, url="http://docs.shop.invalid/", active=True,
+             dangling=False):
         """One takeover finding through _validate_findings in an explicit run;
         returns (reports, sends recorded, DNS lookups made)."""
         sent: list = []
@@ -44,7 +46,7 @@ class PassiveTakeoverCallerTests(_RvuBase, unittest.TestCase):
 
         def dns(host):
             lookups.append(host)
-            return chain
+            return None if chain is None else stv.CnameChain(list(chain), dangling)
         ex = _exchange(url)
         ex.response_status = status
         # The body also links a provider host: it is never fetched.
@@ -105,33 +107,131 @@ class PassiveTakeoverCallerTests(_RvuBase, unittest.TestCase):
         self.assertEqual([r.status for r in reports], ["inconclusive"], _verdicts(reports))
         self.assertIn("DNS lookup failed", _text(reports))
 
+    def test_dangling_cname_into_a_watched_provider_confirms_with_no_send(self):
+        # The host's CNAME target does not exist (NXDOMAIN) under herokuapp.com:
+        # the classic dangling CNAME, judged from DNS alone (no captured answer needed).
+        reports, sent, _ = self._run(chain=["gone-docs.herokuapp.com"], dangling=True, status=None, body="")
+        self.assertEqual(sent, [])
+        self._assert_confirmed(reports)
+        self.assertEqual([r.confidence for r in reports], [0.85])
+        self.assertIn("NXDOMAIN", _text(reports))
+        self.assertIn("gone-docs.herokuapp.com", _text(reports))
+
+    def test_control_same_chain_whose_target_exists_is_not_confirmed(self):
+        reports, _, _ = self._run(chain=["gone-docs.herokuapp.com"], dangling=False, status=None, body="")
+        self.assertEqual([r.status for r in reports], ["inconclusive"], _verdicts(reports))
+
+    def test_dangling_cname_outside_the_watched_providers_is_no_takeover(self):
+        reports, sent, _ = self._run(chain=["old.partner-cdn.invalid"], dangling=True, status=200,
+                                     body="<html>docs</html>")
+        self.assertEqual(sent, [])
+        self._assert_negative(reports)
+        self.assertFalse(any(r.confirmed for r in reports))
+
     def test_same_verdict_as_the_burp_arm(self):
-        for chain, status, body in ((["a.github.io"], 404, UNCLAIMED), ([], 404, UNCLAIMED),
-                                    (None, 200, "<p>ok</p>"), (["x.herokuapp.com"], 404, "nf")):
-            with self.subTest(chain=chain, status=status):
-                reports, _, _ = self._run(chain=chain, status=status, body=body)
+        for chain, dangling, status, body in (
+                (["a.github.io"], False, 404, UNCLAIMED), ([], False, 404, UNCLAIMED),
+                (None, False, 200, "<p>ok</p>"), (["x.herokuapp.com"], False, 404, "nf"),
+                (["x.herokuapp.com"], True, None, ""), (["old.partner.invalid"], True, 200, "<p>ok</p>")):
+            with self.subTest(chain=chain, dangling=dangling, status=status):
+                reports, _, _ = self._run(chain=chain, dangling=dangling, status=status, body=body)
                 arm = pa.judge_subdomain_takeover(pa.SubdomainTakeoverObservation(
                     host="docs.shop.invalid", dns_resolved=chain is not None, cname_chain=chain or [],
-                    response_status=status, response_body=_body_of(body)), {}, True)
+                    cname_dangling=dangling, response_status=status,
+                    response_body=_body_of(body) if body else ""), {}, True)
                 local = {"rejected": "not_confirmed"}.get(arm.status, arm.status)
                 self.assertEqual([(r.status, r.confidence) for r in reports], [(local, arm.confidence)])
+
+    def test_burp_arm_without_dns_ignores_a_dangling_flag(self):
+        arm = pa.judge_subdomain_takeover(pa.SubdomainTakeoverObservation(
+            host="docs.shop.invalid", dns_resolved=False, cname_chain=["x.herokuapp.com"],
+            cname_dangling=True, response_status=None), {}, True)
+        self.assertEqual(arm.status, "inconclusive")
 
 
 def _body_of(body):
     return body + ' <a href="https://acme-assets.github.io/">assets</a>'
 
 
-class CnameChainTests(unittest.TestCase):
-    def test_aliases_then_canonical_without_the_host(self):
-        with patch.object(socket, "gethostbyname_ex",
-                          return_value=("C.Fastly.net.", ["docs.shop.test", "b.github.io"], ["1.2.3.4"])):
-            self.assertEqual(stv.cname_chain("Docs.Shop.Test."), ["b.github.io", "c.fastly.net"])
+def _lookup(records, nxdomain=(), fail=()):
+    """A fake CNAME lookup: name -> target, NoSuchName for `nxdomain`, a DNS
+    timeout for `fail`, None (no CNAME) otherwise. Records the names queried."""
+    asked: list[str] = []
 
-    def test_no_cname_and_failed_lookup(self):
-        with patch.object(socket, "gethostbyname_ex", return_value=("docs.shop.test", [], ["1.2.3.4"])):
-            self.assertEqual(stv.cname_chain("docs.shop.test"), [])
-        with patch.object(socket, "gethostbyname_ex", side_effect=socket.gaierror("nx")):
+    def lookup(name):
+        asked.append(name)
+        if name in fail:
+            raise dns.exception.Timeout()
+        if name in nxdomain:
+            raise stv.NoSuchName(name)
+        return records.get(name)
+    return lookup, asked
+
+
+class CnameChainTests(unittest.TestCase):
+    def test_plain_chain_followed_hop_by_hop_and_normalized(self):
+        lookup, asked = _lookup({"docs.shop.test": "Shop.Example.NET.", "shop.example.net": "x.github.io."})
+        self.assertEqual(stv.cname_chain("Docs.Shop.Test.", lookup),
+                         stv.CnameChain(["shop.example.net", "x.github.io"], False))
+        self.assertEqual(asked, ["docs.shop.test", "shop.example.net", "x.github.io"])
+
+    def test_no_cname_is_an_empty_chain(self):
+        lookup, _ = _lookup({})
+        self.assertEqual(stv.cname_chain("docs.shop.test", lookup), stv.CnameChain([], False))
+        self.assertEqual(stv.cname_chain("", lookup), stv.CnameChain([], False))
+
+    def test_ip_literal_is_not_queried(self):
+        lookup, asked = _lookup({})
+        for host in ("127.0.0.1", "::1", "[::1]"):
+            self.assertEqual(stv.cname_chain(host, lookup), stv.CnameChain([], False))
+        self.assertEqual(asked, [])
+
+    def test_nxdomain_target_is_a_dangling_chain(self):
+        lookup, _ = _lookup({"docs.shop.test": "gone.herokuapp.com."}, nxdomain={"gone.herokuapp.com"})
+        self.assertEqual(stv.cname_chain("docs.shop.test", lookup),
+                         stv.CnameChain(["gone.herokuapp.com"], True))
+
+    def test_lookup_timeout_is_none_not_an_empty_chain(self):
+        lookup, _ = _lookup({"docs.shop.test": "a.github.io"}, fail={"a.github.io"})
+        self.assertIsNone(stv.cname_chain("docs.shop.test", lookup))
+
+    def test_stops_at_a_loop_and_at_the_hop_limit(self):
+        lookup, _ = _lookup({"a": "b", "b": "a"})
+        self.assertEqual(stv.cname_chain("a", lookup).names, ["b", "a"])
+        names = stv.cname_chain("h", lambda n: n + "x").names
+        self.assertEqual(len(names), stv._MAX_HOPS)
+        self.assertEqual(names[-1], "h" + "x" * stv._MAX_HOPS)
+
+
+class DnsCnameTests(unittest.TestCase):
+    """The default lookup over dnspython, its resolver faked: no network."""
+
+    def test_maps_answers_and_errors(self):
+        class _Rec:
+            target = "x.github.io."
+        with patch.object(dns.resolver.Resolver, "resolve", return_value=[_Rec()]) as resolve:
+            self.assertEqual(stv.dns_cname("docs.shop.test"), "x.github.io.")
+        self.assertEqual(resolve.call_args.args, ("docs.shop.test", "CNAME"))
+        with patch.object(dns.resolver.Resolver, "resolve", side_effect=dns.resolver.NoAnswer()):
+            self.assertIsNone(stv.dns_cname("docs.shop.test"))
+        with patch.object(dns.resolver.Resolver, "resolve", side_effect=dns.resolver.NXDOMAIN()):
+            with self.assertRaises(stv.NoSuchName):
+                stv.dns_cname("gone.herokuapp.com")
+        with patch.object(dns.resolver.Resolver, "resolve", 
+                          side_effect=dns.resolver.LifetimeTimeout(timeout=3.0, errors={})):
             self.assertIsNone(stv.cname_chain("docs.shop.test"))
+        with patch.object(dns.resolver.Resolver, "resolve", side_effect=dns.resolver.NXDOMAIN()):
+            self.assertEqual(stv.cname_chain("docs.shop.test"), stv.CnameChain([], True))
+
+    def test_short_lifetime_and_no_search_domains(self):
+        seen = {}
+
+        def resolve(resolver, name, rdtype, search=None):
+            seen.update(lifetime=resolver.lifetime, search=search)
+            raise dns.resolver.NoAnswer()
+        with patch.object(dns.resolver.Resolver, "resolve", resolve):
+            stv.dns_cname("docs.shop.test")
+        self.assertEqual(seen, {"lifetime": stv._DNS_LIFETIME, "search": False})
 
 
 if __name__ == "__main__":

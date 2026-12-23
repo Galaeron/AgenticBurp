@@ -4170,7 +4170,7 @@
         "type": "object"
       },
       "SubdomainTakeoverObservation": {
-        "description": "subdomain_takeover_detection (no request to the target): the captured\nexchange's host, its CNAME chain as resolved by DNS (dns_resolved false =\nthe lookup failed or was not made), and the captured response.",
+        "description": "subdomain_takeover_detection (no request to the target): the captured\nexchange's host, its CNAME chain as resolved by DNS (dns_resolved false =\nthe lookup failed or was not made), whether the chain's last name does not\nexist (cname_dangling: NXDOMAIN), and the captured response.",
         "properties": {
           "cname_chain": {
             "items": {
@@ -4179,6 +4179,11 @@
             "maxItems": 10,
             "title": "Cname Chain",
             "type": "array"
+          },
+          "cname_dangling": {
+            "default": false,
+            "title": "Cname Dangling",
+            "type": "boolean"
           },
           "dns_resolved": {
             "default": false,
