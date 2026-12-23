@@ -60,7 +60,6 @@ OVER_LIMIT: dict[str, int] = {
     "tool_runner.py:run": 103,
     "validators/api_security_validator.py:ApiSecurityValidator._probe_exposure": 146,
     "validators/api_security_validator.py:ApiSecurityValidator._probe_mass_assignment": 125,
-    "validators/auth_sequence_validator.py:AuthSequenceValidator._check_mfa_bypass": 116,
     "validators/browser_xss_validator.py:BrowserXssValidator.validate": 120,
     "validators/business_flow_validator.py:BusinessFlowValidator._race": 104,
     "validators/client_trust_validator.py:ClientTrustValidator._validate_value": 104,

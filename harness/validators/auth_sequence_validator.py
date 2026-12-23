@@ -65,7 +65,7 @@ from .auth_sequence_support import (
     _anonymous_denial, _authenticated_signal, _carrier_label, _carry, _credential_check_readiness,
     _CREDENTIAL_CHECKS, _encode, _EnumCase, _find_key,
     _identity_identifiers, _is_expiry_class, _is_logout_class, is_recovery_lookup_leg,
-    _login_token, _logout_requests, _mask_echo, _MAX_TOKEN_READS, _MFA_MARKERS, _parse_body, _PASS_KEYS,
+    _login_token, _logout_requests, _mask_echo, _MAX_TOKEN_READS, _MfaRun, _MFA_MARKERS, _parse_body, _PASS_KEYS,
     _PROTECTED_CANDIDATES, _query_identifier, RECOVERY_LOOKUP_SHAPE, _revocation_routes,
     _self_read_urls, _SESSION_COOKIE_RE, _session_cookies, _session_jwts, _shows_account,
     _token_carriers, _token_denial, _token_identifiers, _token_lifetime, _TOKEN_RESPONSE_HEADERS,
@@ -796,115 +796,132 @@ class AuthSequenceValidator(Validator):
         protected page is reachable with the partial session yet denied with none
         (a healthy denial, as for session fixation; never a redirect to the 2FA step).
         Control (enforcing MFA): the protected page redirects back to the 2FA step,
-        so it is non-substantive and this stays un-confirmed."""
+        so it is non-substantive and this stays un-confirmed. A driver over
+        _mfa_step_one, _mfa_probe and _mfa_anon_control, on one client."""
         fc = "2fa_bypass"
-        from harness.missing_auth_probe import _substantive
-        method = (exchange.method or "POST").upper()
         fields, _ = _parse_body(exchange)
         ukey = _find_key(fields, _USER_KEYS)
-        username = str(fields.get(ukey) or "").strip() if ukey else ""
         p = urlsplit(exchange.url)
-        origin = f"{p.scheme}://{p.netloc}"
-
+        run = _MfaRun(fc, exchange, (exchange.method or "POST").upper(),
+                      str(fields.get(ukey) or "").strip() if ukey else "", f"{p.scheme}://{p.netloc}")
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
-            # Step 1: submit username + password. A CSRF-bound login needs a token
-            # minted in THIS session, so refresh it from the login page first (the
-            # captured token is bound to the crawl's session). The client's jar then
-            # carries the matching session cookie into the POST.
-            body = await self._refresh_login_body(client, exchange)
-            resp = await self._send(client, method, exchange.url, self._headers(exchange), body)
-            loc = resp.headers.get("location", "") or ""
-            at_mfa = bool(_MFA_MARKERS.search(loc))
-            if not at_mfa and loc:
-                nxt = loc if loc.startswith("http") else (origin + loc if loc.startswith("/") else None)
-                if nxt:
-                    try:
-                        page = await self._send(client, "GET", nxt, self._headers(exchange), None)
-                        at_mfa = bool(_MFA_MARKERS.search((page.text or "")[:2000]))
-                    except httpx.HTTPError:
-                        pass
-            if not at_mfa:
+            if not await self._mfa_step_one(run, client):
                 return self._not("login did not present a second authentication factor; MFA-bypass N/A", fc)
-
             # Step 2 (the 2FA code) is DELIBERATELY skipped. Probe protected resources
             # with the partial, step-1-only session.
-            candidates = ([f"/my-account?id={username}"] if username else []) + list(_PROTECTED_CANDIDATES)
-            seen = set()
-            unproven = ""  # A reachable page whose anonymous control did not deny
-            for path in candidates:
-                if path in seen:
-                    continue
-                seen.add(path)
-                url = origin + path
-                try:
-                    got = await self._send(client, "GET", url, self._headers(exchange), None)
-                except httpx.HTTPError:
-                    continue
-                body = got.text or ""
-                low = body.lower()
-                # Require a POSITIVE authenticated-session signal (a logout control or
-                # the account's own username). This distinguishes the real account page
-                # from a served 2FA-prompt page, without keying on page chrome (the lab
-                # title/nav can mention "2fa") -- an enforcing app shows a code prompt
-                # here, not the logged-in account, so it lacks this signal.
-                authed = ("log out" in low or "logout" in low
-                          or (username and username.lower() in low))
-                if not (_substantive(got.status_code, body) and authed):
-                    continue
-                # Control: the same resource with NO session must be denied, else it is
-                # simply public (not a bypass).
-                anon_answer, denial = "", ""
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as anon:
-                    try:
-                        anon_got = await self._send(anon, "GET", url, self._headers(exchange), None)
-                    except httpx.HTTPError as e:
-                        anon_got, anon_answer = None, f"a transport error ({type(e).__name__})"
-                if anon_got is not None:
-                    if _substantive(anon_got.status_code, anon_got.text or ""):
-                        continue
-                    # Only a healthy denial
-                    # counts, the rule session fixation uses (E3). A redirect to the
-                    # second-factor step is not "log in first", even under a
-                    # login-looking path, and any other answer (a 5xx, a 404, a 429,
-                    # another redirect) says nothing about whether the page is
-                    # protected.
-                    status = anon_got.status_code
-                    location = anon_got.headers.get("location") or ""
-                    if 300 <= status < 400 and _MFA_MARKERS.search(location):
-                        anon_answer = f"HTTP {status}, a redirect to the second-factor step {location}"
-                    else:
-                        denial = _anonymous_denial(status, anon_got.text or "", location)
-                        if not denial:
-                            anon_answer = f"HTTP {status}" + (
-                                f" (redirect to {location})" if 300 <= status < 400 and location else "")
-                if not denial:
-                    unproven = unproven or (
-                        f"GET {url} returned authenticated content (HTTP {got.status_code}) to the "
-                        f"step-1-only session, but the same path with no session answered "
-                        f"{anon_answer}, which is not an authorization denial (only 401/403, a redirect "
-                        f"to a login page or a login page is), so the page may be public or broken "
-                        f"rather than protected.")
-                    continue
-                return ValidationResult(
-                    self.name, "confirmed", fc, confidence=0.9,
-                    summary=f"Two-factor authentication bypass confirmed: {path} is reachable with a session "
-                            f"that only completed step 1 (username+password), before the second factor.",
-                    evidence=f"Login required a second factor (marker in the login response/redirect), yet "
-                             f"GET {url} returned authenticated content (HTTP {got.status_code}) while the same "
-                             f"path with no session was denied ({denial}). The protected page is reachable "
-                             f"without the 2FA code -- the second factor is not enforced on the session."
-                # Ticket 6: the step-1 login that stopped at the second factor
-                # (baseline), the partial session reaching the page (attack), and the
-                # same page denied with no session (control).
-                ).with_artifacts(baseline=resp, attack=got, controls=[anon_got])
-        if unproven:
+            candidates = ([f"/my-account?id={run.username}"] if run.username else []) + list(_PROTECTED_CANDIDATES)
+            for path in dict.fromkeys(candidates):
+                confirmed = await self._mfa_probe(run, client, path)
+                if confirmed is not None:
+                    return confirmed
+        if run.unproven:
             return self._candidate("a page is reachable before the second factor, but the "
-                                   "anonymous control did not deny it", unproven, fc)
+                                   "anonymous control did not deny it", run.unproven, fc)
         return self._not("no protected resource reachable before the second factor", fc)
+
+    async def _mfa_step_one(self, run: "_MfaRun", client) -> bool:
+        """Step 1: submit username + password; True when the login lands on a
+        second-factor step (its redirect, or the page it redirects to)."""
+        exchange = run.exchange
+        # A CSRF-bound login needs a token
+        # minted in THIS session, so refresh it from the login page first (the
+        # captured token is bound to the crawl's session). The client's jar then
+        # carries the matching session cookie into the POST.
+        body = await self._refresh_login_body(client, exchange)
+        resp = run.resp = await self._send(client, run.method, exchange.url, self._headers(exchange), body)
+        loc = resp.headers.get("location", "") or ""
+        at_mfa = bool(_MFA_MARKERS.search(loc))
+        if not at_mfa and loc:
+            origin = run.origin
+            nxt = loc if loc.startswith("http") else (origin + loc if loc.startswith("/") else None)
+            if nxt:
+                try:
+                    page = await self._send(client, "GET", nxt, self._headers(exchange), None)
+                    at_mfa = bool(_MFA_MARKERS.search((page.text or "")[:2000]))
+                except httpx.HTTPError:
+                    pass
+        return at_mfa
+
+    async def _mfa_probe(self, run: "_MfaRun", client, path: str) -> ValidationResult | None:
+        """One protected page read with the step-1-only session: confirmed when it
+        shows the account and the anonymous control is denied; else None (a reached
+        page whose control did not deny is kept on run.unproven)."""
+        from harness.missing_auth_probe import _substantive
+        exchange, username = run.exchange, run.username
+        url = run.origin + path
+        try:
+            got = await self._send(client, "GET", url, self._headers(exchange), None)
+        except httpx.HTTPError:
+            return None
+        body = got.text or ""
+        low = body.lower()
+        # Require a POSITIVE authenticated-session signal (a logout control or
+        # the account's own username). This distinguishes the real account page
+        # from a served 2FA-prompt page, without keying on page chrome (the lab
+        # title/nav can mention "2fa") -- an enforcing app shows a code prompt
+        # here, not the logged-in account, so it lacks this signal.
+        authed = ("log out" in low or "logout" in low
+                  or (username and username.lower() in low))
+        if not (_substantive(got.status_code, body) and authed):
+            return None
+        public, anon_got, anon_answer, denial = await self._mfa_anon_control(run, url)
+        if public:
+            return None
+        if not denial:
+            run.unproven = run.unproven or (
+                f"GET {url} returned authenticated content (HTTP {got.status_code}) to the "
+                f"step-1-only session, but the same path with no session answered "
+                f"{anon_answer}, which is not an authorization denial (only 401/403, a redirect "
+                f"to a login page or a login page is), so the page may be public or broken "
+                f"rather than protected.")
+            return None
+        return ValidationResult(
+            self.name, "confirmed", run.fc, confidence=0.9,
+            summary=f"Two-factor authentication bypass confirmed: {path} is reachable with a session "
+                    f"that only completed step 1 (username+password), before the second factor.",
+            evidence=f"Login required a second factor (marker in the login response/redirect), yet "
+                     f"GET {url} returned authenticated content (HTTP {got.status_code}) while the same "
+                     f"path with no session was denied ({denial}). The protected page is reachable "
+                     f"without the 2FA code -- the second factor is not enforced on the session."
+            # Ticket 6: the step-1 login that stopped at the second factor
+            # (baseline), the partial session reaching the page (attack), and the
+            # same page denied with no session (control).
+        ).with_artifacts(baseline=run.resp, attack=got, controls=[anon_got])
+
+    async def _mfa_anon_control(self, run: "_MfaRun", url: str):
+        """Control: the same resource with NO session must be denied, else it is
+        simply public (not a bypass). Returns (public, anonymous answer, how it
+        answered when not a denial, the denial)."""
+        from harness.missing_auth_probe import _substantive
+        anon_answer, denial = "", ""
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
+                                    follow_redirects=False, verify=False) as anon:
+            try:
+                anon_got = await self._send(anon, "GET", url, self._headers(run.exchange), None)
+            except httpx.HTTPError as e:
+                anon_got, anon_answer = None, f"a transport error ({type(e).__name__})"
+        if anon_got is not None:
+            if _substantive(anon_got.status_code, anon_got.text or ""):
+                return True, anon_got, anon_answer, denial
+            # Only a healthy denial
+            # counts, the rule session fixation uses (E3). A redirect to the
+            # second-factor step is not "log in first", even under a
+            # login-looking path, and any other answer (a 5xx, a 404, a 429,
+            # another redirect) says nothing about whether the page is
+            # protected.
+            status = anon_got.status_code
+            location = anon_got.headers.get("location") or ""
+            if 300 <= status < 400 and _MFA_MARKERS.search(location):
+                anon_answer = f"HTTP {status}, a redirect to the second-factor step {location}"
+            else:
+                denial = _anonymous_denial(status, anon_got.text or "", location)
+                if not denial:
+                    anon_answer = f"HTTP {status}" + (
+                        f" (redirect to {location})" if 300 <= status < 400 and location else "")
+        return False, anon_got, anon_answer, denial
 
     async def _refresh_login_body(self, client, exchange) -> str:
         """Return the login body with any CSRF field replaced by a token freshly

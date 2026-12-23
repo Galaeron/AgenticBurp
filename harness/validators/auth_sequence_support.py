@@ -599,3 +599,16 @@ class _EnumCase:
     istatus: int = 0
     vmask: str = ""
     imask: str = ""
+
+
+@dataclass
+class _MfaRun:
+    """One MFA-bypass check: the captured login, the step-1 answer, and the first
+    reached page whose anonymous control did not deny it. One per call."""
+    fc: str
+    exchange: HttpExchange
+    method: str
+    username: str
+    origin: str
+    resp: Any = None
+    unproven: str = ""
