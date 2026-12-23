@@ -49,8 +49,17 @@ from harness.validators.sequence_validator import SequenceValidator
 from harness.validators.toctou_validator import ToctouValidator
 from harness.validators.verb_tamper_validator import VerbTamperValidator
 
-# A run here persists its ledger events; keep them out of the real store.
-setUpModule, tearDownModule = module_temp_store()
+_store_up, tearDownModule = module_temp_store()
+
+
+def setUpModule() -> None:
+    """A run here persists its ledger events: keep them out of the real store. The sends after a
+    429/503 are the subject, not the pause before them (test_target_backoff covers it): no waiting."""
+    _store_up()
+    pause = patch.object(global_throttle, "BACKOFF_MAX_SECONDS", 0.0)
+    pause.start()
+    unittest.addModuleCleanup(pause.stop)
+
 
 THROTTLED = "not the application's answer"
 

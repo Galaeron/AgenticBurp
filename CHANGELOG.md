@@ -182,6 +182,8 @@ unless marked *on*.
 
 ### Upgrade notes
 
+- **The database migrates one way.** The store numbers its schema (`schema_version`); a build older than
+  the database refuses to open it. Back up `harness/harness_state.db` before the first start.
 - **Upgrade the harness and the Burp jar together.** Plan dispatch (ARC-4), the readiness
   call (ARC-8) and the settings call (ARC-15) changed on both sides; an older harness fails
   dispatch with a version hint.
@@ -313,6 +315,10 @@ unless marked *on*.
 
 ### Build, supply chain and tests
 
+- No module is over 1,200 lines: `role_crawl_candidates`, `auth_sequence_checks`, `business_flow_mfa` and
+  `exposure_listing` were split off their owners, with no behaviour change.
+- 16 more test modules use a temporary store; `test_throttle_inconclusive` no longer sits out back-offs.
+- The Burp model tests read one contract, `api/openapi.json`; the unmaintained second copy is gone.
 - VG-3: `test_leg_cross_negatives` runs every live leg against every other leg's
   self-test fixture; a leg that confirms on another class's fixture fails the test.
 - REV-16a (review 2026-12-12): a `lint` CI job runs ruff 0.17.7 (syntax errors, undefined
