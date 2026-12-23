@@ -34,7 +34,6 @@ OVER_LIMIT: dict[str, int] = {
     "browser_driver.py:PlaywrightDriver.visit": 127,
     "browser_driver.py:PlaywrightDriver.spa_views": 138,
     "config_schema.py:resolve_operating_profile": 103,
-    "confirmation_gate.py:apply_confirmation_suppression": 142,
     "evidence_ledger.py:_assess_completeness": 123,
     "fast_path.py:select_fast_path_agents": 104,
     "feature_workflow.py:crawl_features": 125,
