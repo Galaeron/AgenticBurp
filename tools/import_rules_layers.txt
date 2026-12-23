@@ -99,6 +99,8 @@ harness.client_routes
 harness.confirmation_gate
 harness.data_maintenance
 harness.engagement
+harness.engagement_capture
+harness.engagement_review
 harness.engagement_policy
 harness.evidence_ledger
 harness.evidence_bundle
