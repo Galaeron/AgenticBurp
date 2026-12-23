@@ -105,7 +105,7 @@ async def _check_outside_run() -> list[str]:
         return []
     failing = []
     url = f"http://{_PROBE_HOST}/item?id=1"
-    gate = safety_gate.SafetyGate(safety_gate.SafetyGateConfig(allowed_hosts={_PROBE_HOST}))
+    gate = safety_gate.SafetyGate(safety_gate.SafetyGateConfig(allowed_hosts=frozenset({_PROBE_HOST})))
     gated = safety_gate.GatedAsyncClient(gate, "traffic_marker_check")
     await gated._client.aclose()
     stub = _StubClient()

@@ -48,8 +48,6 @@ OVER_LIMIT: dict[str, int] = {
     "prompt_budget.py:fit_agent_prompts": 133,
     "prompt_validator.py:PromptValidator._validate_prompt": 136,
     "scope_discovery.py:discover_from_scope_change": 113,
-    "tool_runner.py:run_process": 112,
-    "tool_runner.py:run": 103,
     "validators/api_security_validator.py:ApiSecurityValidator._probe_exposure": 146,
     "validators/api_security_validator.py:ApiSecurityValidator._probe_mass_assignment": 125,
     "validators/browser_xss_validator.py:BrowserXssValidator.validate": 120,
