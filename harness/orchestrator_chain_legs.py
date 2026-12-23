@@ -32,7 +32,7 @@ from harness.orchestrator_review import universal_header_audit
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
 from harness.run_context import transport_for
-from harness.safety_gate import run_gate
+from harness.safety_gate import SafetyGateBlocked, run_gate
 from harness.telemetry import record_error as _record_error
 from harness.telemetry import record_swallowed_exception as _record_swallowed
 
@@ -42,10 +42,16 @@ def _run_id(run) -> str:
     return getattr(run, "run_id", "") or ""
 
 
-def _leg_failed(error: Exception, exchange, run=None) -> None:
+def _leg_failed(error: Exception, exchange, run=None, finding=None) -> None:
     """A confirmation leg raised: count and log it for `run`. The finding stays
-    unconfirmed and no verdict changes."""
+    unconfirmed and no verdict changes. A shape leg's finding (one carrying
+    `_leg_runs`, see `_EngagementLegs.confirm_leg`) also gets the failure: "blocked"
+    when the safety gate refused the send, otherwise "error"."""
     _record_error("chain_leg", error, detail=exchange.url, run_id=_run_id(run))
+    runs = finding.get("_leg_runs") if isinstance(finding, dict) else None
+    if runs is not None:
+        runs.append({"leg": None, "status": "blocked" if isinstance(error, SafetyGateBlocked) else "error",
+                     "confirmed": False, "reason": f"{type(error).__name__}: {error}"[:180]})
 
 
 # The engagement legs a declared label routes to (validators/routing.py), by factory
@@ -216,6 +222,7 @@ class ChainLegsMixin:
         # Lets the worklist spend its precondition budget only on nodes that
         # warrant a leg (pure: shape routing sends nothing).
         _precondition.warranted = bound.warranted
+        _precondition.leg_log = bound.leg_log
         legs._precondition = _precondition
         return legs
 
@@ -299,6 +306,7 @@ class _EngagementLegs:
         # RunContext-derived run_id is stable across one call.
         self.run_id = args.run_context.run_id if args.run_context is not None else uuid.uuid4().hex
         self._protected: list = []   # This target's declared routes, built on first use
+        self.leg_log: list[dict] = []   # every shape-leg dispatch (`precondition`)
 
     async def probe(self, exchange, hypothesis, specialty, sb):
         # Forward THIS engagement's run_context so the iterative
@@ -355,6 +363,11 @@ class _EngagementLegs:
 
     async def apply(self, finding, res, leg, floor, exchange):
         _put_guidance(finding, res)
+        runs = finding.get("_leg_runs")
+        if runs is not None:   # a shape leg's own verdict, read by the coverage gap feed
+            runs.append({"leg": leg.replace("-", "_"), "status": getattr(res, "status", None),
+                         "confirmed": bool(res is not None and res.confirmed),
+                         "reason": (getattr(res, "summary", "") or "")[:180]})
         if res is None or not (evidence.status_confirms(res.status) and res.confirmed):
             return
         # The STRUCTURED leg name, set with the flag by the one
@@ -447,7 +460,7 @@ class _EngagementLegs:
                 await self.apply(finding, await self._validate(self.val._wi, finding, "write_integrity", exchange),
                                  "write-integrity", 0.9, exchange)
             except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                return _leg_failed(_leg_error, exchange, self.args.run_context)
+                return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
             return None
         if leg == ACCESS_CONTROL:
             return await self._access_control(finding, exchange, method)
@@ -492,7 +505,7 @@ class _EngagementLegs:
             if outcome.finding is not None:
                 await self._missing_auth_result(finding, exchange, outcome.finding, declared, method)
         except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-            return _leg_failed(_leg_error, exchange, self.args.run_context)
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
         return None
 
     def _missing_auth_baseline(self, exchange, declared, supplied):
@@ -586,7 +599,7 @@ class _EngagementLegs:
                 await self.apply(finding, await self._validate(self.val._idor_read, finding, "idor", exchange),
                                  "idor-read", 0.75, exchange)
         except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-            return _leg_failed(_leg_error, exchange, self.args.run_context)
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
         return None
 
     async def _baseline_read(self, exchange) -> bool:
@@ -624,7 +637,7 @@ class _EngagementLegs:
                 self.val._auth, finding, low or "broken_authentication", exchange),
                 "auth-sequence", 0.85, exchange)
         except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-            return _leg_failed(_leg_error, exchange, self.args.run_context)
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
         return None
 
     async def _registered(self, finding, exchange, leg, method):
@@ -639,7 +652,7 @@ class _EngagementLegs:
                 await self.apply(finding, await self._validate(self.val._sxss, finding, "xss", exchange),
                                  "stored-xss", 0.9, exchange)
         except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-            return _leg_failed(_leg_error, exchange, self.args.run_context)
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
         return None
 
     # --- proactive, precondition-driven leg routing ---------------------------
@@ -648,28 +661,45 @@ class _EngagementLegs:
     # module-level `shape_precondition_legs` (pure, unit-tested); the legs
     # themselves are the same deterministic validators `confirm` dispatches to,
     # so `confirm` is reused here and only what it CONFIRMS is kept.
-    async def confirm_leg(self, vclass, exchange, path):
+    async def confirm_leg(self, vclass, exchange, path, runs=None):
         """Synthesise a low-confidence hypothesis of `vclass`, run it through the
         shared `confirm` dispatcher, and return it only if a leg CONFIRMED it.
         Runs on an isolated copy so a leg that populates a baseline response
-        (cross-identity) can't mutate the exchange the agent probe later uses."""
+        (cross-identity) can't mutate the exchange the agent probe later uses.
+        `runs`, when given, gets each leg verdict `apply` saw and each failure
+        `_leg_failed` recorded ({"leg", "status", "confirmed", "reason"})."""
         f = {"vulnerability_class": vclass, "confidence": 0.3, "severity": "high",
              "summary": f"{vclass} precondition on {path}", "evidence": "",
-             "suggested_test": "", "basis": "derived", "proactive_leg": vclass}
-        await self.confirm(f, exchange.model_copy())
+             "suggested_test": "", "basis": "derived", "proactive_leg": vclass,
+             "_leg_runs": runs if runs is not None else []}
+        try:
+            await self.confirm(f, exchange.model_copy())
+        finally:
+            f.pop("_leg_runs", None)
         return f if f.get("confirmed") else None
 
     async def precondition(self, node, exchange):
         """Legs the node's shape warrants, run regardless of agent labels.
-        Returns only CONFIRMED findings."""
+        Returns only CONFIRMED findings. Each dispatch is appended to `leg_log`
+        ({"endpoint": "METHOD path", "vulnerability_class", "principal", "runs"}) so
+        the coverage gap feed can read a clean sweep as an executed leg."""
         args = self.args
         path = node.get("path", "/")
+        endpoint = f"{(node.get('method') or 'GET').upper()} {path}"
         confirmed = []
         for vclass, ex in shape_precondition_legs(node, exchange, args.roles, args.base_url,
                                                   gate=run_gate(args.run_context)):
             if args.objective_class and vclass != args.objective_class:
                 continue
-            r = await self.confirm_leg(vclass, ex, path)
+            entry: dict = {"endpoint": endpoint, "vulnerability_class": vclass,
+                           "principal": self.principal_for(ex), "runs": []}
+            self.leg_log.append(entry)
+            try:
+                r = await self.confirm_leg(vclass, ex, path, runs=entry["runs"])
+            except SafetyGateBlocked as e:
+                entry["runs"].append({"leg": None, "status": "blocked", "confirmed": False,
+                                      "reason": f"{type(e).__name__}: {e}"[:180]})
+                raise
             if r:
                 confirmed.append(r)
         return confirmed
