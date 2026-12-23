@@ -50,7 +50,6 @@ OVER_LIMIT: dict[str, int] = {
     "scope_discovery.py:discover_from_scope_change": 113,
     "tool_runner.py:run_process": 112,
     "tool_runner.py:run": 103,
-    "validators/api_security_validator.py:ApiSecurityValidator._probe_mass_assignment": 125,
     "validators/browser_xss_validator.py:BrowserXssValidator.validate": 120,
     "validators/business_flow_validator.py:BusinessFlowValidator._race": 104,
     "validators/cors_validator.py:CorsValidator._run_tests": 104,

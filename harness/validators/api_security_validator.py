@@ -196,6 +196,49 @@ def _exposure_token_hits(er: _ExposureRun, baseline) -> list:
             for path, kind in _claim_hits(name, claims)]
 
 
+@dataclass
+class _MassAssignment:
+    """One mass-assignment probe: the write it sends and what its reads saw."""
+    exchange: Any
+    url: str
+    headers: dict
+    body: dict
+    baseline_note: str = ""
+    before: list | None = None
+    submitted: bool = True
+    response: Any = None
+    after: Any = None
+    after_note: str = ""
+    loc_state: Any = None
+    loc_url: str = ""
+    unread: str = ""  # L4: an accepted write's read-back that got no response
+
+
+def _ma_before_desc(before: list | None, baseline_note: str) -> str:
+    if before is None:
+        return f"could not be read {baseline_note}"
+    if not before:
+        return "absent"
+    return "holding " + ", ".join(jsonlib.dumps(v) for v in before)
+
+
+def _ma_confirmed(url: str, before_desc: str, value: str, status: int) -> ApiSecurityTestResult:
+    field = _MASS_ASSIGNMENT_PROBE_FIELD
+    return ApiSecurityTestResult(
+        "Mass Assignment Probe", False, "medium",
+        f"An unexpected field ({field}), {before_desc} in a baseline read of {url}, was sent as "
+        f"{value} in an accepted write (status {status}), and an independent read-back of {url} "
+        f"shows the submitted value -- the endpoint binds request-body fields it does not expect "
+        f"into the stored object, without an allowlist of settable fields. {field} is "
+        f"harness-invented metadata: this shows that unknown fields are stored, not that a "
+        f"protected property (role, isAdmin, etc.) can be changed; test those explicitly before "
+        f"claiming privilege escalation",
+        f"Baseline GET {url} -> {field} {before_desc}; write status {status} with {field}={value}; "
+        f"read-back GET {url} -> {field}={value}",
+        vulnerable=True,
+    )
+
+
 class ApiSecurityValidator(Validator):
     """Validator for mass assignment and unbounded resource-consumption issues."""
 
@@ -651,43 +694,13 @@ class ApiSecurityValidator(Validator):
                    if k.lower() not in ("content-length", "host")}
         headers["User-Agent"] = self.user_agent
         headers.setdefault("Content-Type", "application/json")
-        url = exchange.url
-
-        after = loc_state = None
-        after_note = loc_url = ""
-        unread = ""  # L4: an accepted write's read-back that got no response
+        ma = _MassAssignment(exchange, exchange.url, headers, body)
         try:
             async with GatedAsyncClient(
                 self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
-                from harness import global_throttle
-                # E1: a field that already reads true before a write that changes
-                # nothing is not mass assignment. Read the object first, and send
-                # a value it does not already hold (false when an earlier probe
-                # left it true), so the read-back can show a controlled change.
-                baseline, baseline_note, _ = await self._read_state(client, exchange, url)
-                before = None if baseline is None else _probe_values(baseline)
-                submitted = not (before is not None and _holds(before, True))
-                probed_body = dict(body)
-                probed_body[_MASS_ASSIGNMENT_PROBE_FIELD] = submitted
-                await global_throttle.acquire(self.run_context)
-                response = await client.request(
-                    exchange.method, url,
-                    headers=headers, content=jsonlib.dumps(probed_body),
-                )
-                # An echo is not persistence (a 400 that names the field to
-                # reject it echoes it too). Only an accepted write is re-read,
-                # with an independent GET of the object that was baselined.
-                if 200 <= response.status_code < 300:
-                    after, after_note, answered = await self._read_state(client, exchange, url)
-                    if not answered:
-                        unread = after_note
-                    loc_url = self._created_location(exchange, response)
-                    if loc_url and not (after is not None and _holds(_probe_values(after), submitted)):
-                        loc_state, loc_note, answered = await self._read_state(client, exchange, loc_url)
-                        if not answered:
-                            unread = (unread + " " + loc_note).strip()
+                await self._ma_write(client, ma)
         except SafetyGateBlocked as e:
             return _incomplete("Mass Assignment Probe", "blocked",
                                f"Write not sent: refused by the safety gate ({e.decision.reason})")
@@ -695,42 +708,61 @@ class ApiSecurityValidator(Validator):
             log.debug(f"Mass assignment probe failed: {e}")
             return _incomplete("Mass Assignment Probe", "error",
                                f"Write got no response: {type(e).__name__}: {e}")
+        return self._ma_verdict(ma)
 
+    async def _ma_write(self, client, ma: _MassAssignment) -> None:
+        """Baseline read, the probed write, and the read-backs of an accepted write."""
+        from harness import global_throttle
+        exchange, url = ma.exchange, ma.url
+        # E1: a field that already reads true before a write that changes
+        # nothing is not mass assignment. Read the object first, and send
+        # a value it does not already hold (false when an earlier probe
+        # left it true), so the read-back can show a controlled change.
+        baseline, ma.baseline_note, _ = await self._read_state(client, exchange, url)
+        ma.before = None if baseline is None else _probe_values(baseline)
+        ma.submitted = not (ma.before is not None and _holds(ma.before, True))
+        probed_body = dict(ma.body)
+        probed_body[_MASS_ASSIGNMENT_PROBE_FIELD] = ma.submitted
+        await global_throttle.acquire(self.run_context)
+        ma.response = response = await client.request(
+            exchange.method, url,
+            headers=ma.headers, content=jsonlib.dumps(probed_body),
+        )
+        # An echo is not persistence (a 400 that names the field to
+        # reject it echoes it too). Only an accepted write is re-read,
+        # with an independent GET of the object that was baselined.
+        if not 200 <= response.status_code < 300:
+            return
+        ma.after, ma.after_note, answered = await self._read_state(client, exchange, url)
+        if not answered:
+            ma.unread = ma.after_note
+        ma.loc_url = self._created_location(exchange, response)
+        if ma.loc_url and not (ma.after is not None and _holds(_probe_values(ma.after), ma.submitted)):
+            ma.loc_state, loc_note, answered = await self._read_state(client, exchange, ma.loc_url)
+            if not answered:
+                ma.unread = (ma.unread + " " + loc_note).strip()
+
+    def _ma_verdict(self, ma: _MassAssignment) -> ApiSecurityTestResult:
+        """The mass-assignment result from the baseline, the write and its read-backs."""
         try:
-            resp_json = response.json()
+            resp_json = ma.response.json()
         except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
-        field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(submitted)
-        status = response.status_code
-        stored = after is not None and _holds(_probe_values(after), submitted)
-        if before is None:
-            before_desc = f"could not be read {baseline_note}"
-        elif not before:
-            before_desc = "absent"
-        else:
-            before_desc = "holding " + ", ".join(jsonlib.dumps(v) for v in before)
-        if stored and before is not None and not _holds(before, submitted):
-            return ApiSecurityTestResult(
-                "Mass Assignment Probe", False, "medium",
-                f"An unexpected field ({field}), {before_desc} in a baseline read of {url}, was sent as "
-                f"{value} in an accepted write (status {status}), and an independent read-back of {url} "
-                f"shows the submitted value -- the endpoint binds request-body fields it does not expect "
-                f"into the stored object, without an allowlist of settable fields. {field} is "
-                f"harness-invented metadata: this shows that unknown fields are stored, not that a "
-                f"protected property (role, isAdmin, etc.) can be changed; test those explicitly before "
-                f"claiming privilege escalation",
-                f"Baseline GET {url} -> {field} {before_desc}; write status {status} with {field}={value}; "
-                f"read-back GET {url} -> {field}={value}",
-                vulnerable=True,
-            )
+        url, before, after_note, loc_url = ma.url, ma.before, ma.after_note, ma.loc_url
+        field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(ma.submitted)
+        status = ma.response.status_code
+        stored = ma.after is not None and _holds(_probe_values(ma.after), ma.submitted)
+        before_desc = _ma_before_desc(before, ma.baseline_note)
+        if stored and before is not None and not _holds(before, ma.submitted):
+            return _ma_confirmed(url, before_desc, value, status)
         if stored:
             return self._ma_candidate(
                 f"The read-back of {url} shows the submitted {field}={value} after an accepted write "
                 f"(status {status}), but the baseline {before_desc}, so no controlled change was shown "
                 f"(the value may predate the write).",
                 f"Baseline {before_desc}; read-back GET {url} -> {field}={value}")
-        if loc_state is not None and _holds(_probe_values(loc_state), submitted):
+        if ma.loc_state is not None and _holds(_probe_values(ma.loc_state), ma.submitted):
             return self._ma_candidate(
                 f"The write (status {status}) pointed at {loc_url}, which carries the submitted "
                 f"{field}={value}, but that object had no baseline before the write, so no controlled "
@@ -749,10 +781,10 @@ class ApiSecurityValidator(Validator):
                 f"(status {status}) did not change it {after_note} -- an earlier probe may have stored "
                 f"it, but this attempt did not show the field being bound.",
                 f"Baseline GET {url} -> {field} {before_desc}; write status {status} with {field}={value}")
-        if unread:
+        if ma.unread:
             return _incomplete("Mass Assignment Probe", "readback",
                                f"The write was accepted (status {status}) but its read-back got no "
-                               f"response {unread}, so whether {field} was stored is unknown")
+                               f"response {ma.unread}, so whether {field} was stored is unknown")
         return ApiSecurityTestResult(
             "Mass Assignment Probe", True, "low",
             f"Unexpected field not reflected back (status {status}) and not seen "
