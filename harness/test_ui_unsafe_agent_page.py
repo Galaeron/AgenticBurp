@@ -63,7 +63,7 @@ class UnsafeAgentPageTests(unittest.TestCase):
 
     def test_the_flow_drives_every_route_in_order(self):
         writes = [(r["method"], r["path"], r["body"]) for r in self.flow["requests"] if r["method"] == "POST"]
-        start = {"target_url": "https://captured.example/", "mode": "single", "limits": {"max_turns": 5},
+        start = {"target_url": "https://captured.example/", "mode": "single", "limits": {"max_turns": 5000},
                  "exchanges": [{"method": "GET", "url": "https://captured.example/a"}]}
         self.assertEqual(writes, [
             ("POST", "/unsafe-agent/runs", start),          # refused once (403), then started
@@ -90,12 +90,18 @@ class UnsafeAgentPageTests(unittest.TestCase):
         self.assertEqual((buttons["paused"]["Pause"], buttons["paused"]["Resume"]), (True, False))
         self.assertTrue(all(buttons["cancelled"][b] for b in ("Pause", "Resume", "Cancel run", "Send note")))
 
-    def test_the_target_is_read_only_and_limits_only_lower_the_caps(self):
+    def test_the_target_is_read_only_and_run_limits_start_as_the_servers_with_no_cap(self):
         self.assertEqual(self.flow["target"], {"value": "https://captured.example/", "readonly": True})
-        self.assertEqual(self.flow["limitMax"], "40")
-        over = self.flow["steps"]["over-cap"]
-        self.assertEqual(over["requests"], self.flow["steps"]["render"]["requests"])   # nothing sent
-        self.assertIn("limit max_turns must be above 0 and at most 40", over["text"])
+        # Prefilled from GET /settings' effective limits (sends changed at run time: 60, not the
+        # configured 500); no upper bound on the field, and 5000 turns (over the old 40 cap) is sent.
+        self.assertEqual(self.flow["runFields"], {"max_turns": "40", "max_tokens": "400000", "max_sends": "60",
+                                                  "wall_clock_seconds": "1800", "recon_steps": "12"})
+        self.assertIsNone(self.flow["limitMax"])
+        bad = self.flow["steps"]["not-positive"]
+        self.assertEqual(bad["requests"], self.flow["steps"]["render"]["requests"])   # nothing sent
+        self.assertIn("limit max_turns must be a number above 0", bad["text"])
+        # A live run shows the server limit changes made while it ran.
+        self.assertIn("Server limit changes while running (this run keeps its own)", self.flow["steps"]["started"]["text"])
         self.assertIn("Targetcaptured.exampleOperatorOp " + HOSTILE, self.flow["startModal"])
 
     def test_approvals_show_each_request_in_full_and_cancel_asks_first(self):

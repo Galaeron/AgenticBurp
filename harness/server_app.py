@@ -60,8 +60,8 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            # The web UI's static page (server_routes_ui.UI_FILES): no data in it;
                            # every /ui/api read and every write still needs the token.
                            "/ui", "/ui/app.css", "/ui/app.js", "/ui/runs.js", "/ui/start.js",
-                           "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_agent.js",
-                           "/ui/boot.js"})
+                           "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_limits.js",
+                           "/ui/unsafe_agent.js", "/ui/boot.js"})
 
 # The HTTP status and wording of each Burp-plane refusal code
 # (store.PLANE_REFUSAL_REASONS). 404 is an unknown plan and nothing else; a

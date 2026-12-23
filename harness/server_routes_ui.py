@@ -83,8 +83,8 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # Served path -> (file in UI_DIR, media type). server_app._PUBLIC_READS lists these paths.
 # The scripts load in this order (index.html): app.js defines the shared helpers, each
 # view file adds its tab, boot.js starts the page.
-UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "unsafe_agent.js",
-              "boot.js")
+UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "unsafe_limits.js",
+              "unsafe_agent.js", "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),
     **{f"/ui/{name}": (name, "text/javascript; charset=utf-8") for name in UI_SCRIPTS},
@@ -381,21 +381,18 @@ def unsafe_mode_view(settings: Any) -> dict:
 
 
 def unsafe_agent_view(srv: Any, unsafe: dict) -> dict:
-    """What the Unsafe agent page needs beside the /unsafe-agent routes: the caps a
-    start's limits may lower (each at most this, above 0), and the server's unsafe
-    agent runs (id, status, target, times; listed only while unsafe mode is available,
-    as every /unsafe-agent route refuses otherwise)."""
+    """What the Unsafe agent page needs beside the /unsafe-agent routes and GET /settings
+    (which carries the limits): the modes and the server's unsafe agent runs (id, status,
+    target, times; listed only while unsafe mode is available, as every /unsafe-agent
+    route refuses otherwise)."""
     from harness import server_routes_unsafe_agent as agent_routes
-    from harness.unsafe_agent.gates import Limits
-    caps = Limits()
     runs = []
     if unsafe.get("available"):
         held = agent_routes.runs_of(srv).values()
         runs = [{"run_id": r.run_id, "status": r.status, "target": r.target_url, "mode": r.mode,
                  "started_at": r.started_at, "finished_at": r.finished_at}
                 for r in sorted(held, key=lambda r: r.started_at, reverse=True)]
-    return {"limits": {name: getattr(caps, name) for name in agent_routes.LIMIT_NAMES},
-            "modes": ["single", "wave", "parallel"], "runs": runs}
+    return {"modes": ["single", "wave", "parallel"], "runs": runs}
 
 
 class UnsafeRunIndex:

@@ -211,7 +211,8 @@ throttle:
 
 The unsafe agent (unsafe mode only) stops at its budgets: `unsafe_agent.limits.max_turns` (40),
 `max_tokens` (400000), `max_sends` (500), `wall_clock_seconds` (1800) and `recon_steps` (12). Set them in
-`harness/config.local.yaml`, in the Burp "Unsafe agent" tab (Server limits: Apply) or with
+`harness/config.local.yaml`, in the Burp "Unsafe agent" tab (Server limits: Apply), on the web UI's
+Unsafe agent page (Server limits: **Apply server limits**) or with
 `POST /settings` `{"unsafe_agent": {"limits": {"max_sends": 2000}}}`. Any value above zero is accepted;
 there is no upper bound. A change made at run time applies to the next run and is logged; a run's own
 limits (the start form or body) override them for that run.
@@ -417,10 +418,16 @@ tab only), and use:
   shows only the reason and nothing to start; it can never turn unsafe mode on
   (that is `config.local.yaml` only). Otherwise: a start form with the
   acknowledged target (read-only), a capture source (an earlier unsafe agent run
-  of this server, or exchanges pasted as a JSON list), mode, model, and limits
-  that can only lower the server's caps (empty = the cap); a start asks for
-  confirmation and shows a refusal verbatim. The live view (every 2 s) shows
-  status, phase, budgets used / cap, the pause cause and leads by tier
+  of this server, or exchanges pasted as a JSON list), mode, model, and the
+  run's limits, prefilled with the server's (a changed value overrides it for
+  that run only; any value above 0, no upper bound); a start asks for
+  confirmation and shows a refusal verbatim. **Server limits** shows the limits
+  the next run starts with (from `GET /settings`; a value set at run time also
+  shows its configured one), lets you change them (**Apply server limits** posts
+  only the changed ones; the server's refusal is shown as sent) and lists every
+  change. If the server cannot be read it says so and shows no numbers. The live view (every 2 s) shows
+  status, phase, budgets used / limit, the pause cause, server limit changes made
+  while it ran (the run keeps its own) and leads by tier
   (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
   Each pending approval is shown in full with its own **Approve** (asks first)
   and **Deny**; there is no "approve all", and the server records your token,

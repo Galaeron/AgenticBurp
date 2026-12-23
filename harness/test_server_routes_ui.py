@@ -653,16 +653,15 @@ class WebUiRouteTests(unittest.TestCase):
         unsafe_mode.record_run(out, run_id="r2", target=HOST, ack={}, kind="analyze")
         self.assertEqual(set(index.runs(out)), {"r1", "r2"})
 
-    def test_overview_gives_the_agent_caps_and_lists_its_runs_only_while_available(self):
+    def test_overview_lists_the_agent_runs_only_while_available_and_no_limits(self):
         from harness import server_routes_unsafe_agent as agent_routes
-        from harness.unsafe_agent.gates import Limits
         held = agent_routes.AgentRun(run_id="agentrun1", target_url=f"https://{HOST}/", mode="single", model="m",
                                      limits=None, approver=None, steer=None, handle=None, status="paused")
         agent_routes.runs_of(self.server)["agentrun1"] = held
         self.addCleanup(agent_routes.runs_of(self.server).clear)
         view = self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]
-        self.assertEqual(view["limits"], {n: getattr(Limits(), n) for n in agent_routes.LIMIT_NAMES})
-        self.assertNotIn("wrap_up_turns", view["limits"])
+        # The limits come from GET /settings only (effective, configured, changes): no second copy here.
+        self.assertNotIn("limits", view)
         self.assertEqual(view["runs"], [])   # off: a held run is not listed (every agent route refuses)
         self._unsafe_on()
         view = self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]
