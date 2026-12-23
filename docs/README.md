@@ -15,6 +15,9 @@
 | Which validator negatives count as a held control (refute a finding) | [CONTROL_OUTCOME_INVENTORY.md](CONTROL_OUTCOME_INVENTORY.md) |
 | Historical leg qualification evidence | [LEG_VERIFICATION.md](../LEG_VERIFICATION.md), [LEG_DECISIONS.md](../LEG_DECISIONS.md) |
 | Test/doc consolidation evidence and mapping | [rationalization audit](../reviews/2026-09-19/rationalisation/REVIEW.md) |
+| Which hosts a scope entry allows (exact hosts only; ports, schemes, wildcards and CIDR ranges are denied) | [SCOPE_POLICY.md](SCOPE_POLICY.md) |
+| Trust a local interception proxy's CA, or a loopback TLS fixture | [HTTPS_TRUST_POLICY.md](HTTPS_TRUST_POLICY.md) |
+| Record and score a web-objective benchmark run | [web-objective-benchmark](../testing/web-objective-benchmark/README.md) |
 | Configure the optional safety proxy | [PROXY_SETUP.md](../PROXY_SETUP.md) |
 | Tool container sandbox and the egress-proxy allowlist | [TOOL_SANDBOX.md](TOOL_SANDBOX.md) |
 | Prove the unsafe agent on your own machine (first runs, Docker checks, old against new) | [UNSAFE_MODE_GUIDE.md](UNSAFE_MODE_GUIDE.md) |
