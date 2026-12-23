@@ -346,6 +346,35 @@ class _ValueCase:
     errors: list[str] = dc_field(default_factory=list)
 
 
+@dataclass
+class _StateRun:
+    """One server-owned-field check: the captured write and the field to tamper,
+    then the control and tamper writes, the state reads around them, the
+    write-back, and what was left behind or never answered. One per call."""
+    exchange: HttpExchange
+    fields: dict
+    kind: str
+    cand: _Field
+    method: str
+    url: str
+    headers: dict
+    read_headers: dict
+    label: str
+    stateful: bool
+    on_item: bool
+    session: dict
+    ckey: str | None
+    ctl: _Obs
+    refresh_failures: list[str] = dc_field(default_factory=list)
+    errors: list[str] = dc_field(default_factory=list)
+    leftovers: list[str] = dc_field(default_factory=list)   # created objects whose removal was not verified
+    tries: list[_Obs] = dc_field(default_factory=list)
+    before: Any = None
+    after: Any = None
+    restored: bool | None = None
+    refused_by_gate: str = ""
+
+
 class ClientTrustValidator(Validator):
     name = "client_trust"
 
@@ -553,121 +582,127 @@ class ClientTrustValidator(Validator):
     async def _validate_state(self, exchange: HttpExchange, fields: dict, kind: str,
                               cand: _Field) -> ValidationResult:
         """Control, then tamper `cand` with each adversarial value; confirm only on
-        an accepted tamper whose effect an independent read or a reissued token shows."""
+        an accepted tamper whose effect an independent read or a reissued token shows.
+        A driver over _state_write, _state_tampers and _state_verdict."""
         method = (exchange.method or "POST").upper()
         url = exchange.url
         headers = self._headers(exchange)
-        read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        label = _LABEL[cand.family]
-        stateful = cand.family in _STATEFUL
-        on_item = method in ("PUT", "PATCH") or _ends_with_id(url)
-        session = _claims_in(v for k, v in headers.items() if k.lower() in ("authorization", "cookie"))
-        ckey = next((k for k in fields if _CSRF_KEYS.search(str(k))), None)
-        refresh_failures: list[str] = []
-        errors: list[str] = []
-        leftovers: list[str] = []     # objects a probe created whose removal was not verified
-        ctl = _Obs("control", cand.original)
-        tries: list[_Obs] = []
-        before = after = None
-        restored: bool | None = None
-        refused_by_gate = ""
-
-        async def read(client, target):
-            try:
-                rr = await self._send(client, "GET", target, read_headers, None)
-            except httpx.HTTPError as e:
-                errors.append(f"GET {target}: {e.__class__.__name__}")
-                return None, None
-            return rr, (_unwrap(_json(rr.text)) if 200 <= rr.status_code < 300 else None)
-
-        async def remove(client, target) -> bool:
-            try:
-                rd = await self._send(client, "DELETE", target, read_headers, None)
-            except httpx.HTTPError as e:
-                errors.append(f"DELETE {target}: {e.__class__.__name__}")
-                return False
-            if rd.status_code >= 400 and rd.status_code not in (404, 410):
-                return False
-            check, _ = await read(client, target)
-            return _gone(check)
-
-        async def write(client, body_fields: dict, obs: _Obs):
-            if ckey is not None:
-                body_fields = await self._refresh_csrf(client, exchange, body_fields, ckey, kind,
-                                                       refresh_failures)
-            try:
-                resp = await self._send(client, method, url, headers, _encode(body_fields, kind))
-            except httpx.HTTPError as e:
-                obs.error = f"{method} {url}: {e.__class__.__name__}"
-                errors.append(obs.error)
-                return
-            obs.resp, obs.status = resp, resp.status_code
-            obs.echo = response_doc(resp.text)
-            obs.claims = _claims_in([resp.text or ""] + [v for k, v in resp.headers.multi_items()
-                                                         if k.lower() in ("set-cookie", "authorization")])
-            if not obs.ok:
-                return
-            if on_item:
-                obs.item = url
-            elif method == "POST":
-                loc, oid = resp.headers.get("location"), _created_id(obs.echo)
-                obs.item = urljoin(url, loc) if loc else _item_url(url, oid) if oid else ""
-                obs.created = bool(obs.item)
-                if not obs.item and resp.status_code == 201:
-                    leftovers.append(f"{url} (HTTP 201 named no id to delete it by)")
-            if obs.item:
-                obs.read, obs.obj = await read(client, obs.item)
-            if obs.created:
-                obs.removed = await remove(client, obs.item)
-                if not obs.removed:
-                    leftovers.append(obs.item)
-
-        async def state(client):
-            _, obj = await read(client, url)
-            return _authority_state(obj) if isinstance(obj, dict) else None
-
+        run = _StateRun(
+            exchange, fields, kind, cand, method, url, headers,
+            read_headers={k: v for k, v in headers.items() if k.lower() != "content-type"},
+            label=_LABEL[cand.family], stateful=cand.family in _STATEFUL,
+            on_item=method in ("PUT", "PATCH") or _ends_with_id(url),
+            session=_claims_in(v for k, v in headers.items() if k.lower() in ("authorization", "cookie")),
+            ckey=next((k for k in fields if _CSRF_KEYS.search(str(k))), None),
+            ctl=_Obs("control", cand.original))
         try:
             async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
-                await write(client, dict(fields), ctl)
+                await self._state_write(run, client, dict(fields), run.ctl)
                 # A usable baseline: a payment control the server refuses (the legitimate
                 # payment fails), any other control it accepts, and nothing left behind
                 # that a tamper could collide with. Anything else is reported below.
+                ctl = run.ctl
                 usable = (not ctl.error and ctl.status is not None
                           and (ctl.refused if cand.family == "payment" else ctl.ok)
                           and not (ctl.created and not ctl.removed))
                 if usable:
-                    if stateful and not on_item:
-                        before = await state(client)
-                    for value in cand.tampers:
-                        obs = _Obs("tamper", value)
-                        await write(client, _with(fields, cand.path, value), obs)
-                        tries.append(obs)
-                        if obs.created and not obs.removed:
-                            break
-                        obs.strong, obs.weak = self._evidence(cand, obs, ctl, session, None, None)
-                        if obs.ok and (stateful or obs.strong):
-                            break
-                    accepted = [t for t in tries if t.ok]
-                    if stateful and accepted and not on_item and before is not None:
-                        after = await state(client)
-                        last = accepted[-1]
-                        last.strong, last.weak = self._evidence(cand, last, ctl, session, before, after)
-                    if on_item and accepted:
-                        restored = await self._write_back(client, write, read, fields, cand, url)
+                    await self._state_tampers(run, client)
         except SafetyGateBlocked as e:
-            refused_by_gate = e.decision.reason
+            run.refused_by_gate = e.decision.reason
         except httpx.HTTPError as e:
-            errors.append(f"{e.__class__.__name__}")
-        return self._state_verdict(exchange, cand, label, ctl, tries, leftovers, restored, errors,
-                                   refresh_failures, refused_by_gate, stateful, on_item)
+            run.errors.append(f"{e.__class__.__name__}")
+        return self._state_verdict(exchange, cand, run.label, run.ctl, run.tries, run.leftovers,
+                                   run.restored, run.errors, run.refresh_failures,
+                                   run.refused_by_gate, run.stateful, run.on_item)
 
-    async def _write_back(self, client, write, read, fields, cand, url) -> bool | None:
+    async def _state_tampers(self, run: "_StateRun", client) -> None:
+        """Each tamper in turn (a state read before and after for a stateful field
+        written to a collection), then the write-back of an updated object."""
+        cand, fields, ctl = run.cand, run.fields, run.ctl
+        if run.stateful and not run.on_item:
+            run.before = await self._state_snapshot(run, client)
+        for value in cand.tampers:
+            obs = _Obs("tamper", value)
+            await self._state_write(run, client, _with(fields, cand.path, value), obs)
+            run.tries.append(obs)
+            if obs.created and not obs.removed:
+                break
+            obs.strong, obs.weak = self._evidence(cand, obs, ctl, run.session, None, None)
+            if obs.ok and (run.stateful or obs.strong):
+                break
+        accepted = [t for t in run.tries if t.ok]
+        if run.stateful and accepted and not run.on_item and run.before is not None:
+            run.after = await self._state_snapshot(run, client)
+            last = accepted[-1]
+            last.strong, last.weak = self._evidence(cand, last, ctl, run.session, run.before, run.after)
+        if run.on_item and accepted:
+            run.restored = await self._write_back(run, client)
+
+    async def _state_read(self, run: "_StateRun", client, target):
+        try:
+            rr = await self._send(client, "GET", target, run.read_headers, None)
+        except httpx.HTTPError as e:
+            run.errors.append(f"GET {target}: {e.__class__.__name__}")
+            return None, None
+        return rr, (_unwrap(_json(rr.text)) if 200 <= rr.status_code < 300 else None)
+
+    async def _state_remove(self, run: "_StateRun", client, target) -> bool:
+        try:
+            rd = await self._send(client, "DELETE", target, run.read_headers, None)
+        except httpx.HTTPError as e:
+            run.errors.append(f"DELETE {target}: {e.__class__.__name__}")
+            return False
+        if rd.status_code >= 400 and rd.status_code not in (404, 410):
+            return False
+        check, _ = await self._state_read(run, client, target)
+        return _gone(check)
+
+    async def _state_write(self, run: "_StateRun", client, body_fields: dict, obs: _Obs):
+        """One write of `body_fields`, recorded on `obs`: its answer, the object it
+        created or updated and that object's read-back; a created object is removed."""
+        method, url = run.method, run.url
+        if run.ckey is not None:
+            body_fields = await self._refresh_csrf(client, run.exchange, body_fields, run.ckey, run.kind,
+                                                   run.refresh_failures)
+        try:
+            resp = await self._send(client, method, url, run.headers, _encode(body_fields, run.kind))
+        except httpx.HTTPError as e:
+            obs.error = f"{method} {url}: {e.__class__.__name__}"
+            run.errors.append(obs.error)
+            return
+        obs.resp, obs.status = resp, resp.status_code
+        obs.echo = response_doc(resp.text)
+        obs.claims = _claims_in([resp.text or ""] + [v for k, v in resp.headers.multi_items()
+                                                     if k.lower() in ("set-cookie", "authorization")])
+        if not obs.ok:
+            return
+        if run.on_item:
+            obs.item = url
+        elif method == "POST":
+            loc, oid = resp.headers.get("location"), _created_id(obs.echo)
+            obs.item = urljoin(url, loc) if loc else _item_url(url, oid) if oid else ""
+            obs.created = bool(obs.item)
+            if not obs.item and resp.status_code == 201:
+                run.leftovers.append(f"{url} (HTTP 201 named no id to delete it by)")
+        if obs.item:
+            obs.read, obs.obj = await self._state_read(run, client, obs.item)
+        if obs.created:
+            obs.removed = await self._state_remove(run, client, obs.item)
+            if not obs.removed:
+                run.leftovers.append(obs.item)
+
+    async def _state_snapshot(self, run: "_StateRun", client):
+        _, obj = await self._state_read(run, client, run.url)
+        return _authority_state(obj) if isinstance(obj, dict) else None
+
+    async def _write_back(self, run: "_StateRun", client) -> bool | None:
         """Re-send the untampered body to an updated object; True when the read-back
         shows the original value again, None when nothing could read it."""
+        cand = run.cand
         obs = _Obs("restore", cand.original)
-        await write(client, dict(fields), obs)
-        _, obj = await read(client, url)
+        await self._state_write(run, client, dict(run.fields), obs)
+        _, obj = await self._state_read(run, client, run.url)
         if obj is None:
             return None
         found, stored = _leaf(obj, cand.path)
