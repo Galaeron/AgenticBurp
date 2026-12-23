@@ -21,7 +21,9 @@ Approvers. An approver answers a CONFIRM: True (yes), False (no) or None (no
 answer, a refusal). `CliApprover` asks on the terminal and treats no answer
 within its timeout as None; `QueueApprover` holds the requests for a program
 (a future server route) to answer. Each request carries the agent that made
-it, and an answer applies to that request alone.
+it, and an answer applies to that request alone. A lead proof that would
+replay writes asks once per lead (`proof_request_of`), naming the lead, the
+method, the URL and how many writing sends the proof may make.
 
 Ledger. Every decision the gate records (actor, rule, tool, agent, a request
 summary of method and path only, answer, time) can be written to the run's
@@ -69,9 +71,17 @@ class ApprovalRequest:
     path: str = ""
     argv: tuple[str, ...] = ()
     request_id: int = 0
+    # A lead-proof replay: the lead, the first writing request's URL (no query)
+    # and how many writing sends the whole proof may make.
+    lead_id: str = ""
+    url: str = ""
+    sends: int = 0
 
     @property
     def summary(self) -> str:
+        if self.lead_id:
+            return (f"{self.tool} {self.method} {self.url}: proof replay of lead {self.lead_id}, "
+                    f"{self.sends} writing send{'s' if self.sends != 1 else ''}")[:300]
         if self.argv:
             return f"{self.tool} {' '.join(self.argv[:3])}"[:200]
         if self.method or self.path:
@@ -79,11 +89,16 @@ class ApprovalRequest:
         return self.tool
 
     def to_dict(self) -> dict:
-        return {"request_id": self.request_id, "agent": self.agent, "tool": self.tool,
-                "summary": self.summary}
+        out = {"request_id": self.request_id, "agent": self.agent, "tool": self.tool,
+               "summary": self.summary}
+        if self.lead_id:
+            out.update(lead_id=self.lead_id, method=self.method, url=self.url, sends=self.sends)
+        return out
 
 
 _IDS = itertools.count(1)
+# The agent name a lead proof's approval request carries.
+PROOF_AGENT = "harness:proof"
 
 
 def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
@@ -101,6 +116,19 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
     argv_t = tuple(str(a) for a in argv) if isinstance(argv, list) else ()
     return ApprovalRequest(agent=agent, tool=tool, method=method, path=path, argv=argv_t,
                            request_id=next(_IDS))
+
+
+def proof_request_of(*, lead_id: str, method: str, url: str, sends: int,
+                     agent: str = PROOF_AGENT) -> ApprovalRequest:
+    """The one question a lead proof asks before it replays writes: the lead,
+    the first writing request's method and URL, and the number of writing
+    sends the proof may make (rounds x the writing proof/control requests).
+    The tool is http_send, so the operator's http_send rules apply to it."""
+    parts = urlsplit(url)
+    return ApprovalRequest(agent=agent, tool="http_send", method=method.upper(),
+                           path=parts.path or "/",
+                           url=f"{parts.scheme}://{parts.netloc}{parts.path or '/'}",
+                           lead_id=lead_id, sends=sends, request_id=next(_IDS))
 
 
 @dataclass(frozen=True)
