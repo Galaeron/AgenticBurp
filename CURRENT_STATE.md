@@ -1,11 +1,10 @@
-# Current state — 2026-12-12 (earlier states: git history of this file)
+# Current state — 2026-12-23 (earlier states: git history of this file)
 
 ## Branch and base
-- `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
-  fixes R11-1 to R11-10), #33 (audit batches a1 to d3, O11, e1 docs/state), #34 (wave 5: ARC-13 ledger
-  chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
-  #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
-  Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
+- `reconciliation-integration` and `claude/wonderful-gauss-a591kn` = `f707d727`: main, the refactor branch (#40),
+  the web UI (#41), #37 and the new detection legs, merged. Four test modules fail there: [NOTES.md](NOTES.md).
+- `claude/unsafe-mode-unfinished` = that plus the autonomous unsafe agent; its new tools have no tests yet.
+- `main` holds #31 to #36, merged 2026-11-26. Owner decisions each PR lists stay open.
 - Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
   notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
