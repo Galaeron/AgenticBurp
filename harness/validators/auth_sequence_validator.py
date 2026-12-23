@@ -46,6 +46,8 @@ from harness import scope_lock
 import json
 import re
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -75,6 +77,36 @@ from .auth_sequence_support import (
 USER_ENUMERATION = re.compile(
     r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
     re.I)
+
+
+@dataclass
+class _LogoutRun:
+    """One logout-invalidation check: the captured login, the record of its steps
+    (raw_output), and what each step established for the next. One per call."""
+    name: str
+    exchange: HttpExchange
+    steps: list[dict] = field(default_factory=list)
+    method: str = ""
+    fields: dict = field(default_factory=dict)
+    login: Any = None
+    fresh: dict = field(default_factory=dict)
+    names: str = ""
+    cookie: str = ""
+    page: str = ""
+    status_a: Any = None
+    denial_a: str = ""
+    page_resp: Any = None
+    headers: dict = field(default_factory=dict)
+    lo_method: str = ""
+    lo_url: str = ""
+    logout: Any = None
+    fc: str = "session_timeout"
+
+    def done(self, status, summary, evidence="", confidence=0.0, control_outcome=""):
+        return ValidationResult(
+            self.name, status, self.fc, confidence=confidence,
+            summary=summary, evidence=evidence or summary, control_outcome=control_outcome,
+            raw_output=json.dumps({"check": "logout_invalidation", "steps": self.steps}))
 
 
 class AuthSequenceValidator(Validator):
@@ -482,104 +514,117 @@ class AuthSequenceValidator(Validator):
         authenticated signal; (c) denied or redirected to login is the negative.
         Every send goes through the gate; validate() already requires
         validators.allow_mutating_replay, which covers the logout even as a GET.
-        Idle/absolute timeout (WSTG-SESS-07) needs long waits: out of scope."""
-        fc = "session_timeout"
-        steps: list[dict] = []
+        Idle/absolute timeout (WSTG-SESS-07) needs long waits: out of scope.
+        A driver over _logout_login, _logout_page, _logout_send and _logout_replay."""
+        run = _LogoutRun(self.name, exchange)
+        run.method = (exchange.method or "").upper()
+        run.fields, _ = _parse_body(exchange)
+        if run.method not in ("POST", "PUT") or not (_find_key(run.fields, _PASS_KEYS)
+                                                    and _find_key(run.fields, _USER_KEYS)):
+            run.steps.append({"step": "fresh_session", "status": "unavailable"})
+            return run.done("skipped",
+                            "Logout invalidation not tested: no captured login to mint a fresh throwaway "
+                            "session, and the captured session is never sent to a logout (that would log "
+                            "the tester out). Nothing was sent.",
+                            f"The finding's exchange ({run.method or '?'} {urlsplit(exchange.url).path}) is not a "
+                            f"username+password login. Re-run on the captured login request.")
+        ended = await self._logout_login(run)
+        if ended is None:
+            ended = await self._logout_page(run)
+        if ended is None:
+            ended = await self._logout_send(run)
+        if ended is None:
+            ended = await self._logout_replay(run)
+        return ended
 
-        def done(status, summary, evidence="", confidence=0.0, control_outcome=""):
-            return ValidationResult(
-                self.name, status, fc, confidence=confidence,
-                summary=summary, evidence=evidence or summary, control_outcome=control_outcome,
-                raw_output=json.dumps({"check": "logout_invalidation", "steps": steps}))
-
-        method = (exchange.method or "").upper()
-        fields, _ = _parse_body(exchange)
-        if method not in ("POST", "PUT") or not (_find_key(fields, _PASS_KEYS)
-                                                and _find_key(fields, _USER_KEYS)):
-            steps.append({"step": "fresh_session", "status": "unavailable"})
-            return done("skipped",
-                        "Logout invalidation not tested: no captured login to mint a fresh throwaway "
-                        "session, and the captured session is never sent to a logout (that would log "
-                        "the tester out). Nothing was sent.",
-                        f"The finding's exchange ({method or '?'} {urlsplit(exchange.url).path}) is not a "
-                        f"username+password login. Re-run on the captured login request.")
-
-        # 1. Fresh throwaway login (_headers never forwards the captured Cookie).
+    async def _logout_login(self, run: "_LogoutRun") -> ValidationResult | None:
+        """1. Fresh throwaway login (_headers never forwards the captured Cookie).
+        A login that minted a bearer token and no cookie goes to _token_logout."""
+        exchange = run.exchange
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             body = await self._refresh_login_body(client, exchange)
-            login = await self._send(client, method, exchange.url, self._headers(exchange), body)
-        fresh = _session_cookies(login.headers.get_list("set-cookie"))
-        steps.append({"step": "fresh_login", "status": login.status_code, "cookies": sorted(fresh)})
+            login = run.login = await self._send(client, run.method, exchange.url, self._headers(exchange), body)
+        fresh = run.fresh = _session_cookies(login.headers.get_list("set-cookie"))
+        run.steps.append({"step": "fresh_login", "status": login.status_code, "cookies": sorted(fresh)})
         if login.status_code < 400 and not fresh:
             minted = _login_token(login)
             if minted is not None:
-                steps[-1]["token"] = minted[0]
-                return await self._token_logout(exchange, login, minted, steps, done)
+                run.steps[-1]["token"] = minted[0]
+                return await self._token_logout(exchange, login, minted, run.steps, run.done)
         if login.status_code >= 400 or not fresh:
-            return done("inconclusive",
-                        "Logout invalidation not tested: the fresh login issued no session cookie "
-                        f"(HTTP {login.status_code}), so there is no throwaway session to log out. "
-                        "Nothing was sent to a logout.")
-        names = ", ".join(sorted(fresh))
-        cookie = "; ".join(f"{n}={v}" for n, v in fresh.items())
+            return run.done("inconclusive",
+                            "Logout invalidation not tested: the fresh login issued no session cookie "
+                            f"(HTTP {login.status_code}), so there is no throwaway session to log out. "
+                            "Nothing was sent to a logout.")
+        run.names = ", ".join(sorted(fresh))
+        run.cookie = "; ".join(f"{n}={v}" for n, v in fresh.items())
+        return None
 
-        # 2. (a) The fresh session reaches an authenticated page; anonymous is denied.
-        proof, failed = await self._fixed_id_authenticates(exchange, login, fresh)
+    async def _logout_page(self, run: "_LogoutRun") -> ValidationResult | None:
+        """2. (a) The fresh session reaches an authenticated page; anonymous is denied."""
+        proof, failed = await self._fixed_id_authenticates(run.exchange, run.login, run.fresh)
         if proof is None:
-            steps.append({"step": "authenticated_before_logout", "status": "unproven"})
-            return done("inconclusive",
-                        f"Logout invalidation not tested: the fresh session ({names}) reached no "
-                        f"authenticated page that an anonymous request is denied"
-                        + (f" ({failed})" if failed else "") + ". Nothing was sent to a logout.")
+            run.steps.append({"step": "authenticated_before_logout", "status": "unproven"})
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: the fresh session ({run.names}) reached no "
+                            f"authenticated page that an anonymous request is denied"
+                            + (f" ({failed})" if failed else "") + ". Nothing was sent to a logout.")
         # The proven page's response carries the logout control step 3 reads.
-        page, status_a, denial_a, page_resp, _anon = proof
-        steps.append({"step": "authenticated_before_logout", "url": page, "status": status_a,
-                      "anonymous": denial_a})
+        run.page, run.status_a, run.denial_a, run.page_resp, _anon = proof
+        run.steps.append({"step": "authenticated_before_logout", "url": run.page, "status": run.status_a,
+                          "anonymous": run.denial_a})
+        return None
 
-        # 3. The logout request the page (or the captured login response) offers.
-        offered = (_logout_requests(page_resp.text or "", page)
+    async def _logout_send(self, run: "_LogoutRun") -> ValidationResult | None:
+        """3. The logout request the page (or the captured login response) offers;
+        4. (b) log the FRESH session out with it."""
+        exchange, page = run.exchange, run.page
+        offered = (_logout_requests(run.page_resp.text or "", page)
                    or _logout_requests(exchange.response_body or "", exchange.url))
         if not offered:
-            steps.append({"step": "logout_request", "status": "not_found"})
-            return done("inconclusive",
-                        f"Logout invalidation not tested: {urlsplit(page).path} offers no same-origin "
-                        f"logout link or form, and no logout path is guessed. Nothing was sent to a "
-                        f"logout.")
+            run.steps.append({"step": "logout_request", "status": "not_found"})
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: {urlsplit(page).path} offers no same-origin "
+                            f"logout link or form, and no logout path is guessed. Nothing was sent to a "
+                            f"logout.")
         lo_method, lo_url, lo_body = offered[0]
-        headers = self._page_headers(exchange)
-
-        # 4. (b) Log the FRESH session out.
-        lo_headers = dict(headers, Cookie=cookie)
+        run.lo_method, run.lo_url = lo_method, lo_url
+        headers = run.headers = self._page_headers(exchange)
+        lo_headers = dict(headers, Cookie=run.cookie)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
-            logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
-        steps.append({"step": "logout", "method": lo_method, "url": lo_url,
-                      "status": logout.status_code})
+            logout = run.logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
+        run.steps.append({"step": "logout", "method": lo_method, "url": lo_url,
+                          "status": logout.status_code})
         if logout.status_code >= 400:
-            return done("inconclusive",
-                        f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
-                        f"HTTP {logout.status_code}, so the logout itself did not complete.")
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
+                            f"HTTP {logout.status_code}, so the logout itself did not complete.")
         if 200 <= logout.status_code < 300 and _logout_requests(logout.text or "", lo_url):
-            return done("inconclusive",
-                        f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
-                        f"with another logout control (a confirmation step?), so the logout is not "
-                        f"shown to have run.")
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
+                            f"with another logout control (a confirmation step?), so the logout is not "
+                            f"shown to have run.")
+        return None
 
-        # 5. (c) Replay the authenticated request with the same pre-logout cookie(s).
+    async def _logout_replay(self, run: "_LogoutRun") -> ValidationResult:
+        """5. (c) Replay the authenticated request with the same pre-logout cookie(s)."""
+        page, names, lo_method, lo_url = run.page, run.names, run.lo_method, run.lo_url
+        status_a, denial_a, logout, fields, done = run.status_a, run.denial_a, run.logout, run.fields, run.done
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
-            after = await self._send(replay_client, "GET", page, dict(headers, Cookie=cookie), None)
+            after = await self._send(replay_client, "GET", page, dict(run.headers, Cookie=run.cookie), None)
         ukey = _find_key(fields, _USER_KEYS)
         username = str(fields.get(ukey) or "").strip().lower() if ukey else ""
         authed_after = _authenticated_signal(after.status_code, after.text or "", username)
-        steps.append({"step": "replay_after_logout", "url": page, "status": after.status_code,
-                      "authenticated": authed_after})
+        run.steps.append({"step": "replay_after_logout", "url": page, "status": after.status_code,
+                          "authenticated": authed_after})
         if authed_after:
             return done(
                 "confirmed",
