@@ -44,6 +44,7 @@ class WebUiRouteTests(unittest.TestCase):
         stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         for target in ("httpx.HTTPTransport.handle_request", "httpx.AsyncHTTPTransport.handle_async_request",
                        "harness.run_context.TargetTransport.execute"):
             guard = patch(target, side_effect=AssertionError("no target or provider I/O"))

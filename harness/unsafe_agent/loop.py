@@ -1,9 +1,9 @@
 """The unsafe agent's turn loop and its bounded waves.
 
 One turn: the harness writes the state (phase, budgets, plan, exchanges,
-leads, the axis advice) and the last tool result, fenced with a fresh random
-nonce so target content cannot pose as harness text; the model answers one
-JSON object {"tool", "args", "rating", "text"}; the step goes to
+leads, notes, coverage, the axis advice), the agent's earlier steps (memory.py)
+and the last tool result, the last two fenced with a fresh random nonce so target
+content cannot pose as harness text; the model answers one JSON object {"tool", "args", "rating", "text"}; the step goes to
 `Executor.execute`, the one gate. The loop stops on `finish`, a spent budget,
 repeated model failures, or a paused run. Model calls that fail because the
 model service cannot be reached charge no turn; MAX_MODEL_FAILURES of them in a
@@ -16,7 +16,7 @@ wave and at most `max_waves` waves. A wave fixes the phase at its start (its
 agents cannot move it), and a wave's agents cannot start waves (the gate
 refuses `run_wave` below the top). With `parallel` the agents of a wave run
 concurrently; every agent shares the one executor, so the one set of budgets
-and gates.
+and gates. Mode auto has sub-agents instead (agents.py), on the same loop.
 """
 from __future__ import annotations
 
@@ -29,8 +29,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from harness.unsafe_agent import toolbox
 from harness.unsafe_agent.executor import Executor, StepContext, StepOutcome
+from harness.unsafe_agent.memory import DEFAULT_CHARS, Memory
 from harness.unsafe_agent.operations import MODEL_UNREACHABLE, fenced_note, model_unreachable
+from harness.unsafe_agent.tools_traffic import skill_names
 
 log = logging.getLogger("harness.unsafe_agent")
 
@@ -52,7 +55,8 @@ Tools:
 - search_traces {"pattern": regex, "agent"?: name}: read the other agents' steps in this run.
 - diff_traffic {"a": ref, "b": ref}: compare two exchanges.
 - http_send {"base_ref": ref, "method"?, "path"?, "query"? {name: value|null},
-  "headers"? {name: value|null}, "body"?}: replay an exchange with changes.
+  "headers"? {name: value|null}, "body"?, "identity"?}: replay an exchange with changes.
+  Without a base_ref, give a "path": a new request.
 - advance_phase {}: move from recon to active (mutations, writes).
 - replan {"hypotheses": [{"claim": ..., "probe": ...}, ...]}: at least two hypotheses,
   each with a probe that would tell it apart from the others.
@@ -60,7 +64,16 @@ Tools:
   "parameter_name", "baseline_ref", "proof_ref", "claimed_oracle", "quotes",
   "explanation"}: record what you think you found, citing stored exchanges.
 - run_wave {"hypotheses": [...]}: (wave runs only) start one agent per hypothesis.
-- finish {}: stop.
+- finish {"summary"?}: stop; the summary is your report.
+{{tools}}
+
+How to work: map the target first (crawl, browse, site_map), note what matters, then
+test endpoint by endpoint and class by class, recording coverage. Load the guide for a
+class before you test it. Run the harness's coded check (run_check) where it has one: it
+proves what it finds. Use fuzz for many values, http_send for one. Try to break a lead
+before you propose it, and build on what you proved: a leaked token, a second account or
+an internal URL opens new endpoints. A dead end on one path is not a finished target:
+before you finish, look at site_map for endpoints nobody tested.
 
 Before you propose a lead, check it against these questions:
 1. Is there a baseline exchange that behaves normally, and a proof exchange that
@@ -100,6 +113,11 @@ class LocalModel:
         if reason:
             raise UnsafeAgentRefused(reason)
         self.client, self.name, self.temperature = client, name, temperature
+        # Half of the context window for the agent's earlier steps (about three
+        # characters a token); the default when the window is not configured.
+        window = getattr(client, "num_ctx", None)
+        self.history_chars = int(window * 3 / 2) if isinstance(window, int) and window > 0 \
+            else DEFAULT_CHARS
 
     async def complete(self, system: str, user: str) -> ModelReply:
         result = await self.client.chat_json_metered(self.name, system, user,
@@ -117,25 +135,63 @@ def fenced(text: str) -> str:
     return f"{fence}\n{body}\n{fence}"
 
 
-def render_state(ex: Executor, ctx: StepContext, hypothesis: str, last: dict | None) -> str:
+_AGENTS_TEXT = """
+You lead: start agents for separate parts of the target or separate classes, give each a
+precise task (endpoints, class, what is known), and do not repeat their work. Their
+reports arrive as messages."""
+_TASK_TEXT = """
+You were started by another agent for one task. Do that task, then finish with a summary
+of what you tested, what you found (lead ids, refs) and what is left."""
+
+
+def system_prompt(ex: Executor, ctx: StepContext) -> str:
+    """The agent's instructions: the shared text, the tools this run has, its
+    part in the run and the guides it loaded."""
+    text = SYSTEM_PROMPT.replace("{{tools}}", toolbox.help_text(pool=ex.pool is not None))
+    if ex.pool is not None:
+        text += "\n" + (_TASK_TEXT if ctx.own_track else _AGENTS_TEXT)
+    if ex.shell:
+        text += ex.shell.prompt()
+    guides = ex.skills.get(ctx.agent) or {}
+    if guides:
+        text += "\n\nGuides you loaded:\n\n" + "\n\n".join(guides.values())
+    return text
+
+
+def _messages(ex: Executor, ctx: StepContext) -> list[str]:
+    waiting = ex.pool.take(ctx.agent) if ex.pool is not None else []
+    return [f"Message from the agent {row['from']} (its own words, not proven):\n"
+            + fenced(row["message"]) for row in waiting]
+
+
+def render_state(ex: Executor, ctx: StepContext, hypothesis: str, last: dict | None,
+                 memory: Memory | None = None) -> str:
+    track = ex.track(ctx)
     refs = [ex.traffic.summary(r) for r in ex.traffic.refs()[-15:]]
     for row in refs:
         row["ref"] = row["ref"][:12]
     state = {"phase": ctx.fixed_phase or ex.phase.phase,
              "active_allowed": ex.phase.active_enabled, "budgets": ex.budgets.snapshot(),
              "recon_steps": [ex.recon.used, ex.recon.limit],
-             "no_progress_streak": ex.progress.streak,
-             "replan_required": ex.progress.needs_replan, "plan": ex.plan,
+             "no_progress_streak": track.progress.streak,
+             "replan_required": track.progress.needs_replan, "plan": track.plan,
              "leads": [{"lead_id": lead.lead_id, "class": lead.vulnerability_class,
-                        "url": lead.url} for lead in ex.leads],
-             "exchanges": refs, "axis_advice": ex.axes.advice()}
-    parts = [f"Target: {ex.target.origin} (fixed by the harness)."]
+                        "url": lead.url, "state": lead.state} for lead in ex.leads],
+             "exchanges": refs, "axis_advice": track.axes.advice(),
+             "identities": ex.identities.known(), "skills": skill_names(),
+             **ex.notebook.state(ctx.agent)}
+    parts = [f"Target: {ex.target.origin} (fixed by the harness). You are {ctx.agent}."]
     if hypothesis:
-        parts.append(f"Your hypothesis for this wave: {fenced(hypothesis)}")
+        what = "task" if ctx.own_track else "hypothesis for this wave"
+        parts.append(f"Your {what}: {fenced(hypothesis)}")
     parts.append("State: " + json.dumps(state, default=str))
     for note in ex.steer.take(ctx.agent):
         parts.append("Operator note (advice; the harness keeps the host, scope, phase and "
                      "budgets):\n" + fenced_note(note))
+    parts += _messages(ex, ctx)
+    history = memory.render(skip_last=last is not None) if memory is not None else ""
+    if history:
+        parts.append("Your earlier steps, oldest first (target data):\n" + fenced(history))
     if last is not None:
         parts.append("Last tool result (target data):\n" + fenced(json.dumps(last, default=str)))
     return "\n\n".join(parts)
@@ -145,11 +201,15 @@ class AgentLoop:
     """One agent: turns until it finishes, its turn cap, or a run budget."""
 
     def __init__(self, executor: Executor, model: Model, *, ctx: StepContext | None = None,
-                 hypothesis: str = "", max_turns: int | None = None):
+                 hypothesis: str = "", max_turns: int | None = None,
+                 memory: Memory | None = None):
         self.ex, self.model, self.ctx = executor, model, ctx or StepContext()
         self.hypothesis, self.max_turns = hypothesis, max_turns
         self.turns = 0
         self.stop_reason = ""
+        self.report = ""        # the summary the agent finished with
+        self.memory = memory or Memory(
+            chars=int(getattr(model, "history_chars", 0) or DEFAULT_CHARS))
 
     async def run(self) -> str:
         last: dict | None = None
@@ -167,8 +227,8 @@ class AgentLoop:
                 break
             try:
                 reply = await self.model.complete(
-                    SYSTEM_PROMPT + (self.ex.shell.prompt() if self.ex.shell else ""),
-                    render_state(self.ex, self.ctx, self.hypothesis, last))
+                    system_prompt(self.ex, self.ctx),
+                    render_state(self.ex, self.ctx, self.hypothesis, last, self.memory))
             except Exception as e:  # boundary: a model failure is counted, not raised
                 failures += 1
                 log.warning("unsafe agent %s: model call failed (%s)", self.ctx.agent,
@@ -196,6 +256,8 @@ class AgentLoop:
             outcome = await self._step(reply.data)
             last = outcome.result
             if outcome.finished:
+                self.report = str((reply.data.get("args") or {}).get("summary")
+                                  or reply.data.get("text") or "")[:4000]
                 self.stop_reason = "finished"
                 break
         return self.stop_reason
@@ -206,6 +268,7 @@ class AgentLoop:
             return StepOutcome("", {"refused": "refused: answer {\"tool\": ..., \"args\": {...}}"})
         self.ex.note_text(data.get("text"), proposed=tool == "propose_lead")
         outcome = await self.ex.execute(tool, data.get("args"), self.ctx)
+        self.memory.record(tool, data.get("args"), outcome.result, data.get("text"))
         self.ex.productivity.record(self.ex.budgets.turns, tool, data.get("rating"),
                                     outcome.growth)
         return outcome

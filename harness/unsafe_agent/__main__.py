@@ -1,4 +1,4 @@
-"""python -m harness.unsafe_agent --target URL --capture FILE [options]
+"""python -m harness.unsafe_agent --target URL [--capture FILE] [--mode auto] [options]
 
 Runs the unsafe agent against the acknowledged target with the local model
 named by --model (default: coordinator.model), on the config files' merged
@@ -40,9 +40,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--capture", type=Path,
                    help="JSON file: a list of captured exchanges (method, url, "
                         "request_headers, request_body, response_status, response_headers, "
-                        "response_body); required unless --resume")
+                        "response_body); without it the agent crawls the target itself")
     p.add_argument("--model", default="", help="a local model (default: coordinator.model)")
-    p.add_argument("--mode", choices=MODES, default="single")
+    p.add_argument("--mode", choices=MODES, default="single",
+                   help="single: one agent; wave, parallel: bounded waves of agents; auto: "
+                        "agents that start sub-agents for tasks of their own")
     p.add_argument("--limits", default="", help='JSON limits, e.g. {"max_sends": 200}')
     p.add_argument("--no-record", action="store_true",
                    help="do not write the unsafe-run index, lead outcomes or evidence copies")
@@ -70,9 +72,8 @@ async def _main(args: argparse.Namespace) -> int:
             resume = operations.load_pause(args.resume)
         except (OSError, ValueError) as e:
             raise UnsafeAgentRefused(f"refused: --resume {args.resume}: {e}") from e
-    elif not args.target or args.capture is None:
-        raise UnsafeAgentRefused("refused: --target and --capture are required "
-                                 "(or --resume FILE)")
+    elif not args.target:
+        raise UnsafeAgentRefused("refused: --target is required (or --resume FILE)")
     try:
         rules = approvals.RuleSet.load(args.approvals) if args.approvals else None
     except (OSError, approvals.ApprovalsError) as e:
@@ -88,7 +89,7 @@ async def _main(args: argparse.Namespace) -> int:
                           transient_retries=settings.transient_retries, think=settings.think,
                           **backend_options(settings))
     captured: list = []
-    if resume is None:
+    if resume is None and args.capture is not None:
         captured = json.loads(args.capture.read_text(encoding="utf-8"))
         if not isinstance(captured, list):
             raise UnsafeAgentRefused("refused: --capture must hold a JSON list of exchanges")

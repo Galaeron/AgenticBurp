@@ -11,6 +11,11 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Unsafe agent (unfinished)
+
+- New mode `auto`: agents may start sub-agents under one shared budget. New tools: crawl, browse, fuzz, coded
+  checks on request, notes with a coverage list. A run may start without a capture. Budgets are unchanged.
+
 ### Detection coverage
 
 Ideas taken from reading the code of OpenHack, ARTEX, Strix and RedAmon; no code was copied.

@@ -16,7 +16,8 @@ cause instead of spending its budget: every agent stops at its next turn, no
 lead is proved, and the run's state is saved to `<dir>/<run id>.unsafe_pause.json`.
 `run_unsafe_agent(resume=load_pause(path))` (CLI `--resume FILE`) continues
 from it: the same target and limits, the spent budget carried over, the
-exchanges, leads (unproven), plan and phase restored. The start condition is
+exchanges, leads (unproven), notes, coverage, plan and phase restored; sub-agents and
+adopted sessions are not (the agent's earlier steps tell it what they did). The start condition is
 checked again, and the active phase is re-entered only through the phase gate.
 The operator may pause a run the same way (`RunHandle.request_pause`, cause
 operator_paused): the run stops at its next step, saved and resumable alike.
@@ -227,6 +228,9 @@ class PauseState:
     steer: list[dict]
     waves_run: int = 0
     resumed_from: str = ""
+    # The notebook, the endpoints found and the top agent's steps as lines
+    # ({} in a state saved before these were kept).
+    workspace: dict = field(default_factory=dict)
     paused_at: float = field(default_factory=time.time)
     version: int = STATE_VERSION
 
@@ -239,6 +243,9 @@ class PauseState:
             raise ValueError("not an unsafe agent pause state (or another version)")
         if raw.get("cause") not in CAUSES:
             raise ValueError(f"unknown pause cause {raw.get('cause')!r}")
+        raw = {"workspace": {}, **raw}
+        if not isinstance(raw["workspace"], dict):
+            raise ValueError("pause state workspace is not a mapping")
         missing = [k for k in cls.__dataclass_fields__ if k not in raw]
         if missing:
             raise ValueError(f"pause state lacks {missing}")

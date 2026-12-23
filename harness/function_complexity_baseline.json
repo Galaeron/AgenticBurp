@@ -87,10 +87,6 @@
   "complexity": 43,
   "lines": 44
  },
- "unsafe_agent.http_send:build": {
-  "complexity": 36,
-  "lines": 57
- },
  "validators.access_bypass_validator:AccessBypassValidator.validate": {
   "complexity": 56,
   "lines": 96
