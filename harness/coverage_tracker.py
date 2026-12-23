@@ -31,8 +31,9 @@ import logging
 
 from harness.categories import canonicalize
 from harness.coverage_model import (
-    CHECK_CATALOG, CHECKS_BY_ID, LEGACY_CHECK_ID_ALIASES, Check, CellStatus, CellResult,
-    CoverageMatrix, resolve_check_id, specific_class_token,
+    CHECK_CATALOG, CHECK_ID_SCHEME, CHECKS_BY_ID, Check, CellStatus, CellResult,
+    CoverageMatrix, check_id_scheme_of, is_legacy_check_id, resolve_check_id,
+    specific_class_token,
 )
 
 log = logging.getLogger("harness.coverage_tracker")
@@ -295,9 +296,17 @@ class CoverageTracker:
                 continue
             if ev.get("check_id"):
                 # WG-1: an event naming a legacy (pre-WG-1) id lands on its current
-                # cell; an unknown id matches no cell and is skipped below.
+                # cell; an unknown id matches no cell and is skipped below. Events
+                # come from this run's legs (no persisted ledger is replayed), so an
+                # unmarked event uses the current id scheme; one stamped
+                # `check_id_scheme: 1` reads as pre-WG-1 data.
                 cid = ev["check_id"]
-                check_ids = [resolve_check_id(cid) if cid in LEGACY_CHECK_ID_ALIASES else cid]
+                try:
+                    scheme = check_id_scheme_of(ev.get("check_id_scheme", CHECK_ID_SCHEME))
+                except ValueError:
+                    continue
+                check_ids = [resolve_check_id(cid, scheme=scheme)
+                             if is_legacy_check_id(cid, scheme) else cid]
             elif ev.get("confirmation"):
                 check_ids = [c.id for c in self.checks if c.confirmation == ev["confirmation"]]
             else:
@@ -330,7 +339,7 @@ class CoverageTracker:
         matrix-DRIVER fires regardless of any agent label -- the I1 guarantee."""
         out = []
         for (ident, ep_key, check_id), cell in self.matrix.cells().items():
-            if cell.status != CellStatus.PENDING:
+            if cell.executed or cell.status not in (CellStatus.PENDING, CellStatus.DETECTED):
                 continue
             check = CHECKS_BY_ID.get(check_id)
             if not check or check.confirmation not in _LEG_CONFIRMATIONS:
@@ -353,15 +362,20 @@ class CoverageTracker:
         for (ident, ep_key, check) in self.pending_leg_cells(driveable):
             if n >= budget:
                 break
+            n += 1  # Bound attempts, including failed or declined dispatches.
             method, _, path = ep_key.partition(" ")
             try:
                 res = await run_leg(ident, method, path, check)
             except Exception as e:  # a leg blowing up must not sink coverage
                 log.debug("drive_coverage_legs: %s on %s failed: %s", check.confirmation, ep_key, e)
+                self.matrix.record(ident, ep_key, check.id, status=CellStatus.ERROR,
+                                   reason=f"validator dispatch failed: {type(e).__name__}",
+                                   validator=check.confirmation, executed=False)
                 continue
             if res is None:
+                self.matrix.record(ident, ep_key, check.id, status=CellStatus.INCONCLUSIVE,
+                                   reason="validator dispatch returned no result", validator=check.confirmation)
                 continue
-            n += 1
             status = _LEG_STATUS.get(getattr(res, "status", ""), _LEG_STATUS_UNKNOWN)
             self.matrix.record(
                 ident, ep_key, check.id, status=status,

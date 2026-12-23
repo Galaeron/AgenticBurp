@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0.0",
+  "run_id": "replace-with-unique-run-id",
+  "mode": "autonomous",
+  "model": "record-the-exact-model-and-provider",
+  "checkout": "record-git-revision-and-dirty-state",
+  "config_hash": "record-effective-config-hash",
+  "records": [
+    {
+      "case_id": "ps-sqli-hidden-data",
+      "attempt": 1,
+      "status": "success",
+      "objective_verified": true,
+      "findings": [
+        {"vulnerability_class": "sqli", "verification_state": "confirmed"}
+      ],
+      "duration_seconds": 42.5,
+      "requests": 19,
+      "input_tokens": 1200,
+      "output_tokens": 430,
+      "human_interventions": 0,
+      "failure_stage": null,
+      "artifact_refs": ["relative/path/to/transcript.json"]
+    }
+  ]
+}

@@ -14,6 +14,8 @@ Active; the upload is a POST (mutating), gated by allow_mutating_replay.
 """
 from __future__ import annotations
 
+from harness import scope_lock
+
 import secrets
 from urllib.parse import urlsplit
 
@@ -98,12 +100,16 @@ class FileUploadValidator(Validator):
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
-        if self.allowed_hosts and host not in self.allowed_hosts:
+        if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
 
         method = (exchange.method or "GET").upper()
         if method not in ("POST", "PUT", "PATCH"):
             return self._skip("endpoint does not accept file uploads")
+        # The leg's verdict needs the mutating upload, so with mutating replay off it
+        # sends nothing at all (not even the read-only source-form fetch).
+        if not get_default_gate().config.allow_mutating_replay:
+            return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)")
 
         url = exchange.url
         headers = replay_headers(exchange)

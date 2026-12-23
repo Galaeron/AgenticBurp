@@ -53,3 +53,20 @@ testing/**/uploads/
 .audit-external/
 *pytest-tmp/
 live-*-pytest-tmp/
+
+# Confirmed generated outputs / local dependency overlay (cleanup 2026-11-01).
+# Keep build/ test evidence and .test-work/ handoffs visible.
+/build/lib/
+/build/bdist.win-amd64/
+/burp-extension/build/
+/burp-extension/.gradle/
+/.test-deps/
+
+# Local database backups archived with user approval; may contain captured data.
+/archive/local-cleanup-20261101/database-backups/
+
+# Archived registered worktrees; preserve locally, never nest their source in main.
+/archive/local-cleanup-20261101/worktrees/
+
+# Historical verification exports archived with approval.
+/archive/local-cleanup-20261101/verification-snapshots/
