@@ -56,7 +56,6 @@ OVER_LIMIT: dict[str, int] = {
     "validators/dom_xss_validator.py:DomXssValidator.validate": 142,
     "validators/file_upload_validator.py:FileUploadValidator._after_upload": 131,
     "validators/open_redirect_validator.py:OpenRedirectValidator.validate": 113,
-    "validators/rate_limit_validator.py:RateLimitValidator.validate": 103,
     "validators/sequence_validator.py:SequenceValidator.validate_from_read": 140,
     "validators/stored_xss_validator.py:StoredXssValidator.validate": 103,
     "validators/toctou_validator.py:ToctouValidator.validate": 145,
