@@ -42,7 +42,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from harness import prompts
@@ -398,121 +398,163 @@ def fit_agent_prompts(agent: PromptAgent, exchange: "HttpExchange", body_chars: 
     original = _sent_tokens(system, user)
     if original <= budget.prompt_tokens:
         return system, user, None
+    fit = _PromptFit(agent=agent, view=view, body_chars=body_chars, budget=budget,
+                     retrieved=retrieved, original=original, system=system, user=user,
+                     rules=prompts.common_rules(), specialty=agent.specialty_prompt,
+                     prior=prior_context, body=body_chars)
+    if _drop_unneeded_parts(fit, exchange, prior_context):
+        return fit.done()
+    return _cut_lengths(fit)
 
-    elided: list[dict] = []
-    state = {"rules": prompts.common_rules(), "specialty": agent.specialty_prompt,
-             "sections": [], "knowledge": True, "prior": prior_context, "body": body_chars,
-             "omitted": []}
 
-    def build() -> tuple[str, str, int]:
-        s = agent._compose_system_prompt(
-            state["rules"], state["specialty"] + omitted_sections_note(state["sections"]))
-        u = agent._user_prompt(view, state["body"], state["prior"],
-                               include_knowledge=state["knowledge"], context_fit=state["body"] < body_chars,
-                               omitted=state["omitted"], retrieved=retrieved)
+@dataclass
+class _PromptFit:
+    """One fit_agent_prompts call: what is being cut, the prompts last built and the
+    record of what was elided."""
+    agent: Any
+    view: Any
+    body_chars: int
+    budget: PromptBudget
+    retrieved: str | None
+    original: int
+    system: str
+    user: str
+    rules: str
+    specialty: str
+    prior: str
+    body: int
+    sections: list = field(default_factory=list)
+    knowledge: bool = True
+    omitted: list = field(default_factory=list)
+    elided: list[dict] = field(default_factory=list)
+    bodies: dict = field(default_factory=dict)
+    longest: int = 0
+
+    def build(self) -> tuple[str, str, int]:
+        s = self.agent._compose_system_prompt(
+            self.rules, self.specialty + omitted_sections_note(self.sections))
+        u = self.agent._user_prompt(self.view, self.body, self.prior,
+                                    include_knowledge=self.knowledge,
+                                    context_fit=self.body < self.body_chars,
+                                    omitted=self.omitted, retrieved=self.retrieved)
         return s, u, _sent_tokens(s, u)
 
-    def fits() -> bool:
-        nonlocal system, user
-        system, user, total = build()
-        return total <= budget.prompt_tokens
+    def fits(self) -> bool:
+        self.system, self.user, total = self.build()
+        return total <= self.budget.prompt_tokens
 
-    def done() -> tuple[str, str, dict]:
-        total = _sent_tokens(system, user)
-        record = budget.record(original)
-        record.update(fitted_tokens=total, fits=total <= budget.prompt_tokens, elided=elided,
-                      system_prompt_version=hashlib.sha256(system.encode()).hexdigest()[:12])
+    def done(self) -> tuple[str, str, dict]:
+        budget = self.budget
+        total = _sent_tokens(self.system, self.user)
+        record = budget.record(self.original)
+        record.update(fitted_tokens=total, fits=total <= budget.prompt_tokens, elided=self.elided,
+                      system_prompt_version=hashlib.sha256(self.system.encode()).hexdigest()[:12])
         if not record["fits"]:
             log.warning("%s prompt is still %d estimated tokens over the %d-token budget "
-                        "after fitting; sending it anyway", agent.name,
+                        "after fitting; sending it anyway", self.agent.name,
                         total - budget.prompt_tokens, budget.prompt_tokens)
-        return system, user, record
+        return self.system, self.user, record
 
+    def cut_bodies(self, floor: int) -> bool:
+        """Largest body budget in [floor, longest) that fits; True when found."""
+        if self.longest <= floor:
+            return False
+        self.body = floor
+        if not self.fits():
+            return False
+
+        def fits_at(n: int) -> bool:
+            self.body = n
+            return self.fits()
+        self.body = _largest_fitting(floor, self.longest - 1, fits_at)
+        self.fits()
+        return True
+
+    def body_record(self) -> None:
+        self.elided[:] = [e for e in self.elided if e["part"] not in self.bodies]
+        self.elided.extend({"part": part, "original_chars": n, "kept_chars": self.body}
+                           for part, n in self.bodies.items() if n > self.body)
+
+
+def _drop_unneeded_parts(fit: _PromptFit, exchange, prior_context: str) -> bool:
+    """Drop, in order, the parts that can go whole; True once the prompts fit."""
+    agent = fit.agent
     # 1. methodology notes
-    knowledge_tokens = estimate_tokens(user) - estimate_tokens(
-        agent._user_prompt(view, body_chars, prior_context, include_knowledge=False))
+    knowledge_tokens = estimate_tokens(fit.user) - estimate_tokens(
+        agent._user_prompt(fit.view, fit.body_chars, prior_context, include_knowledge=False))
     if knowledge_tokens > 0:
-        state["knowledge"] = False
-        state["omitted"] = ["methodology notes"]
-        elided.append({"part": "methodology_notes", "tokens": knowledge_tokens})
-        if fits():
-            return done()
+        fit.knowledge = False
+        fit.omitted = ["methodology notes"]
+        fit.elided.append({"part": "methodology_notes", "tokens": knowledge_tokens})
+        if fit.fits():
+            return True
 
     # 2. shared rules that do not apply
     rules, dropped = relevant_rules(prompts.common_rules(), agent, exchange)
     if dropped:
-        state["rules"] = rules
-        elided.append({"part": "shared_rules", "omitted": dropped})
-        if fits():
-            return done()
+        fit.rules = rules
+        fit.elided.append({"part": "shared_rules", "omitted": dropped})
+        if fit.fits():
+            return True
 
     # 3. specialty sections nothing in the exchange matches
     specialty, omitted = relevant_specialty(agent.specialty_prompt, exchange)
     if omitted:
-        state["specialty"], state["sections"] = specialty, omitted
-        elided.append({"part": "specialty_sections", "omitted": omitted})
-        if fits():
-            return done()
+        fit.specialty, fit.sections = specialty, omitted
+        fit.elided.append({"part": "specialty_sections", "omitted": omitted})
+        if fit.fits():
+            return True
 
     # 4. prior findings
     if prior_context:
-        state["prior"] = ""
-        state["omitted"] = state["omitted"] + ["prior findings on this host"]
-        elided.append({"part": "prior_findings",
-                       "lines": len([l for l in prior_context.splitlines() if l.strip()])})
-        if fits():
-            return done()
+        fit.prior = ""
+        fit.omitted = fit.omitted + ["prior findings on this host"]
+        fit.elided.append({"part": "prior_findings",
+                           "lines": len([l for l in prior_context.splitlines() if l.strip()])})
+        if fit.fits():
+            return True
+    return False
 
-    bodies = _prompt_body_lengths(view)
-    longest = min(body_chars, max(bodies.values()))
 
-    def cut_bodies(floor: int) -> bool:
-        """Largest body budget in [floor, longest) that fits; True when found."""
-        if longest <= floor:
-            return False
-        state["body"] = floor
-        if not fits():
-            return False
-        def fits_at(n: int) -> bool:
-            state["body"] = n
-            return fits()
-        state["body"] = _largest_fitting(floor, longest - 1, fits_at)
-        fits()
-        return True
-
-    def body_record() -> None:
-        elided[:] = [e for e in elided if e["part"] not in bodies]
-        elided.extend({"part": part, "original_chars": n, "kept_chars": state["body"]}
-                      for part, n in bodies.items() if n > state["body"])
+def _cut_lengths(fit: _PromptFit) -> tuple[str, str, dict]:
+    """Shorten the bodies and the specialty text until the prompts fit, or as far as
+    they go."""
+    fit.bodies = _prompt_body_lengths(fit.view)
+    fit.longest = min(fit.body_chars, max(fit.bodies.values()))
 
     # 5. bodies, down to _MIN_BODY_CHARS
-    floor = min(_MIN_BODY_CHARS, longest)
-    if cut_bodies(floor):
-        body_record()
-        return done()
-    if longest > floor:
-        state["body"] = floor
-        body_record()
+    floor = min(_MIN_BODY_CHARS, fit.longest)
+    if fit.cut_bodies(floor):
+        fit.body_record()
+        return fit.done()
+    if fit.longest > floor:
+        fit.body = floor
+        fit.body_record()
 
     # 6. specialty text
-    if len(state["specialty"]) > _MIN_SPECIALTY_CHARS:
-        full = state["specialty"]
-
-        def fits_at(n: int) -> bool:
-            state["specialty"] = _shorten(full, n)
-            return fits()
-        lo = _MIN_SPECIALTY_CHARS
-        if fits_at(lo):
-            lo = _largest_fitting(lo, len(full) - 1, fits_at)
-        state["specialty"] = _shorten(full, lo)
-        elided.append({"part": "specialty_text", "original_chars": len(full), "kept_chars": lo})
-        if fits():
-            return done()
+    if len(fit.specialty) > _MIN_SPECIALTY_CHARS and _cut_specialty_text(fit):
+        return fit.done()
 
     # 7. bodies, down to nothing
-    if state["body"] > 0 and any(n > 0 for n in bodies.values()):
-        cut_bodies(0) or fits()
-        body_record()
+    if fit.body > 0 and any(n > 0 for n in fit.bodies.values()):
+        fit.cut_bodies(0) or fit.fits()
+        fit.body_record()
     else:
-        fits()
-    return done()
+        fit.fits()
+    return fit.done()
+
+
+def _cut_specialty_text(fit: _PromptFit) -> bool:
+    """Shorten the specialty text to the most that fits, down to
+    _MIN_SPECIALTY_CHARS; True when the prompts then fit."""
+    full = fit.specialty
+
+    def fits_at(n: int) -> bool:
+        fit.specialty = _shorten(full, n)
+        return fit.fits()
+    lo = _MIN_SPECIALTY_CHARS
+    if fits_at(lo):
+        lo = _largest_fitting(lo, len(full) - 1, fits_at)
+    fit.specialty = _shorten(full, lo)
+    fit.elided.append({"part": "specialty_text", "original_chars": len(full), "kept_chars": lo})
+    return fit.fits()

@@ -29,7 +29,8 @@ class moves from UNPROVEN (medium) to REFUTED (low) suppression. Callers may pas
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 # The one writer of a finding's confirmation lives in harness.evidence (a
 # standard-library-only leaf), so finding creators anywhere can call it without
@@ -426,107 +427,123 @@ def apply_confirmation_suppression(
     `live_verified_markers` overrides which classes count as live-verified -- the
     seam Phase 2 uses to promote a leg after live-verifying it.
     """
+    gate = _Gate(negatives=_controlled_negatives(validation_reports), config=config,
+                 run_id=run_id, attribution=attribution)
     demoted = 0
-    negatives = _controlled_negatives(validation_reports)
-    from harness.categories import canonicalize as _canon
-
-    def _emit_revision(finding, tier: str) -> None:
-        # FINDING_REVISION -- this gate's severity/confidence/verdict
-        # demotion is already fully computed on `finding` by this point (the
-        # lines above this call); this only RECORDS that decision onto the
-        # ledger, it never feeds back into it. No-op when the finding has no
-        # finding_id (nothing to attach the event to) -- never raises.
-        if not getattr(finding, "finding_id", ""):
-            return
-        try:
-            from harness import evidence_ledger
-            evidence_ledger.emit(
-                evidence_ledger.EventType.FINDING_REVISION, finding.finding_id,
-                f"confirmation-suppression gate ({tier}): {finding.review_verdict} "
-                f"-> severity={finding.severity}, confidence={finding.confidence:.2f}",
-                data={"tier": tier, "review_verdict": finding.review_verdict,
-                      "severity": finding.severity, "confidence": finding.confidence,
-                      "original_severity": finding.original_severity,
-                      "original_confidence": finding.original_confidence},
-                provenance=evidence_ledger.Provenance.capture(config=config), run_id=run_id,
-                attribution=attribution)
-        except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
-            pass
-
     for report in reports:
         for finding in report.findings:
-            if finding.confirmed:
-                continue  # a leg proved it -- ships at true severity/confidence
-            if (finding.review_verdict or "") == "environment_observation":
-                continue  # already classified as a test-deployment fact, not a claim
-            tier = leg_tier(finding.vulnerability_class, live_verified_markers)
-            if tier == "none":
-                continue  # no leg could have confirmed it -- not the gate's business
-
+            tier = _gate_tier(finding, live_verified_markers)
+            if tier is None:
+                continue
             demoted += 1
             if finding.original_confidence is None:
                 finding.original_confidence = finding.confidence
-
             if tier == "live":
-                fc_canon = _canon(finding.vulnerability_class) or (finding.vulnerability_class or "").lower()
-                # Bind the negative to the SAME case (parameter), not
-                # just the class -- a controlled negative on parameter A must not
-                # refute an untested parameter B of the same class.
-                has_controlled_negative = _has_controlled_negative(
-                    negatives, fc_canon, finding.parameter_name,
-                    getattr(finding, "principal_id", ""))
-                # Cap for safety in both cases (the precision floor: an unconfirmed
-                # live-class finding never ships actionable), but DISTINGUISH why.
-                finding.confidence = min(finding.confidence, _REFUTED_CONFIDENCE_CAP)
-                if finding.severity in ("critical", "high", "medium"):
-                    if finding.original_severity is None:
-                        finding.original_severity = finding.severity
-                    finding.severity = "low"
-                if has_controlled_negative:
-                    # REFUTED: a reliable leg ran and stayed silent -> likely FP.
-                    finding.review_verdict = "unconfirmed_hypothesis"
-                    prefix = "[Hypothesis]"
-                    note = ("Demoted by confirmation-suppression gate: this class has a LIVE-VERIFIED "
-                            "leg that RAN and did not confirm the finding on target -- treated as a "
-                            "likely false positive.")
-                else:
-                    # UNVERIFIED: no leg produced a negative -- inconclusive, not refuted.
-                    finding.review_verdict = "inconclusive_unverified"
-                    prefix = "[Unverified]"
-                    note = ("Capped by confirmation-suppression gate: this class has a live-verified "
-                            "leg, but NO confirmation execution produced a negative for this finding "
-                            "(the leg was skipped/errored/disabled or not run). It is neither confirmed "
-                            "nor refuted -- do NOT treat it as a false positive; re-run with the leg enabled.")
-                finding.review_note = (
-                    (finding.review_note + " " + note) if finding.review_note else note
-                )
-                if finding.summary and not finding.summary.startswith(prefix):
-                    finding.summary = f"{prefix} {finding.summary}"
-                _emit_revision(finding, "live")
-                continue
-            else:  # provisional
-                # UNPROVEN: the leg isn't live-verified, so silence is weak
-                # evidence -- keep it visible (capped) rather than bury it.
-                finding.confidence = min(finding.confidence, _UNPROVEN_CONFIDENCE_CAP)
-                if finding.severity in ("critical", "high"):
-                    if finding.original_severity is None:
-                        finding.original_severity = finding.severity
-                    finding.severity = "medium"
-                finding.review_verdict = "unproven_unverified_leg"
-                prefix = "[Unconfirmed]"
-                note = ("Capped by confirmation-suppression gate: this class's confirmation leg is "
-                        "not yet live-verified, so the finding is neither confirmed nor reliably "
-                        "refutable -- kept at capped severity pending live verification (Phase 2).")
-
+                prefix, note = _cap_live(gate, finding)
+            else:
+                prefix, note = _cap_unproven(finding)
             finding.review_note = (
                 (finding.review_note + " " + note) if finding.review_note else note
             )
             if finding.summary and not finding.summary.startswith(prefix):
                 finding.summary = f"{prefix} {finding.summary}"
-            _emit_revision(finding, "provisional")
+            _emit_revision(gate, finding, "live" if tier == "live" else "provisional")
 
     if demoted > 0:
         log.info("Confirmation-suppression gate processed %d unconfirmed finding(s) "
                  "(REFUTED to low / UNPROVEN capped at medium)", demoted)
 
     return demoted
+
+
+@dataclass(frozen=True)
+class _Gate:
+    """One apply_confirmation_suppression call: the controlled negatives it refutes
+    with and what the ledger records each revision under."""
+    negatives: dict
+    config: dict | None
+    run_id: str
+    attribution: Any
+
+
+def _gate_tier(finding, live_verified_markers) -> str | None:
+    """The leg tier the gate places `finding` under, or None when it leaves it alone."""
+    if finding.confirmed:
+        return None  # a leg proved it -- ships at true severity/confidence
+    if (finding.review_verdict or "") == "environment_observation":
+        return None  # already classified as a test-deployment fact, not a claim
+    tier = leg_tier(finding.vulnerability_class, live_verified_markers)
+    if tier == "none":
+        return None  # no leg could have confirmed it -- not the gate's business
+    return tier
+
+
+def _cap_live(gate: _Gate, finding) -> tuple[str, str]:
+    """REFUTED or UNVERIFIED: cap a live-verified class's finding; its (prefix, note)."""
+    from harness.categories import canonicalize as _canon
+    fc_canon = _canon(finding.vulnerability_class) or (finding.vulnerability_class or "").lower()
+    # Bind the negative to the SAME case (parameter), not
+    # just the class -- a controlled negative on parameter A must not
+    # refute an untested parameter B of the same class.
+    has_controlled_negative = _has_controlled_negative(
+        gate.negatives, fc_canon, finding.parameter_name,
+        getattr(finding, "principal_id", ""))
+    # Cap for safety in both cases (the precision floor: an unconfirmed
+    # live-class finding never ships actionable), but DISTINGUISH why.
+    finding.confidence = min(finding.confidence, _REFUTED_CONFIDENCE_CAP)
+    if finding.severity in ("critical", "high", "medium"):
+        if finding.original_severity is None:
+            finding.original_severity = finding.severity
+        finding.severity = "low"
+    if has_controlled_negative:
+        # REFUTED: a reliable leg ran and stayed silent -> likely FP.
+        finding.review_verdict = "unconfirmed_hypothesis"
+        return "[Hypothesis]", (
+            "Demoted by confirmation-suppression gate: this class has a LIVE-VERIFIED "
+            "leg that RAN and did not confirm the finding on target -- treated as a "
+            "likely false positive.")
+    # UNVERIFIED: no leg produced a negative -- inconclusive, not refuted.
+    finding.review_verdict = "inconclusive_unverified"
+    return "[Unverified]", (
+        "Capped by confirmation-suppression gate: this class has a live-verified "
+        "leg, but NO confirmation execution produced a negative for this finding "
+        "(the leg was skipped/errored/disabled or not run). It is neither confirmed "
+        "nor refuted -- do NOT treat it as a false positive; re-run with the leg enabled.")
+
+
+def _cap_unproven(finding) -> tuple[str, str]:
+    """UNPROVEN: the leg isn't live-verified, so silence is weak evidence -- keep the
+    finding visible (capped) rather than bury it; its (prefix, note)."""
+    finding.confidence = min(finding.confidence, _UNPROVEN_CONFIDENCE_CAP)
+    if finding.severity in ("critical", "high"):
+        if finding.original_severity is None:
+            finding.original_severity = finding.severity
+        finding.severity = "medium"
+    finding.review_verdict = "unproven_unverified_leg"
+    return "[Unconfirmed]", (
+        "Capped by confirmation-suppression gate: this class's confirmation leg is "
+        "not yet live-verified, so the finding is neither confirmed nor reliably "
+        "refutable -- kept at capped severity pending live verification (Phase 2).")
+
+
+def _emit_revision(gate: _Gate, finding, tier: str) -> None:
+    """FINDING_REVISION -- the gate's severity/confidence/verdict demotion is already
+    fully computed on `finding`; this only RECORDS that decision onto the ledger, it
+    never feeds back into it. No-op when the finding has no finding_id (nothing to
+    attach the event to) -- never raises."""
+    if not getattr(finding, "finding_id", ""):
+        return
+    try:
+        from harness import evidence_ledger
+        evidence_ledger.emit(
+            evidence_ledger.EventType.FINDING_REVISION, finding.finding_id,
+            f"confirmation-suppression gate ({tier}): {finding.review_verdict} "
+            f"-> severity={finding.severity}, confidence={finding.confidence:.2f}",
+            data={"tier": tier, "review_verdict": finding.review_verdict,
+                  "severity": finding.severity, "confidence": finding.confidence,
+                  "original_severity": finding.original_severity,
+                  "original_confidence": finding.original_confidence},
+            provenance=evidence_ledger.Provenance.capture(config=gate.config), run_id=gate.run_id,
+            attribution=gate.attribution)
+    except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
+        pass
