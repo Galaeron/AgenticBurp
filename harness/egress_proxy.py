@@ -191,11 +191,14 @@ def _split_authority(authority: str, default_port: int) -> tuple[str, int]:
     return host, port
 
 
-def parse_request_head(head: bytes) -> tuple[str, str, int, bytes]:
+def parse_request_head(head: bytes, *, marker: tuple[str, str] | None = None
+                       ) -> tuple[str, str, int, bytes]:
     """(method, host, port, request bytes to send upstream) for one proxy request.
 
     CONNECT returns empty upstream bytes. An absolute-URI request is rewritten to
-    origin form with Connection: close, hop-by-hop and proxy headers dropped.
+    origin form with Connection: close, hop-by-hop and proxy headers dropped; the
+    run's traffic `marker` (name, value) is added when the request lacks it (a
+    tunnelled HTTPS request is unreadable here: the tool's own argv carries it).
     Raises ValueError for anything that is not a proxy request."""
     text = head.decode("latin-1")
     lines = text.split("\r\n")
@@ -214,6 +217,9 @@ def parse_request_head(head: bytes) -> tuple[str, str, int, bytes]:
     host, port = _split_authority(authority, 80)
     headers = [line for line in lines[1:] if line
                and line.split(":", 1)[0].strip().lower() not in _HOP_BY_HOP]
+    if marker and not any(line.split(":", 1)[0].strip().lower() == marker[0].lower()
+                          for line in headers):
+        headers.append(f"{marker[0]}: {marker[1]}")
     out = "\r\n".join([f"{method} {path} {version}", *headers, "Connection: close", "", ""])
     return method.upper(), host, port, out.encode("latin-1")
 
@@ -224,8 +230,10 @@ class EgressProxy:
     def __init__(self, allowlist: Allowlist, log: DecisionLog, *,
                  bind_host: str = "0.0.0.0", port: int = DEFAULT_PORT,
                  min_interval: float = 0.0,
-                 connect: Callable | None = None):
+                 connect: Callable | None = None,
+                 marker: tuple[str, str] | None = None):
         self.allowlist = allowlist
+        self.marker = marker
         self.log = log
         self.bind_host = bind_host
         self.port = port
@@ -289,7 +297,7 @@ class EgressProxy:
             head = await self._read_head(reader)
             if len(head) > _MAX_HEAD_BYTES:
                 raise ValueError("request head too large")
-            method, host, port, upstream_head = parse_request_head(head)
+            method, host, port, upstream_head = parse_request_head(head, marker=self.marker)
         except (ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             self.log.write(method="?", host="", port=None, address="",
                            decision="refused", reason=f"bad_request: {exc}")
@@ -352,7 +360,7 @@ async def _pipe_both(c_reader, c_writer, u_reader, u_writer) -> None:
 
 def config_from_env(raw: str) -> dict:
     """The container's settings: {"destinations": [[host, port], ...], "run_id",
-    "tool_tag", "port", "min_interval"}."""
+    "tool_tag", "port", "min_interval", "marker": [header, value] or absent}."""
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("destinations"), list):
         raise ValueError(f"{CONFIG_ENV} needs a destinations list")
@@ -364,8 +372,10 @@ async def _serve_forever(config: dict) -> None:
         [(str(h), int(p)) for h, p in config["destinations"]])
     log = DecisionLog(sys.stdout, run_id=str(config.get("run_id", "")),
                       tool_tag=str(config.get("tool_tag", "")))
+    marker = config.get("marker")
     proxy = await EgressProxy(allowlist, log, port=int(config.get("port", DEFAULT_PORT)),
-                              min_interval=float(config.get("min_interval", 0.0))).start()
+                              min_interval=float(config.get("min_interval", 0.0)),
+                              marker=(str(marker[0]), str(marker[1])) if marker else None).start()
     log.write(method="START", host="", port=proxy.port, address="", decision="ready",
               reason=json.dumps(allowlist.describe(), sort_keys=True))
     await asyncio.Event().wait()

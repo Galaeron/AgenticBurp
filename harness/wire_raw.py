@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from harness import global_throttle
+from harness import traffic_marker
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
                                  TargetTransport, TypedRequest, _case_attribution,
                                  _session_expired_message, case_ref_of,
@@ -230,11 +231,15 @@ def _admit(send: _Send) -> None:
                                   finding_id=send.finding_ref or None)
     if not decision.allowed:
         raise _Refused("blocked", decision.reason)
+    try:
+        marker = traffic_marker.of(ctx)
+    except traffic_marker.TrafficMarkerRefused as e:   # never sent unmarked
+        raise _Refused("blocked", str(e), "traffic_marker_refused") from None
     headers = list(req.headers)   # identity credentials without a session were refused above
     if session is not None:
         present = {k.lower() for k, _ in headers}
         headers += [(k, v) for k, v in session.headers.items() if k.lower() not in present]
-    send.headers = headers
+    send.headers = marker.apply_pairs(headers)
 
 
 async def _address(ctx: "RunContext", url: str) -> tuple[str, str, int]:

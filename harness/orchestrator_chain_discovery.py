@@ -43,6 +43,9 @@ class ChainDiscoveryMixin:
         from harness import model_egress
         model_egress.refuse_cloud_models(
             self.config, model_egress.agent_models_of(getattr(self, "agent_manager", None)))
+        # An unusable traffic marker, or a send path that drops it, refuses the run here.
+        from harness import traffic_marker_check
+        traffic_marker_check.check_run_start(self.config)
         from harness import chain_linker
         # A runner declares its objective on the RunContext it owns; an
         # explicit `objective_task` argument still takes precedence.

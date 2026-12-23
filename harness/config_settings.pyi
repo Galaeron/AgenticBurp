@@ -254,6 +254,7 @@ class HarnessConfig(BaseModel):
     analyze: AnalyzeSettings | None
     collaborator: CollaboratorSettings | None
     security: SecuritySettings
+    traffic_marker: TrafficMarkerSettings
     leg_self_test: LegSelfTestSettings
     engagement_terms: EngagementTermsSettings
     unsafe_mode: UnsafeModeSettings
@@ -396,6 +397,12 @@ class SurfacePrioritizationSettings(BaseModel):
 
 class ThrottleSettings(BaseModel):
     max_requests_per_second: int
+
+
+class TrafficMarkerSettings(BaseModel):
+    enabled: bool
+    header: str
+    value: str
 
 
 class TransportSessionFreshnessSettings(BaseModel):
@@ -650,6 +657,8 @@ def typed_section(name: Literal['collaborator'], values: dict[str, Any] | None =
 @overload
 def typed_section(name: Literal['security'], values: dict[str, Any] | None = None) -> SecuritySettings: ...
 @overload
+def typed_section(name: Literal['traffic_marker'], values: dict[str, Any] | None = None) -> TrafficMarkerSettings: ...
+@overload
 def typed_section(name: Literal['leg_self_test'], values: dict[str, Any] | None = None) -> LegSelfTestSettings: ...
 @overload
 def typed_section(name: Literal['engagement_terms'], values: dict[str, Any] | None = None) -> EngagementTermsSettings: ...
@@ -739,6 +748,8 @@ def section_from(name: Literal['analyze'], value: Any) -> AnalyzeSettings | None
 def section_from(name: Literal['collaborator'], value: Any) -> CollaboratorSettings | None: ...
 @overload
 def section_from(name: Literal['security'], value: Any) -> SecuritySettings: ...
+@overload
+def section_from(name: Literal['traffic_marker'], value: Any) -> TrafficMarkerSettings: ...
 @overload
 def section_from(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
 @overload
@@ -830,6 +841,8 @@ def section_of(config: Any, name: Literal['collaborator']) -> CollaboratorSettin
 @overload
 def section_of(config: Any, name: Literal['security']) -> SecuritySettings: ...
 @overload
+def section_of(config: Any, name: Literal['traffic_marker']) -> TrafficMarkerSettings: ...
+@overload
 def section_of(config: Any, name: Literal['leg_self_test']) -> LegSelfTestSettings: ...
 @overload
 def section_of(config: Any, name: Literal['engagement_terms']) -> EngagementTermsSettings: ...
@@ -919,6 +932,8 @@ def section_types_only(name: Literal['analyze'], value: Any) -> AnalyzeSettings 
 def section_types_only(name: Literal['collaborator'], value: Any) -> CollaboratorSettings | None: ...
 @overload
 def section_types_only(name: Literal['security'], value: Any) -> SecuritySettings: ...
+@overload
+def section_types_only(name: Literal['traffic_marker'], value: Any) -> TrafficMarkerSettings: ...
 @overload
 def section_types_only(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
 @overload

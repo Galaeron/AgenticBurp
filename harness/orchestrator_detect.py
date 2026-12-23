@@ -57,6 +57,8 @@ class DetectMixin(DetectFindingsMixin, DetectInferenceMixin, DetectStepsMixin):
             from harness import model_egress
             model_egress.refuse_cloud_models(
                 self.config, model_egress.agent_models_of(getattr(self, "agent_manager", None)))
+            from harness import traffic_marker_check
+            traffic_marker_check.check_run_start(self.config)
         # Only a supplied capture is retained as an observation, i.e. a call
         # that owns its run. Engagement, discovery and harness-fetched work passes
         # the run it belongs to.

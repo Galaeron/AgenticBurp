@@ -114,8 +114,10 @@ def ffuf_available(image: str = DEFAULT_IMAGE) -> tuple[bool, str]:
 def build_args(target_url: str, *, wordlist: str = DEFAULT_WORDLIST,
                threads: int = DEFAULT_THREADS, headers: dict[str, str] | None = None,
                match_codes: str = "all", filter_codes: str = "404",
-               auto_calibrate: bool = True, filter_size: int | None = None) -> list[str]:
+               auto_calibrate: bool = True, filter_size: int | None = None,
+               marker=None) -> list[str]:
     """Build the ffuf argument list.  Pure -- no side effects, testable.
+    `marker` (traffic_marker.Marker) is sent as one more -H, after `headers`.
 
     `filter_size` is the byte length of the target's soft-404 answer as the
     harness's own calibration measured it (SurfaceDiscovery): passed as -fs so
@@ -134,7 +136,7 @@ def build_args(target_url: str, *, wordlist: str = DEFAULT_WORDLIST,
         args.append("-ac")
     if filter_size is not None:
         args.extend(["-fs", str(int(filter_size))])
-    for name, value in (headers or {}).items():
+    for name, value in (marker.apply(dict(headers or {})) if marker else headers or {}).items():
         args.extend(["-H", f"{name}: {value}"])
     return args
 
@@ -206,16 +208,20 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
              headers: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT,
              match_codes: str = "all", filter_codes: str = "404",
              auto_calibrate: bool = True, cancel=None, filter_size: int | None = None,
-             egress=None, require_digest: bool = False) -> FfufResult:
+             egress=None, require_digest: bool = False, marker=None) -> FfufResult:
     """Run ffuf in a container and return parsed routes.  Synchronous (blocks).
     `cancel` stops a running container (see tool_runner.run). The run
     goes through a ToolBroker, so an unboundable image/timeout launches nothing.
     An `egress` policy is enforced (fail closed), as for the proxied sqlmap run.
-    With `require_digest` an image not pinned by digest launches nothing."""
+    With `require_digest` an image not pinned by digest launches nothing.
+    `marker` defaults to the traffic marker of the run bound to this context."""
+    from harness import traffic_marker
+    if marker is None:
+        marker = traffic_marker.for_tool(None)
     args = build_args(target_url, wordlist=wordlist, threads=threads,
                       headers=headers, match_codes=match_codes,
                       filter_codes=filter_codes, auto_calibrate=auto_calibrate,
-                      filter_size=filter_size)
+                      filter_size=filter_size, marker=marker)
     try:
         broker = tool_runner.ToolBroker(image=image, timeout=timeout, egress=egress,
                                         enforce_egress=egress is not None,

@@ -51,6 +51,7 @@ from harness import security
 from harness.security import is_credential_header, is_identity_credential_header  # noqa: F401
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
+from harness import traffic_marker
 
 if TYPE_CHECKING:
     from harness.config_settings import TransportSettings, ValidatorsSettings
@@ -483,6 +484,12 @@ class TargetTransport:
                 error=_session_expired_message(session),
                 artifact=self._artifact(request.url, "session_expired", session_ref, case_ref=case_ref, finding_ref=finding_ref))
         transport_cfg = ctx.transport_settings()
+        try:
+            marker = traffic_marker.of(ctx)
+        except traffic_marker.TrafficMarkerRefused as e:   # never sent unmarked
+            return ExecutionOutcome(outcome="blocked", final_url=request.url, error=str(e),
+                                    artifact=self._artifact(request.url, "traffic_marker_refused", session_ref,
+                                                            case_ref=case_ref, finding_ref=finding_ref))
         method = (request.method or "GET").upper()
         url = request.url
         headers = dict(request.headers or {})
@@ -569,8 +576,8 @@ class TargetTransport:
             if session and credential_destination:
                 for k, v in session.headers.items():
                     send_headers.setdefault(k, v)
-            send_headers = _drop_transport_controlled(send_headers,
-                                                      allow_framing=allow_framing_headers)
+            send_headers = marker.apply(_drop_transport_controlled(
+                send_headers, allow_framing=allow_framing_headers))
             use_http2 = transport_cfg.http2 is True
             client = (session.client(ctx.timeout, http2=use_http2,
                                      trust_policy=ctx.tls_policy, destination=url,
@@ -937,6 +944,7 @@ class RunContext:
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
     _transport_settings: object = field(default=None, repr=False, compare=False)
+    _traffic_marker: object = field(default=None, repr=False, compare=False)  # traffic_marker.of
 
     def __post_init__(self) -> None:
         # The first cancel's cause becomes a `run.cancelled` event of this run.
