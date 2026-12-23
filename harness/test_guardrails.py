@@ -30,6 +30,10 @@ from harness.validators.send_failures import guardrail_skip
 from harness.coverage_model import CHECKS_BY_ID
 from harness.models import HttpExchange
 from harness.run_context import RunContext, TypedRequest
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 ROOT = Path(__file__).resolve().parent
 

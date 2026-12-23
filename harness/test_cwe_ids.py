@@ -13,7 +13,11 @@ from unittest import mock
 
 from harness import categories, cwe_ids, issues, report_generator, sarif_adapter, store
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.server_app import make_app, server_of
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 _KNOWN = tuple(categories.CANONICAL_CATEGORIES) + tuple(categories.GROUPING_CLASSES)
 

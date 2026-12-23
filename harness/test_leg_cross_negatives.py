@@ -4,7 +4,11 @@ import logging
 import unittest
 
 from harness import leg_self_test as lst
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators.base import ValidationResult
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 _MIN_EXECUTED = 8   # 17 executed refutations observed on 2026-12-07; about half
 

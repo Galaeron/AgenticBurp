@@ -9,9 +9,13 @@ from harness import global_throttle
 from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.validators.graphql_validator import GraphqlValidator, is_graphql_request
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 HASH = "$2b$12$" + "a" * 53
 

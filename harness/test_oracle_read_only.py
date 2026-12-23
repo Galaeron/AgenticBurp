@@ -6,8 +6,12 @@ from harness.test_default_history_caller import _config as _shipped_config
 from harness.test_evidence_only_verdicts import _HTML, HOST, _Caller, _finding, _page, _serving
 from harness.test_oracle_wiring import (ConfirmingValidator, Harness, _exchange,
                                         _patch_persistence, _report, _RunCase, run)
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import effects as fx
 from harness.validators.csp_validator import CspValidator
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 
 # Test fakes: the base fake is named "ssrf" only so it needs no negative-control

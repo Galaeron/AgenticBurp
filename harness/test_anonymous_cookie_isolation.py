@@ -38,6 +38,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from harness.run_context import RunContext, TypedRequest
 from harness.run_context_cookies import anonymous_cookie_flow
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 SID = "sid-" + secrets.token_hex(8)
 ALICE = {"Authorization": "Bearer alice-" + secrets.token_hex(6)}   # an identity's credential

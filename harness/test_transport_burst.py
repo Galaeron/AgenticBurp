@@ -842,6 +842,10 @@ class CancelAfterPrimingTests(_Base):
 
 
 from harness.test_business_flows import SettlementRaceTests  # noqa: E402
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class SettlementRaceLastByteTests(SettlementRaceTests, unittest.IsolatedAsyncioTestCase):

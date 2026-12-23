@@ -33,6 +33,7 @@ from harness.test_unsent_not_negative_rvl import _list_api, _items, _profile_api
 from harness.test_unsent_not_negative_rvp import (
     _HOSTS, _RvpBase, _account, _admin, _api, _JWT, _GARBAGE_SIG, _login as _rl_login, _shop, _uploads)
 from harness.test_unsent_not_negative_rvu import _orders
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators.api_security_validator import ApiSecurityValidator
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
 from harness.validators.client_trust_validator import ClientTrustValidator
@@ -47,6 +48,9 @@ from harness.validators.rate_limit_validator import RateLimitValidator
 from harness.validators.sequence_validator import SequenceValidator
 from harness.validators.toctou_validator import ToctouValidator
 from harness.validators.verb_tamper_validator import VerbTamperValidator
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 THROTTLED = "not the application's answer"
 

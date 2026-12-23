@@ -27,6 +27,10 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.testing_fixtures.fake_run import bind_run
 from harness.safety_gate import reset_default_gate
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 MUTATING = "validators.allow_mutating_replay"
 

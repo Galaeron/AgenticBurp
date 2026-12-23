@@ -22,9 +22,13 @@ from harness.engagement import EngagementState
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators.base import ValidationResult
 from harness.validators.registry import ValidatorRegistry
 from harness.validators.sqlmap import SqlmapValidator
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 
 _HARNESS = Path(__file__).resolve().parent
