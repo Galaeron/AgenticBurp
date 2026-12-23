@@ -658,14 +658,23 @@ def _route_summary(route: APIRoute) -> str:
 
 
 def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
-    """The web UI routes, bound to the HarnessServer `srv`, added to `router`."""
+    """The web UI routes, bound to the HarnessServer `srv`, added to `router`, in this order:
+    the static files, the overview, the run views, the run's reports, artifacts and events,
+    the roster and route catalogue, and the per-profile run start."""
     router = APIRouter() if router is None else router
     ensure_event_tap()
-    run_records = RunRecords()
-    unsafe_index = UnsafeRunIndex()
-    profile_orchestrators: dict[str, Any] = {}
     run_profiles: dict[str, str] = {}   # job_id -> operating profile of a per-run-profile job
+    _add_static_routes(router)
+    _add_overview_route(srv, router)
+    _add_run_routes(srv, router, RunRecords(), UnsafeRunIndex(), run_profiles)
+    _add_run_output_routes(srv, router)
+    _add_roster_routes(srv, router)
+    _add_profile_run_route(srv, router, run_profiles)
+    return router
 
+
+def _add_static_routes(router: APIRouter) -> None:
+    """The page's files (UI_FILES), public and outside the schema."""
     def _static(path: str):
         filename, media_type = UI_FILES[path]
 
@@ -682,6 +691,8 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
     for ui_path in UI_FILES:
         router.add_api_route(ui_path, _static(ui_path), methods=["GET"], include_in_schema=False)
 
+
+def _add_overview_route(srv: Any, router: APIRouter) -> None:
     @router.get("/ui/api/overview")
     async def ui_overview(authorization: str | None = Header(default=None)):
         """Scope, the operating profiles, run limits and the live master switch.
@@ -711,6 +722,10 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                              "shell_tools": await asyncio.to_thread(shell_tools_view, srv, unsafe)},
         }
 
+
+def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe_index: UnsafeRunIndex,
+                    run_profiles: dict[str, str]) -> None:
+    """The run manager list, one run, and its findings."""
     @router.get("/ui/api/runs")
     async def ui_runs(authorization: str | None = Header(default=None)):
         """The run manager: every investigation job, running and finished, newest first,
@@ -780,6 +795,9 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                 "findings": security.sanitize_data(rows), "explored_leads": security.sanitize_data(leads),
                 "tested_clean": security.sanitize_data(clean)}
 
+
+def _add_run_output_routes(srv: Any, router: APIRouter) -> None:
+    """A run's reports, the files it wrote and its event log."""
     @router.get("/ui/api/runs/{job_id}/reports")
     async def ui_run_reports(job_id: str, authorization: str | None = Header(default=None)):
         """The report outputs for this run and the existing route that serves each one."""
@@ -820,6 +838,9 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         srv._require_read_auth(authorization)
         return EVENT_LOG.since(job_id, since, limit)
 
+
+def _add_roster_routes(srv: Any, router: APIRouter) -> None:
+    """The agent roster and the API route catalogue."""
     @router.get("/ui/api/agents")
     async def ui_agents(authorization: str | None = Header(default=None)):
         """The agent roster (name, model, specialty) and each agent's last activity."""
@@ -857,6 +878,12 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         rows.sort(key=lambda r: (r["path"], r["method"]))
         return {"routes": rows}
 
+
+def _add_profile_run_route(srv: Any, router: APIRouter, run_profiles: dict[str, str]) -> None:
+    """Start an investigation under another operating profile; each profile's orchestrator
+    is built once, on first use, and kept for this router."""
+    profile_orchestrators: dict[str, Any] = {}
+
     @router.post(PROFILE_RUN_PATH, dependencies=_ACTIVE_TRAFFIC)
     async def ui_profile_investigate(host: str, req: ProfileRunRequest,
                                      authorization: str | None = Header(default=None)):
@@ -889,5 +916,3 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         run_profiles[reply["job_id"]] = name
         reply["profile"] = name
         return reply
-
-    return router
