@@ -46,6 +46,7 @@ from harness.test_tool_traffic_accounting import _FAKE_SQLMAP, _AccountingFixtur
 from harness.validators.base import TOOL_REPORTED, proof_limitation_of
 from harness.validators.sqlmap import (LIGHT_TECHNIQUES, WRITE_ENDPOINT_MAX_REQUESTS,
                                        SqlmapValidator, _payload_boundary, _union_column_count)
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _ERROR_GET = _BANNER + """
 sqlmap identified the following injection point(s) with a total of 31 HTTP(s) requests:
@@ -108,6 +109,10 @@ Parameter: id (GET)
 ---
 [12:00:05] [INFO] GET parameter 'id' is vulnerable. Do you want to keep testing the others?
 """
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _numeric_sqlite_app():

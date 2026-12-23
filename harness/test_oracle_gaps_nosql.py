@@ -29,6 +29,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.nosql_validator import NosqlValidator, path_id_segments
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _REVIEWS = [{"shop": "s1001", "product": 1, "text": "fine"},
             {"shop": "s1001", "product": 1, "text": "good"},
@@ -37,6 +38,10 @@ _NOTES = [{"id": "n-1", "message": "a"}, {"id": "n-2", "message": "b"},
           {"id": "n-3", "message": "c"}]
 _QUOTED = re.compile(r"^(.*)' (\|\||&&) '(\w+)'=='(\w+)$")
 _BARE = re.compile(r"^(\d+) (\|\||&&) (\d+)==(\d+)$")
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _bool(left: bool, op: str, a: str, b: str) -> bool:

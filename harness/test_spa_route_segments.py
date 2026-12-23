@@ -48,6 +48,7 @@ from harness.validators.dom_xss_validator import DomXssValidator
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, case_target
 from harness.chain_stage_patch import chain_patch
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shelf.test', '127.0.0.1'])
@@ -88,6 +89,10 @@ _PAGE = """<!doctype html><html><body><div id="o"></div><script>
 document.getElementById("o").innerHTML =
   "Page " + decodeURIComponent(location.pathname.split("/")[2] || "");
 </script></body></html>"""
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Handler(BaseHTTPRequestHandler):

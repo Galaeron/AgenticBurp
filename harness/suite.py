@@ -29,28 +29,47 @@ PYTEST_NATIVE = (
     'harness/test_plugin_system.py', 'harness/test_execution_protocol.py',
     'harness/test_hardening.py',
 )
-# Real runs write here; a test never should (a test that writes its own artifacts gives
-# them a temporary folder). Every command this module runs is checked for new files.
+# Real runs write these; a test never should (a test gives its artifacts a temporary folder
+# and its store a temporary database: testing_fixtures.fake_store.temp_store). Every command
+# this module runs fails if it creates, changes or removes any of them.
 RUN_OUTPUT = Path('harness') / 'run-output'
+REAL_FOLDERS = (RUN_OUTPUT, Path('harness') / 'engagements', Path('harness') / 'engagement_exports')
+REAL_DATABASES = ('*.db', '*.db-wal', '*.db-shm', '*.db-journal')   # harness/harness_state.db & co.
 
 
-def run_output_files(root: Path | None = None) -> set[str]:
-    """Files under harness/run-output of `root` (default ROOT), as posix paths."""
-    folder = (root or ROOT) / RUN_OUTPUT
-    if not folder.is_dir():
-        return set()
-    return {f.relative_to(folder).as_posix() for f in folder.rglob('*') if f.is_file()}
+def real_state(root: Path | None = None) -> dict[str, tuple[int, int]]:
+    """posix path (from `root`, default ROOT) -> (size, mtime_ns) of every file a real run
+    writes: under REAL_FOLDERS, and the databases directly in harness/."""
+    base = root or ROOT
+    files = [f for pattern in REAL_DATABASES for f in (base / 'harness').glob(pattern)]
+    files += [f for folder in REAL_FOLDERS if (base / folder).is_dir()
+              for f in (base / folder).rglob('*')]
+    state = {}
+    for f in files:
+        try:
+            if f.is_file():
+                st = f.stat()
+                state[f.relative_to(base).as_posix()] = (st.st_size, st.st_mtime_ns)
+        except OSError:   # removed while listed
+            continue
+    return state
 
 
-def run_output_problem(before: set[str], after: set[str], what: str) -> str:
-    """The message for files a command left under harness/run-output, else ''."""
-    new = sorted(after - before)
-    if not new:
+def real_state_problem(before: dict, after: dict, what: str) -> str:
+    """The message for real-run files `what` created, changed or removed, else ''."""
+    parts = []
+    for label, names in (('created', sorted(after.keys() - before.keys())),
+                         ('changed', sorted(n for n in after.keys() & before.keys()
+                                            if after[n] != before[n])),
+                         ('removed', sorted(before.keys() - after.keys()))):
+        if names:
+            shown = ', '.join(names[:10]) + (f' (+{len(names) - 10} more)' if len(names) > 10 else '')
+            parts.append(f'{label} {shown}')
+    if not parts:
         return ''
-    shown = ', '.join(new[:10]) + (f' (+{len(new) - 10} more)' if len(new) > 10 else '')
-    return (f'{what} left {len(new)} new file(s) in {RUN_OUTPUT.as_posix()}: {shown}. A test wrote '
-            'into the real run folder (a process-wide setting such as the sandbox log folder, '
-            'left by an earlier test?); give it a temporary folder.')
+    return (f'{what} touched files only a real run writes: {"; ".join(parts)}. A test used the real '
+            'store or run folder (a process-wide setting left by an earlier test, or no temporary '
+            'store); give it temp_store() / a temporary folder.')
 
 
 def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
@@ -78,13 +97,14 @@ def main(argv=None) -> int:
     parser.add_argument('tier', nargs='?', choices=('smoke', 'native', 'evaluation', 'full', 'modules'))
     parser.add_argument('modules', nargs='*', help="Test modules for the 'modules' tier")
     parser.add_argument('--list', action='store_true', help='Print commands without running tests')
-    parser.add_argument('--run-output-empty', action='store_true',
-                        help='Only check that harness/run-output holds no file (a fresh CI checkout '
-                             'after its unit run)')
+    parser.add_argument('--real-state-empty', action='store_true',
+                        help='Only check that no file a real run writes exists (harness/run-output, '
+                             'the harness databases, engagement stores): a fresh CI checkout after '
+                             'its unit run')
     args = parser.parse_args(argv)
-    if args.run_output_empty:
-        problem = run_output_problem(set(), run_output_files(), 'The test run')
-        print(problem or f'{RUN_OUTPUT.as_posix()}: no files', file=sys.stderr if problem else sys.stdout)
+    if args.real_state_empty:
+        problem = real_state_problem({}, real_state(), 'The test run')
+        print(problem or 'no real-run files', file=sys.stderr if problem else sys.stdout)
         return int(bool(problem))
     if args.tier is None:
         parser.error('a tier is required')
@@ -109,10 +129,10 @@ def main(argv=None) -> int:
         line = subprocess.list2cmdline([sys.executable, *command])
         print(line, flush=True)
         if not args.list:
-            before = run_output_files()
+            before = real_state()
             result = subprocess.run([sys.executable, *command], cwd=ROOT, env=env)
             failed |= result.returncode != 0
-            problem = run_output_problem(before, run_output_files(), line)
+            problem = real_state_problem(before, real_state(), line)
             if problem:
                 print(problem, file=sys.stderr)
                 failed = True

@@ -20,6 +20,11 @@ from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
 from harness.config_model import attach_settings
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Handler(BaseHTTPRequestHandler):

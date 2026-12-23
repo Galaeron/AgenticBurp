@@ -26,12 +26,17 @@ from harness.run_context import RunContext
 from harness import flow_kinds
 from harness.validators import business_flow_validator as bf
 from harness.validators.registry import ValidatorRegistry
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _PRICE = 10
 _TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"     # the loopback shop's own test seed
 _PASSWORD = {"Bearer a": "pw-a", "Bearer b": "pw-b"}
 _CODES = {"WELCOME10": ("Bearer a", 10, False), "OLD5": ("Bearer a", 5, True),
           "BOB20": ("Bearer b", 20, False)}
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _user():

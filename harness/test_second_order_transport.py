@@ -13,9 +13,14 @@ from unittest.mock import patch
 
 from harness.run_context import RunContext, ExecutionOutcome
 from harness import second_order
+from harness.testing_fixtures.fake_store import module_temp_store
 
 
 _PLANT_HEADERS = {"Authorization": "Bearer planter", "Content-Type": "application/json"}
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Resp:

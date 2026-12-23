@@ -27,9 +27,14 @@ from harness.validators.base import ValidationResult
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE
 from harness.validators.registry import ValidatorRegistry
 from harness.config_model import attach_settings
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _NOT_HELD = ("", None, CONTROL_FAILED, CONTROL_NOT_RUN, "inconclusive",
              NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE, "unrecognised-value")
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _finding(vc="sqli"):

@@ -28,6 +28,11 @@ from harness.run_context import RunContext
 from harness.role_crawl import RoleSession
 from harness.test_engagement_chain_relink import (
     BASE_URL, HOST, _config, _fake_build_engagement, _install_silent_model)
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _roles(name: str) -> list:

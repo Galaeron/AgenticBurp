@@ -134,14 +134,18 @@ class _Model(_SlowModel):
 # ---------------------------------------------------------------- one engagement
 class _Run:
     """One investigate_engagement over the app, its worklist sweep a stand-in that
-    runs `steps`: ("model", n) makes n model calls of its own; ("send", seconds) sends
-    requests for that long; ("send", seconds, every) also makes a model call every
-    `every` seconds (a model kept busy); ("send_until_review",) sends until the idle
-    review has analyzed a capture it began after the step began (at most LONG_WINDOW
-    seconds; facts["review_waits_timed_out"] counts the steps that gave up), so the
-    model work after it lands while the review is running however loaded the machine;
-    ("hold_model",) keeps one sweep model call in flight until the review has found the
-    model busy (facts["busy_checks"] counts those findings; same LONG_WINDOW bound).
+    runs `steps`:
+    - ("model", n): n model calls of its own;
+    - ("send", seconds): sends requests for that long;
+    - ("busy_send", seconds): sends for that long while the sweep's model calls run back
+      to back, each begun before the event loop turns (the model is never idle, on any
+      machine);
+    - ("send_until_review",): sends until the idle review has analyzed a capture it began
+      after the step began, so the model work after it lands while the review is running
+      however loaded the machine;
+    - ("hold_model",): keeps one sweep model call in flight until the review has found
+      the model busy (facts["busy_checks"] counts those findings).
+    The last two give up after LONG_WINDOW seconds (facts["review_waits_timed_out"]).
     With `until_reviewed`, a send step ends a second after that many captures were
     analyzed (the sweep outlasts the review on any machine). Returns (result, facts)."""
 
@@ -233,6 +237,23 @@ class _Run:
                     for _ in range(step[1]):
                         await self.model.chat_json("m", "sys", "the sweep's own call")
                     continue
+                if step[0] == "busy_send":
+                    stop_calls = asyncio.Event()
+
+                    async def back_to_back():
+                        while not stop_calls.is_set():
+                            await self.model.chat_json("m", "sys", "the sweep's own call")
+                    caller = asyncio.create_task(back_to_back())
+                    await asyncio.sleep(0)   # its first call is in flight before any send
+                    begun = time.monotonic()
+                    while time.monotonic() - begun < step[1]:
+                        await transport.send("GET", f"{app.base}{WORK_PREFIX}{sent}",
+                                             capability="engagement_execute")
+                        sent += 1
+                        await asyncio.sleep(0.01)
+                    stop_calls.set()
+                    await caller
+                    continue
                 if step[0] == "hold_model":
                     seen, begun = facts["busy_checks"], time.monotonic()
                     with model_activity.ACTIVITY.call():   # the sweep's call, in flight
@@ -262,8 +283,8 @@ class _Run:
                         except TimeoutError:
                             pass
                     continue
-                seconds, every = step[1], (step[2] if len(step) > 2 else None)
-                begun = last_call = time.monotonic()
+                seconds = step[1]
+                begun = time.monotonic()
                 done_at = None
                 while time.monotonic() - begun < seconds:
                     if (self.until_reviewed is not None and done_at is None
@@ -274,9 +295,6 @@ class _Run:
                     await transport.send("GET", f"{app.base}{WORK_PREFIX}{sent}",
                                          capability="engagement_execute")
                     sent += 1
-                    if every and time.monotonic() - last_call >= every:
-                        await self.model.chat_json("m", "sys", "the sweep's own call")
-                        last_call = time.monotonic()
                     await asyncio.sleep(0.01)
             facts["sweep"] = (started, time.monotonic(), sent)
             return []
@@ -434,8 +452,9 @@ class IdleReviewCallerTest(unittest.TestCase):
 
 class IdleReviewBusyModelCallerTest(unittest.TestCase):
     def test_negative_control_a_busy_model_gets_no_extra_work(self):
-        # The sweep calls the model every 0.1 s: it is never idle for 0.3 s.
-        result, facts = _Run(dict(IDLE), [("model", 1), ("send", 2.0, 0.1)]).run()
+        # The sweep's model calls run back to back while it sends: the model is never
+        # idle, so however slow the machine the review never finds 0.3 s of quiet.
+        result, facts = _Run(dict(IDLE), [("model", 1), ("busy_send", 2.0)]).run()
         _, sweep_end, _ = facts["sweep"]
         own = [c for c in facts["model_calls"] if not c[2] and c[0] < sweep_end]
         self.assertGreater(len(own), 10, "the sweep kept the model busy")

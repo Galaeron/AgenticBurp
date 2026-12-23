@@ -32,8 +32,13 @@ from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _ENDPOINTS = 40
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _state() -> EngagementState:

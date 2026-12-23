@@ -10,6 +10,11 @@ from harness.role_crawl import RoleSession, _distinct_discovery_roles, _feature_
 from harness.run_context import RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
 from harness.testing_fixtures.server_app import make_app, server_of
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class DiscoverySweepRoleSelectionTests(unittest.TestCase):
