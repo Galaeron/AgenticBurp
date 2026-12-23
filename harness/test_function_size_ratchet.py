@@ -41,7 +41,6 @@ OVER_LIMIT: dict[str, int] = {
     "orchestrator_helpers.py:shape_precondition_findings": 101,
     "pivot_memory.py:integrate": 116,
     "planner.py:plans_for_findings": 123,
-    "prompt_budget.py:fit_agent_prompts": 133,
     "scope_discovery.py:discover_from_scope_change": 113,
     "tool_runner.py:run_process": 112,
     "tool_runner.py:run": 103,
