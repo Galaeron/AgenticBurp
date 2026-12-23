@@ -1,11 +1,12 @@
 """
 Subdomain Takeover Validator
 
-Active validator: extracts candidate third-party-service hostnames
-from the exchange (or uses the exchange's own hostname if it already
-looks like one), fetches them, and compares the response against a
-curated set of known "unclaimed resource" fingerprints published by
-major cloud/SaaS providers.
+Passive validator: sends no request to the target or to any candidate
+host. It judges the captured exchange's own host with judge_takeover:
+the host's CNAME chain as resolved by DNS, plus the captured response
+matched against a curated set of known "unclaimed resource" fingerprints
+published by major cloud/SaaS providers. The Burp arm applies the same
+rule to the same inputs.
 
 This is a SUBSET of the fingerprint databases maintained by dedicated
 tools (e.g. the community-maintained "can-i-take-over-xyz" list, which
@@ -21,16 +22,14 @@ strictly an analyst-approved, out-of-band step.
 """
 
 from __future__ import annotations
+import asyncio
 import logging
 import re
-from dataclasses import dataclass
+import socket
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-import httpx
-
 from .base import Validator, ValidationResult
-from .send_failures import SendFailures
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -55,10 +54,8 @@ _FINGERPRINTS: list[tuple[str, str, re.Pattern]] = [
     ("Statuspage", "statuspage.io", re.compile(r"You are being <a href=\"https://www\.statuspage\.io\">redirected", re.IGNORECASE)),
 ]
 
-# Third-party hostname suffixes worth flagging as "dangling reference"
-# even without a body fingerprint match on THIS response, since the
-# agent may have spotted them in a link rather than the response
-# actually coming from that host.
+# Third-party hostname suffixes: a CNAME into one of them answering 404
+# with no known fingerprint is still a lead.
 _WATCHED_SUFFIXES = tuple(sorted({p[1] for p in _FINGERPRINTS}))
 
 
@@ -120,50 +117,56 @@ def judge_takeover(host: str, cname_chain: list[str] | None, status: int | None,
     return "rejected", 0.7, "No dangling-service fingerprint matched in the captured response.", evidence
 
 
-@dataclass
-class TakeoverTestResult:
-    test_name: str
-    passed: bool
-    severity: str
-    detail: str
-    evidence: str
-    vulnerable: bool = False
-    checked: bool = True
-    failure: str = ""
-    refused: bool = False
+# judge_takeover's words for a local ValidationResult: "rejected" (an answer
+# with no fingerprint) is this leg's not_confirmed.
+_LOCAL_STATUS = {"rejected": "not_confirmed"}
 
-    def to_dict(self) -> dict:
-        return {
-            "test": self.test_name, "passed": self.passed, "severity": self.severity,
-            "detail": self.detail, "evidence": self.evidence,
-            "vulnerable": self.vulnerable, "checked": self.checked,
-            "failure": self.failure, "refused": self.refused,
-        }
+# Most CNAME hops reported (as SubdomainTakeoverLogic.MAX_HOPS on the Burp arm).
+_MAX_HOPS = 8
+
+
+def _norm(name: str) -> str:
+    return (name or "").strip().lower().rstrip(".")
+
+
+def cname_chain(host: str) -> list[str] | None:
+    """The host's CNAME chain by the system resolver (aliases in the order
+    returned, then the canonical name), or None when the lookup failed. A DNS
+    query, never a request to the host."""
+    host = _norm(host)
+    if not host:
+        return []
+    try:
+        canonical, aliases, _ = socket.gethostbyname_ex(host)
+    except (OSError, UnicodeError):
+        return None
+    chain: list[str] = []
+    for name in [*aliases, canonical]:
+        name = _norm(name)
+        if name and name != host and name not in chain:
+            chain.append(name)
+    return chain[:_MAX_HOPS]
 
 
 class SubdomainTakeoverValidator(Validator):
     """
-    Validator for subdomain takeover findings.
+    Validator for subdomain takeover findings (passive).
 
-    Fetches candidate third-party hostnames referenced in the exchange
-    (or the exchange's own URL, if it already targets one of the
-    watched suffixes) and checks the response against a curated set of
-    provider "unclaimed resource" fingerprints.
+    Judges the captured exchange's own host from DNS (its CNAME chain)
+    and the captured response, with judge_takeover. No request is sent.
     """
 
     name = "subdomain_takeover_validator"
     finding_classes = {"subdomain_takeover", "subdomain takeover", "dangling dns", "dangling_dns"}
-    active = True
+    active = False
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 3,
                  run_context=None):
+        # timeout and max_redirects are kept for the factory's signature; the
+        # passive leg sends nothing.
         self.timeout = timeout
         self.max_redirects = max_redirects
         self.run_context = run_context
-        self.user_agent = (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        )
 
     def get_name(self) -> str:
         return "subdomain_takeover_validator"
@@ -202,56 +205,31 @@ class SubdomainTakeoverValidator(Validator):
         )
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
-        tests: list[TakeoverTestResult] = []
         try:
-            candidates = self._extract_candidate_hostnames(exchange)
-            if not candidates:
+            host = _norm(urlparse(exchange.url).hostname or "")
+            if not host:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
                     finding_class=finding.vulnerability_class, confidence=0.0,
-                    summary="No hostname in this exchange (its own URL, or referenced links) matches "
-                            "any of this validator's watched third-party-service suffixes",
-                    evidence="", raw_output="[]",
+                    summary="The captured exchange has no hostname to resolve or judge.",
+                    evidence="", raw_output="{}",
                 )
-
-            for host in candidates:
-                tests.append(await self._check_fingerprint(host))
-
-            vulnerable_tests = [t for t in tests if t.vulnerable]
-            vulnerable = bool(vulnerable_tests)
-            failed = [t for t in tests if t.failure]
-            if failed and not vulnerable:
-                sends = SendFailures(
-                    attempted=len([t for t in tests if t.failure or t.test_name.startswith("Fingerprint:")]),
-                    failures=[t.failure for t in failed], refused=sum(t.refused for t in failed))
-                return sends.result(self.get_name(), finding.vulnerability_class, "subdomain_takeover")
-
-
-            summary_parts = []
-            if vulnerable_tests:
-                summary_parts.append(f"Subdomain takeover CONFIRMED for {len(vulnerable_tests)} host(s)")
-                for t in vulnerable_tests:
-                    summary_parts.append(f"  - {t.test_name}: {t.detail}")
-            else:
-                summary_parts.append(
-                    f"Checked {len(candidates)} candidate host(s), no unclaimed-resource fingerprint "
-                    "matched -- note this validator covers ~13 providers, not the full universe of "
-                    "CNAME-able services, so a negative result here is not a clean bill of health"
-                )
-
-            # Measured impact (confirmed only): hosts matched of hosts answered.
-            answered = [t for t in tests if t.checked and not t.failure]
+            chain = await asyncio.to_thread(cname_chain, host)
+            status, confidence, summary, evidence = judge_takeover(
+                host, chain, exchange.response_status, exchange.response_body or "")
+            if status == "inconclusive" and chain is None:
+                summary += " The host's DNS lookup failed as well."
+            import json
             return ValidationResult(
                 validator=self.get_name(),
-                status="confirmed" if vulnerable else "not_confirmed",
+                status=_LOCAL_STATUS.get(status, status),
                 finding_class=finding.vulnerability_class,
-                confidence=0.9 if vulnerable else 0.2,
-                summary=" ".join(summary_parts),
-                evidence=self._build_evidence(tests),
-                raw_output=self._build_raw_output(tests),
-                impact_hits=sum(t.vulnerable for t in answered) if vulnerable else 0,
-                impact_trials=len(answered) if vulnerable else 0,
-                impact_unit="candidate hosts matched an unclaimed-resource fingerprint" if vulnerable else "",
+                confidence=confidence,
+                summary=summary + " (Passive: DNS and the captured answer only; nothing was sent.)",
+                evidence=evidence,
+                raw_output=json.dumps({"host": host, "cname_chain": chain,
+                                       "response_status": exchange.response_status,
+                                       "verdict": status}),
             )
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"Subdomain takeover validation error: {e}")
@@ -260,78 +238,3 @@ class SubdomainTakeoverValidator(Validator):
                 finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Subdomain takeover validation failed: {e}", evidence="", raw_output=str(e),
             )
-
-    def _extract_candidate_hostnames(self, exchange: HttpExchange) -> list[str]:
-        """Own URL's host, plus any watched-suffix hostname found in the response body."""
-        candidates: set[str] = set()
-
-        own_host = urlparse(exchange.url).netloc
-        if any(own_host.endswith(suf) for suf in _WATCHED_SUFFIXES):
-            candidates.add(own_host)
-
-        body = exchange.response_body or ""
-        # Cheap hostname-shaped token scan restricted to the watched suffixes,
-        # not a general-purpose URL parser -- good enough to catch links/CNAMEs
-        # mentioned in HTML/JSON without pulling in a full HTML parser here.
-        for suf in _WATCHED_SUFFIXES:
-            for m in re.finditer(r"[a-zA-Z0-9][a-zA-Z0-9\-\.]*\." + re.escape(suf), body):
-                candidates.add(m.group(0))
-
-        return sorted(candidates)[:5]  # bounded: don't fan out unboundedly on a busy page
-
-    def _fingerprint_url(self, host: str) -> str:
-        return f"https://{host}/"
-
-    async def _check_fingerprint(self, host: str) -> TakeoverTestResult:
-        url = self._fingerprint_url(host)
-        outcome = None
-        try:
-            # Only through the run (Validator's no-run guard).
-            from types import SimpleNamespace
-            from harness.run_context import TypedRequest
-            outcome = await self.run_context.executor().execute(
-                TypedRequest("GET", url, headers={"User-Agent": self.user_agent}),
-                capability=self.get_name(), max_redirects=self.max_redirects)
-            if not outcome.ok:
-                raise httpx.TransportError(outcome.error or outcome.outcome)
-            response = SimpleNamespace(status_code=outcome.status,
-                                       text=outcome.body, headers=outcome.headers)
-        except Exception as e:  # boundary: logged at debug
-            log.debug(f"Fingerprint fetch failed for {host}: {e}")
-            return TakeoverTestResult(
-                f"Fingerprint: {host}", True, "low",
-                f"Could not fetch {url} ({e}) -- inconclusive, not a negative result", "",
-                vulnerable=False, checked=False,
-                failure=f"{url}: {type(e).__name__}: " + (outcome.outcome if outcome is not None else "transport failure"),
-                refused=outcome is not None and not outcome.executed,
-            )
-
-        body = response.text or ""
-        for provider, suffix, pattern in _FINGERPRINTS:
-            if host.endswith(suffix) and pattern.search(body):
-                return TakeoverTestResult(
-                    f"Fingerprint: {host}", False, "high",
-                    f"{host} responds with {provider}'s unclaimed-resource page -- if any DNS record "
-                    "under the organization's domain still CNAMEs to this host, an attacker who "
-                    f"registers this name on {provider} takes control of that subdomain",
-                    f"HTTP {response.status_code}, matched {provider} fingerprint pattern",
-                    vulnerable=True,
-                )
-
-        return TakeoverTestResult(
-            f"Fingerprint: {host}", True, "low",
-            f"{host} returned HTTP {response.status_code}, no watched fingerprint matched "
-            "(resource may be actively claimed, or unclaimed in a way this validator's "
-            "fingerprint list doesn't cover)",
-            f"HTTP {response.status_code}", vulnerable=False,
-        )
-
-    def _build_evidence(self, tests: list[TakeoverTestResult]) -> str:
-        vulnerable = [t for t in tests if t.vulnerable]
-        if not vulnerable:
-            return "No unclaimed-resource fingerprint matched"
-        return " | ".join(f"{t.test_name}: {t.detail} ({t.severity})" for t in vulnerable)
-
-    def _build_raw_output(self, tests: list[TakeoverTestResult]) -> str:
-        import json
-        return json.dumps([t.to_dict() for t in tests], indent=2)

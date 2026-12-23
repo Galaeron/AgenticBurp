@@ -1,6 +1,6 @@
 """Validators that must not swallow a failed send (U1 idor_read, U2
-http_request_smuggling, U3 race_condition, U4 oauth, U5 subdomain_takeover, U6
-crypto).
+http_request_smuggling, U3 race_condition, U4 oauth, U6 crypto). The subdomain
+takeover leg sends nothing (test_subdomain_takeover_passive).
 
 The rule: a check whose sends failed, were refused or never
 ran is not a negative. Every send refused is ``blocked``; every send failing in
@@ -38,7 +38,6 @@ from harness.validators.http_request_smuggling_validator import HttpRequestSmugg
 from harness.validators.idor_read_validator import IdorReadValidator
 from harness.validators.oauth_validator import OAuthValidator
 from harness.validators.race_condition_validator import RaceConditionValidator
-from harness.validators.subdomain_takeover_validator import SubdomainTakeoverValidator
 
 _HOSTS = ("shop.invalid",)
 
@@ -504,80 +503,6 @@ class OAuthUnsentTests(_RvuBase):
 
     def test_answered_exact_match_stays_negative(self):
         self._assert_negative(self._run(_authz_server([])))
-
-
-# ------------------------------------------------------- U5 subdomain_takeover
-_PAGES_HOSTS = ("shop.invalid", "acme-assets.github.io", "acme-docs.github.io")
-
-
-def _pages(sent, *, fail=lambda host: False, unclaimed=()):
-    """GitHub Pages hosts: claimed sites answer their content; an unclaimed
-    one answers the provider's 'no site here' page."""
-    async def request(client, method, url, **kwargs):
-        u = str(url)
-        host = urlsplit(u).hostname
-        sent.append((method, u))
-        if fail(host):
-            raise _connect_error(method, u)
-        if host in unclaimed:
-            return _response(method, u, 404, "There isn't a GitHub Pages site here.")
-        return _response(method, u, text=f"<h1>{host}</h1><p>docs</p>")
-    return request
-
-
-class SubdomainTakeoverUnsentTests(_RvuBase):
-    """U5: a candidate host whose fetch got no response is not 'no fingerprint'."""
-
-    def setUp(self):
-        super().setUp()
-        # Fixture hosts under real provider suffixes: fail the test rather than
-        # resolve one of them for real.
-        def no_dns(host):
-            raise AssertionError(f"unexpected DNS resolution of {host!r}")
-        patcher = patch.object(run_context_destination, "_default_resolver", no_dns)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _ex(self):
-        ex = _exchange("http://shop.invalid/help")
-        ex.response_body = ('<a href="https://acme-assets.github.io/">assets</a> '
-                            '<a href="https://acme-docs.github.io/">docs</a>')
-        return ex
-
-    def _run(self, fake, *, hosts=_PAGES_HOSTS, **run):
-        v = SubdomainTakeoverValidator(timeout=1.0)
-        return self._run_in("subdomain_takeover", v, _finding("subdomain_takeover"), self._ex(),
-                            fake, hosts=hosts, **run)
-
-    def test_unfetched_candidate_is_not_a_negative(self):
-        sent = []
-        reports = self._run(_pages(sent, fail=lambda h: h == "acme-docs.github.io"))
-        self.assertEqual(len(sent), 2)
-        self._assert_not_negative(reports, "inconclusive")
-        self.assertIn("acme-docs.github.io", _text(reports))
-
-    def test_every_fetch_failing_is_not_a_negative(self):
-        reports = self._run(_refuse_all([]))
-        self._assert_not_negative(reports, "inconclusive")
-
-    def test_out_of_scope_candidates_are_blocked(self):
-        # The referenced hosts are outside the run's scope: nothing is fetched.
-        sent = []
-        reports = self._run(_pages(sent), hosts=("shop.invalid",))
-        self.assertEqual(sent, [])
-        self._assert_not_negative(reports, "blocked")
-        self.assertIn("out_of_scope", _text(reports))
-
-    # -- controls
-    def test_unclaimed_fingerprint_still_confirms(self):
-        self._assert_confirmed(self._run(_pages([], unclaimed=("acme-docs.github.io",))))
-
-    def test_unclaimed_fingerprint_despite_a_failed_fetch_still_confirms(self):
-        self._assert_confirmed(self._run(_pages([], unclaimed=("acme-docs.github.io",),
-                                                fail=lambda h: h == "acme-assets.github.io")))
-
-    def test_claimed_pages_stay_negative(self):
-        self._assert_negative(self._run(_pages([])))
 
 
 # ------------------------------------------------------------------- U6 crypto

@@ -164,9 +164,10 @@ validator's judge and returns the recorded `{status, confidence, confirmed, summ
 no verdict for any capability: every arm posts observations, and `/validation-results` takes only the
 plumbing statuses `inconclusive` and `error` (else `observations_required`; a Burp jar older than the
 harness, which still posts its own verdicts, gets that 422 and must be upgraded with it). Burp Collaborator
-(`controlled_callback_probe`, `xxe_validation`) runs in active mode only, and an interaction counts only for
-its own payload id inside its send window; `subdomain_takeover_detection` is passive (DNS CNAME chain plus
-the captured answer). `POST /sessions` returns the new id as both `id` and `session_id`. A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
+(`controlled_callback_probe`, `xxe_validation`) runs in active mode only (judged under the policy stored with
+the plan's dispatch, not the live toggle when the observation arrives), and an interaction counts only for
+its own payload id inside its send window; `subdomain_takeover_detection` is passive on both planes (DNS
+CNAME chain plus the captured answer; the local leg sends nothing either). `POST /sessions` returns the new id as both `id` and `session_id`. A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |
 |---|---|
@@ -208,10 +209,10 @@ Any agent not in a family falls back to a solo call. The critique pass and the a
 
 The validators are registered in `ValidatorRegistry.__init__()`, each togglable. Matched to findings via `for_finding()` based on vulnerability class. Categories:
 
-**Passive (no network):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection).
+**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer).
 
 **Active (gated by `validators.active_enabled`):**
-- **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon, subdomain_takeover
+- **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon
 - **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port
 - **Replay/forge:** jwt_forge, sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token

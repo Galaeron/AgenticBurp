@@ -97,7 +97,7 @@ from harness.store_plans import (
     get_lineage_attempts, _CONFIRMATION_CAPABILITIES, capability_can_confirm,
     _CONTENT_REFUSAL_MESSAGES, _submission_content_refusal, persist_validation_submission,
     _PLANE_DISPATCHABLE_STATUSES, PLANE_REFUSAL_REASONS, _nonce_digest, issue_plane_dispatch,
-    persist_plane_submission, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
+    persist_plane_submission, plane_dispatch_policy, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
 )
 from harness.store_proofs import (
     persist_proof_record, _proof_row_to_dict, _assessment_of, proofs_for_case, best_proof_for_case,

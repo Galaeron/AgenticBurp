@@ -272,9 +272,6 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     TransportSite("validators/recon_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="confirmation", constructs_client=False, note="crawl/common-file/fingerprint fetches use per-dispatch "
                        "invocation scope, budget, cancellation and executor routing."),
-    TransportSite("validators/subdomain_takeover_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", constructs_client=False, note="provider fingerprint fetch uses per-dispatch invocation "
-                       "scope, budget, cancellation and executor routing."),
     TransportSite("validators/web_cache_poisoning_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="confirmation", constructs_client=False, note="cacheability/unkeyed/deception probes use per-dispatch "
                        "invocation scope, budget, cancellation and executor routing."),

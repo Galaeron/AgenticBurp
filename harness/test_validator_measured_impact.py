@@ -37,7 +37,6 @@ MEASURED = {
     "business_flow_validator": "concurrent settlements accepted",
     "rate_limit_validator": "wrong-password logins answered with no throttle or lockout",
     "header_injection_validator": "query parameters injected a response header",
-    "subdomain_takeover_validator": "candidate hosts matched an unclaimed-resource fingerprint",
     # Counted past the first hit (impact_count.ImpactCount); a second unit in brackets.
     "sqlmap": "reported injection points reproduced by the harness "
               "(boolean probe: parameters answered a stable truth-value differential)",
@@ -85,6 +84,7 @@ NOT_MEASURED = {
     "ssrf_validator": _FIRST_HIT,
     "ssti_validator": _FIRST_HIT,
     "stored_xss_validator": _ONE_PROBE,
+    "subdomain_takeover_validator": "it judges one host from DNS and the captured answer; nothing is counted",
     "verb_tamper_validator": _NEVER,
     "verbose_error_validator": _ONE_PROBE,
     "web_cache_poisoning_validator": _NEVER,
@@ -279,11 +279,9 @@ class RateLimitImpactTests(unittest.TestCase):
         self.assertEqual(_counts(result), (0, 0, ""))
 
 
-# ---------------------------------------------------------------- header injection / takeover
+# ---------------------------------------------------------------- header injection
 from harness.validators.header_injection_validator import (  # noqa: E402
     HeaderInjectionTestResult, HeaderInjectionValidator)
-from harness.validators.subdomain_takeover_validator import (  # noqa: E402
-    SubdomainTakeoverValidator, TakeoverTestResult)
 
 
 class ProbeSetImpactTests(unittest.TestCase):
@@ -307,26 +305,6 @@ class ProbeSetImpactTests(unittest.TestCase):
 
     def test_header_injection_negative_measures_nothing(self):
         result = self._header_injection([(False, ""), (False, "")])
-        self.assertEqual(result.status, "not_confirmed", result.summary)
-        self.assertEqual(_counts(result), (0, 0, ""))
-
-    def _takeover(self, outcomes):
-        leg = SubdomainTakeoverValidator(run_context=object())
-        checks = [TakeoverTestResult(f"Fingerprint: h{i}", not v, "high" if v else "low", "d", "e",
-                                     vulnerable=v, failure=f)
-                  for i, (v, f) in enumerate(outcomes)]
-        with patch.object(leg, "_extract_candidate_hostnames", return_value=[f"h{i}" for i in range(len(checks))]), \
-                patch.object(leg, "_check_fingerprint", AsyncMock(side_effect=checks)):
-            return asyncio.run(leg.validate(_finding("subdomain_takeover"),
-                                            HttpExchange(url="http://127.0.0.1/", method="GET")))
-
-    def test_takeover_counts_matched_of_answered_hosts(self):
-        result = self._takeover([(True, ""), (False, ""), (False, "timeout")])
-        self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertEqual(_counts(result), (1, 2, MEASURED["subdomain_takeover_validator"]))
-
-    def test_takeover_negative_measures_nothing(self):
-        result = self._takeover([(False, ""), (False, "")])
         self.assertEqual(result.status, "not_confirmed", result.summary)
         self.assertEqual(_counts(result), (0, 0, ""))
 

@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 
 from harness import plane_arms as pa
+from harness import store
 from harness import test_plane_arms
 from harness.test_plane_observations import _runs
 
@@ -189,18 +190,66 @@ class SubdomainTakeoverJudgeTests(unittest.TestCase):
 
 
 class CollaboratorRouteTests(unittest.TestCase):
-    """The route passes the live active flag: an interaction from a passive run is refused."""
+    """The route judges under the policy stored with the plan's dispatch, not
+    the live active flag when the observation arrives."""
 
     setUp = test_plane_arms.ArmRouteBase.setUp
     _run = test_plane_arms.ArmRouteBase._run
+    CAP = "controlled_callback_probe"
 
-    def test_live_policy_decides_active_mode(self):
-        passive = self._run("oob-passive", "controlled_callback_probe", "ssrf", collaborator=_oob())
+    def _set_active(self, on: bool) -> None:
+        self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=on)
+
+    def _dispatch(self, plan_id: str) -> str:
+        store.persist_retry_plan(test_plane_arms._plan(plan_id, self.CAP, "ssrf"))
+        reply = self.client.post(f"/test-plans/{plan_id}/dispatch", json={"source_exchange_hash": "hash-obs"})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()["dispatch_nonce"]
+
+    def _observe(self, plan_id: str, nonce: str):
+        return self.client.post(f"/test-plans/{plan_id}/observations", json={
+            "dispatch_nonce": nonce, "executor": f"burp:{self.CAP}", "source_exchange_hash": "hash-obs",
+            "collaborator": _oob()})
+
+    def test_dispatch_policy_decides_active_mode(self):
+        passive = self._run("oob-passive", self.CAP, "ssrf", collaborator=_oob())
         self.assertEqual(passive["status"], "invalid")
-        self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
-        active = self._run("oob-active", "controlled_callback_probe", "ssrf", collaborator=_oob())
+        self._set_active(True)
+        active = self._run("oob-active", self.CAP, "ssrf", collaborator=_oob())
         self.assertEqual(active["status"], "supported", active)
         self.assertEqual(_runs("oob-active"), [("supported", 0)])
+
+    def test_dispatched_passive_then_switched_active_is_still_refused(self):
+        nonce = self._dispatch("oob-p2a")
+        self._set_active(True)
+        reply = self._observe("oob-p2a", nonce)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["status"], "invalid")
+        self.assertIn("passive", reply.json()["summary"])
+        self.assertEqual(_runs("oob-p2a"), [("invalid", 0)])
+
+    def test_dispatched_active_then_switched_off_is_judged_active(self):
+        self._set_active(True)
+        nonce = self._dispatch("oob-a2p")
+        self._set_active(False)
+        reply = self._observe("oob-a2p", nonce)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["status"], "supported", reply.json())
+        self.assertEqual(_runs("oob-a2p"), [("supported", 0)])
+
+    def test_unknown_plan_is_refused(self):
+        self._set_active(True)
+        reply = self._observe("oob-nowhere", "nonce")
+        self.assertNotEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(_runs("oob-nowhere"), [])
+
+    def test_undispatched_plan_is_refused_and_judged_passive(self):
+        self._set_active(True)
+        store.persist_retry_plan(test_plane_arms._plan("oob-undispatched", self.CAP, "ssrf"))
+        self.assertIsNone(store.plane_dispatch_policy("oob-undispatched"))
+        reply = self._observe("oob-undispatched", "nonce")
+        self.assertNotEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(_runs("oob-undispatched"), [])
 
     def test_identity_pool_arm_posts_observations(self):
         reply = self._run("pool-1", "cross_identity_compare", "idor",
@@ -208,6 +257,21 @@ class CollaboratorRouteTests(unittest.TestCase):
                                             "candidate": _probe(200, PROTECTED), "attempt": _probe(200, PROTECTED),
                                             "anon": _probe(401, DENIED)})
         self.assertEqual((reply["status"], reply["confirmed"]), ("confirmed", True))
+
+
+
+class PlaneDispatchPolicyStoreTests(unittest.TestCase):
+    setUp = test_plane_arms.ArmRouteBase.setUp
+
+    def test_getter_returns_the_policy_stored_with_the_latest_dispatch(self):
+        self.assertIsNone(store.plane_dispatch_policy("never-stored"))
+        store.persist_retry_plan(test_plane_arms._plan("pol-1", "controlled_callback_probe", "ssrf"))
+        self.assertIsNone(store.plane_dispatch_policy("pol-1"))
+        ok, _, _ = store.issue_plane_dispatch("pol-1", "hash-obs", {"active_enabled": False, "request_budget": 3})
+        self.assertTrue(ok)
+        self.assertEqual(store.plane_dispatch_policy("pol-1"), {"active_enabled": False, "request_budget": 3})
+        store.issue_plane_dispatch("pol-1", "hash-obs", {"active_enabled": True})
+        self.assertEqual(store.plane_dispatch_policy("pol-1"), {"active_enabled": True})
 
 
 if __name__ == "__main__":
