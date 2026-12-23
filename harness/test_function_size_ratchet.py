@@ -43,7 +43,6 @@ OVER_LIMIT: dict[str, int] = {
     "orchestrator_review.py:review_captured_exchanges": 105,
     "orchestrator_review.py:_review_captured_exchanges": 148,
     "orchestrator_review.py:universal_header_audit": 130,
-    "pivot_memory.py:integrate": 116,
     "prompt_budget.py:fit_agent_prompts": 133,
     "prompt_validator.py:PromptValidator._validate_prompt": 136,
     "scope_discovery.py:discover_from_scope_change": 113,

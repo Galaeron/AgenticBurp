@@ -183,11 +183,7 @@ async def integrate(
     )
 
     # 1. PAUSE -- hold as unconfirmed. An active agent's finding is a hypothesis.
-    held: list[Finding] = []
-    for f in getattr(result, "findings", []) or []:
-        if f.confirmed:
-            f = f.model_copy(update={"confirmed": False})
-        held.append(f)
+    held = _held_findings(result)
     outcome.held_findings = held
     # knowledge.retrieve reads stored notes from SQLite: off the event loop.
     outcome.grounding = await asyncio.to_thread(_grounding, result, exchange)
@@ -207,35 +203,64 @@ async def integrate(
 
     # 3. REMEMBER -- persist into the host's accumulated history.
     if persist:
-        # Only the plans whose stored row is THIS capture's are reviewed: a plan id
-        # another capture of the request (differing only in a cache-buster
-        # parameter) already stored is that capture's row, and dispatching it here
-        # would bind this capture's results to it (store.persist_test_plans).
-        own_plans = (await asyncio.to_thread(store.persist_test_plans, exchange,
-                                             outcome.validation_plans)
-                     if outcome.validation_plans else [])
-        if review is not None:
-            try:
-                await review(held, own_plans)
-            except Exception as e:  # boundary: review is additive -- never lose the findings
-                log.warning("pivot_memory: review of %s failed: %s", outcome.agent, e)
-        # A held finding the review left unbound, on an issue this run already
-        # proved, joins that issue rather than standing beside it as a duplicate.
-        try:
-            rows = await asyncio.to_thread(store.all_host_findings, exchange.url)
-            outcome.attached = attach_to_proven_issues(held, exchange, rows, run_id=run_id)
-        except Exception as e:  # boundary: binding is additive -- never lose the findings
-            log.warning("pivot_memory: attaching %s to proven issues failed: %s", outcome.agent, e)
-        await asyncio.to_thread(
-            store.persist_findings, exchange, outcome.agent, held, model, "", run_id=run_id,
-        )
-        outcome.remembered = True
+        await _remember(outcome, exchange, model=model, review=review, run_id=run_id)
 
     # 4. COMBINE + PIVOT over the host's (now-updated) full history.
     host_findings = await asyncio.to_thread(store.all_host_findings, exchange.url)
     non_chain = [f for f in host_findings
                  if not f["vulnerability_class"].startswith("potential-attack-chain:")]
+    outcome.chains = await _new_chains(exchange, non_chain, persist=persist, run_id=run_id)
+    outcome.pivot_hints = _forward_pivots(held, exchange, non_chain)
 
+    log.info("pivot_memory: integrated %s -- held=%d plans=%d chains=%d pivots=%d",
+             outcome.agent, len(held), len(outcome.validation_plans),
+             len(outcome.chains), len(outcome.pivot_hints))
+    return outcome
+
+
+def _held_findings(result: "IterativeResult") -> list[Finding]:
+    """The result's findings, each held as unconfirmed."""
+    held: list[Finding] = []
+    for f in getattr(result, "findings", []) or []:
+        if f.confirmed:
+            f = f.model_copy(update={"confirmed": False})
+        held.append(f)
+    return held
+
+
+async def _remember(outcome: IntegrationOutcome, exchange: HttpExchange, *,
+                    model: str, review, run_id: str) -> None:
+    """Persist the plans, review them, bind held findings to proven issues, persist the findings."""
+    held = outcome.held_findings
+    # Only the plans whose stored row is THIS capture's are reviewed: a plan id
+    # another capture of the request (differing only in a cache-buster
+    # parameter) already stored is that capture's row, and dispatching it here
+    # would bind this capture's results to it (store.persist_test_plans).
+    own_plans = (await asyncio.to_thread(store.persist_test_plans, exchange,
+                                         outcome.validation_plans)
+                 if outcome.validation_plans else [])
+    if review is not None:
+        try:
+            await review(held, own_plans)
+        except Exception as e:  # boundary: review is additive -- never lose the findings
+            log.warning("pivot_memory: review of %s failed: %s", outcome.agent, e)
+    # A held finding the review left unbound, on an issue this run already
+    # proved, joins that issue rather than standing beside it as a duplicate.
+    try:
+        rows = await asyncio.to_thread(store.all_host_findings, exchange.url)
+        outcome.attached = attach_to_proven_issues(held, exchange, rows, run_id=run_id)
+    except Exception as e:  # boundary: binding is additive -- never lose the findings
+        log.warning("pivot_memory: attaching %s to proven issues failed: %s", outcome.agent, e)
+    await asyncio.to_thread(
+        store.persist_findings, exchange, outcome.agent, held, model, "", run_id=run_id,
+    )
+    outcome.remembered = True
+
+
+async def _new_chains(exchange: HttpExchange, non_chain: list[dict], *,
+                      persist: bool, run_id: str) -> list[Finding]:
+    """The chains detected over the host history that were not detected before (marked
+    and persisted when `persist`)."""
     chains: list[Finding] = []
     for f in chaining.detect(non_chain):
         signature = f.vulnerability_class.split(":", 1)[-1]
@@ -248,11 +273,14 @@ async def integrate(
     if chains and persist:
         await asyncio.to_thread(store.persist_findings, exchange, "chain_detector", chains,
                                 run_id=run_id)
-    outcome.chains = chains
+    return chains
 
-    # Forward pivots: what this finding is now "half of". Computed against the
-    # host history EXCLUDING the just-remembered findings themselves, so a
-    # finding doesn't count as its own chain partner.
+
+def _forward_pivots(held: list[Finding], exchange: HttpExchange,
+                    non_chain: list[dict]) -> list[dict]:
+    """Forward pivots: what each held finding is now "half of". Computed against the
+    host history EXCLUDING the just-remembered findings themselves, so a
+    finding doesn't count as its own chain partner."""
     remembered_urls_classes = {(exchange.url, f.vulnerability_class) for f in held}
     prior = [f for f in non_chain
              if (f["url"], f["vulnerability_class"]) not in remembered_urls_classes]
@@ -264,9 +292,4 @@ async def integrate(
             if key not in seen:
                 seen.add(key)
                 hints.append(h)
-    outcome.pivot_hints = hints
-
-    log.info("pivot_memory: integrated %s -- held=%d plans=%d chains=%d pivots=%d",
-             outcome.agent, len(held), len(outcome.validation_plans),
-             len(chains), len(hints))
-    return outcome
+    return hints
