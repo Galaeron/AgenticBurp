@@ -30,7 +30,6 @@ OVER_LIMIT: dict[str, int] = {
     # Frozen migration data: the first schema, kept verbatim.
     "store_migrations.py:_m1_baseline": 261,
     # Not split yet.
-    "agents/base_agent.py:BaseAgent._user_prompt": 124,
     "browser_driver.py:PlaywrightDriver.visit": 127,
     "browser_driver.py:PlaywrightDriver.spa_views": 138,
     "config_schema.py:resolve_operating_profile": 103,
