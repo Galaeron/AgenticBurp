@@ -45,7 +45,6 @@ OVER_LIMIT: dict[str, int] = {
     "orchestrator_review.py:universal_header_audit": 130,
     "prompt_budget.py:fit_agent_prompts": 133,
     "prompt_validator.py:PromptValidator._validate_prompt": 136,
-    "scope_discovery.py:discover_from_scope_change": 113,
     "tool_runner.py:run_process": 112,
     "tool_runner.py:run": 103,
     "validators/api_security_validator.py:ApiSecurityValidator._probe_exposure": 146,
