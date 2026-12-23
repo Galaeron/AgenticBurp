@@ -18,6 +18,11 @@ from harness.models import HttpExchange
 from harness.run_context import RunContext, TargetTransport, standalone_context
 from harness.validators.http_request_smuggling_validator import HttpRequestSmugglingValidator
 
+
+def _unmarked(headers: dict) -> dict:
+    """`headers` without the traffic marker every run send carries (traffic_marker)."""
+    return {k: v for k, v in headers.items() if k.lower() != "x-harness-run"}
+
 _STOP = {"action": "stop", "verdict": "not_found", "thought": "done"}
 
 
@@ -160,7 +165,7 @@ class TransportHeaderFilterTests(unittest.IsolatedAsyncioTestCase):
     async def test_transport_drops_controlled_headers_by_default(self):
         outcome, net = await self._send()
         self.assertEqual(len(net.sent), 1)
-        self.assertEqual(net.sent[0][2], {"X-Keep": "1"})
+        self.assertEqual(_unmarked(net.sent[0][2]), {"X-Keep": "1"})
 
     async def test_negative_control_without_the_filter_the_headers_go_out(self):
         with patch.object(rc, "_drop_transport_controlled", lambda h, allow_framing: dict(h)):
@@ -169,7 +174,7 @@ class TransportHeaderFilterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_per_call_opt_in_keeps_framing_but_never_host_or_proxy(self):
         _, net = await self._send(allow_framing_headers=True)
-        sent = {k.strip().lower() for k in net.sent[0][2]}
+        sent = {k.strip().lower() for k in _unmarked(net.sent[0][2])}
         self.assertEqual(sent, {"connection", "keep-alive", "transfer-encoding",
                                 "content-length", "te", "upgrade", "x-keep"})
 
@@ -184,7 +189,7 @@ class TransportHeaderFilterTests(unittest.IsolatedAsyncioTestCase):
                 headers={"Proxy-Authorization": "Basic eA==", "X-Keep": "1"})
         await ctx.aclose()
         self.assertEqual(len(net.sent), 1)
-        self.assertEqual({k.lower() for k in net.sent[0][2]}, {"x-keep"})
+        self.assertEqual({k.lower() for k in _unmarked(net.sent[0][2])}, {"x-keep"})
 
     def test_opt_in_is_not_reachable_from_the_agent_path(self):
         """The agent sends only through send_creds(), which has no opt-in."""
