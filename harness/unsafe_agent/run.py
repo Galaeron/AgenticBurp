@@ -85,6 +85,8 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     (stored-exchange keys) the agent may replay; `model` a local model
     (loop.LocalModel or any object with `name` and `complete`). Without
     `run_context` a run is built for the pinned host alone and closed after.
+    `limits`: a gates.Limits, or a mapping of budgets over the configured
+    `unsafe_agent.limits` (gates.Limits.from_settings; None = those settings).
     `mode`: single (one loop), wave (the top agent may start bounded waves,
     their agents one at a time), parallel (the same, agents concurrent). `approver(tool, args)` answers the
     dangerous-tool confirmations (or `approver.ask(request)`); without one they are refused. With
@@ -127,7 +129,9 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     loaded = config_model.build_config(config)
     config = loaded.data
     target = precondition.admit(loaded, target_url, getattr(model, "name", ""), now=now)
-    limits = limits if isinstance(limits, Limits) else Limits.from_mapping(limits)
+    if not isinstance(limits, Limits):
+        limits = (Limits.from_mapping(limits) if resume is not None
+                  else Limits.from_settings(loaded, limits))
     notes: list[str] = []
     if resume is not None:
         traffic = operations.restore_traffic(target, resume.exchanges)

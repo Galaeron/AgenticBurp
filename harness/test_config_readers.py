@@ -28,10 +28,7 @@ from harness import config_model
 HARNESS = Path(__file__).resolve().parent
 
 # Dotted field path -> why nothing reads it.
-UNREAD_ALLOWLIST: dict[str, str] = {
-    "server.require_read_auth": "server_app._require_read_auth always requires the token on "
-                                "sensitive reads; the flag is no longer consulted",
-}
+UNREAD_ALLOWLIST: dict[str, str] = {}
 
 
 def _models_in(annotation) -> list[type[BaseModel]]:
@@ -106,7 +103,14 @@ class ConfigReaderRatchetTests(unittest.TestCase):
         fields = {".".join(path) for path in typed_fields()}
         self.assertIn("ollama.rate_limit.calls_per_minute", fields)
         self.assertIn("agents.enabled", fields)
-        self.assertIn("server.require_read_auth", fields)
+        self.assertIn("unsafe_agent.limits.max_sends", fields)
+
+    def test_the_removed_read_auth_flag_is_an_unknown_key(self):
+        from harness import config_model
+        self.assertNotIn("server.require_read_auth", {".".join(p) for p in typed_fields()})
+        with self.assertRaises(config_model.ConfigError) as caught:
+            config_model.build_config({"server": {"require_read_auth": True}})
+        self.assertIn("server.require_read_auth: unknown key", "\n".join(caught.exception.problems))
 
 
 if __name__ == "__main__":

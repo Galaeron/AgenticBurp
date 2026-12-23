@@ -14,10 +14,16 @@ also carry the shared active-traffic dependency.
 
 What a route may set. Start names the target URL, the capture source (the
 exchanges of an earlier run of this server, or captured exchanges in the
-body), the mode, a local model and limits no higher than the agent's own
-caps (`gates.Limits` defaults); nothing else. No route sets a host, a
-scope, a phase or a budget above those caps. The actor of an approval answer is
-the authenticated credential, never a body field (bodies refuse unknown keys).
+body), the mode, a local model and the run's own limits (any value above
+zero, over the server's limits); nothing else. No route sets a host, a scope
+or a phase. The actor of an approval answer is the authenticated credential,
+never a body field (bodies refuse unknown keys).
+
+Limits. The server's limits are the configured `unsafe_agent.limits` with any
+change made through POST /settings (set_limits) over them; each change is
+logged with its source and copied into every run live at the time
+(`limit_changes` in its status). A change applies to the next run: a live run
+keeps the limits it started with.
 """
 from __future__ import annotations
 
@@ -33,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel as _BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel as _BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt
 
 from harness import security, tool_runner_tags
 from harness.models import HttpExchange
@@ -45,8 +51,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("harness.server")
 
 PREFIX = "/unsafe-agent/runs"
-# The limits a request may lower; the wrap-up reserve stays the agent's own.
+# The limits a request may set; the wrap-up reserve stays the agent's own.
 LIMIT_NAMES = ("max_turns", "max_tokens", "max_sends", "wall_clock_seconds", "recon_steps")
+_MAX_LIMIT_CHANGES = 200
 _MAX_RUNNING = 1
 _RUNNING = "running"
 
@@ -63,7 +70,8 @@ class UnsafeAgentStartRequest(_Body):
     exchanges: list[HttpExchange] = Field(default_factory=list, max_length=2000)
     mode: Literal["single", "wave", "parallel"] = "single"
     model: str = ""
-    limits: dict[str, float] = Field(default_factory=dict)
+    # The run's own limits over the server's (any value above zero).
+    limits: dict[str, StrictInt | StrictFloat] = Field(default_factory=dict)
 
 
 class UnsafeAgentAnswer(_Body):
@@ -92,11 +100,20 @@ class AgentRun:
     error: str = ""
     pause_file: str = ""
     attempts: list[str] = field(default_factory=list)
+    limit_changes: list[dict] = field(default_factory=list)
     started_at: float = field(default_factory=_time.time)
     finished_at: float | None = None
 
 
 _RUNS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_LIMITS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+@dataclass
+class LimitSettings:
+    """The server's runtime changes to the configured limits, and their log."""
+    values: dict[str, float] = field(default_factory=dict)
+    changes: list[dict] = field(default_factory=list)
 
 
 def runs_of(srv: HarnessServer) -> dict[str, AgentRun]:
@@ -148,22 +165,74 @@ def actor_of(srv: HarnessServer, authorization: str | None) -> str:
 
 # -- start inputs ------------------------------------------------------------
 
-def limits_of(values: dict[str, float]) -> Any:
-    """The run's Limits: each named budget at most the agent's cap, above zero."""
+def _limit_values(values: dict[str, float], *, where: str) -> dict[str, float]:
+    """`values` checked: known budget names, each a number above zero (no upper
+    bound); whole-number budgets must be whole. 422 otherwise."""
     from harness.unsafe_agent.gates import Limits
-    caps = Limits()
     unknown = sorted(set(values) - set(LIMIT_NAMES))
     if unknown:
-        raise HTTPException(status_code=422, detail=f"limits may set only {list(LIMIT_NAMES)}, "
+        raise HTTPException(status_code=422, detail=f"{where} may set only {list(LIMIT_NAMES)}, "
                                                     f"not {unknown}")
-    out = {}
+    out: dict[str, float] = {}
     for name, value in values.items():
-        cap = getattr(caps, name)
-        if not 0 < value <= cap:
+        kind = type(getattr(Limits(), name))
+        if (isinstance(value, bool) or not isinstance(value, (int, float)) or value != value
+                or value in (float("inf"), float("-inf")) or value <= 0
+                or (kind is int and value != int(value))):
+            what = "a whole number" if kind is int else "a number"
             raise HTTPException(status_code=422,
-                                detail=f"limits.{name} must be above 0 and at most {cap}")
-        out[name] = type(cap)(value)
-    return dataclasses.replace(caps, **out)
+                                detail=f"{where}.{name} must be {what} above 0")
+        out[name] = kind(value)
+    return out
+
+
+def limit_settings(srv: HarnessServer) -> LimitSettings:
+    """The runtime limit changes `srv` holds (per server, in memory)."""
+    return _LIMITS.setdefault(srv, LimitSettings())
+
+
+def server_limits(srv: HarnessServer) -> Any:
+    """The limits a run starts with: the configured `unsafe_agent.limits` with
+    the runtime changes over them."""
+    from harness.unsafe_agent.gates import Limits
+    return Limits.from_settings(srv.loaded_config, limit_settings(srv).values)
+
+
+def limits_state(srv: HarnessServer) -> dict:
+    """The effective limits, the configured ones and the change log (GET /settings)."""
+    from harness.unsafe_agent.gates import Limits
+    configured = Limits.from_settings(srv.loaded_config)
+    effective = server_limits(srv)
+    return {"limits": {n: getattr(effective, n) for n in LIMIT_NAMES},
+            "configured": {n: getattr(configured, n) for n in LIMIT_NAMES},
+            "changes": [dict(e) for e in limit_settings(srv).changes]}
+
+
+def set_limits(srv: HarnessServer, values: dict[str, float], *, source: str = "settings") -> dict:
+    """Change the server's limits for the next run (422 on a bad value). The
+    change is logged with `source` and copied into every live run; returns
+    limits_state."""
+    checked = _limit_values(values, where="unsafe_agent.limits")
+    store = limit_settings(srv)
+    previous = {n: getattr(server_limits(srv), n) for n in LIMIT_NAMES}
+    store.values.update(checked)
+    current = {n: getattr(server_limits(srv), n) for n in LIMIT_NAMES}
+    changed = {n: current[n] for n in LIMIT_NAMES if current[n] != previous[n]}
+    if changed:
+        event = {"at": _time.time(), "source": source, "limits": changed,
+                 "previous": {n: previous[n] for n in changed}}
+        store.changes.append(event)
+        del store.changes[:-_MAX_LIMIT_CHANGES]
+        for run in runs_of(srv).values():
+            if run.status == _RUNNING:
+                run.limit_changes.append(dict(event))
+        log.info("unsafe agent limits changed by %s: %s", source, changed)
+    return limits_state(srv)
+
+
+def limits_of(srv: HarnessServer, values: dict[str, float]) -> Any:
+    """A run's Limits: the server's limits with the start body's own over them."""
+    return dataclasses.replace(server_limits(srv), **_limit_values(values, where="limits"))
 
 
 def _captured(srv: HarnessServer, req: UnsafeAgentStartRequest) -> list[dict]:
@@ -275,6 +344,8 @@ def view(run: AgentRun) -> dict:
             tiers[lead.get("state", "")] = tiers.get(lead.get("state", ""), 0) + 1
     return {"run_id": run.run_id, "status": run.status, "target": run.target_url,
             "mode": run.mode, "model": run.model, "unsafe_mode": True,
+            "limits": dataclasses.asdict(run.limits) if run.limits is not None else None,
+            "limit_changes": list(run.limit_changes),
             "agent_run_ids": list(run.attempts) or ([live["agent_run_id"]] if live else []),
             "phase": live.get("phase"), "budgets": result.get("budgets") or live.get("budgets"),
             "pause": live.get("pause") if run.status in (_RUNNING, "paused") else None,
@@ -294,7 +365,7 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         """Start an unsafe agent run against the acknowledged target."""
         from harness.unsafe_agent import approvals, operations
         _admit(srv, req.target_url, authorization)
-        limits = limits_of(req.limits)
+        limits = limits_of(srv, req.limits)
         name = _model_name(srv, req.model)
         captured = _captured(srv, req)
         _require_capacity(srv)

@@ -5,9 +5,12 @@ steer -> pause -> resume -> cancel.
 Refusals: unsafe mode off, an acknowledgement not valid yet, another target
 than the acknowledged one, no token; each refused run sends nothing to the
 target. A body cannot name a host, scope, phase or actor (unknown keys are
-refused) and its limits cannot pass the agent's caps. Negative controls: the
-same start with the acknowledged target and valid limits is admitted; an
-approver that records no answerer keeps its own name in the gate log.
+refused) and its limits must be above zero (there is no upper bound). The
+server's limits: the configured `unsafe_agent.limits`, changed at run time by
+POST /settings for the next run (logged, copied into live runs), and a start
+body's own limits over them. Negative controls: the same start with the
+acknowledged target and valid limits is admitted; an approver that records no
+answerer keeps its own name in the gate log.
 
 Fakes and loopback only: a scripted fake model, an owned 127.0.0.1 target, a
 temporary store and output folder; nothing leaves the process's host.
@@ -199,13 +202,13 @@ class StartInputTests(_Fixture):
             self.assertEqual(client.post(PREFIX, json=self.start_body()).status_code, 401)
             self.assertEqual(client.get(f"{PREFIX}/x").status_code, 401)
 
-    def test_a_body_cannot_set_host_scope_phase_or_budgets_past_the_caps(self):
+    def test_a_body_cannot_set_host_scope_phase_or_bad_budgets(self):
         bad = [{"host": "evil.test"}, {"allowed_hosts": ["evil.test"]}, {"phase": "active"},
-               {"actor": "someone"}, {"limits": {"max_sends": Limits().max_sends + 1}},
-               {"limits": {"max_turns": Limits().max_turns + 1}},
-               {"limits": {"wall_clock_seconds": Limits().wall_clock_seconds * 2}},
+               {"actor": "someone"}, {"limits": {"max_turns": 2.5}},
+               {"limits": {"max_sends": "100"}}, {"limits": {"max_sends": True}},
                {"limits": {"wrap_up_turns": 0}}, {"limits": {"max_tokens": 0}},
-               {"limits": {"max_sends": -1}}, {"mode": "swarm"},
+               {"limits": {"max_sends": -1}}, {"limits": {"wall_clock_seconds": -0.5}},
+               {"mode": "swarm"},
                {"capture_run_id": "abc"},   # two capture sources
                {"exchanges": []},           # no capture source
                {"exchanges": [dict(self.capture, url="http://other.test/x")]}]
@@ -217,12 +220,17 @@ class StartInputTests(_Fixture):
         self.assertEqual(routes.runs_of(self.srv), {})
         self.assertEqual(_Handler.hits, [])
 
-    def test_limits_at_or_below_the_caps_are_kept(self):
-        caps = Limits()
-        self.assertEqual(routes.limits_of({"max_sends": caps.max_sends}), caps)
-        lowered = routes.limits_of({"max_turns": 5, "recon_steps": 2})
+    def test_a_run_sets_its_own_limits_over_the_servers_with_no_upper_bound(self):
+        defaults = Limits()
+        self.assertEqual(routes.limits_of(self.srv, {}), defaults)
+        lowered = routes.limits_of(self.srv, {"max_turns": 5, "recon_steps": 2})
         self.assertEqual((lowered.max_turns, lowered.recon_steps, lowered.max_sends),
-                         (5, 2, caps.max_sends))
+                         (5, 2, defaults.max_sends))
+        raised = routes.limits_of(self.srv, {"max_sends": 10**9, "wall_clock_seconds": 86400 * 30,
+                                             "max_turns": 40.0})
+        self.assertEqual((raised.max_sends, raised.wall_clock_seconds, raised.max_turns),
+                         (10**9, 86400.0 * 30, 40))
+        self.assertIsInstance(raised.max_turns, int)
 
     def test_a_cloud_model_is_refused(self):
         with auth_client(self.app) as client:
@@ -324,6 +332,105 @@ class FlowTests(_Fixture):
             self.assertEqual(client.post(PREFIX, json=self.start_body()).status_code, 409)
             client.post(f"{PREFIX}/{first}/cancel")
             self.wait_for(client, first, lambda v: v["status"] == "cancelled", "the cancel")
+
+
+class LimitDefaultsTests(unittest.TestCase):
+    def test_the_defaults_are_todays_values_and_equal_the_dataclass(self):
+        from harness import config_model
+        configured = Limits.from_settings(config_model.build_config({}))
+        self.assertEqual(configured, Limits())
+        self.assertEqual((configured.max_turns, configured.max_tokens, configured.max_sends,
+                          configured.wall_clock_seconds, configured.recon_steps),
+                         (40, 400_000, 500, 1800.0, 12))
+
+    def test_the_config_refuses_zero_and_negative_but_takes_any_large_value(self):
+        from harness import config_model
+        for bad in ({"max_sends": 0}, {"max_turns": -1}, {"wall_clock_seconds": 0.0},
+                    {"wall_clock_seconds": float("nan")}, {"max_tokens": 1.5}, {"bogus": 1}):
+            with self.subTest(bad=bad), self.assertRaises(config_model.ConfigError):
+                config_model.build_config({"unsafe_agent": {"limits": bad}})
+        big = config_model.build_config({"unsafe_agent": {"limits": {
+            "max_sends": 10**12, "wall_clock_seconds": 10**9}}})
+        limits = Limits.from_settings(big)
+        self.assertEqual((limits.max_sends, limits.wall_clock_seconds), (10**12, 10**9))
+
+    def test_a_run_mapping_is_laid_over_the_configured_limits(self):
+        cfg = {"unsafe_agent": {"limits": {"max_sends": 77}}}
+        self.assertEqual(Limits.from_settings(cfg, {"max_turns": 3}).max_sends, 77)
+        self.assertEqual(Limits.from_settings(cfg, {"max_sends": 9}).max_sends, 9)
+        for bad in ({"max_sends": 0}, {"recon_steps": -2}, {"nope": 1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                Limits.from_settings(cfg, bad)
+
+
+class ConfiguredLimitsTests(_Fixture):
+    config = {**_config(), "unsafe_agent": {"limits": {"max_sends": 77, "max_turns": 9}}}
+
+    def test_the_configured_limits_are_reported_and_used(self):
+        with auth_client(self.app) as client:
+            state = client.get("/settings").json()["unsafe_agent"]
+        self.assertEqual(state["limits"]["max_sends"], 77)
+        self.assertEqual(state["configured"], state["limits"])
+        self.assertEqual(state["changes"], [])
+        self.assertEqual((routes.limits_of(self.srv, {}).max_sends,
+                          routes.limits_of(self.srv, {}).max_turns), (77, 9))
+
+
+class SettingsLimitsTests(_Fixture):
+    def test_post_settings_refuses_zero_negative_and_unknown_with_422(self):
+        bad = [{"max_sends": 0}, {"max_turns": -3}, {"wall_clock_seconds": 0},
+               {"max_tokens": 1.5}, {"max_sends": "10"}, {"wrap_up_turns": 1}, {"bogus": 1}]
+        with auth_client(self.app) as client:
+            for limits in bad:
+                with self.subTest(limits=limits):
+                    r = client.post("/settings", json={"unsafe_agent": {"limits": limits}})
+                    self.assertEqual(r.status_code, 422, r.text)
+            state = client.get("/settings").json()["unsafe_agent"]
+        self.assertEqual(state["limits"], state["configured"])
+        self.assertEqual(state["changes"], [])
+
+    def test_post_settings_without_auth_is_refused(self):
+        with auth_client(self.app, authorized=False) as client:
+            r = client.post("/settings", json={"unsafe_agent": {"limits": {"max_sends": 5}}})
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(routes.limit_settings(self.srv).values, {})
+
+    def test_a_change_is_logged_copied_into_the_live_run_and_used_by_the_next(self):
+        big = 5_000_000   # no upper bound
+        with auth_client(self.app) as client:
+            first = client.post(PREFIX, json=self.start_body()).json()["run_id"]
+            self.wait_for(client, first, lambda v: v["pending_approvals"] == 1, "the confirmation")
+            with self.assertLogs("harness.server", "INFO") as logs:
+                r = client.post("/settings", json={"unsafe_agent": {"limits": {
+                    "max_sends": big, "wall_clock_seconds": 7200}}})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertIn("changed by settings", "\n".join(logs.output))
+            changed = r.json()["unsafe_agent"]
+            self.assertEqual((changed["limits"]["max_sends"], changed["limits"]["wall_clock_seconds"]),
+                             (big, 7200.0))
+            self.assertEqual(changed["configured"]["max_sends"], 500)
+            event = changed["changes"][-1]
+            self.assertEqual((event["source"], event["limits"], event["previous"]),
+                             ("settings", {"max_sends": big, "wall_clock_seconds": 7200.0},
+                              {"max_sends": 500, "wall_clock_seconds": 1800.0}))
+            live = client.get(f"{PREFIX}/{first}").json()
+            self.assertEqual(live["limit_changes"], [event])
+            self.assertEqual(live["limits"]["max_sends"], 20)   # a live run keeps its limits
+            self.assertEqual(live["budgets"]["sends"][1], 20)
+            self.assertEqual(client.get("/settings").json()["unsafe_agent"]["limits"]["max_sends"], big)
+            # Setting the same value again changes nothing and logs nothing.
+            client.post("/settings", json={"unsafe_agent": {"limits": {"max_sends": big}}})
+            self.assertEqual(len(client.get("/settings").json()["unsafe_agent"]["changes"]), 1)
+            client.post(f"{PREFIX}/{first}/cancel")
+            self.wait_for(client, first, lambda v: v["status"] == "cancelled", "the cancel")
+            second = client.post(PREFIX, json=self.start_body(limits={})).json()
+            self.assertEqual((second["limits"]["max_sends"], second["limits"]["wall_clock_seconds"]),
+                             (big, 7200.0))
+            self.assertEqual(second["limit_changes"], [])
+            own = routes.limits_of(self.srv, {"max_sends": 3})
+            self.assertEqual((own.max_sends, own.wall_clock_seconds), (3, 7200.0))
+            client.post(f"{PREFIX}/{second['run_id']}/cancel")
+            self.wait_for(client, second["run_id"], lambda v: v["status"] == "cancelled", "the cancel")
 
 
 class ContractTests(unittest.TestCase):

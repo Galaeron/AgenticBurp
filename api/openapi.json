@@ -3807,6 +3807,16 @@
             ],
             "title": "Throttle Rps"
           },
+          "unsafe_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_UnsafeAgentSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "validators": {
             "anyOf": [
               {
@@ -4447,7 +4457,14 @@
           },
           "limits": {
             "additionalProperties": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
             },
             "title": "Limits",
             "type": "object"
@@ -4953,6 +4970,86 @@
           }
         },
         "title": "_RetryBudgetSettings",
+        "type": "object"
+      },
+      "_UnsafeAgentLimits": {
+        "additionalProperties": false,
+        "properties": {
+          "max_sends": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Sends"
+          },
+          "max_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tokens"
+          },
+          "max_turns": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turns"
+          },
+          "recon_steps": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recon Steps"
+          },
+          "wall_clock_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Clock Seconds"
+          }
+        },
+        "title": "_UnsafeAgentLimits",
+        "type": "object"
+      },
+      "_UnsafeAgentSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/_UnsafeAgentLimits"
+          }
+        },
+        "required": [
+          "limits"
+        ],
+        "title": "_UnsafeAgentSettings",
         "type": "object"
       },
       "_ValidatorToggles": {
@@ -8460,7 +8557,7 @@
     },
     "/settings": {
       "get": {
-        "description": "Runtime-tunable settings the UI exposes: the global request throttle and\nthe default per-vulnerability retry budget. Reflects the live values, which\na request may have changed since startup.",
+        "description": "Runtime-tunable settings the UI exposes: the global request throttle,\nthe default per-vulnerability retry budget and the unsafe agent's limits.\nReflects the live values, which a request may have changed since startup.",
         "operationId": "get_settings_settings_get",
         "parameters": [
           {

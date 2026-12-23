@@ -253,6 +253,7 @@ class HarnessConfig(BaseModel):
     leg_self_test: LegSelfTestSettings
     engagement_terms: EngagementTermsSettings
     unsafe_mode: UnsafeModeSettings
+    unsafe_agent: UnsafeAgentSettings
 
 
 class IterativeAgentSettings(BaseModel):
@@ -366,7 +367,6 @@ class ServerSettings(BaseModel):
     auth_token: str | None
     allowed_hosts: list[Any]
     max_body_chars: int
-    require_read_auth: bool
     enable_wipe_endpoint: bool
     trusted_hosts: list[str] | None
 
@@ -417,6 +417,18 @@ class TransportTlsSettings(BaseModel):
     ca_bundle: str | None
     fixture_insecure_origins: list[str]
     fixture_insecure_reason: str | None
+
+
+class UnsafeAgentLimitsSettings(BaseModel):
+    max_turns: int
+    max_tokens: int
+    max_sends: int
+    wall_clock_seconds: int | float
+    recon_steps: int
+
+
+class UnsafeAgentSettings(BaseModel):
+    limits: UnsafeAgentLimitsSettings
 
 
 class UnsafeModeSettings(BaseModel):
@@ -639,6 +651,8 @@ def typed_section(name: Literal['engagement_terms'], values: dict[str, Any] | No
 @overload
 def typed_section(name: Literal['unsafe_mode'], values: dict[str, Any] | None = None) -> UnsafeModeSettings: ...
 @overload
+def typed_section(name: Literal['unsafe_agent'], values: dict[str, Any] | None = None) -> UnsafeAgentSettings: ...
+@overload
 def typed_section(name: str, values: dict[str, Any] | None = None) -> Any: ...
 @overload
 def section_from(name: Literal['operating_profile'], value: Any) -> str: ...
@@ -724,6 +738,8 @@ def section_from(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSetti
 def section_from(name: Literal['engagement_terms'], value: Any) -> EngagementTermsSettings: ...
 @overload
 def section_from(name: Literal['unsafe_mode'], value: Any) -> UnsafeModeSettings: ...
+@overload
+def section_from(name: Literal['unsafe_agent'], value: Any) -> UnsafeAgentSettings: ...
 @overload
 def section_from(name: str, value: Any) -> Any: ...
 @overload
@@ -811,6 +827,8 @@ def section_of(config: Any, name: Literal['engagement_terms']) -> EngagementTerm
 @overload
 def section_of(config: Any, name: Literal['unsafe_mode']) -> UnsafeModeSettings: ...
 @overload
+def section_of(config: Any, name: Literal['unsafe_agent']) -> UnsafeAgentSettings: ...
+@overload
 def section_of(config: Any, name: str) -> Any: ...
 @overload
 def section_types_only(name: Literal['operating_profile'], value: Any) -> str: ...
@@ -896,6 +914,8 @@ def section_types_only(name: Literal['leg_self_test'], value: Any) -> LegSelfTes
 def section_types_only(name: Literal['engagement_terms'], value: Any) -> EngagementTermsSettings: ...
 @overload
 def section_types_only(name: Literal['unsafe_mode'], value: Any) -> UnsafeModeSettings: ...
+@overload
+def section_types_only(name: Literal['unsafe_agent'], value: Any) -> UnsafeAgentSettings: ...
 @overload
 def section_types_only(name: str, value: Any) -> Any: ...
 @overload

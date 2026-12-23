@@ -894,6 +894,39 @@ public class HarnessClient {
         return postJson("/settings", body, shortTimeout());
     }
 
+    /** GET /settings -- the unsafe agent's limits block: {limits (effective: config plus
+     * runtime changes), configured, changes}. Throws when the harness is unreachable or
+     * reports no limits, so a caller never shows numbers the server did not just give. */
+    public com.google.gson.JsonObject unsafeAgentLimits() throws HarnessException {
+        return unsafeAgentBlock(getSettings());
+    }
+
+    /** POST /settings {"unsafe_agent": {"limits": ...}} -- change the server's unsafe agent
+     * limits for the next run (any value above zero; no upper bound). A 422 carries the
+     * server's reason. Returns the updated limits block. */
+    public com.google.gson.JsonObject setUnsafeAgentLimits(java.util.Map<String, Number> limits)
+            throws HarnessException {
+        java.util.Map<String, Object> body = java.util.Map.of("unsafe_agent", java.util.Map.of("limits", limits));
+        HttpRequest req = newRequestBuilder("/settings", shortTimeout())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(body))).build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() == 422) throw unsafeAgentRejection(422, resp.body());
+        if (resp.statusCode() != 200) throw httpFailure(resp.statusCode());
+        return unsafeAgentBlock(responseObject(resp.body()));
+    }
+
+    private static com.google.gson.JsonObject unsafeAgentBlock(com.google.gson.JsonObject settings)
+            throws HarnessException {
+        var block = settings == null ? null : settings.get("unsafe_agent");
+        if (block == null || !block.isJsonObject() || !block.getAsJsonObject().has("limits")
+                || !block.getAsJsonObject().get("limits").isJsonObject()) {
+            throw failed("malformed", "the harness reports no unsafe agent limits");
+        }
+        return block.getAsJsonObject();
+    }
+
     /** POST /identities/session-headers -- supply ANOTHER identity's real session
      * headers for cross-identity (Autorize-style) access-control testing. Held in
      * memory only server-side (never persisted or logged -- see identity_headers.py),

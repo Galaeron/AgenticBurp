@@ -37,7 +37,7 @@ import functools
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Annotated, Any, Optional, cast
 
 import yaml
 from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr,
@@ -51,6 +51,9 @@ LOCAL_CONFIG_PATH = HARNESS_DIR / "config.local.yaml"
 
 _Number = StrictInt | StrictFloat  # a float knob also takes a YAML integer (10 for 10.0)
 _Mapping = dict[str, Any]
+# A count or a duration that must be above zero, with no upper bound.
+_PositiveInt = Annotated[StrictInt, Field(gt=0)]
+_PositiveNumber = Annotated[StrictInt | StrictFloat, Field(gt=0, allow_inf_nan=False)]
 
 
 class ConfigError(ValueError):
@@ -213,6 +216,14 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
     # only with the engagement_terms acknowledgement (target, operator, start, end).
     "unsafe_mode.enabled": (StrictBool, False),
+    # The unsafe agent's run budgets (unsafe_agent.gates.Limits.from_settings). Any
+    # value above zero; the server's POST /settings changes them for the next run
+    # and a run's start body may set its own.
+    "unsafe_agent.limits.max_turns": (_PositiveInt, 40),
+    "unsafe_agent.limits.max_tokens": (_PositiveInt, 400_000),
+    "unsafe_agent.limits.max_sends": (_PositiveInt, 500),
+    "unsafe_agent.limits.wall_clock_seconds": (_PositiveNumber, 1800.0),
+    "unsafe_agent.limits.recon_steps": (_PositiveInt, 12),
     # Skip an agent whose class tested as a controlled negative on this host and
     # shape before (pattern_memory.known_negatives); each skip is reported. Off:
     # known negatives are only dispatched last.
@@ -325,10 +336,8 @@ def _model_for(path: str, shipped: dict, model_name: str) -> type[BaseModel]:
             continue  # a nested optional key under a shipped section: added by that section
         if isinstance(annotation, dict):  # a section config.yaml does not ship at all
             dotted = f"{path}.{key}" if path else key
-            sub = create_model(f"{model_name}_{key}", __base__=_Strict,
-                               **{k: t if isinstance(t, tuple) else (Optional[t], None)
-                                  for k, t in annotation.items()})
-            if any(isinstance(t, tuple) for t in annotation.values()):
+            sub = _model_for(dotted, {}, f"{model_name}_{key}")
+            if any(k.startswith(dotted + ".") for k in _DEFAULTED_KEYS):
                 # A section of _DEFAULTED_KEYS: present (with its defaults) when unset.
                 fields[key] = (sub, Field(default_factory=sub))
             else:

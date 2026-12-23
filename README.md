@@ -126,7 +126,7 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `POST /findings/suppress` / `DELETE /findings/suppress/{fingerprint}` / `GET /findings/suppressions` | Suppress a finding fingerprint, reverse it, list suppressions |
 | `POST /issues/{host}/merge` / `DELETE /issues/{host}/merge/{source_id}` / `GET /issues/{host}/merges` | Operator override that two issues are one; reverse it; list merges |
 | `GET /findings/{ref}/evidence` | Evidence ledger reconstruction + reproduction recipe |
-| `GET /settings` / `POST /settings` | Runtime toggles: active validation, cross-identity, throttle, cloud reasoning |
+| `GET /settings` / `POST /settings` | Runtime toggles: active validation, cross-identity, throttle, cloud reasoning, unsafe agent limits |
 | `GET /models` / `POST /models/select` | Local and cloud model choices; set the coordinator and agent models |
 | `GET /cache/stats` / `POST /cache/clear` / `POST /cache/enable` / `POST /cache/disable` | Analysis-result cache |
 | `GET /knowledge` / `POST /knowledge` | Retrievable knowledge notes (methodology, house rules, remembered findings) |
@@ -151,6 +151,11 @@ answers 403 unless `unsafe_mode.enabled: true` is set in `harness/config.local.y
 start and end that cover now, and a request whose target host is that target. Auth comes first (401), and starting
 or resuming a run also needs active traffic enabled. A run whose acknowledgement lapses is cancelled on its next
 request. One run at a time per server; runs live in memory, and a paused run's state file stays in `runs.output_dir`.
+A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 400000, `max_sends` 500,
+`wall_clock_seconds` 1800, `recon_steps` 12 by default; any value above zero, no upper bound). `POST /settings`
+`{"unsafe_agent": {"limits": {...}}}` changes them for the next run (logged, and listed in every live run's
+`limit_changes`); `GET /settings` returns `unsafe_agent.limits` (effective), `configured` and `changes`. A start
+body's `limits` override them for that run.
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns

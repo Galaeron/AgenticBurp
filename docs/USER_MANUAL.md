@@ -207,6 +207,15 @@ throttle:
   max_requests_per_second: 5
 ```
 
+### Unsafe agent limits
+
+The unsafe agent (unsafe mode only) stops at its budgets: `unsafe_agent.limits.max_turns` (40),
+`max_tokens` (400000), `max_sends` (500), `wall_clock_seconds` (1800) and `recon_steps` (12). Set them in
+`harness/config.local.yaml`, in the Burp "Unsafe agent" tab (Server limits: Apply) or with
+`POST /settings` `{"unsafe_agent": {"limits": {"max_sends": 2000}}}`. Any value above zero is accepted;
+there is no upper bound. A change made at run time applies to the next run and is logged; a run's own
+limits (the start form or body) override them for that run.
+
 ## 4. Performance — why a request can take minutes, and the knob to change it
 
 The default `concurrency.max_parallel_agents: 1` runs agents one at a time. On a
