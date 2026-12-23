@@ -200,7 +200,7 @@ class AgentPauseTest(_LocalConfig):
 
     def executor(self, prove_tool):
         ns = SimpleNamespace(leads=["lead-a", "lead-b"], proof_send=None, paused=None,
-                             traffic=SimpleNamespace(fetch_blob=None))
+                             traffic=SimpleNamespace(fetch_blob=None, add=lambda exchange: None))
         ns.pause = lambda cause, detail="": Executor.pause(ns, cause, detail)
         calls = []
 
