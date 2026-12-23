@@ -6,7 +6,7 @@ serves `/%2e/admin`. verb_tamper changes the method of a denied request; nothing
 changed its path or these headers. This leg replays a captured GET that answers
 401/403, as the same principal, with one spelling at a time:
 
-- the path: dot segment, doubled or encoded slash, trailing slash, matrix parameter,
+- the path: dot segment (encoded once or twice), encoded climb, doubled or encoded slash, trailing slash, matrix parameter,
   encoded letter, changed case, a format suffix;
 - `X-Original-URL` / `X-Rewrite-URL` naming the denied path on a request for `/`;
 - client-address headers claiming loopback.
@@ -58,7 +58,9 @@ class Attempt:
 
 
 def path_spellings(path: str) -> list[tuple[str, str]]:
-    """(label, spelling) of `path` that many routers read as the same resource."""
+    """(label, spelling) of `path` that many routers read as the same resource. Left out:
+    `/./` (the HTTP client resolves it) and an encoded control character such as `%09`
+    (the run's target policy refuses it as ambiguous)."""
     bare = "/" + path.strip("/")
     if bare == "/":
         return []
@@ -66,6 +68,8 @@ def path_spellings(path: str) -> list[tuple[str, str]]:
     letter = next((i for i, c in enumerate(bare) if c.isalpha()), None)
     out = [
         ("encoded dot segment", "/%2e" + bare),
+        ("double-encoded dot segment", "/%252e" + bare),
+        ("encoded climb", f"{bare}/..%2f{last}"),
         ("doubled leading slash", "/" + bare),
         ("trailing slash" if not path.endswith("/") else "no trailing slash",
          bare + "/" if not path.endswith("/") else bare),

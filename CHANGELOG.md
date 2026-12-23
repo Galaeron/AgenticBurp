@@ -38,6 +38,12 @@ Ideas taken from reading the code of OpenHack, ARTEX, Strix and RedAmon; no code
   keeps the denied identities for such a row (`Check.needs_denied_identity`).
 - `graphql` (AV-APIT-INTRO-01): introspection, and credential-named fields readable without an argument.
 - `jwt_forge` recovers a guessable HMAC secret offline and proves it with one re-signed token.
+- `jwt_forge` also sends two RS256 tokens signed with a key pair of its own, the public half in the token's `jwk`
+  header (CVE-2018-0114), for RS/PS/ES tokens.
+- Web cache deception is proven with two clients (`web_cache_deception.py`, off by default:
+  `validators.web_cache_deception.enabled`): a page opened by a run identity at a random URL is read there without
+  credentials, and a control URL nobody opened shows nothing.
+- `access_bypass` tries two more spellings: a twice-encoded dot segment and an encoded climb (`/..%2f`).
 - Each new leg has a `validators.<name>.enabled` switch, sends nothing unless `active_enabled` is on, and
   replays a write only under `allow_mutating_replay` and its per-check ceiling.
 

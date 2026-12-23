@@ -321,9 +321,9 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
               "cells whatever their cookies or headers say",
     "recon": "fingerprinting, comment and method enumeration have no per-check verdict "
              "(capability_for_check reports check_adapter_missing for INFO-02, INFO-05, CONF-06)",
-    "web_cache_poisoning": "never confirms (retired verdict) and reports a found reflection as "
-                           "not_confirmed; one aggregate verdict runs both the INJT-17 and CONF-13 "
-                           "probes, and the deception probe drops the identity's credentials",
+    "web_cache_poisoning": "confirms only cache deception, and only with validators.web_cache_deception on; "
+                           "a found reflection is reported as not_confirmed, and one aggregate "
+                           "verdict covers both the INJT-17 and CONF-13 probes",
     "workflow_misuse": "runs only from engagement.declared_workflows misuse blocks (the "
                        "operator's end_state and counter oracle), never on a captured endpoint; "
                        "the row applies to no endpoint cell",

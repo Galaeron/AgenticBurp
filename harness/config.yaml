@@ -1303,6 +1303,13 @@ validators:
   # entry (client_trust with no entry: 2 more writes than its captured attempt used).
   encoding_parity:
     enabled: false
+  # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
+  # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
+  # identity, then with no credentials, plus a control URL nobody opened. Confirms only when
+  # the second client reads the identity's private content. At most 11 GETs, and
+  # again for each round that reproduces a hit. Off by default: it leaves a copy of the test identity's page in the target's cache until it expires.
+  web_cache_deception:
+    enabled: false
   # Server-side prototype pollution (WSTG-INJT-22, CWE-1321): on a captured JSON
   # PUT/PATCH (or POST to an object), an inert-key control, then __proto__ setting
   # only "json spaces" (response indentation), then set back to 0, each judged on a

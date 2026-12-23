@@ -686,6 +686,7 @@ class ValidatorsSettings(BaseModel):
     toctou: ValidatorsToctouSettings
     write_integrity: ValidatorsWriteIntegritySettings
     encoding_parity: ValidatorsEncodingParitySettings
+    web_cache_deception: ValidatorsWebCacheDeceptionSettings
     prototype_pollution: ValidatorsPrototypePollutionSettings
     business_flow: ValidatorsBusinessFlowSettings
     identity_drift: ValidatorsIdentityDriftSettings
@@ -731,6 +732,10 @@ class ValidatorsVerbTamperSettings(BaseModel):
     enabled: bool
     timeout: int | float
     try_mutating_methods: bool
+
+
+class ValidatorsWebCacheDeceptionSettings(BaseModel):
+    enabled: bool
 
 
 class ValidatorsWorkflowMisuseSettings(BaseModel):
@@ -1159,6 +1164,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['toctou']) -
 def validator_section(validators: ValidatorsSettings, name: Literal['write_integrity']) -> ValidatorsWriteIntegritySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['encoding_parity']) -> ValidatorsEncodingParitySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['web_cache_deception']) -> ValidatorsWebCacheDeceptionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['prototype_pollution']) -> ValidatorsPrototypePollutionSettings: ...
 @overload

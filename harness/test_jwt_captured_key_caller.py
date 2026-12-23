@@ -17,6 +17,8 @@ GET /assets/keys/signing.pub serves the verification key.
   - control, no key captured: no captured-key forgery is sent, so the confused
     verifier stays undetected (the JWKS paths answer 404).
   - same, with the key known only from one of the run's own earlier GETs.
+  - embedded key: a verifier that takes the key from the token's own `jwk` header accepts
+    a token signed with the leg's key pair; the pinned verifier refuses the same token.
 """
 from __future__ import annotations
 
@@ -70,6 +72,16 @@ def _rs256(payload: dict) -> str:
 _TOKEN = _rs256({"sub": "user7", "role": "customer"})
 
 
+def _embedded_key(token: str):
+    """The RSA public key in the token's own `jwk` header, else None."""
+    try:
+        jwk = json.loads(_unb64(token.split(".")[0])).get("jwk")
+    except ValueError:
+        return None
+    return rsa.RSAPublicNumbers(*(int.from_bytes(_unb64(jwk[k]), "big") for k in ("e", "n"))
+                                ).public_key() if isinstance(jwk, dict) else None
+
+
 def _pem_hmac(token: str) -> bool:
     """True for an HS256 token signed with the PEM file's bytes as the secret."""
     try:
@@ -83,7 +95,7 @@ def _pem_hmac(token: str) -> bool:
 
 class _JwtTarget:
     """mode "confused" verifies HS256 with the PEM as the secret; "pinned" accepts
-    RS256 only. Records (method, path, token, status) for every request."""
+    RS256 only; "embedded" verifies with the token's own `jwk` when it has one. Records (method, path, token, status) for every request."""
 
     def __init__(self, mode: str):
         self.mode, self.requests, self._lock = mode, [], threading.Lock()
@@ -137,8 +149,8 @@ class _JwtTarget:
         signing_input = f"{head}.{body}".encode()
         if header.get("alg") == "RS256":
             try:
-                _PRIVATE.public_key().verify(_unb64(sig), signing_input, padding.PKCS1v15(),
-                                             hashes.SHA256())
+                key = (_embedded_key(token) if self.mode == "embedded" else None) or _PRIVATE.public_key()
+                key.verify(_unb64(sig), signing_input, padding.PKCS1v15(), hashes.SHA256())
                 return claims
             except (InvalidSignature, ValueError):
                 return None
@@ -260,6 +272,18 @@ class JwtCapturedKeyCallerTests(unittest.TestCase):
         results, forged, _target = self._run("confused")
         self.assertEqual(forged, [])
         self.assertFalse([r for r in results if r.confirmed], [r.summary for r in results])
+
+    def test_a_key_embedded_in_the_token_is_confirmed_where_it_is_trusted(self):
+        for mode, accepted in (("embedded", True), ("pinned", False)):
+            with self.subTest(mode=mode):
+                results, _forged, target = self._run(mode)
+                embedded = [s for _m, _p, tok, s in target.requests if tok and _embedded_key(tok)]
+                self.assertTrue(embedded, "the embedded-key forgery was never sent")
+                self.assertEqual({s for s in embedded}, {200} if accepted else {401})
+                confirmed = [r for r in results if r.confirmed]
+                self.assertEqual(bool(confirmed), accepted, [r.summary for r in results])
+                if accepted:
+                    self.assertIn("jwk header", confirmed[0].summary)
 
     def test_a_key_seen_only_in_one_of_the_runs_own_answers_is_reused(self):
         results, forged, target = self._run("confused", prime_key_fetch=True)

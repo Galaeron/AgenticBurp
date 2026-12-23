@@ -13,6 +13,8 @@ Tests performed:
    request that no longer sends the injected header?
 3. Cacheability signals on the original response
 4. Web cache deception via a static-looking path suffix
+5. With validators.web_cache_deception.enabled: the two-client deception proof
+   (web_cache_deception.py), the only test here that confirms
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from . import web_cache_deception
 from .base import Validator, ValidationResult
 from . import effects as fx
 
@@ -92,10 +95,12 @@ class WebCachePoisoningValidator(Validator):
     resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 5,
-                 run_context=None, allowed_hosts: list[str] | None = None):
+                 run_context=None, allowed_hosts: list[str] | None = None,
+                 deception_proof: bool = False):
         self.timeout = timeout
         self.max_redirects = max_redirects
         self.run_context = run_context
+        self.deception_proof = deception_proof
         self.allowed_hosts = allowed_hosts or []  # safety item #12: scope lock
         self.user_agent = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -154,6 +159,9 @@ class WebCachePoisoningValidator(Validator):
             tests.append(await self._test_cacheability_signals(exchange, attempts))
             tests.append(await self._test_unkeyed_host_header(exchange, attempts))
             tests.append(await self._test_cache_deception(exchange, attempts))
+            proven = await self._proven_deception(finding, exchange, attempts)
+            if proven is not None:
+                return proven
 
             vulnerable = any(t.vulnerable for t in tests)
             if vulnerable:
@@ -215,6 +223,27 @@ class WebCachePoisoningValidator(Validator):
                 evidence="",
                 raw_output=str(e),
             )
+
+    async def _proven_deception(self, finding: Finding, exchange: HttpExchange,
+                                attempts: list) -> ValidationResult | None:
+        """The confirmed result of the two-client proof, or None (off, or not proven)."""
+        if not self.deception_proof or self.run_context is None:
+            return None
+        proof = await web_cache_deception.prove(self.run_context, exchange, capability=self.get_name(),
+                                                case_ref=getattr(finding, "finding_id", "") or "")
+        if not proof.leaked:
+            attempts += [("error", f"cache deception proof: {proof.detail}")] * proof.unanswered
+            return None
+        return ValidationResult(
+            validator=self.get_name(), status="confirmed", finding_class=finding.vulnerability_class,
+            confidence=0.95, severity="high",
+            summary=f"Web cache deception: after a signed-in user opens {proof.url}, a client with no "
+                    f"credentials gets that user's page from the same URL.",
+            evidence=f"The second client's answer carries {proof.marks} words that only the signed-in page of "
+                     f"{exchange.url} has. A URL of the same form that the user never opened carries none of them, "
+                     f"so the copy came from a cache.",
+            mechanism_classes=("web_cache_poisoning", "web_cache_deception"),
+        ).with_artifacts(baseline=proof.baseline, attack=proof.attack, controls=proof.controls)
 
     async def _send(self, url: str, method: str = "GET", headers: dict | None = None,
                     attempts: list | None = None, label: str = "") -> httpx.Response | None:

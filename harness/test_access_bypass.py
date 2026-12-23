@@ -32,10 +32,27 @@ def clean(raw):
     return "/" + "/".join(out)
 
 
+def climbing(raw):
+    """A backend router that also decodes a second time and resolves `..`."""
+    out = []
+    for segment in unquote(unquote(raw)).split("/"):
+        if segment.strip() == "..":
+            out[-1:] = []
+        elif segment.strip() not in ("", "."):
+            out.append(segment.strip())
+    return "/" + "/".join(out)
+
+
+# kind -> what its front end lets through to `climbing`: one spelling each, all else denied.
+ONE_SPELLING = {"twice": "/%252e/admin/report", "climb": "/admin/report/..%2freport"}
+
+
 def app(kind):
     def handler(method, raw, headers, body):
         path, admin = urlsplit(raw).path, headers.get("authorization") == "Bearer admin"
-        route = clean(path)
+        route = climbing(path) if kind in ONE_SPELLING else clean(path)
+        if kind in ONE_SPELLING and path == ONE_SPELLING[kind]:
+            admin = True
         if kind == "rewrite":
             path = route = headers.get("x-original-url", path) if path == "/" else path
             if route == "/admin/report" and urlsplit(raw).path == "/":
@@ -44,7 +61,7 @@ def app(kind):
             admin = True
         blocked = {"raw": path.startswith("/admin"), "rewrite": path.startswith("/admin"),
                    "address": route.startswith("/admin"), "safe": route.startswith("/admin"),
-                   "spa": path.startswith("/admin")}[kind]
+                   "spa": path.startswith("/admin")}.get(kind, route.startswith("/admin"))
         if blocked and not admin:
             return 403, {}, "Forbidden"
         if kind == "spa" and not path.startswith("/admin"):
@@ -83,6 +100,14 @@ class AccessBypassTests(EvidenceCase):
                 self.assertIn(shown, result.summary)
                 self.assertEqual(5, len({result.baseline_artifact_id, result.attack_artifact_id,
                                          *result.control_artifact_ids}))
+
+    def test_the_twice_encoded_and_climbing_spellings_confirm(self):
+        for kind, spelling in ONE_SPELLING.items():
+            with self.subTest(kind):
+                result = self.run_leg(kind)
+                self.assertTrue(result.confirmed, result.summary)
+                self.assertIn(spelling, result.summary)
+                self.assertIn(spelling, [path for _m, path, _b in self.sent])   # as sent on the wire
 
     def test_without_an_allowed_identity_it_is_an_observation(self):
         result = self.run_leg("raw", with_admin=False)

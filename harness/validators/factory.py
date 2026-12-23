@@ -102,7 +102,8 @@ SPECS: dict[str, _Spec] = {
     "web_cache_poisoning": (".web_cache_poisoning_validator:WebCachePoisoningValidator",
                             lambda s, f: {"timeout": _t(s, 15.0),
                                           "max_redirects": _redirects(5)(s),
-                                          "allowed_hosts": f.allowed_hosts}),
+                                          "allowed_hosts": f.allowed_hosts,
+                                          "deception_proof": f.section("web_cache_deception").enabled is True}),
     "oauth": (".oauth_validator:OAuthValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "max_redirects": _redirects(0)(s)}),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
