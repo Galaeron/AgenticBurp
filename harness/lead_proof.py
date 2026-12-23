@@ -22,7 +22,9 @@ move it out of the lead state, and only on the harness's own evidence:
      mutated part restored to the baseline value (the lead never chooses it),
      through the same transport, so the same pin, gates and budget apply. A
      control that shows the proof's result leaves the lead a lead, with the
-     control's responses as counterevidence. A pass makes the lead
+     control's responses as counterevidence. Before the first send, the
+     caller's `approve_sends` (when given) sees every request the replay may
+     send; a refusal leaves the lead a lead with nothing sent. A pass makes the lead
      `unsafe-reproduced`, a tier below confirmed: its proof record keeps an
      inconclusive verdict, so it can never confirm a finding. When the control
      cannot be built, or its send is refused or fails, the tier is the same and
@@ -60,6 +62,10 @@ FetchBlob = Callable[[str], "bytes | None"]
 # record_exchange(doc) -> ref: keeps a sent control exchange (the stored-exchange
 # keys) and returns its reference for the proof record's control_artifact_ids.
 RecordExchange = Callable[[dict], str]
+# approve_sends(lead, planned) -> "" or a refusal: asked once per lead before a
+# replay starts, with every request the replay may send (all rounds, in order).
+# A refusal leaves the lead a lead and nothing is sent.
+ApproveSends = Callable[[leads.Lead, list[dict]], Awaitable[str]]
 
 REPLAY_VALIDATOR = "lead_replay"
 DEFAULT_ROUNDS = 2
@@ -78,7 +84,8 @@ async def prove(lead: leads.Lead, *, registry: Any = None, unsafe_on: bool = Fal
                 send: Send | None = None, fetch_blob: FetchBlob | None = None,
                 run_context: Any = None, rounds: int = DEFAULT_ROUNDS,
                 run_id: str = "",
-                record_exchange: RecordExchange | None = None) -> leads.Lead:
+                record_exchange: RecordExchange | None = None,
+                approve_sends: ApproveSends | None = None) -> leads.Lead:
     """The lead after the harness's proof attempt: confirmed, unsafe-reproduced,
     or still a lead with its counterevidence. A proven lead is returned as is."""
     if lead.proven:
@@ -103,7 +110,7 @@ async def prove(lead: leads.Lead, *, registry: Any = None, unsafe_on: bool = Fal
             "no coded validator for this lead, and no harness transport was given to "
             "replay its baseline and proof; nothing was sent"])
     return await _prove_by_replay(lead, docs, send, max(1, int(rounds)), run_id,
-                                  record_exchange)
+                                  record_exchange, approve_sends)
 
 
 def _store_blob(ref: str) -> bytes | None:
@@ -463,9 +470,17 @@ async def _replay_round(docs: dict, send: Send, oracle: str, stored: tuple,
     return attempt
 
 
+def planned_sends(base_req: dict, proof_req: dict, control: dict | None,
+                  rounds: int) -> list[dict]:
+    """Every request a replay may send: per round baseline, proof and (when
+    built) the control. The control goes only in a round that reproduced."""
+    one = [base_req, proof_req] + ([control] if control is not None else [])
+    return [request for _ in range(rounds) for request in one]
+
+
 async def _prove_by_replay(lead: leads.Lead, docs: dict, send: Send, rounds: int,
-                           run_id: str, record_exchange: RecordExchange | None = None
-                           ) -> leads.Lead:
+                           run_id: str, record_exchange: RecordExchange | None = None,
+                           approve_sends: ApproveSends | None = None) -> leads.Lead:
     oracle = lead.claimed_oracle
     stored = difference(docs[BASELINE], docs[ATTACK], oracle)
     if not stored:
@@ -482,6 +497,10 @@ async def _prove_by_replay(lead: leads.Lead, docs: dict, send: Send, rounds: int
         {"step": "control", "outcome": "built", "restored": _part_text(parts),
          "method": built["method"], "url": built["url"]} if built is not None else
         {"step": "control", "outcome": "not_built", "detail": no_control}]
+    refusal = (await approve_sends(lead, planned_sends(base_req, proof_req, control, rounds))
+               if approve_sends is not None else "")
+    if refusal:
+        return _stay(lead, "replay_approval", [refusal + "; nothing was replayed"], attempts)
     for _ in range(rounds):
         attempt = await _replay_round(docs, send, oracle, stored, control)
         if attempt.get("control") == "not_sent":

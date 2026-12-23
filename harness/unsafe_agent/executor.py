@@ -22,8 +22,10 @@ Repeated transport errors (the target not answering) or a sandbox failure pause
 the run (operations.EnvironmentPause) instead of spending its budget.
 
 Leads come only from `propose_lead`, through `lead_proof.intake`, and change
-state only in `prove_all`, through `lead_proof.prove`. Model text that claims
-a result becomes a note.
+state only in `prove_all`, through `lead_proof.prove`. A proof that would
+replay writes asks the operator once per lead first (the same confirmation an
+agent's own write needs); refused, it sends nothing and the lead stays a lead.
+Model text that claims a result becomes a note.
 """
 from __future__ import annotations
 
@@ -304,6 +306,19 @@ class Executor:
             return await http_send.replay(self.transport, self.target, request,
                                           session_ref=self.session_ref)
 
+    async def approve_proof_sends(self, lead: leads.Lead, planned: list[dict]) -> str:
+        """lead_proof's approve_sends: a proof whose replay would send a write
+        (a method other than GET/HEAD/OPTIONS) asks the operator once for the
+        lead, through the tool gate, before anything is sent. Read-only proofs
+        ask nothing."""
+        writes = [r for r in planned
+                  if str(r.get("method") or "GET").upper() not in http_send.SAFE_METHODS]
+        if not writes:
+            return ""
+        return await self.tool_gate.decide_proof(
+            lead_id=lead.lead_id, method=str(writes[0].get("method")),
+            url=str(writes[0].get("url") or ""), sends=len(writes))
+
     async def prove_all(self, *, registry: Any = None, run_context: Any = None,
                         run_id: str = "", unsafe_on: bool = True) -> list[leads.Lead]:
         """Every lead after the harness proof call (lead_proof.prove).
@@ -319,7 +334,7 @@ class Executor:
                 proven.append(await lead_proof.prove(
                     lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
                     fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id,
-                    record_exchange=self.traffic.add))
+                    record_exchange=self.traffic.add, approve_sends=self.approve_proof_sends))
                 if refusals:
                     self.pause(SANDBOX_UNAVAILABLE, refusals[0][:300])
                     return list(self.leads)
