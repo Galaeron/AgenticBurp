@@ -40,8 +40,6 @@ OVER_LIMIT: dict[str, int] = {
     "feature_workflow.py:crawl_features": 125,
     "missing_auth_probe.py:probe": 109,
     "orchestrator_helpers.py:shape_precondition_findings": 101,
-    "orchestrator_review.py:review_captured_exchanges": 105,
-    "orchestrator_review.py:_review_captured_exchanges": 148,
     "orchestrator_review.py:universal_header_audit": 130,
     "pivot_memory.py:integrate": 116,
     "planner.py:plans_for_findings": 123,

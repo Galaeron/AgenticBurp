@@ -9,6 +9,8 @@ import asyncio
 import functools
 import hashlib
 import time
+from dataclasses import dataclass, field
+from typing import Any
 
 from harness import evidence
 from harness.models import Finding, HttpExchange
@@ -154,18 +156,11 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
     Returns the count of captured exchanges that yielded >=1 finding."""
     from harness import run_handoff
     _handoff = run_handoff.for_run(run_context)
-    if _handoff is None:
-        return await _review_captured_exchanges(
-            orch, state, captured, max_reviews=max_reviews, run_context=run_context, seen=seen,
-            errors=errors, deadline=deadline, stats=stats, group_identical=group_identical,
-            resumed=resumed, on_review=on_review, summary_out=summary_out,
-            model_failed=model_failed, journal_key=journal_key,
-            should_stop=should_stop, outcome_out=outcome_out, groups=groups,
-            report_left=report_left)
-    # Whatever ends the review (a bound, an error, a cancellation), the handoff
-    # gets the captures it left unreviewed. Bookkeeping only.
-    seen = seen if seen is not None else set()
-    _handoff.attach_state(state)
+    if _handoff is not None:
+        # Whatever ends the review (a bound, an error, a cancellation), the handoff
+        # gets the captures it left unreviewed. Bookkeeping only.
+        seen = seen if seen is not None else set()
+        _handoff.attach_state(state)
     try:
         return await _review_captured_exchanges(
             orch, state, captured, max_reviews=max_reviews, run_context=run_context, seen=seen,
@@ -175,10 +170,51 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
             should_stop=should_stop, outcome_out=outcome_out, groups=groups,
             report_left=report_left)
     finally:
-        try:
-            _handoff.note_captures(captured, seen)
-        except Exception:  # boundary: logged at debug
-            log.debug("handoff capture bookkeeping failed", exc_info=True)
+        if _handoff is not None:
+            _note_left_captures(_handoff, captured, seen)
+
+
+def _note_left_captures(handoff, captured, seen) -> None:
+    """Tell the run's handoff which captures the review left unreviewed."""
+    try:
+        handoff.note_captures(captured, seen)
+    except Exception:  # boundary: logged at debug
+        log.debug("handoff capture bookkeeping failed", exc_info=True)
+
+
+@dataclass
+class _ReviewRun:
+    """One _review_captured_exchanges call: its inputs and what it has counted so far."""
+    orch: Any
+    state: Any
+    run_context: Any
+    seen: set
+    errors: list | None
+    resumed: dict | None
+    on_review: Any
+    summary_out: dict | None
+    model_failed: set | None
+    journal_key: Any
+    groups: dict | None
+    group_identical: bool
+    tier_counts: dict
+    produced: int = 0
+    reviewed: int = 0
+    stopped_by: str | None = None
+    grouped: list[dict] = field(default_factory=list)
+    grouped_keys: list[str] = field(default_factory=list)  # observation_key of each grouped entry
+    elided: list[dict] = field(default_factory=list)  # captures whose prompts were cut to fit
+    # The capture being analyzed: (its observation key, its tier name, where its
+    # grouped followers start). A cancellation puts it back as unreviewed.
+    in_flight: tuple | None = None
+
+    def note_grouped(self, member, representative) -> None:
+        from harness import assessment_health
+        self.grouped_keys.append(assessment_health.observation_key(member))
+        self.grouped.append({"capture": member.url, "method": member.method,
+                             "identity": assessment_health.identity_kind(member),
+                             "covered_by": representative.url,
+                             "reason": "identical response content, no input"})
 
 
 async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_context,
@@ -187,57 +223,24 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                                      journal_key=None, should_stop=None,
                                      outcome_out=None, groups=None,
                                      report_left=True) -> int:
-    produced = 0
-    reviewed = 0
-    stopped_by = None
     from harness import assessment_health
     from harness.assessment_health import review_frontier
-    seen = seen if seen is not None else set()
-    grouped: list[dict] = []
-    grouped_keys: list[str] = []   # observation_key of each grouped entry, in order
-    tier_counts = dict.fromkeys(assessment_health.TIER_NAMES, 0)
-    elided: list[dict] = []        # captures whose prompts were cut to fit the context
-
-    def _grouped(member, representative):
-        grouped_keys.append(assessment_health.observation_key(member))
-        grouped.append({"capture": member.url, "method": member.method,
-                        "identity": assessment_health.identity_kind(member),
-                        "covered_by": representative.url,
-                        "reason": "identical response content, no input"})
-
+    run = _ReviewRun(
+        orch=orch, state=state, run_context=run_context,
+        seen=seen if seen is not None else set(), errors=errors, resumed=resumed,
+        on_review=on_review, summary_out=summary_out, model_failed=model_failed,
+        journal_key=journal_key, groups=groups, group_identical=group_identical,
+        tier_counts=dict.fromkeys(assessment_health.TIER_NAMES, 0))
     if groups is not None and group_identical:
-        # Content an earlier call sharing `groups` already reviewed: group it there.
-        for cap in captured or []:
-            try:
-                ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-            except (TypeError, ValueError):
-                continue
-            key = assessment_health.observation_key(ex)
-            if key in seen:
-                continue
-            content = assessment_health._group_key(ex)
-            representative = groups.get(content) if content is not None else None
-            if representative is not None and assessment_health.observation_key(representative) != key:
-                seen.add(key)
-                _grouped(ex, representative)
-    frontier = review_frontier(captured, seen=seen, group_identical=group_identical,
-                               on_grouped=_grouped)
-    # The capture being analyzed: (its observation key, its tier name, where its
-    # grouped followers start). A cancellation puts it back as unreviewed.
-    in_flight = None
+        _group_known_content(run, captured, groups)
+    frontier = review_frontier(captured, seen=run.seen, group_identical=group_identical,
+                               on_grouped=run.note_grouped)
     try:
         while True:
-            if reviewed >= max_reviews:
-                stopped_by = "capture review limit"
+            run.stopped_by = _review_bound(run.reviewed, max_reviews, deadline, should_stop)
+            if run.stopped_by:
                 break
-            if deadline is not None and time.monotonic() >= deadline:
-                stopped_by = "capture review time budget"
-                break
-            if should_stop is not None:
-                stopped_by = should_stop() or None
-                if stopped_by:
-                    break
-            grouped_before = len(grouped)
+            grouped_before = len(run.grouped)
             cap = next(frontier, None)
             if cap is None:
                 break
@@ -245,90 +248,142 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                 ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
             except (TypeError, ValueError):
                 continue
-            reviewed += 1
-            tier = assessment_health.TIER_NAMES[assessment_health.capture_tier(ex)]
-            tier_counts[tier] += 1
-            # Record the captured request template on its endpoint so the graph +
-            # coverage replay the real body/query/content-type/object-id, not an empty
-            # fabricated shape. Cheap and additive; failure must not sink the review.
-            try:
-                state.record_template(ex.url, ex.method, ex)
-            except Exception:  # boundary: template bookkeeping; the review continues
-                pass
-            key = assessment_health.observation_key(ex)
-            unit_key = key
-            if journal_key is not None and (resumed is not None or on_review is not None):
-                try:
-                    unit_key = journal_key(ex)
-                except Exception:  # boundary: journal key bookkeeping; falls back to the plain key
-                    unit_key = key
-            if resumed is not None and unit_key in resumed:
-                findings = list(resumed[unit_key].get("findings") or [])
-                if summary_out is not None:
-                    summary_out["resumed"] = summary_out.get("resumed", 0) + 1
-            else:
-                in_flight = (key, tier, grouped_before)
-                try:
-                    resp = await orch.analyze(ex, _from_discovery=True, run_context=run_context)
-                except Exception as e:  # boundary: one capture's failure must not sink the rest
-                    in_flight = None
-                    # Captures grouped under this representative were not actually reviewed:
-                    # unmark them, so a later review round (a chain round) can still take them.
-                    for entry in grouped[grouped_before:]:
-                        entry["representative_review"] = "failed"
-                    for grouped_key in grouped_keys[grouped_before:]:
-                        seen.discard(grouped_key)
-                    if errors is not None:
-                        errors.append({"phase": "capture_review", "error": type(e).__name__})
-                    if model_failed is not None:
-                        model_failed.add(key)
-                    log.debug("review_captured_exchanges: analyze failed on %s: %s",
-                              getattr(ex, "url", "?"), e)
-                    continue
-                in_flight = None
-                # A failed stage (none records one since the critique pass was removed)
-                # is a failed model call too, so a retry round reviews it again.
-                if model_failed is not None and (
-                        any(getattr(r, "raw_error", None) for r in resp.agent_reports)
-                        or any(getattr(o, "status", None) == "failed"
-                               for o in getattr(resp, "stage_outcomes", None) or ())):
-                    model_failed.add(key)
-                findings = [f.model_dump() for r in resp.agent_reports for f in r.findings]
-                fitted = _prompt_fits(resp)
-                if fitted:
-                    elided.append({"capture": ex.url, "method": ex.method, "prompts": fitted})
-                if on_review is not None:
-                    on_review(unit_key, {"findings": findings})
-            if groups is not None and group_identical:
-                content = assessment_health._group_key(ex)
-                if content is not None:
-                    groups.setdefault(content, ex)
-            if findings:
-                state.ingest_findings(ex.url, ex.method, findings)
-                produced += 1
+            await _review_capture(run, ex, grouped_before)
     except asyncio.CancelledError:
-        # Cancelled mid-analysis (a hard deadline, the engagement ending): the capture
-        # in flight was not reviewed, nor were the captures grouped under it.
-        if in_flight is not None:
-            key, tier, grouped_before = in_flight
-            seen.discard(key)
-            for grouped_key in grouped_keys[grouped_before:]:
-                seen.discard(grouped_key)
-            del grouped[grouped_before:]
-            del grouped_keys[grouped_before:]
-            reviewed -= 1
-            tier_counts[tier] -= 1
-        stopped_by = ((should_stop() if should_stop is not None else None)
-                      or ("capture review time budget"
-                          if deadline is not None and time.monotonic() >= deadline
-                          else "cancellation"))
+        _unwind_in_flight(run)
+        run.stopped_by = ((should_stop() if should_stop is not None else None)
+                          or ("capture review time budget"
+                              if deadline is not None and time.monotonic() >= deadline
+                              else "cancellation"))
         raise
     finally:
-        _review_bookkeeping(captured, seen, errors=errors, stats=stats,
-                            stopped_by=stopped_by, reviewed=reviewed, produced=produced,
-                            grouped=grouped, elided=elided, tier_counts=tier_counts,
-                            outcome_out=outcome_out, report_left=report_left)
-    return produced
+        _review_bookkeeping(captured, run.seen, errors=errors, stats=stats,
+                            stopped_by=run.stopped_by, reviewed=run.reviewed,
+                            produced=run.produced, grouped=run.grouped, elided=run.elided,
+                            tier_counts=run.tier_counts, outcome_out=outcome_out,
+                            report_left=report_left)
+    return run.produced
+
+
+def _group_known_content(run: _ReviewRun, captured, groups: dict) -> None:
+    """Group each unseen capture whose content an earlier call sharing `groups` already
+    reviewed under that call's representative."""
+    from harness import assessment_health
+    for cap in captured or []:
+        try:
+            ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
+        except (TypeError, ValueError):
+            continue
+        key = assessment_health.observation_key(ex)
+        if key in run.seen:
+            continue
+        content = assessment_health._group_key(ex)
+        representative = groups.get(content) if content is not None else None
+        if representative is not None and assessment_health.observation_key(representative) != key:
+            run.seen.add(key)
+            run.note_grouped(ex, representative)
+
+
+def _review_bound(reviewed: int, max_reviews: int, deadline, should_stop) -> str | None:
+    """The bound that ends the review before the next capture is taken, or None."""
+    if reviewed >= max_reviews:
+        return "capture review limit"
+    if deadline is not None and time.monotonic() >= deadline:
+        return "capture review time budget"
+    if should_stop is not None:
+        return should_stop() or None
+    return None
+
+
+async def _review_capture(run: _ReviewRun, ex, grouped_before: int) -> None:
+    """Review one capture taken from the frontier and fold its findings into the state."""
+    from harness import assessment_health
+    run.reviewed += 1
+    tier = assessment_health.TIER_NAMES[assessment_health.capture_tier(ex)]
+    run.tier_counts[tier] += 1
+    # Record the captured request template on its endpoint so the graph +
+    # coverage replay the real body/query/content-type/object-id, not an empty
+    # fabricated shape. Cheap and additive; failure must not sink the review.
+    try:
+        run.state.record_template(ex.url, ex.method, ex)
+    except Exception:  # boundary: template bookkeeping; the review continues
+        pass
+    key = assessment_health.observation_key(ex)
+    unit_key = key
+    if run.journal_key is not None and (run.resumed is not None or run.on_review is not None):
+        try:
+            unit_key = run.journal_key(ex)
+        except Exception:  # boundary: journal key bookkeeping; falls back to the plain key
+            unit_key = key
+    if run.resumed is not None and unit_key in run.resumed:
+        findings = list(run.resumed[unit_key].get("findings") or [])
+        if run.summary_out is not None:
+            run.summary_out["resumed"] = run.summary_out.get("resumed", 0) + 1
+    else:
+        analyzed = await _analyze_capture(run, ex, key, tier, grouped_before, unit_key)
+        if analyzed is None:
+            return
+        findings = analyzed
+    if run.groups is not None and run.group_identical:
+        content = assessment_health._group_key(ex)
+        if content is not None:
+            run.groups.setdefault(content, ex)
+    if findings:
+        run.state.ingest_findings(ex.url, ex.method, findings)
+        run.produced += 1
+
+
+async def _analyze_capture(run: _ReviewRun, ex, key, tier, grouped_before: int,
+                           unit_key) -> list | None:
+    """The findings `orch.analyze` gives for one capture; None when the analysis raised."""
+    run.in_flight = (key, tier, grouped_before)
+    try:
+        resp = await run.orch.analyze(ex, _from_discovery=True, run_context=run.run_context)
+    except Exception as e:  # boundary: one capture's failure must not sink the rest
+        run.in_flight = None
+        # Captures grouped under this representative were not actually reviewed:
+        # unmark them, so a later review round (a chain round) can still take them.
+        for entry in run.grouped[grouped_before:]:
+            entry["representative_review"] = "failed"
+        for grouped_key in run.grouped_keys[grouped_before:]:
+            run.seen.discard(grouped_key)
+        if run.errors is not None:
+            run.errors.append({"phase": "capture_review", "error": type(e).__name__})
+        if run.model_failed is not None:
+            run.model_failed.add(key)
+        log.debug("review_captured_exchanges: analyze failed on %s: %s",
+                  getattr(ex, "url", "?"), e)
+        return None
+    run.in_flight = None
+    # A failed stage (none records one since the critique pass was removed)
+    # is a failed model call too, so a retry round reviews it again.
+    if run.model_failed is not None and (
+            any(getattr(r, "raw_error", None) for r in resp.agent_reports)
+            or any(getattr(o, "status", None) == "failed"
+                   for o in getattr(resp, "stage_outcomes", None) or ())):
+        run.model_failed.add(key)
+    findings = [f.model_dump() for r in resp.agent_reports for f in r.findings]
+    fitted = _prompt_fits(resp)
+    if fitted:
+        run.elided.append({"capture": ex.url, "method": ex.method, "prompts": fitted})
+    if run.on_review is not None:
+        run.on_review(unit_key, {"findings": findings})
+    return findings
+
+
+def _unwind_in_flight(run: _ReviewRun) -> None:
+    """Cancelled mid-analysis (a hard deadline, the engagement ending): the capture in
+    flight was not reviewed, nor were the captures grouped under it."""
+    if run.in_flight is None:
+        return
+    key, tier, grouped_before = run.in_flight
+    run.seen.discard(key)
+    for grouped_key in run.grouped_keys[grouped_before:]:
+        run.seen.discard(grouped_key)
+    del run.grouped[grouped_before:]
+    del run.grouped_keys[grouped_before:]
+    run.reviewed -= 1
+    run.tier_counts[tier] -= 1
 
 
 async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 200,
