@@ -400,18 +400,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     Returns the count of exchanges that produced at least one confirmed finding."""
     if not hasattr(orch, 'validator_registry') or orch.validator_registry is None:
         return 0
-
-    # Every capture starts out unreviewed in the run's handoff, so a run that
-    # stops before capture review still names them. Bookkeeping only.
-    try:
-        from harness import run_handoff
-        _handoff = run_handoff.for_run(run_context)
-        if _handoff is not None:
-            _handoff.attach_state(state)
-            _handoff.note_captures(captured, ())
-    except Exception:  # boundary: logged at debug
-        log.debug("handoff capture bookkeeping failed", exc_info=True)
-
+    _note_captures_unreviewed(state, captured, run_context)
     audit_validators = orch.validator_registry.header_audit_validators()
     if not audit_validators:
         return 0
@@ -427,92 +416,127 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     produced = 0
     from itertools import islice
     from harness.assessment_health import review_frontier
-    # E2: the run's execution registry records each template/identity this audit
-    # checked, so the model-review path does not fetch the same headers again.
-    registry = getattr(run_context, "execution_registry", None)
-    if not callable(getattr(registry, "run_audit", None)):
-        registry = None
-    run_id = getattr(run_context, "run_id", "") or ""   # this run's telemetry bucket
+    audit = _HeaderAudit(validators=audit_validators, registry=_audit_registry(run_context),
+                         run_id=getattr(run_context, "run_id", "") or "")
     for cap in islice(review_frontier(captured), max_exchanges):
         try:
             ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
         except (TypeError, ValueError) as e:   # a malformed capture: not audited, and the run says so
-            record_error("universal_header_audit.malformed_capture", e, logger=log, run_id=run_id)
+            record_error("universal_header_audit.malformed_capture", e, logger=log,
+                         run_id=audit.run_id)
             continue
-
-        exchange_findings = []
-
-        # Run the verbose-error detector (passive, no network)
-        ve = _ve_findings(ex)
-        if ve:
-            exchange_findings.extend(ve)
-
-        # Run active header-audit validators (CORS, CSP) if active mode is on
-        for v in audit_validators:
+        # The verbose-error detector is passive (no network); the others may probe.
+        exchange_findings = list(_ve_findings(ex) or [])
+        for v in audit.validators:
             if v.name == "verbose_error_validator":
                 continue  # already ran above
-            try:
-                # One case ref per exchange: a second exchange of the same route
-                # template and identity is a "covered by" hit, not another fetch.
-                case_ref = "header-audit:" + hashlib.sha256(
-                    f"{ex.method} {ex.url}".encode("utf-8", errors="replace")).hexdigest()[:12]
-                if callable(getattr(v, "audit", None)):
-                    # A validator that decides each class by its own check (CSP
-                    # vs framing) audits every class from ONE fetch of the
-                    # exchange; set iteration order is not a choice of class.
-                    classes = tuple(getattr(v, "audit_classes", None) or ())
-                    if registry is None or not classes:
-                        results = list((await v.audit(ex)).values())
-                    else:
-                        results = list((await registry.run_audit(
-                            v, ex, classes, case_ref=case_ref,
-                            call=functools.partial(v.audit, ex))).values())
-                else:
-                    dummy_finding = Finding(
-                        vulnerability_class=next(iter(v.finding_classes)),
-                        severity="medium", confidence=0.5,
-                        summary=f"Universal header audit: {v.name}",
-                        evidence="", suggested_test="", basis="derived",
-                    )
-                    if registry is None:
-                        results = [await v.validate(dummy_finding, ex)]
-                    else:
-                        results = [await registry.run(
-                            v, dummy_finding, ex, case_ref=case_ref,
-                            call=functools.partial(v.validate, dummy_finding, ex))]
-                for result in results:
-                    if result.confirmed:
-                        header_finding = Finding(
-                            vulnerability_class=result.finding_class,
-                            severity="medium",
-                            confidence=result.confidence,
-                            summary=result.summary,
-                            evidence=result.evidence,
-                            suggested_test="",
-                            basis="derived",
-                            confirmation_method=v.get_name(),
-                            header_fingerprint=getattr(result, "header_fingerprint", "") or "",
-                        )
-                        evidence.confirm_finding(header_finding, leg=v.get_name())
-                        exchange_findings.append(header_finding)
-            except Exception as e:  # boundary: one validator's error is recorded, never "no finding"
-                record_error(f"universal_header_audit.{v.get_name()}", e, logger=log,
-                             detail=getattr(ex, "url", "?"), run_id=run_id)
-
+            await _audit_with(audit, v, ex, exchange_findings)
         if exchange_findings:
             state.ingest_findings(
                 ex.url, ex.method,
                 [f.model_dump() for f in exchange_findings])
             produced += 1
-
-        # Feed disclosed paths from verbose errors back into discovery
-        disclosed = extract_disclosed_paths(ex)
-        if disclosed:
-            import harness.engagement as _eng
-            for p in disclosed:
-                state._ep("GET", _eng.normalize_path(p))
+        _rediscover_disclosed_paths(state, extract_disclosed_paths(ex))
 
     if produced:
         log.info("universal_header_audit: %d of %d exchanges produced header/error findings",
                  produced, min(len(captured or []), max_exchanges))
     return produced
+
+
+def _note_captures_unreviewed(state, captured, run_context) -> None:
+    """Every capture starts out unreviewed in the run's handoff, so a run that
+    stops before capture review still names them. Bookkeeping only."""
+    try:
+        from harness import run_handoff
+        _handoff = run_handoff.for_run(run_context)
+        if _handoff is not None:
+            _handoff.attach_state(state)
+            _handoff.note_captures(captured, ())
+    except Exception:  # boundary: logged at debug
+        log.debug("handoff capture bookkeeping failed", exc_info=True)
+
+
+def _audit_registry(run_context):
+    """The run's execution registry, when it can run an audit: it records each
+    template/identity the audit checked, so the model-review path does not fetch the
+    same headers again (E2)."""
+    registry = getattr(run_context, "execution_registry", None)
+    if not callable(getattr(registry, "run_audit", None)):
+        return None
+    return registry
+
+
+@dataclass(frozen=True)
+class _HeaderAudit:
+    """One universal_header_audit call: its bound validators, registry and run id."""
+    validators: list
+    registry: Any
+    run_id: str  # this run's telemetry bucket
+
+
+async def _audit_with(audit: _HeaderAudit, v, ex, exchange_findings: list) -> None:
+    """Run one active header-audit validator (CORS, CSP) on `ex` and add each
+    confirmed result to `exchange_findings`; an error is recorded, never "no finding"."""
+    try:
+        for result in await _audit_results(audit, v, ex):
+            if result.confirmed:
+                exchange_findings.append(_header_finding(v, result))
+    except Exception as e:  # boundary: one validator's error is recorded, never "no finding"
+        record_error(f"universal_header_audit.{v.get_name()}", e, logger=log,
+                     detail=getattr(ex, "url", "?"), run_id=audit.run_id)
+
+
+async def _audit_results(audit: _HeaderAudit, v, ex) -> list:
+    """The validation results of one validator on one exchange."""
+    registry = audit.registry
+    # One case ref per exchange: a second exchange of the same route
+    # template and identity is a "covered by" hit, not another fetch.
+    case_ref = "header-audit:" + hashlib.sha256(
+        f"{ex.method} {ex.url}".encode("utf-8", errors="replace")).hexdigest()[:12]
+    if callable(getattr(v, "audit", None)):
+        # A validator that decides each class by its own check (CSP
+        # vs framing) audits every class from ONE fetch of the
+        # exchange; set iteration order is not a choice of class.
+        classes = tuple(getattr(v, "audit_classes", None) or ())
+        if registry is None or not classes:
+            return list((await v.audit(ex)).values())
+        return list((await registry.run_audit(
+            v, ex, classes, case_ref=case_ref,
+            call=functools.partial(v.audit, ex))).values())
+    dummy_finding = Finding(
+        vulnerability_class=next(iter(v.finding_classes)),
+        severity="medium", confidence=0.5,
+        summary=f"Universal header audit: {v.name}",
+        evidence="", suggested_test="", basis="derived",
+    )
+    if registry is None:
+        return [await v.validate(dummy_finding, ex)]
+    return [await registry.run(
+        v, dummy_finding, ex, case_ref=case_ref,
+        call=functools.partial(v.validate, dummy_finding, ex))]
+
+
+def _header_finding(v, result) -> Finding:
+    """The confirmed finding for one validator's confirmed result."""
+    header_finding = Finding(
+        vulnerability_class=result.finding_class,
+        severity="medium",
+        confidence=result.confidence,
+        summary=result.summary,
+        evidence=result.evidence,
+        suggested_test="",
+        basis="derived",
+        confirmation_method=v.get_name(),
+        header_fingerprint=getattr(result, "header_fingerprint", "") or "",
+    )
+    evidence.confirm_finding(header_finding, leg=v.get_name())
+    return header_finding
+
+
+def _rediscover_disclosed_paths(state, disclosed) -> None:
+    """Feed the paths a verbose error disclosed back into discovery."""
+    if disclosed:
+        import harness.engagement as _eng
+        for p in disclosed:
+            state._ep("GET", _eng.normalize_path(p))
