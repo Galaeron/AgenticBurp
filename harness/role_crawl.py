@@ -684,6 +684,7 @@ class _RoleCrawlArgs:
 class _SurfaceSeen:
     """The surface the crawl and discovery steps found, which the probe steps read."""
     discovered: set = field(default_factory=set)
+    route_templates: set = field(default_factory=set)  # declared `/x/:id` routes, for discovery
     observed_queries: dict = field(default_factory=dict)
     # path -> real accepted HTTP verbs, from active discovery's Allow-header
     # introspection. A path with no entry here came from the passive JS/HTML
@@ -800,6 +801,7 @@ def _fold_role_crawl(result: RoleCrawlResult, seen: _SurfaceSeen, cr, role_index
             from harness.client_routes import ClientRouteMap
             result.client_routes = ClientRouteMap()
         result.client_routes.merge(mined_routes)
+    seen.route_templates |= set(getattr(cr, "route_templates", None) or ())
     for endpoint in sorted(cr.endpoints):
         discovered_path, observed_query = _split_discovered_endpoint(endpoint)
         seen.remember_observed_ids(urlsplit(endpoint).path or "/", discovered_path)
@@ -867,6 +869,7 @@ async def _discovery_sweep(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: 
     disc = SurfaceDiscovery(args.base_url, headers=sr.norm_headers(),
                             allowed_hosts=args.allowed_hosts, max_probes=per_budget,
                             seed_paths=sorted(seen.discovered | set(args.seed_paths or [])),
+                            route_templates=sorted(seen.route_templates),
                             run_context=args.run_context,
                             ffuf_in_runs=args.discovery_ffuf,
                             ffuf_wordlist=args.discovery_ffuf_wordlist,

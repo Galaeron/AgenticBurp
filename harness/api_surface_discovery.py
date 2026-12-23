@@ -60,6 +60,7 @@ SurfaceDiscovery is composed of three mixins, which never import this module: th
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -93,6 +94,28 @@ from harness.api_surface_sensitive import (  # noqa: F401
 from harness.api_surface_walk import _WalkMixin  # noqa: F401
 
 
+_MAX_ROUTE_TEMPLATES = 200
+# A route parameter that names an object id (`id`, `postId`, `post_id`, `uuid`).
+_ID_PARAM = re.compile(r"(?:^|[_-])(?:id|uuid)$|Id$", re.IGNORECASE)
+
+
+def template_probe_paths(template: str) -> list[str]:
+    """The paths discovery probes for a declared route template: its static
+    collection (the path before the first `:name` segment), then the template
+    itself with each id parameter filled by the wordlist's object id ("1", as for a
+    `{id}` seed). A template with a non-id parameter (`:slug`) is probed at its
+    collection only; response mining finds real values there."""
+    segments = [s for s in template.split("/") if s]
+    names = [s[1:] for s in segments if s.startswith(":")]
+    if not names:
+        return []
+    first = next(i for i, s in enumerate(segments) if s.startswith(":"))
+    out = ["/" + "/".join(segments[:first])] if first else []
+    if all(_ID_PARAM.search(name) for name in names):
+        out.append("/" + "/".join("1" if s.startswith(":") else s for s in segments))
+    return out
+
+
 @dataclass(frozen=True)
 class _DiscoverBudget:
     """One discover() call's probe-budget shares: the mining share held back to the
@@ -111,7 +134,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                  run_context=None, session_ref: str | None = None,
                  soft404_prune_after: int = 16, ffuf_in_runs: bool = False,
                  ffuf_wordlist: str = "harness", recursion_depth: int = 0,
-                 recursion_max_requests: int = 0):
+                 recursion_max_requests: int = 0, route_templates=None):
         self.base_url = base_url.rstrip("/")
         self.headers = headers or {}
         self.allowed_hosts = allowed_hosts or []
@@ -126,6 +149,10 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # _derive_prefixes -- so a server-rendered surface under a non-default
         # prefix is reached, not only the built-in /api|/admin guesses.
         self.seed_paths = [s for s in (seed_paths or []) if isinstance(s, str) and s.startswith("/")]
+        # Route patterns an app's build data declares (`/api/posts/:id`): probed
+        # through template_probe_paths, never with a value guessed for a name.
+        self.route_templates = [t for t in (route_templates or [])
+                                if isinstance(t, str) and t.startswith("/")][:_MAX_ROUTE_TEMPLATES]
         self.timeout = timeout
         self.max_probes = max_probes
         self.use_ffuf = use_ffuf
@@ -370,6 +397,9 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # Spend on observed app references before speculative combinations.
         for path in self.seed_paths:
             await self._check(path.replace("{id}", "1"), "seed")
+        for template in self.route_templates:
+            for path in template_probe_paths(template):
+                await self._check(path, "template")
         for pre in self.prefixes:
             for n in self.nouns:
                 for suffix in ("", "/1"):
