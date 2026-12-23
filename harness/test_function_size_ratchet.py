@@ -31,7 +31,6 @@ OVER_LIMIT: dict[str, int] = {
     "store_findings.py:all_host_findings": 114,
     "ollama_client.py:OllamaClient.__init__": 161,
     "ollama_client.py:OllamaClient._send_with_retries": 101,
-    "ollama_client.py:OllamaClient._send_once": 167,
     "validators/ssrf_validator.py:SsrfValidator.validate": 112,
     "coverage_tracker_drive.py:_DriveMixin._drive_parameter_cases": 105,
     # Frozen migration data: the first schema, kept verbatim.

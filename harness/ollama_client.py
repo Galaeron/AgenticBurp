@@ -7,6 +7,7 @@ import asyncio
 import time
 import httpx
 from dataclasses import dataclass
+from typing import NoReturn
 
 from harness import prompt_validator
 from harness import circuit_breaker
@@ -50,6 +51,15 @@ log = logging.getLogger("harness.ollama_client")
 # and the think-mode choice; a call made any other way lands in "unlabelled". The
 # label is bookkeeping only: it never reaches the prompt, the payload, or any verdict.
 UNLABELLED = "unlabelled"
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    """One HTTP attempt's model, measurement row, stage label and run id (see _send_once)."""
+    model: str
+    measurement: dict
+    stage: str
+    run_id: str
 
 
 class _StagedClient:
@@ -782,14 +792,32 @@ class OllamaClient(_ContextWindowGuard):
         _is_transient_status and the transport errors below) raise
         OllamaTransientError so the caller's retry loop can recognise them;
         everything else raises exactly what it always did and is never retried."""
-        from harness.security import safe_error_summary
+        attempt = _Attempt(model, measurement, stage, run_id)
         try:
             # A cancel anyio swallowed during the call (harness/cancel_guard.py) is
             # raised here, not lost or retried as a transport fault.
             with cancel_guard.keep_cancel():
                 async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                     resp = await client.post(url, json=payload)
-        except httpx.ConnectError as e:
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError,
+                *_DROPPED_CONNECTION_ERRORS) as e:
+            self._raise_transport_fault(e, attempt)
+        if resp.status_code != 200:
+            self._raise_for_status(resp, attempt)
+        data = self._reply_envelope(resp)
+        prompt_tokens, completion_tokens = self._record_reply_usage(data, attempt)
+        self._drop_reasoning_trace(data, measurement)
+        # Before the empty-body check: a reply that ran out of window often comes
+        # back empty, and that is a context fault, not an Ollama one.
+        await self._check_context(model, payload, prompt_tokens, completion_tokens,
+                                  data.get("done_reason"), measurement, stage, run_id)
+        return self._parsed_reply(data, attempt, prompt_tokens, completion_tokens), data
+
+    def _raise_transport_fault(self, e: Exception, attempt: _Attempt) -> NoReturn:
+        """A transport error on the POST, audited and raised as OllamaTransientError."""
+        from harness.security import safe_error_summary
+        model, run_id = attempt.model, attempt.run_id
+        if isinstance(e, httpx.ConnectError):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
@@ -798,7 +826,7 @@ class OllamaClient(_ContextWindowGuard):
             raise OllamaTransientError(
                 "Could not reach configured Ollama service"
             ) from e
-        except httpx.TimeoutException as e:
+        if isinstance(e, httpx.TimeoutException):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=e,
@@ -806,63 +834,73 @@ class OllamaClient(_ContextWindowGuard):
             )
             raise OllamaTransientError(f"Ollama request timed out after {self.timeout_seconds}s",
                                        timeout=True) from e
-        except httpx.RemoteProtocolError as e:
+        if isinstance(e, httpx.RemoteProtocolError):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
                 run_id=run_id,
             )
             raise OllamaTransientError("Ollama closed the connection unexpectedly") from e
-        except _DROPPED_CONNECTION_ERRORS as e:
-            self.audit_logger.log_llm_error(
-                model=model,
-                error=OllamaError(safe_error_summary(e)),
-                run_id=run_id,
-            )
-            raise OllamaTransientError("Ollama connection dropped mid-request") from e
+        self.audit_logger.log_llm_error(
+            model=model,
+            error=OllamaError(safe_error_summary(e)),
+            run_id=run_id,
+        )
+        raise OllamaTransientError("Ollama connection dropped mid-request") from e
 
-        if resp.status_code != 200:
-            if self.api == API_OPENAI and resp.status_code == 400 and _openai_context_error(resp):
-                self._raise_openai_prompt_too_large(model, measurement, stage, run_id)
-            if resp.status_code == 429:
-                retry_after = _retry_after_seconds(resp.headers.get("retry-after"))
-                err = OllamaRateLimitedError(
-                    "Ollama returned HTTP 429 (rate limited"
-                    + (f", Retry-After {retry_after:.0f}s)" if retry_after is not None else ")"),
-                    retry_after=retry_after)
-                self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
-                raise err
-            if _is_transient_status(resp.status_code):
-                self.audit_logger.log_llm_error(
-                    model=model,
-                    error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
-                    run_id=run_id,
-                )
-                raise OllamaTransientError(f"Ollama returned HTTP {resp.status_code}")
-
-            if resp.status_code == 404:
-                # Verified directly against a live Ollama instance: this
-                # is specifically "model tag doesn't exist" -- see
-                # OllamaModelNotFoundError's own docstring for why this
-                # must not count as a circuit-breaker failure.
-                err = OllamaModelNotFoundError(
-                    f"Model '{model}' not found on this Ollama instance"
-                )
-                self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
-                raise err
-
+    def _raise_for_status(self, resp, attempt: _Attempt) -> NoReturn:
+        """A non-200 reply, audited and raised as the error its status means."""
+        model, run_id = attempt.model, attempt.run_id
+        if self.api == API_OPENAI and resp.status_code == 400 and _openai_context_error(resp):
+            self._raise_openai_prompt_too_large(model, attempt.measurement, attempt.stage, run_id)
+        if resp.status_code == 429:
+            retry_after = _retry_after_seconds(resp.headers.get("retry-after"))
+            err: OllamaError = OllamaRateLimitedError(
+                "Ollama returned HTTP 429 (rate limited"
+                + (f", Retry-After {retry_after:.0f}s)" if retry_after is not None else ")"),
+                retry_after=retry_after)
+            self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
+            raise err
+        if _is_transient_status(resp.status_code):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
                 run_id=run_id,
             )
-            raise OllamaError(f"Ollama returned HTTP {resp.status_code}")
+            raise OllamaTransientError(f"Ollama returned HTTP {resp.status_code}")
 
+        if resp.status_code == 404:
+            # Verified directly against a live Ollama instance: this
+            # is specifically "model tag doesn't exist" -- see
+            # OllamaModelNotFoundError's own docstring for why this
+            # must not count as a circuit-breaker failure.
+            err = OllamaModelNotFoundError(
+                f"Model '{model}' not found on this Ollama instance"
+            )
+            self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
+            raise err
+
+        self.audit_logger.log_llm_error(
+            model=model,
+            error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
+            run_id=run_id,
+        )
+        raise OllamaError(f"Ollama returned HTTP {resp.status_code}")
+
+    def _reply_envelope(self, resp) -> dict:
+        """The 200 reply's JSON envelope, in Ollama's shape whichever wire sent it."""
         data = resp.json()
         if not isinstance(data, dict):
             raise OllamaInvalidJSONError("Ollama returned an invalid response envelope")
         if self.api == API_OPENAI:
             data = _openai_envelope(data)
+        return data
+
+    def _record_reply_usage(self, data: dict, attempt: _Attempt) -> tuple:
+        """Count the reply's token usage and timings on the client, its stage row and
+        the measurement; returns (prompt_tokens, completion_tokens), None when unknown."""
+        measurement = attempt.measurement
+
         def count(key):
             value = data.get(key)
             return value if type(value) is int and value >= 0 else None
@@ -876,13 +914,13 @@ class OllamaClient(_ContextWindowGuard):
         self.model_completed_count += 1
         self.model_prompt_tokens += prompt_tokens or 0
         self.model_completion_tokens += completion_tokens or 0
-        row = self._stage_row(stage)
+        row = self._stage_row(attempt.stage)
         row["completed"] += 1
         row["prompt_tokens"] += prompt_tokens or 0
         row["completion_tokens"] += completion_tokens or 0
         if prompt_tokens is not None:
             row["max_prompt_tokens"] = max(row["max_prompt_tokens"], prompt_tokens)
-            model_key = _model_key(model)
+            model_key = _model_key(attempt.model)
             self._max_prompt_tokens[model_key] = max(self._max_prompt_tokens.get(model_key, 0),
                                                      prompt_tokens)
         for field, key in (("prompt_eval_ms", "prompt_eval_duration"), ("eval_ms", "eval_duration"),
@@ -893,10 +931,13 @@ class OllamaClient(_ContextWindowGuard):
         if prompt_tokens is None or completion_tokens is None:
             self.model_unknown_usage_count += 1
         self.rate_limiter.record_usage(prompt_tokens, completion_tokens)
-        # A reasoning trace is never the answer and is never kept.
-        # Ollama returns it as message.thinking (think on) or, for some models,
-        # inline as a leading <think> block in content. Drop it from the raw
-        # envelope handed back to callers and keep only its length.
+        return prompt_tokens, completion_tokens
+
+    def _drop_reasoning_trace(self, data: dict, measurement: dict) -> None:
+        """A reasoning trace is never the answer and is never kept.
+        Ollama returns it as message.thinking (think on) or, for some models,
+        inline as a leading <think> block in content. Drop it from the raw
+        envelope handed back to callers and keep only its length."""
         message = data.get("message")
         trace_chars = 0
         if isinstance(message, dict):
@@ -910,10 +951,12 @@ class OllamaClient(_ContextWindowGuard):
             measurement["thinking_chars"] = trace_chars
             self.model_thinking_trace_count += 1
             self.model_thinking_trace_chars += trace_chars
-        # Before the empty-body check: a reply that ran out of window often comes
-        # back empty, and that is a context fault, not an Ollama one.
-        await self._check_context(model, payload, prompt_tokens, completion_tokens,
-                                  data.get("done_reason"), measurement, stage, run_id)
+
+    def _parsed_reply(self, data: dict, attempt: _Attempt, prompt_tokens, completion_tokens) -> dict:
+        """The reply's content as one JSON object, audited; an empty body or one that
+        is not a JSON object raises."""
+        from harness.security import safe_error_summary
+        model, run_id = attempt.model, attempt.run_id
         content = data.get("message", {}).get("content", "")
         if not content:
             err = OllamaEmptyResponseError("Ollama returned an empty message body")
@@ -932,7 +975,7 @@ class OllamaClient(_ContextWindowGuard):
                 run_id=run_id,
             )
 
-            return parsed, data
+            return parsed
         except json.JSONDecodeError as e:
             self.audit_logger.log_llm_error(
                 model=model,
