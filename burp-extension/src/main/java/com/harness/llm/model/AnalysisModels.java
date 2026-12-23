@@ -200,6 +200,7 @@ public class AnalysisModels {
         public String host = "";
         public boolean dns_resolved;
         public List<String> cname_chain = new ArrayList<>();
+        public boolean cname_dangling;   // the chain's last name is NXDOMAIN
         public Integer response_status;
         public String response_body = "";
     }

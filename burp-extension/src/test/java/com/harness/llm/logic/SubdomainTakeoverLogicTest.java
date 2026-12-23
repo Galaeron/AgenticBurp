@@ -32,4 +32,24 @@ public final class SubdomainTakeoverLogicTest {
     void aFailedLookupIsNullNotAnEmptyChain() {
         assertNull(SubdomainTakeoverLogic.cnameChain("example.com", n -> { throw new IllegalStateException("down"); }));
     }
+
+    @Test
+    void anNxdomainTargetIsADanglingChain() {
+        Map<String, String> dns = Map.of("docs.example.com", "Gone-App.herokuapp.com.");
+        SubdomainTakeoverLogic.Chain c = SubdomainTakeoverLogic.resolve("docs.example.com", n -> {
+            if (dns.containsKey(n)) return dns.get(n);
+            throw new SubdomainTakeoverLogic.NoSuchNameException(n);
+        });
+        assertEquals(List.of("gone-app.herokuapp.com"), c.names());
+        assertTrue(c.dangling());
+    }
+
+    @Test
+    void aTargetThatExistsIsNotDangling() {
+        SubdomainTakeoverLogic.Chain c = SubdomainTakeoverLogic.resolve("docs.example.com",
+                n -> n.equals("docs.example.com") ? "x.github.io" : null);
+        assertEquals(List.of("x.github.io"), c.names());
+        assertFalse(c.dangling());
+        assertNull(SubdomainTakeoverLogic.resolve("a", n -> { throw new IllegalStateException("timeout"); }));
+    }
 }
