@@ -107,13 +107,14 @@ class PassiveTakeoverCallerTests(_RvuBase, unittest.TestCase):
         self.assertEqual([r.status for r in reports], ["inconclusive"], _verdicts(reports))
         self.assertIn("DNS lookup failed", _text(reports))
 
-    def test_dangling_cname_into_a_watched_provider_confirms_with_no_send(self):
+    def test_dangling_cname_into_a_watched_provider_is_a_strong_lead_with_no_send(self):
         # The host's CNAME target does not exist (NXDOMAIN) under herokuapp.com:
         # the classic dangling CNAME, judged from DNS alone (no captured answer needed).
+        # Supported, not confirmed: DNS shows the name is free, not that it can be claimed.
         reports, sent, _ = self._run(chain=["gone-docs.herokuapp.com"], dangling=True, status=None, body="")
         self.assertEqual(sent, [])
-        self._assert_confirmed(reports)
-        self.assertEqual([r.confidence for r in reports], [0.85])
+        self.assertEqual([(r.status, r.confidence) for r in reports], [("supported", 0.6)], _verdicts(reports))
+        self.assertFalse(any(r.confirmed for r in reports))
         self.assertIn("NXDOMAIN", _text(reports))
         self.assertIn("gone-docs.herokuapp.com", _text(reports))
 

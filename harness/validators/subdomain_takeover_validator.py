@@ -80,11 +80,13 @@ def judge_takeover(host: str, cname_chain: list[str] | None, status: int | None,
                    body: str, dangling: bool = False) -> tuple[str, float, str, str]:
     """(status, confidence, summary, evidence) for one host from passive data:
     its CNAME chain (None = not resolved), whether the chain's last name does
-    not exist (NXDOMAIN, `dangling`), and the captured answer. A CNAME into a
-    watched provider suffix whose target does not exist, or a provider
-    fingerprint on a host that is, or CNAMEs to, that provider's suffix, is the
-    validator's confirmation rule; a fingerprint without that DNS binding, or a
-    404 on a CNAME, is a lead; nothing else is evidence. Nothing is claimed."""
+    not exist (NXDOMAIN, `dangling`), and the captured answer. A provider
+    fingerprint on a host that is, or CNAMEs to, that provider's suffix is the
+    validator's confirmation rule. A CNAME into a watched provider suffix whose
+    target does not exist is the strongest lead (supported 0.6): DNS shows the
+    name is free, not that the provider lets anyone claim it. A fingerprint
+    without that DNS binding, or a 404 on a CNAME, is a weaker lead; nothing else
+    is evidence. Nothing is claimed."""
     host = (host or "").lower().rstrip(".")
     chain = [c.lower().rstrip(".") for c in (cname_chain or [])]
     names = [host, *chain]
@@ -94,9 +96,10 @@ def judge_takeover(host: str, cname_chain: list[str] | None, status: int | None,
     evidence = f"host={host} cname={dns_text} status={status}"
     target = chain[-1] if chain else ""
     if cname_chain is not None and dangling and target.endswith(_WATCHED_SUFFIXES):
-        return ("confirmed", 0.85,
+        return ("supported", 0.6,
                 f"{host} CNAMEs to {target}, which does not exist (NXDOMAIN) under a watched provider suffix: "
-                "a dangling CNAME -- if that provider lets anyone register the name, they control the subdomain.",
+                "a dangling CNAME -- if that provider lets anyone register the name, they control the subdomain. "
+                "Check the provider's claim rules before treating it as a takeover.",
                 f"{evidence} dangling={target}")
     if status is None:
         return "inconclusive", 0.0, "No captured response to match against takeover fingerprints.", evidence

@@ -214,7 +214,7 @@ Any agent not in a family falls back to a solo call. The critique pass and the a
 
 The validators are registered in `ValidatorRegistry.__init__()`, each togglable. Matched to findings via `for_finding()` based on vulnerability class. Categories:
 
-**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer; a CNAME into a watched provider whose target is NXDOMAIN, a dangling CNAME, is confirmed from DNS alone; the local leg queries CNAME records with dnspython).
+**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer; a CNAME into a watched provider whose target is NXDOMAIN, a dangling CNAME, is a strong lead (supported 0.6) from DNS alone, not confirmed, since DNS does not show the provider lets anyone claim the name; the local leg queries CNAME records with dnspython).
 
 **Active (gated by `validators.active_enabled`):**
 - **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon
