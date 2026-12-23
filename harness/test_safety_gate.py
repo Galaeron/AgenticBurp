@@ -436,6 +436,9 @@ _GATE_ROUTED_EXCEPTIONS = {
     # needs allow_mutating_replay plus an explicit per-check ceiling, and its one
     # send helper refuses DELETE.
     "business_flow_validator.py",
+    # business_flow_mfa: the 2FA-disable methods of the same validator, split off as a mixin. They
+    # send only through business_flow_validator's own `_send`; the module holds no client.
+    "business_flow_mfa.py",
     # encoding_parity holds the retry of a refused write for sequence, write_integrity and
     # client_trust: it sends only through the owning check's own send (the run executor via
     # write_integrity's _send, client_trust's write(), sequence's GatedAsyncClient), preflights
@@ -630,6 +633,10 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # The module holds no client, gate call or transport, so the method is
             # never sent from there.
             "cross_identity_verdicts.py",
+            # auth_sequence_checks.py: which checks a capture calls for (a POST/PUT guard) and the
+            # redacted record of a capture that was read, not sent. Verified to send nothing in
+            # test_the_split_off_mixins_hold_no_sender_of_their_own.
+            "auth_sequence_checks.py",
         }
 
         violations = []
@@ -797,6 +804,19 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             self.assertRegex(src, r"GatedAsyncClient\(self\.run_context\.gate|"
                                   r"run_context=self\.run_context|"
                                   r"self\.run_context\.executor\(\)\.execute\(", name)
+
+    def test_the_split_off_mixins_hold_no_sender_of_their_own(self):
+        import pathlib
+        folder = pathlib.Path(__file__).parent / "validators"
+        senders = r"httpx|Client\(|executor\(|transport\(|\.execute\(|\.request\(|authorize_burst"
+        checks = (folder / "auth_sequence_checks.py").read_text()
+        mfa = (folder / "business_flow_mfa.py").read_text()
+        self.assertNotRegex(checks, senders)
+        self.assertNotRegex(checks, r"_send\(", "auth_sequence_checks.py plans and records; it sends nothing")
+        self.assertNotRegex(mfa, senders)
+        self.assertIn("self._send(case, ", mfa, "the 2FA writes go through business_flow_validator's _send")
+        # Control: the same pattern sees the send in the validator the mixin was split from.
+        self.assertRegex((folder / "business_flow_validator.py").read_text(), senders)
 
     def test_sqlmap_command_never_contains_destructive_flags(self):
         import pathlib

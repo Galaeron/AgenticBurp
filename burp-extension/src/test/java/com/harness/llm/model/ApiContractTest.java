@@ -6,11 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -19,7 +16,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * REV-11: the extension's wire models against the harness API's committed OpenAPI document
- * (src/test/resources/harness-openapi.json, kept current by harness/test_api_contract.py).
+ * (api/openapi.json, kept current by harness/test_api_contract.py). ApiContractDriftTest maps
+ * each class to its schema and also checks types and required properties; this one matches by name.
  *
  * Gson maps JSON to these classes by field name and leaves a field the server no longer sends
  * at its default, without an error. So every field a model declares must be a property of the
@@ -28,21 +26,10 @@ import org.junit.jupiter.api.Test;
  */
 class ApiContractTest {
 
-    /** Models the server returns without a named schema (plain dicts) or that only Java sends. */
+    /** Models whose server schema has another name or none; ApiContractDriftTest maps the renamed ones. */
     private static final Set<String> NO_SERVER_SCHEMA = Set.of(
-            "ValidationSubmission", "EstimateResponse", "IdentityInfo", "SessionInfo",
-            "ErrorBody", "ModelsInfo", "ActivityEvent", "ActivitySnapshot", "ToolRec");
-
-    private static JsonObject schemas() throws Exception {
-        try (InputStream in = ApiContractTest.class.getResourceAsStream("/harness-openapi.json")) {
-            if (in == null) {
-                throw new IllegalStateException("harness-openapi.json is missing from test resources");
-            }
-            JsonObject doc = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8))
-                    .getAsJsonObject();
-            return doc.getAsJsonObject("components").getAsJsonObject("schemas");
-        }
-    }
+            "ValidationSubmission",
+            "ErrorBody", "ToolRec", "ObservationSubmission");
 
     static List<String> problems(JsonObject schemas, Class<?>[] models, Set<String> noSchema) {
         List<String> found = new ArrayList<>();
@@ -73,7 +60,7 @@ class ApiContractTest {
     @Test
     @DisplayName("every field the extension's models read is a property the server declares")
     void modelsMatchTheServerSchemas() throws Exception {
-        assertEquals(List.of(), problems(schemas(), AnalysisModels.class.getDeclaredClasses(), NO_SERVER_SCHEMA));
+        assertEquals(List.of(), problems(ApiContractDriftTest.schemas(), AnalysisModels.class.getDeclaredClasses(), NO_SERVER_SCHEMA));
     }
 
     @Test

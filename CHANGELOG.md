@@ -318,7 +318,7 @@ unless marked *on*.
 - REV-16a (review 2026-12-12): a `lint` CI job runs ruff 0.17.7 (syntax errors, undefined
   names, unused redefinitions; rules in `pyproject.toml`). REV-16b: a per-function size and
   complexity ratchet (`harness/function_complexity_baseline.json`, 118 functions).
-- REV-11: `burp-extension/src/test/resources/harness-openapi.json` is the committed API
+- REV-11: `api/openapi.json` (written by `python -m harness.api_contract`) is the committed API
   contract. `harness/test_api_contract.py` fails on drift, and the Java `ApiContractTest`
   requires every field of the Burp models to exist in the server's schemas.
 - REV-14: deleted the five unwired experimental modules `report_share`, `provider_trace`,
