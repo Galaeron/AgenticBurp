@@ -27,6 +27,7 @@ no *ANSWER_KEY*/blind-target content.
 """
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,10 +80,15 @@ class ReportGatesWiredTests(unittest.TestCase):
         self.assertNotIn("misconfig guess summary", unconfirmed_part)
 
     def test_default_is_byte_identical_across_no_empty_and_default_config(self):
-        no_config = report_generator.generate_report_for_host(self.url)
-        empty_config = report_generator.generate_report_for_host(self.url, config={})
-        default_reporting = report_generator.generate_report_for_host(
-            self.url, config={"reporting": {"gate_uncorroborated_catchall": False,
+        def report(**kwargs):       # without its clock line: a minute may pass between two reports
+            text = report_generator.generate_report_for_host(self.url, **kwargs)
+            text, clocks = re.subn(r"^Generated: .* UTC$", "Generated:", text, flags=re.M)
+            self.assertEqual(clocks, 1)
+            return text
+        no_config = report()
+        empty_config = report(config={})
+        default_reporting = report(
+            config={"reporting": {"gate_uncorroborated_catchall": False,
                                             "gate_low_confidence_generic": False,
                                             "generic_confidence_floor": 0.5,
                                             "quarantine_unverified_leads": False}})
