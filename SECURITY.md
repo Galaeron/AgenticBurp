@@ -81,7 +81,10 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   value the run id; on by default, `harness/traffic_marker.py`), so target logs can separate
   harness traffic by run. The run's transport, the raw/HTTP-2 sends, the Burp plane and each
   sandboxed tool's own argv (ffuf and sqlmap `-H`) add it, and a run refuses to start when it
-  is on but unusable or a send path drops it. The egress proxy adds it only to plaintext
+  is on but unusable or a send path drops it. A request made without a run (a
+  `GatedAsyncClient` with no run, ffuf or sqlmap launched for no run) carries it too, with run
+  id `harness-<pid>` (the harness process's run tag, or the tag a job binds); an unusable
+  marker blocks such a send. The egress proxy adds it only to plaintext
   requests that lack it: it cannot read a tool's HTTPS tunnel, where the argv rule is the
   only cover. The Playwright browser legs do not send it (a custom header changes their CORS
   behaviour; `traffic_marker.EXCEPTIONS`). Turning it off (`traffic_marker.enabled: false`)

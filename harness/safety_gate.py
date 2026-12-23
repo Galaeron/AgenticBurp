@@ -472,6 +472,7 @@ class GatedAsyncClient:
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
                                                    headers=headers, restore_ref=restore_ref, **kwargs)
+        headers = _with_outside_run_marker(method, headers)
         decision = self._gate.authorize(
             validator_name=self._validator_name, method=method, url=url,
             body=content if isinstance(content, str) else None,
@@ -530,12 +531,30 @@ class GatedAsyncClient:
             return response
         if outcome.outcome == "error":
             raise _transport_error(outcome, request)
-        tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
-            ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
-            else ActionRiskTier.MUTATING)
+        tier = (ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope"
+                else _method_tier(method))
         raise SafetyGateBlocked(AuthorizationDecision(
             False, tier, f"run transport refused the send: {outcome.outcome}"
                          + (f" ({outcome.error})" if outcome.error else "")))
+
+
+def _method_tier(method: str) -> ActionRiskTier:
+    return (ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
+            else ActionRiskTier.MUTATING)
+
+
+def _with_outside_run_marker(method: str, headers):
+    """`headers` with the traffic marker a send made without a run carries
+    (traffic_marker.outside_run, replacing any copy under another spelling);
+    unchanged when the marker is off. An unusable marker blocks the send
+    (SafetyGateBlocked): it is never sent unmarked."""
+    from harness import traffic_marker
+    try:
+        marker = traffic_marker.outside_run()
+    except traffic_marker.TrafficMarkerRefused as exc:
+        raise SafetyGateBlocked(AuthorizationDecision(
+            False, _method_tier(method), f"traffic marker unusable: {exc}")) from None
+    return marker.apply(dict(headers or {})) if marker.enabled else headers
 
 
 def _transport_error(outcome, request):
