@@ -568,6 +568,12 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # routes to this leg). The module holds no client, gate call or
             # transport, so the method is never sent from there.
             "write_integrity_support.py",
+            # cross_identity_verdicts.py: _bfla_match and _write_judgement pass the
+            # validated exchange's method to _ownership_decision, a lookup in the
+            # declared ownership (which methods a principal may use on the object).
+            # The module holds no client, gate call or transport, so the method is
+            # never sent from there.
+            "cross_identity_verdicts.py",
         }
 
         violations = []

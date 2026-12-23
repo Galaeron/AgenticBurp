@@ -96,7 +96,7 @@ SIZE_MODULES = sorted(
         "race_condition_validator", "race_readback", "command_injection_validator", "nosql_validator",
         "path_traversal_validator", "registry",
         # The identity validators and the write-integrity update legs.
-        "cross_identity_validator", "cross_identity_fields", "idor_read_validator",
+        "cross_identity_validator", "cross_identity_fields", "cross_identity_verdicts", "idor_read_validator",
         "write_integrity_validator", "write_integrity_updates")])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
