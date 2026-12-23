@@ -119,10 +119,6 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             srv.orchestrator.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager))
     except OllamaCloudModelRefusedError as e:
         raise srv._cloud_run_refused(e)
-    try:  # an unusable traffic marker, or a send path that drops it: 409, no job
-        traffic_marker_check.check_run_start(srv.orchestrator.settings)
-    except traffic_marker.TrafficMarkerRefused as e:
-        raise HTTPException(status_code=409, detail=str(e)) from None
     srv._require_target_fetch(req.base_url, bulk=True)
     if not req.base_url:
         raise HTTPException(status_code=400, detail="base_url is required")
@@ -149,6 +145,12 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             status_code=403,
             detail=f"target {req.base_url!r} is not in pre-authorized scope "
                    f"(server.allowed_hosts); investigate cannot grant new scope")
+    # Last before the job exists, after the cheap refusals: an unusable traffic
+    # marker, or a send path that drops it, is a 409.
+    try:
+        traffic_marker_check.check_run_start(srv.orchestrator.settings)
+    except traffic_marker.TrafficMarkerRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
     return unsafe_ack, target_host, allowed_hosts
 
 

@@ -57,8 +57,6 @@ class DetectMixin(DetectFindingsMixin, DetectInferenceMixin, DetectStepsMixin):
             from harness import model_egress
             model_egress.refuse_cloud_models(
                 self.config, model_egress.agent_models_of(getattr(self, "agent_manager", None)))
-            from harness import traffic_marker_check
-            traffic_marker_check.check_run_start(self.config)
         # Only a supplied capture is retained as an observation, i.e. a call
         # that owns its run. Engagement, discovery and harness-fetched work passes
         # the run it belongs to.
@@ -76,6 +74,10 @@ class DetectMixin(DetectFindingsMixin, DetectInferenceMixin, DetectStepsMixin):
             _ceiling = 1000 if _ceiling is None else _ceiling
             if isinstance(_ceiling, bool) or not isinstance(_ceiling, int) or _ceiling < 0:
                 raise ValueError("analyze.max_requests must be a nonnegative integer")
+            # Last before the run exists: an unusable traffic marker, or a send path
+            # that drops it, refuses it.
+            from harness import traffic_marker_check
+            traffic_marker_check.check_run_start(self.config)
             run_context = RunContext.create(
                 allowed_hosts=self.allowed_hosts, config=self.config,
                 gate_config=per_run_gate_config(self.config, getattr(self, "validator_registry", None)),
