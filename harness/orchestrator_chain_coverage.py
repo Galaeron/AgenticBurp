@@ -165,8 +165,12 @@ class ChainCoverageMixin:
                 o["gap_feed"] = True
             wl.outcomes.extend(outs)
             wl.all_findings.extend(found)
+            # The sweep's shape legs report verdicts, not findings, for a clean run:
+            # record them on the fed cells so a clean sweep reads as not_detected.
+            recorded = gaps.record_fed_legs(tracker, fed, sweep.get("legs") or [])
             cov.coverage = coverage_tracker.refresh_after_retry_rounds(
-                tracker, cov.coverage, disc.state, args.roles, investigated_keys=cov.investigated_keys)
+                tracker, cov.coverage, disc.state, args.roles, investigated_keys=cov.investigated_keys,
+                recorded=recorded)
             fed = gaps.fed_outcomes(tracker, fed, outs, sweep.get("skipped") or [])
             log.info("investigate_engagement: coverage gap feed -- %d gap(s) fed, %d still untested",
                      len(fed), sum(1 for g in fed if g["outcome"] == "still_untested"))

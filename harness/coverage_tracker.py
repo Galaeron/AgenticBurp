@@ -279,18 +279,21 @@ def report_after_final_pass(tracker, previous: dict, investigated_keys: set[str]
 
 
 def refresh_after_retry_rounds(tracker, previous: dict, state, roles,
-                               investigated_keys: set[str] | None = None) -> dict:
+                               investigated_keys: set[str] | None = None, *,
+                               recorded: int = 0) -> dict:
     """Re-issue a driven coverage report once retry rounds have run.
 
     The matrix is built and driven before the retry rounds, so findings those rounds
     produce would otherwise be missing from it. This records them into the same
     tracker (`record_findings_from_state(late=True)`: no driven verdict overturned,
     no new cells) and returns a fresh report that keeps the drive's statistics from
-    `previous`. Returns `previous` unchanged when the rounds changed no cell."""
+    `previous`. `recorded` counts cells the caller already wrote into the tracker
+    (the coverage gap feed's leg verdicts): with any, the report is re-issued even when
+    the findings changed nothing. Returns `previous` unchanged when no cell changed."""
     endpoints = endpoint_view(state)
     identities, identity_roles = _identities_of(roles)
     changed = tracker.record_findings_from_state(endpoints, identities, identity_roles, late=True)
-    if not changed:
+    if not changed and not recorded:
         return previous
     tracker.finalize_pending_reasons(investigated_keys=set(investigated_keys or ()))
     report = tracker.report()
