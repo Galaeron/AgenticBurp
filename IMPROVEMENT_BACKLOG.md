@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-55 open items.
+62 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -272,3 +272,27 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 ### [ ] R11-8 — Detection gaps behind Strix findings r11 sent requests for but never reported
 - **Domain:** Detection · **Effort:** M per sub-item · **Mode:** LOOP (offline); (b) and (c)
   change confirmation policy, so they need OWNER sign-off.
+
+## D13 benchmark batch — 2026-12-23 (BN-*)
+
+### [ ] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+- **Domain:** Precision · **Effort:** M · **Mode:** LOOP (offline)
+
+### [ ] BN-2 — Fetch a server-issued form token before posting the form
+- **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF (adds requests)
+
+### [ ] BN-3 — Retry a proven filter bypass on every blocked sibling path
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline), ships OFF (adds requests)
+
+### [ ] BN-4 — Follow a proven flaw through to its impact
+- **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF. The write chain
+  needs active mode with writes on.
+
+### [ ] BN-5 — Request every API path the client bundle names
+- **Domain:** Discovery · **Effort:** S · **Mode:** LOOP (offline). GET requests only.
+
+### [ ] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
+
+### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
