@@ -78,9 +78,9 @@ from .business_flow_support import (_CART_PATH, _Case, _claimed_kind, _CLASS_KEY
                                     _KIND_KEYS,
                                     _MAX_AMOUNT_VARIANTS, _MAX_CAPTURED, _MAX_PREREQS,
                                     _MAX_RACE_COPIES, _MAX_READS, _MAX_VARIANTS_HARD, _MFA_ON_PATH,
-                                    _norm, _ok, _origin, _OTP_FIELD, _path, _read_state,
-                                    _record_amount, _refused, _top, totp_code, _TOTP_SECRET_KEYS,
-                                    _with)
+                                    _norm, _ok, _origin, _OTP_FIELD, _path, _race_evidence,
+                                    _race_excess, _RaceRun, _read_state, _record_amount, _refused,
+                                    _top, totp_code, _TOTP_SECRET_KEYS, _with)
 from harness.flow_kinds import (_amount_tampers, _AUTH_PATH, coupon_location, COUPON_MISUSE,
                                 _COUPON_PATH, flow_kind, _leaves, _like, MFA_DISABLE, _MFA_OFF_PATH,
                                 _MFA_PATH, _number, _parse, _payment_fields, _SETTLE_PATH, _STEP_UP,
@@ -475,6 +475,17 @@ class BusinessFlowValidator(Validator):
         once more and settled by N concurrent copies. Confirmed only on the read-back:
         more new entries on a read that gained exactly one in the sequential control,
         or more balance spent than the one sequential settlement spent."""
+        run, why = self._race_plan(case)
+        if run is None:
+            return None, why
+        why = await self._race_control(case, run) or await self._race_refill(case, run)
+        if why:
+            return None, why
+        accepted, statuses = await self._race_burst(case, run)
+        return self._race_verdict(case, run, accepted, statuses)
+
+    def _race_plan(self, case: _Case):
+        """(the race's request and burst size, "") or (None, why it cannot run)."""
         if not case.prereqs:
             return None, ("not run: the flow has no captured cart step, so one filled basket "
                           "cannot be told apart from repeated purchases (a race on one balance or "
@@ -491,74 +502,77 @@ class BusinessFlowValidator(Validator):
         copies = int(decision.allowed_burst_size)
         if copies < 2:
             return None, "not run: the burst ceiling (validators.max_burst_size) is below 2"
-        prereqs = len(case.prereqs)
-        need = 2 * prereqs + 2 + copies
+        need = 2 * len(case.prereqs) + 2 + copies
         if self._headroom(case) < need:
             return None, (f"not run: the business_flow ceiling does not pay for the sequential control "
                           f"and a race of {copies} ({need} writes)")
+        return _RaceRun(method, url, body, copies), ""
+
+    async def _race_control(self, case: _Case, run: _RaceRun) -> str:
+        """The sequential control: settle the filled basket, then repeat the settlement.
+        "" when it shows what one settlement adds or spends, else why the race cannot run."""
         before = await self._snapshot(case, case.reads)
         if all(v is None for v in before.values()):
-            return None, "not run: no read-back answered"
+            return "not run: no read-back answered"
         first, why = await self._flow(case, None)
         if first is None or not _ok(first):
             if first is not None:
                 self._left_basket(case, "the race's refused sequential control")
-            return None, (f"not run: the sequential control did not settle "
-                          f"({why or 'HTTP ' + str(getattr(first, 'status', None))})")
-        second = await self._send(case, method, url, body)
-        seq = await self._snapshot(case, case.reads)
-        seq_eff = _effect(before, seq)
+            return (f"not run: the sequential control did not settle "
+                    f"({why or 'HTTP ' + str(getattr(first, 'status', None))})")
+        run.first = first
+        run.second = second = await self._send(case, run.method, run.url, run.body)
+        run.seq = await self._snapshot(case, case.reads)
+        seq_eff = _effect(before, run.seq)
         self._left_orders(case, "the race's sequential control", seq_eff)
         seq_counts = self._entries(seq_eff)
         if _ok(second) and any(n >= 2 for n in seq_counts.values()):
-            return None, ("not run: a second settlement in sequence settled again from one filled "
-                          "basket, so the basket is not consumed and a concurrent repeat proves nothing")
-        ledgers = [u for u, n in seq_counts.items() if n == 1]
-        debits = {} if _ok(second) else {k: v for k, v in seq_eff.deltas.items() if v < 0}
-        if not ledgers and not debits:
-            return None, "not run: no read-back showed what one settlement of the filled basket added or spent"
+            return ("not run: a second settlement in sequence settled again from one filled "
+                    "basket, so the basket is not consumed and a concurrent repeat proves nothing")
+        run.ledgers = [u for u, n in seq_counts.items() if n == 1]
+        run.debits = {} if _ok(second) else {k: v for k, v in seq_eff.deltas.items() if v < 0}
+        if not run.ledgers and not run.debits:
+            return "not run: no read-back showed what one settlement of the filled basket added or spent"
+        return ""
+
+    async def _race_refill(self, case: _Case, run: _RaceRun) -> str:
+        """The cart steps once more, so one filled basket waits for the burst."""
         for m, u, hdrs, fields, kind in case.prereqs:
             refill = await self._send(case, m, u, _encode(fields, kind), hdrs)
             if not getattr(refill, "executed", False):
-                return None, f"not run: a cart step of the refill was not sent ({refill.outcome})"
+                return f"not run: a cart step of the refill was not sent ({refill.outcome})"
+        return ""
+
+    async def _race_burst(self, case: _Case, run: _RaceRun):
+        """`copies` concurrent settlements released together, then the read-back.
+        (the accepted answers, their statuses as text)."""
         release = asyncio.Event()
 
         async def one():
             await release.wait()
-            return await self._send(case, method, url, body)
+            return await self._send(case, run.method, run.url, run.body)
 
-        tasks = [asyncio.ensure_future(one()) for _ in range(copies)]
+        tasks = [asyncio.ensure_future(one()) for _ in range(run.copies)]
         await asyncio.sleep(0)
         release.set()
-        outs = [o if not isinstance(o, BaseException) else None
-                for o in await asyncio.gather(*tasks, return_exceptions=True)]
+        run.outs = [o if not isinstance(o, BaseException) else None
+                    for o in await asyncio.gather(*tasks, return_exceptions=True)]
         after = await self._snapshot(case, case.reads)
-        race_eff = _effect(seq, after)
-        accepted = [o for o in outs if _ok(o)]
-        statuses = ", ".join(str(getattr(o, "status", None) if o is not None else "error") for o in outs)
+        run.race_eff = _effect(run.seq, after)
+        accepted = [o for o in run.outs if _ok(o)]
+        statuses = ", ".join(str(getattr(o, "status", None) if o is not None else "error") for o in run.outs)
         if accepted:
-            self._left_orders(case, f"the race's {len(accepted)} concurrent", race_eff)
+            self._left_orders(case, f"the race's {len(accepted)} concurrent", run.race_eff)
         else:
             self._left_basket(case, "the refused race")
-        race_counts = self._entries(race_eff)
-        excess = ""
-        for u in ledgers:
-            if race_counts.get(u, 0) >= 2:
-                excess = (f"{_path(u)} shows {race_counts[u]} new entries from one filled basket, where "
-                          f"the sequential control added 1 and refused the repeat")
-                break
-        for key, v in race_eff.deltas.items():
-            c = debits.get(key)
-            if not excess and c is not None and v < c - 1e-6:
-                u, where = key.split(" ", 1)
-                excess = (f"{_path(u)} {where} moved by {v:+} where one settlement of the same basket "
-                          f"moved it by {c:+}")
-        evidence = (f"{method} {_path(url)} after {prereqs} captured cart step(s); read back from "
-                    f"{', '.join(_path(u) for u in case.reads)}: sequential control HTTP "
-                    f"{first.status} then HTTP {getattr(second, 'status', None)}; refilled once, then "
-                    f"{copies} concurrent settlements (burst authorized by the safety gate) answered "
-                    f"{statuses}.")
+        return accepted, statuses
+
+    def _race_verdict(self, case: _Case, run: _RaceRun, accepted: list, statuses: str):
+        """Confirmed when an accepted burst settled more than the sequential control allowed."""
+        excess = _race_excess(run, self._entries(run.race_eff))
+        evidence = _race_evidence(run, case.reads, len(case.prereqs), statuses)
         if excess and accepted:
+            copies = run.copies
             res = self._result(
                 "confirmed", case,
                 f"Settlement race confirmed: {copies} concurrent settlements of one filled basket were "
@@ -567,9 +581,9 @@ class BusinessFlowValidator(Validator):
                 confidence=0.85, evidence=evidence,
                 impact_hits=len(accepted), impact_trials=copies,
                 impact_unit="concurrent settlements accepted")
-            return res.with_artifacts(attack=accepted[0], baseline=first,
-                                      controls=[o for o in (second, *outs[1:]) if o is not None][:3]), ""
-        return None, (f"held: {copies} concurrent settlements of one filled basket ({statuses}) "
+            return res.with_artifacts(attack=accepted[0], baseline=run.first,
+                                      controls=[o for o in (run.second, *run.outs[1:]) if o is not None][:3]), ""
+        return None, (f"held: {run.copies} concurrent settlements of one filled basket ({statuses}) "
                       f"settled no more than the sequential control allowed")
 
     def _pick_variants(self, tampers: list[_Tamper]) -> list[_Tamper]:

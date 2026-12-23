@@ -12,6 +12,7 @@ import re
 import struct
 import time
 from dataclasses import dataclass, field as dc_field
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from .client_trust_validator import (
@@ -282,3 +283,47 @@ class _Case:
     # The finding's foreign-object cap (run_changes.FindingObjects): another
     # identity's coupon code is one object that identity owns.
     objects: object = None
+
+
+# -- the settlement race ------------------------------------------------------------------
+
+@dataclass
+class _RaceRun:
+    """One settlement race: the settling request, the burst size, and what the sequential
+    control and the burst showed."""
+    method: str
+    url: str
+    body: str | None
+    copies: int
+    first: Any = None                                 # the control's settlement
+    second: Any = None                                # its repeat in sequence
+    seq: dict = dc_field(default_factory=dict)        # read-backs after the control
+    ledgers: list = dc_field(default_factory=list)    # reads that gained exactly one entry
+    debits: dict = dc_field(default_factory=dict)     # balances one settlement spent
+    outs: list = dc_field(default_factory=list)       # the burst's answers (None: an error)
+    race_eff: _Effect = dc_field(default_factory=_Effect)   # what the burst changed
+
+
+def _race_excess(run: _RaceRun, race_counts: dict) -> str:
+    """What the burst settled beyond the sequential control, else ""."""
+    excess = ""
+    for u in run.ledgers:
+        if race_counts.get(u, 0) >= 2:
+            excess = (f"{_path(u)} shows {race_counts[u]} new entries from one filled basket, where "
+                      f"the sequential control added 1 and refused the repeat")
+            break
+    for key, v in run.race_eff.deltas.items():
+        c = run.debits.get(key)
+        if not excess and c is not None and v < c - 1e-6:
+            u, where = key.split(" ", 1)
+            excess = (f"{_path(u)} {where} moved by {v:+} where one settlement of the same basket "
+                      f"moved it by {c:+}")
+    return excess
+
+
+def _race_evidence(run: _RaceRun, reads: list, prereqs: int, statuses: str) -> str:
+    return (f"{run.method} {_path(run.url)} after {prereqs} captured cart step(s); read back from "
+            f"{', '.join(_path(u) for u in reads)}: sequential control HTTP "
+            f"{run.first.status} then HTTP {getattr(run.second, 'status', None)}; refilled once, then "
+            f"{run.copies} concurrent settlements (burst authorized by the safety gate) answered "
+            f"{statuses}.")
