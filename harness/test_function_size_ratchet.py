@@ -62,7 +62,6 @@ OVER_LIMIT: dict[str, int] = {
     "validators/stored_xss_validator.py:StoredXssValidator.validate": 103,
     "validators/toctou_validator.py:ToctouValidator.validate": 145,
     "workflow_engine.py:execute_workflow": 140,
-    "writeups.py:_proof_facts": 115,
 }
 
 
