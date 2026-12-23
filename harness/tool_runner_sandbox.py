@@ -67,8 +67,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import yaml
-
 PROXY_IMAGE = "harness/egress-proxy:1"
 PROXY_ALIAS = "egress-proxy"
 PROXY_PORT = 3128
@@ -202,6 +200,7 @@ def local_switch_on() -> bool:
         return True
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _LOCAL_CACHE:
+        import yaml     # here, so harness.supply_chain runs with the standard library alone (CI)
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         except (OSError, UnicodeDecodeError, yaml.YAMLError):

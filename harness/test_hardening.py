@@ -6,6 +6,9 @@ from pathlib import Path
 from harness.models import HttpExchange, ComponentCandidate, Finding
 from harness.agents.base_agent import BaseAgent
 from harness import chaining
+from harness.testing_fixtures.fake_store import module_temp_store
+
+setUpModule, tearDownModule = module_temp_store()    # test_non_loopback_auth_guard builds a server
 
 
 class DummyAgent(BaseAgent):

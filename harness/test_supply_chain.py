@@ -4,6 +4,7 @@ The docker seam is mocked -- nothing is pulled or run."""
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -341,6 +342,20 @@ class CiAuditJobTests(unittest.TestCase):
         self.assertIn("python -m harness.supply_chain images", scripts)
         self.assertIn("python -m harness.supply_chain wordlists", scripts)
         self.assertRegex(scripts, r"pip-audit==\d+\.\d+\.\d+")
+
+    def test_the_job_runs_without_the_dependencies_it_does_not_install(self):
+        """The job runs these before any pip install; -S leaves out site-packages."""
+        env = {**os.environ, "PYTHONPATH": str(ROOT)}
+        with tempfile.TemporaryDirectory() as d:
+            sbom = Path(d) / "sbom.cdx.json"
+            for args in (["sbom", "--out", str(sbom)], ["images"], ["wordlists"]):
+                with self.subTest(args=args[0]):
+                    r = subprocess.run([sys.executable, "-S", "-m", "harness.supply_chain", *args], cwd=ROOT,
+                                       env=env, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(r.returncode, 0, r.stderr[-800:])
+            self.assertIn("components", json.loads(sbom.read_text(encoding="utf-8")))
+        control = subprocess.run([sys.executable, "-S", "-c", "import yaml"], env=env, capture_output=True)
+        self.assertNotEqual(control.returncode, 0, "control: -S still finds the installed packages")
 
 
 if __name__ == "__main__":
