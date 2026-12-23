@@ -30,7 +30,6 @@ MODULE_LINE_LIMIT = 1200
 # ollama_client.py, browser_driver.py (test_runtime_split_facade).
 OVERSIZED_CEILING = {
     "engagement.py": 1446,
-    "validators/cross_identity_validator.py": 1381,
     "issues.py": 1226,
 }
 

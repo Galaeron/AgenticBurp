@@ -46,6 +46,8 @@ from harness import scope_lock
 import json
 import re
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -60,9 +62,10 @@ from .readiness import Ready, Refusal
 # These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
-    _anonymous_denial, _authenticated_signal, _carrier_label, _carry, _encode, _find_key,
+    _anonymous_denial, _authenticated_signal, _carrier_label, _carry, _credential_check_readiness,
+    _CREDENTIAL_CHECKS, _encode, _EnumCase, _find_key,
     _identity_identifiers, _is_expiry_class, _is_logout_class, is_recovery_lookup_leg,
-    _login_token, _logout_requests, _MAX_TOKEN_READS, _MFA_MARKERS, _parse_body, _PASS_KEYS,
+    _login_token, _logout_requests, _mask_echo, _MAX_TOKEN_READS, _MfaRun, _MFA_MARKERS, _parse_body, _PASS_KEYS,
     _PROTECTED_CANDIDATES, _query_identifier, RECOVERY_LOOKUP_SHAPE, _revocation_routes,
     _self_read_urls, _SESSION_COOKIE_RE, _session_cookies, _session_jwts, _shows_account,
     _token_carriers, _token_denial, _token_identifiers, _token_lifetime, _TOKEN_RESPONSE_HEADERS,
@@ -76,65 +79,34 @@ USER_ENUMERATION = re.compile(
     re.I)
 
 
-# Catalog checks whose leg replays a captured credential write (or, for
-# username enumeration, a GET lookup that takes the identifier in its query).
-_CREDENTIAL_CHECKS = frozenset({"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04",
-                                "WSTG-ATHN-11", "WSTG-SESS-06"})
-_REGISTRATION_WORDS = ("regist", "signup", "sign-up")
-_LOGIN_WORDS = ("login", "signin", "sign-in", "session")
+@dataclass
+class _LogoutRun:
+    """One logout-invalidation check: the captured login, the record of its steps
+    (raw_output), and what each step established for the next. One per call."""
+    name: str
+    exchange: HttpExchange
+    steps: list[dict] = field(default_factory=list)
+    method: str = ""
+    fields: dict = field(default_factory=dict)
+    login: Any = None
+    fresh: dict = field(default_factory=dict)
+    names: str = ""
+    cookie: str = ""
+    page: str = ""
+    status_a: Any = None
+    denial_a: str = ""
+    page_resp: Any = None
+    headers: dict = field(default_factory=dict)
+    lo_method: str = ""
+    lo_url: str = ""
+    logout: Any = None
+    fc: str = "session_timeout"
 
-
-def _credential_check_readiness(q):
-    """Readiness of one _CREDENTIAL_CHECKS row on its capture (no I/O): a Refusal,
-    a Ready, or None. Sets q.mechanism / q.finding_class for the row's sub-check."""
-    fields, _kind = _parse_body(q.exchange)
-    password, user = _find_key(fields, _PASS_KEYS), _find_key(fields, _USER_KEYS)
-    path = q.path
-    if (q.check_id == "WSTG-IDNT-04" and q.method == "GET"
-            and _query_identifier(q.exchange) is not None):
-        # A GET lookup that takes the account identifier in its
-        # query (a recovery lookup). r11 never dispatched one: only a
-        # captured credential write passed this gate.
-        q.mechanism = "auth.account_lookup"
-        return Ready("identifier lookup")
-    if q.method not in {"POST", "PUT"}:
-        return Refusal("unsupported", "unsupported_method",
-                       "auth procedure needs a captured credential write")
-    if q.check_id == "WSTG-ATHN-07":
-        if not any(word in path for word in _REGISTRATION_WORDS):
-            return Refusal("unsupported", "unsupported_boundary",
-                           "weak-password procedure requires registration")
-        q.finding_class, q.mechanism = "weak_password_policy", "auth.weak_password_policy"
-    elif q.check_id == "WSTG-ATHN-11":
-        # The MFA leg replays a step-1 login, never a registration.
-        if (any(word in path for word in _REGISTRATION_WORDS)
-                or not any(word in path for word in _LOGIN_WORDS + ("auth",))):
-            return Refusal("unsupported", "unsupported_boundary",
-                           "MFA procedure requires an observed login")
-        q.mechanism = "auth.mfa_bypass"
-    elif q.check_id == "WSTG-IDNT-04":
-        # The enumeration leg swaps the captured username (the
-        # password is optional), so a capture without one must not spend budget.
-        q.mechanism = "auth.username_enumeration"
-        if not user or not str(fields.get(user) or "").strip():
-            return Refusal("needs_prerequisite", "missing_credentials",
-                           "a captured username/email field is required")
-    elif q.check_id == "WSTG-SESS-06":
-        # The logout leg mints its own throwaway login from the
-        # captured one, so it needs that login, as session fixation does.
-        if not any(word in path for word in _LOGIN_WORDS):
-            return Refusal("unsupported", "unsupported_boundary",
-                           "logout invalidation requires an observed login")
-        q.mechanism = "auth.logout_invalidation"
-    else:
-        if not any(word in path for word in _LOGIN_WORDS):
-            return Refusal("unsupported", "unsupported_boundary",
-                           "session fixation requires an observed login")
-        q.finding_class, q.mechanism = "session_fixation", "auth.session_fixation"
-    if q.check_id != "WSTG-IDNT-04" and (not password or not user):
-        return Refusal("needs_prerequisite", "missing_credentials",
-                       "captured username/password fields are required")
-    return None
+    def done(self, status, summary, evidence="", confidence=0.0, control_outcome=""):
+        return ValidationResult(
+            self.name, status, self.fc, confidence=confidence,
+            summary=summary, evidence=evidence or summary, control_outcome=control_outcome,
+            raw_output=json.dumps({"check": "logout_invalidation", "steps": self.steps}))
 
 
 class AuthSequenceValidator(Validator):
@@ -542,104 +514,117 @@ class AuthSequenceValidator(Validator):
         authenticated signal; (c) denied or redirected to login is the negative.
         Every send goes through the gate; validate() already requires
         validators.allow_mutating_replay, which covers the logout even as a GET.
-        Idle/absolute timeout (WSTG-SESS-07) needs long waits: out of scope."""
-        fc = "session_timeout"
-        steps: list[dict] = []
+        Idle/absolute timeout (WSTG-SESS-07) needs long waits: out of scope.
+        A driver over _logout_login, _logout_page, _logout_send and _logout_replay."""
+        run = _LogoutRun(self.name, exchange)
+        run.method = (exchange.method or "").upper()
+        run.fields, _ = _parse_body(exchange)
+        if run.method not in ("POST", "PUT") or not (_find_key(run.fields, _PASS_KEYS)
+                                                    and _find_key(run.fields, _USER_KEYS)):
+            run.steps.append({"step": "fresh_session", "status": "unavailable"})
+            return run.done("skipped",
+                            "Logout invalidation not tested: no captured login to mint a fresh throwaway "
+                            "session, and the captured session is never sent to a logout (that would log "
+                            "the tester out). Nothing was sent.",
+                            f"The finding's exchange ({run.method or '?'} {urlsplit(exchange.url).path}) is not a "
+                            f"username+password login. Re-run on the captured login request.")
+        ended = await self._logout_login(run)
+        if ended is None:
+            ended = await self._logout_page(run)
+        if ended is None:
+            ended = await self._logout_send(run)
+        if ended is None:
+            ended = await self._logout_replay(run)
+        return ended
 
-        def done(status, summary, evidence="", confidence=0.0, control_outcome=""):
-            return ValidationResult(
-                self.name, status, fc, confidence=confidence,
-                summary=summary, evidence=evidence or summary, control_outcome=control_outcome,
-                raw_output=json.dumps({"check": "logout_invalidation", "steps": steps}))
-
-        method = (exchange.method or "").upper()
-        fields, _ = _parse_body(exchange)
-        if method not in ("POST", "PUT") or not (_find_key(fields, _PASS_KEYS)
-                                                and _find_key(fields, _USER_KEYS)):
-            steps.append({"step": "fresh_session", "status": "unavailable"})
-            return done("skipped",
-                        "Logout invalidation not tested: no captured login to mint a fresh throwaway "
-                        "session, and the captured session is never sent to a logout (that would log "
-                        "the tester out). Nothing was sent.",
-                        f"The finding's exchange ({method or '?'} {urlsplit(exchange.url).path}) is not a "
-                        f"username+password login. Re-run on the captured login request.")
-
-        # 1. Fresh throwaway login (_headers never forwards the captured Cookie).
+    async def _logout_login(self, run: "_LogoutRun") -> ValidationResult | None:
+        """1. Fresh throwaway login (_headers never forwards the captured Cookie).
+        A login that minted a bearer token and no cookie goes to _token_logout."""
+        exchange = run.exchange
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             body = await self._refresh_login_body(client, exchange)
-            login = await self._send(client, method, exchange.url, self._headers(exchange), body)
-        fresh = _session_cookies(login.headers.get_list("set-cookie"))
-        steps.append({"step": "fresh_login", "status": login.status_code, "cookies": sorted(fresh)})
+            login = run.login = await self._send(client, run.method, exchange.url, self._headers(exchange), body)
+        fresh = run.fresh = _session_cookies(login.headers.get_list("set-cookie"))
+        run.steps.append({"step": "fresh_login", "status": login.status_code, "cookies": sorted(fresh)})
         if login.status_code < 400 and not fresh:
             minted = _login_token(login)
             if minted is not None:
-                steps[-1]["token"] = minted[0]
-                return await self._token_logout(exchange, login, minted, steps, done)
+                run.steps[-1]["token"] = minted[0]
+                return await self._token_logout(exchange, login, minted, run.steps, run.done)
         if login.status_code >= 400 or not fresh:
-            return done("inconclusive",
-                        "Logout invalidation not tested: the fresh login issued no session cookie "
-                        f"(HTTP {login.status_code}), so there is no throwaway session to log out. "
-                        "Nothing was sent to a logout.")
-        names = ", ".join(sorted(fresh))
-        cookie = "; ".join(f"{n}={v}" for n, v in fresh.items())
+            return run.done("inconclusive",
+                            "Logout invalidation not tested: the fresh login issued no session cookie "
+                            f"(HTTP {login.status_code}), so there is no throwaway session to log out. "
+                            "Nothing was sent to a logout.")
+        run.names = ", ".join(sorted(fresh))
+        run.cookie = "; ".join(f"{n}={v}" for n, v in fresh.items())
+        return None
 
-        # 2. (a) The fresh session reaches an authenticated page; anonymous is denied.
-        proof, failed = await self._fixed_id_authenticates(exchange, login, fresh)
+    async def _logout_page(self, run: "_LogoutRun") -> ValidationResult | None:
+        """2. (a) The fresh session reaches an authenticated page; anonymous is denied."""
+        proof, failed = await self._fixed_id_authenticates(run.exchange, run.login, run.fresh)
         if proof is None:
-            steps.append({"step": "authenticated_before_logout", "status": "unproven"})
-            return done("inconclusive",
-                        f"Logout invalidation not tested: the fresh session ({names}) reached no "
-                        f"authenticated page that an anonymous request is denied"
-                        + (f" ({failed})" if failed else "") + ". Nothing was sent to a logout.")
+            run.steps.append({"step": "authenticated_before_logout", "status": "unproven"})
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: the fresh session ({run.names}) reached no "
+                            f"authenticated page that an anonymous request is denied"
+                            + (f" ({failed})" if failed else "") + ". Nothing was sent to a logout.")
         # The proven page's response carries the logout control step 3 reads.
-        page, status_a, denial_a, page_resp, _anon = proof
-        steps.append({"step": "authenticated_before_logout", "url": page, "status": status_a,
-                      "anonymous": denial_a})
+        run.page, run.status_a, run.denial_a, run.page_resp, _anon = proof
+        run.steps.append({"step": "authenticated_before_logout", "url": run.page, "status": run.status_a,
+                          "anonymous": run.denial_a})
+        return None
 
-        # 3. The logout request the page (or the captured login response) offers.
-        offered = (_logout_requests(page_resp.text or "", page)
+    async def _logout_send(self, run: "_LogoutRun") -> ValidationResult | None:
+        """3. The logout request the page (or the captured login response) offers;
+        4. (b) log the FRESH session out with it."""
+        exchange, page = run.exchange, run.page
+        offered = (_logout_requests(run.page_resp.text or "", page)
                    or _logout_requests(exchange.response_body or "", exchange.url))
         if not offered:
-            steps.append({"step": "logout_request", "status": "not_found"})
-            return done("inconclusive",
-                        f"Logout invalidation not tested: {urlsplit(page).path} offers no same-origin "
-                        f"logout link or form, and no logout path is guessed. Nothing was sent to a "
-                        f"logout.")
+            run.steps.append({"step": "logout_request", "status": "not_found"})
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: {urlsplit(page).path} offers no same-origin "
+                            f"logout link or form, and no logout path is guessed. Nothing was sent to a "
+                            f"logout.")
         lo_method, lo_url, lo_body = offered[0]
-        headers = self._page_headers(exchange)
-
-        # 4. (b) Log the FRESH session out.
-        lo_headers = dict(headers, Cookie=cookie)
+        run.lo_method, run.lo_url = lo_method, lo_url
+        headers = run.headers = self._page_headers(exchange)
+        lo_headers = dict(headers, Cookie=run.cookie)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
-            logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
-        steps.append({"step": "logout", "method": lo_method, "url": lo_url,
-                      "status": logout.status_code})
+            logout = run.logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
+        run.steps.append({"step": "logout", "method": lo_method, "url": lo_url,
+                          "status": logout.status_code})
         if logout.status_code >= 400:
-            return done("inconclusive",
-                        f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
-                        f"HTTP {logout.status_code}, so the logout itself did not complete.")
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
+                            f"HTTP {logout.status_code}, so the logout itself did not complete.")
         if 200 <= logout.status_code < 300 and _logout_requests(logout.text or "", lo_url):
-            return done("inconclusive",
-                        f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
-                        f"with another logout control (a confirmation step?), so the logout is not "
-                        f"shown to have run.")
+            return run.done("inconclusive",
+                            f"Logout invalidation not tested: {lo_method} {urlsplit(lo_url).path} answered "
+                            f"with another logout control (a confirmation step?), so the logout is not "
+                            f"shown to have run.")
+        return None
 
-        # 5. (c) Replay the authenticated request with the same pre-logout cookie(s).
+    async def _logout_replay(self, run: "_LogoutRun") -> ValidationResult:
+        """5. (c) Replay the authenticated request with the same pre-logout cookie(s)."""
+        page, names, lo_method, lo_url = run.page, run.names, run.lo_method, run.lo_url
+        status_a, denial_a, logout, fields, done = run.status_a, run.denial_a, run.logout, run.fields, run.done
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
-            after = await self._send(replay_client, "GET", page, dict(headers, Cookie=cookie), None)
+            after = await self._send(replay_client, "GET", page, dict(run.headers, Cookie=run.cookie), None)
         ukey = _find_key(fields, _USER_KEYS)
         username = str(fields.get(ukey) or "").strip().lower() if ukey else ""
         authed_after = _authenticated_signal(after.status_code, after.text or "", username)
-        steps.append({"step": "replay_after_logout", "url": page, "status": after.status_code,
-                      "authenticated": authed_after})
+        run.steps.append({"step": "replay_after_logout", "url": page, "status": after.status_code,
+                          "authenticated": authed_after})
         if authed_after:
             return done(
                 "confirmed",
@@ -811,115 +796,132 @@ class AuthSequenceValidator(Validator):
         protected page is reachable with the partial session yet denied with none
         (a healthy denial, as for session fixation; never a redirect to the 2FA step).
         Control (enforcing MFA): the protected page redirects back to the 2FA step,
-        so it is non-substantive and this stays un-confirmed."""
+        so it is non-substantive and this stays un-confirmed. A driver over
+        _mfa_step_one, _mfa_probe and _mfa_anon_control, on one client."""
         fc = "2fa_bypass"
-        from harness.missing_auth_probe import _substantive
-        method = (exchange.method or "POST").upper()
         fields, _ = _parse_body(exchange)
         ukey = _find_key(fields, _USER_KEYS)
-        username = str(fields.get(ukey) or "").strip() if ukey else ""
         p = urlsplit(exchange.url)
-        origin = f"{p.scheme}://{p.netloc}"
-
+        run = _MfaRun(fc, exchange, (exchange.method or "POST").upper(),
+                      str(fields.get(ukey) or "").strip() if ukey else "", f"{p.scheme}://{p.netloc}")
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
-            # Step 1: submit username + password. A CSRF-bound login needs a token
-            # minted in THIS session, so refresh it from the login page first (the
-            # captured token is bound to the crawl's session). The client's jar then
-            # carries the matching session cookie into the POST.
-            body = await self._refresh_login_body(client, exchange)
-            resp = await self._send(client, method, exchange.url, self._headers(exchange), body)
-            loc = resp.headers.get("location", "") or ""
-            at_mfa = bool(_MFA_MARKERS.search(loc))
-            if not at_mfa and loc:
-                nxt = loc if loc.startswith("http") else (origin + loc if loc.startswith("/") else None)
-                if nxt:
-                    try:
-                        page = await self._send(client, "GET", nxt, self._headers(exchange), None)
-                        at_mfa = bool(_MFA_MARKERS.search((page.text or "")[:2000]))
-                    except httpx.HTTPError:
-                        pass
-            if not at_mfa:
+            if not await self._mfa_step_one(run, client):
                 return self._not("login did not present a second authentication factor; MFA-bypass N/A", fc)
-
             # Step 2 (the 2FA code) is DELIBERATELY skipped. Probe protected resources
             # with the partial, step-1-only session.
-            candidates = ([f"/my-account?id={username}"] if username else []) + list(_PROTECTED_CANDIDATES)
-            seen = set()
-            unproven = ""  # A reachable page whose anonymous control did not deny
-            for path in candidates:
-                if path in seen:
-                    continue
-                seen.add(path)
-                url = origin + path
-                try:
-                    got = await self._send(client, "GET", url, self._headers(exchange), None)
-                except httpx.HTTPError:
-                    continue
-                body = got.text or ""
-                low = body.lower()
-                # Require a POSITIVE authenticated-session signal (a logout control or
-                # the account's own username). This distinguishes the real account page
-                # from a served 2FA-prompt page, without keying on page chrome (the lab
-                # title/nav can mention "2fa") -- an enforcing app shows a code prompt
-                # here, not the logged-in account, so it lacks this signal.
-                authed = ("log out" in low or "logout" in low
-                          or (username and username.lower() in low))
-                if not (_substantive(got.status_code, body) and authed):
-                    continue
-                # Control: the same resource with NO session must be denied, else it is
-                # simply public (not a bypass).
-                anon_answer, denial = "", ""
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as anon:
-                    try:
-                        anon_got = await self._send(anon, "GET", url, self._headers(exchange), None)
-                    except httpx.HTTPError as e:
-                        anon_got, anon_answer = None, f"a transport error ({type(e).__name__})"
-                if anon_got is not None:
-                    if _substantive(anon_got.status_code, anon_got.text or ""):
-                        continue
-                    # Only a healthy denial
-                    # counts, the rule session fixation uses (E3). A redirect to the
-                    # second-factor step is not "log in first", even under a
-                    # login-looking path, and any other answer (a 5xx, a 404, a 429,
-                    # another redirect) says nothing about whether the page is
-                    # protected.
-                    status = anon_got.status_code
-                    location = anon_got.headers.get("location") or ""
-                    if 300 <= status < 400 and _MFA_MARKERS.search(location):
-                        anon_answer = f"HTTP {status}, a redirect to the second-factor step {location}"
-                    else:
-                        denial = _anonymous_denial(status, anon_got.text or "", location)
-                        if not denial:
-                            anon_answer = f"HTTP {status}" + (
-                                f" (redirect to {location})" if 300 <= status < 400 and location else "")
-                if not denial:
-                    unproven = unproven or (
-                        f"GET {url} returned authenticated content (HTTP {got.status_code}) to the "
-                        f"step-1-only session, but the same path with no session answered "
-                        f"{anon_answer}, which is not an authorization denial (only 401/403, a redirect "
-                        f"to a login page or a login page is), so the page may be public or broken "
-                        f"rather than protected.")
-                    continue
-                return ValidationResult(
-                    self.name, "confirmed", fc, confidence=0.9,
-                    summary=f"Two-factor authentication bypass confirmed: {path} is reachable with a session "
-                            f"that only completed step 1 (username+password), before the second factor.",
-                    evidence=f"Login required a second factor (marker in the login response/redirect), yet "
-                             f"GET {url} returned authenticated content (HTTP {got.status_code}) while the same "
-                             f"path with no session was denied ({denial}). The protected page is reachable "
-                             f"without the 2FA code -- the second factor is not enforced on the session."
-                # Ticket 6: the step-1 login that stopped at the second factor
-                # (baseline), the partial session reaching the page (attack), and the
-                # same page denied with no session (control).
-                ).with_artifacts(baseline=resp, attack=got, controls=[anon_got])
-        if unproven:
+            candidates = ([f"/my-account?id={run.username}"] if run.username else []) + list(_PROTECTED_CANDIDATES)
+            for path in dict.fromkeys(candidates):
+                confirmed = await self._mfa_probe(run, client, path)
+                if confirmed is not None:
+                    return confirmed
+        if run.unproven:
             return self._candidate("a page is reachable before the second factor, but the "
-                                   "anonymous control did not deny it", unproven, fc)
+                                   "anonymous control did not deny it", run.unproven, fc)
         return self._not("no protected resource reachable before the second factor", fc)
+
+    async def _mfa_step_one(self, run: "_MfaRun", client) -> bool:
+        """Step 1: submit username + password; True when the login lands on a
+        second-factor step (its redirect, or the page it redirects to)."""
+        exchange = run.exchange
+        # A CSRF-bound login needs a token
+        # minted in THIS session, so refresh it from the login page first (the
+        # captured token is bound to the crawl's session). The client's jar then
+        # carries the matching session cookie into the POST.
+        body = await self._refresh_login_body(client, exchange)
+        resp = run.resp = await self._send(client, run.method, exchange.url, self._headers(exchange), body)
+        loc = resp.headers.get("location", "") or ""
+        at_mfa = bool(_MFA_MARKERS.search(loc))
+        if not at_mfa and loc:
+            origin = run.origin
+            nxt = loc if loc.startswith("http") else (origin + loc if loc.startswith("/") else None)
+            if nxt:
+                try:
+                    page = await self._send(client, "GET", nxt, self._headers(exchange), None)
+                    at_mfa = bool(_MFA_MARKERS.search((page.text or "")[:2000]))
+                except httpx.HTTPError:
+                    pass
+        return at_mfa
+
+    async def _mfa_probe(self, run: "_MfaRun", client, path: str) -> ValidationResult | None:
+        """One protected page read with the step-1-only session: confirmed when it
+        shows the account and the anonymous control is denied; else None (a reached
+        page whose control did not deny is kept on run.unproven)."""
+        from harness.missing_auth_probe import _substantive
+        exchange, username = run.exchange, run.username
+        url = run.origin + path
+        try:
+            got = await self._send(client, "GET", url, self._headers(exchange), None)
+        except httpx.HTTPError:
+            return None
+        body = got.text or ""
+        low = body.lower()
+        # Require a POSITIVE authenticated-session signal (a logout control or
+        # the account's own username). This distinguishes the real account page
+        # from a served 2FA-prompt page, without keying on page chrome (the lab
+        # title/nav can mention "2fa") -- an enforcing app shows a code prompt
+        # here, not the logged-in account, so it lacks this signal.
+        authed = ("log out" in low or "logout" in low
+                  or (username and username.lower() in low))
+        if not (_substantive(got.status_code, body) and authed):
+            return None
+        public, anon_got, anon_answer, denial = await self._mfa_anon_control(run, url)
+        if public:
+            return None
+        if not denial:
+            run.unproven = run.unproven or (
+                f"GET {url} returned authenticated content (HTTP {got.status_code}) to the "
+                f"step-1-only session, but the same path with no session answered "
+                f"{anon_answer}, which is not an authorization denial (only 401/403, a redirect "
+                f"to a login page or a login page is), so the page may be public or broken "
+                f"rather than protected.")
+            return None
+        return ValidationResult(
+            self.name, "confirmed", run.fc, confidence=0.9,
+            summary=f"Two-factor authentication bypass confirmed: {path} is reachable with a session "
+                    f"that only completed step 1 (username+password), before the second factor.",
+            evidence=f"Login required a second factor (marker in the login response/redirect), yet "
+                     f"GET {url} returned authenticated content (HTTP {got.status_code}) while the same "
+                     f"path with no session was denied ({denial}). The protected page is reachable "
+                     f"without the 2FA code -- the second factor is not enforced on the session."
+            # Ticket 6: the step-1 login that stopped at the second factor
+            # (baseline), the partial session reaching the page (attack), and the
+            # same page denied with no session (control).
+        ).with_artifacts(baseline=run.resp, attack=got, controls=[anon_got])
+
+    async def _mfa_anon_control(self, run: "_MfaRun", url: str):
+        """Control: the same resource with NO session must be denied, else it is
+        simply public (not a bypass). Returns (public, anonymous answer, how it
+        answered when not a denial, the denial)."""
+        from harness.missing_auth_probe import _substantive
+        anon_answer, denial = "", ""
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
+                                    follow_redirects=False, verify=False) as anon:
+            try:
+                anon_got = await self._send(anon, "GET", url, self._headers(run.exchange), None)
+            except httpx.HTTPError as e:
+                anon_got, anon_answer = None, f"a transport error ({type(e).__name__})"
+        if anon_got is not None:
+            if _substantive(anon_got.status_code, anon_got.text or ""):
+                return True, anon_got, anon_answer, denial
+            # Only a healthy denial
+            # counts, the rule session fixation uses (E3). A redirect to the
+            # second-factor step is not "log in first", even under a
+            # login-looking path, and any other answer (a 5xx, a 404, a 429,
+            # another redirect) says nothing about whether the page is
+            # protected.
+            status = anon_got.status_code
+            location = anon_got.headers.get("location") or ""
+            if 300 <= status < 400 and _MFA_MARKERS.search(location):
+                anon_answer = f"HTTP {status}, a redirect to the second-factor step {location}"
+            else:
+                denial = _anonymous_denial(status, anon_got.text or "", location)
+                if not denial:
+                    anon_answer = f"HTTP {status}" + (
+                        f" (redirect to {location})" if 300 <= status < 400 and location else "")
+        return False, anon_got, anon_answer, denial
 
     async def _refresh_login_body(self, client, exchange) -> str:
         """Return the login body with any CSRF field replaced by a token freshly
@@ -1007,7 +1009,24 @@ class AuthSequenceValidator(Validator):
         one, after masking the echoed identifier and per-request tokens. The
         identifier is the captured login/reset body's username field, or -- for a
         lookup that takes it in the query (GET ...?email=) -- that parameter, set
-        to a run identity's own identifier (an account known to exist)."""
+        to a run identity's own identifier (an account known to exist). A driver
+        over _enum_case, _enum_probe and _enum_verdict."""
+        case = self._enum_case(exchange)
+        if isinstance(case, ValidationResult):
+            return case
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
+                                    follow_redirects=False, verify=False) as client:
+            case.r_valid = await self._enum_probe(case, client, case.valid_user)
+            case.r_invalid = await self._enum_probe(case, client, case.invalid_user)
+        case.vstatus, case.istatus = case.r_valid.status_code, case.r_invalid.status_code
+        case.vmask = _mask_echo(case.r_valid.text or "", case.valid_user)
+        case.imask = _mask_echo(case.r_invalid.text or "", case.invalid_user)
+        return await self._enum_verdict(case, new_lookup_leg)
+
+    def _enum_case(self, exchange) -> "ValidationResult | _EnumCase":
+        """The identifier to test, a non-existent one and the request to send them
+        in; a skip when the capture carries no identifier."""
         fc = "username_enumeration"
         fields, kind = _parse_body(exchange)
         ukey = _find_key(fields, _USER_KEYS)
@@ -1038,64 +1057,50 @@ class AuthSequenceValidator(Validator):
         headers = self._headers(exchange)
         if query is not None and not exchange.request_body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+        return _EnumCase(fc, exchange, fields, kind, ukey, pkey, query, qname, valid_user, known_as,
+                         invalid_user, wrong_pw, method, headers)
 
-        async def _probe(client, u):
-            """Send the probe for identifier `u`."""
-            if query is not None:
-                return await self._send(client, method, _with_query_value(exchange.url, qname, u),
-                                        headers, exchange.request_body or None)
-            f = dict(fields); f[ukey] = u
-            if pkey:
-                f[pkey] = wrong_pw
-            return await self._send(client, method, exchange.url, headers, _encode(f, kind))
+    async def _enum_probe(self, case: "_EnumCase", client, u):
+        """Send the probe for identifier `u`."""
+        exchange = case.exchange
+        if case.query is not None:
+            return await self._send(client, case.method, _with_query_value(exchange.url, case.qname, u),
+                                    case.headers, exchange.request_body or None)
+        f = dict(case.fields); f[case.ukey] = u
+        if case.pkey:
+            f[case.pkey] = case.wrong_pw
+        return await self._send(client, case.method, exchange.url, case.headers, _encode(f, case.kind))
 
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                    follow_redirects=False, verify=False) as client:
-            r_valid = await _probe(client, valid_user)
-            vstatus, vbody = r_valid.status_code, (r_valid.text or "")
-            r_invalid = await _probe(client, invalid_user)
-            istatus, ibody = r_invalid.status_code, (r_invalid.text or "")
-
-        def _mask(b, u):
-            """Mask echoed username AND strip dynamic tokens so a body that
-            merely reflects the input or contains per-request nonces isn't
-            mistaken for (or confused with) an existence oracle."""
-            b = re.sub(re.escape(u), "<U>", b, flags=re.I)
-            b = re.sub(r"[0-9a-f]{32,}", "<TOKEN>", b)
-            b = re.sub(r"\d{10,13}", "<TS>", b)
-            b = re.sub(r'"csrf[^"]*"\s*:\s*"[^"]*"', '"csrf":"<CSRF>"', b, flags=re.I)
-            b = re.sub(r'name="[^"]*(?:csrf|token|nonce)[^"]*"\s+value="[^"]*"',
-                        'name="<CSRF>" value="<V>"', b, flags=re.I)
-            return b
-
-        vmask, imask = _mask(vbody, valid_user), _mask(ibody, invalid_user)
-
-        async def proof() -> dict:
-            """Ticket 6 proof exchanges, never verdict inputs: the non-existent
-            account's answer (baseline), the existing account's (attack), and a
-            second non-existent account (control), named only when it answers
-            exactly like the first, so the difference is not per-request noise.
-            Outside a run the control is not sent: it would name nothing."""
-            if self.run_context is None:
-                return {"baseline": r_invalid, "attack": r_valid}
-            other_user = (f"nouser_{secrets.token_hex(4)}@example.com" if "@" in valid_user
-                          else f"nouser_{secrets.token_hex(4)}")
+    async def _enum_proof(self, case: "_EnumCase") -> dict:
+        """Ticket 6 proof exchanges, never verdict inputs: the non-existent
+        account's answer (baseline), the existing account's (attack), and a
+        second non-existent account (control), named only when it answers
+        exactly like the first, so the difference is not per-request noise.
+        Outside a run the control is not sent: it would name nothing."""
+        r_invalid, r_valid = case.r_invalid, case.r_valid
+        if self.run_context is None:
+            return {"baseline": r_invalid, "attack": r_valid}
+        other_user = (f"nouser_{secrets.token_hex(4)}@example.com" if "@" in case.valid_user
+                      else f"nouser_{secrets.token_hex(4)}")
+        control = None
+        try:
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                        timeout=self.timeout,
+                                        follow_redirects=False, verify=False) as client:
+                control = await self._enum_probe(case, client, other_user)
+        except (SafetyGateBlocked, httpx.HTTPError):
             control = None
-            try:
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as client:
-                    control = await _probe(client, other_user)
-            except (SafetyGateBlocked, httpx.HTTPError):
-                control = None
-            if control is not None and (
-                    control.status_code != istatus
-                    or _mask(control.text or "", other_user).strip() != imask.strip()):
-                control = None
-            return {"baseline": r_invalid, "attack": r_valid, "controls": [control]}
+        if control is not None and (
+                control.status_code != case.istatus
+                or _mask_echo(control.text or "", other_user).strip() != case.imask.strip()):
+            control = None
+        return {"baseline": r_invalid, "attack": r_valid, "controls": [control]}
 
-        where = f"{method} {urlsplit(exchange.url).path}?{qname}=" if query is not None else ""
+    async def _enum_verdict(self, case: "_EnumCase", new_lookup_leg: bool) -> ValidationResult:
+        """Whether the two answers discriminate account existence."""
+        fc, query, known_as, exchange = case.fc, case.query, case.known_as, case.exchange
+        vstatus, istatus, vmask, imask = case.vstatus, case.istatus, case.vmask, case.imask
+        where = f"{case.method} {urlsplit(exchange.url).path}?{case.qname}=" if query is not None else ""
         if query is not None:
             how = (f"Same {where} lookup: an existing account ({known_as})" if known_as
                    else f"Same {where} lookup: the captured identifier")
@@ -1117,7 +1122,7 @@ class AuthSequenceValidator(Validator):
                            "validators.auth_sequence.confirm_lookup: true",
                 manual_verification=("Look up a known account and an unknown one at the "
                                      "same route; compare the answers."),
-            ).with_artifacts(**await proof())
+            ).with_artifacts(**await self._enum_proof(case))
         if vstatus != istatus:
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.8,
@@ -1125,7 +1130,7 @@ class AuthSequenceValidator(Validator):
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} -> HTTP {vstatus}, non-existent user -> HTTP "
                          f"{istatus}. The status discriminates account existence."
-            ).with_artifacts(**await proof())
+            ).with_artifacts(**await self._enum_proof(case))
         if vmask.strip() != imask.strip():
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.75,
@@ -1134,7 +1139,7 @@ class AuthSequenceValidator(Validator):
                 evidence=f"{how} and a non-existent one, identical status ({vstatus}); after masking the "
                          f"echoed username and stripping dynamic tokens, the bodies still differ, leaking "
                          f"which usernames exist."
-            ).with_artifacts(**await proof())
+            ).with_artifacts(**await self._enum_proof(case))
         if query is not None and not known_as:
             return ValidationResult(
                 self.name, "inconclusive", fc, confidence=0.0,
