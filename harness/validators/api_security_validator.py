@@ -169,6 +169,33 @@ def _limit_url(parsed, qs: dict, limit_param: str, value: int) -> str:
     return urlunparse(parsed._replace(query=flat_qs))
 
 
+@dataclass
+class _ExposureRun:
+    """One exposure check: the captured GET, its caller and the headers it is replayed with."""
+    finding: Any
+    exchange: Any
+    run: Any
+    cross: Any
+    identities: list
+    source: dict | None
+    caller: Any
+    anonymous: bool
+    headers: dict
+    anon_headers: dict
+    principal_for: Any
+
+
+def _exposure_token_hits(er: _ExposureRun, baseline) -> list:
+    """Credential material inside the caller's own session token (a JWT whose
+    payload carries its password hash or second-factor seed), counted only
+    when the server accepted that token on this replay: it issued it."""
+    if not 200 <= (baseline.status or 0) < 300:
+        return []
+    return [(path, er.caller.id, f"session token ({name})", kind)
+            for name, claims in _credential_jwts(er.headers)
+            for path, kind in _claim_hits(name, claims)]
+
+
 class ApiSecurityValidator(Validator):
     """Validator for mass assignment and unbounded resource-consumption issues."""
 
@@ -353,26 +380,65 @@ class ApiSecurityValidator(Validator):
         object for a secret about the caller itself (_SELF_SECRETS). Two replays as
         the caller (baseline, attack) must show the same value, so a per-response
         nonce is never a stored secret; an anonymous replay is the control."""
-        from harness.run_context import TypedRequest
-        from harness.security import is_identity_credential_header
-        from .cross_identity_validator import (CrossIdentityValidator, _auth_signature,
-                                                _principal_for, _source_identity)
+        er = self._exposure_run(finding, exchange)
+        if isinstance(er, ValidationResult):
+            return er
+        baseline = await self._exposure_send(er, True)
+        if not baseline.ok:
+            return self._exposure_unsent(er, baseline, "baseline")
+        accounts = self._exposure_accounts(er.identities, er.run, er.principal_for)
+        hits = _exposure_hits(baseline, accounts, er.caller.id, er.anonymous)
+        token_hits = _exposure_token_hits(er, baseline)
+        if not hits and not token_hits:
+            return self._exposure_result(finding, "not_confirmed",
+                                         "No unmasked credential secret on an object of an "
+                                         "identified account, and none in the claims of the "
+                                         "caller's session token").with_artifacts(baseline=baseline)
+        attack = await self._exposure_send(er, True)
+        if not attack.ok:
+            return self._exposure_unsent(er, attack, "repeat")
+        repeat = {h[:2]: h for h in _exposure_hits(attack, accounts, er.caller.id, er.anonymous)}
+        stable = [h for h in hits if repeat.get(h[:2]) == h]
+        if not 200 <= (attack.status or 0) < 300:
+            token_hits = []
+        if not stable and not token_hits:
+            return self._exposure_result(finding, "not_confirmed",
+                                         "The credential-like value changed between two reads "
+                                         "as the same principal (a per-response value, not a "
+                                         "stored secret)").with_artifacts(baseline=baseline, attack=attack)
+        stable, declared = self._exposure_declared(er, stable)
+        if declared is not None:
+            return declared.with_artifacts(baseline=baseline, attack=attack)
+        controls, anon_leaks, unsent = await self._exposure_control(er, accounts, stable)
+        if unsent is not None:
+            return unsent
+        return self._exposure_confirmed(er, stable, token_hits, anon_leaks, baseline.status
+                                        ).with_artifacts(baseline=baseline, attack=attack, controls=controls)
 
-        def result(status, summary, evidence="", limitation="", other_account=False):
-            # What an exposure proof proves -- a data exposure, plus an
-            # object-level access-control break when the secret is another account's.
-            proves = ("excessive data exposure", "info_disclosure") + (
-                ("idor",) if other_account else ())
-            return ValidationResult(self.get_name(), status, finding.vulnerability_class,
-                                    confidence=0.9 if status == "confirmed" else 0.0,
-                                    summary=summary, evidence=evidence, limitation=limitation,
-                                    mechanism_classes=proves if status == "confirmed" else ())
+    def _exposure_result(self, finding, status, summary, evidence="", limitation="", other_account=False):
+        """The exposure check's ValidationResult. What an exposure proof proves: a data
+        exposure, plus an object-level access-control break when the secret is
+        another account's."""
+        proves = ("excessive data exposure", "info_disclosure") + (
+            ("idor",) if other_account else ())
+        return ValidationResult(self.get_name(), status, finding.vulnerability_class,
+                                confidence=0.9 if status == "confirmed" else 0.0,
+                                summary=summary, evidence=evidence, limitation=limitation,
+                                mechanism_classes=proves if status == "confirmed" else ())
+
+    def _exposure_run(self, finding, exchange):
+        """The exposure check's caller and replay headers, or the skipped result when
+        the capture is not a GET, has no run, or its principal is not identified."""
+        from harness.security import is_identity_credential_header
+        from .cross_identity_validator import _auth_signature, _principal_for, _source_identity
 
         if (exchange.method or "GET").upper() != "GET":
-            return result("skipped", "Sensitive-field exposure is checked on a captured GET only")
+            return self._exposure_result(finding, "skipped",
+                                         "Sensitive-field exposure is checked on a captured GET only")
         run = self.run_context
         if run is None:
-            return result("skipped", "Sensitive-field exposure needs a run with registered sessions")
+            return self._exposure_result(finding, "skipped",
+                                         "Sensitive-field exposure needs a run with registered sessions")
         cross = _build_validator("cross_identity", run_context=run, allowed_hosts=[])
         identities = cross._run_identities(urlparse(exchange.url).hostname or "")
         signature = _auth_signature(exchange.request_headers)
@@ -392,15 +458,17 @@ class ApiSecurityValidator(Validator):
         # is made (that stays authz.protected_paths-bound).
         anonymous = source is None and not signature
         if source is None and not anonymous:
-            return result("skipped", "The captured GET's principal is not a registered session "
-                                     "(its credentials carry no token this run issued)")
+            return self._exposure_result(finding, "skipped",
+                                         "The captured GET's principal is not a registered session "
+                                         "(its credentials carry no token this run issued)")
         if anonymous:
             import harness.principals as _pr
             caller = _pr.Principal.anonymous()
         else:
             caller = _principal_for(source)
             if caller.provisional or caller.is_anonymous:
-                return result("skipped", "An identified account is required for exposure proof")
+                return self._exposure_result(finding, "skipped",
+                                             "An identified account is required for exposure proof")
 
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in {"host", "content-length"}}
@@ -410,69 +478,59 @@ class ApiSecurityValidator(Validator):
             headers = {k: v for k, v in headers.items() if not is_identity_credential_header(k)}
             headers.update(source.get("headers") or {})
         anon_headers = {k: v for k, v in headers.items() if not is_identity_credential_header(k)}
+        return _ExposureRun(finding, exchange, run, cross, identities, source, caller, anonymous,
+                            headers, anon_headers, _principal_for)
 
-        async def send(as_caller: bool):
-            return await run.executor().execute(
-                TypedRequest("GET", exchange.url, headers=headers if as_caller else anon_headers),
-                capability=self.get_name(),
-                session_ref=(source.get("session_ref") if as_caller and source is not None
-                             else cross._anonymous_session_ref()))
+    async def _exposure_send(self, er: _ExposureRun, as_caller: bool):
+        """One replay of the captured GET, as the caller or anonymously."""
+        from harness.run_context import TypedRequest
+        return await er.run.executor().execute(
+            TypedRequest("GET", er.exchange.url, headers=er.headers if as_caller else er.anon_headers),
+            capability=self.get_name(),
+            session_ref=(er.source.get("session_ref") if as_caller and er.source is not None
+                         else er.cross._anonymous_session_ref()))
 
-        def unsent(out, role):
-            status = "error" if out.outcome == "error" else "blocked"
-            why = out.error or out.outcome
-            return result(status, f"Exposure {role} replay was not answered ({why}); the check is "
-                                  "incomplete, not a pass", limitation=why)
+    def _exposure_unsent(self, er: _ExposureRun, out, role):
+        """A replay that was refused or errored: the check is incomplete."""
+        status = "error" if out.outcome == "error" else "blocked"
+        why = out.error or out.outcome
+        return self._exposure_result(er.finding, status,
+                                     f"Exposure {role} replay was not answered ({why}); the check is "
+                                     "incomplete, not a pass", limitation=why)
 
-        baseline = await send(True)
-        if not baseline.ok:
-            return unsent(baseline, "baseline")
-        accounts = self._exposure_accounts(identities, run, _principal_for)
-        hits = _exposure_hits(baseline, accounts, caller.id, anonymous)
-        # Credential material inside the caller's own session token (a JWT whose
-        # payload carries its password hash or second-factor seed), counted only
-        # when the server accepted that token on this replay: it issued it.
-        token_hits = ([(path, caller.id, f"session token ({name})", kind)
-                       for name, claims in _credential_jwts(headers)
-                       for path, kind in _claim_hits(name, claims)]
-                      if 200 <= (baseline.status or 0) < 300 else [])
-        if not hits and not token_hits:
-            return result("not_confirmed", "No unmasked credential secret on an object of an "
-                                           "identified account, and none in the claims of the "
-                                           "caller's session token").with_artifacts(baseline=baseline)
-        attack = await send(True)
-        if not attack.ok:
-            return unsent(attack, "repeat")
-        repeat = {h[:2]: h for h in _exposure_hits(attack, accounts, caller.id, anonymous)}
-        stable = [h for h in hits if repeat.get(h[:2]) == h]
-        if not 200 <= (attack.status or 0) < 300:
-            token_hits = []
-        if not stable and not token_hits:
-            return result("not_confirmed", "The credential-like value changed between two reads "
-                                           "as the same principal (a per-response value, not a "
-                                           "stored secret)").with_artifacts(baseline=baseline, attack=attack)
-        allowed = self._declared_visible(exchange, caller)
-        if allowed is not None:
-            declared = [h for h in stable if h[1] != caller.id]
-            stable = [h for h in stable if h[1] == caller.id]
-            if not stable:
-                return result("not_confirmed",
-                              f"The access matrix declares that {caller.id} "
-                              f"(role {allowed['role']}) may {allowed['action']} "
-                              f"{allowed['object_type']} objects (operator "
-                              f"{allowed['operator']}); {len(declared)} other-account "
-                              "credential field(s) are not an exposure under that "
-                              "expectation").with_artifacts(baseline=baseline, attack=attack)
-        controls = []
-        if anonymous:
+    def _exposure_declared(self, er: _ExposureRun, stable):
+        """(stable, None), keeping only the caller's own hits when the access matrix
+        declares the read allowed; (stable, not_confirmed result) when none remain."""
+        allowed = self._declared_visible(er.exchange, er.caller)
+        if allowed is None:
+            return stable, None
+        caller = er.caller
+        declared = [h for h in stable if h[1] != caller.id]
+        stable = [h for h in stable if h[1] == caller.id]
+        if stable:
+            return stable, None
+        return stable, self._exposure_result(
+            er.finding, "not_confirmed",
+            f"The access matrix declares that {caller.id} "
+            f"(role {allowed['role']}) may {allowed['action']} "
+            f"{allowed['object_type']} objects (operator "
+            f"{allowed['operator']}); {len(declared)} other-account "
+            "credential field(s) are not an exposure under that "
+            "expectation")
+
+    async def _exposure_control(self, er: _ExposureRun, accounts, stable):
+        """(controls, (path, owner) keys an anonymous read also shows, unsent result or None)."""
+        if er.anonymous:
             # The caller IS the anonymous read: its two reads are the evidence.
-            anon_leaks = {h[:2] for h in stable}
-        else:
-            control = await send(False)
-            if not control.ok:
-                return unsent(control, "anonymous control")
-            controls = [control]
-            anon_leaks = {h[:2] for h in _exposure_hits(control, accounts, caller.id)}
+            return [], {h[:2] for h in stable}, None
+        control = await self._exposure_send(er, False)
+        if not control.ok:
+            return [], set(), self._exposure_unsent(er, control, "anonymous control")
+        return [control], {h[:2] for h in _exposure_hits(control, accounts, er.caller.id)}, None
+
+    def _exposure_confirmed(self, er: _ExposureRun, stable, token_hits, anon_leaks, baseline_status):
+        """The confirmed result: one evidence entry per stable field and token claim."""
+        caller, anonymous = er.caller, er.anonymous
         evidence = " | ".join(
             [f"field={path}; object={obj}; owner={owner}; reader={caller.id}; "
              f"{'own credential secret' if owner == caller.id else 'another account'}; "
@@ -481,17 +539,17 @@ class ApiSecurityValidator(Validator):
              + "value=[withheld]"
              for path, owner, obj, _digest in stable]
             + [f"claim={path}; {kind} in the caller's {where}, which the server accepted on "
-               f"this GET (HTTP {baseline.status}, twice); a JWT payload is readable by anyone "
+               f"this GET (HTTP {baseline_status}, twice); a JWT payload is readable by anyone "
                f"holding the token; anonymous read carries no token; value=[withheld]"
                for path, _owner, where, kind in token_hits])
         parts = ([f"returns {len(stable)} unmasked credential field(s)"] if stable else []) + (
             [f"accepts a session token whose payload carries {len(token_hits)} credential "
              f"secret(s) ({', '.join(sorted({k for *_x, k in token_hits}))})"] if token_hits else [])
-        return result("confirmed", f"Credential-secret exposure confirmed: GET {exchange.url} as "
-                                   f"{caller.id} " + " and ".join(parts),
-                      evidence, other_account=not anonymous and any(
-                          owner != caller.id for _p, owner, *_r in stable)
-                      ).with_artifacts(baseline=baseline, attack=attack, controls=controls)
+        return self._exposure_result(er.finding, "confirmed",
+                                     f"Credential-secret exposure confirmed: GET {er.exchange.url} as "
+                                     f"{caller.id} " + " and ".join(parts),
+                                     evidence, other_account=not anonymous and any(
+                                         owner != caller.id for _p, owner, *_r in stable))
 
     @staticmethod
     def _declared_visible(exchange, caller) -> dict | None:
