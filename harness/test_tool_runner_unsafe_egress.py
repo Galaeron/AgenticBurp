@@ -17,6 +17,7 @@ import yaml
 
 from harness import tool_runner as tr
 from harness import tool_runner_sandbox as sb
+from harness.testing_fixtures.process_state import keep_sandbox_settings
 from harness.test_tool_runner_sandbox import _ALIAS, _FakeDocker, _result, _value
 from harness.unsafe_agent.executor import Executor
 from harness.unsafe_agent.operations import SANDBOX_UNAVAILABLE
@@ -33,7 +34,7 @@ class _LocalConfig(unittest.TestCase):
         patcher = patch.object(sb, "_local_config_path", return_value=self.local)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(sb.configure, enabled=False)
+        keep_sandbox_settings(self)   # the settings this test found, restored at the end
         sb.configure(enabled=False, log_dir=self.tmp)   # the shipped setting: proxy off
 
     def unsafe(self, enabled=True, **extra):

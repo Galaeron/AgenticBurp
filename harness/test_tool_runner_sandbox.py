@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from harness import tool_runner as tr
 from harness import tool_runner_sandbox as sb
+from harness.testing_fixtures.process_state import keep_sandbox_settings
 
 _ALIAS = "host.docker.internal"
 
@@ -149,7 +150,7 @@ class _FakeDocker:
 class ProxiedRunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(sb.configure, enabled=False)
+        keep_sandbox_settings(self)   # the settings this test found, restored at the end
         self.egress = tr.EgressPolicy(allowed_hosts=(_ALIAS,))
         self.args = ["-u", f"http://{_ALIAS}:41234/FUZZ"]
 

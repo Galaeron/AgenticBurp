@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -208,6 +209,55 @@ class NoOrphanTestFilesTest(unittest.TestCase):
             run.reset_mock()
             self.assertEqual(suite.main(['full', '--list']), 0)
             run.assert_not_called()
+
+
+class RunOutputGuardTests(unittest.TestCase):
+    """harness.suite fails a command that leaves new files in harness/run-output (a test
+    writing into the real run folder), and CI checks the folder is still empty."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / suite.RUN_OUTPUT
+        for patcher in (patch.object(suite, 'ROOT', self.root), patch('builtins.print'),
+                        patch('harness.verification_snapshot.preflight')):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _writes(self, name):
+        def run(*args, **kwargs):
+            (self.out / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.out / name).write_text('{}', encoding='utf-8')
+            return SimpleNamespace(returncode=0)
+        return run
+
+    def test_a_command_that_leaves_a_file_fails(self):
+        with patch.object(suite.subprocess, 'run', side_effect=self._writes('run-1.egress.jsonl')):
+            self.assertEqual(suite.main(['modules', 'harness.test_x']), 1)
+        problem = suite.run_output_problem(set(), suite.run_output_files(), 'cmd')
+        self.assertIn('run-1.egress.jsonl', problem)
+
+    def test_files_already_there_are_not_blamed(self):
+        self.out.mkdir(parents=True)
+        (self.out / 'run-1.egress.jsonl').write_text('{}', encoding='utf-8')
+        with patch.object(suite.subprocess, 'run', side_effect=self._writes('run-1.egress.jsonl')):
+            self.assertEqual(suite.main(['native']), 0)
+
+    def test_run_output_empty_check(self):
+        self.assertEqual(suite.main(['--run-output-empty']), 0)
+        (self.out / 'sub').mkdir(parents=True)
+        (self.out / 'sub' / 'leak.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(suite.main(['--run-output-empty']), 1)
+
+    def test_modules_tier_runs_the_named_modules(self):
+        self.assertEqual(suite.commands('modules', ('harness.test_a', 'harness.test_b')),
+                         [['-m', 'unittest', 'harness.test_a', 'harness.test_b']])
+
+    def test_ci_checks_the_folder_after_the_unit_suite(self):
+        ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        unit = ci.index('python -m unittest discover -t . -s harness')
+        self.assertGreater(ci.find('python -m harness.suite --run-output-empty', unit), unit)
 
 
 if __name__ == '__main__':
