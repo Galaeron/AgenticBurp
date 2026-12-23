@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-58 open items.
+65 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -286,3 +286,27 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 ### [ ] R13-5 — Give the next live kit the owner-approved write legs  [OWNER/LIVE]
 - **Domain:** Live-run kit · **Effort:** S · **Depends on:** owner confirmation ·
   **Mode:** LIVE.
+
+## D13 benchmark batch — 2026-12-23 (BN-*)
+
+### [ ] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+- **Domain:** Precision · **Effort:** M · **Mode:** LOOP (offline)
+
+### [ ] BN-2 — Fetch a server-issued form token before posting the form
+- **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF (adds requests)
+
+### [ ] BN-3 — Retry a proven filter bypass on every blocked sibling path
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline), ships OFF (adds requests)
+
+### [ ] BN-4 — Follow a proven flaw through to its impact
+- **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF. The write chain
+  needs active mode with writes on.
+
+### [ ] BN-5 — Request every API path the client bundle names
+- **Domain:** Discovery · **Effort:** S · **Mode:** LOOP (offline). GET requests only.
+
+### [ ] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
+
+### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)

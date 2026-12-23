@@ -6075,3 +6075,122 @@ Non-negotiables apply:
 - r12 (job `cf72aa960b14`) stopped after 6.2 h at ARC-3's `runs.max_requests` default of
   100,000. That default is an owner decision, and a long live run raises it in
   `config.local.yaml` (r13 did).
+
+## D13 benchmark batch — 2026-12-23 (BN-*)
+
+**Why this batch exists.** The D13 benchmark ran OpenHack (2789ead, 120 min) and AgenticBurp
+(`aca0925e`, 240 min) against the same owned Juice Shop:
+- AgenticBurp solved 20 of the 98 enabled challenges by 120 min and none more by 240.
+- OpenHack solved 3. AgenticBurp also solved all 3.
+- AgenticBurp's precision was 74 % (32 of 43 reported vulnerabilities real), or 79 % counting each
+  flaw once (15 of 19). OpenHack's was 89 % (8 of 9), or 50 % by flaw (1 of 2).
+- All 11 of AgenticBurp's false findings came from one check, which an LLM judges. Every
+  mechanically proven finding was real.
+
+Sources (main checkout):
+- `.test-work/bench-openhack-20261223/QUALITY-LONG.md`: per-finding verdicts and per-category causes;
+- `compare-long.txt`;
+- `replays/replay-results.json`.
+
+Run numbers are **SUPPORTED**: they come from that run's network.jsonl and store. Code references
+are **not verified**, so each item starts by finding the code.
+
+**Order:** BN-1 → BN-2 → BN-3 → BN-5 → BN-6 → BN-7 → BN-4. BN-1 changes what a run reports, so it
+comes before the next measured run. BN-4 adds writes, so it comes last.
+
+Non-negotiables apply:
+- New behaviour ships OFF where it adds traffic.
+- Each item needs a caller-level test and a negative control.
+- `full` must be green before close (on PR CI).
+- Nothing may be specific to Juice Shop. The challenges named below are evidence, not targets.
+
+### [ ] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+- **Domain:** Precision · **Effort:** M · **Mode:** LOOP (offline)
+- Evidence:
+  - All 11 false findings came from `api_security_validator`'s LLM-judged "excessive data exposure"
+    check. Its evidence was a list of fields: timestamps, the caller's own foreign keys and public
+    scoreboard data.
+  - Two more groups were confirmed on reasoning alone ("sequential ID, no sign of ownership
+    scoping"). One was false (a public list). The other was real, but only a replay could show it.
+- Fix:
+  - Excessive data exposure confirms only when a returned field is a secret or credential
+    (password hash, token, key, TOTP secret) or belongs to another principal. Timestamps, the
+    caller's own IDs and data the app also serves anonymously stay an observation.
+  - An IDOR/BOLA confirmation must carry the cross-principal exchange: B reads or changes A's object,
+    with an owner or anonymous control. Sequential IDs alone stay a candidate.
+- Tests:
+  - Negatives: the run's false shapes, on an owned loopback fixture.
+  - Still confirmed: a secret field, and a cross-account read or write.
+
+### [ ] BN-2 — Fetch a server-issued form token before posting the form
+- **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF (adds requests)
+- Evidence:
+  - All 141 posts to the feedback endpoint failed, 129 of them with a 500. The form needs a
+    challenge id and answer that a sibling endpoint issues, and no leg fetched them.
+  - The data-export flow failed the same way (52 × 500, 50 × 401).
+  - At least 4 challenges were behind this.
+- Fix: when every post from a write leg fails and the captured flow shows a token-issuing request
+  before the post, send that request first and fill the form from its response. This covers a
+  challenge id, a CSRF token, or a value the server returns in clear.
+  - Only values the server hands back are used. No captcha is solved or guessed.
+
+### [ ] BN-3 — Retry a proven filter bypass on every blocked sibling path
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline), ships OFF (adds requests)
+- Evidence:
+  - An encoded null-byte bypass turned a 403 into a 200 on a download folder's files, which solved
+    4 challenges.
+  - The bypass was tried on only 6 of the folder's files. Another file there was requested 63
+    times, got a 403 every time, and was never retried with it.
+- Fix: once the `path_filter_bypass` check (`validators/exposure_leads.py`) proves an encoding on
+  one path, queue that encoding, within the existing caps, for every other path under the same prefix that the filter blocked in this run.
+
+### [ ] BN-4 — Follow a proven flaw through to its impact
+- **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF. The write chain
+  needs active mode with writes on.
+- Evidence: three proven flaws stopped at the proof.
+  - A negative basket quantity was stored and read back, but no leg took the basket to an order.
+  - An alg:none token was accepted, but no forged token named another existing account.
+  - change-password was sent 200 times but never chained to another account's session.
+- Fix, under the owner's 2026-12-22 decision that cross-identity counts its full impact within the
+  caps:
+  - Try a forged token for each account the run has seen.
+  - Carry a business-rule write that persisted through the app's own next step (such as checkout)
+    once, under the write caps, then clean up.
+  - SQL injection stays detection-only: data extraction is not ported.
+
+### [ ] BN-5 — Request every API path the client bundle names
+- **Domain:** Discovery · **Effort:** S · **Mode:** LOOP (offline). GET requests only.
+- Evidence:
+  - Two endpoint families, a chatbot API and a support-log folder, were never requested in 142,868
+    requests. 4 challenges were behind them.
+  - The `.well-known` CSAF provider file was fetched 2,843 times, but no request followed its
+    advisory links.
+- Fix:
+  - `js_endpoint_extractor.py` already exists, so first find why these bundle paths were dropped
+    or never queued.
+  - Follow the URLs that a fetched `.well-known` metadata document lists, one level deep.
+
+### [ ] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
+- Evidence:
+  - The redirect endpoint got 194 requests, but none had the allowlist-bypass shape: an
+    allowlisted URL inside the query string of a foreign URL.
+  - Only 2 requests carried a `javascript:` payload and 9 an iframe. The browser and DOM XSS
+    validators confirmed 11 records, but none was on the hash-routed search parameter.
+- Fix:
+  - Add the allowlist-bypass shape to the open-redirect leg.
+  - Have the browser XSS leg drive parameters inside a hash route (`#/search?q=`) with an iframe
+    `javascript:` payload.
+  - Confirmation stays as today: the payload must execute in the browser.
+
+### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
+- Evidence: there were 564 posts to the user-registration endpoint. 3 mass_assignment candidates (an
+  extra `role` field) and the empty-required-field case never got past candidate.
+- Fix:
+  - First find why the leg stops at candidate. The likely cause is that it never reads back the
+    created account's role.
+  - The proof:
+    1. Create an account with the extra field.
+    2. Read the account back, or log in and decode the session.
+    3. Compare it with a control account created without the field.
