@@ -259,7 +259,8 @@ class ControlTests(_Loopback):
         result = asyncio.run(self._run("single", sends=3))
         self.assertEqual([lead.state for lead in result.leads], ["unsafe-reproduced"])
         self.assertEqual(result.leads[0].proof["verdict"], "inconclusive")
-        self.assertEqual(result.budgets["sends"][0], 3 + 4)   # 3 explore + 2 rounds x 2
+        # 3 explore + 2 rounds x (baseline, proof, harness-built control)
+        self.assertEqual(result.budgets["sends"][0], 3 + 6)
 
 
 if __name__ == "__main__":
