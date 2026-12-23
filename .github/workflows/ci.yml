@@ -296,6 +296,19 @@ jobs:
             exit 1
           fi
 
+  lint:
+    # REV-16: ruff over harness/, testing/, evaluation_integrity/ and tools/ with the rule sets
+    # pyproject.toml selects ([tool.ruff.lint]). Pinned so a ruff release cannot fail CI by itself.
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install ruff==0.17.7
+      - run: ruff check harness testing evaluation_integrity tools
+
   # P1.9 / Rule 2: build the Burp extension (JDK + Gradle) and run its Java tests on
   # EVERY push/PR, so the Java side is judged by the same clean-checkout bar as the
   # Python tiers -- Java breakage has shipped before because nothing built it per

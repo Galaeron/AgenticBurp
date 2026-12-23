@@ -9,6 +9,8 @@ Orchestrator.__init__ and resolved across mixins via the MRO.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import asyncio
 import hashlib
 import json
@@ -36,6 +38,9 @@ from harness.orchestrator_helpers import (
     reflected_parameter_findings,
     shape_precondition_findings,
 )
+
+if TYPE_CHECKING:  # names used only in annotations
+    from harness.models import Finding, StageOutcome
 
 
 class DetectMixin(DetectStepsMixin):

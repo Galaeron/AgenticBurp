@@ -80,11 +80,15 @@ class _ConfirmationCache:
     model-review path shares so one run does not repeat a check across paths.
     Each entry also remembers the case its sends were recorded under."""
 
-    def __init__(self, run_context, case_for, registry=None):
+    def __init__(self, run_context, case_for, registry=None, disabled=None):
         self._run_context = run_context
         self._case_for = case_for  # (vulnerability_class, exchange) -> case id
         self._registry = registry if registry is not None else ExecutionRegistry(
             budget=getattr(run_context, "budget", None))
+        # validator -> why config turns it off ("" = it may run). The engagement path
+        # builds most of its legs itself, outside the ValidatorRegistry, so this is
+        # where `validators.<name>.enabled: false` is honoured for them.
+        self._disabled = disabled
 
     async def validate(self, validator, finding_obj, exchange, case_ref=None):
         """Wrapper around validator.validate() that caches results within this
@@ -97,7 +101,19 @@ class _ConfirmationCache:
         returns the cached result. A hit for another case returns a copy
         without the named exchanges, which were recorded under the first case
         and do not resolve here: that proof stays a candidate. The cached
-        original is never changed. Ungated: callers go through confirm()."""
+        original is never changed. Ungated: callers go through confirm().
+
+        A validator config turns off is not run: the result is `skipped` with
+        control outcome `not_run`, so it neither confirms nor refutes."""
+        reason = self._disabled(validator) if self._disabled is not None else ""
+        if reason:
+            from harness.control_outcome import CONTROL_NOT_RUN
+            from harness.validators.base import ValidationResult
+            name = getattr(validator, "name", "") or type(validator).__name__
+            return ValidationResult(
+                validator=name, status="skipped",
+                finding_class=getattr(finding_obj, "vulnerability_class", "") or "",
+                summary=f"{name} not run: {reason}", control_outcome=CONTROL_NOT_RUN)
         if case_ref is None:
             try:
                 case_ref = self._case_for(getattr(finding_obj, "vulnerability_class", ""), exchange)

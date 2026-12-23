@@ -27,6 +27,7 @@ from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.server_admission import (ACTIVE_TRAFFIC_ROUTES, ACTIVE_TRAFFIC_WHEN,  # noqa: F401
                                       PASSIVE_RUN_ROUTES, _ACTIVE_TRAFFIC,
                                       require_active_traffic)
+import sqlite3
 
 logging.basicConfig(level=logging.INFO)
 security.install_privacy_log_filters()
@@ -544,7 +545,7 @@ def _job_public(job: dict, *, include_result: bool = False) -> dict:
     if out.get('result_ref'):
         try:
             _job_store().read_result(job['job_id'])
-        except (ValueError, OSError, __import__('sqlite3').Error):
+        except (ValueError, OSError, sqlite3.Error):
             out.update(result_available=False, delivery_error='result artifact missing or corrupt')
     if include_result and snapshot['status'] in _TERMINAL_STATUSES:
         out['result'] = snapshot['result']

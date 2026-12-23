@@ -1,3 +1,4 @@
+from typing import TYPE_CHECKING
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,9 @@ from harness.models import HttpExchange, Finding
 import re
 
 from harness.report_generator import generate_markdown_report, generate_report_for_host, _model_score, _basis_note
+
+if TYPE_CHECKING:  # names used only in annotations
+    from harness.effort import EffortLedger
 
 
 def sample(url="https://example.com/api/x", vulnerability_class="sqli", severity="critical",

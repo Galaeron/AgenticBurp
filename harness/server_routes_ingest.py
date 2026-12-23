@@ -76,7 +76,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def test_plan(plan_id: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        plan = await __import__("asyncio").to_thread(store.get_test_plan, plan_id)
+        plan = await asyncio.to_thread(store.get_test_plan, plan_id)
         if not plan:
             raise HTTPException(status_code=404, detail="unknown test plan")
         return plan
@@ -152,14 +152,14 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # why this exists (retry_policy.py and payload_library.py were fully
         # built but never wired to any caller before this).
         response: dict = {"accepted": True, "plan_id": submission.plan_id}
-        plan = await __import__("asyncio").to_thread(store.get_test_plan, submission.plan_id)
+        plan = await asyncio.to_thread(store.get_test_plan, submission.plan_id)
         if plan is not None:
             step = await active_verification.decide_next_step(
                 plan, submission, ollama_client=srv.orchestrator.ollama,
                 config=srv.orchestrator.config,
             )
             if step.next_plan is not None:
-                await __import__("asyncio").to_thread(store.persist_retry_plan, step.next_plan)
+                await asyncio.to_thread(store.persist_retry_plan, step.next_plan)
                 response["next_plan"] = step.next_plan.model_dump()
             if step.handover_required:
                 response["handover_required"] = True
@@ -309,7 +309,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         if not req.note.strip():
             raise HTTPException(status_code=400, detail="note must be non-empty")
-        added = await __import__("asyncio").to_thread(store.save_knowledge_note, req.tags, req.note, "manual")
+        added = await asyncio.to_thread(store.save_knowledge_note, req.tags, req.note, "manual")
         return {"added": added, "note": req.note.strip(), "tags": req.tags}
 
     @router.get("/knowledge")
@@ -317,7 +317,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         """All stored knowledge notes (tester-authored + auto-remembered findings)."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        return {"notes": await __import__("asyncio").to_thread(store.list_knowledge_notes)}
+        return {"notes": await asyncio.to_thread(store.list_knowledge_notes)}
 
     @router.get("/tools")
     async def tools_catalog(category: str = "", vulnerability_class: str = "",

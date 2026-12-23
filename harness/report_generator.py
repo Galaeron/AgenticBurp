@@ -40,6 +40,8 @@ from harness import risk_allocator, security
 from harness.effort import CallKind, EffortLedger
 from harness.engagement import normalize_path
 from harness.categories import canonicalize
+from harness import evidence as evidence_mod
+from harness import oracle_framework
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
@@ -220,8 +222,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
         lead_reason=((d.get("lead_reason") or finding_lead_reason(d))
                      if state == STATE_LEAD else ""),
         is_observation=(leg_tier(vc) == "none"),
-        verification_state=__import__("harness.oracle_framework",
-                      fromlist=["derive_verification_state"]).derive_verification_state(d),
+        verification_state=oracle_framework.derive_verification_state(d),
         finding_id=d.get("finding_id", "") or "",
         captured_principal_id=d.get("captured_principal_id", "") or "",
         validator=d.get("validator", "") or "",
@@ -229,8 +230,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
         principal_id=d.get("principal_id", "") or "",
         workflow_state_id=d.get("workflow_state_id", "") or "",
         input_recorded=d.get("input_recorded", True) is not False,
-        tool_reported=bool(d.get("confirmed")) and __import__(
-            "harness.evidence", fromlist=["is_tool_reported"]).is_tool_reported(d),
+        tool_reported=bool(d.get("confirmed")) and evidence_mod.is_tool_reported(d),
         proof_observed_result=d.get("proof_observed_result", "") or "",
         **finding_triage(d),
     )

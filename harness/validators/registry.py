@@ -1157,6 +1157,25 @@ class ValidatorRegistry:
             "POST /identities/session-headers (Autorize-style) to exercise them.",
             host)
 
+    def config_disabled(self, validator) -> str:
+        """Why config turns `validator` off ("" when it may run).
+
+        The engagement path builds some validators itself, outside this registry, so
+        it asks here before it runs one. The rule is the one this registry applies when
+        it builds them: `validators.enabled: false` turns every validator off, and
+        `validators.<key>.enabled: false` turns that one off. The key is the
+        validator's name, or its name without a `_validator` suffix
+        (`race_condition_validator` is configured as `race_condition`).
+        `cross_identity` is the exception that `_disabled_capabilities` already makes:
+        its flag arms only the tester-fed instance this registry holds."""
+        if not self.enabled:
+            return "validators.enabled is false"
+        name = getattr(validator, "name", "") or ""
+        for key in (name, name.removesuffix("_validator")):
+            if key and key in self._disabled_capabilities:
+                return f"validators.{key}.enabled is false"
+        return ""
+
     def bind_run_context(self, validators, run_context):
         """Return invocation-bound copies without changing for_finding's public seam."""
         # Registry instances are shared by an Orchestrator and may serve concurrent

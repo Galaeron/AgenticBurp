@@ -245,9 +245,11 @@ class ChainLegsMixin:
         # model-review path (orchestrator_confirm._validate_findings) through
         # run_context, so a check that ran for the worklist is not run again for the
         # review or the drive.
+        _validator_registry = getattr(self, "validator_registry", None)
         ns._cached_validate = _ConfirmationCache(
             ns.run_context, lambda cls, exchange: _rb4_case(cls, exchange).case_id,
-            registry=ns._exec_registry).confirm
+            registry=ns._exec_registry,
+            disabled=getattr(_validator_registry, "config_disabled", None)).confirm
 
         # RB-4/INV-2: this path (worklist_investigator's confirm_fn for agent
         # findings, and its precondition_fn for every shape-driven leg dispatch

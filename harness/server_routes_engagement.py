@@ -79,7 +79,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         from harness import engagement
-        snap = await __import__("asyncio").to_thread(store.load_engagement, host, engagement_id=engagement_id)
+        snap = await asyncio.to_thread(store.load_engagement, host, engagement_id=engagement_id)
         partition_meta = {"engagement_id": engagement_id,
                           "state_partition": "explicit-engagement" if engagement_id else "shared-site-history"}
         if not snap:

@@ -18,6 +18,7 @@ from pydantic import BaseModel as _BaseModel, ConfigDict, Field
 import harness.identity as identity_mod
 from harness import security, store
 from harness.models import (IdentityCreateRequest, ObservationAttributionCorrection, SessionCreateRequest, SuppressFindingRequest)
+import sqlite3
 
 log = logging.getLogger("harness.server")
 
@@ -61,7 +62,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         if not srv._WIPE_ENDPOINT_ENABLED:
             raise HTTPException(status_code=403, detail="wipe endpoint disabled (set server.enable_wipe_endpoint)")
-        counts = await __import__("asyncio").to_thread(store.wipe_engagement, host)
+        counts = await asyncio.to_thread(store.wipe_engagement, host)
         # OPS-5: the wipe acts on the store this process uses ('' = legacy single store).
         return {"host": host, "wiped": counts, "engagement_store": store.active_engagement()}
 
@@ -90,7 +91,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             raise HTTPException(status_code=404, detail="nothing is stored for this engagement") from None
         except ValueError:
             raise HTTPException(status_code=422, detail="engagement ID or store layout refused; nothing was removed") from None
-        except (OSError, __import__("sqlite3").Error) as exc:
+        except (OSError, sqlite3.Error) as exc:
             log.warning("close engagement failed: %s", type(exc).__name__)
             raise HTTPException(status_code=500, detail="close failed before removal; nothing was removed") from None
 
@@ -105,25 +106,25 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         except ValueError:
             raise HTTPException(status_code=400, detail=f"unknown role {req.role!r}")
         ident = identity_mod.Identity(name=req.name, role=role, notes=req.notes)
-        await __import__("asyncio").to_thread(store.save_identity, ident)
+        await asyncio.to_thread(store.save_identity, ident)
         return {"id": ident.id, "name": ident.name, "role": ident.role.value, "notes": ident.notes}
 
     @router.get("/identities")
     async def get_identities(authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        return await __import__("asyncio").to_thread(store.list_identities)
+        return await asyncio.to_thread(store.list_identities)
 
     @router.post("/sessions")
     async def create_session(req: SessionCreateRequest, authorization: str | None = Header(default=None)):
         """Links an identity to a captured exchange's fingerprint (never the
         credential itself -- see identity.Session's docstring)."""
         srv._require_auth(authorization)
-        if not await __import__("asyncio").to_thread(store.get_identity, req.identity_id):
+        if not await asyncio.to_thread(store.get_identity, req.identity_id):
             raise HTTPException(status_code=404, detail="unknown identity_id")
         sess = identity_mod.Session(identity_id=req.identity_id, host=req.host,
                                      exchange_hash=req.exchange_hash, label=req.label)
-        await __import__("asyncio").to_thread(store.save_session, sess)
+        await asyncio.to_thread(store.save_session, sess)
         return {"id": sess.id, "identity_id": sess.identity_id, "host": sess.host,
                 "exchange_hash": sess.exchange_hash, "label": sess.label}
 
@@ -131,7 +132,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def sessions_for_host(host: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        return await __import__("asyncio").to_thread(store.sessions_for_host, host)
+        return await asyncio.to_thread(store.sessions_for_host, host)
 
     @router.post("/findings/suppress")
     async def suppress_finding(req: SuppressFindingRequest, authorization: str | None = Header(default=None)):
@@ -143,7 +144,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         worded summary for the same underlying issue won't match).
         """
         srv._require_auth(authorization)
-        await __import__("asyncio").to_thread(store.suppress_finding, req.fingerprint, req.reason)
+        await asyncio.to_thread(store.suppress_finding, req.fingerprint, req.reason)
         return {"fingerprint": req.fingerprint, "reason": req.reason, "suppressed": True}
 
     @router.delete("/findings/suppress/{fingerprint}")
@@ -151,7 +152,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         """Reverses a suppression. 404s if the fingerprint wasn't suppressed,
         so a caller can tell "nothing happened" from "it worked"."""
         srv._require_auth(authorization)
-        removed = await __import__("asyncio").to_thread(store.unsuppress_finding, fingerprint)
+        removed = await asyncio.to_thread(store.unsuppress_finding, fingerprint)
         if not removed:
             raise HTTPException(status_code=404, detail="fingerprint was not suppressed")
         return {"fingerprint": fingerprint, "suppressed": False}
@@ -160,7 +161,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def list_suppressions(authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        return await __import__("asyncio").to_thread(store.list_suppressions)
+        return await asyncio.to_thread(store.list_suppressions)
 
     # I02-C: analyst actions on retained observations (supplied captures that later
     # analyses of the same endpoint are given). Each acts within one pile:
@@ -170,7 +171,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                               engagement_id: str = Query(default="", max_length=128)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        found = await __import__("asyncio").to_thread(store.get_observation, observation_id,
+        found = await asyncio.to_thread(store.get_observation, observation_id,
                                                       engagement_id=engagement_id)
         if found is None:
             raise HTTPException(status_code=404, detail="no such observation in this pile")
@@ -184,7 +185,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         attribution = {name: getattr(req, name) for name in ("principal_ref", "role", "tenant", "session_ref")}
         try:
-            return await __import__("asyncio").to_thread(
+            return await asyncio.to_thread(
                 store.correct_observation_attribution, observation_id, engagement_id=req.engagement_id,
                 expected_revision=req.expected_revision, attribution=attribution, reason=req.reason)
         except store.ObservationRevisionConflict as e:
@@ -203,7 +204,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         and later analyses see it as unavailable rather than as evidence."""
         srv._require_auth(authorization)
         try:
-            return await __import__("asyncio").to_thread(store.delete_observation, observation_id,
+            return await asyncio.to_thread(store.delete_observation, observation_id,
                                                          engagement_id=engagement_id)
         except LookupError as e:
             raise HTTPException(status_code=404, detail=str(e))
@@ -219,7 +220,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         findings or the automatic grouping."""
         srv._require_auth(authorization)
         try:
-            await __import__("asyncio").to_thread(
+            await asyncio.to_thread(
                 store.record_issue_merge, host, req.source_id, req.target_id)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=security.safe_error_summary(e))
@@ -230,7 +231,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         """Reverses a prior merge. 404s if no such override existed, so a caller
         can tell "nothing happened" from "it worked"."""
         srv._require_auth(authorization)
-        removed = await __import__("asyncio").to_thread(store.remove_issue_merge, host, source_id)
+        removed = await asyncio.to_thread(store.remove_issue_merge, host, source_id)
         if not removed:
             raise HTTPException(status_code=404, detail="no such merge override")
         return {"host": host, "source_id": source_id, "merged": False}
@@ -239,6 +240,6 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def list_issue_merges(host: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        return await __import__("asyncio").to_thread(store.all_issue_merges, host)
+        return await asyncio.to_thread(store.all_issue_merges, host)
 
     return router

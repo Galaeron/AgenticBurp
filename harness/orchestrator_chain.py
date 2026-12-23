@@ -10,6 +10,8 @@ initialised in Orchestrator.__init__ and resolved across mixins via the MRO.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import asyncio
 import contextlib
 import threading
@@ -38,6 +40,9 @@ from harness.orchestrator_helpers import log, per_run_gate_config
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
 from harness.run_context import transport_for
+
+if TYPE_CHECKING:  # names used only in annotations
+    from harness.objective_profiles import ObjectiveTask
 
 
 class ChainMixin(

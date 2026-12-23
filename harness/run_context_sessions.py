@@ -7,6 +7,8 @@ harness.run_context; this module reads run_context's names at call time.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import asyncio
 import threading
 import time
@@ -15,6 +17,9 @@ from dataclasses import dataclass, field
 import httpx
 
 from harness.tls_policy import TLSPolicy
+
+if TYPE_CHECKING:  # names used only in annotations
+    from harness.run_context_destination import AddressPins
 
 
 # ---------------------------------------------------------------------------

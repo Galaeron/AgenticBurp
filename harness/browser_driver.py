@@ -629,7 +629,7 @@ class PlaywrightDriver:
                         except Exception:
                             pass
 
-                    page.on("dialog", lambda d: __import__("asyncio").create_task(_on_dialog(d)))
+                    page.on("dialog", lambda d: asyncio.create_task(_on_dialog(d)))
                     def on_console(msg):
                         obs.console.append(msg.text)
                         if 'Service Worker registration blocked' in msg.text:
@@ -740,7 +740,7 @@ class PlaywrightDriver:
                             obs.exchanges.append(exchange)
 
                     page.on("requestfinished",
-                            lambda req: __import__("asyncio").create_task(_record(req)))
+                            lambda req: asyncio.create_task(_record(req)))
 
                     if is_cancelled(cancel):
                         obs.load_error = "cancelled before navigation"
@@ -1104,7 +1104,7 @@ class PlaywrightDriver:
                     await context.route("**/*", _handle_route)
                     page = await context.new_page()
                     page.on("response",
-                            lambda r: __import__("asyncio").create_task(_record_response(r)))
+                            lambda r: asyncio.create_task(_record_response(r)))
 
                     if is_cancelled(cancel):
                         obs.load_error = "cancelled before navigation"
@@ -1151,7 +1151,6 @@ class PlaywrightDriver:
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):
     """One typed browser tool invocation, owned by the existing workflow engine."""
     from dataclasses import asdict
-    import json
     from harness import evidence, evidence_ledger, store, security
     from harness.workflow_engine import StepResult, StepStatus
     session = run_context.sessions.get(step.session_ref)

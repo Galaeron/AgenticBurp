@@ -17,8 +17,10 @@ import unittest
 
 import harness
 
-ARC10_MODULES = ("execution_planes", "report_share", "work_queue", "provider_trace",
-                 "mcp_adapter", "fix_verifier", "rag_retriever")
+# REV-14 (2026-12-13) deleted report_share, provider_trace, mcp_adapter, fix_verifier and
+# rag_retriever. These two stay, each owned by a review item: work_queue by #6 (one scheduler),
+# execution_planes by #12 (one oracle authority across the planes).
+ARC10_MODULES = ("execution_planes", "work_queue")
 
 _ROOT = os.path.dirname(os.path.abspath(harness.__file__))
 

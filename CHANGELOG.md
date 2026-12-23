@@ -186,6 +186,13 @@ unless marked *on*.
 - VG-4: `throttle.adaptive` (off by default) parks an origin after a 429 or 503 for its
   `Retry-After` (seconds or HTTP date) or an exponential back-off capped at `max_park_seconds`;
   the refused request is never resent, and sends inside `global_throttle.unpaced()` are exempt.
+- REV-1 (review 2026-12-12, item #1): the engagement path now honours
+  `validators.enabled: false` and `validators.<name>.enabled: false` for the confirmation
+  legs it builds itself. Before, the registry left a disabled validator out, but
+  `investigate_engagement` still ran it (for example sqlmap on an SQLi-shaped worklist
+  node) and could confirm with it. A disabled leg now comes back `skipped` with control
+  outcome `not_run`. `cross_identity` keeps its exception: its flag arms only the
+  registry's tester-fed instance.
 - ARC-1: `/crawl`, `/crawl-roles`, `/probe-missing-auth`, `/active-probe`,
   `/engagement/{host}/advance`, `/engagement/{host}/investigate` and `/engagement/{host}/run`
   with `execute` answer 403 before sending unless `validators.active_enabled` is on.
@@ -288,6 +295,16 @@ unless marked *on*.
 
 - VG-3: `test_leg_cross_negatives` runs every live leg against every other leg's
   self-test fixture; a leg that confirms on another class's fixture fails the test.
+- REV-16a (review 2026-12-12): a `lint` CI job runs ruff 0.17.7 (syntax errors, undefined
+  names, unused redefinitions; rules in `pyproject.toml`). REV-16b: a per-function size and
+  complexity ratchet (`harness/function_complexity_baseline.json`, 118 functions).
+- REV-11: `burp-extension/src/test/resources/harness-openapi.json` is the committed API
+  contract. `harness/test_api_contract.py` fails on drift, and the Java `ApiContractTest`
+  requires every field of the Burp models to exist in the server's schemas.
+- REV-14: deleted the five unwired experimental modules `report_share`, `provider_trace`,
+  `mcp_adapter`, `fix_verifier` and `rag_retriever`, and the blind-test-kit's stale copy of
+  `harness/`. **Blind kit:** `harness_driver.py` now drives the installed `harness` package;
+  hand the tester a wheel (`pip wheel --no-deps -w dist .`) with the kit.
 - OPS-1: a blocking `pip-audit` job runs on pushes to `main` and `v*` tags, with a reviewed allowlist.
 - OPS-1 follow-up: `harness/requirements.lock` moves past the known vulnerabilities in cryptography
   (50.0.2, with pyOpenSSL 26.4.0), h2, msgpack, pyasn1, tornado (6.5.10), urllib3, urwid (4.0.13) and
