@@ -297,6 +297,98 @@ public final class UnsafeAgentPanelTest {
     }
 
     @Test
+    @DisplayName("server limits: Apply lists each change old -> new and asks; Cancel sends nothing, OK sends exactly the changes")
+    void serverLimitsApplyAsksFirst() {
+        panel.serverLimitField("max_sends").setText("900");
+        panel.serverLimitField("wall_clock_seconds").setText("7200.5");
+        panel.setConfirmer(m -> { confirms.add(m); return false; });
+        panel.applyLimitsClicked();
+        String ask = confirms.get(confirms.size() - 1);
+        assertTrue(ask.contains("max_sends 777 -> 900"), ask);
+        assertTrue(ask.contains("wall_clock_seconds 3600 -> 7200.5"), ask);
+        assertFalse(ask.contains("max_turns"), "an unchanged limit is not listed: " + ask);
+        assertEquals("Not applied: nothing was sent.", panel.outputText());
+        assertEquals(1, settingsRequests.size(), "Cancel sends nothing (only the initial GET)");
+
+        panel.setConfirmer(m -> { confirms.add(m); return true; });
+        replies.put("POST /settings", SETTINGS.replace("777", "900"));
+        panel.applyLimitsClicked();
+        assertEquals(2, settingsRequests.size());
+        String[] post = settingsRequests.get(1);
+        assertEquals("POST /settings", post[0]);
+        JsonObject limits = JsonParser.parseString(post[1]).getAsJsonObject()
+                .getAsJsonObject("unsafe_agent").getAsJsonObject("limits");
+        assertEquals(Set.of("max_sends", "wall_clock_seconds"), limits.keySet());
+        assertEquals("900", limits.get("max_sends").toString());
+        assertEquals(7200.5, limits.get("wall_clock_seconds").getAsDouble());
+    }
+
+    private static final String PROOF_PENDING = "{\"run_id\": \"r1\", \"pending\": ["
+            + "{\"request_id\": 9, \"agent\": \"harness:proof\", \"tool\": \"http_send\","
+            + " \"summary\": \"http_send POST /api/BasketItems\", \"lead_id\": \"L-42\", \"method\": \"POST\","
+            + " \"url\": \"http://shop.test/api/BasketItems\", \"sends\": 6},"
+            + "{\"request_id\": 7, \"agent\": \"coordinator\", \"tool\": \"http_send\","
+            + " \"summary\": \"http_send POST /api/basket/1\"}]}";
+
+    @Test
+    @DisplayName("approvals: a harness:proof request is a Harness proof replay with lead, method, URL and writing sends")
+    void proofApprovalIsItsOwnKind() {
+        runServed();
+        replies.put("GET " + RUN + "/approvals", PROOF_PENDING);
+        panel.addCaptured(List.of(exchange("http://shop.test/a")));
+        panel.startClicked();
+        panel.pollNow();
+        assertEquals(List.of("#9  Harness proof replay  lead L-42, POST http://shop.test/api/BasketItems",
+                "#7  Agent tool call  coordinator: http_send"), panel.approvalRowTexts());
+
+        assertTrue(panel.selectApproval(9));
+        String text = panel.requestText();
+        assertTrue(text.contains("Kind: Harness proof replay\nLead: L-42\nMethod: POST\n"
+                + "URL: http://shop.test/api/BasketItems\nWriting sends (at most): 6"), text);
+        assertTrue(text.contains("Request: http_send POST /api/BasketItems"), text);
+        assertTrue(text.contains("nothing is replayed and the lead stays a lead"), text);
+
+        panel.setConfirmer(m -> { confirms.add(m); return false; });
+        panel.answerClicked(true);
+        assertTrue(confirms.get(confirms.size() - 1).startsWith(
+                "Approve this harness proof replay (up to 6 writing sends)?"), confirms.get(confirms.size() - 1));
+        assertFalse(keys().contains("POST " + RUN + "/approvals/9"), "a declined approve sends nothing");
+        panel.setConfirmer(m -> { confirms.add(m); return true; });
+        replies.put("POST " + RUN + "/approvals/9", "{\"run_id\": \"r1\", \"request_id\": 9, \"approved\": true,"
+                + " \"actor\": \"op\"}");
+        panel.answerClicked(true);
+        assertEquals("{\"approved\":true}", bodyOf("POST " + RUN + "/approvals/9"));
+
+        assertTrue(panel.selectApproval(7));
+        String tool = panel.requestText();
+        assertTrue(tool.contains("Kind: Agent tool call\nAgent: coordinator"), tool);
+        assertFalse(tool.contains("Lead:") || tool.contains("Writing sends"), tool);
+        panel.answerClicked(true);
+        assertTrue(confirms.get(confirms.size() - 1).startsWith("Approve this request?"), confirms.get(confirms.size() - 1));
+    }
+
+    @Test
+    @DisplayName("approvals: a proof replay with missing fields still shows and can be denied")
+    void proofApprovalWithMissingFields() {
+        runServed();
+        replies.put("GET " + RUN + "/approvals", "{\"run_id\": \"r1\", \"pending\": [{\"request_id\": 11,"
+                + " \"agent\": \"harness:proof\", \"tool\": \"http_send\", \"summary\": \"http_send PUT /x\"}]}");
+        panel.addCaptured(List.of(exchange("http://shop.test/a")));
+        panel.startClicked();
+        panel.pollNow();
+        assertEquals(List.of("#11  Harness proof replay  lead -, - -"), panel.approvalRowTexts());
+        assertTrue(panel.selectApproval(11));
+        assertTrue(panel.requestText().contains("Lead: -\nMethod: -\nURL: -\nWriting sends (at most): -"),
+                panel.requestText());
+        assertTrue(panel.approveButton().isEnabled());
+        replies.put("POST " + RUN + "/approvals/11", "{\"run_id\": \"r1\", \"request_id\": 11, \"approved\": false,"
+                + " \"actor\": \"op\"}");
+        panel.answerClicked(false);
+        assertEquals("{\"approved\":false}", bodyOf("POST " + RUN + "/approvals/11"));
+        assertTrue(panel.outputText().startsWith("Denied request #11"), panel.outputText());
+    }
+
+    @Test
     @DisplayName("server limits: a 422 shows the server's reason")
     void serverLimitsRejected() {
         replies.put("POST /settings", "{\"detail\": [{\"loc\": [\"body\", \"unsafe_agent\"], \"msg\": \"too odd\"}]}");

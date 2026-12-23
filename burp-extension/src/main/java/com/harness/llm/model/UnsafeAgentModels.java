@@ -45,12 +45,18 @@ public final class UnsafeAgentModels {
         public String detail;
     }
 
-    /** One confirmation the run waits on (the request, as the gate summarises it). */
+    /** One confirmation the run waits on (the request, as the gate summarises it). A lead proof's
+     * replay (agent "harness:proof") also carries the lead, the first write's method and URL, and
+     * the most writing sends the replay may make; any of them may be missing. */
     public static class PendingApproval {
         public int request_id;
         public String agent;
         public String tool;
         public String summary;
+        public String lead_id;
+        public String method;
+        public String url;
+        public Integer sends;
     }
 
     /** GET /unsafe-agent/runs/{id}/approvals. */

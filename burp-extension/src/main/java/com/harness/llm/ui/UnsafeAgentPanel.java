@@ -33,14 +33,16 @@ import java.util.function.Supplier;
  * dropped) or an earlier unsafe agent run id.
  *
  * <p>Limits. The server's limits (GET /settings, "unsafe_agent") are shown and edited here; Apply
- * sends the changed ones with POST /settings and they apply to the next run. Any value above zero is
+ * lists each change (old -> new) and asks first, then sends the changed ones with POST /settings;
+ * they apply to the next run. Any value above zero is
  * accepted, with no upper bound. When the harness cannot be reached the tab says so and shows no
  * numbers. A run may set its own limits (blank keeps the server's).
  *
  * <p>While a run is live the tab polls its status: phase, budgets used / cap, pause cause and leads
  * by tier (confirmed first; unsafe-reproduced is below confirmed and never counted as confirmed).
  * Each pending approval is answered one at a time, after its request is shown in full; there is no
- * "approve all". Steer note, Pause, Resume, Cancel (asks first). Server text is shown as plain text.
+ * "approve all". A lead proof's replay (agent "harness:proof") is shown as "Harness proof replay"
+ * with its lead, method, URL and the most writing sends; every other request is an "Agent tool call". Steer note, Pause, Resume, Cancel (asks first). Server text is shown as plain text.
  */
 public final class UnsafeAgentPanel extends JPanel {
 
@@ -51,6 +53,10 @@ public final class UnsafeAgentPanel extends JPanel {
     static final String[] MODES = {"single", "wave", "parallel"};
     private static final int MAX_TEXT = 2000;
     private static final int POLL_MS = 2000;
+    /** The agent name of a lead proof's replay approval (harness.unsafe_agent.approvals.PROOF_AGENT). */
+    static final String PROOF_AGENT = "harness:proof";
+    static final String PROOF_KIND = "Harness proof replay";
+    static final String TOOL_KIND = "Agent tool call";
 
     private final HarnessClient client;
     private final Supplier<UnsafeModeStatus> statusSource;
@@ -459,6 +465,15 @@ public final class UnsafeAgentPanel extends JPanel {
             out.setText("Nothing was sent: no server limit changed.");
             return;
         }
+        StringBuilder ask = new StringBuilder("Apply these server limits? They apply to the next run.\n");
+        for (Map.Entry<String, Number> c : changed.entrySet()) {
+            ask.append('\n').append(c.getKey()).append(' ').append(number(serverLimits.get(c.getKey())))
+               .append(" -> ").append(number(c.getValue().doubleValue()));
+        }
+        if (!confirmer.test(ask.toString())) {
+            out.setText("Not applied: nothing was sent.");
+            return;
+        }
         dispatch("Applying server limits...", () -> {
             com.google.gson.JsonObject block = client.setUnsafeAgentLimits(changed);
             return () -> { applyLimits(block); out.setText("Server limits changed for the next run: " + changed + "."); };
@@ -518,7 +533,7 @@ public final class UnsafeAgentPanel extends JPanel {
         pending.addAll(p);
         approvalRows.clear();
         for (PendingApproval a : pending) {
-            approvalRows.addElement("#" + a.request_id + "  " + clean(a.agent) + ": " + clean(a.tool));
+            approvalRows.addElement(rowText(a));
         }
         if (selected != null) selectApproval(selected);
         showSelectedRequest();
@@ -615,9 +630,48 @@ public final class UnsafeAgentPanel extends JPanel {
         return null;
     }
 
+    static boolean isProof(PendingApproval a) {
+        return PROOF_AGENT.equals(a.agent);
+    }
+
+    /** "Harness proof replay" for a lead proof's replay, else "Agent tool call". */
+    static String kindOf(PendingApproval a) {
+        return isProof(a) ? PROOF_KIND : TOOL_KIND;
+    }
+
+    /** The approval's row in the list. */
+    static String rowText(PendingApproval a) {
+        String what = isProof(a) ? "lead " + clean(a.lead_id) + ", " + clean(a.method) + " " + clean(a.url)
+                : clean(a.agent) + ": " + clean(a.tool);
+        return "#" + a.request_id + "  " + kindOf(a) + "  " + what;
+    }
+
+    private static String sendsText(PendingApproval a) {
+        return a.sends == null ? "-" : Integer.toString(a.sends);
+    }
+
+    /** The request in full: its kind, then (for a proof replay) the lead, method, URL and most
+     * writing sends, then agent, tool and the server's summary. A missing field shows as "-". */
     static String requestText(PendingApproval a) {
-        return "Request #" + a.request_id + "\nAgent: " + clean(a.agent) + "\nTool: " + clean(a.tool)
-                + "\nRequest: " + clean(a.summary);
+        StringBuilder sb = new StringBuilder("Request #").append(a.request_id).append("\nKind: ").append(kindOf(a));
+        if (isProof(a)) {
+            sb.append("\nLead: ").append(clean(a.lead_id)).append("\nMethod: ").append(clean(a.method))
+              .append("\nURL: ").append(clean(a.url)).append("\nWriting sends (at most): ").append(sendsText(a));
+        }
+        sb.append("\nAgent: ").append(clean(a.agent)).append("\nTool: ").append(clean(a.tool))
+          .append("\nRequest: ").append(clean(a.summary));
+        if (isProof(a)) {
+            sb.append("\n\nThe harness replays this lead to prove it; approving lets the replay send these writes"
+                    + " to the target. Denied or unanswered, nothing is replayed and the lead stays a lead.");
+        }
+        return sb.toString();
+    }
+
+    /** The question Approve asks. */
+    static String approveQuestion(PendingApproval a) {
+        String q = isProof(a) ? "Approve this harness proof replay (up to " + sendsText(a) + " writing sends)?"
+                : "Approve this request?";
+        return q + "\n\n" + requestText(a);
     }
 
     void answerClicked(boolean approve) {
@@ -626,7 +680,7 @@ public final class UnsafeAgentPanel extends JPanel {
             out.setText("Select a pending approval first: its request is shown before you answer.");
             return;
         }
-        if (approve && !confirmer.test("Approve this request?\n\n" + requestText(a))) {
+        if (approve && !confirmer.test(approveQuestion(a))) {
             out.setText("Not answered: request #" + a.request_id + " is still pending.");
             return;
         }
@@ -757,4 +811,9 @@ public final class UnsafeAgentPanel extends JPanel {
     JRadioButton runSourceButton() { return fromRun; }
     JTextField captureRunInput() { return captureRunField; }
     int pendingCount() { return pending.size(); }
+    List<String> approvalRowTexts() {
+        List<String> rows = new ArrayList<>();
+        for (int i = 0; i < approvalRows.size(); i++) rows.add(approvalRows.get(i));
+        return rows;
+    }
 }
