@@ -544,6 +544,17 @@ class ClientRouteMap:
 
     # --- sources ---
 
+    def add_route_template(self, path: str, source: str) -> bool:
+        """A route pattern a framework's build data declares (`/posts/:id`): kept as
+        a template, its `:name` segments as the route's inputs, never a guessed
+        value. False when the path is not a clean parameterised route (a wildcard,
+        a file, a destructive-looking path) or the map is full."""
+        cleaned = _segment_route_path(path)
+        if cleaned is None:
+            return False
+        self._put_segment_route(cleaned, (), source)
+        return _route_template(cleaned) in self._router
+
     def add_url(self, url: str, source: str) -> ClientRoute | None:
         """A page URL seen as a link or a crawled view. A fragment route is a hash
         route; any other URL is a history route (its page query is its input).

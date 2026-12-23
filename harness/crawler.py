@@ -14,6 +14,12 @@ Bounded and safe by construction:
   - Throttled: every fetch goes through the global request throttle, so a
     crawl obeys the same aggregate rate ceiling as everything else.
   - Bounded: hard caps on pages fetched and crawl depth; no unbounded spider.
+  - Seeded from the standard discovery documents (discovery_seeds.py): robots.txt
+    paths; sitemap.xml and robots' `Sitemap:` URLs (sitemapindex to two levels,
+    up to crawler.sitemap_max_urls page URLs); a Next.js page's build manifest,
+    fetched once when its `__NEXT_DATA__` names a build id. Every seed is
+    same-origin and in scope, every fetch is a GET in the same page budget, and
+    a framework's dynamic routes are kept as templates, never filled in.
   - Session-aware: optional headers (Authorization / Cookie the tester's Burp
     session already holds) are sent, so authenticated surface is reachable.
 
@@ -28,7 +34,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from harness import global_throttle
+from harness import discovery_seeds, global_throttle
 from harness.client_routes import ClientRouteMap
 from harness.feature_workflow import FormAction, extract_forms
 from harness.js_endpoint_extractor import extract_endpoints, extract_call_shapes, CallShape
@@ -77,6 +83,14 @@ class CrawlResult:
     call_shapes: list[CallShape] = field(default_factory=list)
     suppressed_navigation: set[str] = field(default_factory=set)  # observed state-changing-looking links
     errors: list[str] = field(default_factory=list)
+    # Endpoint -> the discovery document that seeded it (robots, sitemap,
+    # next_build_manifest, next_data).
+    seed_sources: dict[str, str] = field(default_factory=dict)
+    # Parameterised routes a framework's build data declares, as templates
+    # (`/posts/:id`); never filled with a guessed value or fetched.
+    route_templates: set[str] = field(default_factory=set)
+    # Why a discovery document yielded nothing or was cut short.
+    discovery_skipped: list[str] = field(default_factory=list)
     # Client-side routes and the parameters they read (client_routes.py), mined from
     # every HTML page and script fetched. Names only; kept out of to_dict().
     client_routes: ClientRouteMap = field(default_factory=ClientRouteMap)
@@ -98,6 +112,9 @@ class CrawlResult:
             ],
             "suppressed_navigation": sorted(self.suppressed_navigation),
             "external_urls": sorted(self.external_urls),
+            "seed_sources": dict(sorted(self.seed_sources.items())),
+            "route_templates": sorted(self.route_templates),
+            "discovery_skipped": list(self.discovery_skipped),
             "errors": self.errors,
         }
 
@@ -124,6 +141,26 @@ class _CrawlScope:
     origin_prefix: str
     allowed_hosts: list[str] | None
     max_depth: int
+
+
+@dataclass
+class _Seeds:
+    """One crawl's discovery-document state: the sitemap documents queued (URL ->
+    index level), how many page URLs the sitemaps may still add, and the Next.js
+    build manifests queued (URL -> build id)."""
+    sitemap_cap: int
+    robots_url: str
+    sitemaps: dict[str, int] = field(default_factory=dict)
+    sitemap_urls_taken: int = 0
+    manifests: dict[str, str] = field(default_factory=dict)
+    sitemaps_queued: bool = False
+
+
+def _sitemap_cap(run_context) -> int:
+    """crawler.sitemap_max_urls of the run's config (the default without a run)."""
+    from harness import config_model
+    return int(config_model.section_of(getattr(run_context, "config", None),
+                                       "crawler").sitemap_max_urls)
 
 
 async def crawl(
@@ -157,8 +194,11 @@ async def crawl(
     # queue of (url, depth, is_script)
     queue: list[tuple[str, int, bool]] = [(base_url, 0, False)]
     robots_url = origin_prefix + "/robots.txt"
+    seeds = _Seeds(sitemap_cap=_sitemap_cap(run_context), robots_url=robots_url)
     if robots_url != base_url.split("#", 1)[0]:
         queue.append((robots_url, 0, False))
+    else:
+        _queue_sitemaps(scope, seeds, [], queue, seen)
 
     # No raw client. Without a run the crawl sends through a standalone one
     # (transport_for): scope, budget and the connect-time pin apply, every redirect hop
@@ -179,32 +219,52 @@ async def crawl(
             if not _host_allowed(norm_url, allowed_hosts):
                 continue
             fetched = await _fetch(result, norm_url, headers, run_context, session_ref, _tt)
-            if fetched is None:
-                continue
-            body, final_url = fetched
-            _mine_body(result, body, norm_url, final_url, is_script)
-            if is_script:
-                result.scripts_mined += 1
-                if depth < max_depth:
-                    _queue_module_dependencies(scope, body, final_url, depth, queue, seen)
-                continue
-            # robots.txt is a standard, bounded discovery source rather than an
-            # HTML page. Seed its same-origin path directives into the normal
-            # crawl so their forms and links are observed under the same scope,
-            # depth and request-budget controls as every other page.
-            if urlsplit(norm_url).path == "/robots.txt":
-                result.discovery_files_fetched += 1
-                _seed_robots(result, scope, body, queue, seen)
-                continue
-            result.pages_fetched += 1
-            _record_forms(result, scope, body, final_url)
-            _record_redirect_query(result, scope, final_url)
-            _record_resources(result, scope, body, norm_url)
-            _queue_page_links(result, scope, body, norm_url, depth, queue, seen)
+            _take(result, scope, seeds, (norm_url, depth, is_script), fetched, queue, seen)
     finally:
         if _owned is not None:
             await _owned.aclose()
     return result
+
+
+def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
+          item: tuple[str, int, bool], fetched: tuple[str, str] | None, queue: list,
+          seen: set) -> None:
+    """One fetched URL (`fetched` None: the fetch failed): its body mined and what
+    it seeds queued, by kind -- sitemap document, script, robots.txt or page."""
+    norm_url, depth, is_script = item
+    if fetched is None:
+        if norm_url == seeds.robots_url:
+            _queue_sitemaps(scope, seeds, [], queue, seen)
+        return
+    body, final_url = fetched
+    if norm_url in seeds.sitemaps:
+        result.discovery_files_fetched += 1
+        _seed_sitemap(result, scope, seeds, norm_url, body, queue, seen)
+        return
+    _mine_body(result, body, norm_url, final_url, is_script)
+    if is_script:
+        result.scripts_mined += 1
+        _seed_build_manifest(result, scope, norm_url, body, queue, seen)
+        if depth < scope.max_depth:
+            _queue_module_dependencies(scope, body, final_url, depth, queue, seen)
+        return
+    # robots.txt is a standard, bounded discovery source rather than an
+    # HTML page. Seed its same-origin path directives into the normal
+    # crawl so their forms and links are observed under the same scope,
+    # depth and request-budget controls as every other page; its sitemaps
+    # (and /sitemap.xml) are queued after them.
+    if urlsplit(norm_url).path == "/robots.txt":
+        result.discovery_files_fetched += 1
+        _seed_robots(result, scope, body, queue, seen)
+        if norm_url == seeds.robots_url:
+            _queue_sitemaps(scope, seeds, discovery_seeds.robots_sitemaps(body), queue, seen)
+        return
+    result.pages_fetched += 1
+    _record_forms(result, scope, body, final_url)
+    _record_redirect_query(result, scope, final_url)
+    _record_resources(result, scope, body, norm_url)
+    _queue_page_links(result, scope, body, norm_url, depth, queue, seen)
+    _seed_next_data(result, scope, seeds, body, queue, seen)
 
 
 def _crawl_refusal(base_url: str, allowed_hosts: list[str] | None) -> str:
@@ -335,8 +395,137 @@ def _seed_robots(result: CrawlResult, scope: _CrawlScope, body: str, queue: list
             result.suppressed_navigation.add(rendered)
             continue
         result.endpoints.add(rendered)
+        result.seed_sources.setdefault(rendered, "robots")
         if target.split("#", 1)[0] not in seen and scope.max_depth >= 1:
             queue.append((target, 0, False))
+
+
+def _seed_page_url(result: CrawlResult, scope: _CrawlScope, url: str, source: str,
+                   queue: list, seen: set) -> bool:
+    """A page URL a discovery document lists: recorded as an endpoint and queued as
+    a page when it is same-origin and in scope (a destructive-looking path is
+    recorded as suppressed, never fetched). False when it is out of scope."""
+    target = url.split("#", 1)[0]
+    parts = urlsplit(target)
+    if ((parts.scheme, parts.netloc) != (scope.scheme, scope.netloc)
+            or not _host_allowed(target, scope.allowed_hosts)):
+        return False
+    rendered = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    if _DESTRUCTIVE_NAVIGATION.search(parts.path or "/"):
+        result.suppressed_navigation.add(rendered)
+        return True
+    result.endpoints.add(rendered)
+    result.seed_sources.setdefault(rendered, source)
+    if target not in seen and scope.max_depth >= 1:
+        queue.append((target, 0, False))
+    return True
+
+
+def _queue_sitemaps(scope: _CrawlScope, seeds: _Seeds, listed: list[str], queue: list,
+                    seen: set) -> None:
+    """robots.txt's `Sitemap:` URLs, then /sitemap.xml, queued as top-level
+    sitemap documents when same-origin and in scope. Once per crawl."""
+    if seeds.sitemaps_queued:
+        return
+    seeds.sitemaps_queued = True
+    for url in [*listed, scope.origin_prefix + "/sitemap.xml"]:
+        _queue_sitemap(scope, seeds, url, 0, queue, seen)
+
+
+def _queue_sitemap(scope: _CrawlScope, seeds: _Seeds, url: str, level: int, queue: list,
+                   seen: set) -> bool:
+    target = url.split("#", 1)[0]
+    parts = urlsplit(target)
+    if ((parts.scheme, parts.netloc) != (scope.scheme, scope.netloc)
+            or not _host_allowed(target, scope.allowed_hosts)
+            or target in seen or target in seeds.sitemaps):
+        return False
+    seeds.sitemaps[target] = level
+    queue.append((target, 0, False))
+    return True
+
+
+def _seed_sitemap(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds, url: str,
+                  body: str, queue: list, seen: set) -> None:
+    """One fetched sitemap document: its page URLs seeded (up to the crawl's
+    sitemap cap), its child sitemaps queued while the index depth allows. A
+    document that does not parse is skipped with the reason."""
+    level = seeds.sitemaps[url]
+    parsed = discovery_seeds.parse_sitemap(body)
+    if parsed.skipped:
+        if parsed.skipped != "empty":
+            result.discovery_skipped.append(f"{url}: {parsed.skipped}")
+        return
+    out_of_scope = 0
+    for child in parsed.child_sitemaps:
+        if level >= discovery_seeds.MAX_SITEMAP_DEPTH:
+            result.discovery_skipped.append(
+                f"{url}: child sitemaps below index depth {discovery_seeds.MAX_SITEMAP_DEPTH} not followed")
+            break
+        parts = urlsplit(child)
+        if ((parts.scheme, parts.netloc) != (scope.scheme, scope.netloc)
+                or not _host_allowed(child, scope.allowed_hosts)):
+            out_of_scope += 1
+            continue
+        _queue_sitemap(scope, seeds, child, level + 1, queue, seen)
+    for i, page in enumerate(parsed.page_urls):
+        if seeds.sitemap_urls_taken >= seeds.sitemap_cap:
+            result.discovery_skipped.append(
+                f"{url}: sitemap URL cap {seeds.sitemap_cap} reached; "
+                f"{len(parsed.page_urls) - i} URLs not taken")
+            break
+        if _seed_page_url(result, scope, page, "sitemap", queue, seen):
+            seeds.sitemap_urls_taken += 1
+        else:
+            out_of_scope += 1
+    if out_of_scope:
+        result.discovery_skipped.append(f"{url}: {out_of_scope} out-of-scope URLs skipped")
+
+
+def _seed_next_data(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds, body: str,
+                    queue: list, seen: set) -> None:
+    """A Next.js page's `__NEXT_DATA__`: its page route recorded, and its build
+    manifest queued (once per build id) unless the page already loads it."""
+    data = discovery_seeds.next_data(body)
+    if data is None:
+        return
+    if data.page:
+        _record_next_route(result, data.page, "next_data")
+    manifest = scope.origin_prefix + discovery_seeds.manifest_path(data)
+    if (manifest in seen or manifest in seeds.manifests
+            or any(entry[0] == manifest for entry in queue)):
+        return
+    seeds.manifests[manifest] = data.build_id
+    queue.append((manifest, 0, True))
+
+
+def _seed_build_manifest(result: CrawlResult, scope: _CrawlScope, url: str, body: str,
+                         queue: list, seen: set) -> None:
+    """A fetched `_buildManifest.js`: its static routes seeded as pages, its
+    dynamic routes recorded as templates. The script is read as text, never run."""
+    if not discovery_seeds.MANIFEST_PATH.search(urlsplit(url).path):
+        return
+    for route in discovery_seeds.manifest_routes(body):
+        template = discovery_seeds.route_template(route)
+        if template is None:
+            continue
+        path, dynamic = template
+        if dynamic:
+            _record_next_route(result, route, "next_build_manifest")
+        else:
+            _seed_page_url(result, scope, scope.origin_prefix + path,
+                           "next_build_manifest", queue, seen)
+
+
+def _record_next_route(result: CrawlResult, route: str, source: str) -> None:
+    """A Next.js page route: a dynamic one becomes a client-route template."""
+    template = discovery_seeds.route_template(route)
+    if template is None or not template[1]:
+        return
+    path = template[0]
+    if result.client_routes.add_route_template(path, source):
+        result.route_templates.add(path)
+        result.seed_sources.setdefault(path, source)
 
 
 def _record_forms(result: CrawlResult, scope: _CrawlScope, body: str, final_url: str) -> None:
