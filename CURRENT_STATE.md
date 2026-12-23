@@ -36,8 +36,8 @@
 - Merged tip, 2026-12-23, cloud container, Python 3.14.6 with the lock: 613 `harness/test_*.py` modules, one process
   each: 609 pass; 4 fail one test each here (names in NOTES.md). native 38, testing/ 453,
   evaluation 60, precondition 74 OK. ruff, mypy, import rules, error policy, manifests OK.
-- CI run 51429059023 on `cc7f5e40` (only documents changed after it): Java, static checks, dependency audit and
-  nightly precision pass; the Windows full suite was still running when this was written.
+- CI run 51429059023 on `cc7f5e40`: Java, static checks, dependency audit and nightly precision pass. Windows full
+  suite: 9,651 of 9,652 pass; `test_llm_recorder_acl`'s off-Windows control did not pin the platform (fixed after it).
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
   Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle

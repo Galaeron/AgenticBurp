@@ -84,7 +84,8 @@ class RecorderAclCallerTests(_RecorderCase):
 
     def test_negative_control_off_windows_no_icacls_call(self):
         client, _ = self.client(enabled=True)
-        with patch("subprocess.run", _icacls(_ok)) as run:
+        with patch.object(llm_recorder, "_is_windows", return_value=False), \
+                patch("subprocess.run", _icacls(_ok)) as run:
             self.call(client)
             self.assertEqual(len(self.records()), 1)
         self.assertEqual(run.icacls, [])
