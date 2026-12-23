@@ -126,3 +126,8 @@ against the target and its result independently verified -- it does not
 need to be certain to work, only worth trying next. Respond with ONLY
 JSON: {{"payload": "...", "rationale": "one sentence: how this differs from what already failed"}}
 """
+
+
+def payloads(category: str) -> tuple[Payload, ...]:
+    """Every library payload of `category` (none for an unknown one)."""
+    return tuple(_LIBRARY.get(category, ()))

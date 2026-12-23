@@ -4631,7 +4631,8 @@
             "enum": [
               "single",
               "wave",
-              "parallel"
+              "parallel",
+              "auto"
             ],
             "title": "Mode",
             "type": "string"

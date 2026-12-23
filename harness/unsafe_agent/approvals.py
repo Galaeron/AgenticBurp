@@ -15,7 +15,8 @@ gate's state is the stricter of the rule's decision and the state the
 built-in classification gives (ToolGate.classify), so DENY refuses a call
 without asking, CONFIRM asks the operator for a call that would otherwise run,
 and ALLOW never skips a confirmation the gate requires (it lets an earlier,
-broader rule be narrowed). No rule can change the host, the scope, the phase
+broader rule be narrowed). An http_send rule also holds for the tools that send
+such requests themselves (fuzz, run_check). No rule can change the host, the scope, the phase
 or the budgets: those checks run before and after this one.
 
 Approvers. An approver answers a CONFIRM: True (yes), False (no) or None (no
@@ -77,12 +78,18 @@ class ApprovalRequest:
     lead_id: str = ""
     url: str = ""
     sends: int = 0
+    # The tool whose rules also apply: a fuzz or a coded check sends requests as
+    # http_send does, so an http_send rule holds for it too.
+    acts_as: str = ""
 
     @property
     def summary(self) -> str:
         if self.lead_id:
             return (f"{self.tool} {self.method} {self.url}: proof replay of lead {self.lead_id}, "
                     f"{self.sends} writing send{'s' if self.sends != 1 else ''}")[:300]
+        if self.acts_as:
+            count = f": up to {self.sends} sends" if self.sends else ""
+            return f"{self.tool} {self.method} {self.path}{count}".strip()[:200]
         if self.tool == "bash" and self.argv:
             return f"bash {' '.join(self.argv)}"[:300]
         if self.argv:
@@ -100,6 +107,8 @@ class ApprovalRequest:
 
 
 _IDS = itertools.count(1)
+# Tools whose call names a request (a base exchange, a method, a path).
+SENDS_REQUESTS = frozenset({"http_send", "fuzz", "run_check"})
 # The agent name a lead proof's approval request carries.
 PROOF_AGENT = "harness:proof"
 
@@ -109,9 +118,13 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
     """The request summary for a tool call; `base_*` fill what an http_send
     replay leaves unchanged."""
     args = args if isinstance(args, dict) else {}
-    method = str(args.get("method") or base_method or "").upper() if tool == "http_send" else ""
-    path = ""
-    if tool == "http_send":
+    sending = tool in SENDS_REQUESTS
+    method = str(args.get("method") or base_method or "").upper() if sending else ""
+    path, sends = "", 0
+    if tool == "fuzz":
+        from harness.unsafe_agent.tools_attack import MAX_VALUES, fuzz_values
+        sends = min(len(fuzz_values(args)), MAX_VALUES)
+    if sending:
         raw = args.get("path")
         path = str(raw) if isinstance(raw, str) and raw else (urlsplit(base_url).path or "")
         path = path.split("?", 1)[0]
@@ -123,7 +136,8 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
     if tool == "bash" and isinstance(args.get("command"), str):
         argv_t = tuple(args["command"].split())
     return ApprovalRequest(agent=agent, tool=tool, method=method, path=path, argv=argv_t,
-                           request_id=next(_IDS))
+                           request_id=next(_IDS), sends=sends,
+                           acts_as="http_send" if sending and tool != "http_send" else "")
 
 
 def proof_request_of(*, lead_id: str, method: str, url: str, sends: int,
@@ -160,7 +174,7 @@ class Rule:
         return " ".join(parts) + f" -> {self.decision.value}"
 
     def matches(self, request: ApprovalRequest) -> bool:
-        if self.tool not in ("*", request.tool):
+        if self.tool not in ("*", request.tool, request.acts_as or request.tool):
             return False
         if self.method not in ("*", request.method):
             return False

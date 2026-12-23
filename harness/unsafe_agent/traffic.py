@@ -36,9 +36,11 @@ def _text(value: object) -> str:
 def stored_doc(*, method: str, url: str, request_headers: dict | None = None,
                request_body: str | None = None, response_status: int | None = None,
                response_headers: dict | None = None, response_body: str | None = None,
-               source: str = "sent") -> dict:
-    """One exchange in the stored shape, with secrets redacted from headers."""
-    return {"method": (method or "GET").upper(), "url": url,
+               source: str = "sent", identity: str = "") -> dict:
+    """One exchange in the stored shape, with secrets redacted from headers.
+    `identity` names who sent it when it was not the run's default."""
+    return {**({"identity": identity} if identity else {}),
+            "method": (method or "GET").upper(), "url": url,
             "request_headers": security.redact_headers(dict(request_headers or {})),
             "request_body": request_body or "",
             "response_status": response_status,
@@ -91,6 +93,7 @@ class TrafficLog:
         doc = self.get(ref) or {}
         return {"ref": ref, "method": doc.get("method"), "url": doc.get("url"),
                 "status": doc.get("response_status"), "source": doc.get("source"),
+                **({"identity": doc["identity"]} if doc.get("identity") else {}),
                 "bytes": len(str(doc.get("response_body") or ""))}
 
     def search(self, pattern: str, *, field_name: str = "", limit: int = _SEARCH_LIMIT) -> dict:
@@ -118,7 +121,7 @@ class TrafficLog:
         return {"hits": hits, "searched": len(self._order)}
 
     def parameters(self) -> dict:
-        """Every query and form parameter name seen, by method and path."""
+        """Every query, form and top-level JSON parameter name seen, by method and path."""
         seen: dict[str, set[str]] = {}
         for ref in self._order:
             doc = self.get(ref) or {}
@@ -126,7 +129,9 @@ class TrafficLog:
             key = f"{doc.get('method')} {parts.path or '/'}"
             names = {k for k, _ in parse_qsl(parts.query, keep_blank_values=True)}
             body = str(doc.get("request_body") or "")
-            if body and "=" in body and not body.lstrip().startswith(("{", "[")):
+            if body.lstrip().startswith("{"):
+                names |= _json_names(body)
+            elif "=" in body and not body.lstrip().startswith("["):
                 names |= {k for k, _ in parse_qsl(body, keep_blank_values=True)}
             seen.setdefault(key, set()).update(names)
         return {k: sorted(v) for k, v in sorted(seen.items())}
@@ -146,6 +151,14 @@ class TrafficLog:
                 "body_lengths": [len(str(a.get("response_body") or "")),
                                  len(str(b.get("response_body") or ""))],
                 "body_diff": "\n".join(lines)[:_EXCERPT * 3]}
+
+
+def _json_names(body: str) -> set[str]:
+    """The top-level names of a JSON object body (none when it does not parse)."""
+    try:
+        return set(json.loads(body))
+    except ValueError:
+        return set()
 
 
 def excerpt(text: object, limit: int = _EXCERPT) -> str:

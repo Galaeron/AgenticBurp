@@ -16,7 +16,9 @@ from harness.unsafe_agent.precondition import UnsafeAgentRefused
 
 __all__ = ["AgentResult", "UnsafeAgentRefused", "run_unsafe_agent"]
 
-MODES = ("single", "wave", "parallel")
+MODES = ("single", "wave", "parallel", "auto")
+# mode auto: sub-agents in the run, working at once, and turns for each.
+AUTO_AGENTS, AUTO_PARALLEL, AUTO_TURNS = 12, 3, 60
 
 
 @dataclass
@@ -35,6 +37,9 @@ class AgentResult:
     paused: dict | None = None
     steer: list[dict] = field(default_factory=list)
     evidence: list[dict] = field(default_factory=list)
+    # The run's notes, to-dos and coverage list (notebook.Notebook.to_dict): the
+    # agents' own words, not findings.
+    notebook: dict = field(default_factory=dict)
     # model_egress.egress_state for the run's model: cloud model, redaction on.
     model_egress: dict = field(default_factory=dict)
 
@@ -46,7 +51,76 @@ class AgentResult:
                 "productivity": dict(self.productivity), "budgets": dict(self.budgets),
                 "agents": list(self.agents), "paused": self.paused,
                 "steer": list(self.steer), "evidence": list(self.evidence),
-                "model_egress": dict(self.model_egress)}
+                "notebook": dict(self.notebook), "model_egress": dict(self.model_egress)}
+
+
+@dataclass
+class _Session:
+    """What the agents left behind, for the result and a pause."""
+    executor: Any
+    leads: list
+    stop_reason: str
+    agents: list[dict]
+    waves_run: int = 0
+    workspace: dict = field(default_factory=dict)
+
+
+def _identities_for(target: Any, run_context: Any, session_ref: str | None, lease: Any) -> Any:
+    """The identities the run may send as: the operator's for the target's host."""
+    from harness.unsafe_agent.identities import Identities
+    found = Identities(origin=target.origin, sessions=getattr(run_context, "sessions", None),
+                       default_ref=session_ref, lease=lease)
+    if found.sessions is not None:
+        found.add_registered(target.host)
+    return found
+
+
+def _team(executor: Any, model: Any, mode: str, wave_size: int, max_waves: int,
+          turns_per_agent: int) -> Any:
+    """Give the run its helpers: a wave runner (returned), or in auto the pool."""
+    from harness.unsafe_agent.agents import AgentPool
+    from harness.unsafe_agent.executor import StepContext
+    from harness.unsafe_agent.loop import AgentLoop, WaveRunner
+    from harness.unsafe_agent.tools_traffic import preload
+    if mode in ("wave", "parallel"):
+        executor.wave_runner = WaveRunner(executor, model, wave_size=wave_size,
+                                          max_waves=max_waves, parallel=mode == "parallel",
+                                          turns_per_agent=turns_per_agent)
+    elif mode == "auto":
+        def make_loop(name: str, depth: int, task: str, skills: list[str]) -> Any:
+            preload(executor, name, skills)
+            return AgentLoop(executor, model, hypothesis=task, max_turns=AUTO_TURNS,
+                             ctx=StepContext(agent=name, depth=depth, own_track=True))
+        executor.pool = AgentPool(make_loop, max_agents=AUTO_AGENTS, max_parallel=AUTO_PARALLEL)
+    return executor.wave_runner
+
+
+async def _drive(executor: Any, loop: Any, runner: Any, *, unsafe_on: bool) -> _Session:
+    """Run the top agent (and whoever it starts) to the end, then prove the
+    leads; nothing is proved when the run paused on a failed environment."""
+    pool = executor.pool
+    ended = False
+    try:
+        stop = await loop.run()
+        if pool is not None:
+            await pool.close()      # each stops at its next turn once a budget is spent
+        ended = True
+    finally:
+        if pool is not None and not ended:
+            await pool.close(cancel=True)
+    agents = [{"agent": "agent", "turns": loop.turns, "stop_reason": stop}]
+    agents += runner.rows if runner is not None else []
+    agents += pool.view()["agents"] if pool is not None else []
+    if executor.paused is None:
+        proven = await executor.prove_all(registry=executor.registry,
+                                          run_context=executor.run_context,
+                                          run_id=executor.run_id, unsafe_on=unsafe_on)
+    else:
+        proven = list(executor.leads)
+    return _Session(executor=executor, leads=proven, stop_reason=stop, agents=agents,
+                    waves_run=runner.waves_run if runner is not None else 0,
+                    workspace={"notebook": executor.notebook.to_dict(),
+                               "surface": sorted(executor.surface), "steps": loop.memory.lines()})
 
 
 def _captured_traffic(target, captured: Sequence[dict], notes: list[str]):
@@ -62,9 +136,9 @@ def _captured_traffic(target, captured: Sequence[dict], notes: list[str]):
             response_status=raw.get("response_status"),
             response_headers=raw.get("response_headers"),
             response_body=raw.get("response_body"), source="captured"))
-    if not len(traffic):
-        raise UnsafeAgentRefused("refused: no captured exchange for the pinned target: the "
-                                 "agent replays captured traffic and needs at least one")
+    if captured and not len(traffic):
+        raise UnsafeAgentRefused("refused: no captured exchange is on the pinned target; give "
+                                 "one that is, or none: the agent then finds its own")
     return traffic
 
 
@@ -85,11 +159,13 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     """Run the unsafe agent against `target_url` and prove its leads.
 
     `config` is a LoadedConfig or a config dict (merged over config.yaml); `captured` the operator's exchanges
-    (stored-exchange keys) the agent may replay; `model` a local model
+    (stored-exchange keys) the agent may replay; empty, the agent starts from the
+    target's address and crawls. `model` a local model
     (loop.LocalModel or any object with `name` and `complete`). Without
     `run_context` a run is built for the pinned host alone and closed after.
     `mode`: single (one loop), wave (the top agent may start bounded waves,
-    their agents one at a time), parallel (the same, agents concurrent). `approver(tool, args)` answers the
+    their agents one at a time), parallel (the same, agents concurrent), auto (agents
+    start sub-agents with tasks of their own, agents.py). `approver(tool, args)` answers the
     dangerous-tool confirmations (or `approver.ask(request)`); without one they are refused. With
     `output_dir` the run is listed in the unsafe-run index and each lead's
     outcome recorded for the report.
@@ -106,14 +182,14 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     store.put_evidence_blob). `handle` (operations.RunHandle) is attached to the
     run's executor and run context before the first turn: its holder reads the
     run's progress, pauses it (operator_paused) or cancels its run context."""
-    from harness import lead_tiers, unsafe_mode
+    from harness import identity_headers, lead_tiers, unsafe_mode
     from harness.engagement_terms import EngagementTerms
     from harness.run_context import RunContext
     from harness.unsafe_agent import operations, precondition
     from harness.unsafe_agent.approvals import DecisionSink
     from harness.unsafe_agent.executor import TOOLS, Executor
     from harness.unsafe_agent.gates import ACTIVE, Budgets, PhaseGate, ToolGate
-    from harness.unsafe_agent.loop import AgentLoop, WaveRunner
+    from harness.unsafe_agent.loop import AgentLoop
 
     from harness import config_model
     if resume is not None:
@@ -143,41 +219,35 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
         owned = run_context = RunContext.create(
             allowed_hosts=[target.host], gate_config=(config or {}).get("validators"),
             config=config, max_requests=limits.max_sends)
-    try:
-        budgets = Budgets(limits=limits) if clock is None else Budgets(limits=limits, clock=clock)
-        sink = DecisionSink(decision_sink, run_context.run_id) if decision_sink else None
+    budgets = Budgets(limits=limits) if clock is None else Budgets(limits=limits, clock=clock)
+    sink = DecisionSink(decision_sink, run_context.run_id) if decision_sink else None
+
+    @identity_headers.leased
+    async def session(*, run_context: Any, identity_lease: Any) -> "_Session":
         executor = Executor(
             target=target, transport=run_context.target_transport(), traffic=traffic,
             budgets=budgets, session_ref=session_ref,
             phase_gate=PhaseGate(active_enabled=bool(run_context.gate.config.active_enabled)),
             tool_gate=ToolGate(known=TOOLS, approver=approver, rules=rules, sink=sink),
-            shell=_shell_for(loaded, target, run_context, notes))
+            shell=_shell_for(loaded, target, run_context, notes), run_context=run_context,
+            registry=registry, run_id=run_context.run_id,
+            identities=_identities_for(target, run_context, session_ref, identity_lease))
         executor.notes += notes
         executor.steer = steer if steer is not None else executor.steer
         if handle is not None:
             handle.attach(executor, run_context)
-        runner = None
-        if mode != "single":
-            runner = WaveRunner(executor, model, wave_size=wave_size, max_waves=max_waves,
-                                parallel=mode == "parallel", turns_per_agent=turns_per_agent)
-            executor.wave_runner = runner
+        runner = _team(executor, model, mode, wave_size, max_waves, turns_per_agent)
+        loop = AgentLoop(executor, model)
         if resume is not None:
             _restore(executor, runner, resume, target, ACTIVE)
-        loop = AgentLoop(executor, model)
-        stop = await loop.run()
-        agents = [{"agent": "agent", "turns": loop.turns, "stop_reason": stop}]
-        agents += runner.rows if runner is not None else []
-        paused = executor.paused
-        if paused is None:
-            proven = await executor.prove_all(registry=registry, run_context=run_context,
-                                              run_id=run_context.run_id,
-                                              unsafe_on=unsafe_mode.switch_on(loaded))
-            paused = executor.paused   # a sandbox refusal during the proofs
-        else:
-            proven = list(executor.leads)   # nothing is proved against a failed environment
+            loop.memory.earlier = [str(x) for x in (resume.workspace.get("steps") or ())]
+        return await _drive(executor, loop, runner, unsafe_on=unsafe_mode.switch_on(loaded))
+    try:
+        done = await session(run_context=run_context)
     finally:
         if owned is not None:
             await owned.aclose()
+    executor, proven, paused = done.executor, done.leads, done.executor.paused
     if sink is not None and sink.failures:
         executor.notes.append(f"{len(sink.failures)} gate decisions could not be written to "
                               "the ledger")
@@ -193,7 +263,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
             exchanges=operations.exchanges_of(executor.traffic),
             leads=[operations.lead_claim(lead) for lead in executor.leads],
             notes=list(executor.notes), steer=executor.steer.pending(),
-            waves_run=runner.waves_run if runner is not None else 0,
+            waves_run=done.waves_run, workspace=done.workspace,
             resumed_from=resume.run_id if resume is not None else "")
         where = pause_dir if pause_dir is not None else output_dir
         path = operations.save_pause(where, state) if where is not None else None
@@ -212,13 +282,13 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
         for lead in proven:
             lead_tiers.record(output_dir, lead, run_id=run_context.run_id)
     return AgentResult(
-        run_id=run_context.run_id, target=target.origin, mode=mode, stop_reason=stop,
+        run_id=run_context.run_id, target=target.origin, mode=mode, stop_reason=done.stop_reason,
         leads=proven, notes=list(executor.notes), decisions=list(executor.decisions),
         tool_gate_log=list(executor.tool_gate.log),
         productivity={"total": executor.productivity.total,
                       "overclaims": executor.productivity.overclaims,
                       "steps": list(executor.productivity.steps)},
-        budgets=budgets.snapshot(), agents=agents, paused=pause_row,
+        budgets=budgets.snapshot(), agents=done.agents, notebook=executor.notebook.to_dict(), paused=pause_row,
         steer=list(executor.steer.delivered), evidence=evidence, model_egress=_egress_of(loaded, model))
 
 
@@ -259,6 +329,7 @@ def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -
     plan, unproven leads, waves run, waiting notes; the active phase only
     through the phase gate."""
     from harness.unsafe_agent import operations
+    from harness.unsafe_agent.notebook import Notebook
     spent = state.spent or {}
     b = executor.budgets
     b.turns, b.tokens, b.sends = (int(spent.get("turns") or 0), int(spent.get("tokens") or 0),
@@ -267,6 +338,8 @@ def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -
     executor.recon.used = int(state.recon_used or 0)
     executor.plan = state.plan if isinstance(state.plan, dict) else None
     executor.leads = operations.restore_leads(target, state.leads)
+    executor.notebook = Notebook.from_dict(state.workspace.get("notebook"))
+    executor.surface |= {str(e) for e in state.workspace.get("surface") or ()}
     if runner is not None:
         runner.waves_run = int(state.waves_run or 0)
     for row in state.steer or ():

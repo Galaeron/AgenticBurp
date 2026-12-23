@@ -99,10 +99,6 @@
   "complexity": 43,
   "lines": 44
  },
- "unsafe_agent.http_send:build": {
-  "complexity": 36,
-  "lines": 57
- },
  "unsafe_agent.run:run_unsafe_agent": {
   "complexity": 33,
   "lines": 127

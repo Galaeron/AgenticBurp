@@ -252,7 +252,8 @@ def difference(baseline: dict, proof: dict, oracle: str = "") -> tuple:
 def _request_of(doc: dict) -> dict:
     return {"method": str(doc.get("method") or "GET").upper(), "url": str(doc.get("url") or ""),
             "headers": dict(doc.get("request_headers") or {}),
-            "body": doc.get("request_body") or None}
+            "body": doc.get("request_body") or None,
+            **({"identity": doc["identity"]} if doc.get("identity") else {})}
 
 
 # --------------------------------------------------------------------------- #
@@ -262,7 +263,7 @@ def _request_of(doc: dict) -> dict:
 _LOCATIONS = {"query": "query", "url": "query", "get": "query",
               "body": "body", "form": "body", "json": "body", "post": "body",
               "header": "header", "headers": "header",
-              "cookie": "cookie", "cookies": "cookie",
+              "cookie": "cookie", "cookies": "cookie", "identity": "identity",
               "path": "path", "method": "method"}
 # Headers the transport derives from the rest of the request: never a mutated part.
 _DERIVED_HEADERS = frozenset({"content-length", "host"})
@@ -301,8 +302,11 @@ def _body_kind(request: dict) -> str:
 def request_parts(request: dict) -> dict[tuple, Any]:
     """Every part of a replay request a lead can mutate, keyed by (kind, name):
     the method, the path, each query and form parameter, each top-level JSON
-    key, each header (but the transport-derived ones) and each cookie."""
+    key, each header (but the transport-derived ones), each cookie and the
+    named identity it was sent as."""
     parts: dict[tuple, Any] = {("method", ""): request["method"]}
+    if request.get("identity"):     # the named session an explorer sent it as
+        parts[("identity", "")] = request["identity"]
     split = urlsplit(request["url"])
     parts[("path", "")] = split.path
     for key, seg in _pairs(split.query):
@@ -336,7 +340,7 @@ def mutated_parts(lead: leads.Lead, baseline: dict, proof: dict) -> tuple[list[t
         return [], "the proof request is the baseline request: there is no mutated part to restore"
     kind = _LOCATIONS.get((lead.parameter_location or "").strip().lower(), "")
     name = (lead.parameter_name or "").strip()
-    if kind in ("method", "path"):
+    if kind in ("method", "path", "identity"):
         named = [(kind, "")]
     elif kind:
         named = [(kind, name.lower() if kind == "header" else name)]
@@ -370,11 +374,16 @@ def control_request(baseline: dict, proof: dict, parts: list[tuple]) -> dict:
     """The proof request with each of `parts` set back to its baseline value
     (or removed, where the baseline had none). Everything else is the proof's."""
     control = {"method": proof["method"], "url": proof["url"],
-               "headers": dict(proof["headers"]), "body": proof["body"]}
+               "headers": dict(proof["headers"]), "body": proof["body"],
+               **({"identity": proof["identity"]} if proof.get("identity") else {})}
     body_changed = False
     for kind, name in parts:
         if kind == "method":
             control["method"] = baseline["method"]
+        elif kind == "identity":
+            control.pop("identity", None)
+            if baseline.get("identity"):
+                control["identity"] = baseline["identity"]
         elif kind == "path":
             s = urlsplit(control["url"])
             control["url"] = urlunsplit(s._replace(path=urlsplit(baseline["url"]).path))

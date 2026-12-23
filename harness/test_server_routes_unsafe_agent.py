@@ -214,7 +214,6 @@ class StartInputTests(_Fixture):
                {"limits": {"max_sends": -1}}, {"limits": {"wall_clock_seconds": -0.5}},
                {"mode": "swarm"},
                {"capture_run_id": "abc"},   # two capture sources
-               {"exchanges": []},           # no capture source
                {"exchanges": [dict(self.capture, url="http://other.test/x")]}]
         with auth_client(self.app) as client:
             for extra in bad:

@@ -14,7 +14,7 @@ also carry the shared active-traffic dependency.
 
 What a route may set. Start names the target URL, the capture source (the
 exchanges of an earlier run of this server, or captured exchanges in the
-body), the mode, a local model and the run's own limits (any value above
+body, or none), the mode, a local model and the run's own limits (any value above
 zero, over the server's limits); nothing else. No route sets a host, a scope
 or a phase. The actor of an approval answer is the authenticated credential,
 never a body field (bodies refuse unknown keys).
@@ -64,11 +64,11 @@ class _Body(_BaseModel):
 
 class UnsafeAgentStartRequest(_Body):
     target_url: str
-    # The capture source: exactly one of an earlier run of this server (its
-    # exchanges) or captured exchanges.
+    # The capture source: an earlier run of this server (its exchanges), captured
+    # exchanges, or neither: the agent then crawls the target itself.
     capture_run_id: str = ""
     exchanges: list[HttpExchange] = Field(default_factory=list, max_length=2000)
-    mode: Literal["single", "wave", "parallel"] = "single"
+    mode: Literal["single", "wave", "parallel", "auto"] = "single"
     model: str = ""
     # The run's own limits over the server's (any value above zero).
     limits: dict[str, StrictInt | StrictFloat] = Field(default_factory=dict)
@@ -238,9 +238,11 @@ def limits_of(srv: HarnessServer, values: dict[str, float]) -> Any:
 def _captured(srv: HarnessServer, req: UnsafeAgentStartRequest) -> list[dict]:
     """The capture source's exchanges on the request's target (422 when none)."""
     from harness.unsafe_agent import operations, precondition
-    if bool(req.capture_run_id) == bool(req.exchanges):
+    if req.capture_run_id and req.exchanges:
         raise HTTPException(status_code=422,
-                            detail="give exactly one capture source: capture_run_id or exchanges")
+                            detail="give one capture source: capture_run_id or exchanges")
+    if not req.capture_run_id and not req.exchanges:
+        return []       # the agent starts from the target's address and crawls
     if req.capture_run_id:
         source = runs_of(srv).get(req.capture_run_id)
         if source is None:
