@@ -25,6 +25,7 @@ the run id so they are stable across runs (the whole point of retest linkage).
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
@@ -814,6 +815,24 @@ def _member_evidence(issue: Issue) -> list[dict]:
     return out
 
 
+def _run_history(issue: Issue) -> dict:
+    """{"run_history": the runs that reported any member of the issue}, oldest first, times
+    in UTC; {} when the members were not read from the store by the export."""
+    runs: dict[str, dict] = {}
+    rows = {(m.get("fingerprint"), h["run_id"]): h for m in issue.members for h in m.get("run_history") or ()}
+    for h in rows.values():         # members that share a fingerprint share its rows
+        seen = runs.setdefault(h["run_id"], {**h, "exchanges": 0})
+        seen["first_seen"] = min(seen["first_seen"], h["first_seen"])
+        seen["last_seen"] = max(seen["last_seen"], h["last_seen"])
+        seen["exchanges"] += h["exchanges"]
+
+    def utc(stamp: float) -> str:
+        return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="seconds")
+    history = [{**h, "first_seen": utc(h["first_seen"]), "last_seen": utc(h["last_seen"])}
+               for h in sorted(runs.values(), key=lambda h: h["first_seen"])]
+    return {"run_history": history} if history else {}
+
+
 def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     """A redacted, shareable export of one issue: enough to understand and
     reproduce the bug without any embedded secret. `proofs_by_case` maps a case id
@@ -892,7 +911,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "proof_references": proof_refs,
         "affected_instances": [redact_url(u) for u in issue.affected_instances],
         "instances_count": len(issue.members),
-        "member_ids": issue.member_ids,
+        "member_ids": issue.member_ids, **_run_history(issue),
         **({"affected_routes": sorted({normalize_path(u) for u in issue.affected_instances})}
            if policy is not None or issue.vulnerability_class in _HEADER_POLICY_CLASSES
            or any(_route_independent_identity(m) for m in issue.members) else {}),

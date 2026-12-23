@@ -104,6 +104,7 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 #     proof_identity         -- proof_id no longer in proof_records
 #     finding_inputs         -- fingerprint (finding dedup; same fingerprints
 #                                as finding_observations)
+#     finding_severity       -- fingerprint, like finding_inputs
 #     engagement_declarations -- host, or host:port (saved declarations)
 #     ledger_events          -- finding_ref (sizes case_ids UNION finding_ids
 #                                of the target host's findings -- see the
@@ -297,6 +298,7 @@ def _wipe_proofs(conn: sqlite3.Connection, t: _WipeTargets, counts: dict[str, in
     # Finding dedup: the inputs the target host's findings named.
     counts["finding_inputs"] = _delete_in(
         conn, "DELETE FROM finding_inputs WHERE fingerprint IN ({})", t.fingerprints)
+    _delete_in(conn, "DELETE FROM finding_severity WHERE fingerprint IN ({})", t.fingerprints)
 
 
 def _wipe_plans(conn: sqlite3.Connection, host: str, counts: dict[str, int]) -> None:

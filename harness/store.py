@@ -45,7 +45,7 @@ if TYPE_CHECKING:   # bound at run time by _state.add_mirror below
 from harness.store_ddl import (
     _SCHEMA, _PLAN_SCHEMA, _CHAIN_SCHEMA, _COVERAGE_SCHEMA, _IDENTITY_SCHEMA, _EVIDENCE_SCHEMA,
     _PROOF_IDENTITY_VERSION, _PROOF_IDENTITY_SCHEMA, _PROOF_EVIDENCE_SOURCE_SCHEMA, _PROOF_ASSESSMENT_SCHEMA,
-    _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA,
+    _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA, _FINDING_SEVERITY_SCHEMA,
     _PLAN_DISPATCH_VERSION, _PLAN_DISPATCH_SCHEMA, _PLANE_DISPATCH_VERSION, _PLANE_DISPATCH_SCHEMA,
     _LEDGER_SCHEMA, _LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_SCHEMA, _EVIDENCE_BLOB_SCHEMA, _PRINCIPAL_SCHEMA,
     _ISSUE_MERGE_SCHEMA, _OBSERVATION_SCHEMA,
@@ -66,7 +66,7 @@ from harness.store_writer import (
 )
 from harness.store_migrations import (
     StoreSchemaTooNew, _VERSION_TABLE, _run_script, _m1_baseline, _ENGAGEMENT_PARTS_SCHEMA,
-    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
+    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _m5_finding_severity, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
     expected_tables, schema_version, _refuse_newer, _missing_tables, migrate,
 )
 from harness.store_layout import (
@@ -77,7 +77,7 @@ from harness.store_layout import (
     interrupted_closes, select_engagement_store, captured_principal_id,
 )
 from harness.store_findings import (
-    host_of, persist_findings, bind_confirmation_proof, finding_observations, _strip_backticks,
+    host_of, persist_findings, bind_confirmation_proof, finding_observations, finding_run_history, _strip_backticks,
     prior_findings_summary, all_host_findings, _resolve_confirmation_proofs, suppress_finding,
     unsuppress_finding, is_suppressed, list_suppressions, record_issue_merge, remove_issue_merge,
     all_issue_merges, _ProofBinding, _proof_check_class, _proof_binding, _proof_candidate_rows,

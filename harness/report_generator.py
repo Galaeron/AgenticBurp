@@ -930,6 +930,9 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
         findings = [f for f, moved in zip(findings, routed) if not moved]
     if reporting:
         findings = [f for f in findings if not _demoted_by_reporting_gates(f, reporting)]
+    history = store.finding_run_history(sorted({f["fingerprint"] for f in findings + appendix_rows}))
+    for f in findings + appendix_rows:
+        f["run_history"] = history.get(f["fingerprint"], [])
     proofs_by_case: dict = {}
     for f in findings + appendix_rows:
         cid = f.get("case_id")

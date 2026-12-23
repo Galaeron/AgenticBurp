@@ -87,6 +87,13 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
             "parameter_name, created_at) VALUES (?, ?, ?, ?, ?)",
             [(r[14], r[18] or "", getattr(f, "parameter_location", "") or "",
               getattr(f, "parameter_name", "") or "", now) for r, f in zip(rows, findings)])
+        # The severity before a gate lowered it (see _FINDING_SEVERITY_SCHEMA). First report
+        # wins, as for the findings row.
+        conn.executemany(
+            "INSERT OR IGNORE INTO finding_severity (fingerprint, case_id, original_severity, created_at) "
+            "SELECT fingerprint, case_id, ?, created_at FROM findings "
+            "WHERE fingerprint = ? AND case_id = ? AND created_at = ?",
+            [(f.original_severity, r[14], r[18] or "", now) for r, f in zip(rows, findings) if f.original_severity])
         # One observation row per (finding, exchange), regardless of
         # whether the findings INSERT above was a fresh row or an IGNOREd
         # duplicate -- a deduped finding still records this exchange as a
@@ -187,6 +194,7 @@ def _bind_proof_rows(conn, same: list, b: _ProofBinding) -> list:
                          f"{b.agent_name} proof {finding.proof_id}")
         if b.proof_note:
             notes.append(b.proof_note)
+        old_case = conn.execute("SELECT case_id FROM findings WHERE id = ?", (r[0],)).fetchone()[0]
         try:
             conn.execute(
                 """UPDATE findings SET confirmed = 1, proof_id = ?, case_id = ?,
@@ -198,6 +206,9 @@ def _bind_proof_rows(conn, same: list, b: _ProofBinding) -> list:
                  "".join(" || " + n for n in notes), r[0]))
         except sqlite3.IntegrityError:
             continue
+        # The severity it had before a gate lowered it is keyed by the case: it moves along.
+        conn.execute("UPDATE OR IGNORE finding_severity SET case_id = ? WHERE fingerprint = ? AND case_id = ?",
+                     (finding.case_id, r[4], old_case))
         bound.append(r)
     return bound
 
@@ -298,6 +309,26 @@ def finding_observations(fingerprints: list[str] | None = None) -> dict[str, lis
     result: dict[str, list[str]] = {}
     for fp, exid in rows:
         result.setdefault(fp, []).append(exid)
+    return result
+
+
+def finding_run_history(fingerprints: list[str]) -> dict[str, list[dict]]:
+    """fingerprint -> its sightings per run, oldest run first: {run_id, first_seen,
+    last_seen, exchanges}. A sighting is a run that reported the finding again, never a
+    validation attempt or a verdict; run_id '' is a report no run named."""
+    result: dict[str, list[dict]] = {}
+    conn = store_schema._connect()
+    try:
+        for start in range(0, len(fingerprints), 500):      # SQLite caps bound values
+            chunk = fingerprints[start:start + 500]
+            for fp, run_id, first, last, count in conn.execute(
+                    "SELECT fingerprint, run_id, MIN(created_at), MAX(created_at), COUNT(*) "
+                    f"FROM finding_observations WHERE fingerprint IN ({','.join('?' * len(chunk))}) "
+                    "GROUP BY fingerprint, run_id ORDER BY MIN(created_at)", chunk):
+                result.setdefault(fp, []).append(
+                    {"run_id": run_id, "first_seen": first, "last_seen": last, "exchanges": count})
+    finally:
+        conn.close()
     return result
 
 
@@ -412,13 +443,14 @@ def _host_finding_rows(host: str, engagement_id: str, captured_principal: str | 
                       f.oracle_verified, f.verification_state, f.oracle_capsule_id,
                       f.exchange_id, f.run_id, f.captured_principal_id,
                       p.validator, p.workflow_state_id, i.policy_fingerprint, es.evidence_source,
-                      p.observed_result
+                      p.observed_result, sv.original_severity
                FROM findings f
                LEFT JOIN finding_suppressions s ON s.fingerprint = f.fingerprint
                LEFT JOIN proof_records p ON p.proof_id = f.proof_id AND f.proof_id != ''
                LEFT JOIN proof_identity i ON i.proof_id = p.proof_id AND i.identity_version = ?
                LEFT JOIN proof_evidence_source es ON es.proof_id = p.proof_id
                LEFT JOIN finding_inputs fi ON fi.fingerprint = f.fingerprint AND fi.case_id = f.case_id
+               LEFT JOIN finding_severity sv ON sv.fingerprint = f.fingerprint AND sv.case_id = f.case_id
                WHERE f.host = ? AND f.engagement_id = ?
                  AND (? IS NULL OR f.captured_principal_id = ?)
                  AND (? IS NULL OR f.run_id = ?)
@@ -437,9 +469,11 @@ def _host_finding_record(row, engagement_id: str) -> dict:
     (u, vc, sev, conf, s, ev, st, oc, basis, confirmed, agent, fp,
      finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
      oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
-     validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) = row
+     validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result, original_severity) = row
     return {
         "url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
+        # The severity before a gate lowered it, '' when none did (finding_triage's impact).
+        "original_severity": original_severity or "",
         "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
         "confirmed": bool(confirmed), "agent": agent, "fingerprint": fp,
         "finding_id": finding_id, "case_id": case_id, "proof_id": proof_id,

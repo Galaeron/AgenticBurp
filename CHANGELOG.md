@@ -21,6 +21,13 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   `path_prefix` is compared with the decoded, resolved path, so another spelling of a denied path is denied.
 - The web page and the Burp tab offer mode `auto` and a run without a capture; the web page lists the sub-agents.
 
+### Findings, exports and the Burp panel
+
+- A stored finding keeps the severity it had before a gate lowered it (`original_severity`, schema version 5), so
+  the report and the exports show its impact severity after a restart too. An older build refuses the database.
+- An issue export lists the runs that saw the issue (`run_history`): run id, first and last time, exchanges.
+- The Burp analysis detail shows the engagement ID and the captured principal.
+
 ### Detection coverage
 
 Ideas taken from reading the code of OpenHack, ARTEX, Strix and RedAmon; no code was copied.

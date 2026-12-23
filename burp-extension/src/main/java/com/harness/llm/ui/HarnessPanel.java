@@ -394,6 +394,15 @@ public class HarnessPanel extends JPanel {
         }
     }
 
+    /** Where this analysis was stored: its engagement ID, and the captured principal when known. */
+    static String engagementLines(AnalysisResponse r) {
+        String engagement = r.engagement_id == null ? "not reported (older server)"
+                : r.engagement_id.isBlank() ? "none (this site's shared findings)" : r.engagement_id;
+        String principal = r.captured_principal_id == null || r.captured_principal_id.isBlank() ? ""
+                : "Captured principal: " + r.captured_principal_id + '\n';
+        return "Engagement ID: " + engagement + '\n' + principal;
+    }
+
     private void showDetail(ResultEntry entry) {
         if (entry == null) {
             detailArea.setText("");
@@ -405,6 +414,7 @@ public class HarnessPanel extends JPanel {
         }
         AnalysisResponse r = entry.response();
         StringBuilder sb = new StringBuilder();
+        sb.append(engagementLines(r));
         sb.append("Coordinator model: ").append(r.coordinator_model).append('\n');
         sb.append("Dispatched agents: ").append(String.join(", ", r.dispatched_agents)).append('\n');
         sb.append('\n').append(r.summary).append("\n\n");

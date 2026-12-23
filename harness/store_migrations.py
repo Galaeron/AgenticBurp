@@ -378,6 +378,12 @@ def _m4_proof_assessment(conn: sqlite3.Connection) -> None:
     _run_script(conn, store_ddl._PROOF_ASSESSMENT_SCHEMA)
 
 
+def _m5_finding_severity(conn: sqlite3.Connection) -> None:
+    """The finding_severity side table. Additive: an earlier finding has no row and
+    reads as never lowered."""
+    _run_script(conn, store_ddl._FINDING_SEVERITY_SCHEMA)
+
+
 # (number, name, function): the function is looked up on the facade by name when
 # it runs, so a patch on harness.store reaches it.
 _MIGRATIONS = (
@@ -385,6 +391,7 @@ _MIGRATIONS = (
     (2, "engagement snapshots stored as parts", "_m2_engagement_parts"),
     (3, "drop the unused work_items queue", "_m3_drop_work_items"),
     (4, "proof assessment side table", "_m4_proof_assessment"),
+    (5, "findings keep the severity before a downgrade", "_m5_finding_severity"),
 )
 LATEST_SCHEMA_VERSION = _MIGRATIONS[-1][0]
 _CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS\s+(\w+)", re.I)

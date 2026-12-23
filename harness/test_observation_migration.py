@@ -25,12 +25,13 @@ _LEGACY_SQL = Path(__file__).resolve().parent / "testing_fixtures" / "state_sche
 # own legacy-read and rollback tests: test_proof_identity_migration,
 # test_i16_persist, test_finding_dedup; proof_evidence_source:
 # test_tool_reported_accounting; plane_dispatches: test_plane_dispatch;
-# ledger_chain: test_evidence_ledger_chain; proof_assessment: test_proof_fields).
+# ledger_chain: test_evidence_ledger_chain; proof_assessment: test_proof_fields;
+# finding_severity: test_finding_history).
 _NEW_OBJECTS = {"exchange_observations", "observation_attributions",
                 "idx_exchange_observations_scope", "idx_exchange_observations_endpoint",
                 "proof_identity", "engagement_declarations", "finding_inputs",
                 "plan_dispatch_notes", "proof_evidence_source", "plane_dispatches",
-                "ledger_chain", "idx_ledger_chain_seq", "proof_assessment",
+                "ledger_chain", "idx_ledger_chain_seq", "proof_assessment", "finding_severity",
                 # The migration version table and the engagement snapshot parts
                 # (their own tests: test_store_migrations).
                 "schema_version", "engagement_parts"}
@@ -164,6 +165,7 @@ class ObservationMigrationTests(unittest.TestCase):
             conn.execute("DROP TABLE plan_dispatch_notes")
             conn.execute("DROP TABLE proof_evidence_source")
             conn.execute("DROP TABLE proof_assessment")
+            conn.execute("DROP TABLE finding_severity")
             conn.execute("DROP TABLE plane_dispatches")
             conn.execute("DROP TABLE ledger_chain")
             conn.execute("DROP TABLE schema_version")

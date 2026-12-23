@@ -247,6 +247,19 @@ CREATE TABLE IF NOT EXISTS finding_inputs (
 );
 """
 
+# The severity a finding had before a confirmation or noise gate lowered it: one row
+# per findings row that was lowered. Additive side table (migration 5); findings is
+# not altered. Rollback: DROP TABLE finding_severity.
+_FINDING_SEVERITY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS finding_severity (
+    fingerprint TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    original_severity TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (fingerprint, case_id)
+);
+"""
+
 # Plan dispatch (2026-11-03): why the harness bound, ran or could not run a
 # planner plan (plan_dispatch). Versioned additive side table keyed on
 # test_plans.plan_id plus the 'plan-dispatch-schema' marker; test_plans itself is

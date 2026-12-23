@@ -521,6 +521,8 @@ public class AnalysisModels {
     }
 
     public static class AnalysisResponse {
+        public String engagement_id;         // the engagement the findings were stored under; "" = the site's shared one
+        public String captured_principal_id; // whose request it was, as a keyed hash; "" when unknown
         public String coordinator_model;
         public List<String> dispatched_agents;
         public List<AgentReport> agent_reports;
