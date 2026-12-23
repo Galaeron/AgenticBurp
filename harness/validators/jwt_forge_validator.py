@@ -355,7 +355,7 @@ class JwtForgeValidator(Validator):
                            "a complete decodable observed JWT is required")
         return None
     # Engagement-path labels this leg confirms (validators/routing.py).
-    engagement_labels = LabelRule(phrases=("jwt", "algorithm confusion", "algorithm_confusion", "weak_token"))
+    engagement_labels = LabelRule(phrases=("jwt", "algorithm confusion", "algorithm_confusion"))
     # A forged token's acceptance, filed apart from a finding of another
     # class, is a jwt finding (not "auth", the first of finding_classes' canonicals).
     mechanism_class = "jwt"
