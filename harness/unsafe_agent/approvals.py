@@ -6,7 +6,8 @@ Rules. An approvals file (`--approvals FILE`, YAML or JSON) lists rules:
       - tool: http_send          # required; "*" for any tool
         method: POST             # optional; "*" or omitted for any
         path_prefix: /api/cart   # optional; matched against the request path
-        argv_prefix: [sqlmap]    # optional; for tools that take an argv list
+        argv_prefix: [sqlmap]    # optional; for tools that take an argv list, and
+                                 # bash (its command split on whitespace)
         decision: confirm        # allow | confirm | deny
 
 The first rule that matches a request applies. A rule only tightens: the
@@ -82,6 +83,8 @@ class ApprovalRequest:
         if self.lead_id:
             return (f"{self.tool} {self.method} {self.url}: proof replay of lead {self.lead_id}, "
                     f"{self.sends} writing send{'s' if self.sends != 1 else ''}")[:300]
+        if self.tool == "bash" and self.argv:
+            return f"bash {' '.join(self.argv)}"[:300]
         if self.argv:
             return f"{self.tool} {' '.join(self.argv[:3])}"[:200]
         if self.method or self.path:
@@ -112,8 +115,13 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
         raw = args.get("path")
         path = str(raw) if isinstance(raw, str) and raw else (urlsplit(base_url).path or "")
         path = path.split("?", 1)[0]
+    elif tool == "browser":
+        raw = args.get("path")
+        path = str(raw).split("?", 1)[0] if isinstance(raw, str) else ""
     argv = args.get("argv")
     argv_t = tuple(str(a) for a in argv) if isinstance(argv, list) else ()
+    if tool == "bash" and isinstance(args.get("command"), str):
+        argv_t = tuple(args["command"].split())
     return ApprovalRequest(agent=agent, tool=tool, method=method, path=path, argv=argv_t,
                            request_id=next(_IDS))
 

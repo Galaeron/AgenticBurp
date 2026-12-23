@@ -229,6 +229,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "unsafe_agent.limits.max_sends": (_PositiveInt, 500),
     "unsafe_agent.limits.wall_clock_seconds": (_PositiveNumber, 1800.0),
     "unsafe_agent.limits.recon_steps": (_PositiveInt, 12),
+    # The unsafe agent's bash and browser tools (unsafe_agent.shell): off. On, they
+    # also need a passing live egress proof recorded on this machine.
+    "unsafe_agent.shell_tools": (StrictBool, False),
     # Skip an agent whose class tested as a controlled negative on this host and
     # shape before (pattern_memory.known_negatives); each skip is reported. Off:
     # known negatives are only dispatched last.

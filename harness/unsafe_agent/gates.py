@@ -6,8 +6,8 @@ by `advance`, and only when the run's live safety gate has
 `validators.active_enabled` on. The executor checks every step against the
 phase; the prompt saying so is not the control.
 
-Dangerous tools. A tool call in the dangerous set (today: an http_send with a
-writing method) goes through a three-state gate: ALLOW (not dangerous),
+Dangerous tools. A tool call in the dangerous set (an http_send with a
+writing method, a bash command that asks to send writes) goes through a three-state gate: ALLOW (not dangerous),
 CONFIRM (needs the operator's yes: the harness asks its approver, and no answer
 or no approver is a refusal), DENY (unknown tool). A lead proof that would
 replay writes is a CONFIRM too, asked once per lead (`decide_proof`). The
@@ -82,6 +82,8 @@ class ToolGate:
     @staticmethod
     def dangerous(tool: str, args: dict) -> bool:
         from harness.unsafe_agent.http_send import SAFE_METHODS
+        if tool == "bash":
+            return (args or {}).get("writes") is True
         if tool != "http_send":
             return False
         method = str((args or {}).get("method") or "").upper()

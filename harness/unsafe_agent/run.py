@@ -150,10 +150,10 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
             target=target, transport=run_context.target_transport(), traffic=traffic,
             budgets=budgets, session_ref=session_ref,
             phase_gate=PhaseGate(active_enabled=bool(run_context.gate.config.active_enabled)),
-            tool_gate=ToolGate(known=TOOLS, approver=approver, rules=rules, sink=sink))
+            tool_gate=ToolGate(known=TOOLS, approver=approver, rules=rules, sink=sink),
+            shell=_shell_for(loaded, target, run_context, notes))
         executor.notes += notes
-        if steer is not None:
-            executor.steer = steer
+        executor.steer = steer if steer is not None else executor.steer
         if handle is not None:
             handle.attach(executor, run_context)
         runner = None
@@ -231,6 +231,22 @@ def _limits_for(limits: Any, loaded: Any, resume: Any) -> Any:
     if isinstance(limits, Limits):
         return limits
     return Limits.from_mapping(limits) if resume is not None else Limits.from_settings(loaded, limits)
+
+
+def _shell_for(loaded: Any, target: Any, run_context: Any, notes: list[str]) -> Any:
+    """The run's bash and browser tools when `unsafe_agent.shell_tools` is on
+    (None when off). Each call re-checks the proof record and the sandbox; a
+    problem at the start is also a note."""
+    from harness import traffic_marker
+    from harness.unsafe_agent import shell
+    if not shell.setting_on(loaded):
+        return None
+    tools = shell.AgentShell(target=target, run_id=run_context.run_id,
+                             marker=traffic_marker.of(run_context).pair())
+    problem = tools.refusal()
+    if problem:
+        notes.append("the bash and browser tools are on but cannot run yet: " + problem)
+    return tools
 
 
 def _egress_of(loaded: Any, model: Any) -> dict:

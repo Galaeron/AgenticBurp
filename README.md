@@ -155,7 +155,9 @@ A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 40
 `wall_clock_seconds` 1800, `recon_steps` 12 by default; any value above zero, no upper bound). `POST /settings`
 `{"unsafe_agent": {"limits": {...}}}` changes them for the next run (logged, and listed in every live run's
 `limit_changes`); `GET /settings` returns `unsafe_agent.limits` (effective), `configured` and `changes`. A start
-body's `limits` override them for that run.
+body's `limits` override them for that run. `unsafe_agent.shell_tools` (default false) adds a `bash` and a `browser`
+tool, run in the sandbox container behind the egress proxy only, after a passing live egress proof on this machine
+(`python tools/egress_proxy_live_proof.py --build`); see [docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md).
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns

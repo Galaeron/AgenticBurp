@@ -183,7 +183,7 @@ class GateTests(unittest.TestCase):
         gate = ToolGate(known=TOOLS, approver=lambda tool, args: answers.pop(0))
         self.assertIs(gate.classify("http_send", {"method": "GET"}), ToolDecision.ALLOW)
         self.assertIs(gate.classify("http_send", {}, base_method="POST"), ToolDecision.CONFIRM)
-        self.assertIs(gate.classify("bash", {}), ToolDecision.DENY)
+        self.assertIs(gate.classify("nmap", {}), ToolDecision.DENY)
         answers += [True, False, None]
         self.assertEqual(run(gate.decide("http_send", {"method": "DELETE"}, agent="a")), "")
         self.assertIn("declined", run(gate.decide("http_send", {"method": "DELETE"}, agent="a")))
