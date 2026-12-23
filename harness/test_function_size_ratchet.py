@@ -62,7 +62,6 @@ OVER_LIMIT: dict[str, int] = {
     "validators/api_security_validator.py:ApiSecurityValidator._probe_mass_assignment": 125,
     "validators/auth_sequence_validator.py:AuthSequenceValidator._check_logout_invalidation": 133,
     "validators/auth_sequence_validator.py:AuthSequenceValidator._check_mfa_bypass": 116,
-    "validators/auth_sequence_validator.py:AuthSequenceValidator._check_username_enum": 150,
     "validators/browser_xss_validator.py:BrowserXssValidator.validate": 120,
     "validators/business_flow_validator.py:BusinessFlowValidator._race": 104,
     "validators/client_trust_validator.py:ClientTrustValidator._validate_value": 104,

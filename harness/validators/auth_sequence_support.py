@@ -8,6 +8,8 @@ from __future__ import annotations
 import httpx
 import json
 import re
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit, parse_qsl
 
 from harness.models import HttpExchange
@@ -499,6 +501,19 @@ def _with_query_value(url: str, name: str, value: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), parts.fragment))
 
 
+def _mask_echo(b: str, u: str) -> str:
+    """Mask echoed username AND strip dynamic tokens so a body that
+    merely reflects the input or contains per-request nonces isn't
+    mistaken for (or confused with) an existence oracle."""
+    b = re.sub(re.escape(u), "<U>", b, flags=re.I)
+    b = re.sub(r"[0-9a-f]{32,}", "<TOKEN>", b)
+    b = re.sub(r"\d{10,13}", "<TS>", b)
+    b = re.sub(r'"csrf[^"]*"\s*:\s*"[^"]*"', '"csrf":"<CSRF>"', b, flags=re.I)
+    b = re.sub(r'name="[^"]*(?:csrf|token|nonce)[^"]*"\s+value="[^"]*"',
+               'name="<CSRF>" value="<V>"', b, flags=re.I)
+    return b
+
+
 # Catalog checks whose leg replays a captured credential write (or, for
 # username enumeration, a GET lookup that takes the identifier in its query).
 _CREDENTIAL_CHECKS = frozenset({"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04",
@@ -558,3 +573,29 @@ def _credential_check_readiness(q):
         return Refusal("needs_prerequisite", "missing_credentials",
                        "captured username/password fields are required")
     return None
+
+
+@dataclass
+class _EnumCase:
+    """One username-enumeration check: the request and its two identifiers (set by
+    _enum_case), then the two answers, their statuses and masked bodies. One per call."""
+    fc: str
+    exchange: HttpExchange
+    fields: dict
+    kind: str
+    ukey: str | None
+    pkey: str | None
+    query: tuple | None
+    qname: str
+    valid_user: str
+    known_as: str
+    invalid_user: str
+    wrong_pw: str
+    method: str
+    headers: dict
+    r_valid: Any = None
+    r_invalid: Any = None
+    vstatus: int = 0
+    istatus: int = 0
+    vmask: str = ""
+    imask: str = ""

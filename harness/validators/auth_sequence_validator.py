@@ -61,9 +61,9 @@ from .readiness import Ready, Refusal
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
     _anonymous_denial, _authenticated_signal, _carrier_label, _carry, _credential_check_readiness,
-    _CREDENTIAL_CHECKS, _encode, _find_key,
+    _CREDENTIAL_CHECKS, _encode, _EnumCase, _find_key,
     _identity_identifiers, _is_expiry_class, _is_logout_class, is_recovery_lookup_leg,
-    _login_token, _logout_requests, _MAX_TOKEN_READS, _MFA_MARKERS, _parse_body, _PASS_KEYS,
+    _login_token, _logout_requests, _mask_echo, _MAX_TOKEN_READS, _MFA_MARKERS, _parse_body, _PASS_KEYS,
     _PROTECTED_CANDIDATES, _query_identifier, RECOVERY_LOOKUP_SHAPE, _revocation_routes,
     _self_read_urls, _SESSION_COOKIE_RE, _session_cookies, _session_jwts, _shows_account,
     _token_carriers, _token_denial, _token_identifiers, _token_lifetime, _TOKEN_RESPONSE_HEADERS,
@@ -947,7 +947,24 @@ class AuthSequenceValidator(Validator):
         one, after masking the echoed identifier and per-request tokens. The
         identifier is the captured login/reset body's username field, or -- for a
         lookup that takes it in the query (GET ...?email=) -- that parameter, set
-        to a run identity's own identifier (an account known to exist)."""
+        to a run identity's own identifier (an account known to exist). A driver
+        over _enum_case, _enum_probe and _enum_verdict."""
+        case = self._enum_case(exchange)
+        if isinstance(case, ValidationResult):
+            return case
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
+                                    follow_redirects=False, verify=False) as client:
+            case.r_valid = await self._enum_probe(case, client, case.valid_user)
+            case.r_invalid = await self._enum_probe(case, client, case.invalid_user)
+        case.vstatus, case.istatus = case.r_valid.status_code, case.r_invalid.status_code
+        case.vmask = _mask_echo(case.r_valid.text or "", case.valid_user)
+        case.imask = _mask_echo(case.r_invalid.text or "", case.invalid_user)
+        return await self._enum_verdict(case, new_lookup_leg)
+
+    def _enum_case(self, exchange) -> "ValidationResult | _EnumCase":
+        """The identifier to test, a non-existent one and the request to send them
+        in; a skip when the capture carries no identifier."""
         fc = "username_enumeration"
         fields, kind = _parse_body(exchange)
         ukey = _find_key(fields, _USER_KEYS)
@@ -978,64 +995,50 @@ class AuthSequenceValidator(Validator):
         headers = self._headers(exchange)
         if query is not None and not exchange.request_body:
             headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+        return _EnumCase(fc, exchange, fields, kind, ukey, pkey, query, qname, valid_user, known_as,
+                         invalid_user, wrong_pw, method, headers)
 
-        async def _probe(client, u):
-            """Send the probe for identifier `u`."""
-            if query is not None:
-                return await self._send(client, method, _with_query_value(exchange.url, qname, u),
-                                        headers, exchange.request_body or None)
-            f = dict(fields); f[ukey] = u
-            if pkey:
-                f[pkey] = wrong_pw
-            return await self._send(client, method, exchange.url, headers, _encode(f, kind))
+    async def _enum_probe(self, case: "_EnumCase", client, u):
+        """Send the probe for identifier `u`."""
+        exchange = case.exchange
+        if case.query is not None:
+            return await self._send(client, case.method, _with_query_value(exchange.url, case.qname, u),
+                                    case.headers, exchange.request_body or None)
+        f = dict(case.fields); f[case.ukey] = u
+        if case.pkey:
+            f[case.pkey] = case.wrong_pw
+        return await self._send(client, case.method, exchange.url, case.headers, _encode(f, case.kind))
 
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                    follow_redirects=False, verify=False) as client:
-            r_valid = await _probe(client, valid_user)
-            vstatus, vbody = r_valid.status_code, (r_valid.text or "")
-            r_invalid = await _probe(client, invalid_user)
-            istatus, ibody = r_invalid.status_code, (r_invalid.text or "")
-
-        def _mask(b, u):
-            """Mask echoed username AND strip dynamic tokens so a body that
-            merely reflects the input or contains per-request nonces isn't
-            mistaken for (or confused with) an existence oracle."""
-            b = re.sub(re.escape(u), "<U>", b, flags=re.I)
-            b = re.sub(r"[0-9a-f]{32,}", "<TOKEN>", b)
-            b = re.sub(r"\d{10,13}", "<TS>", b)
-            b = re.sub(r'"csrf[^"]*"\s*:\s*"[^"]*"', '"csrf":"<CSRF>"', b, flags=re.I)
-            b = re.sub(r'name="[^"]*(?:csrf|token|nonce)[^"]*"\s+value="[^"]*"',
-                        'name="<CSRF>" value="<V>"', b, flags=re.I)
-            return b
-
-        vmask, imask = _mask(vbody, valid_user), _mask(ibody, invalid_user)
-
-        async def proof() -> dict:
-            """Ticket 6 proof exchanges, never verdict inputs: the non-existent
-            account's answer (baseline), the existing account's (attack), and a
-            second non-existent account (control), named only when it answers
-            exactly like the first, so the difference is not per-request noise.
-            Outside a run the control is not sent: it would name nothing."""
-            if self.run_context is None:
-                return {"baseline": r_invalid, "attack": r_valid}
-            other_user = (f"nouser_{secrets.token_hex(4)}@example.com" if "@" in valid_user
-                          else f"nouser_{secrets.token_hex(4)}")
+    async def _enum_proof(self, case: "_EnumCase") -> dict:
+        """Ticket 6 proof exchanges, never verdict inputs: the non-existent
+        account's answer (baseline), the existing account's (attack), and a
+        second non-existent account (control), named only when it answers
+        exactly like the first, so the difference is not per-request noise.
+        Outside a run the control is not sent: it would name nothing."""
+        r_invalid, r_valid = case.r_invalid, case.r_valid
+        if self.run_context is None:
+            return {"baseline": r_invalid, "attack": r_valid}
+        other_user = (f"nouser_{secrets.token_hex(4)}@example.com" if "@" in case.valid_user
+                      else f"nouser_{secrets.token_hex(4)}")
+        control = None
+        try:
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                        timeout=self.timeout,
+                                        follow_redirects=False, verify=False) as client:
+                control = await self._enum_probe(case, client, other_user)
+        except (SafetyGateBlocked, httpx.HTTPError):
             control = None
-            try:
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as client:
-                    control = await _probe(client, other_user)
-            except (SafetyGateBlocked, httpx.HTTPError):
-                control = None
-            if control is not None and (
-                    control.status_code != istatus
-                    or _mask(control.text or "", other_user).strip() != imask.strip()):
-                control = None
-            return {"baseline": r_invalid, "attack": r_valid, "controls": [control]}
+        if control is not None and (
+                control.status_code != case.istatus
+                or _mask_echo(control.text or "", other_user).strip() != case.imask.strip()):
+            control = None
+        return {"baseline": r_invalid, "attack": r_valid, "controls": [control]}
 
-        where = f"{method} {urlsplit(exchange.url).path}?{qname}=" if query is not None else ""
+    async def _enum_verdict(self, case: "_EnumCase", new_lookup_leg: bool) -> ValidationResult:
+        """Whether the two answers discriminate account existence."""
+        fc, query, known_as, exchange = case.fc, case.query, case.known_as, case.exchange
+        vstatus, istatus, vmask, imask = case.vstatus, case.istatus, case.vmask, case.imask
+        where = f"{case.method} {urlsplit(exchange.url).path}?{case.qname}=" if query is not None else ""
         if query is not None:
             how = (f"Same {where} lookup: an existing account ({known_as})" if known_as
                    else f"Same {where} lookup: the captured identifier")
@@ -1057,7 +1060,7 @@ class AuthSequenceValidator(Validator):
                            "validators.auth_sequence.confirm_lookup: true",
                 manual_verification=("Look up a known account and an unknown one at the "
                                      "same route; compare the answers."),
-            ).with_artifacts(**await proof())
+            ).with_artifacts(**await self._enum_proof(case))
         if vstatus != istatus:
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.8,
@@ -1065,7 +1068,7 @@ class AuthSequenceValidator(Validator):
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} -> HTTP {vstatus}, non-existent user -> HTTP "
                          f"{istatus}. The status discriminates account existence."
-            ).with_artifacts(**await proof())
+            ).with_artifacts(**await self._enum_proof(case))
         if vmask.strip() != imask.strip():
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.75,
@@ -1074,7 +1077,7 @@ class AuthSequenceValidator(Validator):
                 evidence=f"{how} and a non-existent one, identical status ({vstatus}); after masking the "
                          f"echoed username and stripping dynamic tokens, the bodies still differ, leaking "
                          f"which usernames exist."
-            ).with_artifacts(**await proof())
+            ).with_artifacts(**await self._enum_proof(case))
         if query is not None and not known_as:
             return ValidationResult(
                 self.name, "inconclusive", fc, confidence=0.0,
