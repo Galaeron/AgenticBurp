@@ -268,6 +268,13 @@ class ChainDiscoveryMixin:
                 ns.state.ingest_findings(f"{ns.base_url}{sf_path}", "GET",
                                          [sensitive_file_finding({"path": sf_path})])
 
+        # Source maps the crawl recovered (crawler.read_source_maps): the exposure, and
+        # any secret-shaped value in the recovered sources, redacted.
+        from harness.source_maps import exposure_findings
+        for map_record in getattr(ns.rc, "source_maps", None) or []:
+            ns.state.ingest_findings(f"{ns.base_url}{map_record.get('path') or ''}", "GET",
+                                     exposure_findings(map_record))
+
         # Stateful agent-role feature crawling (default off). Drive each role
         # through the app's real workflows and fold the captured, session-bearing
         # exchanges into the surface + content review -- the frontier gap

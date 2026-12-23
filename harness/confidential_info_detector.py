@@ -66,6 +66,21 @@ _PATTERNS: tuple[_Pattern, ...] = (
     _p("GitHub token", "secret", "high", r"\bgh[pousr]_[0-9A-Za-z]{36,}\b"),
     _p("Stripe live key", "secret", "high", r"\b[sr]k_live_[0-9A-Za-z]{16,}\b"),
     _p("Google OAuth client secret", "secret", "high", r"\bGOCSPX-[0-9A-Za-z_\-]{20,}\b"),
+    _p("GitHub fine-grained token", "secret", "high", r"\bgithub_pat_[0-9A-Za-z]{22}_[0-9A-Za-z]{59}\b"),
+    _p("GitLab token", "secret", "high", r"\bglpat-[0-9A-Za-z_\-]{20,}"),
+    _p("npm access token", "secret", "high", r"\bnpm_[0-9A-Za-z]{36}\b"),
+    _p("SendGrid API key", "secret", "high", r"\bSG\.[0-9A-Za-z_\-]{22}\.[0-9A-Za-z_\-]{43}\b"),
+    _p("Slack webhook URL", "secret", "medium",
+       r"https://hooks\.slack\.com/services/T[0-9A-Z]{6,}/B[0-9A-Z]{6,}/[0-9A-Za-z]{20,}"),
+    _p("Model provider API key", "secret", "high",
+       r"\bsk-(?:ant-(?:api|admin)\d\d-[0-9A-Za-z_\-]{80,}|(?:proj|svcacct|admin)-[0-9A-Za-z_\-]{40,})"),
+    # A stored password hash, whatever the field is called.
+    _p("Password hash", "secret", "high",
+       r"\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}(?![./A-Za-z0-9])"
+       r"|\$argon2(?:id|i|d)\$v=\d+\$[^\s\"'<>]{20,}"
+       r"|\$(?:5|6)\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{43,86}"
+       r"|\bpbkdf2_sha(?:1|256|512)\$\d+\$[^\s\"'<>$]+\$[A-Za-z0-9+/=]{27,}"
+       r"|\bscrypt:\d+:\d+:\d+\$[^\s\"'<>$]+\$[0-9a-f]{64,}"),
     _p("JWT", "secret", "medium", r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"),
     _p("Credential in connection string", "secret", "high",
        r"(?i)\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqp)://[^:\s/]+:[^@\s/]+@"),
@@ -230,6 +245,12 @@ def _scan_text(text: str, location: str) -> list[ConfidentialMatch]:
             if found >= _MAX_MATCHES_PER_PATTERN:
                 break
     return matches
+
+
+def scan_text(text: str, location: str) -> list[ConfidentialMatch]:
+    """_scan_text for callers holding text that is not a captured response
+    (source_maps.py: a recovered source file named by `location`)."""
+    return _scan_text(text, location)
 
 
 def scan_response(exchange: HttpExchange) -> list[ConfidentialMatch]:
