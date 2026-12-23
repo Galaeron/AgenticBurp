@@ -25,7 +25,6 @@ SKIPPED_PARTS = ("testing_fixtures", "run-output", "__pycache__")
 OVER_LIMIT: dict[str, int] = {
     # Split by parallel work in flight (run_context*, unsafe_agent/*, store_*; ollama_client* and
     # model_egress; write_integrity* and race*; coverage_tracker* and orchestrator_chain_*).
-    "run_context.py:TargetTransport._execute": 208,
     # Frozen migration data: the first schema, kept verbatim.
     "store_migrations.py:_m1_baseline": 261,
     # Not split yet.

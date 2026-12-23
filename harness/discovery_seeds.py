@@ -74,19 +74,27 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1].lower()
 
 
-def gunzip_sitemap(body: str) -> tuple[str, str]:
+def gunzip_sitemap(body: str, raw: bytes | None = None) -> tuple[str, str]:
     """`(text, skipped)`: a gzip body's decompressed text, or "" and why not.
-    A body that is not gzip is returned as it is. Decompression stops at
-    MAX_SITEMAP_CHARS bytes; a body that would pass it, or a bad or truncated
-    gzip stream, is skipped."""
+    `raw` is the response's own bytes when the transport kept them; a raw
+    application/gzip body is inflated from those. Without them the text must
+    still hold the bytes (latin-1). A body that is not gzip is returned as it
+    is. Decompression stops at MAX_SITEMAP_CHARS bytes; a body that would pass
+    it, or a bad or truncated gzip stream, is skipped."""
+    if raw is not None and raw.startswith(b"\x1f\x8b"):
+        return _inflate(raw)
     if not (body or "").startswith("\x1f"):
         return body or "", ""
     try:
-        raw = body.encode("latin-1")
+        latin = body.encode("latin-1")
     except UnicodeEncodeError:
         return "", "gzip body arrived decoded as text, its bytes are lost"
-    if not raw.startswith(b"\x1f\x8b"):
+    if not latin.startswith(b"\x1f\x8b"):
         return body, ""
+    return _inflate(latin)
+
+
+def _inflate(raw: bytes) -> tuple[str, str]:
     inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
     try:
         out = inflater.decompress(raw, MAX_SITEMAP_CHARS + 1)
@@ -99,14 +107,15 @@ def gunzip_sitemap(body: str) -> tuple[str, str]:
     return out.decode("utf-8", errors="replace"), ""
 
 
-def parse_sitemap(body: str) -> Sitemap:
-    """A sitemap's `<loc>` values, from plain or gzipped XML. A document that is
+def parse_sitemap(body: str, raw: bytes | None = None) -> Sitemap:
+    """A sitemap's `<loc>` values, from plain or gzipped XML (`raw`: the
+    response's bytes, when kept). A document that is
     empty, too large (before or after decompression), a bad gzip stream, declares a
     DOCTYPE/ENTITY, is not well-formed XML, or whose root is neither `urlset` nor
     `sitemapindex` yields nothing, with the reason in `skipped`."""
     if len(body or "") > MAX_SITEMAP_CHARS:
         return Sitemap(skipped=f"larger than {MAX_SITEMAP_CHARS} characters")
-    text, skipped = gunzip_sitemap(body)
+    text, skipped = gunzip_sitemap(body, raw)
     if skipped:
         return Sitemap(skipped=skipped)
     text = text.strip()
