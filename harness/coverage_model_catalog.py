@@ -13,7 +13,8 @@ from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
     _always_applicable, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
-    _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
+    _has_url_param, _is_authed, _is_authed_get, _is_denied_get, _is_file_upload_write, _is_get,
+    _is_graphql, _is_object_scoped,
     _is_websocket_endpoint, _issues_session_cookie,
 )
 
@@ -153,6 +154,26 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "function_level_authorization", "function-level", "function level",
               "broken function", "broken_function",
           )),
+    Check("AV-ATHZ-SPELL-01", "Access-control bypass by request spelling", Phase.ENDPOINT,
+          "idor", _is_denied_get, "access_bypass",
+          "Replay a denied GET through another path spelling, X-Original-URL / X-Rewrite-URL "
+          "or a claimed loopback address, and compare with an allowed identity's answer",
+          "Access control vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-41", "https://cwe.mitre.org/data/definitions/41.html",
+                          "Improper Resolution of Path Equivalence"),
+              ExternalRef("CWE", "CWE-290", "https://cwe.mitre.org/data/definitions/290.html",
+                          "Authentication Bypass by Spoofing"),
+          ),
+          specific_classes=(
+              "access_control_bypass", "access control bypass", "path_normalization_bypass",
+              "path normalization bypass", "403 bypass", "url rewrite bypass",
+          ),
+          leg_class="access_control_bypass", needs_denied_identity=True),
+    Check("WSTG-APIT-99", "GraphQL", Phase.ENDPOINT,
+          "graphql", _is_graphql, "graphql",
+          "Read the schema by introspection and query credential-named fields that need no argument",
+          "GraphQL API vulnerabilities"),
     # WG-2: the five rows of class "auth" have no primary row: a bare "auth" finding
     # is attributed to none of them as CONFIRMED. Tokens come from auth_sequence's
     # finding_classes; leg_class routes the driver to the matching sub-check.
@@ -538,7 +559,27 @@ CHECK_CATALOG: tuple[Check, ...] = (
     Check("WSTG-INJT-05", "SQL injection", Phase.PARAMETER,
           "sqli", _accepts_input, "sqlmap",
           "Test all input parameters for SQL injection",
-          "SQL injection"),
+          "SQL injection",
+          # The primary row for a bare "sqli" finding, whichever leg confirmed it.
+          specific_classes=("sqli", "sql injection", "sqlinjection")),
+    # The same class through the harness's own differentials: it needs no external tool,
+    # so the case is still tested when sqlmap or its container is unavailable.
+    Check("AV-INJT-SQL-01", "SQL injection (in-band differential)", Phase.PARAMETER,
+          "sqli", _accepts_input, "query_injection",
+          "Unbalance a quote for a parser syntax error, then compare two true/false condition pairs",
+          "SQL injection",
+          external_refs=(
+              ExternalRef("CWE", "CWE-89", "https://cwe.mitre.org/data/definitions/89.html",
+                          "SQL Injection"),
+          ),
+          specific_classes=("in-band sql injection", "boolean-based sql injection",
+                            "error-based sql injection")),
+    Check("WSTG-INJT-06", "LDAP injection", Phase.PARAMETER,
+          "ldap_injection", _accepts_input, "query_injection",
+          "Compare true and false LDAP filter components injected into each input"),
+    Check("WSTG-INJT-09", "XPath injection", Phase.PARAMETER,
+          "xpath_injection", _accepts_input, "query_injection",
+          "Compare true and false XPath predicates injected into each input"),
     Check("WSTG-INJT-01", "Reflected XSS", Phase.PARAMETER,
           "xss", _accepts_input, "browser_xss",
           "Test input reflection in HTML responses for script injection",
@@ -742,6 +783,7 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     # Injection and request handling.
     "WSTG-INJT-16", "WSTG-INJT-15", "WSTG-INJT-17", "WSTG-CONF-13", "WSTG-INJT-05",
     "WSTG-INJT-01", "WSTG-INJT-02", "WSTG-CLNT-01", "WSTG-INJT-12", "WSTG-INJT-18",
+    "WSTG-INJT-06", "WSTG-INJT-09", "AV-INJT-SQL-01",
     "WSTG-INJT-07", "WSTG-INJT-19", "WSTG-CLNT-04", "WSTG-INJT-05.6", "WSTG-INJT-23",
     # Input handling that is the same for any caller.
     "WSTG-IDNT-04", "WSTG-BUSL-08", "WSTG-BUSL-02", "AV-WRITE-BIZ-01",

@@ -33,6 +33,9 @@ from .stored_xss_validator import StoredXssValidator
 from .verb_tamper_validator import VerbTamperValidator
 from .csrf_validator import CsrfValidator
 from .nosql_validator import NosqlValidator
+from .query_injection_validator import QueryInjectionValidator
+from .access_bypass_validator import AccessBypassValidator
+from .graphql_validator import GraphqlValidator
 from .file_upload_validator import FileUploadValidator
 from .client_trust_validator import ClientTrustValidator
 from .rate_limit_validator import RateLimitValidator
@@ -53,7 +56,7 @@ log = logging.getLogger(__name__)
 # (volatile_params.is_polling_transport). Matches planner.POLLING_EXCLUDED_CAPABILITIES.
 POLLING_EXCLUDED_VALIDATORS = frozenset({
     "sqlmap", "nosql", "command_injection", "ssti", "xxe", "header_injection_validator",
-    "path_traversal", "open_redirect", "stored_xss", "csrf",
+    "path_traversal", "open_redirect", "stored_xss", "csrf", "query_injection",
 })
 
 
@@ -314,6 +317,25 @@ class ValidatorRegistry:
         if nosql_cfg.get("enabled", True):
             self.validators["nosql"] = NosqlValidator(
                 allowed_hosts=_allowed, timeout=float(nosql_cfg.get("timeout", 10.0)))
+        # In-band SQL / LDAP / XPath injection -- syntax-error and boolean differentials
+        # over the run transport, so SQL injection has a leg without sqlmap.
+        qi_cfg = cfg.get("query_injection", {})
+        if qi_cfg.get("enabled", True):
+            self.validators["query_injection"] = QueryInjectionValidator(
+                allowed_hosts=_allowed, timeout=float(qi_cfg.get("timeout", 10.0)),
+                max_sends=int(qi_cfg.get("max_sends", 140)))
+        # A denied GET through another path spelling, a rewrite header or a claimed
+        # loopback address. GET only.
+        ab_cfg = cfg.get("access_bypass", {})
+        if ab_cfg.get("enabled", True):
+            self.validators["access_bypass"] = AccessBypassValidator(
+                allowed_hosts=_allowed, timeout=float(ab_cfg.get("timeout", 10.0)))
+        # GraphQL introspection and credential fields. Read-only queries; a POST-only
+        # server needs allow_mutating_replay.
+        gq_cfg = cfg.get("graphql", {})
+        if gq_cfg.get("enabled", True):
+            self.validators["graphql"] = GraphqlValidator(
+                allowed_hosts=_allowed, timeout=float(gq_cfg.get("timeout", 10.0)))
         # File-upload extension bypass -- uploads a benign .html file and checks
         # if it is stored and retrievable. Active; the upload is mutating.
         fu_cfg = cfg.get("file_upload", {})
@@ -685,6 +707,23 @@ class ValidatorRegistry:
             else:
                 return decision("needs_prerequisite", "missing_parameter",
                                 "a captured query or body parameter is required")
+        if family == "query_injection":
+            from .injection_targets import param_targets
+            from .nosql_validator import path_id_segments
+            mechanism = "query_injection." + QueryInjectionValidator.language_of(check)
+            if not param_targets(exchange) and not path_id_segments(exchange):
+                return decision("needs_prerequisite", "missing_parameter",
+                                "a captured query or body parameter is required")
+        if family == "access_bypass":
+            if method != "GET" or path in ("", "/"):
+                return decision("unsupported", "unsupported_method",
+                                "only a denied GET of a path other than / is replayed")
+            mechanism = "access_bypass.request_spelling"
+        if family == "graphql":
+            from .graphql_validator import is_graphql_request
+            if not is_graphql_request(exchange):
+                return decision("unsupported", "not_graphql", "the capture is not a GraphQL request")
+            mechanism = "graphql.introspection"
         if family == "csp":
             content_type = next((str(v).lower() for k,v in exchange.response_headers.items()
                                  if k.lower() == "content-type"), "")
@@ -801,7 +840,8 @@ class ValidatorRegistry:
             from .idor_read_validator import _locate_id
             if not _locate_id(exchange):
                 return decision("needs_prerequisite", "missing_object_id", "an observed object identifier is required")
-        if ((family == "auth_sequence" or (family == "nosql" and method not in {"GET", "HEAD"}))
+        if ((family == "auth_sequence"
+             or (family in {"nosql", "query_injection"} and method not in {"GET", "HEAD"}))
                 and run_context is not None and not run_context.gate.config.allow_mutating_replay):
             return decision("policy_denied", "mutating_policy_denied", "this procedure needs explicit mutating replay permission")
         return decision("ready", "ready", "exact procedure and known inputs are available")

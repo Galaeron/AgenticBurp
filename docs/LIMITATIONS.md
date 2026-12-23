@@ -34,7 +34,7 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   - Note: the live-leg tests pass the loopback fixture host as each validator's
     `allowed_hosts` themselves, so they do not depend on `server.allowed_hosts`.
 - **[partial] The coverage ledger still under-reports what exists.** `harness/
-  coverage_manifest.py` registers loopback confirm/control tests for **20 of 67**
+  coverage_manifest.py` registers loopback confirm/control tests for **25 of 72**
   requirements, plus 3 manual-only ones; the other 44 are `gap_unimplemented`,
   which means "no test registered in this ledger," **not** "no test exists" and
   never "verified absent." `covered_partial` means one scenario of the

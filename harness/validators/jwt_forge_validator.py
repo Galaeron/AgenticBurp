@@ -44,6 +44,7 @@ import harness.missing_auth_probe as map_
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.run_observations import public_keys_in
+from . import jwt_weak_secret
 from .base import SentAnswer, Validator, ValidationResult
 
 _JWT_RE = re.compile(r"\b(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*)\b")
@@ -246,6 +247,8 @@ def _kid_forgeries(header: dict, payload: dict) -> list[tuple[str, str]]:
     return out
 
 
+WEAK_SECRET = "HMAC secret recovered offline"
+
 # R11-1: the canonical classes a forged JWT's acceptance proves -- the token
 # itself, and the authentication it stands for (broken_authentication -> auth).
 _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
@@ -383,6 +386,8 @@ class JwtForgeValidator(Validator):
         if not decoded:
             return self._skip("token is not a decodable JWT")
         header, payload, sig = decoded
+        # Offline: a listed HMAC secret that verifies the captured token IS its key.
+        weak_key = jwt_weak_secret.recover(token, exchange.url)
 
         def _hdrs(tok: str) -> dict:
             h = {k: v for k, v in (exchange.request_headers or {}).items() if k.lower() != hdr_name.lower()}
@@ -435,7 +440,9 @@ class JwtForgeValidator(Validator):
                     return _counted(self._skip(
                         "token does not gate this route: a tokenless request returns the same "
                         "answer as the authenticated one, and a forged admin token changes "
-                        "nothing; a signature check cannot change access here"))
+                        "nothing; a signature check cannot change access here"
+                        + (". The token's HMAC secret IS guessable (recovered offline); check "
+                           "it on a route the token gates" if weak_key is not None else "")))
 
         # CONTROL: a garbage-signature token must be rejected, else the endpoint
         # isn't verifying anything and "forged accepted" would be meaningless.
@@ -499,6 +506,12 @@ class JwtForgeValidator(Validator):
         jwks_probes = 0
         forgeries = [("alg:none", _forge_alg_none(header, payload)),
                      ("payload-tamper (original signature reused)", _forge_keep_sig(header, payload, sig))]
+        if weak_key is not None:
+            # Elevated claims first; the captured claims with one added keep the
+            # identity, for a server that looks the elevated name up and finds nobody.
+            forgeries = [(WEAK_SECRET, jwt_weak_secret.sign(header, claims, weak_key))
+                         for claims in (_escalate(payload), {**payload, "harness_probe": "resigned"})
+                         ] + forgeries
         # RS256 -> HS256 algorithm confusion.  Fetch only standard same-origin
         # JWKS endpoints and treat the exposed RSA public key bytes as the HMAC
         # secret.  A robust verifier rejects this because it pins the algorithm
@@ -553,6 +566,18 @@ class JwtForgeValidator(Validator):
                 continue
             if f_status is not None and map_._substantive(f_status, f_body):
                 kidnote = " (kid key-confusion)" if "kid" in label else ""
+                if label == WEAK_SECRET:
+                    return _counted(ValidationResult(
+                        self.name, "confirmed", "jwt", confidence=0.95, confirmed=True,
+                        summary="JWT signed with a guessable HMAC secret: the key was recovered "
+                                "offline from a short wordlist and a token re-signed with it, with "
+                                "changed claims, was accepted -- any identity can be forged.",
+                        evidence=(f"{header.get('alg')} key recovered offline ({len(weak_key or b'')} "
+                                  f"bytes, value withheld); garbage-signature token -> HTTP {g_status} "
+                                  f"(rejected), re-signed token -> HTTP {f_status} (accepted) at "
+                                  f"{exchange.url}."),
+                        raw_output=(f_body or "")[:600]).with_artifacts(
+                            baseline=await _baseline(), attack=f_sent, controls=[g_sent]))
                 return _counted(ValidationResult(
                     self.name, "confirmed", "jwt", confidence=0.9, confirmed=True,
                     summary=f"JWT signature not verified: a forged token ({label}) was accepted where a "

@@ -1,0 +1,216 @@
+"""Denied read served through another spelling of the request (WSTG-ATHZ-02).
+
+A front end that decides access on the raw path while the application routes on a
+normalised one (or trusts a rewrite or client-address header) denies `/admin` and
+serves `/%2e/admin`. verb_tamper changes the method of a denied request; nothing
+changed its path or these headers. This leg replays a captured GET that answers
+401/403, as the same principal, with one spelling at a time:
+
+- the path: dot segment, doubled or encoded slash, trailing slash, matrix parameter,
+  encoded letter, changed case, a format suffix;
+- `X-Original-URL` / `X-Rewrite-URL` naming the denied path on a request for `/`;
+- client-address headers claiming loopback.
+
+A 2xx is not proof by itself: it can be a catch-all page. Each hit is sent again and
+compared with a control that differs only in what should matter: the same spelling of a
+path that does not exist, or the same address headers with a public address. A hit whose
+control answers alike, that looks like the denial, or that is a login form is dropped.
+
+Confirmed only against a reference: another registered identity that is ALLOWED reads
+the denied path normally, and the hit carries the same content (the same-data control
+verb_tamper's retired oracle lacked). With no allowed identity the hit is reported as an
+observation with the request to check by hand, never as a confirmation.
+
+GET only. A path that reads like a state change (delete, logout, reset, ...) is never
+probed: a successful bypass would execute it.
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
+
+from harness import global_throttle
+from harness.identity_compare import similarity
+from harness.models import Finding, HttpExchange
+from .base import ValidationResult, Validator
+from .injection_targets import replay_headers
+
+_DENIED = (401, 403)
+_SAME = 0.9
+_MAX_REFERENCES = 3
+_LOGIN_FORM = re.compile(r"""<input[^>]+type\s*=\s*['"]?password""", re.I)
+_REWRITE_HEADERS = ("X-Original-URL", "X-Rewrite-URL")
+_ADDRESS_HEADERS = ("X-Forwarded-For", "X-Real-IP", "X-Client-IP", "True-Client-IP",
+                    "X-Originating-IP", "CF-Connecting-IP")
+_LOOPBACK, _PUBLIC = "127.0.0.1", "203.0.113.77"      # RFC 5737 documentation address
+
+
+@dataclass(frozen=True)
+class Attempt:
+    label: str
+    path: str
+    headers: tuple[tuple[str, str], ...] = ()
+
+
+def path_spellings(path: str) -> list[tuple[str, str]]:
+    """(label, spelling) of `path` that many routers read as the same resource."""
+    bare = "/" + path.strip("/")
+    if bare == "/":
+        return []
+    head, _, last = bare.rpartition("/")
+    letter = next((i for i, c in enumerate(bare) if c.isalpha()), None)
+    out = [
+        ("encoded dot segment", "/%2e" + bare),
+        ("doubled leading slash", "/" + bare),
+        ("trailing slash" if not path.endswith("/") else "no trailing slash",
+         bare + "/" if not path.endswith("/") else bare),
+        ("trailing encoded dot segment", bare + "/%2e"),
+        ("matrix parameter", bare + ";x=1"),
+        ("matrix dot segment", bare + "/..;/" + last),
+        ("empty matrix segment", "/;" + bare),
+        ("encoded trailing space", bare + "%20"),
+        ("format suffix", bare + ".json"),
+        ("doubled inner slash", f"{head}//{last}" if head else ""),
+    ]
+    if letter is not None:
+        out.append(("encoded letter", f"{bare[:letter]}%{ord(bare[letter]):02x}{bare[letter + 1:]}"))
+    if bare.upper() != bare:
+        out.append(("upper case", bare.upper()))
+    return [(label, p) for label, p in out if p and p != path]
+
+
+def attempts(path: str, missing: str) -> list[tuple[Attempt, Attempt]]:
+    """(attack, control) pairs for a denied `path`; `missing` is a path of the same
+    depth that does not exist."""
+    spelled = dict(path_spellings(missing))
+    pairs = [(Attempt(label, p), Attempt(label, spelled[label]))
+             for label, p in path_spellings(path) if label in spelled]
+    pairs += [(Attempt(name, "/", ((name, path),)), Attempt(name, "/", ((name, missing),)))
+              for name in _REWRITE_HEADERS]
+
+    def address(value):
+        return Attempt("client-address headers", path, tuple((h, value) for h in _ADDRESS_HEADERS))
+    return pairs + [(address(_LOOPBACK), address(_PUBLIC))]
+
+
+class AccessBypassValidator(Validator):
+    name = "access_bypass"
+    finding_classes = {"access_control_bypass", "access control bypass", "path normalization bypass",
+                       "path_normalization_bypass", "403 bypass", "url rewrite bypass",
+                       "forced browsing", "forced_browsing"}
+    mechanism_class = "bfla"
+    active = True
+
+    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
+        self.allowed_hosts = allowed_hosts or []
+        self.timeout = timeout
+        self.run_context = run_context
+
+    def _result(self, status, summary, **extra) -> ValidationResult:
+        return ValidationResult(self.name, status, "bfla", summary=summary,
+                                mechanism_classes=("bfla", "access_control_bypass"), **extra)
+
+    async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        from harness.crawler import _DESTRUCTIVE_NAVIGATION
+        ctx = self.run_context
+        parts = urlsplit(exchange.url)
+        path = parts.path or "/"
+        if ctx is None:
+            return self._result("skipped", "access-bypass probes need a run context")
+        if (exchange.method or "GET").upper() != "GET" or path == "/":
+            return self._result("skipped", "only a denied GET of a path other than / is replayed")
+        if _DESTRUCTIVE_NAVIGATION.search(path):
+            return self._result("skipped", "the path reads like a state change; a bypass would execute it")
+
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        own_ref, headers = bind_session(ctx, replay_headers(exchange))
+        dropped = {h.lower() for h in (*_REWRITE_HEADERS, *_ADDRESS_HEADERS)}
+        headers = {k: v for k, v in headers.items() if k.lower() not in dropped}
+        case_ref = getattr(finding, "finding_id", "") or ""
+
+        async def send(attempt: Attempt, session_ref=own_ref, base_headers=headers):
+            url = urlunsplit((parts.scheme, parts.netloc, "", "", "")) + attempt.path
+            if parts.query:
+                url += "?" + parts.query
+            await global_throttle.acquire()
+            out = await ctx.target_transport().execute(
+                TypedRequest("GET", url, headers={**base_headers, **dict(attempt.headers)}),
+                capability=self.name, session_ref=session_ref, case_ref=case_ref, max_redirects=0)
+            return out if out.ok and out.status is not None else None
+
+        plain = Attempt("captured request", path)
+        denied = await send(plain)
+        if denied is None or denied.status not in _DENIED:
+            got = "no answer" if denied is None else f"HTTP {denied.status}"
+            return self._result("skipped", f"the captured request is not denied on replay ({got})")
+        missing = "/".join(path.rstrip("/").split("/")[:-1] + [f"zz{uuid.uuid4().hex[:10]}"])
+        front = await send(Attempt("front page", "/"))
+
+        reference, ref_name, tried = None, "", 0
+        for ident in list(ctx.sessions.identities()):
+            if ident.session_id == own_ref or not ident.headers or tried >= _MAX_REFERENCES:
+                continue
+            tried += 1
+            seen = await send(plain, ident.session_id)
+            if seen is not None and seen.status == 200 and len((seen.body or "").strip()) > 10:
+                reference, ref_name = seen, ident.name or ident.principal_id
+                break
+
+        def served(out) -> bool:
+            return out is not None and 200 <= out.status < 300 and len((out.body or "").strip()) > 10
+
+        def alike(a, b) -> bool:
+            return a is not None and b is not None and similarity(a.body, b.body) >= _SAME
+        unanswered, leads = 0, []
+        for attack, control in attempts(path, missing):
+            hit = await send(attack)
+            if hit is None:
+                unanswered += 1
+                continue
+            if (not served(hit) or alike(hit, denied) or alike(hit, front)
+                    or (_LOGIN_FORM.search(hit.body or "") and reference is None)):
+                continue
+            check = await send(control)
+            again = await send(attack)
+            if check is None or (served(check) and alike(check, hit)):
+                continue            # answered whatever path or address it is given
+            if not served(again) or not alike(again, hit):
+                continue
+            shown = attack.path + ("" if not attack.headers else
+                                   " with " + ", ".join(f"{k}: {v}" for k, v in attack.headers[:2]))
+            if reference is not None and alike(hit, reference):
+                result = self._result(
+                    "confirmed",
+                    f"GET {exchange.url} is denied (HTTP {denied.status}) but the same principal reads it "
+                    f"through {shown} ({attack.label}): HTTP {hit.status}, {len(hit.body or '')} bytes, "
+                    f"the content identity {ref_name!r} is allowed to read.",
+                    confirmed=True, confidence=0.95, severity="high",
+                    evidence=f"Denied at the plain path; served twice through the {attack.label}; matches the "
+                             f"allowed identity's answer; the control "
+                             f"({control.path if not attack.headers else control.headers[0][1]}) answered "
+                             f"HTTP {check.status}.")
+                result.baseline_artifact_id = denied.artifact_id or ""
+                result.attack_artifact_id = hit.artifact_id or ""
+                result.control_artifact_ids = tuple(
+                    o.artifact_id for o in (reference, check, again) if o.artifact_id)
+                return result
+            leads.append((attack, hit, shown))
+        if leads:
+            attack, hit, shown = leads[0]
+            why = ("no other identity of this run may read the path, so there is no reference content"
+                   if reference is None else
+                   f"its content is not what identity {ref_name!r} reads at the plain path")
+            return self._result(
+                "not_confirmed",
+                f"OBSERVATION (not confirmed): GET {exchange.url} is denied (HTTP {denied.status}) but "
+                f"{shown} ({attack.label}) answers HTTP {hit.status} ({len(hit.body or '')} bytes); {why}.",
+                confidence=0.5, control_outcome="inconclusive",
+                manual_verification=f"Send GET {shown} as the denied user and check whether the answer is the "
+                                    f"content that GET {path} refuses.")
+        return self._result(
+            "not_confirmed", f"no path spelling, rewrite header or client-address header changed the "
+                             f"HTTP {denied.status} denial of GET {exchange.url}.", confidence=0.7,
+            control_outcome="partial_coverage" if unanswered else "")

@@ -25,7 +25,8 @@ from harness.orchestrator_chain_support import (
     _record_no_applicable_leg,
     _ssti_readback_urls,
 )
-from harness.orchestrator_helpers import log, shape_precondition_legs
+from harness.orchestrator_helpers import (
+    log, names_request_spelling_bypass, shape_precondition_legs)
 from harness.orchestrator_review import universal_header_audit
 # W-16: the single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
@@ -94,6 +95,9 @@ class ChainLegsMixin:
         from harness.validators.toctou_validator import ToctouValidator
         from harness.validators.csrf_validator import CsrfValidator
         from harness.validators.nosql_validator import NosqlValidator
+        from harness.validators.query_injection_validator import QueryInjectionValidator
+        from harness.validators.access_bypass_validator import AccessBypassValidator
+        from harness.validators.graphql_validator import GraphqlValidator, names_graphql
         from harness.validators.race_condition_validator import RaceConditionValidator
         from harness.validators.sqlmap import SqlmapValidator
         from harness.validators.client_trust_validator import ClientTrustValidator
@@ -207,6 +211,14 @@ class ChainLegsMixin:
                               run_context=ns.run_context)
         ns._nosql = NosqlValidator(allowed_hosts=self.allowed_hosts,
                                    run_context=ns.run_context)
+        _qi_cfg = ((self.config.get("validators", {}) or {}).get("query_injection", {}) or {})
+        ns._qinj = QueryInjectionValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context,
+                                           max_sends=int(_qi_cfg.get("max_sends", 140)))
+        ns._abypass = AccessBypassValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
+        ns._graphql = GraphqlValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
+
+        def _leg_on(name: str) -> bool:
+            return ((self.config.get("validators", {}) or {}).get(name) or {}).get("enabled", True) is not False
         _race_cfg = ((self.config.get("validators", {}) or {}).get("race_condition", {}) or {})
         _race = RaceConditionValidator(
             timeout=float(_race_cfg.get("timeout", 15.0)),
@@ -415,7 +427,19 @@ class ChainLegsMixin:
             vc = (finding.get("vulnerability_class") or "")
             low = vc.lower()
             _method = (exchange.method or "GET").upper()
-            if _missing_auth_class(vc, _method):
+            _spelling = names_request_spelling_bypass(low)
+            if _spelling or names_graphql(vc):
+                # Before the access-control and authentication branches: "access control
+                # bypass" replays the denied read itself, not another user's object.
+                leg, name = ((ns._abypass, "access_bypass") if _spelling else (ns._graphql, "graphql"))
+                try:
+                    if _leg_on(name):
+                        await _apply(finding, await ns._cached_validate(
+                            leg, _as_finding(finding, name), exchange, routed_class=name),
+                            name.replace("_", "-"), 0.95, exchange)
+                except Exception:
+                    return
+            elif _missing_auth_class(vc, _method):
                 # Replay the captured read with every credential stripped. This is
                 # not an IDOR/BFLA comparison and needs no second user. An anonymous
                 # payload confirms only for a route declared protected (RV-G R15).
@@ -598,6 +622,24 @@ class ChainLegsMixin:
                         finding,
                         await ns._cached_validate(_sqlmap, _as_finding(finding, "sqli"), exchange, routed_class="sqli"),
                         "sqlmap", 0.95, exchange)
+                except Exception:
+                    log.debug("sqlmap leg failed on %s", exchange.url, exc_info=True)
+                try:
+                    # sqlmap absent, cut short or negative: the harness's own in-band
+                    # differentials test the same inputs over the run transport.
+                    if not finding.get("confirmed") and _leg_on("query_injection"):
+                        await _apply(finding, await ns._cached_validate(
+                            ns._qinj, _as_finding(finding, "sqli"), exchange, routed_class="sqli"),
+                            "query-injection", 0.95, exchange)
+                except Exception:
+                    return
+            elif "ldap" in low or "xpath" in low:
+                try:
+                    _qcls = "ldap_injection" if "ldap" in low else "xpath_injection"
+                    if _leg_on("query_injection"):
+                        await _apply(finding, await ns._cached_validate(
+                            ns._qinj, _as_finding(finding, _qcls), exchange, routed_class=_qcls),
+                            "query-injection", 0.95, exchange)
                 except Exception:
                     return
             elif "nosql" in low or "mongodb injection" in low or "mongo injection" in low:

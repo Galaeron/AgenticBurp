@@ -121,7 +121,7 @@ def shape_consistent(finding_class, exchange) -> bool:
     # and importing it at module top would be circular.
     from harness.orchestrator import (_accepts_xml, _has_url_param, _has_injectable_param,
                               _has_file_shape, _has_redirect_param)
-    if canon in ("sqli", "command_injection", "ssti", "nosql", "xss"):
+    if canon in ("sqli", "command_injection", "ssti", "nosql", "xss", "ldap_injection", "xpath_injection"):
         return _has_injectable_param(exchange)
     if canon == "xxe":
         return _accepts_xml(exchange)

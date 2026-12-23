@@ -1,4 +1,4 @@
-# Current state — 2026-11-26 (earlier states: git history of this file)
+# Current state — 2026-12-23 (earlier states: git history of this file)
 
 ## Branch and base
 - `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
@@ -6,6 +6,9 @@
   chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
   #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
+- `claude/wonderful-gauss-a591kn` (2026-12-23, on `c1d0db3`, no PR): wider detection. Client-call parser,
+  source maps, legs `query_injection` (SQL/LDAP/XPath), `access_bypass`, `graphql`, weak JWT secrets;
+  72 catalog rows. Loopback-verified only: no live target, no model run. See CHANGELOG, NOTES.
 - Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`;
   `.test-work/audit-fix-20261120/PROGRAM.md` and one `<batch>/HANDOFF.md` per batch (main checkout,
   untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
@@ -34,13 +37,9 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- This branch (e1), 2026-11-23: smoke exit 0 (241 tests, coverage gate passed); precondition 74 OK;
-  the 8 new doc checks and 10 neighbouring modules OK (one process each); evaluation_integrity 60 OK.
-  The full suite was not run locally (CI runs it once on the PR).
-- Integration tip `6fe5538c`: a gate run (smoke, precondition, per-module sweep, pytest-native, Java)
-  was in progress when this was written; its result is not recorded here. Per-batch gates are in the
-  HANDOFFs and are reported, not re-run: smoke 182 to 241, precondition 74; Java 417 tests, 0 failures
-  (c3, JDK 17, Gradle 8.7 offline). Historical: PR #30 full suite green on 3.14 (CI).
+- `claude/wonderful-gauss-a591kn`, 2026-12-23: new-leg modules pass; the full sweep was still running (not claimed green).
+- Per-batch gates are in the HANDOFFs (reported, not re-run): Java 417 tests, 0 failures (c3, JDK 17,
+  Gradle 8.7 offline). PR #30 full suite green on 3.14 (CI).
 - #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
   it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.

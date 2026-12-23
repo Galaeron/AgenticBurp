@@ -1,21 +1,27 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-11-26: merge the r11 and principal-audit stack to main
-Branch `ccr-eb5addff-9zxd82` (PR #36) on `integrate/audit-fixes-g-20261124` (PR #35's tip `6031d704`).
+## 2026-12-23: wider detection, from the code of OpenHack, ARTEX, Strix and RedAmon
+Branch `claude/wonderful-gauss-a591kn` on `c1d0db3`. No PR opened (the owner has not asked for one).
 
-Done:
-- CI was green on #31 to #35 (full suite, Java, advisory pip-audit). The main-only
-  `dependency-audit-blocking` job (OPS-1) had never run; pip-audit found 29 known vulnerabilities in
-  8 lock packages. #36 bumps them within mitmproxy 12.3.1's caps and allowlists the four tornado ids
-  fixed only in 6.6+ (mitmproxy caps tornado<=6.5.10; the harness runs mitmdump, no tornado server).
-- Merge order: #31, #32, #33, #34, #35, #36, each retargeted to `main` after the one before merged.
-  The pushes for #33 to #35 fail only the blocking audit job; #36's push is the first that passes it.
+Done (CHANGELOG, "Detection coverage"):
+- Discovery: `js_call_parser.py` (method, query and body names from client calls), `source_maps.py`.
+- Legs: `query_injection` (SQL, LDAP, XPath), `access_bypass`, `graphql`; `jwt_forge` recovers guessable
+  HMAC secrets. Each is reached three ways: `/analyze` registry, engagement `_confirm` + shape legs, and
+  the coverage drive (`harness/test_new_injection_legs_caller.py` covers all three with safe twins).
+- `Check.needs_denied_identity`: the coverage drive skipped denied identities, which made a check of a
+  refusal impossible to run.
+- OpenHack and ARTEX are AGPL-3.0: ideas only, nothing copied.
 
-Next (owner):
-1. Check main's CI on #36's merge commit (full suite and `dependency-audit-blocking`).
-2. The owner decisions #33, #34 and #35 list (CURRENT_STATE.md open work 0 and 1).
-3. Before 2027-01-31: drop or renew the tornado entries in `.github/pip-audit-allowlist.toml`.
+Next:
+1. Owner/live: aim the new legs at an owned target. Everything so far is loopback fixtures; the XPath
+   evidence pair uses an emulated engine (the lxml test skips where lxml is missing).
+2. After a live trial, consider promoting the new class markers from provisional to live
+   (`confirmation_gate.PROVISIONAL_MARKERS` / the live set).
+3. Left out on purpose: prototype pollution (SKL-3: state persists in the target process, needs an owner
+   opt-in), parameter pollution (SKL-4), Host-based reset poisoning (needs a mail sink), CSTI, postMessage.
+4. `WSTG-INJT-03` (verb tampering) still never runs as a denied identity in the coverage drive. Left as is:
+   that leg only records observations and its override probes send POSTs.
 
-Not verified: the full suite on #36 locally (its CI runs it); the clean-machine first run (DOC-3).
+Not verified: any live target or model run; the Java side (no Java change; Gradle not run).
 
 Edit the backlog through `docs/IMPROVEMENT_BACKLOG_ARCHIVE.md`, then `python tools/backlog_index.py --write`.

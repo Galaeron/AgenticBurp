@@ -151,9 +151,9 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
 **Passive (no network):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection).
 
 **Active (gated by `validators.active_enabled`):**
-- **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon, subdomain_takeover
+- **In-band probes:** query_injection (SQL, LDAP, XPath), graphql, access_bypass, ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon, subdomain_takeover
 - **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port
-- **Replay/forge:** jwt_forge, sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
+- **Replay/forge:** jwt_forge (incl. guessable HMAC secrets), sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token
 - **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint)
 - **Cross-identity:** cross_identity (Autorize-style, default OFF, opt-in)

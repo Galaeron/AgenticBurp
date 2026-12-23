@@ -344,6 +344,10 @@ _ACCESS_KEYS = ("idor", "bola", "bfla", "access control", "access_control", "aut
                 "authz", "privilege", "horizontal", "vertical", "tenant", "ownership")
 # (class keys, the missing check, what a successful exploit enables) -- generic per family.
 _CHECKS = (
+    (("ldap",), "LDAP filter escaping (RFC 4515) of {target} before it is placed in a filter",
+     "match directory entries, or pass a login filter, that the input should not select"),
+    (("xpath",), "parameterized XPath variables for {target}, never string concatenation",
+     "read or match XML nodes the query should not select"),
     (("sql", "sqli"), "parameterized queries: bind {target} as data, never as SQL text",
      "read or alter database records through the injected input"),
     (("nosql",), "type and operator validation of {target} before it reaches the query",

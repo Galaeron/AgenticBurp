@@ -51,7 +51,7 @@ from harness.coverage_tracker_tables import (  # noqa: F401
     _LEG_CONFIRMATIONS, _LEG_EXECUTED, _LEG_STATUS, _LEG_STATUS_UNKNOWN, _NO_CAPTURE_CODES,
     _PASSIVE_LEG_CONFIRMATIONS, _PEER_ORDER, _PHASE_TURN, _TRUST, _WRITE_METHODS, _attempt_facts,
     _check_of, _check_queues, _covered_status, _drive_volume, _executed, _fair_cells,
-    _listed_in_compact_ledger, _passive_first, _peer_rank, _principal_of, _reaches, _role_of,
+    _denied, _listed_in_compact_ledger, _passive_first, _peer_rank, _principal_of, _reaches, _role_of,
     _spread_cells, _time_fair_cells, _trust, leg_table_problems, new_attempt_id,
     resume_context_key,
 )

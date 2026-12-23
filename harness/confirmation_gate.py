@@ -175,6 +175,12 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "http method",
     "misconfig",
 
+    # In-band LDAP / XPath injection, denied-read spellings, GraphQL introspection.
+    # Provisional: fixture-verified only.
+    "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
+    "access_control_bypass", "access control bypass",
+    "graphql",
+
     # Rate limiting / lockout absence (rate_limit_validator)
     "rate_limit",
     "rate limit",

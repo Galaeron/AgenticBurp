@@ -276,6 +276,9 @@ _LEG_CONFIRMATIONS = {
     # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
+    # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
+    # GETs, plus captured writes only when the write gates admit them.
+    "query_injection", "access_bypass", "graphql",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
@@ -367,6 +370,15 @@ def _drive_volume(matrix, rows) -> dict:
             "conclusive": sum(bool(row["conclusive"]) for row in rows),
             "driven_not_conclusive": sum(bool(row["fresh_sends"] and not row["conclusive"]) for row in rows),
             "labels": DRIVE_LABELS}
+
+
+def _denied(ident: str, ep: dict, identity_roles: dict[str, str]) -> bool:
+    """Whether the access matrix shows `ident` refused (401/403) at `ep`: its own cell
+    decides, without one its role's."""
+    cell = (ep.get("access_by_principal") or {}).get(ident)
+    status = (cell or {}).get("status") if cell else (ep.get("access") or {}).get(
+        identity_roles.get(ident, ident))
+    return str(status) in ("401", "403")
 
 
 def _reaches(ident: str, ep: dict, identity_roles: dict[str, str]) -> bool:

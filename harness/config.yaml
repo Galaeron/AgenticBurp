@@ -995,6 +995,25 @@ validators:
     enabled: true
     timeout: 10.0
     try_mutating_methods: false
+  # In-band SQL / LDAP / XPath injection: a parser syntax error, or two independent
+  # true/false pairs, on the captured request. Needs no sqlmap. OR conditions go out on
+  # GET only; a captured write is replayed only under allow_mutating_replay and
+  # mutating_ceiling_by_check: {query_injection: 12}. max_sends caps one check.
+  query_injection:
+    enabled: true
+    timeout: 10.0
+    max_sends: 140
+  # Denied GET through another path spelling, X-Original-URL / X-Rewrite-URL or a
+  # claimed loopback address. Confirms only when another configured identity is allowed
+  # to read the path and the answers match; otherwise reports an observation.
+  access_bypass:
+    enabled: true
+    timeout: 10.0
+  # GraphQL introspection plus credential-named fields that need no argument. Queries
+  # go as GET; a POST-only server is asked only under allow_mutating_replay.
+  graphql:
+    enabled: true
+    timeout: 10.0
   # Rate-limit / lockout leg (V4): replays the captured auth request min_attempts
   # times via authorize_burst and confirms "no rate limiting" only if all reach
   # the server un-throttled. Needs validators.max_burst_size >= min_attempts to

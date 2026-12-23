@@ -49,6 +49,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_expiry",
     # R11-8 (b): a token issued before a password change still works after it.
     "session_after_password_change",
+    # query_injection's other two languages (WSTG-INJT-06, -09).
+    "ldap_injection", "xpath_injection",
+    # WSTG-APIT-99: schema introspection and credential fields.
+    "graphql",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -238,6 +242,12 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "missing security header": "missing_headers", "missing http security headers": "missing_headers",
     "missing http security header": "missing_headers",
     "security headers missing": "missing_headers", "missing_security_headers": "missing_headers",
+    "graphql introspection": "graphql", "graphql security": "graphql",
+    "ldap injection": "ldap_injection", "ldap filter injection": "ldap_injection",
+    "xpath injection": "xpath_injection", "xml path injection": "xpath_injection",
+    # access_bypass: a refused read reached by another spelling of the same request.
+    "access control bypass": "bfla", "403 bypass": "bfla", "path normalization bypass": "bfla",
+    "url rewrite bypass": "bfla",
     "bfla": "bfla", "broken function level authorization": "bfla",
     "broken function level authorisation": "bfla", "function level authorization": "bfla",
     "broken function level access control": "bfla",
@@ -282,7 +292,9 @@ def _normalize(text: str) -> str:
 
 
 # The canonical set before the finding-dedup classes were added (legacy fingerprint).
-_LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {"insecure_transport", "missing_headers", "bfla"}
+_LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
+    "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
+    "graphql"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:

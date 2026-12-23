@@ -605,8 +605,8 @@ from harness.categories import GROUPING_CLASSES as _GROUPING_CLASSES  # noqa: E4
 _CANONICAL_SET = frozenset(_CANONICAL_CATEGORIES) | frozenset(_GROUPING_CLASSES)
 # Classes whose identity is the injected input, not the route or object.
 _INPUT_BEARING_CLASSES = frozenset({
-    "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "path_traversal",
-    "xxe", "header_injection", "open_redirect", "ssrf", "file_upload", "deserialization"})
+    "sqli", "nosql", "ldap_injection", "xpath_injection", "xss", "dom_xss", "command_injection",
+    "ssti", "path_traversal", "xxe", "header_injection", "open_redirect", "ssrf", "file_upload", "deserialization"})
 
 
 def issue_id_for(key: tuple) -> str:
@@ -704,17 +704,17 @@ ROOT_CAUSE_VERSION = 1
 # mechanism not listed here leaves the label's class as it is.
 ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     # Injection legs.
-    "sqlmap": ("sqli",), "nosql": ("nosql",), "command_injection": ("command_injection",),
-    "ssti": ("ssti",), "xxe": ("xxe",), "ssrf": ("ssrf",), "path_traversal": ("path_traversal",),
+    "query_injection": ("sqli", "ldap_injection", "xpath_injection"), "graphql": ("graphql", "api_security"),
+    "sqlmap": ("sqli",), "nosql": ("nosql",), "command_injection": ("command_injection",), "ssti": ("ssti",),
+    "xxe": ("xxe",), "ssrf": ("ssrf",), "path_traversal": ("path_traversal",),
     "filter_bypass_validator": ("path_traversal",), "open_redirect": ("open_redirect",),
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
-    "deserialization_validator": ("deserialization",),
-    "deserialization_oob": ("deserialization",),
+    "deserialization_validator": ("deserialization",), "deserialization_oob": ("deserialization",),
     "http_request_smuggling_validator": ("http_request_smuggling",),
     "web_cache_poisoning_validator": ("web_cache_poisoning",),
     # Access control and business rules.
-    "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),
+    "access_bypass": ("bfla", "idor"), "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),
     "write_integrity": ("business_logic", "idor", "bfla", "api_security"),
     "client_trust": ("business_logic",), "business_flow": ("business_logic",),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
