@@ -1,14 +1,14 @@
 # Current state — 2026-12-23 (earlier states: git history of this file)
 
 ## Branch and base
-- `reconciliation-integration` and `claude/wonderful-gauss-a591kn` = `f707d727`: main, the refactor branch (#40),
-  the web UI (#41), #37 and the new detection legs, merged. Four test modules fail there: [NOTES.md](NOTES.md).
-- `claude/unsafe-mode-unfinished` = that plus the autonomous unsafe agent; its new tools have no tests yet.
-- `main` holds #31 to #36, merged 2026-11-26. Owner decisions each PR lists stay open.
+- `claude/practical-volta-vn0xcu` holds every live branch: `main` (`c1d0db35`), PRs #37 to #41, the detection
+  legs taken from OpenHack, ARTEX, Strix and RedAmon, the backlog batches of `claude/web-ui-runs` and the
+  autonomous unsafe agent (mode `auto`). `main` fast-forwards to it. It carries #40's one-way database
+  migration (owner accepted, 2026-12-23): back up `harness/harness_state.db` before the first start.
 - Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
   notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
-- Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
-  `main-checkout-snapshot-20261101` (about 70 files nowhere else; split it per
+- In neither: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
+  `fix/cross-request-main-issues`, `main-checkout-snapshot-20261101` (split it per
   docs/I01_CANDIDATE_MANIFEST_2026-10-17.md) and the `origin/vibe/*` branches.
 - The main checkout (`reconciliation-backlog`) has many uncommitted files, including its own
   `NOTES.md`, `CLAUDE.md`, `AGENTS.md` and `CURRENT_STATE.md`. Leave them; reconcile on merge.
@@ -32,11 +32,10 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- PR #38 `aea0ec6`, 2026-12-10, cloud container, Python 3.13 + Playwright 1.63.0 (the 20 earlier
-  `test_browser_experiments` failures were only the missing Python `playwright` package): smoke 242 OK; precondition 74 OK; full exit 0 (unittest 7727 OK, 8 skipped; pytest 38; testing/ 452 OK; eval 60 OK). CI green.
-  Java (JDK 17, `292c7fb`): clean test shadowJar, 417 tests.
-- #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
-  it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
+- Reconciliation, 2026-12-23, cloud container, Python 3.14.6 with the lock, Playwright 1.63.0: each of the
+  614 `harness/test_*.py` modules in its own process: 609 pass (3 through pytest, 3 on a rerun), 5 fail in this
+  container as they do on `web-ui-runs` (names in NOTES.md). smoke exits 0 (290). native 38, testing/ 453, evaluation 60,
+  precondition 74 OK. ruff, mypy, import rules, error policy OK. Java (JDK 17): `clean test shadowJar`, 278 tests.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
   Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle
@@ -53,7 +52,7 @@
 ## Open work (priority order)
 0. Owner: STATE-1 (decide the ~40 local-only files, move the root to `main`); the decisions #33-#35 list;
    drop the tornado allowlist entries once mitmproxy allows tornado>=6.6.1 (expiry 2027-01-31 fails main's
-   audit); six modules still over ARC-9's limit (#35). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
+   audit). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
 0b. PR #38 owner: review the cookie design (per-session jars gone; test_run_context's cookie test changed);
    injection legs still read 429 as not_confirmed; `cross_identity._blocked` is string-based.
 1. Decisions the audit batches left (each HANDOFF has its own): validators' no-run fallbacks and the no-run
@@ -87,8 +86,7 @@
   enumeration and reset-answer guessing confirm by default; credential substitution is allowed inside
   the coverage drive (`engagement.coverage_identity_substitution`, default on). Writes and bursts stay
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
-- VG-2 (2026-12-08): ARC-9 ceilings raised for the effects declarations only (api_security 1206,
-  cross_identity 1383, exposure_leads 1205). VG-5 to VG-9 built as the guide's decisions say. 2026-12-09:
+- VG-2 (2026-12-08): the ARC-9 ceilings it raised are gone: no module is over 1,200 lines. VG-5 to VG-9 built as the guide's decisions say. 2026-12-09:
   `oracle.read_only_default` ships on; 429/503 is inconclusive; no client keeps a target-set cookie.
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).

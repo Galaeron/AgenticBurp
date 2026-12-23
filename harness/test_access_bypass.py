@@ -9,9 +9,13 @@ from harness import global_throttle
 from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.validators.access_bypass_validator import AccessBypassValidator
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 REPORT = json.dumps({"report": [{"user": f"u{i}", "salary": 1000 + 37 * i} for i in range(12)]})
 SHELL = "<html><head><title>Shop</title></head><body><div id=root></div></body></html>"

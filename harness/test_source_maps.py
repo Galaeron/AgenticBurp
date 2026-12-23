@@ -11,7 +11,11 @@ import yaml
 from harness import crawler, engagement_builder, global_throttle, role_crawl, source_maps
 from harness.orchestrator import Orchestrator
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 SECRET = "sk_live_" + "a1B2c3D4e5F6g7H8"      # built here so no scanner reads it as a key
 OWN = ('// TODO remove the audit export\nfetch(`${API}/api/internal/audit/${id}`);\n'

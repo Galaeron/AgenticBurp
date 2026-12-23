@@ -136,8 +136,8 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `POST /test-plans/{id}/dispatch` | Issue the single-use nonce and the live policy for one Burp-plane run (below) |
 | `POST /validation-results` | Accept a Burp-side validation submission, once, under that nonce (below) |
 | `POST /test-plans/{id}/observations` | Judge what a Burp-plane run observed, record the verdict under that nonce and return it (below) |
-| `POST /unsafe-agent/runs` | Start an unsafe agent run on the acknowledged target, from an earlier run's capture or inline exchanges (unsafe mode only) |
-| `GET /unsafe-agent/runs/{run_id}` | A run's phase, budgets used, pause cause, pending approvals and leads by tier (unsafe mode only) |
+| `POST /unsafe-agent/runs` | Start an unsafe agent run on the acknowledged target, from an earlier run's capture, inline exchanges, or neither (the agent crawls the target) (unsafe mode only) |
+| `GET /unsafe-agent/runs/{run_id}` | A run's phase, budgets used, pause cause, sub-agents, pending approvals and leads by tier (unsafe mode only) |
 | `GET /unsafe-agent/runs/{run_id}/approvals` | The confirmations a run waits on (unsafe mode only) |
 | `POST /unsafe-agent/runs/{run_id}/approvals/{request_id}` | Approve or refuse one confirmation; the actor is the authenticated caller (unsafe mode only) |
 | `POST /unsafe-agent/runs/{run_id}/steer` | Queue an operator note for the run's next turn (unsafe mode only) |
@@ -151,6 +151,8 @@ answers 403 unless `unsafe_mode.enabled: true` is set in `harness/config.local.y
 start and end that cover now, and a request whose target host is that target. Auth comes first (401), and starting
 or resuming a run also needs active traffic enabled. A run whose acknowledgement lapses is cancelled on its next
 request. One run at a time per server; runs live in memory, and a paused run's state file stays in `runs.output_dir`.
+`mode` is `single` (default), `wave`, `parallel` or `auto`; in `auto` an agent may start sub-agents, which share the
+run's one gate, budget, phase and approvals ([USER_MANUAL](docs/USER_MANUAL.md#unsafe-agent-modes-and-tools)).
 A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 400000, `max_sends` 500,
 `wall_clock_seconds` 1800, `recon_steps` 12 by default; any value above zero, no upper bound). `POST /settings`
 `{"unsafe_agent": {"limits": {...}}}` changes them for the next run (logged, and listed in every live run's

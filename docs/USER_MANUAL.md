@@ -261,6 +261,29 @@ capped at `max_park_seconds`. A refused POST, or a request from a check that wri
 or bursts, is not resent; a GET, HEAD or OPTIONS from a read-only check is resent
 once after the park, and a second refusal stands.
 
+### Unsafe agent modes and tools
+
+`mode` is `single` (one agent, the default), `wave` or `parallel` (a fixed set of agents, each with one
+hypothesis) or `auto`: an agent may start others for parts of the work, two levels deep, wait for them and
+message them. Whatever the mode, one gate decides every step, and all agents share the run's budgets, its phase
+and your answers. A run needs no capture: without one the agent crawls the target itself.
+
+| Tool | What it does | Held to |
+|---|---|---|
+| `http_send` | One request to the target | Writes ask you first |
+| `crawl` | Reads the target's pages with GET | No redirect off the target or to a page such as `/logout` |
+| `browse` | Opens a page in a browser and lists its requests | A write the page makes is listed, never sent |
+| `fuzz` | One request with a list of values | One send per value; writes ask once, for the whole list |
+| `run_check` | Runs a coded check on one exchange | Stops at the send budget; on a write it asks first |
+| `callback_url`, `callback_check` | A URL that records a hit, for blind findings | Needs a listener and `validators.oob_callbacks_enabled` |
+| `adopt_session` | Keeps the session a login returned, under a name | The model never sees its value; your own identities cannot be replaced |
+| `site_map`, `read_exchange`, `note`, `todo`, `coverage`, `load_skill` | Read what is known and keep notes | Send nothing |
+
+A lead still becomes a finding only when the harness reproduces it. Approval rules
+(`--approval-rules`) hold for the pages `crawl` and `browse` read and the paths `fuzz` builds, and a path rule
+also covers other spellings of its path (`/%61dmin`, `/a/../admin`).
+After a pause and resume, sessions the agent adopted are gone; it has to log in again.
+
 ### Unsafe agent limits
 
 The unsafe agent (unsafe mode only) stops at its budgets: `unsafe_agent.limits.max_turns` (40),
@@ -494,7 +517,8 @@ tab only), and use:
   shows only the reason and nothing to start; it can never turn unsafe mode on
   (that is `config.local.yaml` only). Otherwise: a start form with the
   acknowledged target (read-only), a capture source (an earlier unsafe agent run
-  of this server, or exchanges pasted as a JSON list), mode, model, and the
+  of this server, exchanges pasted as a JSON list, or none: the agent crawls the
+  target itself), mode, model, and the
   run's limits, prefilled with the server's (a changed value overrides it for
   that run only; any value above 0, no upper bound); a start asks for
   confirmation and shows a refusal verbatim. **Server limits** shows the limits
@@ -503,7 +527,8 @@ tab only), and use:
   lists each change as old -> new and asks; Cancel sends nothing; it posts only
   the changed ones; the server's refusal is shown as sent) and lists every
   change. If the server cannot be read it says so and shows no numbers. The live view (every 2 s) shows
-  status, phase, budgets used / limit, the pause cause, server limit changes made
+  status, phase, budgets used / limit, the pause cause, the sub-agents of a run in
+  mode `auto` with their task and report, server limit changes made
   while it ran (the run keeps its own) and leads by tier
   (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
   Each pending approval is shown in full with its own **Approve** (asks first)

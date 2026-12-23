@@ -46,6 +46,7 @@ from harness.ollama_client import OllamaResult
 from harness.orchestrator import Orchestrator
 from harness.package_registry_checks import (
     PackageRegistryClient, STATUS_SKIPPED_EXTERNAL_DISABLED as REG_SKIPPED)
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 # host -> the service name the telemetry counter must use for it.
 _HOST_SERVICE = {
@@ -283,6 +284,10 @@ class _PrivacyTestBase(unittest.TestCase):
         store._DB_PATH = cls._orig_store_db
         cache._cache = cls._orig_cache
         shutil.rmtree(cls._tmp, ignore_errors=True)
+
+    def setUp(self):
+        # The recorder replaces httpx.AsyncClient, which the run-start marker self-check drives.
+        stub_marker_start_check(self)
 
     def analyze(self, orch: Orchestrator, stub: _StubOllama) -> _Outcome:
         before = _counts()

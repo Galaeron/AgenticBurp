@@ -14,7 +14,11 @@ from pathlib import Path
 from harness import (categories, cvss_profiles, cwe_ids, evidence, report_generator,
                      risk_allocator, sarif_adapter, severity_calibration, store)
 from harness.models import AGENT_AUTHORITY_FIELDS, Finding, HttpExchange, sanitize_agent_finding
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.server_app import make_app, server_of
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 _IDOR_READ = ("IDOR confirmed: changing the path id 'id' returned another account's "
               "protected object to this session")

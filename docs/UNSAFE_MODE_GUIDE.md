@@ -13,20 +13,21 @@ You need: git, Python 3.11 or newer (CI uses 3.14), Docker running, and Ollama w
 
 ## Part 1. Get the code and check it
 
-    git fetch origin claude/unsafe-mode-unfinished
-    git switch claude/unsafe-mode-unfinished
+    git fetch origin main
+    git switch main
+    git pull --ff-only
+
+Back up `harness/harness_state.db` before the first start: this version upgrades it one way, and an older
+version refuses to open it afterwards.
 
 Install and check:
 
     pip install -r harness/requirements.lock
     pip install -e . --no-deps
-    python -m unittest harness.test_unsafe_agent harness.test_unsafe_agent_gate harness.test_unsafe_agent_ops harness.test_unsafe_agent_shell harness.test_server_routes_unsafe_agent harness.test_lead_proof harness.test_unsafe_mode
+    python -m unittest harness.test_unsafe_agent harness.test_unsafe_agent_gate harness.test_unsafe_agent_ops harness.test_unsafe_agent_tools harness.test_unsafe_agent_auto harness.test_unsafe_agent_shell harness.test_server_routes_unsafe_agent harness.test_lead_proof harness.test_unsafe_mode
 
 **Expect:** OK, with one skipped test (the live shell test, Part 4). `test_unsafe_agent_gate` matters most:
 it proves the 501st request is refused when the cap is 500.
-
-Three code-size checks still fail: `test_orchestrator_split_guard`, `test_function_size_ratchet` and
-`test_function_complexity_ratchet`. They come from the merge. Split the long files, or raise the limits as owner.
 
 ## Part 2. First real run: look, do not touch
 
@@ -153,18 +154,12 @@ Do not edit `~/.agenticvibe/egress-proof.json` by hand. It is what keeps these t
 1. Save one capture file: a JSON list with `method`, `url`, `request_headers`, `request_body`,
    `response_status`, `response_headers`, `response_body`.
 2. Restart the lab container before every run, so each starts clean.
-3. On branch `reconciliation-integration` (the old agent), run three times with `--capture` and `--mode single`.
-4. On `claude/unsafe-mode-unfinished`, do the same three runs with the same model, limits and capture.
+3. At commit `f707d727` (the old agent), run three times with `--capture` and `--mode single`, on a copy of
+   the state database made before the upgrade.
+4. On `main`, do the same three runs with the same model, limits and capture.
 5. Compare leads you reproduced by hand, false ones, and requests used. Then repeat with `--mode auto`.
 
 Three runs is a first look, not proof: model results vary between runs.
-
-## Part 6. Before merging it
-
-- Write tests for each new tool, each with a case that must be refused: crawl leaves the target, fuzz goes over
-  budget, a denied write, a sub-agent going over the shared budget, a secret shown in output.
-- Run `python -m harness.suite smoke`, then `python -m harness.suite full`.
-- Update README, `docs/USER_MANUAL.md`, CHANGELOG and `CURRENT_STATE.md`.
 
 ## Clean up
 

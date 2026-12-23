@@ -28,10 +28,14 @@ from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.testing_fixtures.fake_run import bind_run
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import body_encoding
 from harness.validators.client_trust_validator import ClientTrustValidator
 from harness.validators.registry import ValidatorRegistry
 from harness.validators.sequence_validator import SequenceValidator
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 _PRIV_VALUES = {"role": "admin", "roles": "admin", "account_type": "admin", "privilege": "admin"}
 

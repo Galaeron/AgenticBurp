@@ -25,8 +25,12 @@ from unittest.mock import AsyncMock, patch
 
 from harness import engagement_builder, store
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import workflow_misuse_validator as wm
 from harness.workflow_engine import workflow_from_dict
+
+# A run here persists its ledger events; keep them out of the real store.
+setUpModule, tearDownModule = module_temp_store()
 
 TOKENS = {"Bearer alice-token": "alice", "Bearer bob-token": "bob"}
 

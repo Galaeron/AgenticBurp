@@ -11,10 +11,15 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
-### Unsafe agent (unfinished)
+### Unsafe agent
 
 - New mode `auto`: agents may start sub-agents under one shared budget. New tools: crawl, browse, fuzz, coded
   checks on request, notes with a coverage list. A run may start without a capture. Budgets are unchanged.
+- `browse` never sends a write a page makes: it is held and listed, also when the run allows writes. Every read
+  stays on the pinned target and takes one send of the run's budget.
+- The operator's approval rules hold for `crawl`, `browse`, each page they read and each path a `fuzz` builds. A
+  `path_prefix` is compared with the decoded, resolved path, so another spelling of a denied path is denied.
+- The web page and the Burp tab offer mode `auto` and a run without a capture; the web page lists the sub-agents.
 
 ### Detection coverage
 
@@ -187,6 +192,8 @@ unless marked *on*.
 
 ### Upgrade notes
 
+- **The database migrates one way.** The store numbers its schema (`schema_version`); a build older than
+  the database refuses to open it. Back up `harness/harness_state.db` before the first start.
 - **Upgrade the harness and the Burp jar together.** Plan dispatch (ARC-4), the readiness
   call (ARC-8) and the settings call (ARC-15) changed on both sides; an older harness fails
   dispatch with a version hint.
@@ -318,12 +325,16 @@ unless marked *on*.
 
 ### Build, supply chain and tests
 
+- No module is over 1,200 lines: `role_crawl_candidates`, `auth_sequence_checks`, `business_flow_mfa` and
+  `exposure_listing` were split off their owners, with no behaviour change.
+- 16 more test modules use a temporary store; `test_throttle_inconclusive` no longer sits out back-offs.
+- The Burp model tests read one contract, `api/openapi.json`; the unmaintained second copy is gone.
 - VG-3: `test_leg_cross_negatives` runs every live leg against every other leg's
   self-test fixture; a leg that confirms on another class's fixture fails the test.
 - REV-16a (review 2026-12-12): a `lint` CI job runs ruff 0.17.7 (syntax errors, undefined
   names, unused redefinitions; rules in `pyproject.toml`). REV-16b: a per-function size and
   complexity ratchet (`harness/function_complexity_baseline.json`, 118 functions).
-- REV-11: `burp-extension/src/test/resources/harness-openapi.json` is the committed API
+- REV-11: `api/openapi.json` (written by `python -m harness.api_contract`) is the committed API
   contract. `harness/test_api_contract.py` fails on drift, and the Java `ApiContractTest`
   requires every field of the Burp models to exist in the server's schemas.
 - REV-14: deleted the five unwired experimental modules `report_share`, `provider_trace`,
