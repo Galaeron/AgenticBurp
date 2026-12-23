@@ -32,7 +32,6 @@ OVER_LIMIT: dict[str, int] = {
     # Not split yet.
     "browser_driver.py:PlaywrightDriver.visit": 127,
     "browser_driver.py:PlaywrightDriver.spa_views": 138,
-    "config_schema.py:resolve_operating_profile": 103,
     "confirmation_gate.py:apply_confirmation_suppression": 142,
     "orchestrator_review.py:review_captured_exchanges": 105,
     "orchestrator_review.py:_review_captured_exchanges": 148,
