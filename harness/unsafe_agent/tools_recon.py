@@ -14,13 +14,15 @@ https targets and needs no container.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from harness.unsafe_agent.traffic import excerpt, stored_doc
 
-if TYPE_CHECKING:
-    from harness.unsafe_agent.executor import Executor, StepContext
+# executor.Executor and executor.StepContext: the executor imports this module through
+# toolbox, so naming them here would close an import cycle.
+Executor = Any
+StepContext = Any
 
 MAX_PAGES = 80
 DEFAULT_PAGES = 30

@@ -20,15 +20,17 @@ import asyncio
 import json
 from collections import Counter
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 from harness import lead_proof, leads
 from harness.unsafe_agent import http_send
 from harness.unsafe_agent.traffic import excerpt
 
-if TYPE_CHECKING:
-    from harness.unsafe_agent.executor import Executor, StepContext
+# executor.Executor and executor.StepContext: the executor imports this module through
+# toolbox, so naming them here would close an import cycle.
+Executor = Any
+StepContext = Any
 
 MAX_VALUES = 100
 MAX_VALUE_CHARS = 4_000

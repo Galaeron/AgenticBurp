@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-if TYPE_CHECKING:
-    from harness.unsafe_agent.executor import Executor, StepContext
+# executor.Executor and executor.StepContext: the executor imports this module through
+# toolbox, so naming them here would close an import cycle.
+Executor = Any
+StepContext = Any
 
 READ_CHARS = 6_000
 _READ_FIELDS = ("request", "response_headers", "response_body")
