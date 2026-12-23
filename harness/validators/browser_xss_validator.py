@@ -99,7 +99,7 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 class BrowserXssValidator(Validator):
     name = "browser_xss"
     # Engagement-path labels this leg confirms (validators/routing.py).
-    engagement_labels = LabelRule(phrases=("xss", "cross-site scripting", "cross_site"))
+    engagement_labels = LabelRule(phrases=("xss", "cross-site scripting", "cross_site_scripting"))
     finding_classes = {"xss"}
     active = True  # executes payloads in a real browser -- gated by active_enabled
 
