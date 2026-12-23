@@ -61,7 +61,6 @@ OVER_LIMIT: dict[str, int] = {
     "validators/http_request_smuggling_validator.py:HttpRequestSmugglingValidator._test_te_cl": 110,
     "validators/open_redirect_validator.py:OpenRedirectValidator.validate": 113,
     "validators/rate_limit_validator.py:RateLimitValidator.validate": 103,
-    "validators/reflection_context.py:_HtmlState.scan": 101,
     "validators/sequence_validator.py:SequenceValidator.validate_from_read": 140,
     "validators/stored_xss_validator.py:StoredXssValidator.validate": 103,
     "validators/toctou_validator.py:ToctouValidator.validate": 145,
