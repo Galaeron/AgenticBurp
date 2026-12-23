@@ -27,6 +27,7 @@ by the global request throttle throughout.
 """
 from __future__ import annotations
 import hashlib
+import json
 import logging
 import re
 import time
@@ -146,6 +147,26 @@ def _synthesize_body(method: str, path: str) -> tuple[str, str]:
         if any(k in low for k in keywords):
             return body, "application/json"
     return _GENERIC_JSON_BODY, "application/json"
+
+
+_FIELD_VALUES: tuple[tuple[re.Pattern, object], ...] = (
+    (re.compile(r"(?i)e-?mail"), "probe@example.com"),
+    (re.compile(r"(?i)pass(?:word|wd|code)?$|pwd"), "ProbeUser123!"),
+    (re.compile(r"(?i)url|uri|link|website|callback"), "https://example.com/"),
+    (re.compile(r"(?i)date|_at$|(?<=[a-z])At$"), "2024-01-01"),
+    (re.compile(r"^(?:is|has|can|enable|allow)(?:[A-Z_])"), False),
+    (re.compile(r"(?i)(?:^|_)ids?$|(?<=[a-z])Ids?$|qty|quantity|amount|count|price|total"
+                r"|limit|page|offset|number|rating|age$"), 1),
+)
+
+
+def _body_from_fields(names) -> tuple[str, str]:
+    """A JSON body with the field names the application's own script sends for this
+    operation (js_call_parser), each with a plausible placeholder value."""
+    out: dict = {}
+    for name in names:
+        out[name] = next((value for rx, value in _FIELD_VALUES if rx.search(name)), "probe")
+    return json.dumps(out), "application/json"
 
 
 def synthesized_bodies() -> frozenset[str]:
@@ -618,6 +639,8 @@ class RoleCrawlResult:
     # has no slot for.
     cross_role_outcomes: list = field(default_factory=list)
     sensitive_file_evidence: list = field(default_factory=list)  # WL-05: SurfaceResult records
+    # source_maps.exposure_record, one per map path, across every role's crawl.
+    source_maps: list = field(default_factory=list)
     # client_routes.ClientRouteMap: the client-side routes every role's crawl mined
     # (names only). Kept out of to_dict(); build_engagement puts it on the state.
     client_routes: object = None
@@ -641,6 +664,7 @@ class RoleCrawlResult:
             "errors": self.errors,
             "cross_role_outcomes": self.cross_role_outcomes,
             **({"harvest_seeds": dict(self.harvest_seeds)} if self.harvest_seeds else {}),
+            "source_maps": list(self.source_maps),
         }
 
 
@@ -751,6 +775,10 @@ async def crawl_roles(
     # for every principal. GET fields become a query string at replay time;
     # only write methods carry a request body.
     form_templates: dict[tuple[str, str, int], tuple[str, str, str]] = {}
+    # (path, method) -> body field names a client script sends for that operation.
+    script_fields: dict[tuple[str, str], list[str]] = {}
+    script_paths: set[str] = set()     # paths whose methods a client script named
+    server_methods: set[str] = set()   # paths whose methods the server or a form named
     # WL-02: templated path -> the opaque ids (UUID / long hex) it was discovered
     # with, so templating such a path does not change the URL the matrix probes
     # (see _observed_slot_values). First observation wins, deterministically.
@@ -774,6 +802,9 @@ async def crawl_roles(
                     from harness.client_routes import ClientRouteMap
                     result.client_routes = ClientRouteMap()
                 result.client_routes.merge(mined_routes)
+            known_maps = {m.get("path") for m in result.source_maps}
+            result.source_maps.extend(m for m in getattr(cr, "source_maps", None) or []
+                                      if m.get("path") not in known_maps)
             for endpoint in sorted(cr.endpoints):
                 discovered_path, observed_query = _split_discovered_endpoint(endpoint)
                 _remember_observed_ids(urlsplit(endpoint).path or "/", discovered_path)
@@ -785,6 +816,9 @@ async def crawl_roles(
                 _remember_observed_ids(urlsplit(shape.path).path or "/", shape_path)
                 discovered.add(shape_path)
                 path_methods.setdefault(shape_path, set()).add(shape.method.upper())
+                script_paths.add(shape_path)
+                known_fields = script_fields.setdefault((shape_path, shape.method.upper()), [])
+                known_fields.extend(f for f in shape.fields if f not in known_fields)
             for form in getattr(cr, "forms", []):
                 parts = urlsplit(form.action)
                 form_path = _template_ids(parts.path or "/")
@@ -792,6 +826,7 @@ async def crawl_roles(
                 form_method = (form.method or "GET").upper()
                 discovered.add(form_path)
                 path_methods.setdefault(form_path, set()).add(form_method)
+                server_methods.add(form_path)
                 if parts.query:
                     observed_queries.setdefault(form_path, parts.query)
                 form_templates.setdefault(
@@ -860,6 +895,7 @@ async def crawl_roles(
                         _remember_observed_ids(rt.path, tp)
                         discovered.add(tp)
                         if rt.methods:
+                            server_methods.add(tp)
                             path_methods.setdefault(tp, set()).update(
                                 m.upper() for m in rt.methods if m.upper() != "OPTIONS")
                     total_routes += len(sres.routes); total_probes += sres.probes_sent
@@ -887,6 +923,13 @@ async def crawl_roles(
     # surface via safe reads; it never needs to execute the destructive action.
     _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
     write_policy = mutating_policy_reason(run_context)
+    # A script that only writes to a path proves that write, not that the path has no
+    # read. Without the server's own method list, still read an item route known only
+    # through PUT/PATCH/DELETE, and any route whose writes this run may not send.
+    for path in script_paths - server_methods:
+        methods = path_methods[path]
+        if "GET" not in methods and ("POST" not in methods or write_policy):
+            methods.add("GET")
     operations = []
     for path in sorted(discovered):
         for method in _resolve_probe_methods(path_methods.get(path)):
@@ -921,6 +964,7 @@ async def crawl_roles(
         probe_path = _fill_observed_ids(path, observed_ids.get(path))
         for role_index, r in enumerate(roles):
             form_template = form_templates.get((path, probe_method, role_index))
+            named_fields = None
             if form_template:
                 form_body, form_ctype, form_query = form_template
                 if probe_method == "GET":
@@ -932,12 +976,18 @@ async def crawl_roles(
                     req_body, req_ctype = form_body, form_ctype
                     query = form_query
             else:
-                req_body, req_ctype = _synthesize_body(probe_method, path)
+                named_fields = (script_fields.get((path, probe_method))
+                                if probe_method != "GET" else None)
+                req_body, req_ctype = (_body_from_fields(named_fields) if named_fields
+                                       else _synthesize_body(probe_method, path))
                 query = ((observed_queries.get(path) or _synthesize_query(path))
                          if probe_method == "GET" else "")
             # A synthesized body is a guess: say so on the capture, so analysis
-            # does not take its keys for the endpoint's real parameters.
-            body_note = (f"; {PLACEHOLDER_BODY_NOTE}" if req_body and not form_template else "")
+            # does not take its keys for the endpoint's real parameters. Names read
+            # from the application's script are real; only their values are not.
+            body_note = ("" if form_template or not req_body
+                         else "; body field names from the client script, values are placeholders"
+                         if named_fields else f"; {PLACEHOLDER_BODY_NOTE}")
             url = map_._build_url(base_url, probe_path, id_fill)
             if query:
                 url = f"{url}?{query}"

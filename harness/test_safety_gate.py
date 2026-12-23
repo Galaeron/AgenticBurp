@@ -575,6 +575,14 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # no-token write, restore) through the run's gate-routed executor, charged
             # to the check's mutating ceiling and preflighted; it holds no raw client.
             "optimistic_lock_validator.py",
+            # access_bypass: the only reference is a `!= "GET": skipped` guard; its
+            # TypedRequest hardcodes GET.
+            "access_bypass_validator.py",
+            # inband_injection resends the captured method only through the gate-routed
+            # RunContext executor, after checking the check's mutating headroom
+            # (test_inband_injection.test_write_needs_the_ceiling_and_never_widens);
+            # it holds no raw client.
+            "inband_injection_validator.py",
         }
 
         violations = []

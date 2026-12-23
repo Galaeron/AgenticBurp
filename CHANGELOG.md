@@ -11,6 +11,26 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 (`reviews/2026-11-19-principal-audit/`) and its remediation
 batches. The IDs are the audit's; each line names the behaviour that changed.
 
+### Detection coverage
+
+Ideas taken from reading the code of OpenHack, ARTEX, Strix and RedAmon; no code was copied.
+
+- Client JavaScript is read with a call parser (`js_call_parser.py`): template strings, `axios`
+  configs, wrappers and XHR now yield the method, query and body field names as well as the path, and
+  the role crawl seeds script-only routes with them.
+- Exposed source maps (`source_maps.py`) are fetched in scope, their recovered sources are searched for
+  routes and secrets, and the exposure is a low finding (`source_map_probe`).
+- `inband_injection`: SQL, LDAP-filter and XPath injection by a parser syntax error or two true/false
+  pairs, over the run transport. SQL injection no longer depends on sqlmap alone. Rows
+  AV-INJT-SQL-01, AV-INJT-LDAP-01 and AV-INJT-XPATH-01; `query_injection` below compares record sets.
+- `access_bypass` (AV-ATHZ-SPELL-01): a denied GET through another path spelling, a rewrite header or a
+  claimed loopback address. Confirms only against an allowed identity's answer. The coverage drive now
+  keeps the denied identities for such a row (`Check.needs_denied_identity`).
+- `graphql` (AV-APIT-INTRO-01): introspection, and credential-named fields readable without an argument.
+- `jwt_forge` recovers a guessable HMAC secret offline and proves it with one re-signed token.
+- Each new leg has a `validators.<name>.enabled` switch, sends nothing unless `active_enabled` is on, and
+  replays a write only under `allow_mutating_replay` and its per-check ceiling.
+
 ### Borrowed from ARTEX and deep-eye (2026-11-26 to 2026-11-30)
 
 Ideas only, from reads of ARTEX (`acheong08/artex`, `BaaRai/artex`) and `zakirkun/deep-eye`;

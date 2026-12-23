@@ -12,7 +12,7 @@ Pins:
   - negative controls: an id in neither the current list nor the alias table is
     rejected (never silently aliased), and a current WSTG id with no catalog row
     is not mapped onto a neighbouring row;
-  - the requirement manifest still has one requirement per catalog row (38 from
+  - the requirement manifest still has one requirement per catalog row (89: 38 from
     WG-1, the 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
     R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
@@ -20,8 +20,9 @@ Pins:
     INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, workflow misuse's
     AV-BUSL-WORKFLOW-01, graphql-authz's APIT-99, race-unique-otc's
     AV-RACE-UNIQUE-01, AV-OTP-REUSE-01 and AV-REFRESH-REUSE-01, optimistic-lock's
-    AV-BUSL-LOCK-01, and the owner answers' AV-ATHZ-FILTER-01, AV-ATHZ-EXPAND-01 and
-    SESS-04 (2026-12-02): 84).
+    AV-BUSL-LOCK-01, the owner answers' AV-ATHZ-FILTER-01, AV-ATHZ-EXPAND-01 and
+    SESS-04 (2026-12-02), and AV-INJT-SQL-01, AV-INJT-LDAP-01, AV-INJT-XPATH-01,
+    AV-APIT-INTRO-01 and AV-ATHZ-SPELL-01).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -155,6 +156,12 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-MASSASSIGN-02": ("mass_assignment_create", "write_integrity"),
     "AV-WRITE-VALID-01": ("create_validation", "write_integrity"),
     "AV-BUSL-COUPON-01": ("coupon_misuse", "business_flow"),
+    "AV-INJT-SQL-01": ("sqli", "inband_injection"),
+    # The same leg on LDAP filters and XPath, for answers that are not JSON collections.
+    "AV-INJT-LDAP-01": ("ldap_injection", "inband_injection"),
+    "AV-INJT-XPATH-01": ("xpath_injection", "inband_injection"),
+    "AV-APIT-INTRO-01": ("graphql", "graphql"),
+    "AV-ATHZ-SPELL-01": ("idor", "access_bypass"),
     "AV-PWCHANGE-01": ("session_after_password_change", "password_change_session"),
     # qli: JSONPath, OData, Lucene and Cypher (CWE-943); WSTG has no close sub-test.
     "AV-QLI-01": ("query_language_injection", "query_injection"),
@@ -418,7 +425,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 84)
+        self.assertEqual(rep["totals"]["requirements"], 89)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

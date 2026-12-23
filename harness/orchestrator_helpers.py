@@ -144,6 +144,18 @@ def _jwt_identity(node: dict, roles):
     return None
 
 
+def _denied_identity(node: dict, roles):
+    """The identity the access matrix shows refused (401/403) at a node that another
+    identity can read, or None. The most trusted one: it is refused for its role, not for
+    lacking a session."""
+    from harness import worklist_investigator
+    from harness.coverage_tracker import _denied, _principal_of
+    if not node.get("reachable_roles"):
+        return None
+    denied = [r for r in roles if _denied(_principal_of(r), node, {_principal_of(r): r.role})]
+    return max(denied, key=lambda r: worklist_investigator._trust(r.role), default=None)
+
+
 def _is_state_changing(exchange: HttpExchange) -> bool:
     return (exchange.method or "GET").upper() in ("POST", "PUT", "PATCH", "DELETE")
 
@@ -441,6 +453,40 @@ def _has_2fa_step_shape(exchange: HttpExchange) -> bool:
     return bool(_MFA_MARKERS.search(loc) or _MFA_MARKERS.search(body))
 
 
+_DIRECTORY_INPUT = re.compile(
+    r"(?i)(?:^|[_\W])(?:uid|cn|dn|ou|ldap|directory|dept|department|employee|staff|username|user"
+    r"|login|group|member|people|person)(?:$|[_\W])")
+_XML_INPUT = re.compile(r"(?i)xpath|xml|\bnode\b|xquery")
+
+
+def _query_language_classes(exchange: HttpExchange) -> list[str]:
+    """LDAP / XPath legs an injectable exchange warrants: by the names in its path and
+    parameters, or by what its answer says. Every other input still gets both checks from
+    the coverage drive; here they would cost a sweep on every parameter of every route."""
+    from harness.validators.injection_targets import param_targets
+    names = " ".join([urlsplit(exchange.url or "").path, *(p for _, p in param_targets(exchange))])
+    answer = (exchange.response_body or "")[:4000]
+    out = []
+    if _DIRECTORY_INPUT.search(names) or re.search(r"(?i)\bldap\b|objectClass|\bdc=", answer):
+        out.append("ldap_injection")
+    if _XML_INPUT.search(names) or answer.lstrip().startswith("<?xml") or "xpath" in answer.lower():
+        out.append("xpath_injection")
+    return out
+
+
+def _is_graphql_request(exchange: HttpExchange) -> bool:
+    from harness.validators.graphql_validator import is_graphql_request
+    return is_graphql_request(exchange)
+
+
+def names_request_spelling_bypass(low: str) -> bool:
+    """A finding class that names the denied-read bypass access_bypass tests."""
+    text = low.replace("_", " ").replace("-", " ")
+    return "traversal" not in text and any(term in text for term in (
+        "access control bypass", "403 bypass", "401 bypass", "path normalization",
+        "path normalisation", "url rewrite", "forced browsing"))
+
+
 def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url: str,
                             id_fill: str = "1", *, gate=None) -> list[tuple[str, HttpExchange]]:
     """The proactive confirmation legs an endpoint's shape warrants, as
@@ -448,6 +494,7 @@ def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url:
 
       - object-scoped GET            -> cross-identity replay (idor)
       - JWT-carrying protected GET   -> jwt-forge (seeded from a JWT-bearing role)
+      - GET one identity reads and another is refused -> access-bypass, as the refused one
       - XML-accepting request body   -> xxe (OOB)
       - URL-shaped param present      -> ssrf (OOB)
       - query/body parameter present -> SQL injection plus other injection legs
@@ -490,6 +537,10 @@ def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url:
     if jid is not None and method == "GET":
         legs.append(("jwt", worklist_investigator._seed_exchange(
             base_url, node, dict(jid.headers or {}), id_fill)))
+    refused = _denied_identity(node, roles)
+    if refused is not None and method == "GET":
+        legs.append(("access_control_bypass", worklist_investigator._seed_exchange(
+            base_url, node, dict(refused.headers or {}), id_fill)))
     if _accepts_xml(exchange):
         legs.append(("xxe", exchange))
     if _has_url_param(exchange):
@@ -500,9 +551,12 @@ def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url:
     # adds no unconfirmed noise, just cost.
     if _has_injectable_param(exchange):
         legs.append(("sqli", exchange))
+        legs.extend((cls, exchange) for cls in _query_language_classes(exchange))
         legs.append(("command_injection", exchange))
         legs.append(("ssti", exchange))
         legs.append(("xss", exchange))
+    if _is_graphql_request(exchange):
+        legs.append(("graphql", exchange))
     if _has_file_shape(exchange):
         legs.append(("path_traversal", exchange))
     if _has_redirect_param(exchange):
@@ -596,6 +650,22 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
         out.append(Finding(
             vulnerability_class="xss", confidence=0.3, severity="high",
             summary=f"XSS precondition: injectable parameter on {exchange.url}",
+            evidence="", suggested_test="", basis="derived"))
+        for cls in _query_language_classes(exchange):
+            out.append(Finding(
+                vulnerability_class=cls, confidence=0.3, severity="high",
+                summary=f"{cls} precondition: directory- or XML-shaped input on {exchange.url}",
+                evidence="", suggested_test="", basis="derived"))
+    if _is_graphql_request(exchange):
+        out.append(Finding(
+            vulnerability_class="graphql", confidence=0.3, severity="low",
+            summary=f"GraphQL precondition: {exchange.url} takes GraphQL operations",
+            evidence="", suggested_test="", basis="derived"))
+    if (exchange.response_status in (401, 403)
+            and (exchange.method or "GET").upper() == "GET"):
+        out.append(Finding(
+            vulnerability_class="access_control_bypass", confidence=0.3, severity="high",
+            summary=f"Denied-read precondition: {exchange.url} answers HTTP {exchange.response_status}",
             evidence="", suggested_test="", basis="derived"))
     if _has_file_shape(exchange):
         out.append(Finding(

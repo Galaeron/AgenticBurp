@@ -223,6 +223,10 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "otp_reuse", "refresh_token_reuse",
         # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
         "lost_update",
+        # Like sqli's siblings nosql and ssti: no dedicated rule yet.
+        "ldap_injection", "xpath_injection",
+        # An introspection finding has a rule through its graphql_introspection tag only.
+        "graphql",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

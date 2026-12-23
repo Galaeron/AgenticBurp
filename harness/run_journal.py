@@ -270,6 +270,7 @@ def discovery_payload(state, rc, roles) -> dict:
             "idor_findings": list(getattr(rc, "idor_findings", None) or []),
             "withheld_operations": list(getattr(rc, "withheld_operations", None) or []),
             "discovery_bounds": list(getattr(rc, "discovery_bounds", None) or []),
+            "source_maps": list(getattr(rc, "source_maps", None) or []),
         },
     }
 
@@ -290,6 +291,7 @@ def restore_discovery(payload: dict, roles):
         idor_findings=list(stored.get("idor_findings") or []),
         withheld_operations=list(stored.get("withheld_operations") or []),
         discovery_bounds=list(stored.get("discovery_bounds") or []),
+        source_maps=list(stored.get("source_maps") or []),
         identity_probes=[])
     state = EngagementState.from_dict(payload["state"])
     moved = rekey_captures(state, payload.get("identities") or {}, roles)

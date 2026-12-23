@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
+from harness.js_call_parser import client_calls
+
 # A path segment charset conservative enough to avoid swallowing code, but
 # permissive enough for real routes incl. template-literal placeholders
 # (`/user/${id}` -> normalized to `/user/{id}` below).
@@ -114,9 +116,15 @@ _FETCH_METHOD = re.compile(
 class CallShape:
     method: str
     path: str  # normalized
+    # Top-level names of the body object the script sends, when it is a literal. Not
+    # part of the identity: the same call with and without readable fields is one shape.
+    fields: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict:
-        return {"method": self.method, "path": self.path}
+        out: dict = {"method": self.method, "path": self.path}
+        if self.fields:
+            out["fields"] = list(self.fields)
+        return out
 
 
 def extract_call_shapes(body: str) -> list[CallShape]:
@@ -124,10 +132,28 @@ def extract_call_shapes(body: str) -> list[CallShape]:
     reconstructed and replayed. Deduplicated; methods uppercased. A plain
     `fetch("/x")` with no options object is intentionally NOT emitted here (it
     lands in extract_endpoints as a GET-shaped path already) -- this focuses on
-    the forms that pin down a specific, replayable method."""
+    the forms that pin down a specific, replayable method. The exception is a path
+    the script also writes to: its plain read is then emitted as a GET, because a
+    caller that knows a path's methods stops assuming GET."""
     if not body:
         return []
     shapes: set[CallShape] = set()
+    # First, so a shape that carries body field names is the one the set keeps.
+    named: dict[CallShape, tuple[str, ...]] = {}
+    plain_reads: set[str] = set()
+    for call in client_calls(body):
+        norm = _normalize(call.path)
+        if not _looks_like_endpoint(norm):
+            continue
+        if call.method == "GET":
+            plain_reads.add(norm)
+        elif call.method:
+            shape = CallShape(call.method, norm)
+            known = named.get(shape, ())
+            named[shape] = known + tuple(f for f in call.fields if f not in known)
+    shapes |= {CallShape(s.method, s.path, names) for s, names in named.items()}
+    written = {s.path for s in shapes}
+    shapes |= {CallShape("GET", path) for path in plain_reads & written}
     for rx, method_first in ((_VERB_CALL, True), (_OPEN_CALL, "arg"), (_FETCH_METHOD, False)):
         for m in rx.finditer(body):
             if method_first is True:
@@ -275,6 +301,17 @@ def extract_endpoints(body: str, base_url: str = "") -> ExtractedEndpoints:
             norm = _normalize(p)
             out.same_origin_paths.add(norm)
             out.from_request_calls.add(norm)
+
+    # 1b. the calls whose URL is an expression (templates, a host variable, an options
+    # object), which the literal-only form above cannot read.
+    for call in client_calls(body):
+        norm = _normalize(call.path)
+        if _looks_like_endpoint(norm):
+            out.same_origin_paths.add(norm)
+            out.from_request_calls.add(norm)
+            shape = _query_shape(call.query)
+            if shape:
+                out.paths_with_query.add(f"{norm}?{shape}")
 
     # 2. every quoted path-shaped literal.
     for m in _QUOTED_PATH.finditer(body):

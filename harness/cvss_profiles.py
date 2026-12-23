@@ -180,6 +180,7 @@ PROFILES: dict[str, Profile] = {
                  ac_basis="class default: a race leg needs a timing window"),
     # -- exposure and configuration ----------------------------------------------------
     "info_disclosure": _p("L", "N", "N", _LNN),
+    "graphql": _p("L", "N", "N", _LNN, note="schema introspection or a readable credential field"),
     "metrics_exposure": _p("L", "N", "N", _LNN),
     "missing_headers": _p("N", "L", "N", _NLN, ui="R"),
     "crypto": _p("L", "N", "N", _LNN, ac="H",

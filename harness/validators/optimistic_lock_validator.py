@@ -66,6 +66,7 @@ from urllib.parse import urlsplit
 from harness import guardrails, scope_lock
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .base import Validator, ValidationResult
 from .send_failures import attach_guardrail, ceiling_guardrail, refusal_guardrail
 
@@ -183,6 +184,7 @@ class OptimisticLockValidator(Validator):
     mechanism_class = FINDING_CLASS
     finding_classes = set(FINDING_CLASSES)
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,

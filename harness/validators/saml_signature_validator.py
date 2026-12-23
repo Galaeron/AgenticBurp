@@ -44,6 +44,7 @@ from harness.saml_surface import (
     acs_post_fields, assertion_facts, assertion_span, decode_saml_message,
     encode_saml_message, strip_signatures, subject_identifiers,
 )
+from . import effects as fx
 from .base import Validator, ValidationResult
 
 FINDING_CLASS = "saml_signature_bypass"
@@ -164,6 +165,7 @@ class SamlSignatureValidator(Validator):
         "saml signature not verified", "saml assertion signature bypass", "saml",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):

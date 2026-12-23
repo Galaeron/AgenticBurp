@@ -81,6 +81,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .base import Validator, ValidationResult
 from .send_failures import ceiling_guardrail
 
@@ -411,6 +412,7 @@ class IdentityDriftValidator(Validator):
                        "identity drift", "email normalization", "email normalisation",
                        "duplicate account registration", "account takeover via email normalization"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
                  mail_domains=(), max_variants: int = MAX_VARIANTS_DEFAULT):

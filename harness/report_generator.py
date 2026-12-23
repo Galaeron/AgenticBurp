@@ -70,6 +70,8 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "csrf": "Require a per-session, unpredictable CSRF token on all state-changing requests, validated server-side.",
     "file_upload": "Validate file type by content (not extension/Content-Type alone), store uploads outside the web root, and serve them without execute permissions.",
     "nosql": "Validate and sanitize input types before passing to NoSQL query operators; reject operator-shaped input ($ne, $gt, etc.) from untrusted fields.",
+    "ldap_injection": "Escape filter metacharacters in user input (RFC 4515: * ( ) \\ NUL) with the LDAP library's own escaping function before building a search filter, and allowlist the expected characters.",
+    "xpath_injection": "Bind user input as XPath variables (or use a precompiled query) instead of concatenating it into the expression, and allowlist the expected characters.",
     "command_injection": "Avoid shell invocation with user-controlled input entirely; use parameterized subprocess APIs and strict allowlisting if shell use is unavoidable.",
     "ssti": "Avoid passing user input directly into template rendering; use a logic-less template engine or sandbox template execution.",
     "open_redirect": "Validate redirect targets against an allowlist of known-safe destinations rather than accepting arbitrary URLs.",

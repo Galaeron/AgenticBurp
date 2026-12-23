@@ -280,6 +280,17 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                  note="Real headless-browser script-execution proof for reflected/generic XSS. "
                       "See xss_reflected_context above (Java-only) for why this is kept as its "
                       "own entry rather than merged with reflection_context_validation."),
+    _python_only("inband_injection", "inband_injection",
+                 note="In-band SQL, LDAP-filter and XPath injection: a parser syntax error or two "
+                      "independent true/false pairs on the captured request. Java's "
+                      "sql_injection case hands over to sqlmap; no Java case for LDAP or XPath."),
+    _python_only("access_bypass", "access_bypass",
+                 note="A denied GET through another path spelling, a rewrite header or a claimed "
+                      "loopback address, compared with an allowed identity's answer. GET-only; "
+                      "no Java case."),
+    _python_only("graphql_introspection", "graphql",
+                 note="GraphQL introspection and credential-named fields read without a required "
+                      "argument. Never sends a mutation; no Java case."),
     _python_only("verb_tamper", "verb_tamper",
                  note="HTTP-method access-control bypass (safe read-only-method subset); "
                       "no Java case."),

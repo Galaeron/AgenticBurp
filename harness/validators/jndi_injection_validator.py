@@ -46,6 +46,7 @@ import harness.collaborator as _collab
 from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from . import effects as fx
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from .command_injection_validator import _wait_for_any
 from .injection_targets import (PARTIAL_COVERAGE, coverage_note, mutate, param_targets,
@@ -177,6 +178,7 @@ class JndiInjectionValidator(Validator):
                        "jndi_lookup_injection", "log4shell", "log4j", "log4j injection",
                        "log4j jndi injection", "cve-2021-44228"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  collaborator=None, run_context=None, oob_callbacks_enabled: bool = True,

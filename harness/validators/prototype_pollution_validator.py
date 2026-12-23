@@ -55,6 +55,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .base import Validator, ValidationResult
 from .send_failures import ceiling_guardrail
 
@@ -145,6 +146,7 @@ class PrototypePollutionValidator(Validator):
         "proto pollution", "__proto__ pollution", "object prototype pollution",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "2"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,

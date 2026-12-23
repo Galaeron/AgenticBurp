@@ -61,6 +61,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .authz_id_variants import account_ids, endpoint_budget, settings as _settings
 from .base import ValidationResult, Validator
 
@@ -172,6 +173,7 @@ class AuthzReadsValidator(Validator):
     mechanism_class = HEADER_CLASS
     finding_classes = set(_HEADER_TOKENS) | {"authz_reads"} | set(ROW_CHECKS)
     active = True
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0, config: dict | None = None,
                  ownership=None, run_context=None):

@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 
 from harness import guardrails
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .base import ValidationResult, Validator
 from .send_failures import attach_guardrail, ceiling_guardrail
 from .business_flow_support import (
@@ -166,6 +167,7 @@ class OneTimeCredentialValidator(Validator):
     name = LEG
     finding_classes = FINDING_CLASSES
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts=None, run_context=None, burst_size: int = BURST_DEFAULT,

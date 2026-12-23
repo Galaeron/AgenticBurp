@@ -395,6 +395,18 @@ def _is_graphql_endpoint(endpoint: dict) -> tuple[bool, str]:
         return False, "not a GraphQL endpoint (/graphql, /gql)"
     return True, "a GraphQL endpoint: its queries' object authorization can be tested"
 
+def _is_denied_get(endpoint: dict) -> tuple[bool, str]:
+    if not _is_get(endpoint)[0]:
+        return False, "not a GET endpoint"
+    if any(str(v) in ("401", "403") for v in (endpoint.get("access") or {}).values()):
+        return True, "a role is denied (401/403) a read, so another spelling can be tested"
+    return False, "no role is denied (401/403) this read"
+
+def _is_graphql(endpoint: dict) -> tuple[bool, str]:
+    from harness.validators.graphql_validator import _PATH
+    if _PATH.search(endpoint.get("path") or ""):
+        return True, "GraphQL-named path"
+    return False, "not a GraphQL endpoint"
 
 def _is_authed_get(endpoint: dict) -> tuple[bool, str]:
     if not _is_get(endpoint)[0]:
@@ -470,6 +482,10 @@ class Check:
     # row where the caller's account or privilege can change the verdict. Set in
     # one place, `_CALLER_INDEPENDENT_CHECKS` below the catalog.
     caller_independent: bool = False
+    # True when the check tests a REFUSAL, so the identity to send as is one the access
+    # matrix shows denied. Without it the driver would skip exactly those identities as
+    # "did not reach this endpoint" and the check could never run.
+    needs_denied_identity: bool = False
 
     def applies(self, endpoint: dict) -> tuple[bool, str]:
         """Deterministic applicability + the rationale for WHY it applies or doesn't.

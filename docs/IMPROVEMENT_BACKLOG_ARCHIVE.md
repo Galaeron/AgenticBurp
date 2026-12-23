@@ -5158,6 +5158,9 @@ non-negotiables at the top of this file apply.
   extension handling (CONF-03), feature flags (CONF-15), session puzzling (SESS-08), concurrent
   sessions (SESS-11), weak cryptographic primitives (CRYP-04).
 - **Reopen when:** a corpus or live run shows a missed finding of that class.
+- **2026-12-23 (owner asked for wider detection):** LDAP (INJT-06), XPath (INJT-09) and GraphQL
+  introspection (APIT-99) now have legs: `inband_injection`, `graphql`. Fixture-verified only, no live
+  target. The other classes listed here are still open.
 
 **Considered, not filed:** search-engine recon (INFO-01), network scanning (CONF-01) and file
 permissions (CONF-09) are out of reach by design. Default-credential guessing (ATHN-02) conflicts

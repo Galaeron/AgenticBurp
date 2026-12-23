@@ -99,7 +99,8 @@ class ChainCoverageMixin:
                                                          route_inventory=lambda: list(ns.state.endpoints)),
                     "csrf": CsrfValidator(allowed_hosts=self.allowed_hosts,
                                            run_context=ns.run_context),
-                    "nosql": ns._nosql,
+                    "nosql": ns._nosql, "inband_injection": ns._inband,
+                    "access_bypass": ns._abypass, "graphql": ns._graphql,
                     "file_upload": FileUploadValidator(allowed_hosts=self.allowed_hosts,
                                                          run_context=ns.run_context),
                 }

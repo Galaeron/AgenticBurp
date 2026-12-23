@@ -72,6 +72,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from harness import graphql_document as gql
 from harness import guardrails, identity_compare, scope_lock
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .authz_id_variants import SendBudget
 from .base import ValidationResult, Validator
 from .send_failures import attach_guardrail, ceiling_guardrail
@@ -355,6 +356,7 @@ class GraphQLAuthzValidator(Validator):
                        "insecure_direct_object_reference", "graphql idor", "graphql_idor",
                        "graphql bola", "graphql_bola"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0, config: dict | None = None,
                  ownership=None, run_context=None):

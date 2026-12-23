@@ -58,8 +58,10 @@ class PlaceholderBodyPromptTests(unittest.TestCase):
         cr = CrawlResult(base_url="http://shop.test/")
         cr.call_shapes.append(CallShape("POST", "/api/widgets"))
         result = _crawl(cr)
-        self.assertEqual(len(result.captured), 1)
-        exchange = HttpExchange(**result.captured[0])
+        # The path is also read with GET; the guess under test is the write's body.
+        writes = [c for c in result.captured if c["method"] == "POST"]
+        self.assertEqual(len(writes), 1)
+        exchange = HttpExchange(**writes[0])
         self.assertEqual(json.loads(exchange.request_body), {"name": "probe", "value": "probe"})
         self.assertTrue(request_body_is_placeholder(exchange))
         prompt = _prompt_seen_by_agent(exchange)

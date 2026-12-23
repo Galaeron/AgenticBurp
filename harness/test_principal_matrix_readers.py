@@ -261,9 +261,12 @@ class CoverageIdentityByPrincipalTests(unittest.TestCase):
         driven = []
 
         async def run_leg(identity, method, path, check):
-            driven.append((identity, method, path))
+            # A check of the refusal itself is the one kind that runs as a denied
+            # principal (Check.needs_denied_identity).
+            (refusal if check.needs_denied_identity else driven).append((identity, method, path))
             return _RecordedLeg()
 
+        refusal = self.refusal_legs = []
         asyncio.run(coverage_tracker.build_coverage_driven(state, roles, run_leg, budget=500))
         return state, driven
 
@@ -289,6 +292,8 @@ class CoverageIdentityByPrincipalTests(unittest.TestCase):
                 reacher = roles[1].name
                 bob_legs = [d for d in driven if d[0] == "bob" and d[2] == _ORDERS]
                 self.assertEqual(bob_legs, [], f"{len(bob_legs)} leg(s) scheduled as the denied bob")
+                self.assertEqual({d[0] for d in self.refusal_legs if d[2] == _ORDERS},
+                                 {"anonymous", "bob"}, "only the refused principals")
                 self.assertTrue([d for d in driven if d[0] == reacher and d[2] == _ORDERS],
                                 f"the reaching principal {reacher!r} got no legs (control)")
 

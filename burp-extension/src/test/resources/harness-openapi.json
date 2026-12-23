@@ -611,6 +611,18 @@
       "title": "Basis",
       "type": "string"
      },
+     "calibration": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Calibration"
+     },
      "case_id": {
       "default": "",
       "title": "Case Id",

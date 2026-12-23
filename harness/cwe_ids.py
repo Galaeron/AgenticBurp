@@ -78,6 +78,9 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                  "('Path Traversal')", _A01),
     "open_redirect": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),
     "csrf": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    # Schema introspection and credential fields readable without authorization.
+    "graphql": CweRef(200, "Exposure of Sensitive Information to an Unauthorized Actor",
+                      _A01),
     "info_disclosure": CweRef(200, "Exposure of Sensitive Information to an Unauthorized Actor",
                               _A01),
     # exposure_leads' metrics leg: an unauthenticated read of internal metrics.

@@ -24,6 +24,8 @@ SMOKE_MODULES = (
     # GAP-2: race (BUSL-05), NoSQL (INJT-05.6) and CORS (CLNT-07) loopback legs.
     'harness.test_oracle_gaps_race', 'harness.test_oracle_gaps_nosql',
     'harness.test_cors_transport',
+    # In-band SQL/LDAP/XPath injection, GraphQL and denied-read spellings.
+    'harness.test_inband_injection', 'harness.test_graphql_validator', 'harness.test_access_bypass',
     # GAP-4: the harness safety properties (coverage_manifest._SAFETY_EVIDENCE).
     'harness.test_live_safety_loopback',
 )

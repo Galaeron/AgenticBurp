@@ -61,7 +61,7 @@ from harness.volatile_params import stable_url
 
 # Validators whose verdict depends on the request shape, not on a particular value.
 SHAPE_KEYED = frozenset({
-    "sqlmap", "command_injection", "ssti", "xxe", "nosql",
+    "sqlmap", "command_injection", "ssti", "xxe", "nosql", "inband_injection",
     "header_injection_validator", "verbose_error_validator",
 })
 # Tool scans that test EVERY parameter of the request whatever parameter the finding

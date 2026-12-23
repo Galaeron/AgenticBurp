@@ -139,6 +139,7 @@ PER_PARAMETER_LOCATIONS = {
     "ssti": frozenset({"query", "body_form", "body_json"}),
     "command_injection": frozenset({"query", "body_form", "body_json"}),
     "sqlmap": frozenset({"query", "body_form", "path"}),
+    "inband_injection": frozenset({"query", "body_form", "body_json", "path"}),
     "open_redirect": frozenset({"query", "body_form", "body_json"}),
     "ssrf": frozenset({"query", "body_form", "body_json"}),
     "browser_xss": frozenset({"query", "route", "page", "segment"}),

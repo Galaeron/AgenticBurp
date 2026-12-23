@@ -48,6 +48,7 @@ import secrets
 
 from harness import guardrails
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from .send_failures import burst_guardrail, ceiling_guardrail, refusal_guardrail
 from .cross_identity_validator import _auth_signature, _source_identity
 from .write_integrity_support import (
@@ -112,6 +113,7 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
     name = LEG
     finding_classes = FINDING_CLASSES
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts=None, run_context=None, restore_routes=(),

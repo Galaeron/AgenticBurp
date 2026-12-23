@@ -29,6 +29,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from harness import global_throttle
+from harness import source_maps as _source_maps
 from harness.client_routes import ClientRouteMap
 from harness.feature_workflow import FormAction, extract_forms
 from harness.js_endpoint_extractor import extract_endpoints, extract_call_shapes, CallShape
@@ -77,6 +78,8 @@ class CrawlResult:
     call_shapes: list[CallShape] = field(default_factory=list)
     suppressed_navigation: set[str] = field(default_factory=set)  # observed state-changing-looking links
     errors: list[str] = field(default_factory=list)
+    # source_maps.exposure_record for every map found, referenced, inline or guessed.
+    source_maps: list[dict] = field(default_factory=list)
     # Client-side routes and the parameters they read (client_routes.py), mined from
     # every HTML page and script fetched. Names only; kept out of to_dict().
     client_routes: ClientRouteMap = field(default_factory=ClientRouteMap)
@@ -98,6 +101,7 @@ class CrawlResult:
             ],
             "suppressed_navigation": sorted(self.suppressed_navigation),
             "external_urls": sorted(self.external_urls),
+            "source_maps": list(self.source_maps),
             "errors": self.errors,
         }
 
@@ -163,6 +167,122 @@ async def crawl(
         from harness.run_context import transport_for
         _tt, _owned = transport_for(None, allowed_hosts=allowed_hosts or [],
                                     active_mode=True, timeout=timeout)
+
+    async def fetch(norm_url: str) -> tuple[str, str] | None:
+        """(body, final URL) of one GET, or None with the reason in result.errors."""
+        try:
+            if run_context is not None:
+                from harness.run_context import TypedRequest
+                # The session's headers are attached per hop, and only to its
+                # own origin; sending them here too would carry them across
+                # an in-scope cross-origin redirect hop's first request.
+                session = run_context.sessions.get(session_ref)
+                session_names = {k.lower() for k in (session.headers if session else {})}
+                request_headers = {k: v for k, v in headers.items()
+                                   if k.lower() not in ("authorization", "cookie", "proxy-authorization")
+                                   and k.lower() not in session_names}
+                await global_throttle.acquire()
+                outcome = await run_context.executor().execute(
+                    TypedRequest("GET", norm_url, headers=request_headers),
+                    capability="crawler", session_ref=session_ref)
+                if not outcome.ok:
+                    result.errors.append(f"{norm_url}: {outcome.outcome}")
+                    return None
+                body = outcome.body or ""
+                final_url = outcome.final_url or norm_url
+            else:
+                await global_throttle.acquire()
+                outcome = await _tt.send_creds("GET", norm_url, capability="crawler",
+                                               headers=headers, max_redirects=5)
+                if not outcome.ok:
+                    result.errors.append(f"{norm_url}: {outcome.outcome}")
+                    return None
+                body = outcome.body or ""
+                final_url = outcome.final_url or norm_url
+        except httpx.HTTPError as e:
+            result.errors.append(f"{norm_url}: {e.__class__.__name__}")
+            return None
+        return body, final_url
+
+    def absorb(body: str, norm_url: str, final_url: str, is_script: bool) -> None:
+        """Record every endpoint, call shape and client route one text names."""
+        found = extract_endpoints(body, norm_url)
+        # The generic extractor sees href values before the anchor-specific
+        # suppression below. Filter them here too, otherwise `/logout` is
+        # still promoted into role_crawl's probe list and destroys the very
+        # authenticated session the later form probes depend on.
+        safe_paths = set()
+        for found_path in found.same_origin_paths:
+            candidate_path = urlsplit(found_path).path or "/"
+            if _DESTRUCTIVE_NAVIGATION.search(candidate_path):
+                result.suppressed_navigation.add(found_path)
+            else:
+                safe_paths.add(found_path)
+        result.endpoints |= safe_paths
+        # A query-bearing literal or link keeps its parameter names, so the role
+        # crawl records the input shape (/redirect?to=, ...?current=) with the path.
+        result.endpoints |= {
+            p for p in found.paths_with_query
+            if not _DESTRUCTIVE_NAVIGATION.search(urlsplit(p).path or "/")}
+        result.external_urls |= found.external_urls
+        result.from_request_calls |= {
+            p for p in found.from_request_calls
+            if not _DESTRUCTIVE_NAVIGATION.search(urlsplit(p).path or "/")
+        }
+        try:
+            if is_script:
+                result.client_routes.mine_script(body)
+            elif "<" in body[:4096]:
+                result.client_routes.mine_html(body, final_url)
+                result.client_routes.mine_script(body)   # inline scripts
+        except Exception as exc:  # route mining never sinks the crawl
+            result.errors.append(f"{norm_url}: client route mining failed: {type(exc).__name__}")
+        known_shapes = set(result.call_shapes)
+        for shape in extract_call_shapes(body):
+            if shape not in known_shapes and not _DESTRUCTIVE_NAVIGATION.search(shape.path):
+                result.call_shapes.append(shape)
+                known_shapes.add(shape)
+
+    # (script URL, its sourceMappingURL or None), for the source-map pass at the end.
+    scripts: list[tuple[str, str | None]] = []
+
+    async def read_source_maps() -> None:
+        """Recover original sources from the scripts' maps. Runs after the crawl on what
+        is left of max_pages, so maps never displace a page nor exceed the caller's cap."""
+        sent = guesses = 0
+        cap = min(_source_maps.MAX_MAPS, max_pages - result.pages_fetched - result.scripts_mined
+                  - result.discovery_files_fetched)
+        # Named maps first: an unreferenced one is only a conventional name.
+        for script_url, ref in sorted(scripts, key=lambda s: s[1] is None):
+            script_path = urlsplit(script_url).path
+            if ref is not None and _source_maps.is_inline(ref):
+                path, text = script_path, _source_maps.decode_inline(ref)
+            else:
+                url = _source_maps.map_url(script_url, ref)
+                if (url is None or url in seen or sent >= cap
+                        or not _host_allowed(url, allowed_hosts)):
+                    continue
+                if ref is None:
+                    if guesses >= _source_maps.MAX_GUESSES:
+                        continue
+                    guesses += 1
+                seen.add(url)
+                sent += 1
+                errors = len(result.errors)
+                fetched = await fetch(url)
+                if fetched is None:
+                    if ref is None:
+                        del result.errors[errors:]   # a guessed name is no failed page
+                    continue
+                path, text = urlsplit(url).path, fetched[0]
+            smap = _source_maps.parse(text)
+            if smap is None:
+                continue
+            result.source_maps.append(_source_maps.exposure_record(
+                path, script_path, smap, inline=ref is not None and _source_maps.is_inline(ref)))
+            for _name, content in smap.contents:
+                absorb(content, script_url, script_url, True)
+
     try:
         while (queue and result.pages_fetched + result.scripts_mined
                + result.discovery_files_fetched < max_pages):
@@ -174,78 +294,15 @@ async def crawl(
             if not _host_allowed(norm_url, allowed_hosts):
                 continue
 
-            try:
-                if run_context is not None:
-                    from harness.run_context import TypedRequest
-                    # The session's headers are attached per hop, and only to its
-                    # own origin; sending them here too would carry them across
-                    # an in-scope cross-origin redirect hop's first request.
-                    session = run_context.sessions.get(session_ref)
-                    session_names = {k.lower() for k in (session.headers if session else {})}
-                    request_headers = {k: v for k, v in headers.items()
-                                       if k.lower() not in ("authorization", "cookie", "proxy-authorization")
-                                       and k.lower() not in session_names}
-                    await global_throttle.acquire()
-                    outcome = await run_context.executor().execute(
-                        TypedRequest("GET", norm_url, headers=request_headers),
-                        capability="crawler", session_ref=session_ref)
-                    if not outcome.ok:
-                        result.errors.append(f"{norm_url}: {outcome.outcome}")
-                        continue
-                    body = outcome.body or ""
-                    final_url = outcome.final_url or norm_url
-                else:
-                    await global_throttle.acquire()
-                    outcome = await _tt.send_creds("GET", norm_url, capability="crawler",
-                                                   headers=headers, max_redirects=5)
-                    if not outcome.ok:
-                        result.errors.append(f"{norm_url}: {outcome.outcome}")
-                        continue
-                    body = outcome.body or ""
-                    final_url = outcome.final_url or norm_url
-            except httpx.HTTPError as e:
-                result.errors.append(f"{norm_url}: {e.__class__.__name__}")
+            fetched = await fetch(norm_url)
+            if fetched is None:
                 continue
-
-            found = extract_endpoints(body, norm_url)
-            # The generic extractor sees href values before the anchor-specific
-            # suppression below. Filter them here too, otherwise `/logout` is
-            # still promoted into role_crawl's probe list and destroys the very
-            # authenticated session the later form probes depend on.
-            safe_paths = set()
-            for found_path in found.same_origin_paths:
-                candidate_path = urlsplit(found_path).path or "/"
-                if _DESTRUCTIVE_NAVIGATION.search(candidate_path):
-                    result.suppressed_navigation.add(found_path)
-                else:
-                    safe_paths.add(found_path)
-            result.endpoints |= safe_paths
-            # A query-bearing literal or link keeps its parameter names, so the role
-            # crawl records the input shape (/redirect?to=, ...?current=) with the path.
-            result.endpoints |= {
-                p for p in found.paths_with_query
-                if not _DESTRUCTIVE_NAVIGATION.search(urlsplit(p).path or "/")}
-            result.external_urls |= found.external_urls
-            result.from_request_calls |= {
-                p for p in found.from_request_calls
-                if not _DESTRUCTIVE_NAVIGATION.search(urlsplit(p).path or "/")
-            }
-            try:
-                if is_script:
-                    result.client_routes.mine_script(body)
-                elif "<" in body[:4096]:
-                    result.client_routes.mine_html(body, final_url)
-                    result.client_routes.mine_script(body)   # inline scripts
-            except Exception as exc:  # route mining never sinks the crawl
-                result.errors.append(f"{norm_url}: client route mining failed: {type(exc).__name__}")
-            known_shapes = set(result.call_shapes)
-            for shape in extract_call_shapes(body):
-                if shape not in known_shapes and not _DESTRUCTIVE_NAVIGATION.search(shape.path):
-                    result.call_shapes.append(shape)
-                    known_shapes.add(shape)
+            body, final_url = fetched
+            absorb(body, norm_url, final_url, is_script)
 
             if is_script:
                 result.scripts_mined += 1
+                scripts.append((final_url, _source_maps.reference(body)))
                 if depth < max_depth:
                     for match in _MODULE_SRC.finditer(body):
                         dependency = urljoin(final_url, match.group(1))
@@ -375,6 +432,7 @@ async def crawl(
                         if link.split("#", 1)[0] not in seen:
                             queue.append((link, depth + 1, False))
 
+        await read_source_maps()
     finally:
         if _owned is not None:
             await _owned.aclose()

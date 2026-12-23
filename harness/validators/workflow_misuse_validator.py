@@ -64,6 +64,7 @@ from harness.workflow_engine import (
     Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
     bind_template, execute_workflow, workflow_from_dict,
 )
+from . import effects as fx
 from .base import Validator, ValidationResult
 
 log = logging.getLogger(__name__)
@@ -716,6 +717,7 @@ class WorkflowMisuseValidator(Validator):
     name = LEG
     finding_classes = {FINDING_CLASS}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts=None, run_context=None):

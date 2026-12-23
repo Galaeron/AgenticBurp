@@ -79,7 +79,7 @@ MUTATING_LEGS = frozenset({
     "password_change_session", "auth_sequence"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
-    "query_injection", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
+    "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
     "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
 # Kept equal to the legs' own constants by test_guardrails.

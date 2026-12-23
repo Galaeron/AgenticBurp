@@ -57,6 +57,7 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from harness import global_throttle, guardrails
 from harness.control_outcome import CONTROL_HELD, CONTROL_NOT_RUN, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
+from . import effects as fx
 from . import query_injection_grammar as g
 from .base import ValidationResult, Validator
 from .injection_targets import (QUERY, coverage_note, guessed_body, mutate, param_targets,
@@ -157,6 +158,7 @@ class QueryInjectionValidator(Validator):
         "cypher injection", "search query injection", "filter expression injection",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0,

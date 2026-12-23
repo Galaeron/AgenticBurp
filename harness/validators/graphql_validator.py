@@ -1,0 +1,229 @@
+"""GraphQL endpoint checks (WSTG-APIT-99): introspection, credential fields, batching.
+
+Only the model prompt covered GraphQL. This leg asks the endpoint for its schema and
+reads the answer. Queries go as GET first (`?query=`), which any gate admits; a server
+that takes only POST is asked that way when the run may send writes, because the gate
+counts every POST as one. The leg never sends a mutation.
+
+Confirmed when the endpoint returns its own `__schema` with object types. That is low
+severity on its own. It is raised to high when a read-only query with no required
+argument, chosen from that schema, returns a non-empty value of a field whose name is a
+credential (password, secret, token, api key, private key). Values are never quoted.
+Accepting a batch of operations in one request is reported as evidence, not as a flaw.
+"""
+from __future__ import annotations
+
+import json
+import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from harness import global_throttle
+from harness.models import Finding, HttpExchange
+from . import effects as fx
+from .base import ValidationResult, Validator
+from .injection_targets import replay_headers
+
+INTROSPECTION = (
+    "{__schema{queryType{name}mutationType{name}types{kind name fields{name "
+    "args{name type{kind}defaultValue}type{kind name ofType{kind name ofType{kind name "
+    "ofType{kind name}}}}}}}}")
+_PATH = re.compile(r"(?i)(?:^|/)(?:graphi?ql|gql|graph)(?:/|$)")
+_OPERATION = re.compile(r"^\s*(?:(?:query|mutation|subscription|fragment)\b[^{]*)?\{")
+_CREDENTIAL = re.compile(
+    r"(?i)^(?:.*_)?(?:password|passwd|pwd|password_?hash|hashed_?password|secret|client_?secret"
+    r"|api_?key|private_?key|access_?token|refresh_?token|reset_?token|auth_?token|otp_?secret"
+    r"|totp_?secret|token)$")
+_MAX_FIELD_QUERIES = 5
+
+
+def names_graphql(vulnerability_class: str | None) -> bool:
+    """A class about the GraphQL endpoint itself. "GraphQL SQL injection" and "GraphQL
+    IDOR" name another flaw on that endpoint, and belong to that flaw's own check."""
+    from harness.categories import canonicalize
+    low = (vulnerability_class or "").lower()
+    return canonicalize(low) == "graphql" or ("graphql" in low and "introspection" in low)
+
+
+def is_graphql_request(exchange: HttpExchange) -> bool:
+    """A GraphQL-named path, or a captured `query` that is GraphQL syntax."""
+    parts = urlsplit(exchange.url or "")
+    if _PATH.search(parts.path):
+        return True
+    query = dict(parse_qsl(parts.query)).get("query", "")
+    if not query:
+        try:
+            doc = json.loads(exchange.request_body or "")
+        except (TypeError, ValueError):
+            return False
+        doc = doc[0] if isinstance(doc, list) and doc else doc
+        query = doc.get("query") if isinstance(doc, dict) else ""
+    return isinstance(query, str) and bool(_OPERATION.match(query)) and query.rstrip().endswith("}")
+
+
+def _document(body: str | None):
+    try:
+        return json.loads(body or "")
+    except (TypeError, ValueError):
+        return None
+
+
+def schema_of(body: str | None) -> dict | None:
+    doc = _document(body)
+    data = doc.get("data") if isinstance(doc, dict) else None
+    schema = data.get("__schema") if isinstance(data, dict) else None
+    types = schema.get("types") if isinstance(schema, dict) else None
+    if not isinstance(types, list) or not any(
+            isinstance(t, dict) and t.get("kind") == "OBJECT" and t.get("fields") for t in types):
+        return None
+    return schema
+
+
+def _named_type(ref) -> tuple[str, str]:
+    while isinstance(ref, dict) and ref.get("ofType"):
+        ref = ref["ofType"]
+    return ((ref.get("kind") or "", ref.get("name") or "") if isinstance(ref, dict) else ("", ""))
+
+
+def _fields(schema: dict, name: str) -> list[dict]:
+    for t in schema.get("types") or []:
+        if isinstance(t, dict) and t.get("name") == name:
+            return [f for f in t.get("fields") or [] if isinstance(f, dict) and f.get("name")]
+    return []
+
+
+def credential_queries(schema: dict) -> list[tuple[str, tuple[str, ...]]]:
+    """(root query field, credential field names of the type it returns), for root
+    fields callable without a required argument."""
+    out = []
+    for f in _fields(schema, (schema.get("queryType") or {}).get("name") or "Query"):
+        required = [a for a in f.get("args") or [] if isinstance(a, dict)
+                    and (a.get("type") or {}).get("kind") == "NON_NULL" and a.get("defaultValue") is None]
+        kind, returned = _named_type(f.get("type"))
+        if required or kind != "OBJECT":
+            continue
+        # A field that itself needs an argument, or returns an object, cannot be
+        # selected bare; names only, so nothing else is fetched.
+        names = tuple(sub["name"] for sub in _fields(schema, returned)
+                      if _CREDENTIAL.match(sub["name"]) and _named_type(sub.get("type"))[0] == "SCALAR"
+                      and not sub.get("args"))
+        if names:
+            out.append((f["name"], names[:6]))
+    return out[:_MAX_FIELD_QUERIES]
+
+
+def _filled(value, names: tuple[str, ...]) -> set[str]:
+    """The credential fields that hold a non-empty value anywhere under `value`."""
+    if isinstance(value, list):
+        return set().union(*(_filled(v, names) for v in value[:200])) if value else set()
+    if isinstance(value, dict):
+        return {k for k, v in value.items() if k in names and isinstance(v, str)
+                and v.strip("*xX•. ")}
+    return set()
+
+
+class GraphqlValidator(Validator):
+    name = "graphql"
+    finding_classes = {"graphql", "graphql introspection", "graphql_introspection",
+                       "graphql-introspection", "graphql security"}
+    mechanism_class = "graphql"
+    active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
+
+    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
+        self.allowed_hosts = allowed_hosts or []
+        self.timeout = timeout
+        self.run_context = run_context
+
+    def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
+        return names_graphql(finding.vulnerability_class)
+
+    def _result(self, status, summary, **extra) -> ValidationResult:
+        return ValidationResult(self.name, status, "graphql", summary=summary,
+                                mechanism_classes=("graphql", "graphql_introspection", "api_security"),
+                                **extra)
+
+    async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        ctx = self.run_context
+        if ctx is None:
+            return self._result("skipped", "GraphQL queries need a run context")
+        if not is_graphql_request(exchange):
+            return self._result("skipped", "the captured request is not a GraphQL operation")
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        session_ref, headers = bind_session(ctx, replay_headers(exchange))
+        headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+        parts = urlsplit(exchange.url)
+        endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        case_ref = getattr(finding, "finding_id", "") or ""
+
+        async def execute(request):
+            await global_throttle.acquire()
+            return await ctx.target_transport().execute(
+                request, capability=self.name, session_ref=session_ref, case_ref=case_ref,
+                max_redirects=0)
+
+        async def ask(payload, method):
+            if method == "GET":
+                return await execute(TypedRequest(
+                    "GET", f"{endpoint}?{urlencode({'query': payload})}", headers=headers))
+            body = json.dumps(payload if isinstance(payload, list) else {"query": payload})
+            return await execute(TypedRequest(
+                "POST", endpoint, headers={**headers, "Content-Type": "application/json"}, body=body))
+
+        control = await ask("{__typename}", "GET")
+        method, answer = "GET", await ask(INTROSPECTION, "GET")
+        schema = schema_of(answer.body) if answer.ok else None
+        if schema is None:
+            posted = await ask(INTROSPECTION, "POST")
+            if posted.executed and posted.ok:
+                method, answer = "POST", posted
+                schema = schema_of(posted.body)
+            elif not posted.executed:
+                return self._result(
+                    "skipped", f"GET introspection returned no schema (HTTP {answer.status}) and a POST "
+                               f"was refused by the run ({posted.outcome}); a server that takes only POST "
+                               f"needs validators.allow_mutating_replay")
+        if schema is None:
+            doc = _document(answer.body)
+            speaks = isinstance(doc, dict) and ("errors" in doc or "data" in doc)
+            if not answer.ok or not speaks:
+                return self._result("skipped", f"the endpoint did not answer as GraphQL (HTTP {answer.status})")
+            return self._result("not_confirmed", f"introspection is refused at {endpoint} "
+                                                 f"(HTTP {answer.status}, no __schema).", confidence=0.7)
+
+        objects = [t for t in schema["types"] if isinstance(t, dict) and t.get("kind") == "OBJECT"
+                   and not str(t.get("name")).startswith("__")]
+        mutations = _fields(schema, (schema.get("mutationType") or {}).get("name") or "")
+        leaked, attack, tried = [], answer, 0
+        for root, names in credential_queries(schema):
+            tried += 1
+            out = await ask("{%s{%s}}" % (root, " ".join(names)), method)
+            doc = _document(out.body) if out.ok else None
+            data = doc.get("data") if isinstance(doc, dict) else None
+            hit = _filled(data.get(root), names) if isinstance(data, dict) else set()
+            if hit:
+                leaked.append(f"{root}{{{', '.join(sorted(hit))}}}")
+                attack = out
+        evidence = (f"{method} introspection returned {len(objects)} object types and "
+                    f"{len(mutations)} mutations"
+                    + (f" ({', '.join(m['name'] for m in mutations[:8])})" if mutations else "") + ".")
+        if tried:
+            evidence += (f" {tried} read-only credential-field quer{'y' if tried == 1 else 'ies'} sent; "
+                         + (f"values returned by {'; '.join(leaked)} (withheld)." if leaked
+                            else "none returned a value."))
+        if method == "POST":
+            batch = await ask([{"query": "{__typename}"}] * 2, "POST")
+            batched = _document(batch.body) if batch.ok else None
+            if isinstance(batched, list) and len(batched) == 2:
+                evidence += " Batched operations are accepted, so a per-request rate limit does not count them."
+        summary = (f"GraphQL returns stored credentials at {endpoint}: {'; '.join(leaked)}" if leaked else
+                   f"GraphQL introspection is enabled at {endpoint}: the whole schema is readable")
+        result = self._result("confirmed", summary, confirmed=True, confidence=0.95,
+                              severity="high" if leaked else "low", evidence=evidence)
+        result.attack_artifact_id = attack.artifact_id or ""
+        if attack is not answer:
+            result.baseline_artifact_id = answer.artifact_id or ""
+            result.control_artifact_ids = (control.artifact_id,) if control.artifact_id else ()
+        else:
+            result.baseline_artifact_id = control.artifact_id or ""
+        return result
