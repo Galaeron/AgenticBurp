@@ -224,6 +224,11 @@ class _ReportMixin:
                 reason = "missing_capture"
             else:
                 reason = "prerequisite_unmet"
+            # G1: the guardrail that held this cell back (readiness, or the leg's own
+            # refusal under leg_precondition_unmet); None when it is not one.
+            guardrail = (None if conclusive or credit is not None else
+                         disposition.get("guardrail") if disposition and not ready else
+                         getattr(self, "leg_guardrails", {}).get(key))
             rows.append({"identity": ident, "endpoint": ep, "check": cid,
                          "discovered": True, "captured": captured,
                          "confirmation": getattr(check, "confirmation", None),
@@ -240,12 +245,14 @@ class _ReportMixin:
                          "referenced": bool(cell.referenced_attempts),
                          "conclusive": bool(conclusive), "resumed": key in self.reused,
                          "terminal_reason": reason, "detail": cell.reason,
+                         "guardrail": guardrail,
                          **({"covered_by": credit["identity"]} if credit is not None else {})})
         ledger = {"counts": {stage: sum(bool(row[stage]) for row in rows) for stage in
                              ("discovered", "captured", "shape_applicable", "implemented", "eligible",
                               "queued", "attempted", "sent", "fresh_sent", "referenced", "conclusive",
                               "resumed")}, "cells": rows}
         ledger["drive"] = _drive_volume(self.matrix, rows)
+        ledger["guardrails"] = _guardrail_groups(rows)
         if not compact:
             return ledger
         kept, omitted = [], {}
@@ -312,6 +319,17 @@ class _ReportMixin:
             self.on_checkpoint(self.checkpoint())
         except Exception as e:
             _ct.log.warning("coverage checkpoint callback failed: %s", e)
+
+
+def _guardrail_groups(rows) -> list[dict]:
+    """G1: the rows a guardrail held back, grouped by setting; example endpoints
+    redacted as the run handoff redacts its paths."""
+    from harness import guardrails, run_handoff
+
+    def example(row):
+        method, _, path = str(row.get("endpoint") or "").partition(" ")
+        return f"{method} {run_handoff._redacted_path(path)}".strip()
+    return guardrails.group_rows(rows, example_of=example)
 
 
 from harness import coverage_tracker as _ct  # noqa: E402

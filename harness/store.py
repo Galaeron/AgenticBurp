@@ -114,7 +114,7 @@ from harness.store_proofs import (  # noqa: E402
     persist_proof_record, _proof_row_to_dict, proofs_for_case, best_proof_for_case,
     EVIDENCE_BLOB_UNREDACTED_POLICY, UnredactedEvidenceError, evidence_blob_redaction_status,
     put_evidence_blob, iter_evidence_blobs, get_evidence_blob, evidence_blob_resolves,
-    proofs_for_run,
+    proofs_for_run, BLOB_RESOLVED, BLOB_MISSING, BLOB_HASH_MISMATCH, read_evidence_blob,
 )
 from harness.store_ledger import (  # noqa: E402
     persist_ledger_event, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK, iter_ledger_chain_rows,

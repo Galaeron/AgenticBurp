@@ -352,6 +352,11 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                     "unproven_records": sum(not (r.get("confirmed") and r.get("proof_status") == "resolved") for r in rows),
                     "scoreboard_mapping": "not supplied", "issue_counts": accounting['counts'],
                     "issue_units": count_units(rows)}
+                # cvss-calibration: CVSS and calibration of this run's confirmed rows
+                # (report metadata; the run's own severities are untouched).
+                from harness.severity_calibration import job_summary
+                if (severity := job_summary(rows, srv.config)) is not None:
+                    job["result"]["severity_calibration"] = severity
                 job["status"] = "done"
                 _finish_manifest("done", result=job["result"])
             except asyncio.CancelledError:

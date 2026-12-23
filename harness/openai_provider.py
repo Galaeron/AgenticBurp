@@ -14,7 +14,7 @@ import time
 import httpx
 
 from harness.ollama_client import OllamaResult
-from harness import security
+from harness import llm_recorder, security
 
 log = logging.getLogger("harness.openai_provider")
 
@@ -52,6 +52,7 @@ class OpenAiProvider:
             "temperature": temperature,
             "response_format": {"type": "json_object"},
         }
+        llm_recorder.note(messages=payload["messages"])   # no-op unless recorded
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -73,6 +74,7 @@ class OpenAiProvider:
                    "outcome": "error", "wall_ms": (time.monotonic() - started) * 1000.0}
         try:
             content = body["choices"][0]["message"]["content"]
+            llm_recorder.note(reply=content)
             data = json.loads(content)
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
             error = ProviderCallError("openai returned an unparseable response")

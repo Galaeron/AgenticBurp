@@ -11,6 +11,155 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 (`reviews/2026-11-19-principal-audit/`) and its remediation
 batches. The IDs are the audit's; each line names the behaviour that changed.
 
+### Borrowed from ARTEX and deep-eye (2026-11-26 to 2026-11-30)
+
+Ideas only, from reads of ARTEX (`acheong08/artex`, `BaaRai/artex`) and `zakirkun/deep-eye`;
+plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
+`deep-eye-borrow-20261129/`, one HANDOFF.md per batch. Off by default unless marked *on*.
+
+- Coverage drive worker pool: `engagement.coverage_drive_workers` (1 = the former loop); timing,
+  state, write and browser legs run alone. Also fixes two session-refresh races in TargetTransport.
+- Click exploration in the SPA crawl (`driver_capture.click_explore`): bounded, denylisted controls
+  never clicked, click-fired writes held; click recipes reach the stored XSS read-back.
+- *On*: the iterative agent frames harness refusals as policy, fences target and request text with
+  a per-probe nonce, and fits every prompt to the model's window (`stop_reason: context_window`).
+- *On*: every evidence blob read re-verifies its sha256; the app map and leads name unresolved ones.
+- `transport.backoff`, `max_in_flight_per_origin` and `identification`: a 429/503 pauses the origin
+  (Retry-After honoured), bodiless GET/HEAD/OPTIONS retried, an assessment User-Agent on listed
+  origins only (`Security-Assessment`).
+- JS bundle API harvesting (`driver_capture.api_harvest`): lazy chunks fetched, API paths and
+  call-site inputs extracted, GET candidates probed; rejects seed SurfaceDiscovery.
+- Model-call recorder (`ollama.record`): one redacted, capped JSONL record per call per run.
+- New legs: SAML signature acceptance (WSTG-ATHN-12, CWE-347), server-side prototype pollution
+  (WSTG-INJT-22, CWE-1321) and a DNS-only JNDI lookup check (WSTG-INJT-11, CWE-917;
+  `validators.jndi_injection.enabled: false`). The SAML and prototype legs also need
+  `allow_mutating_replay` and a per-check ceiling.
+- *On*: CWE ids in issue exports, the Markdown report and SARIF (`harness/cwe_ids.py`).
+- Tests: test_idle_review cancels on an event, not a 1.2 s delay; test_report_generator no longer
+  leaks its store path into later modules; the LDAP listener tests accept a Windows connection abort.
+- Follow-ups (2026-11-30): JNDI `modes` may add a detection-only `ldap` listener
+  (`collaborator.ldap_port`; bind success and noSuchObject only); prototype pollution tries
+  `constructor.prototype` after a clean `__proto__` negative (ceiling now >= 5); with an engagement
+  bound, model-call recordings live under `harness/engagements/<key>/llm-recordings/` and close
+  exports and removes them; the engagement export format is `sqlite-snapshot-v2`.
+- Fixed, *on*: anonymous sends no longer keep cookies past their own call. One run-wide jar made
+  later anonymous sends (cross_identity's anonymous baseline, the missing-auth replay, the anonymous
+  writer and crawl) ride a session an earlier answer set; flows that need shared anonymous cookies
+  opt in with `anonymous_cookie_flow()`. Earlier anonymous-control results may need re-measuring.
+
+### What the guardrails kept from being tested (2026-12-02)
+
+Owner request: make clear to the tester when something was not tested because of a guardrail.
+Plan and handoffs: `.test-work/guardrail-visibility-20261202/`. Sends, verdicts and gate
+decisions are unchanged. A held check reads "not tested", never as a negative.
+
+- `harness/guardrails.py` gives every hold a code, the setting that would allow it, and what
+  turning it on does:
+  - codes: `active_disabled`, `check_disabled`, `mutating_replay_off`, ceiling missing, too low
+    or reached, `burst_limit`, `owner_flag`, `scope`, `target_policy`, `run_budget`,
+    `destination_blocked`, `hard_deny`;
+  - the unlock text always names `harness/config.local.yaml`.
+- Where the hold is recorded:
+  - readiness (`capability_for_check`), with "off in config" now told apart from "not registered";
+  - the safety gate's decisions and the transport's refused sends;
+  - each leg's own refusals: 41 legs and the shared send helpers.
+- A test fails any validator that reads a guardrail setting without reporting through
+  `guardrails`.
+- Where the tester sees it:
+  - a run-start preflight lists what the configuration will keep from running, with no traffic;
+  - the coverage ledger rows and the job result get grouped `guardrails`;
+  - the run handoff lists them first;
+  - leads name the setting;
+  - *on*: a report section, "Not tested because of guardrails (not a negative result)"
+    (`reporting.guardrail_section: true`).
+- Owner answers (2026-12-02):
+  - callbacks off (`validators.oob_callbacks_enabled`) has its own code, `callbacks_disabled`,
+    in the preflight, at readiness (JNDI) and in the ssrf, xxe, jndi and command-injection
+    results;
+  - verb_tamper with `try_mutating_methods` off keeps its safe-method verdict, but names the
+    held PUT/PATCH/DELETE cases as an `owner_flag`, and the preflight lists them.
+- Tests: the TOTP reuse tests run on one fake clock (a 2-second step rolled over on the Windows
+  runner), and the JNDI LDAP tests pick a port free for both TCP and UDP.
+
+### Strix logic checks (2026-12-01)
+
+Ideas only, from Strix's race, business-logic, IDOR, GraphQL and auth skills; each one is a
+deterministic leg with a held control, sending only through TargetTransport and the safety gate.
+Plan: `.test-work/strix-logic-20261201/PLAN.md`, one HANDOFF.md per batch. Everything new is off
+by default; writes also need `allow_mutating_replay` and an explicit `mutating_ceiling_by_check`
+entry. Fixture-verified only: no batch has had a live run.
+
+- *On*, **session fixation** (correctness fix): a rotated session id alone is no longer a held
+  control. After login the leg replays the pre-login id (F1), then tries adoption of a made-up id
+  set before login, by cookie or URL parameter (F2). URL session ids are masked in the gate's log.
+- **Synchronised bursts** (`transport.burst_sync: gather`, unchanged by default): `last_byte`
+  (HTTP/1.1, every copy held at its final byte) and `single_packet` (HTTP/2) inside
+  TargetTransport, with the same scope, gate, budget and pins as a single send.
+- **Workflow misuse** on declared workflows (AV-BUSL-WORKFLOW-01, CWE-841;
+  `validators.workflow_misuse`): skip, repeat and switch-principal variants judged by an
+  `end_state` read-back, after positive and prefix controls.
+- **Read-only authorization** (`validators.authz_reads`): trusted identity headers
+  (AV-ATHN-HDR-01, CWE-290), hidden owner filters on collections, duplicated or retyped ids on
+  reads (in idor_read and cross_identity), and `expand`/`include`/`fields` parameters.
+- **Uniqueness race** (AV-RACE-UNIQUE-01, CWE-362; `validators.uniqueness_race`): N creates with
+  one fresh unique value sent together behind a sequential-duplicate control; every object deleted
+  and verified gone.
+- **One-time credential reuse** (`validators.one_time_credential`): a TOTP code used twice or by
+  concurrent sessions (AV-OTP-REUSE-01, CWE-294) and a rotated refresh token presented again
+  (AV-REFRESH-REUSE-01, CWE-613), on run-owned identities. A server that revokes the token family
+  is named as a positive property.
+- **Unenforced optimistic locking** (AV-BUSL-LOCK-01, CWE-362, class `lost_update`;
+  `validators.optimistic_lock`): a stale `If-Match` or version field accepted after a newer write,
+  judged by read-back and restored to the snapshot.
+- **GraphQL object-level authorization** (WSTG-APIT-99, class `idor`; `validators.graphql_authz`):
+  replay as another identity, id swap (relay ids re-encoded) and an alias batch, on query operations
+  only. A POSTed query stays MUTATING unless the owner sets `query_as_read: true` (off).
+- **Encoding parity** (`validators.encoding_parity`): a write that `sequence`, `write_integrity` or
+  `client_trust` saw refused as JSON is retried as form or multipart after a parity control, judged
+  by the owning check's own read-back and restore.
+- Fixed: a cancelled run could keep sending. anyio's TCP connect swallowed a cancel that landed
+  while its happy-eyeballs group was closing; every run client now connects through a cancel-safe
+  backend (`run_context_destination._CancelSafeBackend`). This was the cause of test_idle_review's
+  intermittent CI failures.
+
+### Borrowed from Strix (2026-11-30)
+
+These are ideas only, from a read of `usestrix/strix` (`aa66dc2`). There Strix's LLM applies
+them; here each one is a deterministic harness rule. Plans are in
+`.test-work/strix-borrow-20261130/`, with one HANDOFF.md per batch. All of it is off by default
+unless marked *on*.
+
+- **Query-language injection** (`validators.query_injection.enabled: false`). New catalog rows:
+  WSTG-INJT-06 (LDAP, CWE-90), WSTG-INJT-09 (XPath, CWE-643) and AV-QLI-01 (JSONPath, OData,
+  Lucene and Cypher, CWE-943).
+  - Each input gets a balanced always-true and always-false pair per grammar family and quote
+    style. Verdicts compare the identities of the records returned, never status or length.
+  - The same string with its quotes swapped for letters is the held control. If it also widens
+    the results, the finding is refuted as a fuzzy search.
+  - A parser error alone is a LEAD.
+- **Email and account identity drift** on run-owned identities (WSTG-IDNT-02, CWE-289;
+  `validators.identity_drift.enabled: false`).
+  - Login lookups with a bounded set of address variants are an observation only.
+  - Registering a variant confirms only if it reaches or displaces the original account.
+  - Registrations go only to domains listed in `mail_domains`, behind the write gates. Accounts it
+    creates are LEFT IN PLACE.
+  - `SECRET_FIELD_NAMES` now also redacts the repeat, confirm, new and current password
+    spellings.
+- *On*: **a CVSS 3.1 vector, score and per-metric basis**, derived from harness facts only, in:
+  - issue exports;
+  - the Markdown report;
+  - SARIF, which also gets `security-severity`;
+  - the job result.
+
+  The score code is `harness/cvss.py`, with no new dependency. The per-class profiles and
+  impact facts are in `harness/cvss_profiles.py` and `docs/SEVERITY.md`.
+- **Severity calibration** (`reporting.severity_calibration: false`).
+  - A confirmed finding's label becomes its proof vector's band, capped by the rubric. High or
+    Critical needs a recorded impact fact.
+  - The original label and the reason are kept, and no finding is dropped.
+  - In-run severity, budgets and ordering are unchanged.
+  - When calibration is off, the report shows the band beside the label.
+
 ### Upgrade notes
 
 - **Upgrade the harness and the Burp jar together.** Plan dispatch (ARC-4), the readiness

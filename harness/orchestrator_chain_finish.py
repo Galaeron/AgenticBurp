@@ -458,6 +458,7 @@ class ChainFinishMixin:
         except Exception as exc:
             ns._errors.append({"phase": "surface_persistence", "error": type(exc).__name__})
         health = assessment_health(ns.coverage, ns._errors)
+        from harness.orchestrator_chain_support import guardrail_result
         return {
             "assessment": health,
             "findings": collect_result_findings(ns.state, ns.base_url, _experiment_projection["findings"]),
@@ -505,6 +506,8 @@ class ChainFinishMixin:
             # running again, and the requests that saved (by validator).
             "execution_registry": ns._exec_registry.stats(),
             "coverage": ns.coverage,
+            # G1: checks a guardrail held back (preflight, ledger cells, refused sends).
+            "guardrails": guardrail_result(ns),
             "withheld_operations": ns.coverage.get("withheld_operations", []),
             "discovery_bounds": list(getattr(ns.rc, "discovery_bounds", None) or []),
             # E5b: each (endpoint, identity) the coverage drive could not replay

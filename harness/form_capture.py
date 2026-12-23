@@ -249,77 +249,81 @@ async def submit_baselines(capture: FormCapture, run_context, *, max_baselines: 
     from harness import run_handoff
     from harness.role_crawl import mutating_policy_reason
     from harness.run_context import TypedRequest
+    from harness.run_context_cookies import anonymous_cookie_flow
     from harness.security import is_identity_credential_header
     policy = mutating_policy_reason(run_context)
     sent = 0
     for mined in capture.mined:
-        if (mined.form.method or "GET").upper() != "POST":
-            continue      # a GET form is a read: its template is replayed as one
-        label = mined.label
-        case_ref = _case_ref(mined)
-        session_ref, extra = run_context.sessions.bind_headers(mined.exchange.request_headers)
-        read_headers = {k: v for k, v in extra.items() if k.lower() != "content-type"}
-        reason = (f"withheld: writes are off ({policy})" if policy
-                  else _baseline_refusal(mined.form))
-        if not reason and sent >= max(0, int(max_baselines)):
-            reason = f"baseline cap reached ({max_baselines})"
-        if not reason and run_context.cancel.cancelled:
-            reason = "run cancelled"
-        if not reason and session_ref is None and any(
-                is_identity_credential_header(k) for k in extra):
-            reason = "the page's identity has no registered session"
-        if not reason:
-            remaining, used, ceiling = run_context.gate.mutating_headroom(
-                case_ref, BASELINE_CAPABILITY)
-            if remaining < 1:
-                reason = f"per-finding mutating ceiling reached ({used}/{ceiling})"
-        fresh = None
-        if not reason:
-            fresh, failed = await _read_form(run_context, mined.source.url, session_ref,
-                                             read_headers, mined.form)
-            if fresh is None:
-                reason = failed or "the form is no longer on its page"
+        # An anonymous page binds its token to the cookie it sets: read, submit and
+        # re-read share one jar (an identity uses its own), dropped after the form.
+        with anonymous_cookie_flow(f"form_baseline:{mined.label}"):
+            if (mined.form.method or "GET").upper() != "POST":
+                continue      # a GET form is a read: its template is replayed as one
+            label = mined.label
+            case_ref = _case_ref(mined)
+            session_ref, extra = run_context.sessions.bind_headers(mined.exchange.request_headers)
+            read_headers = {k: v for k, v in extra.items() if k.lower() != "content-type"}
+            reason = (f"withheld: writes are off ({policy})" if policy
+                      else _baseline_refusal(mined.form))
+            if not reason and sent >= max(0, int(max_baselines)):
+                reason = f"baseline cap reached ({max_baselines})"
+            if not reason and run_context.cancel.cancelled:
+                reason = "run cancelled"
+            if not reason and session_ref is None and any(
+                    is_identity_credential_header(k) for k in extra):
+                reason = "the page's identity has no registered session"
+            if not reason:
+                remaining, used, ceiling = run_context.gate.mutating_headroom(
+                    case_ref, BASELINE_CAPABILITY)
+                if remaining < 1:
+                    reason = f"per-finding mutating ceiling reached ({used}/{ceiling})"
+            fresh = None
+            if not reason:
+                fresh, failed = await _read_form(run_context, mined.source.url, session_ref,
+                                                 read_headers, mined.form)
+                if fresh is None:
+                    reason = failed or "the form is no longer on its page"
+                else:
+                    reason = _baseline_refusal(fresh)
+            if reason:
+                capture.baselines.append({"form": label, "outcome": "skipped", "reason": reason})
+                continue
+            url, body, ctype = fresh.current_request()
+            headers = dict(extra)
+            headers["Content-Type"] = ctype
+            sent += 1
+            outcome = await run_context.executor().execute(
+                TypedRequest("POST", url, headers=headers, body=body),
+                capability=BASELINE_CAPABILITY, session_ref=session_ref, case_ref=case_ref)
+            if not outcome.ok:
+                capture.baselines.append({"form": label, "outcome": "not_sent",
+                                          "reason": outcome.outcome})
+                continue
+            mined.exchange = HttpExchange(
+                url=url, method="POST", request_headers=dict(mined.exchange.request_headers),
+                request_body=body, response_status=outcome.status,
+                response_headers=dict(outcome.headers or {}), response_body=outcome.body or "",
+                analyst_note=mined.exchange.analyst_note.replace(
+                    ", not sent", f", submitted unchanged once (HTTP {outcome.status})"),
+                capture_source=BASELINE_SOURCE)
+            if outcome.status is None or not 200 <= outcome.status < 300:
+                capture.baselines.append({"form": label, "outcome": "answered",
+                                          "status": outcome.status,
+                                          "restore": "nothing to restore: the write was not accepted"})
+                continue
+            after, failed = await _read_form(run_context, mined.source.url, session_ref,
+                                             read_headers, fresh)
+            if after is None:
+                ok, detail = False, f"re-read: {failed or 'the form is no longer on its page'}"
             else:
-                reason = _baseline_refusal(fresh)
-        if reason:
-            capture.baselines.append({"form": label, "outcome": "skipped", "reason": reason})
-            continue
-        url, body, ctype = fresh.current_request()
-        headers = dict(extra)
-        headers["Content-Type"] = ctype
-        sent += 1
-        outcome = await run_context.executor().execute(
-            TypedRequest("POST", url, headers=headers, body=body),
-            capability=BASELINE_CAPABILITY, session_ref=session_ref, case_ref=case_ref)
-        if not outcome.ok:
-            capture.baselines.append({"form": label, "outcome": "not_sent",
-                                      "reason": outcome.outcome})
-            continue
-        mined.exchange = HttpExchange(
-            url=url, method="POST", request_headers=dict(mined.exchange.request_headers),
-            request_body=body, response_status=outcome.status,
-            response_headers=dict(outcome.headers or {}), response_body=outcome.body or "",
-            analyst_note=mined.exchange.analyst_note.replace(
-                ", not sent", f", submitted unchanged once (HTTP {outcome.status})"),
-            capture_source=BASELINE_SOURCE)
-        if outcome.status is None or not 200 <= outcome.status < 300:
-            capture.baselines.append({"form": label, "outcome": "answered",
-                                      "status": outcome.status,
-                                      "restore": "nothing to restore: the write was not accepted"})
-            continue
-        after, failed = await _read_form(run_context, mined.source.url, session_ref,
-                                         read_headers, fresh)
-        if after is None:
-            ok, detail = False, f"re-read: {failed or 'the form is no longer on its page'}"
-        else:
-            before_values, after_values = _values(fresh), _values(after)
-            changed = sorted(n for n in before_values | after_values
-                             if before_values.get(n) != after_values.get(n))
-            ok = not changed
-            detail = ("re-read: the form shows the values it was submitted with" if ok
-                      else "re-read: field(s) " + ", ".join(changed[:8])
-                      + " changed after an unchanged submit")
-        run_handoff.mark_restore(run_context, [outcome.artifact_id], ok=ok, detail=detail)
-        capture.baselines.append({"form": label, "outcome": "submitted", "status": outcome.status,
-                                  "restore": "restored" if ok else "restore_failed",
-                                  "detail": detail})
+                before_values, after_values = _values(fresh), _values(after)
+                changed = sorted(n for n in before_values | after_values
+                                 if before_values.get(n) != after_values.get(n))
+                ok = not changed
+                detail = ("re-read: the form shows the values it was submitted with" if ok
+                          else "re-read: field(s) " + ", ".join(changed[:8])
+                          + " changed after an unchanged submit")
+            run_handoff.mark_restore(run_context, [outcome.artifact_id], ok=ok, detail=detail)
+            capture.baselines.append({"form": label, "outcome": "submitted", "status": outcome.status,
+                                      "restore": "restored" if ok else "restore_failed",
+                                      "detail": detail})

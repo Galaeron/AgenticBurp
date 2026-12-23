@@ -621,6 +621,9 @@ class RoleCrawlResult:
     # client_routes.ClientRouteMap: the client-side routes every role's crawl mined
     # (names only). Kept out of to_dict(); build_engagement puts it on the state.
     client_routes: object = None
+    # js_api_harvest seeds handed to SurfaceDiscovery (engagement_builder): how
+    # many were passed, which discovery kept, how many harvest answers it reused.
+    harvest_seeds: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -637,6 +640,7 @@ class RoleCrawlResult:
             "discovery_bounds": list(self.discovery_bounds),
             "errors": self.errors,
             "cross_role_outcomes": self.cross_role_outcomes,
+            **({"harvest_seeds": dict(self.harvest_seeds)} if self.harvest_seeds else {}),
         }
 
 
@@ -700,6 +704,8 @@ async def crawl_roles(
     discovery_recursion_depth: int = 0,
     discovery_recursion_max_requests: int = 0,
     per_principal: bool = False,
+    harvest_seed_paths: list[str] | None = None,
+    harvest_responses: list | None = None,
 ) -> RoleCrawlResult:
     """Crawl `base_url` once per role, union the surface, probe every endpoint
     with every role, and derive auth-bypass + IDOR candidates from the matrix.
@@ -712,6 +718,10 @@ async def crawl_roles(
     `active_discovery` augments the JS-mined surface with black-box API discovery
     (api_surface_discovery) -- essential on a headless API where the JS crawler
     finds nothing. The engagement builder turns active discovery on.
+
+    `harvest_seed_paths` / `harvest_responses` (js_api_harvest.discovery_seeds):
+    extra discovery seed paths and the harvest's answers discovery may read in
+    place of an identical GET; which seeds discovery kept is `harvest_seeds`.
 
     `owned_object_ids` (P1.3, optional): {role -> {normalized_path: object_id}}
     -- when the caller knows which real object id each role owns (e.g. "alice
@@ -796,6 +806,13 @@ async def crawl_roles(
     # 1b. Active black-box API discovery (opt-in). Runs ONCE as the most-trusted
     # role -- route EXISTENCE is ~role-independent (a 401 still proves the route);
     # per-role ACCESS is the probe step below. Concrete ids are templated to {id}.
+    harvest_seeds = [p for p in (harvest_seed_paths or []) if isinstance(p, str)]
+    harvest_kept: set[str] = set()
+    harvest_reused = 0
+    if harvest_seeds:
+        result.harvest_seeds = {"passed": len(harvest_seeds) if active_discovery else 0,
+                                "kept": [], "responses_reused": 0,
+                                **({} if active_discovery else {"note": "active discovery off"})}
     if active_discovery:
         try:
             from harness.api_surface_discovery import SurfaceDiscovery
@@ -820,7 +837,9 @@ async def crawl_roles(
                     # namespaces they reveal (Phase 0.2(a)) and later sweeps benefit.
                     disc = SurfaceDiscovery(base_url, headers=sr.norm_headers(),
                                             allowed_hosts=allowed_hosts, max_probes=per_budget,
-                                            seed_paths=sorted(discovered | set(seed_paths or [])),
+                                            seed_paths=sorted(discovered | set(seed_paths or [])
+                                                              | set(harvest_seeds)),
+                                            prior_responses=harvest_responses,
                                             run_context=run_context,
                                             ffuf_in_runs=discovery_ffuf,
                                             ffuf_wordlist=discovery_ffuf_wordlist,
@@ -832,6 +851,10 @@ async def crawl_roles(
                                             session_ref=(session_refs[roles.index(sr)]
                                                          if session_refs is not None else None))
                     sres = await disc.discover()
+                    route_paths = {rt.path for rt in sres.routes}
+                    harvest_kept.update(p for p in harvest_seeds
+                                        if p.replace("{id}", "1") in route_paths)
+                    harvest_reused += getattr(disc, "prior_responses_reused", 0)
                     for rt in sres.routes:
                         tp = _template_ids(rt.path)
                         _remember_observed_ids(rt.path, tp)
@@ -855,6 +878,8 @@ async def crawl_roles(
                      "%d unique paths", len(sweep_roles), total_routes, total_probes, len(discovered))
         except Exception as e:
             result.errors.append(f"[discovery] failed: {e.__class__.__name__}")
+        if harvest_seeds:
+            result.harvest_seeds.update(kept=sorted(harvest_kept), responses_reused=harvest_reused)
 
     # Defense in depth (matches the crawler's link/form suppression): never send
     # a state-changing method to a destructive-looking path (delete/remove/reset/

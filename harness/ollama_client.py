@@ -15,6 +15,7 @@ from harness import circuit_breaker
 from harness import rate_limiter
 from harness import audit_logger
 from harness import model_activity
+from harness import llm_recorder
 
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
@@ -110,8 +111,11 @@ class OllamaClient:
                  transient_retries: int | None = DEFAULT_TRANSIENT_RETRIES,
                  think: bool | list[str] | None = None, *, api: str | None = None,
                  max_output_tokens: int | None = None, reasoning_effort: str | None = None,
-                 allow_cloud_models: bool | None = None, rate_limit: dict | None = None):
+                 allow_cloud_models: bool | None = None, rate_limit: dict | None = None,
+                 record: dict | None = None):
         self.base_url = base_url.rstrip("/")
+        # `ollama.record` (harness/llm_recorder.py): None (the default) records nothing.
+        self.recorder = llm_recorder.from_config(record)
         # `ollama.rate_limit` (see parse_rate_limit), validated before anything else
         # so a bad value refuses the client; applied to the shared pacer below.
         pacer = parse_rate_limit(rate_limit)
@@ -625,6 +629,12 @@ class OllamaClient:
     async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None):
         """Keep consumption independent of successful JSON parsing."""
         self._refuse_cloud_model(model)
+        with llm_recorder.call_slot(getattr(self, "recorder", None), provider="local",
+                                    api=self.api, model=model, stage=_MODEL_STAGE.get()) as slot:
+            return await self._chat_measured(model, system_prompt, user_prompt, temperature,
+                                             seed, slot)
+
+    async def _chat_measured(self, model, system_prompt, user_prompt, temperature, seed, slot):
         started = time.monotonic()
         self.model_attempted_count += 1
         stage = self._stage_row()
@@ -633,6 +643,8 @@ class OllamaClient:
                        "attempted": True, "completed": False, "usable": False,
                        "queue_ms": None, "connection_ms": None,
                        "generation_ms": None, "wall_ms": None, "outcome": "error"}
+        if slot is not None:
+            slot["measurement"] = measurement
         # Who is using the model, and when it last worked (harness/model_activity.py):
         # a call waiting for the one local slot counts as in flight.
         activity_owner = model_activity.ACTIVITY.begin()
@@ -790,6 +802,7 @@ class OllamaClient:
         # final failure (retries exhausted, or a permanent error) counts as a
         # breaker failure. The rate limiter is re-entered per attempt so
         # retries still respect it, and is NOT held during the backoff sleep.
+        llm_recorder.note(messages=payload.get("messages"))
         queue_started = time.monotonic()
         breaker = circuit_breaker.current_ollama_breaker("ollama")
         retries_done = 0
@@ -1016,6 +1029,8 @@ class OllamaClient:
             measurement["thinking_chars"] = trace_chars
             self.model_thinking_trace_count += 1
             self.model_thinking_trace_chars += trace_chars
+        llm_recorder.note(reply=message.get("content") if isinstance(message, dict) else None,
+                          done_reason=data.get("done_reason"))
         # Before the empty-body check: a reply that ran out of window often comes
         # back empty, and that is a context fault, not an Ollama one.
         await self._check_context(model, payload, prompt_tokens, completion_tokens,

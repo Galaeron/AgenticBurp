@@ -15,7 +15,7 @@ import httpx
 
 from harness.ollama_client import OllamaResult
 from harness.openai_provider import ProviderCallError
-from harness import security
+from harness import llm_recorder, security
 
 log = logging.getLogger("harness.anthropic_provider")
 
@@ -55,6 +55,8 @@ class AnthropicProvider:
             "temperature": temperature,
             "max_tokens": int(kw.get("max_tokens", 4096)),
         }
+        llm_recorder.note(messages=[{"role": "system", "content": system_prompt},
+                                    *payload["messages"]])   # no-op unless recorded
         headers = {
             "x-api-key": self._api_key,
             "anthropic-version": _ANTHROPIC_VERSION,
@@ -81,6 +83,7 @@ class AnthropicProvider:
             text = "".join(
                 block.get("text", "") for block in body.get("content", [])
                 if block.get("type") == "text")
+            llm_recorder.note(reply=text)
             data = _extract_json(text)
         except (json.JSONDecodeError, TypeError, AttributeError) as e:
             error = ProviderCallError("anthropic returned an unparseable response")

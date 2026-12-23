@@ -144,6 +144,7 @@ PER_PARAMETER_LOCATIONS = {
     "browser_xss": frozenset({"query", "route", "page", "segment"}),
     "dom_xss": frozenset({"query", "route", "page", "segment"}),
     "path_traversal": frozenset({"query", "body_form", "body_json"}),
+    "query_injection": frozenset({"query", "body_form", "body_json"}),
 }
 # Legs whose request-level attempt also tests an input that no parameter case
 # names, by the case location that input has: path traversal injects into the

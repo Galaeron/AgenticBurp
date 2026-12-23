@@ -25,7 +25,8 @@ class TypedRequest:
 @dataclass
 class ExecutionOutcome:
     # ok | out_of_scope | blocked | budget_exhausted | cancelled | error, plus
-    # session_expired | route_unavailable (E5a): refused unsent, like blocked.
+    # session_expired | route_unavailable (E5a) | host_paused (transport_politeness):
+    # refused unsent, like blocked.
     outcome: str
     status: int | None = None
     body: str = ""
@@ -33,6 +34,10 @@ class ExecutionOutcome:
     final_url: str = ""
     error: str = ""
     artifact: "evidence.ExchangeArtifact | None" = None
+    # G1 (harness/guardrails.py): a refusal a guardrail made (scope, target policy,
+    # the gate, a special-purpose destination, the run's request ceiling) carries
+    # Guardrail.to_dict(); None for a send or a refusal that is not a guardrail.
+    guardrail: dict | None = None
 
     @property
     def ok(self) -> bool:

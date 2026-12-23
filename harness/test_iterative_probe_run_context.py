@@ -124,11 +124,13 @@ class _RecordingAgent:
     last_run_context = "unset"
     last_experiment_handoff = "unset"
     last_model_error_retries = "unset"
+    last_prompt_budget = "unset"
 
     def __init__(self, ollama, model, allowed_hosts, *, max_steps=250, run_context=None,
                  experiment_handoff=None, experiment_catalog=None, model_error_retries=1,
-                 deadline=None, history_window=None):
+                 deadline=None, history_window=None, prompt_budget=None):
         type(self).last_run_context = run_context
+        type(self).last_prompt_budget = prompt_budget
         type(self).last_experiment_handoff = experiment_handoff
         type(self).last_model_error_retries = model_error_retries
 

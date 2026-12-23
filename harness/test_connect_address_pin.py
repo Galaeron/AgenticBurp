@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from harness import run_context
+from harness import run_context, run_context_destination
 from harness.run_context import AddressPins, DestinationBlocked, RunContext
 
 
@@ -85,6 +85,13 @@ class RunClientPinTests(unittest.TestCase):
         self.assertNotIsInstance(self._backend(client), run_context._PinnedBackend)
         asyncio.run(ctx.aclose())
 
+    def test_run_clients_with_the_pin_off_still_connect_cancel_safe(self):
+        ctx = RunContext.create(allowed_hosts=["app.test"],
+                                config={"security": {"pin_connect_address": False}})
+        backend = ctx.default_client(destination="https://app.test/a")._transport._pool._network_backend
+        self.assertIsInstance(backend, run_context_destination._CancelSafeBackend)
+        asyncio.run(ctx.aclose())
+
     def test_resolver_failure_is_an_honest_error_not_a_send(self):
         ctx = RunContext.create(allowed_hosts=["nx.test"], max_requests=5)
         ctx.address_pins.resolver = _Resolver(OSError("no such name"))
@@ -113,6 +120,71 @@ class RunClientPinTests(unittest.TestCase):
         self.assertEqual(out.outcome, "blocked")
         self.assertFalse(out.executed)
         self.assertIn("special-purpose", out.error)
+
+
+class _Stream:
+    def __init__(self):
+        self.closed = False
+
+    async def aclose(self):
+        self.closed = True
+
+
+class _SwallowingConnect:
+    """anyio's connect_tcp at its race: a cancel that lands while its task group
+    cancels its own scope is taken for the scope's and swallowed, and a connected
+    stream is returned (the lost cancel behind test_idle_review's CI failures)."""
+
+    def __init__(self):
+        self.entered, self.stream = asyncio.Event(), _Stream()
+
+    async def connect_tcp(self, host, port, **options):
+        self.entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            asyncio.current_task().uncancel()
+        return self.stream
+
+
+class CancelSafeConnectTests(unittest.IsolatedAsyncioTestCase):
+    async def _cancel_during(self, connect_tcp, inner):
+        caller = asyncio.ensure_future(connect_tcp("127.0.0.1", 80))
+        await inner.entered.wait()
+        caller.cancel()
+        try:
+            return await caller
+        finally:
+            for _ in range(5):
+                await asyncio.sleep(0)
+
+    async def test_control_the_bare_connect_loses_the_cancel(self):
+        inner = _SwallowingConnect()
+        self.assertIs(await self._cancel_during(inner.connect_tcp, inner), inner.stream,
+                      "the stand-in no longer swallows the cancel -- the tests below are vacuous")
+
+    async def test_a_swallowed_cancel_still_reaches_the_caller_and_the_stream_is_closed(self):
+        for backend in (run_context_destination._CancelSafeBackend(),
+                        run_context._PinnedBackend(AddressPins(_Resolver("127.0.0.1")))):
+            with self.subTest(backend=type(backend).__name__):
+                inner = backend._inner = _SwallowingConnect()
+                with self.assertRaises(asyncio.CancelledError):
+                    await self._cancel_during(backend.connect_tcp, inner)
+                self.assertTrue(inner.stream.closed, "the stream nobody took is closed")
+
+    async def test_an_uncancelled_connect_returns_its_stream_and_errors_propagate(self):
+        backend = run_context_destination._CancelSafeBackend()
+
+        class Inner:
+            async def connect_tcp(self, host, port, **options):
+                if port == 1:
+                    raise OSError("refused")
+                return (host, port, options["timeout"])
+
+        backend._inner = Inner()
+        self.assertEqual(await backend.connect_tcp("h", 80, timeout=3.0), ("h", 80, 3.0))
+        with self.assertRaisesRegex(OSError, "refused"):
+            await backend.connect_tcp("h", 1)
 
 
 if __name__ == "__main__":

@@ -86,7 +86,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                  run_context=None, session_ref: str | None = None,
                  soft404_prune_after: int = 16, ffuf_in_runs: bool = False,
                  ffuf_wordlist: str = "harness", recursion_depth: int = 0,
-                 recursion_max_requests: int = 0):
+                 recursion_max_requests: int = 0, prior_responses=None):
         self.base_url = base_url.rstrip("/")
         self.headers = headers or {}
         self.allowed_hosts = allowed_hosts or []
@@ -114,6 +114,13 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         self.ffuf_wordlist = ffuf_runner.wordlist_path(ffuf_wordlist)
         self.run_context = run_context
         self.session_ref = session_ref
+        # Answers another capability already got inside this run for exactly the GET
+        # _probe would send (same URL, session and headers; js_api_harvest's seed
+        # probes): {url, session_ref, headers, outcome}. Each is read once, in the
+        # request's place, and still counts against max_probes.
+        self._prior_responses = [dict(r) for r in (prior_responses or [])
+                                 if isinstance(r, dict) and r.get("outcome") is not None]
+        self.prior_responses_reused = 0
         self._seen: dict[str, Route] = {}
         self._probes = 0
         self._phase_limit = max_probes

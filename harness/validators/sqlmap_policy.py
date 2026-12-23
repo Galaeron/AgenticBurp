@@ -7,6 +7,7 @@ import json as _json
 import re
 from urllib.parse import urlsplit
 
+from harness import guardrails
 from harness.models import HttpExchange
 
 
@@ -38,6 +39,20 @@ _ID_KEYS = ("id", "_id", "uuid", "guid")
 _ID_SEGMENT = re.compile(
     r"^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24})$", re.I)
 _COLLECTION_SEGMENT = re.compile(r"^[A-Za-z][A-Za-z_-]*[a-z]s$")
+
+
+def ceiling_guardrail(gate, case: str, capability: str, required: int = 1,
+                      reason: str = "") -> guardrails.Guardrail:
+    """G2b: the per-case write ceiling (validators.mutating_ceiling_by_check.<capability>)
+    behind a scan or a reproduction the case's headroom refused: spent during the run when
+    the case already wrote, else missing (no entry) or too low."""
+    try:
+        used = gate.mutating_headroom(case, capability)[1] if case else 0
+        entry = capability in (gate.config.mutating_ceiling_by_check or {})
+    except Exception:
+        used, entry = 0, False
+    code = "ceiling_reached" if used else "ceiling_too_low" if entry else "ceiling_missing"
+    return guardrails.make(code, check=capability, required=required, reason=reason)
 
 
 def _has_new_object_id(body: str) -> bool:

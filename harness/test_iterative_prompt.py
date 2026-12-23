@@ -11,10 +11,11 @@ receives at each step is measured with prompt_budget.estimate_tokens.
   count-only block it replaced) the same run breaks the bound.
 - Negative control: a short history is sent unchanged, every attempt listed.
 """
+import re
 import unittest
 from unittest.mock import patch
 
-from harness import iterative_prompt, safety_gate
+from harness import iterative_budget, iterative_prompt, safety_gate
 from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
 from harness.prompt_budget import estimate_tokens
@@ -85,7 +86,9 @@ def _attempt_lines(prompt):
 # The pinned bound: tokens of the prompt that follows step K (system + user).
 # Measured 3,589 with the budget on; the count-only block gave 6,000 (r13's prompt
 # p90 was 5,761; its capped replies came from prompts of 4,500-8,000 tokens).
-_BOUND_TOKENS = 4000
+# With the untrusted-data fence and its rule added (iterative_fence) it measures 4,430;
+# the bound is r13's own threshold, below which under 1% of the calls lost their reply.
+_BOUND_TOKENS = 4500
 
 
 class StepPromptBoundTests(unittest.IsolatedAsyncioTestCase):
@@ -122,7 +125,14 @@ class StepPromptBoundTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("showing the last", last)
         with patch.object(iterative_prompt, "PRIOR_ATTEMPTS_CHARS", 10**9):
             uncapped, _ = await _drive(3)
-        self.assertEqual(uncapped.prompts, model.prompts)  # byte-identical to the uncapped block
+        # Byte-identical to the uncapped block, apart from each probe's random fence marker.
+        marker = re.compile(r"[0-9a-f]{16}")
+        self.assertEqual([marker.sub("M", p) for p in uncapped.prompts],
+                         [marker.sub("M", p) for p in model.prompts])
+
+
+_SHAPE = iterative_budget.Shape(detailed=2, window=8, summary_rows=12,
+                                prior=iterative_prompt.PRIOR_ATTEMPTS_WINDOW)
 
 
 class BlockTests(unittest.TestCase):
@@ -133,14 +143,17 @@ class BlockTests(unittest.TestCase):
         def line(self):
             return self.text
 
+        def request_text(self):
+            return ""
+
     def test_the_newest_line_is_shown_even_when_it_alone_exceeds_the_budget(self):
-        text = iterative_prompt.prior_attempts_block([self._A(1, 10), self._A(2, 5000)], 0)
+        text = iterative_budget.prior_attempts_block([self._A(1, 10), self._A(2, 5000)], 0, _SHAPE)
         self.assertIn("- step 2: ", text)
         self.assertNotIn("- step 1: ", text)
         self.assertIn("showing the last 1", text)
 
     def test_no_attempts(self):
-        self.assertTrue(iterative_prompt.prior_attempts_block([], 2).endswith("(none yet)"))
+        self.assertTrue(iterative_budget.prior_attempts_block([], 2, _SHAPE).endswith("(none yet)"))
 
 
 if __name__ == "__main__":

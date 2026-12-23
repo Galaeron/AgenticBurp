@@ -58,9 +58,11 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
+from harness import guardrails
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
 from . import effects as fx
+from .send_failures import attach_guardrail, held_guardrail, refusal_guardrail
 from .cross_identity_validator import (
     _PRIVILEGED_ROLE,
     _auth_signature,
@@ -81,10 +83,12 @@ from .write_integrity_support import (
     _restore_check, _restore_note, _restore_summary,
     route_set, _run_identities, _same_value, _TAMPER_VALUE, throttled, UNAUTHORIZED_UPDATE, _unique_keys,
 )
+from . import encoding_parity
 from .write_integrity_plans import _PlanningMixin
 from .write_integrity_judges import _JudgingMixin
 
 log = logging.getLogger(__name__)
+_SCOPE = lambda: guardrails.make("scope").to_dict()   # noqa: E731  (G2a)
 
 
 def _kind_of(finding: Finding, exchange: HttpExchange) -> str | None:
@@ -138,12 +142,14 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
-                 restore_routes=(), route_inventory=None, allow_writes: bool = False):
+                 restore_routes=(), route_inventory=None, allow_writes: bool = False,
+                 encoding_parity: bool = False):
         self.allowed_hosts = list(allowed_hosts or [])
         self.run_context = run_context
         # The validators.allow_mutating_replay policy frozen at construction (as
         # cross_identity's): off, this leg is never dispatched and never writes.
         self.allow_writes = bool(allow_writes)
+        self.encoding_parity = encoding_parity is True   # validators.encoding_parity.enabled
         # Operator-declared undo routes ("DELETE /api/things/{id}"), plus a callable
         # the chain supplies that returns the routes this engagement observed.
         self.restore_routes = tuple(restore_routes or ())
@@ -160,8 +166,12 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     def _result(self, status: str, fc: str, summary: str, **kw) -> ValidationResult:
         return ValidationResult(self.name, status, fc, summary=summary, **kw)
 
-    def _skip(self, fc: str, why: str) -> ValidationResult:
-        return self._result("skipped", fc, why)
+    def _skip(self, fc: str, why: str, guardrail: dict | None = None) -> ValidationResult:
+        return self._result("skipped", fc, why, guardrail=guardrail)
+
+    def _gates(self, run) -> dict:
+        """G2a: the guardrail behind the active/write gate refusal."""
+        return guardrails.make("mutating_replay_off" if run.gate.config.active_enabled else "active_disabled").to_dict()
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         fc = finding.vulnerability_class
@@ -177,9 +187,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         if (not self.allow_writes or not run.gate.config.active_enabled
                 or not run.gate.config.allow_mutating_replay):
             return self._skip(fc, "write_integrity runs only with validators.active_enabled and "
-                                  "validators.allow_mutating_replay on; nothing was written")
+                                  "validators.allow_mutating_replay on; nothing was written", self._gates(run))
         if not run.scope.in_scope(exchange.url):
-            return self._skip(fc, "write_integrity: target is out of scope; nothing was written")
+            return self._skip(fc, "write_integrity: target is out of scope; nothing was written", _SCOPE())
         body = _json_object(exchange.request_body)
         if body is None:
             return self._skip(fc, "write_integrity needs a JSON object request body; nothing was written")
@@ -225,10 +235,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._skip(fc, f"write_integrity {kind}: {plan}; nothing was written")
         refusal = self._refusal(case, plan)
         if refusal:
-            return self._skip(fc, f"write_integrity {kind}: {refusal}; nothing was written")
+            return self._skip(fc, f"write_integrity {kind}: {refusal}; nothing was written", case.guardrail)
         if case.unrestorable and kind == CREATE_VALIDATION:
             self._plan_logins(case, plan)
-        return await self._run_creates(case, plan)
+        return attach_guardrail(await self._run_creates(case, plan), case.guardrail)   # G2a: a partial run
 
     # -- what may be written -----------------------------------------------------
 
@@ -267,6 +277,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         need = creates if case.unrestorable else 2 * creates
         headroom, _, ceiling = run.gate.mutating_headroom(case.case_ref, self.name)
         if headroom < need:
+            case.guardrail = held_guardrail(run, case.case_ref, self.name, need)
             return (f"{creates} create(s) and their verified deletes need {need} mutating sends "
                     f"for this case (validators.mutating_ceiling_by_check.write_integrity >= {need}; "
                     f"ceiling is {ceiling})")
@@ -276,6 +287,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             decision = run.gate.authorize(validator_name=self.name, method="POST", url=made.url,
                                           body=made.raw if made.raw is not None else json.dumps(made.body))
             if not decision.allowed:
+                case.guardrail = refusal_guardrail(decision)
                 return "write preflight refused: " + decision.reason
         # An optional variant the gate refuses is dropped, never the whole plan.
         for made in list(plan.variants):
@@ -283,12 +295,14 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                           body=made.raw if made.raw is not None else json.dumps(made.body))
             if not decision.allowed:
                 plan.variants.remove(made)
+                case.guardrail = case.guardrail or refusal_guardrail(decision)
                 plan.unsent.append(f"{made.label} (preflight refused: {decision.reason})")
         if case.unrestorable:
             return ""
         decision = run.gate.authorize(validator_name=self.name, method="DELETE",
                                       url=_item_url(plan.control.url, "1"))
         if not decision.allowed:
+            case.guardrail = refusal_guardrail(decision)
             return "restore preflight refused: " + decision.reason
         return ""
 
@@ -590,6 +604,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                  MASS_ASSIGNMENT_CREATE: self._judge_mass_assignment,
                  CREATE_VALIDATION: self._judge_validation}[case.kind]
         status, summary, control_outcome = judge(case, plan)
+        retried, note = await encoding_parity.retry_creates(self, case, plan, status, control_outcome, evidence)
+        if retried is not None:
+            return retried
+        evidence += note
         tried = plan.attacks + plan.sent
         controls = [control.read, control.check] + [x for m in tried for x in (m.read, m.check)]
         landed = next((m for m in tried if case.kind == CROSS_IDENTITY_WRITE and self._landed(plan, m)), None)
@@ -618,6 +636,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         for i, v in enumerate(plan.variants):
             headroom, _, ceiling = self.run_context.gate.mutating_headroom(case.case_ref, self.name)
             if headroom < need:
+                case.guardrail = case.guardrail or held_guardrail(self.run_context, case.case_ref, self.name, need)
                 plan.unsent += [f"{x.label} (mutating headroom {headroom} < {need}; ceiling {ceiling})"
                                 for x in plan.variants[i:]]
                 return
@@ -650,7 +669,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._skip(fc, "write_integrity business_rule_tamper: an in-range control, the "
                                   "tamper and the restore need 3 mutating sends "
                                   f"(validators.mutating_ceiling_by_check.write_integrity >= 3; "
-                                  f"ceiling is {ceiling}); nothing was written")
+                                  f"ceiling is {ceiling}); nothing was written",
+                              held_guardrail(run, case.case_ref, self.name, 3))
         snapshot = await self._send(case, "GET", url)
         original = _object_of(snapshot)
         found, before = _field_of(original, key)
@@ -674,8 +694,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                           body=json.dumps(body))
             if not decision.allowed:
                 return self._skip(fc, "write_integrity business_rule_tamper: write/restore preflight "
-                                      "refused: " + decision.reason)
-        control = control_read = attack = attack_read = undo = check = None
+                                      "refused: " + decision.reason, refusal_guardrail(decision))
+        alt_kinds = encoding_parity.update_kinds(self, case, method, url, payload, before, _TAMPER_VALUE)
+        control = control_read = attack = attack_read = undo = check = alt = None
         failure, cancelled = "", False
 
         async def restore():
@@ -691,6 +712,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             if _ok2xx(control) and _same_value(_field_of(_object_of(control_read), key)[1], in_range):
                 attack = await self._send(case, method, url, payload(_TAMPER_VALUE))
                 attack_read = await self._send(case, "GET", url)
+                alt = await encoding_parity.retry_update_tamper(
+                    self, case, method, url, payload, key, before, in_range, _TAMPER_VALUE, control_read,
+                    attack, attack_read, alt_kinds) if alt_kinds else None
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:
@@ -726,7 +750,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     f"attack_status={getattr(attack, 'status', None)}; stored={stored!r}; "
                     f"restore={'sent' if restore_sent else 'not_needed'}; "
                     f"restore_status={getattr(undo, 'status', None)}; "
-                    f"restore_succeeded={str(restore_ok).lower()}{note}")
+                    f"restore_succeeded={str(restore_ok).lower()}{note}") + (alt.note() if alt else "")
         if not restore_ok:
             message = (f"RESTORE FAILED: write_integrity could not restore {key}={before!r} on {url} "
                        f"and verify it -- restore it manually. " + evidence
@@ -753,6 +777,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("inconclusive", fc, f"The tamper or its read-back was not answered by the "
                                                     f"application ({limited})." + undone,
                                 evidence=evidence).with_artifacts(**artifacts)
+        if alt is not None and alt.hit is not None:
+            return encoding_parity.update_tamper_result(self, fc, alt, key, label, in_range, evidence,
+                                                        undone, artifacts)
         if _refused(attack):
             return self._result("not_confirmed", fc,
                                 f"The server refused {key}={_TAMPER_VALUE} (HTTP {attack.status}) after "
@@ -797,7 +824,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         if headroom < 3 or (run.budget.remaining is not None and run.budget.remaining < 10):
             return self._skip(fc, f"{tag}: the control, the forged update and the write-back need 3 "
                                   f"mutating sends (validators.mutating_ceiling_by_check.write_integrity "
-                                  f">= 3; ceiling is {ceiling}); nothing was written")
+                                  f">= 3; ceiling is {ceiling}); nothing was written",
+                              held_guardrail(run, case.case_ref, self.name, 3))
         snapshot = await self._send(case, "GET", url)
         original = _object_of(snapshot)
         if original is None:
@@ -823,7 +851,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             decision = run.gate.authorize(validator_name=self.name, method=method, url=url,
                                           body=json.dumps(body))
             if not decision.allowed:
-                return self._skip(fc, f"{tag}: write/restore preflight refused: " + decision.reason)
+                return self._skip(fc, f"{tag}: write/restore preflight refused: " + decision.reason,
+                                  refusal_guardrail(decision))
         other = next((o for o in case.others if _pid(o) == whose), None)
         control = control_read = attack = attack_read = undo = check = None
         restorer = ""
@@ -963,9 +992,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         if (not self.allow_writes or not run.gate.config.active_enabled
                 or not run.gate.config.allow_mutating_replay):
             return self._skip(fc, f"{tag} runs only with validators.active_enabled and "
-                                  f"validators.allow_mutating_replay on; nothing was written")
+                                  f"validators.allow_mutating_replay on; nothing was written", self._gates(run))
         if not run.scope.in_scope(url):
-            return self._skip(fc, f"{tag}: target is out of scope; nothing was written")
+            return self._skip(fc, f"{tag}: target is out of scope; nothing was written", _SCOPE())
         if method not in ("PUT", "PATCH") or not _ends_with_id(url):
             return self._skip(fc, f"{tag} needs a PUT/PATCH of one object (a path ending in its id); "
                                   f"got {method} {urlsplit(url).path}; nothing was written")
@@ -996,7 +1025,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         if headroom < 2 or (run.budget.remaining is not None and run.budget.remaining < 6):
             return self._skip(fc, f"{tag}: the write and its write-back need 2 mutating sends "
                                   f"(validators.mutating_ceiling_by_check.write_integrity >= 2; ceiling "
-                                  f"is {ceiling}); nothing was written")
+                                  f"is {ceiling}); nothing was written", held_guardrail(run, case_ref, self.name, 2))
         if headroom < 3:
             writers = writers[:1]
         async with _object_lock(url):
@@ -1036,7 +1065,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             decision = run.gate.authorize(validator_name=self.name, method=method, url=url,
                                           body=json.dumps(body))
             if not decision.allowed:
-                return self._skip(fc, f"{tag}: write/restore preflight refused: " + decision.reason)
+                return self._skip(fc, f"{tag}: write/restore preflight refused: " + decision.reason,
+                                  refusal_guardrail(decision))
 
         def changed(outcome):
             """True: the object differs from the snapshot; False: it reads back

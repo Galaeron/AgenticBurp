@@ -351,6 +351,9 @@ class TestDefaultGateSingleton(unittest.TestCase):
 # test_the_gate_routed_exceptions_actually_route_through_the_gate.
 _GATE_ROUTED_EXCEPTIONS = {
     "api_security_validator.py", "race_condition_validator.py", "sqlmap.py",
+    # race-unique-otc-20261201: their literal "POST" bursts are authorized by
+    # authorize_burst and sent through the run's gate-routed execute / execute_burst.
+    "uniqueness_race_validator.py", "one_time_credential_validator.py",
     # ssrf/xxe replay the request as a live (possibly mutating) send but
     # route it through GatedAsyncClient -- verified in
     # test_the_gate_routed_exceptions_actually_route_through_the_gate.
@@ -367,6 +370,9 @@ _GATE_ROUTED_EXCEPTIONS = {
     # deserialization_oob replays the captured method carrying the pickle
     # beacon, gate-routed + self-gated on allow_mutating_replay.
     "deserialization_oob_validator.py",
+    # jndi_injection replays the captured method carrying a DNS-only lookup,
+    # through the run executor or GatedAsyncClient.
+    "jndi_injection_validator.py",
     # auth_sequence replays the captured auth method (login/register) for
     # its multi-request flow, gate-routed + self-gated.
     "auth_sequence_validator.py",
@@ -403,6 +409,16 @@ _GATE_ROUTED_EXCEPTIONS = {
     # needs allow_mutating_replay plus an explicit per-check ceiling, and its one
     # send helper refuses DELETE.
     "business_flow_validator.py",
+    # encoding_parity holds the retry of a refused write for sequence, write_integrity and
+    # client_trust: it sends only through the owning check's own send (the run executor via
+    # write_integrity's _send, client_trust's write(), sequence's GatedAsyncClient), preflights
+    # each extra body with gate.authorize, opens no client and holds no httpx.
+    "encoding_parity.py",
+    # graphql_authz (graphql-authz-20261201) sends a captured GraphQL query in its own
+    # form (POST or GET) only through the run's transport, whose gate classifies every
+    # POST MUTATING unless validators.graphql_authz.query_as_read admits a parsed
+    # query-only document; each document it builds is checked query-only first.
+    "graphql_authz_validator.py",
 }
 
 
@@ -531,6 +547,34 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # gate-routed transport (send_creds), charged to the check's mutating
             # ceiling; it holds no raw client.
             "password_change_validator.py",
+            # prototype_pollution (WSTG-INJT-22): the captured JSON write is resent
+            # with its own method (control, then probe and revert per shape) through the run's
+            # gate-routed transport, charged to the check's mutating ceiling; it
+            # holds no raw client.
+            "prototype_pollution_validator.py",
+            # authz_reads (authz-reads-20261201): its only exchange.method reference
+            # is the GET-only guard in candidate_shape; every send hardcodes "GET"
+            # through the run's gate-routed transport. No raw client.
+            "authz_reads_validator.py",
+            # one_time_credential (race-unique-otc-20261201): its exchange.method references
+            # are POST-only shape guards; every login, second-factor submission and refresh is
+            # a POST through the run's gate-routed transport (execute / execute_burst), charged
+            # to the check's mutating ceiling and authorize_burst. No raw client.
+            "one_time_credential_validator.py",
+            # uniqueness_race (race-unique-otc-20261201): its exchange.method reference is the
+            # POST-create shape guard; its creates hardcode "POST" (and deletes "DELETE")
+            # through the run's gate-routed transport and authorize_burst. No raw client.
+            "uniqueness_race_validator.py",
+            # query_injection (WSTG-INJT-06/-09, AV-QLI-01): the captured GET/HEAD
+            # (or a POST search, only under allow_mutating_replay and the check's
+            # mutating ceiling) is resent with its own method through the run's
+            # gate-routed executor; PUT/PATCH/DELETE are refused. No raw client.
+            "query_injection_validator.py",
+            # optimistic_lock (optimistic-lock-20261201): the captured PUT/PATCH is
+            # resent with its own method (positive control, stale write, optional
+            # no-token write, restore) through the run's gate-routed executor, charged
+            # to the check's mutating ceiling and preflighted; it holds no raw client.
+            "optimistic_lock_validator.py",
         }
 
         violations = []
@@ -634,12 +678,24 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
                        "sqlmap.py uses exchange.method for --method but doesn't call the safety gate")
         self.assertIn(".authorize(", sqlmap_src)
 
+        graphql = (here / "validators" / "graphql_authz_validator.py").read_text()
+        self.assertIn("target_transport().send(", graphql)
+        self.assertIn("query_only_body", graphql)
+        self.assertIn("allow_mutating_replay", graphql)
+        self.assertNotIn("httpx", graphql)
+
         write = (here / "validators" / "write_integrity_validator.py").read_text()
         self.assertIn("executor().execute(", write,
                       "write_integrity_validator.py writes but not through the run executor")
         self.assertIn("gate.authorize(", write)
         self.assertIn("allow_mutating_replay", write)
         self.assertNotIn("httpx", write, "write_integrity_validator.py must not hold a raw client")
+
+        parity = (here / "validators" / "encoding_parity.py").read_text()
+        self.assertIn("gate.authorize(", parity, "encoding_parity preflights its extra bodies")
+        self.assertIn("v._send(", parity, "encoding_parity sends through write_integrity's own executor send")
+        self.assertNotIn("httpx", parity, "encoding_parity must not hold a raw client")
+        self.assertNotIn("GatedAsyncClient(", parity, "encoding_parity must not open a client")
 
         flows = (here / "validators" / "business_flow_validator.py").read_text()
         self.assertIn("executor().execute(", flows,
@@ -654,6 +710,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
                      "path_traversal_validator.py", "open_redirect_validator.py",
                      "sequence_validator.py", "deserialization_oob_validator.py",
                      "auth_sequence_validator.py", "stored_xss_validator.py",
+                     "jndi_injection_validator.py",
                      # client_trust replays the captured write with a tampered value
                      # field through the gate; verify it too routes through it.
                      "client_trust_validator.py",

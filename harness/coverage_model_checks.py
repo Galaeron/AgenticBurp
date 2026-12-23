@@ -98,6 +98,26 @@ def _has_auth_endpoint_or_lookup(endpoint: dict) -> tuple[bool, str]:
     return False, reason
 
 
+def _is_registration(endpoint: dict) -> tuple[bool, str]:
+    """WSTG-IDNT-02: a captured account registration -- a POST/PUT to a registration-like
+    path, or a POST to a users/accounts collection whose capture carried an email and a
+    password field. The leg re-checks the capture itself (validators/identity_drift)."""
+    path = (endpoint.get("path", "") or "").lower()
+    methods = {str(m).upper() for m in (endpoint.get("methods") or ())}
+    if not methods & {"POST", "PUT"}:
+        return False, "registration is a captured POST/PUT"
+    if re.search(r"log[-_]?in|sign[-_]?in|session|token|password|reset|forgot", path):
+        return False, "a login, session or password endpoint, not a registration"
+    if re.search(r"regist|sign[-_]?up|create[-_]?account|/join\b|enrol", path):
+        return True, "registration-like path"
+    names = {n.split(":", 1)[-1].lower() for n in captured_parameter_names(endpoint)
+             if n.startswith("body_")}
+    if ("POST" in methods and re.search(r"/(users?|accounts?|members?)/?$", path)
+            and any("mail" in n for n in names) and any("pass" in n for n in names)):
+        return True, "a POST to an accounts collection with an email and a password field"
+    return False, "not a registration endpoint"
+
+
 def _has_file_path_segment(endpoint: dict) -> tuple[bool, str]:
     path = endpoint.get("path", "")
     if re.search(r"/(upload|file|download|media|attachment|avatar|image|doc|asset)s?(/|$)", path, re.I):
@@ -109,6 +129,10 @@ def _has_file_path_segment(endpoint: dict) -> tuple[bool, str]:
 
 def _always_applicable(_endpoint: dict) -> tuple[bool, str]:
     return True, "domain-level check (applies to all endpoints)"
+
+def _any_request(_endpoint: dict) -> tuple[bool, str]:
+    # jndi-oob: per-endpoint (not domain-level), as a logged header rides every request.
+    return True, "every request carries headers a server may log"
 
 def _has_cookie_or_session(endpoint: dict) -> tuple[bool, str]:
     if _has_auth_endpoint(endpoint)[0]:
@@ -164,6 +188,26 @@ def _issues_session_cookie(endpoint: dict) -> tuple[bool, str]:
         return True, "login/session endpoint issues the session cookie"
     return False, "no Set-Cookie response or login/session endpoint"
 
+def _carries_url_session_id(endpoint: dict) -> tuple[bool, str]:
+    """WSTG-SESS-04 (owner answer 5): a capture whose URL, or whose response's redirect,
+    carries a session id (`;jsessionid=` path parameter or `?PHPSESSID=` style query)."""
+    from harness.security import is_session_id_param
+
+    def in_url(url: str) -> bool:
+        parts = urlsplit(url or "")
+        return (any(is_session_id_param(m.group(1))
+                    for m in re.finditer(r";([^=;/?#]+)=[^;/?#]", parts.path))
+                or any(is_session_id_param(k) for k, v in parse_qsl(parts.query) if v))
+    if in_url(endpoint.get("path", "") or ""):
+        return True, "the captured URL carries a session id"
+    if any(name.startswith("query:") and is_session_id_param(name[6:])
+           for name in captured_parameter_names(endpoint)):
+        return True, "a captured query parameter is a session id"
+    headers = endpoint.get("response_headers") or {}
+    if in_url(next((str(v) for k, v in headers.items() if (k or "").lower() == "location"), "")):
+        return True, "the response redirects with a session id in the URL"
+    return False, "no session id in the captured URL or its redirect"
+
 def _is_websocket_endpoint(endpoint: dict) -> tuple[bool, str]:
     if endpoint.get("websocket") or (endpoint.get("upgrade") or "").lower() == "websocket":
         return True, "endpoint performs a WebSocket upgrade"
@@ -181,6 +225,18 @@ def _has_oauth_params(endpoint: dict) -> tuple[bool, str]:
     if "oauth" in path or re.search(r"/authorize(/|$|\?)", path):
         return True, "OAuth authorization endpoint"
     return False, "no OAuth parameters or authorization endpoint"
+
+def _is_saml_acs(endpoint: dict) -> tuple[bool, str]:
+    """WSTG-ATHN-12: a captured AssertionConsumerService POST carrying a SAMLResponse.
+    An SSO redirect (SAMLRequest) or a metadata document is recognised but named as
+    such: the signature leg needs the ACS post with the captured assertion."""
+    from harness.saml_surface import endpoint_saml_shape
+    shape = endpoint_saml_shape(endpoint)
+    if shape == "acs":
+        return True, "captured SAML AssertionConsumerService POST (SAMLResponse)"
+    if shape:
+        return False, f"SAML {shape.replace('_', ' ')} endpoint; the signature check needs the ACS post"
+    return False, "no SAML assertion consumer post"
 
 def _has_denied_role(endpoint: dict) -> tuple[bool, str]:
     access = endpoint.get("access") or {}
@@ -202,6 +258,58 @@ def _flow_shape(kind: str):
         return False, f"no captured write with the {kind} flow shape"
     predicate.__name__ = f"_flow_shape_{kind}"
     return predicate
+
+
+def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
+    """workflow_misuse runs from engagement.declared_workflows misuse blocks, never on a
+    captured endpoint, so no endpoint cell applies (its findings carry their own step)."""
+    return False, "runs only from a declared workflow's misuse block, not per endpoint"
+
+
+def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
+    """race-unique-otc (R2): a POST create whose captured body names a unique-looking
+    field (email, username, login, handle); the leg re-checks the capture itself."""
+    if not _accepts_create(endpoint)[0]:
+        return False, "endpoint accepts no POST create"
+    unique = {"email", "mail", "emailaddress", "username", "login", "handle", "nick", "nickname"}
+    if not {k.replace("_", "").replace("-", "") for k in _query_and_body_keys(endpoint)} & unique:
+        return False, "the captured create carries no unique-looking field"
+    return True, "a create with a unique-looking field: concurrent duplicates can be tested"
+
+
+def _is_second_factor_submit(endpoint: dict) -> tuple[bool, str]:
+    """race-unique-otc (R3a): a POST to a 2fa/mfa/totp/otp path carrying a code field."""
+    path = (endpoint.get("path", "") or "").lower()
+    if "POST" not in endpoint.get("methods", ()) or not re.search(
+            r"(?:^|/|[-_])(?:2fa|two[-_]?factor|mfa|totp|otp)(?:/|$|[-_.])", path):
+        return False, "not a POST second-factor submission"
+    codes = {"totp", "otp", "code", "token", "totptoken", "otptoken", "totpcode", "otpcode",
+             "verificationcode", "mfacode", "pin"}
+    if not {k.replace("_", "").replace("-", "") for k in _query_and_body_keys(endpoint)} & codes:
+        return False, "the captured submission carries no one-time code field"
+    return True, "a second-factor submission: one code can be submitted twice"
+
+
+def _is_refresh_grant(endpoint: dict) -> tuple[bool, str]:
+    """race-unique-otc (R3b): a POST carrying refresh_token (or grant_type=refresh_token)."""
+    if "POST" not in endpoint.get("methods", ()):
+        return False, "not a POST"
+    keys = {k.replace("_", "").replace("-", "") for k in _query_and_body_keys(endpoint)}
+    body = str((endpoint.get("template") or {}).get("body") or "")
+    if "refreshtoken" not in keys and "refresh_token" not in body:
+        return False, "the capture carries no refresh token"
+    return True, "a refresh request: a rotated refresh token can be presented again"
+
+
+def _is_object_update(endpoint: dict) -> tuple[bool, str]:
+    """optimistic_lock: a PUT or PATCH of one object. Whether the capture carries a
+    version token (If-Match or a version field) is decided at readiness from the capture
+    itself: none marks the cell not applicable (protocol_inapplicable)."""
+    if not any(m in ("PUT", "PATCH") for m in endpoint.get("methods", ())):
+        return False, "no PUT or PATCH update"
+    if not _is_object_scoped(endpoint)[0]:
+        return False, "the update does not name one object"
+    return True, "PUT/PATCH of one object (a version token is checked at readiness)"
 
 
 def _has_client_value_field(endpoint: dict) -> tuple[bool, str]:
@@ -236,6 +344,57 @@ def _is_get(endpoint: dict) -> tuple[bool, str]:
     if any(m in ("GET", "HEAD") for m in endpoint.get("methods", ())):
         return True, "GET response can be cached"
     return False, "not a GET/HEAD endpoint (not cached)"
+
+def _is_authed_self_read(endpoint: dict) -> tuple[bool, str]:
+    """An authenticated GET whose last path segment is a self-scoped read (/me,
+    /whoami, /userinfo ...): the identity-from-header check's input."""
+    from harness.self_ownership import is_self_read
+    if not any(m == "GET" for m in endpoint.get("methods", ())):
+        return False, "not a GET endpoint"
+    if not is_self_read("http://endpoint" + str(endpoint.get("path") or "")):
+        return False, "not a self-scoped read (/me, /whoami, /userinfo ...)"
+    if not _is_authed(endpoint)[0]:
+        return False, "no role/access information available"
+    return True, "an authenticated self-scoped read: where its identity comes from can be tested"
+
+
+def _is_authed_collection_read(endpoint: dict) -> tuple[bool, str]:
+    """An authenticated GET of a collection (its last path segment is a name, not an
+    object id or a self-scoped read): the hidden owner-filter check's input."""
+    from harness.self_ownership import is_self_read
+    if not any(m == "GET" for m in endpoint.get("methods", ())):
+        return False, "not a GET endpoint"
+    path = str(endpoint.get("path") or "").split("?")[0]
+    segments = [s for s in path.split("/") if s]
+    if not segments or re.fullmatch(r"\{[^}]*\}|\d+|[0-9a-fA-F-]{16,}", segments[-1]):
+        return False, "not a collection read (the path ends in an object id)"
+    if is_self_read("http://endpoint" + path):
+        return False, "a self-scoped read, not a collection"
+    if not _is_authed(endpoint)[0]:
+        return False, "no role/access information available"
+    return True, "an authenticated collection read: a hidden owner filter can be tested"
+
+
+def _is_authed_read(endpoint: dict) -> tuple[bool, str]:
+    """An authenticated GET: the expansion-parameter check's input (it needs a JSON
+    answer, which the leg checks on the capture)."""
+    if not any(m == "GET" for m in endpoint.get("methods", ())):
+        return False, "not a GET endpoint"
+    if not _is_authed(endpoint)[0]:
+        return False, "no role/access information available"
+    return True, "an authenticated read: expansion parameters can be tested"
+
+
+def _is_graphql_endpoint(endpoint: dict) -> tuple[bool, str]:
+    """A GET or POST endpoint whose last path segment is graphql / gql: the GraphQL
+    authorization leg's input (graphql_authz_validator; it parses the capture itself)."""
+    if not any(m in ("GET", "POST") for m in endpoint.get("methods", ())):
+        return False, "not a GET or POST endpoint"
+    segments = [s for s in str(endpoint.get("path") or "").split("?")[0].split("/") if s]
+    if not segments or segments[-1].lower() not in ("graphql", "gql"):
+        return False, "not a GraphQL endpoint (/graphql, /gql)"
+    return True, "a GraphQL endpoint: its queries' object authorization can be tested"
+
 
 def _is_authed_get(endpoint: dict) -> tuple[bool, str]:
     if not _is_get(endpoint)[0]:

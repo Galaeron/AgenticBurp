@@ -61,7 +61,9 @@ SPLITS = {
         ("coverage_tracker_tables", "coverage_tracker_matrix", "coverage_tracker_drive",
          "coverage_tracker_report"),
         "_ct", frozenset({"time", "REQUEST_LEVEL_INPUTS", "_LEG_STATUS", "_LEG_STATUS_UNKNOWN",
-                          "_fair_cells", "_time_fair_cells", "_listed_in_compact_ledger", "log"}),
+                          "_fair_cells", "_time_fair_cells", "_listed_in_compact_ledger", "log",
+                          # the coverage drive worker pool (test_coverage_drive_pool patches these)
+                          "_drive_order", "_drive_lane", "_run_drive_pool"}),
         ("_MatrixMixin", "_DriveMixin", "_ReportMixin"), "CoverageTracker"),
     "api_surface_discovery": Split(
         "api_surface_discovery",
@@ -442,10 +444,13 @@ class TrackerReachTests(unittest.TestCase):
     def test_time_reaches_the_leg_and_the_case_drives(self):
         spy = _TimeSpy()
         with patch.object(coverage_tracker, "time", spy):
+            # The drives claim and dispatch through a worker pool (coverage_drive_workers):
+            # the clock is read by each drive's claim step and its per-cell dispatch.
             drive_legs()
-            self.assertIn("drive_coverage_legs", spy.callers)
+            self.assertTrue({"claim_leg", "_drive_leg_cell"} <= spy.callers, spy.callers)
             drive_cases()
-        self.assertTrue({"drive_coverage_cases", "_drive_parameter_cases"} <= spy.callers, spy.callers)
+        self.assertTrue({"claim_case", "dispatch_case", "_drive_parameter_cases"} <= spy.callers,
+                        spy.callers)
 
     def test_request_level_inputs_reaches_both_case_readers(self):
         spy = _DictSpy({"sqlmap": "query"})

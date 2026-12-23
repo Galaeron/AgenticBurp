@@ -147,6 +147,11 @@ SECRET_FIELD_NAMES: set[str] = {
     "private_key",
     "cookie", "set_cookie", "proxy_authorization", "x_auth_token", "x_api_key",
     "id_token", "csrf", "csrf_token", "xsrf_token", "jsessionid", "session_id", "sid", "xsrf", "bearer",
+    # identity-drift-20261130: the repeat / confirm / change spellings of a password field
+    # (a registration or password change carries the same secret under these names).
+    "passwordrepeat", "password_repeat", "repeat_password", "password_confirmation",
+    "password_confirm", "confirm_password", "password2", "new_password", "newpassword",
+    "current_password", "currentpassword", "old_password", "oldpassword",
 }
 
 # Placeholder used by the secret-NAME redactors below. Deliberately a
@@ -271,6 +276,34 @@ def redact_secrets_in_url(url: str) -> str:
     if (netloc, query, fragment) == (parsed.netloc, parsed.query, parsed.fragment):
         return url
     return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
+
+
+# The session-id URL parameter names (fixation-20261201): the session-shaped names of
+# SECRET_FIELD_NAMES (jsessionid, session_id, sessionid, sid, session) plus the two cookie
+# spellings engagement._SESSION_COOKIE already replays that the field list lacks.
+_URL_SESSION_ID_EXTRA = frozenset({"phpsessid", "connect.sid"})
+_URL_PARAM = re.compile(r"([;?&])([^=;?&#/\s]+)=([^;&#/?\s]*)")
+
+
+def is_session_id_param(name) -> bool:
+    """True when a URL query or path parameter called `name` carries a session id."""
+    if not isinstance(name, str):
+        return False
+    n = name.strip().lower().replace("-", "_").replace(" ", "_")
+    return (n in SECRET_FIELD_NAMES and ("sess" in n or "sid" in n)) or n in _URL_SESSION_ID_EXTRA
+
+
+def redact_session_ids_in_url(url: str) -> str:
+    """Mask the value of every session-id parameter in a URL (`;jsessionid=` path
+    parameters and `?sid=`-style query parameters); everything else byte-for-byte."""
+    if not url or not isinstance(url, str):
+        return url
+
+    def sub(m):
+        if m.group(3) and is_session_id_param(unquote_plus(m.group(2))):
+            return f"{m.group(1)}{m.group(2)}={SECRET_VALUE_PLACEHOLDER}"
+        return m.group(0)
+    return _URL_PARAM.sub(sub, url)
 
 
 def _redact_json_value(value):

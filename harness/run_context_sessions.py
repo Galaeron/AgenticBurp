@@ -18,7 +18,7 @@ from harness.tls_policy import TLSPolicy
 
 
 # ---------------------------------------------------------------------------
-# Sessions -- one persistent client + cookie jar per principal (no cross-talk)
+# Sessions -- one persistent client per principal (no cross-talk)
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -89,14 +89,18 @@ class ManagedSession:
                address_pins: "AddressPins | None" = None) -> httpx.AsyncClient:
         policy = trust_policy or TLSPolicy.from_config()
         profile = policy.profile_for(destination)
+        def build():
+            made = _rc._target_client(verify=profile.context, timeout=timeout,
+                                      http2=http2, pins=address_pins)
+            if _rc._anon_cookies.private_jar(self):
+                made.cookies = httpx.Cookies()   # a check's own pre-login steps
+            return made
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
-                self._fixture_clients[profile.pool_key] = _rc._target_client(
-                    verify=profile.context, timeout=timeout, http2=http2, pins=address_pins)
+                self._fixture_clients[profile.pool_key] = build()
             return self._fixture_clients[profile.pool_key]
         if self._client is None:
-            self._client = _rc._target_client(verify=profile.context, timeout=timeout,
-                                          http2=http2, pins=address_pins)
+            self._client = build()
         return self._client
 
     async def aclose(self) -> None:
@@ -272,6 +276,8 @@ class TransportHealth:
         self._routes: dict[tuple, _RouteState] = {}
         self._events: list[dict] = []
         self._lock = threading.Lock()
+        # transport_politeness: this run's view of each origin's 429/503 pauses.
+        self._hosts: dict[str, dict] = {}
 
     @staticmethod
     def route_key(method: str, url: str) -> tuple:
@@ -327,6 +333,31 @@ class TransportHealth:
                 return
             state.saw_non_5xx = True
             state.open = False
+
+    def host_observed(self, origin: str, *, paused_s: float = 0.0, waited_s: float = 0.0,
+                      refused: bool = False, status: int | None = None) -> None:
+        """transport_politeness bookkeeping: a pause this run's send started (or
+        extended) by `paused_s`, a send that waited `waited_s`, or one refused unsent."""
+        with self._lock:
+            row = self._hosts.setdefault(origin, {
+                "origin": origin, "pauses": 0, "paused_seconds": 0.0, "waited_sends": 0,
+                "waited_seconds": 0.0, "refused_sends": 0, "statuses": {}})
+            if paused_s > 0.0:
+                row["pauses"] += 1
+                row["paused_seconds"] += paused_s
+                if status is not None:
+                    row["statuses"][str(status)] = row["statuses"].get(str(status), 0) + 1
+            if waited_s > 0.0:
+                row["waited_sends"] += 1
+                row["waited_seconds"] += waited_s
+            row["refused_sends"] += int(refused)
+
+    def paused_hosts(self) -> list[dict]:
+        """Origins this run paused after a 429/503: count, seconds, waits, refusals."""
+        with self._lock:
+            return [{**r, "paused_seconds": round(r["paused_seconds"], 3),
+                     "waited_seconds": round(r["waited_seconds"], 3),
+                     "statuses": dict(r["statuses"])} for r in self._hosts.values()]
 
     def paused_routes(self) -> list[dict]:
         with self._lock:

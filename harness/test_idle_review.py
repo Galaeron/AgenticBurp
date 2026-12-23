@@ -62,6 +62,8 @@ PAGES = 6                 # one identical page under six paths: one review, five
 CAPTURES = ITEMS + PAGES
 MODEL_SECONDS = 0.01
 IDLE_SECONDS = 0.3
+# Upper bound for an event-driven cancel and the sweep it interrupts (seconds).
+_CANCEL_WAIT_BOUND = 60.0
 WINDOW = 2.5              # the stand-in sweep sends requests for this long
 LONG_WINDOW = 15.0        # ... or, with `until_reviewed`, until the review is done
 REVIEWS = ITEMS + 1       # what the whole review analyzes: every item and one page
@@ -140,12 +142,15 @@ class _Run:
     any machine). Returns (result, facts)."""
 
     def __init__(self, engagement: dict, steps, *, cancel_after: float | None = None,
-                 until_reviewed: int | None = None):
+                 until_reviewed: int | None = None, cancel_when_reviewed: int | None = None):
         self.engagement = engagement
         self.steps = steps
         self.model = _Model(MODEL_SECONDS)
         self.cancel_after = cancel_after
         self.until_reviewed = until_reviewed
+        # Cancel once this many captures were reviewed (an event, not a wall-clock
+        # delay: a fixed delay raced the idle review's start on slow CI runners).
+        self.cancel_when_reviewed = cancel_when_reviewed
 
     def run(self):
         tmp = tempfile.mkdtemp(prefix="idle_review_")
@@ -237,23 +242,38 @@ class _Run:
             return []
 
         async def cancel_later():
-            await asyncio.sleep(self.cancel_after)
+            if self.cancel_when_reviewed is not None:
+                # Bounded so a review that never starts fails the test instead of hanging.
+                bound = time.monotonic() + _CANCEL_WAIT_BOUND
+                while (len(facts["analyzed"]) < self.cancel_when_reviewed
+                       and time.monotonic() < bound):
+                    await asyncio.sleep(0.005)
+                # Which ended the wait: the reviews, or the bound (no review recorded).
+                facts["cancel_trigger"] = (
+                    "review" if len(facts["analyzed"]) >= self.cancel_when_reviewed else "bound")
+            else:
+                await asyncio.sleep(self.cancel_after)
+                facts["cancel_trigger"] = "delay"
             facts["cancelled_at"] = time.monotonic()
+            facts["sweep_finished_at_cancel"] = facts["sweep"] is not None
             facts["engagement"].cancel()
 
         async def go():
+            facts["t0"] = time.monotonic()
             try:
                 async with rc:
                     facts["engagement"] = asyncio.create_task(orch.investigate_engagement(
                         app.base, [RoleSession("anonymous", {})], max_nodes=1,
                         max_chain_rounds=0, discovery_max_probes=1, run_context=rc))
                     canceller = (asyncio.create_task(cancel_later())
-                                 if self.cancel_after is not None else None)
+                                 if self.cancel_after is not None
+                                 or self.cancel_when_reviewed is not None else None)
                     try:
                         return await facts["engagement"]
                     except asyncio.CancelledError:
                         if asyncio.current_task().cancelling():
                             raise
+                        facts["engagement_saw_cancel"] = True
                         return None    # the engagement itself was cancelled
                     finally:
                         if canceller is not None:
@@ -429,13 +449,34 @@ class IdleReviewBoundsCallerTest(unittest.TestCase):
         self.assertEqual(len(errors(on)), 1)
 
     def test_an_engagement_cancelled_mid_sweep_leaves_no_review_running(self):
-        result, facts = _Run(dict(IDLE), [("model", 2), ("send", 3.0)],
-                             cancel_after=1.2).run()
-        self.assertIsNone(result)
+        # Cancel on the first reviewed capture, while the sweep is still sending. The
+        # sweep outlasts the canceller's own bound (_CANCEL_WAIT_BOUND, far longer than
+        # any runner needs), so even a cancel the bound forces lands mid-sweep, and a
+        # failure says which happened (CI run 388: an engagement that returned instead
+        # of being cancelled, with no way to tell whether the cancel had fired). The
+        # race-sync merge's run then showed trigger 'review' and saw_cancel False: anyio's
+        # connect_tcp swallowed the cancel, fixed in run_context_destination's
+        # _CancelSafeBackend (test_connect_address_pin.CancelSafeConnectTests).
+        result, facts = _Run(dict(IDLE), [("model", 2), ("send", 2 * _CANCEL_WAIT_BOUND)],
+                             cancel_when_reviewed=1).run()
+        t0 = facts.get("t0") or 0.0
+        sweep = facts.get("sweep")
+        diagnosis = (
+            f"cancel trigger={facts.get('cancel_trigger')!r}, cancelled at "
+            f"{(facts.get('cancelled_at') or t0) - t0:.2f}s, engagement saw the cancel="
+            f"{facts.get('engagement_saw_cancel', False)}, captures analyzed="
+            f"{len(facts['analyzed'])}, sweep="
+            f"{None if sweep is None else (round(sweep[0] - t0, 2), round(sweep[1] - t0, 2))}")
+        self.assertEqual(facts.get("cancel_trigger"), "review",
+                         f"the first review was never recorded: {diagnosis}")
+        self.assertIsNone(result, f"the engagement returned instead of being cancelled: {diagnosis}")
         self.assertEqual(facts["leftover_tasks"], [])
         cancelled_at = facts["cancelled_at"]
-        self.assertGreater(len([a for a in facts["analyzed"] if a[1] < cancelled_at]), 0,
+        self.assertFalse(facts["sweep_finished_at_cancel"], "cancelled mid-sweep")
+        before = [a for a in facts["analyzed"] if a[1] < cancelled_at]
+        self.assertGreater(len(before), 0,
                            "the idle review was running when the engagement was cancelled")
+        self.assertLess(len(before), ITEMS + 1, "and had not finished its reviews")
         self.assertEqual([c for c in facts["model_calls"] if c[0] > cancelled_at + 0.1], [],
                          "no model call starts once the engagement is cancelled")
 

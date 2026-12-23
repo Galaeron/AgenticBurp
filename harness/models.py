@@ -97,6 +97,11 @@ class Finding(BaseModel):
     # Pre-cap severity, set by header_noise_gate when it demotes a header/config
     # observer finding below the medium operating point. None until capped.
     original_severity: Optional[str] = None
+    # cvss-calibration: a confirmed finding's severity calibration ({from, to, reasons,
+    # vector, score}, severity_calibration.calibrate). Harness-owned: the report, issue
+    # export, SARIF and job result carry it; no in-run code sets it, and the in-run
+    # `severity` is never changed by it.
+    calibration: Optional[dict] = None
 
     # Set by attribution.py (Phase 3.5). `original_vulnerability_class` records the
     # pre-relabel class when a confirming leg overrides the agent's label;
@@ -197,7 +202,7 @@ AGENT_AUTHORITY_FIELDS = frozenset({
     "original_confidence", "original_severity", "original_vulnerability_class",
     "shape_inconsistent", "confirmed_by_leg",
     "oracle_verified", "verification_state", "oracle_capsule_id", "oracle_reason",
-    "manual_verification", "parameter_only",
+    "manual_verification", "parameter_only", "calibration", "cvss",
 })
 
 
