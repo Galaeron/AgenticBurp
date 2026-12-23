@@ -53,7 +53,6 @@ OVER_LIMIT: dict[str, int] = {
     "validators/browser_xss_validator.py:BrowserXssValidator.validate": 120,
     "validators/business_flow_validator.py:BusinessFlowValidator._race": 104,
     "validators/cors_validator.py:CorsValidator._run_tests": 104,
-    "validators/file_upload_validator.py:FileUploadValidator._after_upload": 131,
     "validators/http_request_smuggling_validator.py:HttpRequestSmugglingValidator._test_cl_te": 102,
     "validators/http_request_smuggling_validator.py:HttpRequestSmugglingValidator._test_te_cl": 110,
     "validators/open_redirect_validator.py:OpenRedirectValidator.validate": 113,
