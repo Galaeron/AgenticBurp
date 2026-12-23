@@ -49,7 +49,7 @@ import html
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Callable, Protocol, TYPE_CHECKING, runtime_checkable
+from typing import Any, Callable, Protocol, TYPE_CHECKING, runtime_checkable
 from urllib.parse import urljoin, urlsplit
 
 from harness.run_context import ScopePolicy
@@ -589,15 +589,9 @@ class PlaywrightDriver:
                                  label="browser_driver.crawl_spa", run_context=run_context)
         if keep_scripts:
             router.script_bodies = []
-        timeout_ms = self.launch_timeout_ms
         try:
             async with async_playwright() as p:
-                if self.cdp_endpoint:
-                    browser = await p.chromium.connect_over_cdp(
-                        self.cdp_endpoint, timeout=timeout_ms)
-                else:
-                    browser = await p.chromium.launch(headless=True,
-                                                      args=await router.launch_args())
+                browser = await self._open_browser(p, router)
                 context = None
                 try:
                     context = await browser.new_context(service_workers="block")
@@ -606,96 +600,9 @@ class PlaywrightDriver:
                     pending: list = []
                     page.on("requestfinished", lambda req: pending.append(
                         asyncio.ensure_future(_js_issued_exchange(req, ""))))
-
-                    class _Adapter:
-                        # After a navigation that failed or was aborted the page's
-                        # document is unknown (Chromium may still be committing an
-                        # error page under the old URL): the next view is a full
-                        # navigation, not a hash change into a dying context.
-                        stale = False
-                        # The last main-frame document's status; None after a
-                        # hash change (the document stayed).
-                        last_status = None
-
-                        async def open(self, target: str) -> None:
-                            current = page.url or ""
-                            same_doc = (current.split("#", 1)[0] == target.split("#", 1)[0]
-                                        and "#" in target and current not in ("", "about:blank")
-                                        and not self.stale)
-                            self.stale = False
-                            self.last_status = None
-                            if same_doc:
-                                await page.evaluate("h => { location.hash = h; }",
-                                                    "#" + target.split("#", 1)[1])
-                            else:
-                                refused = len(router.refused_redirects)
-                                try:
-                                    response = await router.goto(page, target, timeout_ms)
-                                    self.last_status = getattr(response, "status", None)
-                                except Exception as exc:
-                                    self.stale = True
-                                    # Let the error page Chromium commits for the
-                                    # aborted navigation finish first, or it interrupts
-                                    # the next view's navigation.
-                                    if not (page.url or "").startswith("chrome-error:"):
-                                        await _quietly(page.wait_for_event(
-                                            "framenavigated", timeout=min(timeout_ms, 3000)))
-                                    # The router aborted a redirect out of scope: the
-                                    # view is refused, the navigation did not fail.
-                                    if len(router.refused_redirects) > refused:
-                                        raise ViewRefused(router.refused_redirects[-1]) from exc
-                                    raise
-                            await page.wait_for_timeout(wait_ms)
-
-                        async def open_fresh(self, target: str) -> None:
-                            # A route probe: `target` as a new document, never a hash
-                            # change. A hash change to the view already shown keeps
-                            # it mounted, and a view that reads its route query once,
-                            # when it mounts, never saw the probe's markers.
-                            await _quietly(page.goto("about:blank", timeout=timeout_ms))
-                            self.stale = True
-                            await self.open(target)
-
-                        async def links(self) -> list:
-                            found = await page.evaluate(LINK_TARGETS_JS)
-                            return [str(v) for v in found or [] if isinstance(v, str)]
-
-                        async def drain(self) -> list:
-                            done = list(pending)
-                            pending.clear()
-                            out = await asyncio.gather(*done, return_exceptions=True)
-                            return [_with_identity(e, router.run_origin, headers)
-                                    for e in out if isinstance(e, dict)]
-
-                        def current_url(self) -> str:
-                            return page.url or ""
-
-                        def status(self):
-                            return self.last_status
-
-                        async def scripts(self) -> list:
-                            bodies = list(router.script_bodies or [])
-                            if router.script_bodies:
-                                router.script_bodies.clear()
-                            return bodies
-
-                        async def text(self) -> str:
-                            found = await page.evaluate(_VIEW_TEXT_JS)
-                            return found if isinstance(found, str) else ""
-
-                    class _UploadAdapter(_Adapter):
-                        # driver_capture.file_uploads: see _upload_file_input.
-                        async def file_inputs(self) -> list:
-                            found = await page.evaluate(_FILE_INPUTS_JS)
-                            return [d for d in found or [] if isinstance(d, dict)]
-
-                        async def upload(self, desc: dict):
-                            self.stale = True     # the attempt may have left the view
-                            return await _upload_file_input(
-                                page, router, desc, gate=gate, headers=headers,
-                                wait_ms=wait_ms)
-
-                    yield _UploadAdapter() if file_uploads else _Adapter()
+                    adapter = _SpaUploadAdapter if file_uploads else _SpaAdapter
+                    yield adapter(page=page, router=router, pending=pending, headers=headers,
+                                  gate=gate, wait_ms=wait_ms, timeout_ms=self.launch_timeout_ms)
                 finally:
                     if context is not None:
                         await _close_context(context)
@@ -975,6 +882,112 @@ class _Visit:
             obs.marker_present = bool(await page.locator('body').evaluate(
                 '(node, marker) => node.textContent.includes(marker) || node.innerHTML.includes(marker)',
                 self.observe_marker))
+
+
+@dataclass
+class _SpaAdapter:
+    """One PlaywrightDriver.spa_views call's view adapter (spa_navigation.ViewAdapter)
+    over its page: opens views, and reads links, text, script bodies and the JS-issued
+    requests the views made."""
+    page: Any
+    router: _IdentityRouter
+    pending: list
+    headers: dict | None
+    gate: "SafetyGate | None"
+    wait_ms: int
+    timeout_ms: int
+    # After a navigation that failed or was aborted the page's document is unknown
+    # (Chromium may still be committing an error page under the old URL): the next
+    # view is a full navigation, not a hash change into a dying context.
+    stale: bool = False
+    # The last main-frame document's status; None after a hash change (the document
+    # stayed).
+    last_status: int | None = None
+
+    async def open(self, target: str) -> None:
+        page = self.page
+        current = page.url or ""
+        same_doc = (current.split("#", 1)[0] == target.split("#", 1)[0]
+                    and "#" in target and current not in ("", "about:blank")
+                    and not self.stale)
+        self.stale = False
+        self.last_status = None
+        if same_doc:
+            await page.evaluate("h => { location.hash = h; }", "#" + target.split("#", 1)[1])
+        else:
+            await self._navigate(target)
+        await page.wait_for_timeout(self.wait_ms)
+
+    async def _navigate(self, target: str) -> None:
+        """A routed main-frame navigation to `target`. A redirect the router refused
+        raises ViewRefused; any other failure re-raises once the error page settled."""
+        page, router, timeout_ms = self.page, self.router, self.timeout_ms
+        refused = len(router.refused_redirects)
+        try:
+            response = await router.goto(page, target, timeout_ms)
+            self.last_status = getattr(response, "status", None)
+        except Exception as exc:
+            self.stale = True
+            # Let the error page Chromium commits for the aborted navigation finish
+            # first, or it interrupts the next view's navigation.
+            if not (page.url or "").startswith("chrome-error:"):
+                await _quietly(page.wait_for_event(
+                    "framenavigated", timeout=min(timeout_ms, 3000)))
+            # The router aborted a redirect out of scope: the view is refused, the
+            # navigation did not fail.
+            if len(router.refused_redirects) > refused:
+                raise ViewRefused(router.refused_redirects[-1]) from exc
+            raise
+
+    async def open_fresh(self, target: str) -> None:
+        # A route probe: `target` as a new document, never a hash change. A hash
+        # change to the view already shown keeps it mounted, and a view that reads
+        # its route query once, when it mounts, never saw the probe's markers.
+        await _quietly(self.page.goto("about:blank", timeout=self.timeout_ms))
+        self.stale = True
+        await self.open(target)
+
+    async def links(self) -> list:
+        found = await self.page.evaluate(LINK_TARGETS_JS)
+        return [str(v) for v in found or [] if isinstance(v, str)]
+
+    async def drain(self) -> list:
+        done = list(self.pending)
+        self.pending.clear()
+        out = await asyncio.gather(*done, return_exceptions=True)
+        return [_with_identity(e, self.router.run_origin, self.headers)
+                for e in out if isinstance(e, dict)]
+
+    def current_url(self) -> str:
+        return self.page.url or ""
+
+    def status(self):
+        return self.last_status
+
+    async def scripts(self) -> list:
+        router = self.router
+        bodies = list(router.script_bodies or [])
+        if router.script_bodies:
+            router.script_bodies.clear()
+        return bodies
+
+    async def text(self) -> str:
+        found = await self.page.evaluate(_VIEW_TEXT_JS)
+        return found if isinstance(found, str) else ""
+
+
+class _SpaUploadAdapter(_SpaAdapter):
+    """The adapter with driver_capture.file_uploads: see _upload_file_input."""
+
+    async def file_inputs(self) -> list:
+        found = await self.page.evaluate(_FILE_INPUTS_JS)
+        return [d for d in found or [] if isinstance(d, dict)]
+
+    async def upload(self, desc: dict):
+        self.stale = True     # the attempt may have left the view
+        return await _upload_file_input(
+            self.page, self.router, desc, gate=self.gate, headers=self.headers,
+            wait_ms=self.wait_ms)
 
 
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):
