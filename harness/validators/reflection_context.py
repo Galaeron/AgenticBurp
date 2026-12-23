@@ -213,107 +213,115 @@ class _HtmlState:
 
     @classmethod
     def scan(cls, body: str, end: int) -> "_HtmlState":
+        """The parser state just before offset `end`: one step per character run, by mode."""
         s = cls()
-        n = len(body)
         i = 0
         while i < end:
             c = body[i]
             if s.mode == _TEXT:
-                if body.startswith("<!--", i):
-                    s.mode = _COMMENT
-                    i += 4
-                    continue
-                if c == "<" and i + 1 < n:
-                    j = i + 1
-                    closing = body[j] == "/"
-                    if closing:
-                        j += 1
-                    if j < n and body[j].isalpha():
-                        name_start = j
-                        while j < n and _is_tag_name_char(body[j]):
-                            j += 1
-                        s._enter_tag()
-                        s.element = body[name_start:j].lower()
-                        s.closing_tag = closing
-                        i = j
-                        continue
-                i += 1
+                i = s._step_text(body, i, c)
             elif s.mode == _COMMENT:
-                if body.startswith("-->", i):
-                    s.mode = _TEXT
-                    i += 3
-                    continue
-                i += 1
+                i = s._step_comment(body, i)
             elif s.mode == _TAG:
-                if s.attribute_quote:
-                    if c == s.attribute_quote:
-                        s._end_attribute_value(body, i)
-                    i += 1
-                    continue
-                if s.unquoted_value:
-                    if _is_whitespace(c):
-                        s._end_attribute_value(body, i)
-                        i += 1
-                        continue
-                    if c != ">":
-                        i += 1
-                        continue
-                    s._end_attribute_value(body, i)  # '>' ends the value and the tag, below
-                if c == ">":
-                    s._end_name(body, i)
-                    if s.element == "template":
-                        if not s.closing_tag:
-                            s.template_depth += 1
-                        elif s.template_depth > 0:
-                            s.template_depth -= 1
-                    if not s.closing_tag and s.element in _RAW_TEXT_ELEMENTS:
-                        s.mode = _RAW_TEXT
-                        s.raw_text_start = i + 1
-                        s.script_runs = s.element == "script" and runs_as_script(s.attributes)
-                    else:
-                        s.mode = _TEXT
-                        s.element = None
-                    i += 1
-                    continue
-                if s.expecting_value:
-                    if _is_whitespace(c):
-                        i += 1
-                        continue
-                    s.expecting_value = False
-                    s.attribute_name = s.pending_name
-                    if c in "\"'":
-                        s.attribute_quote = c
-                        s.value_start = i + 1
-                    else:
-                        s.unquoted_value = True
-                        s.value_start = i
-                    i += 1
-                    continue
-                if c == "=" and (s.name_start >= 0 or s.pending_name is not None):
-                    s._end_name(body, i)
-                    s.expecting_value = True
-                    i += 1
-                    continue
-                if _is_whitespace(c) or c == "/":
-                    s._end_name(body, i)
-                    i += 1
-                    continue
-                if s.name_start < 0:
-                    s.name_start = i
-                    s.pending_name = None
-                i += 1
-            else:  # RAW_TEXT
-                end_tag = "</" + (s.element or "")
-                k = i + len(end_tag)
-                if (s.element != "plaintext" and body[i:k].lower() == end_tag
-                        and (k >= n or not _is_tag_name_char(body[k]))):
-                    s._enter_tag()
-                    s.closing_tag = True
-                    i = k
-                    continue
-                i += 1
+                i = s._step_tag(body, i, c)
+            else:
+                i = s._step_raw_text(body, i)
         return s
 
+    def _step_text(self, body: str, i: int, c: str) -> int:
+        """HTML text: a comment or a tag opens here, or the character is skipped."""
+        n = len(body)
+        if body.startswith("<!--", i):
+            self.mode = _COMMENT
+            return i + 4
+        if c == "<" and i + 1 < n:
+            j = i + 1
+            closing = body[j] == "/"
+            if closing:
+                j += 1
+            if j < n and body[j].isalpha():
+                name_start = j
+                while j < n and _is_tag_name_char(body[j]):
+                    j += 1
+                self._enter_tag()
+                self.element = body[name_start:j].lower()
+                self.closing_tag = closing
+                return j
+        return i + 1
+
+    def _step_comment(self, body: str, i: int) -> int:
+        if body.startswith("-->", i):
+            self.mode = _TEXT
+            return i + 3
+        return i + 1
+
+    def _step_tag(self, body: str, i: int, c: str) -> int:
+        """Inside a tag: attribute values, names and '=' are read; '>' ends the tag."""
+        if self.attribute_quote:
+            if c == self.attribute_quote:
+                self._end_attribute_value(body, i)
+            return i + 1
+        if self.unquoted_value:
+            if _is_whitespace(c):
+                self._end_attribute_value(body, i)
+                return i + 1
+            if c != ">":
+                return i + 1
+            self._end_attribute_value(body, i)  # '>' ends the value and the tag, below
+        if c == ">":
+            self._end_tag(body, i)
+            return i + 1
+        if self.expecting_value:
+            if not _is_whitespace(c):
+                self._start_value(c, i)
+            return i + 1
+        if c == "=" and (self.name_start >= 0 or self.pending_name is not None):
+            self._end_name(body, i)
+            self.expecting_value = True
+        elif _is_whitespace(c) or c == "/":
+            self._end_name(body, i)
+        elif self.name_start < 0:
+            self.name_start = i
+            self.pending_name = None
+        return i + 1
+
+    def _end_tag(self, body: str, i: int) -> None:
+        """The tag's '>' at `i`: <template> depth moves, and a raw-text element opens or HTML text resumes."""
+        self._end_name(body, i)
+        if self.element == "template":
+            if not self.closing_tag:
+                self.template_depth += 1
+            elif self.template_depth > 0:
+                self.template_depth -= 1
+        if not self.closing_tag and self.element in _RAW_TEXT_ELEMENTS:
+            self.mode = _RAW_TEXT
+            self.raw_text_start = i + 1
+            self.script_runs = self.element == "script" and runs_as_script(self.attributes)
+        else:
+            self.mode = _TEXT
+            self.element = None
+
+    def _start_value(self, c: str, i: int) -> None:
+        """The first character `c` of an attribute value after "name =": quoted or unquoted."""
+        self.expecting_value = False
+        self.attribute_name = self.pending_name
+        if c in "\"'":
+            self.attribute_quote = c
+            self.value_start = i + 1
+        else:
+            self.unquoted_value = True
+            self.value_start = i
+
+    def _step_raw_text(self, body: str, i: int) -> int:
+        """Raw text: only the element's own end tag (never for <plaintext>) leaves it."""
+        end_tag = "</" + (self.element or "")
+        k = i + len(end_tag)
+        if (self.element != "plaintext" and body[i:k].lower() == end_tag
+                and (k >= len(body) or not _is_tag_name_char(body[k]))):
+            self._enter_tag()
+            self.closing_tag = True
+            return k
+        return i + 1
 
 def runs_as_script(attributes: dict[str, str]) -> bool:
     """True if a <script> start tag with these attribute values (as written, by

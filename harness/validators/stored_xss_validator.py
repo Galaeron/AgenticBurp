@@ -53,6 +53,8 @@ from harness import scope_lock
 import json
 import re
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -210,6 +212,26 @@ def _plant_field_order(items) -> list[str]:
             out.append(name)
     return out
 
+
+@dataclass
+class _PlantRun:
+    """One validate()'s plant-and-render state, shared by its payload rounds."""
+    exchange: HttpExchange
+    method: str
+    write_path: str
+    headers: dict                     # the captured headers, for the plant
+    render_urls: list
+    attempts: list                    # every send: ("ok" | "blocked" | "error", description)
+    expected: str                     # the payload's computed value a browser must show
+    read_headers: dict                # the plant headers without Content-Type, for the reads
+    candidate: Any = None             # (payload, render url, note): an unescaped render a browser did not run
+    # (view, note) for each client view loaded after a JSON render held the
+    # payload; no_browser is the note of a view no browser could load.
+    viewed: list = field(default_factory=list)
+    no_browser: str = ""
+    # The plant variant that landed (see _plant), and every rejected plant.
+    chosen: list = field(default_factory=list)
+    rejected: list = field(default_factory=list)
 
 class StoredXssValidator(Validator):
     name = "stored_xss"
@@ -494,7 +516,6 @@ class StoredXssValidator(Validator):
         gate = self.run_context.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("stored-XSS plant is a mutating write; needs validators.allow_mutating_replay")
-
         method = (exchange.method or "POST").upper()
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
@@ -516,76 +537,92 @@ class StoredXssValidator(Validator):
 
         write_path = urlsplit(exchange.url).path
         a, b, expected = _challenge()
-        candidate = None
-        read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        # (view, note) for each client view loaded after a JSON render held the
-        # payload; no_browser is the note of a view no browser could load.
-        viewed: list[tuple[str, str]] = []
-        no_browser = ""
-        # The plant variant that landed (see _plant), and every rejected plant.
-        chosen: list = []
-        rejected: list[str] = []
+        run = _PlantRun(exchange, method, write_path, headers, render_urls, attempts, expected,
+                        read_headers={k: v for k, v in headers.items() if k.lower() != "content-type"})
         for payload in _payloads(a, b):
             try:
                 async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
-                    if await self._plant(client, exchange, method, payload, headers, attempts,
-                                         write_path, chosen, rejected) is None:
-                        continue  # this payload never landed; try the next shape
-                    json_renders: list[str] = []
-                    for rurl in render_urls:
-                        r = await self._request(client, "GET", rurl, attempts,
-                                                f"render GET {urlsplit(rurl).path}",
-                                                headers=read_headers or None)
-                        if r is None:
-                            continue
-                        ct = (r.headers.get("content-type") or "").lower()
-                        if "html" not in ct and _in_json(r.text or "", payload):
-                            json_renders.append(rurl)
-                        if "html" in ct and payload in (r.text or ""):
-                            # An unescaped string is not execution (an inert
-                            # <textarea>, a comment, a CSP). Only the payload's
-                            # computed value, logged or shown in a dialog by a
-                            # browser, confirms.
-                            executed, note = await self._browser_confirm(rurl, expected)
-                            if executed:
-                                return self._executed(method, write_path, payload, rurl, note)
-                            candidate = _keep(candidate, payload, rurl, note)
-                            if executed is None:
-                                return self._unproven(method, write_path, *candidate)
-                            break  # inert here; try the next payload shape
-                    if json_renders and not no_browser:
-                        executed, view, rurl, note = await self._confirm_in_views(
-                            json_renders, expected, read_headers, viewed)
-                        if executed:
-                            return self._executed_in_view(method, write_path, payload, rurl,
-                                                          view, note)
-                        if executed is None and view:
-                            no_browser = note
+                    done = await self._payload_round(client, run, payload)
+                    if done is not None:
+                        return done
             except SafetyGateBlocked:
                 break  # recorded by _request; the gate or run refuses every further send
-        if candidate:
-            return self._unproven(method, write_path, *candidate)
-        if any(kind != "ok" for kind, _ in attempts):
-            return self._incomplete(attempts, method, write_path)
-        if not chosen and rejected:
+        return self._plant_verdict(run)
+
+    async def _payload_round(self, client, run: "_PlantRun", payload: str) -> ValidationResult | None:
+        """Plant one payload shape and read every render back: a verdict, or None to try
+        the next shape (this one never landed, or ran nowhere)."""
+        if await self._plant(client, run.exchange, run.method, payload, run.headers, run.attempts,
+                             run.write_path, run.chosen, run.rejected) is None:
+            return None  # this payload never landed; try the next shape
+        json_renders: list[str] = []
+        done = await self._read_renders(client, run, payload, json_renders)
+        if done is not None:
+            return done
+        if json_renders and not run.no_browser:
+            executed, view, rurl, note = await self._confirm_in_views(
+                json_renders, run.expected, run.read_headers, run.viewed)
+            if executed:
+                return self._executed_in_view(run.method, run.write_path, payload, rurl,
+                                              view, note)
+            if executed is None and view:
+                run.no_browser = note
+        return None
+
+    async def _read_renders(self, client, run: "_PlantRun", payload: str,
+                            json_renders: list[str]) -> ValidationResult | None:
+        """GET each render URL. A JSON render holding the payload is noted in `json_renders`;
+        an HTML render holding it unescaped goes to the browser."""
+        for rurl in run.render_urls:
+            r = await self._request(client, "GET", rurl, run.attempts,
+                                    f"render GET {urlsplit(rurl).path}",
+                                    headers=run.read_headers or None)
+            if r is None:
+                continue
+            ct = (r.headers.get("content-type") or "").lower()
+            if "html" not in ct and _in_json(r.text or "", payload):
+                json_renders.append(rurl)
+            if "html" in ct and payload in (r.text or ""):
+                # An unescaped string is not execution (an inert
+                # <textarea>, a comment, a CSP). Only the payload's
+                # computed value, logged or shown in a dialog by a
+                # browser, confirms.
+                executed, note = await self._browser_confirm(rurl, run.expected)
+                if executed:
+                    return self._executed(run.method, run.write_path, payload, rurl, note)
+                run.candidate = _keep(run.candidate, payload, rurl, note)
+                if executed is None:
+                    return self._unproven(run.method, run.write_path, *run.candidate)
+                break  # inert here; try the next payload shape
+        return None
+
+    def _plant_verdict(self, run: "_PlantRun") -> ValidationResult:
+        """After every payload shape: an unproven candidate, an incomplete or refused
+        check, an unproven client view, else no stored XSS."""
+        method, write_path, viewed = run.method, run.write_path, run.viewed
+        if run.candidate:
+            return self._unproven(method, write_path, *run.candidate)
+        if any(kind != "ok" for kind, _ in run.attempts):
+            return self._incomplete(run.attempts, method, write_path)
+        if not run.chosen and run.rejected:
             return ValidationResult(
                 self.name, "inconclusive", "xss", confidence=0.0,
                 summary=f"Stored-XSS check incomplete: the server rejected every plant "
-                        f"({len(rejected)}); nothing was stored, so this is not a negative result",
+                        f"({len(run.rejected)}); nothing was stored, so this is not a negative result",
                 evidence=(f"Planted script-executable payloads via {method} {write_path}, in "
                           f"every string field and then one field at a time; each write was "
-                          f"refused ({'; '.join(rejected[:4])})."))
+                          f"refused ({'; '.join(run.rejected[:4])})."))
         flagged = next(((v, n) for v, n in viewed if _CHECK_MANUALLY in n), None)
-        if no_browser or flagged:
-            view, note = flagged or ("", no_browser)
+        if run.no_browser or flagged:
+            view, note = flagged or ("", run.no_browser)
             return self._view_unproven(method, write_path, view, note)
         labels = sorted({_view_label(v) for v, _ in viewed})
         return ValidationResult(
             self.name, "not_confirmed", "xss", confidence=0.0,
             summary="No stored XSS: planted payloads were not reflected unescaped in an HTML render"
                     + (", nor run by the client views that read the JSON API" if viewed else ""),
-            evidence=f"Planted script-executable payloads via {method} and re-read {len(render_urls)} "
+            evidence=f"Planted script-executable payloads via {method} and re-read {len(run.render_urls)} "
                      f"endpoint(s); none returned the payload unescaped in a text/html response."
                      + (f" A JSON response returned it, and {len(viewed)} load(s) of the client "
                         f"view(s) that read that API ({', '.join(labels)}) did not run it."
