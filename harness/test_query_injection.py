@@ -60,12 +60,6 @@ def ldap(text):
     return [e["mail"] for e in _PEOPLE if test(e)]
 
 
-def xpath_users(expression):
-    from lxml import etree
-    doc = etree.fromstring("<users><u n='ann'><r>admin</r></u><u n='bob'><r>staff</r></u></users>")
-    return [str(r.text) for r in doc.xpath(expression)]
-
-
 def handler(method, raw_path, headers, body):
     parts = urlsplit(raw_path)
     q = {k: v[0] for k, v in parse_qs(parts.query, keep_blank_values=True).items()}
@@ -105,8 +99,6 @@ def handler(method, raw_path, headers, body):
         if path == "/ldap/safe":
             safe = "".join(f"\\{ord(c):02x}" if c in "()*\\" else c for c in v)
             return page(ldap(f"(&(uid={safe})(objectClass=person))"))
-        if path == "/xpath/user":
-            return page(xpath_users(f"//u[@n='{v}']/r"))
     except (sqlite3.Error, ValueError) as error:
         if path == "/sql/verbose":
             return 500, {}, f"sqlite3.OperationalError: {error}"
@@ -159,18 +151,9 @@ class QueryInjectionTests(EvidenceCase):
     def test_ldap_filter(self):
         self.assert_confirmed(self.run_leg("/ldap/search?q=ann", "LDAP Injection"), "ldap_injection")
 
-    def test_xpath_with_a_real_engine(self):
-        try:
-            import lxml  # noqa: F401
-        except ImportError:
-            self.skipTest("lxml is not installed")
-        for value in ("ann", "nobody"):
-            self.assert_confirmed(self.run_leg(f"/xpath/user?q={value}", "xpath_injection"),
-                                  "xpath_injection")
-
     @evidence_for(**cm.caller_evidence("xpath_confirm"))
     def test_xpath_differential_with_a_fake_engine(self):
-        """The XPath families, without lxml: an evaluator that knows both pairs."""
+        """The XPath families (no XPath engine is a dependency): an evaluator that knows both pairs."""
         def answer(method, raw, headers, body):
             v = dict(parse_qsl(urlsplit(raw).query)).get("q", "")
             if v.count("'") % 2:

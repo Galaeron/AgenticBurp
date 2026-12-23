@@ -127,6 +127,13 @@ class _MatrixMixin:
                 continue  # reachability unknown -> leave applicable cells pending
             for ident in identities:
                 if _reaches(ident, ep, identity_roles):
+                    for check in self.checks:       # nothing refused, nothing to bypass
+                        cell = (self.matrix.get(ident, ep_key, check.id)
+                                if check.needs_denied_identity else None)
+                        if cell and cell.status == CellStatus.PENDING:
+                            na += 1
+                            self.matrix.set(ident, ep_key, check.id, CellResult.not_applicable(
+                                f"identity {ident!r} is not refused at this endpoint"))
                     continue
                 # this identity never reached this endpoint -> not attemptable as it
                 for check in self.checks:

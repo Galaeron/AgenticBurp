@@ -247,9 +247,11 @@ async def crawl(
     scripts: list[tuple[str, str | None]] = []
 
     async def read_source_maps() -> None:
-        """Recover original sources from the scripts' maps. Runs after the crawl with
-        its own small bound, so maps never take a page from the crawl budget."""
+        """Recover original sources from the scripts' maps. Runs after the crawl on what
+        is left of max_pages, so maps never displace a page nor exceed the caller's cap."""
         sent = guesses = 0
+        cap = min(_source_maps.MAX_MAPS, max_pages - result.pages_fetched - result.scripts_mined
+                  - result.discovery_files_fetched)
         # Named maps first: an unreferenced one is only a conventional name.
         for script_url, ref in sorted(scripts, key=lambda s: s[1] is None):
             script_path = urlsplit(script_url).path
@@ -257,7 +259,7 @@ async def crawl(
                 path, text = script_path, _source_maps.decode_inline(ref)
             else:
                 url = _source_maps.map_url(script_url, ref)
-                if (url is None or url in seen or sent >= _source_maps.MAX_MAPS
+                if (url is None or url in seen or sent >= cap
                         or not _host_allowed(url, allowed_hosts)):
                     continue
                 if ref is None:
