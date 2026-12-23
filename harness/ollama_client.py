@@ -62,6 +62,39 @@ class _Attempt:
     run_id: str
 
 
+@dataclass
+class _LogicalCall:
+    """One logical model call's state across its attempts (see _send_with_retries)."""
+    model: str
+    measurement: dict
+    validated_system: str
+    validated_user: str
+    stage: str
+    run_id: str
+    payload: dict
+    retries_done: int = 0
+    timeout_retries_done: int = 0
+    capped_retried: bool = False
+
+
+def _add_queue_wait(measurement: dict, started: float) -> None:
+    """Add the time since `started` to the call's queue_ms (None until the first wait)."""
+    waited_ms = (time.monotonic() - started) * 1000.0
+    measurement["queue_ms"] = (
+        waited_ms if measurement["queue_ms"] is None
+        else measurement["queue_ms"] + waited_ms)
+
+
+def _raise_pacer_timeout(model, exc) -> NoReturn:
+    """The model-call pacer did not admit the call within its bound: nothing was sent."""
+    log.warning("Model %s: call not admitted by the model-call pacer within "
+                "%gs (ollama.rate_limit); not sent", model, exc.max_wait_seconds)
+    raise OllamaPacerTimeoutError(
+        f"model call for {model} not admitted by the model-call pacer "
+        f"(ollama.rate_limit) within {exc.max_wait_seconds:g}s; nothing was sent",
+        max_wait_seconds=exc.max_wait_seconds) from exc
+
+
 class _StagedClient:
     """`client` with its chat_json/chat_json_metered calls attributed to `label` and
     governed by `breaker` (a run's own, see on_run; None: the shared one); every
@@ -682,90 +715,94 @@ class OllamaClient(_ContextWindowGuard):
         # retries still respect it, and is NOT held during the backoff sleep.
         queue_started = time.monotonic()
         breaker = breaker or circuit_breaker.ollama_breaker_for(None, "ollama")
-        run_id = getattr(breaker, "run_id", "") or ""
-        retries_done = 0
-        timeout_retries_done = 0
-        capped_retried = False
+        call = _LogicalCall(model, measurement, validated_system, validated_user, stage,
+                            getattr(breaker, "run_id", "") or "", payload)
         async with breaker:
             while True:
-                attempt_queue_started = queue_started if retries_done == 0 else time.monotonic()
+                attempt_queue_started = queue_started if call.retries_done == 0 else time.monotonic()
                 try:
                     async with self.rate_limiter:
-                        waited_ms = (time.monotonic() - attempt_queue_started) * 1000.0
-                        measurement["queue_ms"] = (
-                            waited_ms if measurement["queue_ms"] is None
-                            else measurement["queue_ms"] + waited_ms)
-                        parsed, data = await self._send_once(url, payload, model, measurement, stage=stage,
-                                                             run_id=run_id)
+                        _add_queue_wait(measurement, attempt_queue_started)
+                        parsed, data = await self._send_once(url, call.payload, model, measurement,
+                                                             stage=stage, run_id=call.run_id)
                 except rate_limiter.RateLimitWaitExceeded as exc:
                     # The pacer's bound (ollama.rate_limit.max_wait_seconds): the
                     # wait still counts as queue time; nothing was sent.
-                    waited_ms = (time.monotonic() - attempt_queue_started) * 1000.0
-                    measurement["queue_ms"] = (
-                        waited_ms if measurement["queue_ms"] is None
-                        else measurement["queue_ms"] + waited_ms)
-                    log.warning("Model %s: call not admitted by the model-call pacer within "
-                                "%gs (ollama.rate_limit); not sent", model, exc.max_wait_seconds)
-                    raise OllamaPacerTimeoutError(
-                        f"model call for {model} not admitted by the model-call pacer "
-                        f"(ollama.rate_limit) within {exc.max_wait_seconds:g}s; nothing was sent",
-                        max_wait_seconds=exc.max_wait_seconds) from exc
+                    _add_queue_wait(measurement, attempt_queue_started)
+                    _raise_pacer_timeout(model, exc)
                 except OllamaOutputCappedError:
-                    larger = (None if capped_retried or _cancellation_requested()
-                              else self._capped_retry_cap(model, payload, measurement))
-                    if larger is None:
+                    if not self._retry_capped(call):
                         raise
-                    capped_retried = True
-                    log.warning("Model %s: reply reached its %d-token cap unfinished; asking once "
-                                "more with %d", model, _payload_cap(payload), larger)
-                    payload = _with_cap(payload, larger)
-                    self.model_output_capped_retry_count += 1
-                    self.audit_logger.log_llm_prompt(
-                        model=model,
-                        system_prompt=validated_system,
-                        user_prompt=validated_user,
-                        run_id=run_id,
-                    )
                     continue
                 except OllamaTransientError as exc:
-                    retry_after = getattr(exc, "retry_after", None)
-                    if not self._may_retry(retries_done) or (
-                            getattr(exc, "timeout", False)
-                            and timeout_retries_done >= MAX_TIMEOUT_RETRIES) or (
-                            retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS):
-                        if retries_done:
-                            log.warning(
-                                "Ollama call for model %s failed after %d transient retr%s (%s); giving up",
-                                model, retries_done, "y" if retries_done == 1 else "ies", exc)
+                    if not await self._retry_transient(call, exc):
                         raise
-                    retries_done += 1
-                    timeout_retries_done += bool(getattr(exc, "timeout", False))
-                    # A 429's Retry-After is the server's own floor on the wait.
-                    delay = max(_backoff_delay(retries_done), retry_after or 0.0)
-                    log.warning(
-                        "Ollama transient failure for model %s (%s); retry %d/%d in %.1fs",
-                        model, exc, retries_done, self.transient_retries, delay)
-                    # A CancelledError raised while backing off propagates: no
-                    # further attempt is made once the caller has cancelled.
-                    await _backoff_sleep(delay)
-                    # Counted only once the resend is really about to happen.
-                    self.model_retry_count += 1
-                    self._stage_row(stage)["retried"] += 1
-                    # Each resend is its own audited attempt.
-                    self.audit_logger.log_llm_prompt(
-                        model=model,
-                        system_prompt=validated_system,
-                        user_prompt=validated_user,
-                        run_id=run_id,
-                    )
                     continue
-                if retries_done:
-                    self.model_retry_recovered_count += 1
-                    log.info("Ollama call for model %s recovered after %d transient retr%s",
-                             model, retries_done, "y" if retries_done == 1 else "ies")
-                if capped_retried:
-                    self.model_output_capped_recovered_count += 1
+                self._count_recovery(call)
                 return parsed, data
+
+    def _audit_resend(self, call: _LogicalCall) -> None:
+        """Each resend is its own audited attempt."""
+        self.audit_logger.log_llm_prompt(
+            model=call.model,
+            system_prompt=call.validated_system,
+            user_prompt=call.validated_user,
+            run_id=call.run_id,
+        )
+
+    def _retry_capped(self, call: _LogicalCall) -> bool:
+        """After a reply that reached its cap unfinished: True (payload raised, resend
+        audited) when the call may ask once more with a larger cap, else False."""
+        larger = (None if call.capped_retried or _cancellation_requested()
+                  else self._capped_retry_cap(call.model, call.payload, call.measurement))
+        if larger is None:
+            return False
+        call.capped_retried = True
+        log.warning("Model %s: reply reached its %d-token cap unfinished; asking once "
+                    "more with %d", call.model, _payload_cap(call.payload), larger)
+        call.payload = _with_cap(call.payload, larger)
+        self.model_output_capped_retry_count += 1
+        self._audit_resend(call)
+        return True
+
+    async def _retry_transient(self, call: _LogicalCall, exc: OllamaTransientError) -> bool:
+        """After a transient failure: False when no retry is left (logged once a retry
+        was made), else back off, count and audit the resend and return True."""
+        model = call.model
+        retry_after = getattr(exc, "retry_after", None)
+        if not self._may_retry(call.retries_done) or (
+                getattr(exc, "timeout", False)
+                and call.timeout_retries_done >= MAX_TIMEOUT_RETRIES) or (
+                retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS):
+            if call.retries_done:
+                log.warning(
+                    "Ollama call for model %s failed after %d transient retr%s (%s); giving up",
+                    model, call.retries_done, "y" if call.retries_done == 1 else "ies", exc)
+            return False
+        call.retries_done += 1
+        call.timeout_retries_done += bool(getattr(exc, "timeout", False))
+        # A 429's Retry-After is the server's own floor on the wait.
+        delay = max(_backoff_delay(call.retries_done), retry_after or 0.0)
+        log.warning(
+            "Ollama transient failure for model %s (%s); retry %d/%d in %.1fs",
+            model, exc, call.retries_done, self.transient_retries, delay)
+        # A CancelledError raised while backing off propagates: no
+        # further attempt is made once the caller has cancelled.
+        await _backoff_sleep(delay)
+        # Counted only once the resend is really about to happen.
+        self.model_retry_count += 1
+        self._stage_row(call.stage)["retried"] += 1
+        self._audit_resend(call)
+        return True
+
+    def _count_recovery(self, call: _LogicalCall) -> None:
+        """A usable reply: count the calls that needed a retry to get it."""
+        if call.retries_done:
+            self.model_retry_recovered_count += 1
+            log.info("Ollama call for model %s recovered after %d transient retr%s",
+                     call.model, call.retries_done, "y" if call.retries_done == 1 else "ies")
+        if call.capped_retried:
+            self.model_output_capped_recovered_count += 1
 
     def _capped_retry_cap(self, model: str, payload: dict, measurement: dict) -> int | None:
         """The cap a capped reply is asked again with: _CAPPED_RETRY_FACTOR times the
