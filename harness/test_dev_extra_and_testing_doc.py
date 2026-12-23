@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 IMPORT_PROVIDER = {
     "yaml": "pyyaml", "httpx": "httpx", "fastapi": "fastapi", "pydantic": "pydantic",
     "uvicorn": "uvicorn", "starlette": "fastapi", "h11": "uvicorn",
-    "anyio": "httpx", "httpcore": "httpx",
+    "anyio": "httpx", "httpcore": "httpx", "dns": "dnspython",
     "pytest": "pytest", "flask": "flask", "werkzeug": "flask", "jinja2": "flask",
     "cryptography": "cryptography", "brotli": "brotli", "mitmproxy": "mitmproxy",
     "playwright": "playwright", "h2": "mitmproxy",
