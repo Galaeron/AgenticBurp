@@ -119,12 +119,27 @@
         r.error ? ["Error", r.error] : null, ["Started", fmtTime(r.started_at)], ["Finished", fmtTime(r.finished_at)]]),
       h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
   }
+  // A lead proof's replay asks once before it sends writes (agent PROOF_AGENT, with the lead,
+  // the first write's method and URL, and how many writing sends it may make); every other
+  // request is the agent's own tool call.
+  const PROOF_AGENT = "harness:proof";
+  const isProof = (p) => p.agent === PROOF_AGENT;
+  const PROOF_KEYS = new Set(["lead_id", "method", "url", "sends"]);
+  function requestView(p) {
+    if (!isProof(p)) return h("div", {}, h("div", { class: "row" }, badge("Agent tool call", "")), kv(fields(p)));
+    return h("div", {}, h("div", { class: "row" }, badge("Harness proof replay", "unsafe")),
+      kv([["Lead", p.lead_id], ["Method", p.method], ["URL", p.url], ["Writing sends (at most)", p.sends],
+        ...fields(p).filter(([k]) => !PROOF_KEYS.has(k))]),
+      h("p", { class: "note", text: "The harness replays this lead to prove it; approving lets the replay send these "
+        + "writes to the target. Denied or unanswered, nothing is replayed and the lead stays a lead." }));
+  }
   // Each pending request in full (every field the server sends), with its own Approve and Deny.
   function approvalsCard(pending) {
     const items = pending.map((p) => {
       const out = h("div");
       const answer = async (approved) => {
-        if (approved && !(await ask("Approve this request?", kv(fields(p))))) return;
+        const question = isProof(p) ? "Approve this harness proof replay (up to " + p.sends + " writing sends)?" : "Approve this request?";
+        if (approved && !(await ask(question, requestView(p)))) return;
         try {
           const r = await api("POST", path(U.runId, "approvals", p.request_id), { approved });
           // Outside the approvals list, which is redrawn without this request.
@@ -133,7 +148,7 @@
           await refresh();
         } catch (e) { out.replaceChildren(h("div", { class: "alert bad", text: refusal(e) })); }
       };
-      return h("div", { class: "role" }, kv(fields(p)),
+      return h("div", { class: "role" }, requestView(p),
         h("div", { class: "row" },
           h("button", { class: "btn primary", type: "button", text: "Approve", onclick: () => answer(true) }),
           h("button", { class: "btn danger", type: "button", text: "Deny", onclick: () => answer(false) })), out);
@@ -199,6 +214,17 @@
   }
   UI.refreshUnsafe = refresh;
 
+  // The bash and browser tools (overview unsafe_agent.shell_tools): on, or the first condition
+  // a run would find unmet. Read-only: they are turned on in config.local.yaml only.
+  function shellCard(st) {
+    if (!st || typeof st !== "object") return null;
+    return h("div", { class: "card" }, h("h2", {}, "Sandbox bash and browser tools ", badge(st.on ? "on" : "off", st.on ? "unsafe" : "")),
+      st.on ? h("p", { class: "note", text: "A run against " + st.target + " gets the bash and browser tools; a write in bash asks you first." })
+        : h("div", { class: "alert bad", text: "Off: " + (st.reason || "unknown") }),
+      h("p", { class: "note", text: "Checked for " + st.target + " now; each run checks again at its start and before every command. "
+        + "This page cannot turn them on." }));
+  }
+
   function runPicker(runs) {
     if (!runs.length) return null;
     const sel = h("select", {}, h("option", { value: "", text: "Choose a run" }),
@@ -226,7 +252,7 @@
     } else U.box = null;
     const limits = await UL.load();
     const form = startCard(st, agent, limits);
-    view.replaceChildren(...kids(runPicker(runs), liveBox, UL.card(limits, form.setLimits), form.el));
+    view.replaceChildren(...kids(shellCard(agent.shell_tools), runPicker(runs), liveBox, UL.card(limits, form.setLimits), form.el));
     await refresh();
   };
 })();

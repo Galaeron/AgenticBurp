@@ -395,6 +395,20 @@ def unsafe_agent_view(srv: Any, unsafe: dict) -> dict:
     return {"modes": ["single", "wave", "parallel"], "runs": runs}
 
 
+def shell_tools_view(srv: Any, unsafe: dict) -> dict | None:
+    """The unsafe agent's bash and browser tools for a run against the acknowledged target
+    now (shell.status: on, or the first unmet condition), None while unsafe mode is not
+    available. A bare acknowledged host is checked as plain http, the only scheme the tools
+    take. Read-only; it may ask Docker, so the route calls it off the event loop."""
+    from harness.unsafe_agent import shell
+    if not unsafe.get("available"):
+        return None
+    target = str((unsafe.get("acknowledgement") or {}).get("target") or "")
+    if target and not re.match(r"(?i)^https?://", target):
+        target = f"http://{target}/"
+    return shell.status(srv.loaded_config, target)
+
+
 class UnsafeRunIndex:
     """The unsafe-run index (unsafe_mode.INDEX_NAME) by run id, re-read only when the
     file's size or mtime changes."""
@@ -670,7 +684,13 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
 
     @router.get("/ui/api/overview")
     async def ui_overview(authorization: str | None = Header(default=None)):
-        """Scope, the operating profiles, run limits and the live master switch."""
+        """Scope, the operating profiles, run limits and the live master switch.
+
+        `unsafe_agent.shell_tools` (null while unsafe mode is not available): whether a run
+        against the acknowledged target would get the bash and browser tools now, {on, setting,
+        target, reason}, `reason` being the first unmet condition a run checks (setting off,
+        no live egress proof record, an https target, Docker down, an image not built).
+        Read-only."""
         srv._require_read_auth(authorization)
         fields = InvestigateRequest.model_fields
         unsafe = unsafe_mode_view(srv.settings)
@@ -687,7 +707,8 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                            "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
             # Read-only: no UI route can turn the switch on or change the acknowledgement.
             "unsafe_mode": unsafe,
-            "unsafe_agent": unsafe_agent_view(srv, unsafe),
+            "unsafe_agent": {**unsafe_agent_view(srv, unsafe),
+                             "shell_tools": await asyncio.to_thread(shell_tools_view, srv, unsafe)},
         }
 
     @router.get("/ui/api/runs")

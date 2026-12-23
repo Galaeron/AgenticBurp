@@ -423,15 +423,25 @@ tab only), and use:
   that run only; any value above 0, no upper bound); a start asks for
   confirmation and shows a refusal verbatim. **Server limits** shows the limits
   the next run starts with (from `GET /settings`; a value set at run time also
-  shows its configured one), lets you change them (**Apply server limits** posts
-  only the changed ones; the server's refusal is shown as sent) and lists every
+  shows its configured one), lets you change them (**Apply server limits** first
+  lists each change as old -> new and asks; Cancel sends nothing; it posts only
+  the changed ones; the server's refusal is shown as sent) and lists every
   change. If the server cannot be read it says so and shows no numbers. The live view (every 2 s) shows
   status, phase, budgets used / limit, the pause cause, server limit changes made
   while it ran (the run keeps its own) and leads by tier
   (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
   Each pending approval is shown in full with its own **Approve** (asks first)
   and **Deny**; there is no "approve all", and the server records your token,
-  not anything the page sends, as the answering actor. **Send note** steers the
+  not anything the page sends, as the answering actor. An approval labelled
+  **Harness proof replay** (agent `harness:proof`) is not the agent's own call:
+  the harness wants to replay a lead to prove it, and the card shows the lead,
+  the first write's method and URL and the most writing requests the replay may
+  send; denied or unanswered, nothing is replayed and the lead stays a lead.
+  **Sandbox bash and browser tools** says whether a run against the acknowledged
+  target would get them now and, when off, the first unmet condition (the
+  setting `unsafe_agent.shell_tools` is off, no live egress proof record (with
+  the command to run), an https target, Docker not answering, an image not
+  built); it is read-only, and a bare acknowledged host is checked as plain http. **Send note** steers the
   next turn; **Pause**, **Resume** and **Cancel run** (asks first) control the
   run. Runs are held in server memory and are gone after a restart.
 

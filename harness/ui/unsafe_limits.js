@@ -6,7 +6,7 @@
 "use strict";
 (() => {
   const UI = window.HarnessUI;
-  const { h, kv, field, api, setStatus, fmtTime } = UI;
+  const { h, kv, field, api, setStatus, fmtTime, ask } = UI;
   const NAMES = ["max_turns", "max_tokens", "max_sends", "wall_clock_seconds", "recon_steps"];
   const WHOLE = new Set(["max_turns", "max_tokens", "max_sends", "recon_steps"]);
   const LABEL = { max_turns: "Turns", max_tokens: "Tokens", max_sends: "Sends",
@@ -85,6 +85,10 @@
         let limits;
         try { limits = changedOf(inputs, b.limits); } catch (e) { msg.replaceChildren(h("div", { class: "alert bad", text: e.message })); return; }
         if (!Object.keys(limits).length) { msg.replaceChildren(h("div", { class: "note", text: "Nothing changed" })); return; }
+        // Asks first, listing each change (old -> new); declined, nothing is sent.
+        const ok = await ask("Change the server's unsafe agent limits? The next run starts with them.",
+          kv(Object.entries(limits).map(([n, v]) => [LABEL[n] + " (" + n + ")", String(b.limits[n]) + " -> " + String(v)])));
+        if (!ok) { msg.replaceChildren(h("div", { class: "note", text: "Not applied" })); return; }
         try { await api("POST", "/settings", { unsafe_agent: { limits } }); } catch (e) {
           msg.replaceChildren(h("div", { class: "alert bad", text: failure(e) })); return;
         }

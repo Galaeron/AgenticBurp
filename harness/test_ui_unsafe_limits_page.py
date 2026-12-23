@@ -40,6 +40,13 @@ class UnsafeLimitsPageTests(unittest.TestCase):
         self.assertIn("limit max_sends must be a whole number", steps["fraction"]["text"])
         self.assertIn("Nothing changed", steps["unchanged"]["text"])
         self.assertEqual(steps["unchanged"]["requests"], render)
+        # Apply asks first, listing each change as old -> new; declining sends nothing.
+        self.assertIn("Change the server's unsafe agent limits?", self.limits["declineModal"])
+        self.assertIn("Turns (max_turns)40 -> 9", self.limits["declineModal"])
+        self.assertIn("Not applied", steps["declined"]["text"])
+        self.assertEqual(steps["declined"]["requests"], render)
+        self.assertIn("Sends (max_sends)60 -> 1000000000000", self.limits["applyModal"])
+        self.assertNotIn("Turns", self.limits["applyModal"])   # only changed values are listed
         settings = [b for p, b in writes(self.limits) if p == "/settings"]
         self.assertEqual(settings, [{"unsafe_agent": {"limits": {"max_turns": 7}}},
                                     {"unsafe_agent": {"limits": {"max_sends": 1000000000000}}}])

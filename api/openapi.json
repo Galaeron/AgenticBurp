@@ -9323,7 +9323,7 @@
     },
     "/ui/api/overview": {
       "get": {
-        "description": "Scope, the operating profiles, run limits and the live master switch.",
+        "description": "Scope, the operating profiles, run limits and the live master switch.\n\n`unsafe_agent.shell_tools` (null while unsafe mode is not available): whether a run\nagainst the acknowledged target would get the bash and browser tools now, {on, setting,\ntarget, reason}, `reason` being the first unmet condition a run checks (setting off,\nno live egress proof record, an https target, Docker down, an image not built).\nRead-only.",
         "operationId": "ui_overview_ui_api_overview_get",
         "parameters": [
           {

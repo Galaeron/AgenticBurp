@@ -70,6 +70,7 @@ class UnsafeAgentPageTests(unittest.TestCase):
             ("POST", "/unsafe-agent/runs", start),
             ("POST", RUN + "/approvals/7", {"approved": True}),
             ("POST", RUN + "/approvals/8", {"approved": False}),
+            ("POST", RUN + "/approvals/9", {"approved": True}),     # the proof replay, after one decline
             ("POST", RUN + "/steer", {"note": "focus on /api/orders"}),
             ("POST", RUN + "/pause", None),
             ("POST", RUN + "/resume", None),
@@ -105,7 +106,7 @@ class UnsafeAgentPageTests(unittest.TestCase):
         self.assertIn("Targetcaptured.exampleOperatorOp " + HOSTILE, self.flow["startModal"])
 
     def test_approvals_show_each_request_in_full_and_cancel_asks_first(self):
-        self.assertEqual(self.flow["approveButtons"], 2)
+        self.assertEqual(self.flow["approveButtons"], 3)
         self.assertIn("request_id7agentagent-1toolhttp_sendsummaryhttp_send POST /api/" + HOSTILE,
                       self.flow["steps"]["started"]["text"])
         self.assertIn("summaryhttp_send POST /api/" + HOSTILE, self.flow["approveModal"])
@@ -117,6 +118,38 @@ class UnsafeAgentPageTests(unittest.TestCase):
         sent_after = [r["path"] for r in self.flow["requests"][self.flow["requestsAfterDecline"]:]]
         self.assertEqual(sent_after[0], RUN + "/cancel")
         self.assertNotIn(RUN + "/cancel", [r["path"] for r in self.flow["requests"][:self.flow["requestsAfterDecline"]]])
+
+    def test_a_proof_replay_approval_is_its_own_kind_with_the_lead_details(self):
+        text = self.flow["steps"]["started"]["text"]
+        # The agent's own requests and the harness proof replay carry different labels.
+        self.assertEqual(text.count("Agent tool call"), 2)
+        self.assertEqual(text.count("Harness proof replay"), 1)
+        proof = text[text.index("Harness proof replay"):]
+        self.assertIn("LeadL-3 " + HOSTILE + "MethodPOSTURLhttps://captured.example/api/basketWriting sends (at most)6", proof)
+        self.assertIn("nothing is replayed and the lead stays a lead", proof)
+        agent = text[text.index("Agent tool call"):text.index("Harness proof replay")]
+        self.assertNotIn("Writing sends", agent)   # control: an agent request has no proof fields
+        # Approve asks first with the proof's details; declining sends nothing.
+        for shown in (self.flow["proofDeclineModal"], self.flow["proofModal"]):
+            self.assertIn("Approve this harness proof replay (up to 6 writing sends)?", shown)
+            self.assertIn("URLhttps://captured.example/api/basket", shown)
+        posts = [r for r in self.flow["requests"] if r["method"] == "POST"]
+        self.assertNotIn(RUN + "/approvals/9", [r["path"] for r in posts[:self.flow["requestsAfterProofDecline"]]])
+        self.assertIn("Approved request 9 as", self.flow["steps"]["proof-approved"]["text"])
+
+    def test_shell_tools_status_shows_the_first_unmet_condition(self):
+        text = self.flow["steps"]["render"]["text"]
+        self.assertIn("Sandbox bash and browser tools off", text)
+        self.assertIn("Off: refused: no live egress proof is recorded on this machine " + HOSTILE, text)
+        self.assertIn("`python tools/egress_proxy_live_proof.py --build`", text)
+        self.assertIn("Checked for http://captured.example/ now", text)
+        on = drive("limits")["steps"]["render"]["text"]
+        self.assertIn("Sandbox bash and browser tools on", on)
+        self.assertNotIn("Off: ", on)
+        # Read-only: the card offers nothing to press, and without the field there is no card.
+        card = text[text.index("Sandbox bash and browser tools"):text.index("This page cannot turn them on.")]
+        self.assertNotIn("Sandbox bash", drive("offline")["steps"]["render"]["text"])
+        self.assertFalse([b for b, _ in self.flow["steps"]["render"]["buttons"] if b in card])
 
     def test_the_actor_is_never_taken_from_the_page(self):
         for r in self.flow["requests"]:
