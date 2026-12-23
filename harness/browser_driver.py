@@ -429,58 +429,21 @@ class PlaywrightDriver:
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
                                  label="browser_driver", obs=obs, run_context=run_context)
+        call = _Visit(obs=obs, router=router, url=url, wait_ms=wait_ms, cancel=cancel,
+                      observe_marker=observe_marker, timeout_ms=self.launch_timeout_ms)
         try:
             async with async_playwright() as p:
-                # Connect to a containerised browser over CDP, or launch locally.
-                # We only ever close what we opened: for a connected (shared)
-                # browser that means the context, never the remote process.
-                connected = bool(self.cdp_endpoint)
-                if connected:
-                    browser = await p.chromium.connect_over_cdp(
-                        self.cdp_endpoint, timeout=self.launch_timeout_ms)
-                else:
-                    browser = await p.chromium.launch(headless=True,
-                                                      args=await router.launch_args())
+                browser = await self._open_browser(p, router)
                 context = None
                 try:
                     # Service-worker fetches bypass Playwright route interception.
                     context = await browser.new_context(service_workers="block")
                     await router.install(context)
-
-                    async def deny_websocket(socket):
-                        obs.blocked_requests.append('WebSocket denied by browser proof policy')
-                        await socket.close()
                     # Install before page creation; HTTP routing does not cover WebSockets.
-                    await context.route_web_socket('**/*', deny_websocket)
+                    await context.route_web_socket('**/*', call.deny_websocket)
                     page = await context.new_page()
-
-                    async def _on_dialog(dialog):
-                        obs.dialogs.append(f"{dialog.type}:{dialog.message}")
-                        try:
-                            await dialog.dismiss()
-                        except Exception:  # boundary: cleanup
-                            pass
-
-                    page.on("dialog", lambda d: __import__("asyncio").create_task(_on_dialog(d)))
-                    def on_console(msg):
-                        obs.console.append(msg.text)
-                        if 'Service Worker registration blocked' in msg.text:
-                            obs.blocked_requests.append('service worker denied by browser proof policy')
-                    page.on("console", on_console)
-                    page.on("pageerror", lambda err: obs.page_errors.append(str(err)))
-
-                    if is_cancelled(cancel):
-                        obs.load_error = "cancelled before navigation"
-                    else:
-                        response = await router.goto(page, url, self.launch_timeout_ms)
-                        obs.navigation_status = response.status if response else None
-                        obs.final_url = page.url
-                        await page.wait_for_timeout(wait_ms)
-                        obs.cancelled = is_cancelled(cancel)
-                        obs.final_url = page.url
-                        if observe_marker:
-                            obs.marker_present = bool(await page.locator('body').evaluate(
-                                '(node, marker) => node.textContent.includes(marker) || node.innerHTML.includes(marker)', observe_marker))
+                    call.watch(page)
+                    await call.navigate(page)
                 finally:
                     if context is not None:
                         await _close_context(context)
@@ -496,6 +459,15 @@ class PlaywrightDriver:
         finally:
             await router.aclose()
         return obs
+
+    async def _open_browser(self, p, router):
+        """Connect to a containerised browser over CDP, or launch one locally with the
+        router's launch arguments. Only what was opened is ever closed: for a connected
+        (shared) browser that means the context, never the remote process."""
+        if self.cdp_endpoint:
+            return await p.chromium.connect_over_cdp(
+                self.cdp_endpoint, timeout=self.launch_timeout_ms)
+        return await p.chromium.launch(headless=True, args=await router.launch_args())
 
     async def capture_requests(self, url: str, *, wait_ms: int = 1500,
                                headers: dict | None = None,
@@ -948,6 +920,61 @@ class _CrossSiteSubmit:
             except Exception as e:  # boundary: an unreadable readback is an error, not "no state change"
                 obs.readback_body = ""
                 obs.load_error = f"independent readback body unreadable: {type(e).__name__}"
+
+
+@dataclass
+class _Visit:
+    """One PlaywrightDriver.visit call inside its browser context: the observation it
+    fills from the page's dialogs, console and errors, and the navigation it makes."""
+    obs: ExecutionObservation
+    router: _IdentityRouter
+    url: str
+    wait_ms: int
+    cancel: "asyncio.Event | Callable[[], bool] | None"
+    observe_marker: str
+    timeout_ms: int
+
+    async def deny_websocket(self, socket) -> None:
+        self.obs.blocked_requests.append('WebSocket denied by browser proof policy')
+        await socket.close()
+
+    async def on_dialog(self, dialog) -> None:
+        self.obs.dialogs.append(f"{dialog.type}:{dialog.message}")
+        try:
+            await dialog.dismiss()
+        except Exception:  # boundary: cleanup
+            pass
+
+    def on_console(self, msg) -> None:
+        self.obs.console.append(msg.text)
+        if 'Service Worker registration blocked' in msg.text:
+            self.obs.blocked_requests.append('service worker denied by browser proof policy')
+
+    def watch(self, page) -> None:
+        """Record dialogs (auto-dismissed, so an alert() cannot hang the run), console
+        messages and page errors."""
+        obs = self.obs
+        page.on("dialog", lambda d: __import__("asyncio").create_task(self.on_dialog(d)))
+        page.on("console", self.on_console)
+        page.on("pageerror", lambda err: obs.page_errors.append(str(err)))
+
+    async def navigate(self, page) -> None:
+        """Navigate unless cancelled, wait, and note where the page ended up and
+        whether the marker is in its body."""
+        obs, cancel = self.obs, self.cancel
+        if is_cancelled(cancel):
+            obs.load_error = "cancelled before navigation"
+            return
+        response = await self.router.goto(page, self.url, self.timeout_ms)
+        obs.navigation_status = response.status if response else None
+        obs.final_url = page.url
+        await page.wait_for_timeout(self.wait_ms)
+        obs.cancelled = is_cancelled(cancel)
+        obs.final_url = page.url
+        if self.observe_marker:
+            obs.marker_present = bool(await page.locator('body').evaluate(
+                '(node, marker) => node.textContent.includes(marker) || node.innerHTML.includes(marker)',
+                self.observe_marker))
 
 
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):
