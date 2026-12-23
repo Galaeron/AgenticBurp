@@ -229,6 +229,15 @@ class OllamaClient(_ContextWindowGuard):
         # `ollama.rate_limit` (see parse_rate_limit), validated before anything else
         # so a bad value refuses the client; applied to the shared pacer below.
         pacer = parse_rate_limit(rate_limit)
+        self._init_backend(api, max_output_tokens, reasoning_effort, think, allow_cloud_models)
+        self._init_call_options(timeout_seconds, transient_retries, seed, num_ctx)
+        self._init_usage_counters()
+        self._init_context_guard_state()
+        self._init_guards(pacer)
+
+    def _init_backend(self, api, max_output_tokens, reasoning_effort, think,
+                      allow_cloud_models) -> None:
+        """The wire protocol, output cap, reasoning effort, cloud switch and think mode."""
         # `ollama.api` / `ollama.max_output_tokens` / `ollama.reasoning_effort`
         # (see parse_backend_settings). All unset => the Ollama payload is
         # byte-identical to the one sent before these keys existed.
@@ -245,6 +254,9 @@ class OllamaClient(_ContextWindowGuard):
         # parse_think_setting). Default off, so every payload keeps
         # `"think": False` byte-identical unless a config sets it.
         self.think = parse_think_setting(think)
+
+    def _init_call_options(self, timeout_seconds, transient_retries, seed, num_ctx) -> None:
+        """The per-request timeout, transient retry bound, seed and context window."""
         self.timeout_seconds = timeout_seconds
         # Max retries (not attempts) after a transient failure; 0 disables.
         # Clamped to [0, _MAX_TRANSIENT_RETRIES] so the retry is always bounded.
@@ -276,6 +288,8 @@ class OllamaClient(_ContextWindowGuard):
         # reports a call that did not fit either way.
         self.num_ctx = int(num_ctx) if num_ctx else None
 
+    def _init_usage_counters(self) -> None:
+        """The client's lifetime call, token, retry and thinking counters."""
         # Pure instrumentation (the ablation cost axis): count
         # model calls and accumulate the real prompt/completion token usage this
         # client already reads off each response for logging. Every model call in
@@ -310,6 +324,9 @@ class OllamaClient(_ContextWindowGuard):
         # bookkeeping read off values this client already has -- it adds no
         # request and changes no result.
         self.stage_metrics: dict[str, dict] = {}
+
+    def _init_context_guard_state(self) -> None:
+        """The context-window guard's counters and per-model window caches."""
         # Context-window guard (see context_overflow). Calls whose reply was
         # discarded because the call did not fit the window, by kind; the window
         # each local model is loaded with, from GET /api/ps (0 = Ollama does not
@@ -330,6 +347,8 @@ class OllamaClient(_ContextWindowGuard):
         # (0 = the server answered without one, never asked again).
         self._show_windows: dict[str, int] = {}
 
+    def _init_guards(self, pacer) -> None:
+        """The circuit breaker, model-call pacer, prompt validator and audit logger."""
         # Initialize circuit breaker. Uses the shared-registry accessor
         # (not `OllamaCircuitBreaker(...)` directly) so that every
         # OllamaClient instance pointed at the same logical service shares
@@ -360,7 +379,7 @@ class OllamaClient(_ContextWindowGuard):
                 failure_rate_threshold=0.5,
             ),
         )
-        
+
         # The model-call pacer: ONE token limiter for every client in the process
         # (rate_limiter.PACER_NAME), entered before each attempt. With
         # `ollama.rate_limit` set, this client applies it to that shared limiter,
@@ -370,10 +389,10 @@ class OllamaClient(_ContextWindowGuard):
         # records the values in force (rate_limiter.pacer_state).
         self.rate_limiter = (rate_limiter.configure_pacer(pacer) if pacer is not None
                              else rate_limiter.get_token_limiter(rate_limiter.PACER_NAME))
-        
+
         # Initialize prompt validator
         self.prompt_validator = prompt_validator.PromptValidator()
-        
+
         # Initialize audit logger
         self.audit_logger = audit_logger.get_audit_logger()
 
