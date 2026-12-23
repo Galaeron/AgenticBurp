@@ -230,6 +230,19 @@ public final class UnsafeAgentPanelTest {
     }
 
     @Test
+    @DisplayName("no capture source, chosen on purpose, starts a run that names none")
+    void noCaptureSource() {
+        runServed();
+        panel.addCaptured(List.of(exchange("http://shop.test/a")));
+        panel.noSourceButton().setSelected(true);
+        panel.startClicked();
+        assertTrue(confirms.get(0).contains("no capture: the agent crawls the target itself"), confirms.get(0));
+        JsonObject sent = JsonParser.parseString(bodyOf("POST " + RUNS)).getAsJsonObject();
+        assertEquals(Set.of("target_url", "mode"), sent.keySet());
+        assertTrue(List.of(UnsafeAgentPanel.MODES).contains("auto"));
+    }
+
+    @Test
     @DisplayName("run limits: zero, fractional turns or text send nothing; any value above zero is sent, no cap")
     void runLimitsHaveNoCap() {
         runServed();

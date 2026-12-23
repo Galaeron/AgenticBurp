@@ -125,6 +125,12 @@ async def fuzz(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
         built = [(v, replace(request, identity=identity)) for v, request in built]
     except (http_send.SendRefused, ValueError) as e:
         return {"refused": f"refused: {e}"}
+    if args.get("location") == "path":      # the operator's rules saw the path before its values
+        refusal = ex.tool_gate.sends_under("fuzz", args, agent=ctx.agent)
+        for _, request in built:
+            reason = refusal(request.method, request.url)
+            if reason:
+                return {"refused": f"{reason}; no value was sent"}
     slots = asyncio.Semaphore(_AT_ONCE)
     stopped: list[str] = []
 
@@ -170,6 +176,9 @@ async def run_check(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     if not names:
         return {"check": vclass, "outcome": "no coded check for this class and exchange here",
                 "note": "test it yourself; propose a lead with a baseline and a proof"}
+    reason = ex.budgets.sends_spent()
+    if reason:
+        return {"refused": reason}
     async with ex.check_lock:
         before = ex.harness_sends()
         judged = await ex.prove_with_checks(lead)
@@ -200,6 +209,10 @@ async def callback_url(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     listener = _listener(ex)
     if listener is None:
         return {"refused": "refused: this run has no callback listener"}
+    from harness import config_model
+    config = getattr(ex.run_context, "config", None)
+    if config_model.section_of(config, "validators").oob_callbacks_enabled is False:
+        return {"refused": "refused: callbacks are off (validators.oob_callbacks_enabled)"}
     try:
         token = listener.token()
         url = listener.url(token)

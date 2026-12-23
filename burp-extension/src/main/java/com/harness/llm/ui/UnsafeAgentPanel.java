@@ -28,9 +28,9 @@ import java.util.function.Supplier;
  * <p>Unsafe mode is read-only here. The tab shows the harness's unsafe-mode status (GET
  * /health/details) and, while it is off or the acknowledgement is not valid, the reason and
  * nothing to start: enabling it stays in config.local.yaml on the harness. The target is the
- * acknowledged one, shown read-only. The capture source is either the Burp items sent here with
+ * acknowledged one, shown read-only. The capture source is the Burp items sent here with
  * "Send to Unsafe agent tab" (only items on the target are kept; the tab says how many were
- * dropped) or an earlier unsafe agent run id.
+ * dropped), an earlier unsafe agent run id, or none: the agent then crawls the target itself.
  *
  * <p>Limits. The server's limits (GET /settings, "unsafe_agent") are shown and edited here; Apply
  * lists each change (old -> new) and asks first, then sends the changed ones with POST /settings;
@@ -50,7 +50,7 @@ public final class UnsafeAgentPanel extends JPanel {
     static final List<String> LIMIT_NAMES = List.of("max_turns", "max_tokens", "max_sends",
             "wall_clock_seconds", "recon_steps");
     private static final java.util.Set<String> WHOLE = java.util.Set.of("max_turns", "max_tokens", "max_sends", "recon_steps");
-    static final String[] MODES = {"single", "wave", "parallel"};
+    static final String[] MODES = {"single", "wave", "parallel", "auto"};
     private static final int MAX_TEXT = 2000;
     private static final int POLL_MS = 2000;
     /** The agent name of a lead proof's replay approval (harness.unsafe_agent.approvals.PROOF_AGENT). */
@@ -75,6 +75,7 @@ public final class UnsafeAgentPanel extends JPanel {
     private final JLabel ackLabel = new JLabel();
     private final JRadioButton fromSelection = new JRadioButton("Selected Burp items", true);
     private final JRadioButton fromRun = new JRadioButton("Earlier unsafe agent run id:");
+    private final JRadioButton fromNothing = new JRadioButton("None (the agent crawls the target)");
     private final JTextField captureRunField = new JTextField("", 14);
     private final JLabel captureLabel = new JLabel();
     private final JComboBox<String> modeCombo = new JComboBox<>(MODES);
@@ -114,6 +115,7 @@ public final class UnsafeAgentPanel extends JPanel {
         ButtonGroup group = new ButtonGroup();
         group.add(fromSelection);
         group.add(fromRun);
+        group.add(fromNothing);
         approvalList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         approvalList.addListSelectionListener(e -> showSelectedRequest());
 
@@ -135,7 +137,7 @@ public final class UnsafeAgentPanel extends JPanel {
                 + "config.local.yaml on the harness; this tab cannot turn it on."), check));
         north.add(row(availability));
         north.add(row(new JLabel("Target (acknowledged, read-only):"), targetField, ackLabel));
-        north.add(row(new JLabel("Capture source:"), fromSelection, clear, fromRun, captureRunField));
+        north.add(row(new JLabel("Capture source:"), fromSelection, clear, fromRun, captureRunField, fromNothing));
         north.add(row(captureLabel));
         north.add(row(new JLabel("Mode:"), modeCombo, new JLabel("Local model (blank: harness default):"), modelField));
         JButton reloadLimits = new JButton("Reload");
@@ -334,7 +336,7 @@ public final class UnsafeAgentPanel extends JPanel {
                 return null;
             }
             req.capture_run_id = id;
-        } else {
+        } else if (!fromNothing.isSelected()) {
             List<HttpExchange> kept = onTarget();
             if (kept.isEmpty()) {
                 out.setText("Nothing was sent: no selected Burp item is on " + target + " ("
@@ -484,6 +486,7 @@ public final class UnsafeAgentPanel extends JPanel {
         UnsafeAgentStartRequest req = startRequest();
         if (req == null) return;
         String source = req.capture_run_id != null ? "the exchanges of run " + req.capture_run_id
+                : req.exchanges == null ? "no capture: the agent crawls the target itself"
                 : req.exchanges.size() + " captured exchange(s) (" + droppedCount() + " off-target dropped)";
         if (!confirmer.test("Start the unsafe agent against " + req.target_url + "?\n\nUNSAFE MODE: the agent "
                 + "sends traffic to the target and asks you before each gated action.\nCapture source: " + source
@@ -809,6 +812,7 @@ public final class UnsafeAgentPanel extends JPanel {
     JButton applyLimitsButton() { return applyLimitsBtn; }
     JTextField steerInput() { return steerField; }
     JRadioButton runSourceButton() { return fromRun; }
+    JRadioButton noSourceButton() { return fromNothing; }
     JTextField captureRunInput() { return captureRunField; }
     int pendingCount() { return pending.size(); }
     List<String> approvalRowTexts() {

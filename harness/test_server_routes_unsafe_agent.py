@@ -201,6 +201,26 @@ class StartInputTests(_Fixture):
         self.assertIn("not the acknowledged target", r.json()["detail"])
         self.assertEqual(_Handler.hits, [])
 
+    def test_auto_starts_without_a_capture_and_the_agent_reaches_the_target(self):
+        async def crawl_then_finish(system, user):
+            self.model.calls += 1
+            steps = [{"tool": "crawl", "args": {}},
+                     {"tool": "start_agent", "args": {"name": "one", "task": "report"}},
+                     {"tool": "wait_agents", "args": {"seconds": 10}}]
+            main = "You are agent." in user
+            data = steps.pop(self.main_turns) if main and self.main_turns < 3 else {"tool": "finish", "args": {}}
+            self.main_turns += main
+            return ModelReply(data=data, tokens=1)
+        self.main_turns = 0
+        self.model.complete = crawl_then_finish
+        with auth_client(self.app) as client:
+            r = client.post(PREFIX, json=self.start_body(exchanges=[], mode="auto"))
+            self.assertEqual(r.status_code, 200, r.text)
+            view = self.wait_for(client, r.json()["run_id"], lambda v: v["status"] != "running", "the end")
+        self.assertEqual((view["status"], view["error"]), ("done", ""))
+        self.assertIn("GET /", _Handler.hits)
+        self.assertEqual([(a["agent"], a["status"]) for a in view["agents"]], [("one", "finished")])
+
     def test_no_token_is_401_before_any_admission(self):
         with auth_client(self.app, authorized=False) as client:
             self.assertEqual(client.post(PREFIX, json=self.start_body()).status_code, 401)

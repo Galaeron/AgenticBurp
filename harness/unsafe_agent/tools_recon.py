@@ -7,16 +7,23 @@ every page becomes an exchange an agent can cite. Links that look
 state-changing (logout, delete) are listed, not followed.
 
 `browse` loads a page of the target in the harness's Playwright driver, through
-the run's own request router: reads go out inside the scope and the budget, every
-write the page makes is held and recorded, never sent. It works for http and
-https targets and needs no container.
+the run's own request router. A page's script chooses what it requests, so the
+router gets a scope, a gate and a budget of this tool's own: a read stays on the
+pinned target and takes one send of the run's budget, and a write (any other method)
+is refused whatever the run's gate allows, and listed. It works for http and https
+targets and needs no container.
+
+The operator's approval rules and the target's excluded paths hold for every page
+either tool reads (`_page_check`).
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from harness.run_context_scope import ScopePolicy
 from harness.unsafe_agent.traffic import excerpt, stored_doc
 
 # executor.Executor and executor.StepContext: the executor imports this module through
@@ -31,12 +38,70 @@ MAX_HOPS = 5
 _LISTED = 80
 
 
+def _page_check(ex: "Executor", tool: str, args: dict, ctx: "StepContext") -> Callable[[str], str]:
+    """Why this tool may not read a URL ("" when it may): off the pinned target, an
+    excluded path of the target, or an operator rule."""
+    rules = ex.tool_gate.sends_under(tool, args, agent=ctx.agent)
+    policy = ex.run_context.gate.config.target_policy
+
+    def refusal(url: str) -> str:
+        if not ex.target.owns(url):
+            return "off the pinned target"
+        return policy.denial_reason(url) or rules("GET", url)
+    return refusal
+
+
+@dataclass(frozen=True)
+class _PageScope(ScopePolicy):
+    """The run's scope, narrowed to what `_page_check` lets a page read."""
+    refusal: Callable[[str], str] = lambda url: "no check"
+
+    def in_scope(self, url: str) -> bool:
+        return super().in_scope(url) and not self.refusal(url)
+
+
+class _ReadOnlyGate:
+    """The run's gate for a browser that only reads: every write a page issues is
+    refused and kept in `held`."""
+
+    def __init__(self, gate: Any):
+        self.config = gate.config
+        self.held: list[str] = []
+
+    def authorize(self, *, validator_name: str, method: str, url: str, **_: Any) -> Any:
+        from harness.safety_gate import ActionRiskTier, AuthorizationDecision
+        self.held.append(f"{method.upper()} {urlsplit(url).path or '/'}")
+        return AuthorizationDecision(allowed=False, tier=ActionRiskTier.MUTATING,
+                                     reason="browse only reads: a page's write is not sent")
+
+
+class _AgentBudget:
+    """The run's request budget for a browser: each request also takes a send of the
+    agents' budget, and none goes out once that is spent."""
+
+    def __init__(self, ex: "Executor"):
+        self.sends, self.run = ex.budgets, ex.run_context.budget
+
+    @property
+    def remaining(self) -> int:
+        left = self.sends.limits.max_sends - self.sends.sends
+        run_left = getattr(self.run, "remaining", None)
+        return max(0, left if run_left is None else min(left, run_left))
+
+    def reserve(self, n: int = 1, label: str = "") -> bool:
+        if self.remaining < n or not self.run.reserve(n, label="unsafe_agent.browse"):
+            return False
+        self.sends.sends += n
+        return True
+
+
 class _RecordingRun:
     """The run as the crawler sees it: each GET stays on the pinned target, takes
     a send from the agent's budget and is kept as an exchange."""
 
-    def __init__(self, ex: "Executor", identity: str):
-        self.ex, self.identity = ex, identity
+    def __init__(self, ex: "Executor", identity: str, refusal: Callable[[str], str]):
+        self.ex, self.identity, self.refusal = ex, identity, refusal
+        self.not_read: dict[str, str] = {}      # path -> why
         self.sessions, self.config = ex.run_context.sessions, ex.run_context.config
         self.sent: list[tuple] = []
 
@@ -51,14 +116,19 @@ class _RecordingRun:
             if outcome.status not in (301, 302, 303, 307, 308) or not place:
                 break
             url = urljoin(request.url, place).split("#", 1)[0]
-            if not self.ex.target.owns(url):
+            why = ("looks state-changing" if _state_changing(urlsplit(url).path)
+                   else self.refusal(url))
+            if why:
+                self.not_read[urlsplit(url).path or "/"] = why
                 break
             request = replace(request, url=url)
         return outcome
 
     async def _one(self, request: Any, session_ref: str | None) -> Any:
         from harness.run_context import ExecutionOutcome
-        if not self.ex.target.owns(request.url):
+        why = "not a read" if request.method != "GET" else self.refusal(request.url)
+        if why:
+            self.not_read[urlsplit(request.url).path or "/"] = why
             return ExecutionOutcome(outcome="out_of_scope", final_url=request.url)
         if self.ex.budgets.take_send():
             return ExecutionOutcome(outcome="budget_exhausted", final_url=request.url)
@@ -71,6 +141,11 @@ class _RecordingRun:
                 response_body=outcome.body, source="crawl", identity=self.identity))
             self.sent.append((request.method, request.url, outcome.status, outcome.body))
         return outcome
+
+
+def _state_changing(path: str) -> bool:
+    from harness import crawler
+    return bool(crawler._DESTRUCTIVE_NAVIGATION.search(path or ""))
 
 
 def _start_url(ex: "Executor", args: dict) -> str:
@@ -90,13 +165,13 @@ async def crawl(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     from harness import crawler
     if ex.run_context is None:
         return {"refused": "refused: this run has no crawler"}
-    if crawler._DESTRUCTIVE_NAVIGATION.search(str(args.get("path") or "")):
+    if _state_changing(str(args.get("path") or "")):
         return {"refused": "refused: that path looks state-changing; a crawl only reads"}
     try:
         url, identity = _start_url(ex, {"path": args.get("path")}), ex.identities.named(args)
     except ValueError as e:
         return {"refused": f"refused: {e}"}
-    recorder = _RecordingRun(ex, identity)
+    recorder = _RecordingRun(ex, identity, _page_check(ex, "crawl", args, ctx))
     found = await crawler.crawl(
         url, allowed_hosts=[ex.target.host], run_context=recorder, max_depth=3,
         max_pages=_bounded(args.get("max_pages"), DEFAULT_PAGES, MAX_PAGES),
@@ -112,7 +187,8 @@ async def crawl(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     return {"pages": len(recorder.sent), "endpoints_found": len(found.endpoints),
             "endpoints": sorted(found.endpoints)[:_LISTED],
             "requests_in_forms_and_scripts": dict(list(shapes.items())[:_LISTED]),
-            "not_followed": sorted(found.suppressed_navigation)[:20],
+            "not_followed": sorted(set(found.suppressed_navigation) | {
+                f"{path} ({why})" for path, why in recorder.not_read.items()})[:20],
             "route_templates": sorted(found.route_templates)[:_LISTED],
             "errors": [excerpt(e, 200) for e in found.errors[:5]]}
 
@@ -127,9 +203,15 @@ async def browse(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     except ValueError as e:
         return {"refused": f"refused: {e}"}
     run, headers = ex.run_context, ex.identities.headers(identity)
-    common = {"scope": run.scope, "gate": run.gate, "budget": run.budget, "cancel": run.cancel,
+    reason = ex.budgets.sends_spent()
+    if reason:
+        return {"refused": reason}
+    gate = _ReadOnlyGate(run.gate)
+    scope = _PageScope(allowed_hosts=run.scope.allowed_hosts,
+                       allowed_schemes=run.scope.allowed_schemes,
+                       refusal=_page_check(ex, "browse", args, ctx))
+    common = {"scope": scope, "gate": gate, "budget": _AgentBudget(ex), "cancel": run.cancel,
               "run_context": run, "headers": headers}
-    before = run.budget.used
     if args.get("explore") is True:
         seen = await driver_capture.crawl_spa(
             url, max_views=_bounded(args.get("max_views"), 8, MAX_VIEWS), max_captured=100,
@@ -144,14 +226,16 @@ async def browse(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
                   "dialogs": page.dialogs[:10], "console": [excerpt(c, 300) for c in page.console[:20]],
                   "page_errors": [excerpt(e, 300) for e in page.page_errors[:10]],
                   "blocked": page.blocked_requests[:10], "load_error": page.load_error}
-    ex.budgets.sends += max(0, run.budget.used - before)
+    held = list(dict.fromkeys(gate.held))[:_LISTED]
+    ex.surface |= set(held)
+    result["held_writes"] = held
     result["requests"] = [_kept(ex, raw, identity) for raw in exchanges
                           if ex.target.owns(str(raw.get("url") or ""))][:_LISTED]
     return result
 
 
 def _kept(ex: "Executor", raw: dict, identity: str) -> dict:
-    """A request the page made, stored as an exchange (a held write has no answer)."""
+    """A read the page made, stored as an exchange."""
     doc = stored_doc(method=str(raw.get("method") or "GET"), url=str(raw["url"]),
                      request_headers=raw.get("request_headers"),
                      request_body=raw.get("request_body"),

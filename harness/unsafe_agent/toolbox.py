@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from harness.unsafe_agent import tools_attack, tools_recon, tools_traffic
+from harness.unsafe_agent import http_send, tools_attack, tools_recon, tools_traffic
 
 FREE, READ, RECON_SENDS, ACTIVE_SENDS = "free", "read", "recon", "active"
 
@@ -30,6 +30,12 @@ class ToolSpec:
     help: str
     active: Callable[[dict], bool] = lambda args: False
     pool: bool = False      # only in a run with sub-agents
+
+
+def _not_a_plain_read(args: dict) -> bool:
+    """A page load that carries the agent's own values or looks state-changing: what
+    makes an http_send without a base active (http_send.is_active)."""
+    return http_send.is_active({"path": args.get("path") or "/", "query": args.get("query")})
 
 
 async def _note(ex: Any, args: dict, ctx: Any) -> dict:
@@ -73,12 +79,13 @@ _SPECS = (
              "what was tested on it."),
     ToolSpec("crawl", RECON_SENDS, tools_recon.crawl,
              '{"path"?, "max_pages"?, "identity"?}: crawl pages, scripts, robots and sitemaps; '
-             "forms and script calls are listed with their fields."),
+             "forms and script calls are listed with their fields.",
+             active=_not_a_plain_read),
     ToolSpec("browse", RECON_SENDS, tools_recon.browse,
              '{"path", "query"?, "explore"?: true, "identity"?}: load a page in a browser and see '
              "its dialogs, console, errors and requests; explore follows the app's views. Writes "
-             "the page makes are held, never sent.",
-             active=lambda args: bool(args.get("query"))),
+             "the page makes are listed, never sent.",
+             active=_not_a_plain_read),
     ToolSpec("fuzz", ACTIVE_SENDS, tools_attack.fuzz,
              '{"base_ref" or "path", "location": query|body|header|path, "name", "values": [...] '
              'or "library": class or "range": [from, to]}: send up to 100 values in one place and '

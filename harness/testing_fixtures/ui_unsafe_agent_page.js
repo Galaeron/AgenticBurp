@@ -84,7 +84,7 @@ function overviewBody() {
     acknowledgement: { target: "captured.example", operator: "Op " + HOSTILE, start: "2026-01-01", end: "2026-01-02" } }, unsafe_agent: { runs: [] } };
   return { unsafe_mode: { enabled: true, available: true, acknowledgement_valid: true, reason: "", problems: [],
     acknowledgement: { target: "captured.example", operator: "Op " + HOSTILE, start: "2026-12-01", end: "2026-12-31" } },
-  unsafe_agent: { modes: ["single", "wave", "parallel"], runs: srv.run ? [{ run_id: srv.run.run_id, status: srv.run.status, started_at: 1 }] : [], shell_tools: shellTools() } };
+  unsafe_agent: { modes: ["single", "wave", "parallel", "auto"], runs: srv.run ? [{ run_id: srv.run.run_id, status: srv.run.status, started_at: 1 }] : [], shell_tools: shellTools() } };
 }
 // The overview's shell-tools status: off with the gate's reason in the flow, on for limits, absent otherwise.
 const PROOF_REASON = "refused: no live egress proof is recorded on this machine " + HOSTILE
@@ -102,7 +102,8 @@ function route(method, url, data) {
     if (srv.startRefusal) return [403, { detail: srv.startRefusal }];
     srv.run = { run_id: "run" + HOSTILE.length, status: "running", target: data.target_url + HOSTILE, mode: data.mode, model: "local-model",
       phase: "recon " + HOSTILE, budgets: { turns: [3, 40], sends: [1, 60], wrap_up: false }, pause: null,
-      leads_by_tier: { lead: 2, "unsafe-reproduced": 1, confirmed: 1, [HOSTILE]: 1 }, agent_run_ids: ["a1"], stop_reason: null, error: "",
+      leads_by_tier: { lead: 2, "unsafe-reproduced": 1, confirmed: 1, [HOSTILE]: 1 }, agent_run_ids: ["a1"],
+      agents: [{ agent: "one", started_by: "agent", status: "running", task: "test /item " + HOSTILE, report: "" }], stop_reason: null, error: "",
       limit_changes: [{ at: 3, source: "settings", limits: { max_sends: 900 }, previous: { max_sends: 60 } }] };
     srv.pending = [{ request_id: 7, agent: "agent-1", tool: "http_send", summary: "http_send POST /api/" + HOSTILE },
       { request_id: 8, agent: "agent-2", tool: "http_send", summary: "http_send DELETE /api/x" },
@@ -194,6 +195,13 @@ const snap = (name) => { report.steps[name] = { text: page.textContent, buttons:
     report.requestsAfterDecline = requests.length;
     await click("Cancel run"); await answerModal(true);
     snap("cancelled");
+  }
+  if (scenario === "crawl") {
+    const source = labelled("Capture source");
+    report.sources = all(source).filter((o) => o.tagName === "OPTION").map((o) => o.textContent);
+    await click("Start unsafe agent run"); snap("no-paste");     // control: pasted exchanges need a paste
+    source.value = "crawl"; labelled("Mode").value = "auto";
+    await click("Start unsafe agent run"); await answerModal(true); snap("started");
   }
   if (scenario === "limits") {
     report.serverFields = values(SERVER_FIELDS);

@@ -16,7 +16,10 @@ built-in classification gives (ToolGate.classify), so DENY refuses a call
 without asking, CONFIRM asks the operator for a call that would otherwise run,
 and ALLOW never skips a confirmation the gate requires (it lets an earlier,
 broader rule be narrowed). An http_send rule also holds for the tools that send
-such requests themselves (fuzz, run_check). No rule can change the host, the scope, the phase
+such requests themselves (fuzz, run_check, crawl, browse), and for each page a crawl
+or a browser reads and each path a fuzz builds (`ToolGate.sends_under`). A path
+prefix is compared with the path as a server reads it (decoded, dot segments
+resolved), so another spelling of a denied path is denied. No rule can change the host, the scope, the phase
 or the budgets: those checks run before and after this one.
 
 Approvers. An approver answers a CONFIRM: True (yes), False (no) or None (no
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import posixpath
 import sys
 import threading
 import time
@@ -42,7 +46,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 class ToolDecision(str, Enum):
@@ -109,6 +113,8 @@ class ApprovalRequest:
 _IDS = itertools.count(1)
 # Tools whose call names a request (a base exchange, a method, a path).
 SENDS_REQUESTS = frozenset({"http_send", "fuzz", "run_check"})
+# Tools that read pages from a path on (GET only).
+READS_PAGES = frozenset({"crawl", "browse"})
 # The agent name a lead proof's approval request carries.
 PROOF_AGENT = "harness:proof"
 
@@ -128,6 +134,8 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
         raw = args.get("path")
         path = str(raw) if isinstance(raw, str) and raw else (urlsplit(base_url).path or "")
         path = path.split("?", 1)[0]
+    elif tool in READS_PAGES:
+        method, path = "GET", str(args.get("path") or "/").split("?", 1)[0]
     elif tool == "browser":
         raw = args.get("path")
         path = str(raw).split("?", 1)[0] if isinstance(raw, str) else ""
@@ -137,7 +145,23 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
         argv_t = tuple(args["command"].split())
     return ApprovalRequest(agent=agent, tool=tool, method=method, path=path, argv=argv_t,
                            request_id=next(_IDS), sends=sends,
-                           acts_as="http_send" if sending and tool != "http_send" else "")
+                           acts_as=_acts_as(tool))
+
+
+def _acts_as(tool: str) -> str:
+    return "http_send" if tool in (SENDS_REQUESTS | READS_PAGES) - {"http_send"} else ""
+
+
+def send_request_of(tool: str, method: str, url: str, *, agent: str) -> ApprovalRequest:
+    """One request a tool is about to send on its own, for the operator's rules."""
+    return ApprovalRequest(agent=agent, tool=tool, method=method.upper(),
+                           path=urlsplit(url).path or "/", acts_as=_acts_as(tool))
+
+
+def plain_path(path: str) -> str:
+    """`path` as a server reads it: decoded (twice: a proxy may decode once more),
+    with dot segments and doubled slashes resolved."""
+    return posixpath.normpath("/" + unquote(unquote(path)).lstrip("/"))
 
 
 def proof_request_of(*, lead_id: str, method: str, url: str, sends: int,
@@ -178,11 +202,17 @@ class Rule:
             return False
         if self.method not in ("*", request.method):
             return False
-        if self.path_prefix and not request.path.startswith(self.path_prefix):
+        if self.path_prefix and not self._covers(request.path):
             return False
         if self.argv_prefix and tuple(request.argv[:len(self.argv_prefix)]) != self.argv_prefix:
             return False
         return True
+
+    def _covers(self, path: str) -> bool:
+        """Whether the prefix covers `path` as written or as a server reads it; a rule
+        that allows must cover both, so no spelling climbs out of an allowed path."""
+        both = [p.startswith(self.path_prefix) for p in (path, plain_path(path))]
+        return all(both) if self.decision is ToolDecision.ALLOW else any(both)
 
     @classmethod
     def from_mapping(cls, raw: Any, index: int) -> "Rule":

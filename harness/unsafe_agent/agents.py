@@ -22,6 +22,9 @@ from typing import Any
 MAX_DEPTH = 2
 RUNNING, FINISHED, STOPPED = "running", "finished", "stopped"
 _NAME = re.compile(r"[^a-z0-9_-]+")
+# Names with a meaning of their own: the top agent, and who the notebook, the gate log and
+# the steer box call the harness and the operator.
+_RESERVED = frozenset({"agent", "harness", "operator"})
 _MESSAGE = 4_000
 _WAIT_CAP = 600.0
 
@@ -79,7 +82,7 @@ class AgentPool:
         base = _NAME.sub("-", wanted.lower()).strip("-")[:40] if isinstance(wanted, str) else ""
         base = base or f"agent-{len(self.agents) + 1}"
         name, n = base, 2
-        while name in self.agents or name == "agent" or name == parent:
+        while name in self.agents or name in _RESERVED:
             name, n = f"{base}-{n}", n + 1
         skills = args.get("skills")
         agent = SubAgent(name=name, parent=parent, task=task.strip()[:_MESSAGE], depth=depth + 1,
@@ -89,9 +92,9 @@ class AgentPool:
         return {"agent": name, "started": True, "working_at_once": self.max_parallel}
 
     async def _run(self, agent: SubAgent) -> None:
-        loop = self.make_loop(agent.name, agent.depth, agent.task, agent.skills)
-        reason = ""
+        loop, reason = None, ""
         try:
+            loop = self.make_loop(agent.name, agent.depth, agent.task, agent.skills)
             async with self._slots:
                 reason = await loop.run()
         except asyncio.CancelledError:
@@ -100,7 +103,7 @@ class AgentPool:
         except Exception as e:  # boundary: one agent's failure is reported to its parent
             reason = f"failed ({type(e).__name__})"
         finally:
-            agent.turns = loop.turns
+            agent.turns = getattr(loop, "turns", 0)
             agent.status = FINISHED if reason == "finished" else STOPPED
             agent.report = (getattr(loop, "report", "") or "")[:_MESSAGE] or f"({reason})"
             self._deliver(agent.parent, agent.name, f"{agent.name} {agent.status}: {agent.report}")

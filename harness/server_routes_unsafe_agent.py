@@ -335,7 +335,7 @@ async def _cancel(run: AgentRun, why: str) -> None:
 
 
 def view(run: AgentRun) -> dict:
-    """The run's status: phase, budgets, pause cause and leads by tier, live
+    """The run's status: phase, budgets, pause cause, sub-agents and leads by tier, live
     while it runs and from its result after."""
     live = run.handle.snapshot()
     result = run.result or {}
@@ -352,6 +352,7 @@ def view(run: AgentRun) -> dict:
             "phase": live.get("phase"), "budgets": result.get("budgets") or live.get("budgets"),
             "pause": live.get("pause") if run.status in (_RUNNING, "paused") else None,
             "pause_file": run.pause_file, "leads_by_tier": tiers,
+            "agents": [a for a in result.get("agents") or () if a.get("started_by")] or live.get("agents") or [],
             "pending_approvals": len(run.approver.pending()),
             "stop_reason": result.get("stop_reason"), "error": run.error,
             "started_at": run.started_at, "finished_at": run.finished_at}

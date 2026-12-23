@@ -195,7 +195,8 @@ class RunHandle:
         return str(getattr(self.run_context, "run_id", "") or "")
 
     def snapshot(self) -> dict:
-        """{} before the run attached; else its phase, budgets, pause and leads."""
+        """{} before the run attached; else its phase, budgets, pause, leads and (mode
+        auto) sub-agents."""
         ex = self.executor
         if ex is None:
             return {}
@@ -206,7 +207,7 @@ class RunHandle:
         return {"agent_run_id": self.run_id, "phase": ex.phase.phase,
                 "budgets": ex.budgets.snapshot(),
                 "pause": {"cause": paused.cause, "detail": paused.detail} if paused else None,
-                "leads_by_tier": tiers}
+                "leads_by_tier": tiers, "agents": ex.pool.view()["agents"] if ex.pool else []}
 
 
 @dataclass

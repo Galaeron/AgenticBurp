@@ -386,13 +386,14 @@ def unsafe_agent_view(srv: Any, unsafe: dict) -> dict:
     target, times; listed only while unsafe mode is available, as every /unsafe-agent
     route refuses otherwise)."""
     from harness import server_routes_unsafe_agent as agent_routes
+    from harness.unsafe_agent.run import MODES
     runs = []
     if unsafe.get("available"):
         held = agent_routes.runs_of(srv).values()
         runs = [{"run_id": r.run_id, "status": r.status, "target": r.target_url, "mode": r.mode,
                  "started_at": r.started_at, "finished_at": r.finished_at}
                 for r in sorted(held, key=lambda r: r.started_at, reverse=True)]
-    return {"modes": ["single", "wave", "parallel"], "runs": runs}
+    return {"modes": list(MODES), "runs": runs}
 
 
 def shell_tools_view(srv: Any, unsafe: dict) -> dict | None:

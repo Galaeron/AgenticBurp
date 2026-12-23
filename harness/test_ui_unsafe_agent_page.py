@@ -91,6 +91,16 @@ class UnsafeAgentPageTests(unittest.TestCase):
         self.assertEqual((buttons["paused"]["Pause"], buttons["paused"]["Resume"]), (True, False))
         self.assertTrue(all(buttons["cancelled"][b] for b in ("Pause", "Resume", "Cancel run", "Send note")))
 
+    def test_auto_mode_starts_without_a_capture_and_lists_its_agents(self):
+        report = drive("crawl")
+        self.assertIn("None: the agent crawls the target itself", report["sources"])
+        self.assertIn("pasted exchanges are not JSON", report["steps"]["no-paste"]["text"])
+        posts = [r["body"] for r in report["requests"] if r["method"] == "POST"]
+        self.assertEqual(posts, [{"target_url": "https://captured.example/", "mode": "auto"}])
+        self.assertEqual(server_routes_ui.unsafe_agent_view(None, {})["modes"], ["single", "wave", "parallel", "auto"])
+        self.assertIn("Sub-agents (1)", report["steps"]["started"]["text"])
+        self.assertIn("test /item " + HOSTILE, report["steps"]["started"]["text"])
+
     def test_the_target_is_read_only_and_run_limits_start_as_the_servers_with_no_cap(self):
         self.assertEqual(self.flow["target"], {"value": "https://captured.example/", "readonly": True})
         # Prefilled from GET /settings' effective limits (sends changed at run time: 60, not the

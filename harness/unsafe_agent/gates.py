@@ -105,6 +105,28 @@ class ToolGate:
                                        base_url=base_url)
         return await self._settle(request, state, dict(args or {}))
 
+    def sends_under(self, tool: str, args: dict, *, agent: str) -> Callable[[str, str], str]:
+        """For a tool that picks requests of its own (a page's reads, a fuzzed path): a
+        check of (method, url) against the operator's rules, "" or the refusal. The rule
+        the call itself was admitted under is answered; any other rule that would ask
+        refuses, because one request of many cannot stop to ask."""
+        rules = self.rules
+        if rules is None:
+            return lambda method, url: ""
+        admitted = rules.match(approvals.request_of(tool, args, agent=agent))
+
+        def refusal(method: str, url: str) -> str:
+            request = approvals.send_request_of(tool, method, url, agent=agent)
+            rule = rules.match(request)
+            if rule is None or rule.decision is ToolDecision.ALLOW or (
+                    rule is admitted and rule.decision is ToolDecision.CONFIRM):
+                return ""
+            self._record(request, rule.decision, "operator-rule", False, rule.label, "deny")
+            how = ("denies" if rule.decision is ToolDecision.DENY
+                   else "needs your own http_send for")
+            return f"refused: the operator's approval rule {rule.label!r} {how} {request.path}"
+        return refusal
+
     async def decide_proof(self, *, lead_id: str, method: str, url: str, sends: int) -> str:
         """"" when a lead proof may replay its writes, else the refusal. One
         question per lead, a CONFIRM like an agent's own write: the operator's
@@ -241,13 +263,19 @@ class Budgets:
         self.turns += 1
         self.tokens += max(0, int(tokens or 0))
 
-    def take_send(self) -> str:
-        """Reserve one send: "" when taken, else the refusal (nothing taken)."""
+    def sends_spent(self) -> str:
+        """"" while a send is left, else the refusal."""
         if self.sends >= self.limits.max_sends:
             return (f"refused: send budget spent ({self.sends} of {self.limits.max_sends} "
                     "sends); nothing was sent")
-        self.sends += 1
         return ""
+
+    def take_send(self) -> str:
+        """Reserve one send: "" when taken, else the refusal (nothing taken)."""
+        reason = self.sends_spent()
+        if not reason:
+            self.sends += 1
+        return reason
 
     def snapshot(self) -> dict[str, Any]:
         lim = self.limits

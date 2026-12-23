@@ -9,6 +9,7 @@
     ackTable, refusal, TIER, tierKey, tierBadge } = UI;
   const UL = UI.unsafeLimits;
   const BASE = "/unsafe-agent/runs";
+  const CRAWL = "crawl";   // the capture source "none"; run ids are hex, so it is never one
   const LIVE = new Set(["running", "cancelling"]);
   const U = S.unsafeAgent = { runId: "", run: null, pending: [], pendingKey: "", error: "", box: null };
 
@@ -45,6 +46,7 @@
     scheme.addEventListener("change", () => { target.value = targetUrl(ack.target, scheme.value); });
     const runs = agent.runs || [];
     const source = h("select", {}, h("option", { value: "", text: "Pasted exchanges (below)" }),
+      h("option", { value: CRAWL, text: "None: the agent crawls the target itself" }),
       runs.map((r) => h("option", { value: r.run_id, text: "Run " + r.run_id + " · " + r.status + " · " + fmtTime(r.started_at) })));
     const pasted = h("textarea", { placeholder: '[{"method": "GET", "url": "https://target/path", ...}]', spellcheck: "false" });
     const mode = h("select", {}, (agent.modes || ["single"]).map((m) => h("option", { value: m, text: m })));
@@ -64,7 +66,8 @@
       try {
         const own = UL.changedOf(inputs, base);
         if (Object.keys(own).length) body.limits = own;
-        if (source.value) body.capture_run_id = source.value; else body.exchanges = exchangesOf(pasted.value);
+        if (!source.value) body.exchanges = exchangesOf(pasted.value);
+        else if (source.value !== CRAWL) body.capture_run_id = source.value;
       } catch (e) { msg.replaceChildren(h("div", { class: "alert bad", text: e.message })); return; }
       if (model.value.trim()) body.model = model.value.trim();
       const ok = await ask("Start an UNSAFE agent run against " + body.target_url + " under this acknowledgement?", ackTable(ack));
@@ -82,8 +85,8 @@
       h("div", { class: "grid" },
         field("Target (the acknowledged target, read-only)", target),
         hasScheme(ack.target) ? null : field("Scheme", scheme),
-        field("Capture source", source, "An earlier unsafe agent run of this server, or exchanges you paste."),
-        field("Mode", mode), field("Model", model)),
+        field("Capture source", source, "Exchanges you paste, an earlier unsafe agent run of this server, or none."),
+        field("Mode", mode, "auto: the agent starts sub-agents for parts of the target; all share this run's limits."), field("Model", model)),
       field("Pasted exchanges (JSON list)", pasted),
       h("h3", { text: "Limits for this run (the server's; a changed value overrides it for this run only, blank keeps the server's)" }),
       h("div", { class: "grid" }, Object.entries(inputs).map(([name, input]) => field(name, input))),
@@ -117,7 +120,15 @@
         (r.limit_changes || []).length ? ["Server limit changes while running (this run keeps its own)", UL.changesTable(r.limit_changes)] : null,
         ["Pending approvals", r.pending_approvals ?? 0], ["Stop reason", r.stop_reason ?? "—"],
         r.error ? ["Error", r.error] : null, ["Started", fmtTime(r.started_at)], ["Finished", fmtTime(r.finished_at)]]),
-      h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
+      agentsTable(r.agents), h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
+  }
+  // Mode auto: the sub-agents, their task and what they reported (their own words, not findings).
+  function agentsTable(agents) {
+    if (!(agents || []).length) return null;
+    return h("div", {}, h("h3", { text: "Sub-agents (" + agents.length + ")" }), h("table", {},
+      h("thead", {}, h("tr", {}, ["Agent", "Started by", "Status", "Task", "Report"].map((t) => h("th", { text: t })))),
+      h("tbody", {}, agents.map((a) => h("tr", {},
+        [a.agent, a.started_by, a.status, a.task, a.report].map((v) => h("td", { text: String(v ?? "") })))))));
   }
   // A lead proof's replay asks once before it sends writes (agent PROOF_AGENT, with the lead,
   // the first write's method and URL, and how many writing sends it may make); every other
