@@ -35,6 +35,8 @@ class AgentResult:
     paused: dict | None = None
     steer: list[dict] = field(default_factory=list)
     evidence: list[dict] = field(default_factory=list)
+    # model_egress.egress_state for the run's model: cloud model, redaction on.
+    model_egress: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {"run_id": self.run_id, "target": self.target, "mode": self.mode,
@@ -43,7 +45,8 @@ class AgentResult:
                 "decisions": list(self.decisions), "tool_gate": list(self.tool_gate_log),
                 "productivity": dict(self.productivity), "budgets": dict(self.budgets),
                 "agents": list(self.agents), "paused": self.paused,
-                "steer": list(self.steer), "evidence": list(self.evidence)}
+                "steer": list(self.steer), "evidence": list(self.evidence),
+                "model_egress": dict(self.model_egress)}
 
 
 def _captured_traffic(target, captured: Sequence[dict], notes: list[str]):
@@ -103,7 +106,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     store.put_evidence_blob). `handle` (operations.RunHandle) is attached to the
     run's executor and run context before the first turn: its holder reads the
     run's progress, pauses it (operator_paused) or cancels its run context."""
-    from harness import lead_tiers, unsafe_mode
+    from harness import lead_tiers, model_egress, unsafe_mode
     from harness.engagement_terms import EngagementTerms
     from harness.run_context import RunContext
     from harness.unsafe_agent import operations, precondition
@@ -216,7 +219,9 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
                       "overclaims": executor.productivity.overclaims,
                       "steps": list(executor.productivity.steps)},
         budgets=budgets.snapshot(), agents=agents, paused=pause_row,
-        steer=list(executor.steer.delivered), evidence=evidence)
+        steer=list(executor.steer.delivered), evidence=evidence,
+        model_egress=model_egress.egress_state(
+            loaded, {"unsafe_agent": str(getattr(model, "name", ""))}))
 
 
 def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -> None:

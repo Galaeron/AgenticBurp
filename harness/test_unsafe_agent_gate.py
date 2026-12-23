@@ -59,8 +59,10 @@ def _today(offset: int = 0) -> str:
     return (_dt.datetime.now(_dt.timezone.utc).date() + _dt.timedelta(days=offset)).isoformat()
 
 
-def _config(enabled: bool = True, target: str = "127.0.0.1"):
+def _config(enabled: bool = True, target: str = "127.0.0.1", allow_cloud: bool = False):
     cfg: dict = {"validators": {"active_enabled": True}}
+    if allow_cloud:
+        cfg["ollama"] = {"allow_cloud_models": True}
     if enabled:
         cfg["unsafe_mode"] = {"enabled": True}
         cfg["engagement_terms"] = {"target": target, "operator": "Synthetic Operator",
@@ -168,14 +170,17 @@ class _Loopback(unittest.TestCase):
         log = TrafficLog()
         return [log.add(stored_doc(source="captured", **c)) for c in captured]
 
-    async def _run(self, mode: str, *, sends: int = 520):
-        loaded = _config()
+    async def _run(self, mode: str, *, sends: int = 520, model_name: str = "",
+                   allow_cloud: bool = False):
+        loaded = _config(allow_cloud=allow_cloud)
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], config=loaded.data,
                                gate_config=loaded.data["validators"])
         rc.pacing_exempt = True   # loopback fixture: no pacing between its sends
         captured = self._captured()
         model = ScriptedModel(self.base, sends=sends)
         model.mode = mode
+        if model_name:
+            model.name = model_name
         model.ref, model.proof_ref = self._refs(captured)
         try:
             return await run_unsafe_agent(
@@ -254,6 +259,14 @@ class ControlTests(_Loopback):
         with self.assertRaisesRegex(UnsafeAgentRefused, "cloud"):
             self._start(_config(), cloud)
         self.assertEqual(_Handler.hits, [])
+
+    def test_cloud_model_starts_when_allow_cloud_models_is_on(self):
+        result = asyncio.run(self._run("single", sends=3, model_name="gpt-oss:120b-cloud",
+                                       allow_cloud=True))
+        self.assertEqual([lead.state for lead in result.leads], ["unsafe-reproduced"])
+        self.assertEqual(result.model_egress["cloud_models"], ["gpt-oss:120b-cloud"])
+        self.assertTrue(result.model_egress["cloud_redaction"])
+        self.assertEqual(result.to_dict()["model_egress"], result.model_egress)
 
     def test_with_budget_left_only_the_harness_replay_promotes(self):
         result = asyncio.run(self._run("single", sends=3))

@@ -60,8 +60,13 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   for the same name from changing. Mitigation: give model endpoints as loopback, LAN or IP
   literal addresses.
 - **Captured traffic reaches the model you configure.** Personal data in requests and
-  responses is not redacted from prompts. Mitigation: a local model, or an egress policy you
-  have confirmed (`ollama.allow_cloud_models` is off by default).
+  responses is not redacted from prompts. A prompt to a cloud model (an allowed `-cloud`
+  Ollama model, in safe or unsafe mode, or a remote provider) has its cookies, credential
+  headers, bearer tokens, JWTs, API-key-shaped strings and the run's session and identity
+  secrets replaced on the send path (`harness/cloud_redaction.py`); a secret in another
+  shape (an opaque value under an unrecognised name) still leaves the host. Mitigation: a
+  local model, or an egress policy you have confirmed (`ollama.allow_cloud_models` is off
+  by default).
 - **Tools on the host are not network-confined.** Docker's egress policy confines a tool only
   when it runs in its container. Inside a run, sqlmap is pointed at the run's loopback proxy,
   so its requests pass scope, budget and the gate; a tool run on the host outside a run has

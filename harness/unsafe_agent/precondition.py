@@ -8,8 +8,9 @@ or send:
   - the run's target is the acknowledged one: its host equals the host of
     `engagement_terms.target`;
   - the target is an absolute http(s) URL with a host;
-  - the model is a local one (no cloud model, whatever
-    `ollama.allow_cloud_models` says).
+  - the model is a local one, or a cloud model while `ollama.allow_cloud_models`
+    is true (the same switch safe mode honours; its prompts are then redacted
+    on the send path, see cloud_redaction).
 
 The harness then fixes the destination as a `PinnedTarget` (scheme, host,
 port). The model only chooses a path, a query and the request's content;
@@ -89,15 +90,22 @@ class PinnedTarget:
                 and port == self.port)
 
 
-def model_refusal(model_name: str) -> str:
-    """Why `model_name` may not drive the unsafe agent, or "". Only a local model may."""
-    from harness.ollama_client import is_cloud_model
+def model_refusal(model_name: str, allow_cloud: bool = False) -> str:
+    """Why `model_name` may not drive the unsafe agent, or "". A cloud model may
+    only when `allow_cloud` (`ollama.allow_cloud_models`) is true; the refusal
+    uses model_egress's wording."""
+    from harness.ollama_client import cloud_refusal_reason, is_cloud_model
     if not (model_name or "").strip():
         return "refused: no model named for the unsafe agent"
-    if is_cloud_model(model_name):
-        return (f"refused: {model_name!r} is a cloud model; the unsafe agent runs on a "
-                "local model only")
+    if is_cloud_model(model_name) and not allow_cloud:
+        return f"refused: {cloud_refusal_reason([model_name])}"
     return ""
+
+
+def cloud_allowed(settings: Any) -> bool:
+    """`ollama.allow_cloud_models` of a LoadedConfig, typed settings or config dict."""
+    from harness import model_egress
+    return model_egress.allow_cloud_models(settings)
 
 
 def start_refusal(settings: Any, target_url: str, *,
@@ -128,7 +136,8 @@ def start_refusal(settings: Any, target_url: str, *,
 def admit(settings: Any, target_url: str, model_name: str, *,
           now: _dt.datetime | None = None) -> PinnedTarget:
     """The pinned target, or UnsafeAgentRefused naming why the agent may not start."""
-    reason = start_refusal(settings, target_url, now=now) or model_refusal(model_name)
+    reason = start_refusal(settings, target_url, now=now) or model_refusal(
+        model_name, cloud_allowed(settings))
     if reason:
         raise UnsafeAgentRefused(reason)
     return PinnedTarget.from_url(target_url)

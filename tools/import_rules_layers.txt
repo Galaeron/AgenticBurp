@@ -18,6 +18,7 @@ harness.api_surface_sensitive
 harness.audit_allowlist
 harness.audit_logger
 harness.cache
+harness.cloud_redaction
 harness.cancel_guard
 harness.categories
 harness.config_*
