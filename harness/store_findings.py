@@ -378,10 +378,27 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
     still tell which ones they are -- this flag controls whether they're
     in the list at all, not whether the suppressed status is visible.
     """
-    host = host_of(url)
+    rows = _host_finding_rows(host_of(url), engagement_id, captured_principal, run_id)
+    # method + the finding's case coordinates (parameter_location/parameter_name/
+    # principal_id, from its linked proof) are surfaced for issue grouping and
+    # export -- additive keys; existing consumers read by name and are unaffected.
+    results = [_host_finding_record(row, engagement_id) for row in rows]
+    _resolve_confirmation_proofs(results)
+    if not include_suppressed:
+        results = [r for r in results if not r["suppressed"]]
+    if not include_chains:
+        results = [r for r in results
+                   if not r["vulnerability_class"].startswith("potential-attack-chain:")]
+    return results
+
+
+def _host_finding_rows(host: str, engagement_id: str, captured_principal: str | None,
+                       run_id: str | None) -> list:
+    """The host's stored finding rows in the partition (and principal and run, when
+    named), oldest first, with their proof, input and suppression columns."""
     conn = store_schema._connect()
     try:
-        rows = conn.execute(
+        return conn.execute(
             """SELECT f.url, f.vulnerability_class, f.severity, f.confidence, f.summary,
                       f.evidence, f.suggested_test, f.owasp_category, f.basis, f.confirmed,
                       f.agent, f.fingerprint, f.finding_id, f.case_id, f.proof_id,
@@ -411,62 +428,56 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
         ).fetchall()
     finally:
         conn.close()
-    # method + the finding's case coordinates (parameter_location/parameter_name/
-    # principal_id, from its linked proof) are surfaced for issue grouping and
-    # export -- additive keys; existing consumers read by name and are unaffected.
+
+
+def _host_finding_record(row, engagement_id: str) -> dict:
+    """One _host_finding_rows row as the finding dict the report, API and Burp tab read.
+    `engagement_id` is the caller's argument, as given."""
     from harness import finding_lifecycle, security
-    results = [
-        {"url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
-         "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
-         "confirmed": bool(confirmed), "agent": agent, "fingerprint": fp,
-         "finding_id": finding_id, "case_id": case_id, "proof_id": proof_id,
-         "method": method or "", "review_verdict": rv or "",
-         # Explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
-         # report and the Burp tab can show status at a glance rather than a raw
-         # confidence number.
-         "lifecycle_state": finding_lifecycle.lifecycle_state(bool(confirmed), rv, evidence_source),
-         # Why a LEAD is LEAD (refuted / untested / rejected / environment),
-         # "" otherwise -- a refuted finding and an untested one are not the same.
-         "lead_reason": finding_lifecycle.lead_reason(bool(confirmed), rv, evidence_source),
-         "parameter_location": ploc or "", "parameter_name": pname or "",
-         # Finding dedup: False only for a row written before finding_inputs existed
-         # (no side row, no proof record) -- issues.issue_key then keeps
-         # input-bearing classes apart rather than assume no input.
-         "input_recorded": ploc is not None or pname is not None,
-         "principal_id": principal or "", "suppressed": bool(suppressed),
-         "captured_principal_id": captured_principal_id or "",
-         # P0.2-API: the oracle's verdict (item #1/#2) must be readable from the
-         # SAME dict the report/API/Burp panel all consume -- previously this
-         # query never selected these columns, so `oracle_verified` was always
-         # absent here and `derive_verification_state()` silently defaulted
-         # every finding to "candidate" regardless of what was persisted.
-         "oracle_verified": bool(oracle_verified), "verification_state": vstate or "candidate",
-         "oracle_capsule_id": capsule_id or "",
-         # Exact finding->exchange/run provenance. Additive
-         # keys; '' for legacy rows persisted before this column existed.
-         "exchange_id": exchange_id or "", "run_id": run_id or "", "engagement_id": engagement_id,
-         # The linked proof's mechanism, workflow state and persisted policy
-         # fingerprint, so issues.issue_key can group a route-independent
-         # mechanism from the store alone. '' when unlinked or never fingerprinted.
-         "validator": validator or "", "workflow_state_id": workflow_state_id or "",
-         "policy_fingerprint": policy_fingerprint or "",
-         # The linked proof's evidence source ("tool_reported"), only when it has one.
-         **({"evidence_source": evidence_source} if evidence_source else {}),
-         # What the linked proof observed (secret shapes masked), so issues.header_policy
-         # can key a header-policy row on the policy its proof recorded. '' when unlinked.
-         "proof_observed_result": security.sanitize_text(observed_result or "")}
-        for (u, vc, sev, conf, s, ev, st, oc, basis, confirmed, agent, fp,
-             finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
-             oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
-             validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) in rows
-    ]
-    _resolve_confirmation_proofs(results)
-    if not include_suppressed:
-        results = [r for r in results if not r["suppressed"]]
-    if not include_chains:
-        results = [r for r in results
-                   if not r["vulnerability_class"].startswith("potential-attack-chain:")]
-    return results
+    (u, vc, sev, conf, s, ev, st, oc, basis, confirmed, agent, fp,
+     finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
+     oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
+     validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) = row
+    return {
+        "url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
+        "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
+        "confirmed": bool(confirmed), "agent": agent, "fingerprint": fp,
+        "finding_id": finding_id, "case_id": case_id, "proof_id": proof_id,
+        "method": method or "", "review_verdict": rv or "",
+        # Explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
+        # report and the Burp tab can show status at a glance rather than a raw
+        # confidence number.
+        "lifecycle_state": finding_lifecycle.lifecycle_state(bool(confirmed), rv, evidence_source),
+        # Why a LEAD is LEAD (refuted / untested / rejected / environment),
+        # "" otherwise -- a refuted finding and an untested one are not the same.
+        "lead_reason": finding_lifecycle.lead_reason(bool(confirmed), rv, evidence_source),
+        "parameter_location": ploc or "", "parameter_name": pname or "",
+        # Finding dedup: False only for a row written before finding_inputs existed
+        # (no side row, no proof record) -- issues.issue_key then keeps
+        # input-bearing classes apart rather than assume no input.
+        "input_recorded": ploc is not None or pname is not None,
+        "principal_id": principal or "", "suppressed": bool(suppressed),
+        "captured_principal_id": captured_principal_id or "",
+        # P0.2-API: the oracle's verdict (item #1/#2) must be readable from the
+        # SAME dict the report/API/Burp panel all consume -- previously this
+        # query never selected these columns, so `oracle_verified` was always
+        # absent here and `derive_verification_state()` silently defaulted
+        # every finding to "candidate" regardless of what was persisted.
+        "oracle_verified": bool(oracle_verified), "verification_state": vstate or "candidate",
+        "oracle_capsule_id": capsule_id or "",
+        # Exact finding->exchange/run provenance. Additive
+        # keys; '' for legacy rows persisted before this column existed.
+        "exchange_id": exchange_id or "", "run_id": run_id or "", "engagement_id": engagement_id,
+        # The linked proof's mechanism, workflow state and persisted policy
+        # fingerprint, so issues.issue_key can group a route-independent
+        # mechanism from the store alone. '' when unlinked or never fingerprinted.
+        "validator": validator or "", "workflow_state_id": workflow_state_id or "",
+        "policy_fingerprint": policy_fingerprint or "",
+        # The linked proof's evidence source ("tool_reported"), only when it has one.
+        **({"evidence_source": evidence_source} if evidence_source else {}),
+        # What the linked proof observed (secret shapes masked), so issues.header_policy
+        # can key a header-policy row on the policy its proof recorded. '' when unlinked.
+        "proof_observed_result": security.sanitize_text(observed_result or "")}
 
 
 def _resolve_confirmation_proofs(results: list[dict]) -> None:
