@@ -1,5 +1,5 @@
-"""Code review 02, batch RV-O: RV-L's rule for four more validators, SSRF's late
-callback, RV-M's coverage-record residuals, and the owner's XSS dialog rule.
+"""Unsent is not negative for four more validators, SSRF's late callback, the
+coverage-record residuals, and the owner's XSS dialog rule.
 
 O1 header_injection, O2 command_injection, O3 stored_xss and O4
 web_cache_poisoning returned a negative when no probe was answered. O5 lets an
@@ -43,6 +43,7 @@ from harness.validators.header_injection_validator import HeaderInjectionValidat
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.validators.stored_xss_validator import StoredXssValidator
 from harness.validators.web_cache_poisoning_validator import WebCachePoisoningValidator
+from harness.config_model import refresh_settings
 
 
 def _connect_error(method, url):
@@ -275,7 +276,7 @@ class _ExecutingDriver:
 
 class StoredXssUnsentTests(_RvoBase):
     """O3: a plant that never landed, or a render that was never read back, is
-    not a negative. RV-E2's execution rule is unchanged."""
+    not a negative. The stored-XSS execution rule still applies."""
 
     URL = "http://shop.invalid/note"
 
@@ -557,6 +558,7 @@ class LiveMarkerReportTests(_RvoBase):
     def _markers(self, fake):
         orch = self._orch()
         orch.config["leg_self_test"] = {"enabled": True}
+        refresh_settings(orch)  # the mixins read the typed settings
         with patch.object(leg_self_test, "run_self_test", fake):
             return orch, asyncio.run(orch.get_run_derived_live_markers())
 

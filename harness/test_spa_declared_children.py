@@ -37,7 +37,8 @@ from urllib.parse import urlsplit
 from harness import cache, engagement_builder, store
 from harness.client_routes import ClientRouteMap, declared_views
 from harness.role_crawl import RoleSession
-from harness.spa_navigation import crawl_views, view_key
+from harness.browser_driver import view_key
+from harness.spa_navigation import crawl_views
 from harness.test_spa_declared_views import _CHROMIUM, _config
 
 LOW = RoleSession("user", {"Authorization": "Bearer low-token"}, name="low-user")

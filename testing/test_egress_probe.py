@@ -1,4 +1,4 @@
-"""Tests for the NC-O1 egress-containment probe (offline half).
+"""Tests for the egress-containment probe (offline half).
 
 Positive: no connection => contained. Negative control: any connection => a leak
 that ``assert_contained`` refuses to pass. The listener binds to loopback so no
@@ -76,7 +76,7 @@ class EgressProbeTests(unittest.TestCase):
         self.assertEqual(probe.summary()["connection_count"], 1)
 
 
-# --- R37: the CLI's final verdict counts a connection whose handler still runs ----------
+# --- The CLI's final verdict counts a connection whose handler still runs ----------
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

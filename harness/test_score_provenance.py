@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness.score_provenance import (
+from evaluation.score_provenance import (
     ScoreProvenance, freshness_label, compute_inputs_hash,
     LABEL_FRESH, LABEL_HISTORICAL, LABEL_INVALID,
 )
@@ -52,7 +52,7 @@ class TestFreshnessLabel(unittest.TestCase):
         self.assertEqual(restored, prov)
 
     def test_reviewer_repro_quoted_false_complete_is_invalid(self):
-        """R05 reproduction: complete='false' (a quoted string, as a loosely
+        """Reproduction: complete='false' (a quoted string, as a loosely
         typed JSON/YAML round trip could produce) must classify as invalid,
         never coerced by bare bool() into a truthy "fresh"/"historical"."""
         prov = ScoreProvenance.from_dict({
@@ -73,7 +73,7 @@ class TestFreshnessLabel(unittest.TestCase):
             _prov(complete="yes")
 
     def test_expected_run_id_mismatch_is_invalid_not_historical(self):
-        """R05 reproduction: an artifact whose run_id does not match the run
+        """Reproduction: an artifact whose run_id does not match the run
         the caller actually launched must be invalid, not accepted as a real
         historical result just because its run_id field is nonempty."""
         prov = _prov(run_id="some-other-run")
@@ -122,7 +122,7 @@ class TestComputeInputsHash(unittest.TestCase):
             self.assertNotEqual(h1, h2)
 
     def test_reviewer_repro_file_boundary_is_unambiguous(self):
-        """R05 reproduction: files containing "ab"+"c" and "a"+"bc" must NOT
+        """Reproduction: files containing "ab"+"c" and "a"+"bc" must NOT
         hash the same just because their concatenated bytes are identical --
         that was ambiguous encoding (no separator/length prefix), not a
         genuine SHA-256 collision. Same two paths (same sorted order), only

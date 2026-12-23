@@ -1,6 +1,6 @@
-"""I05 batch B: redirects and DNS rebinding cannot move a run's sends elsewhere.
+"""Redirects and DNS rebinding cannot move a run's sends elsewhere.
 
-Scope is an exact-hostname check made before DNS (P1-9). These tests use real
+Scope is an exact-hostname check made before DNS. These tests use real
 sockets: owned HTTP(S) servers on 127.0.0.1 and 127.0.0.2 (same port), each
 counting the requests it actually receives, and a resolver controlled for `.test`
 names only (socket.getaddrinfo is patched for those names; everything else
@@ -194,7 +194,7 @@ class DnsRebindingTests(_DestinationFixture, unittest.TestCase):
         self.assertIn("special-purpose", outs[0].error)
 
     def test_gated_validator_sends_are_pinned_too(self):
-        """A caller: GatedAsyncClient routes through the enclosing run (I03)."""
+        """A caller: GatedAsyncClient built with a run routes through that run."""
         first, internal = self._pair()
         resolver = _Resolver({"app.test": ["127.0.0.1", "127.0.0.2"]})
         run = RunContext.create(allowed_hosts=["app.test"], max_requests=50,
@@ -202,7 +202,8 @@ class DnsRebindingTests(_DestinationFixture, unittest.TestCase):
 
         async def go():
             async with run:
-                async with safety_gate.GatedAsyncClient(run.gate, "i05b_caller") as client:
+                async with safety_gate.GatedAsyncClient(run.gate, "i05b_caller",
+                                                        run_context=run) as client:
                     for _ in range(2):
                         await client.get(f"http://app.test:{first.port}/a")
 
@@ -216,7 +217,7 @@ class DnsRebindingTests(_DestinationFixture, unittest.TestCase):
         first, internal = self._pair()
         self._sends([f"http://app.test:{first.port}/a"] * 2, hosts=["app.test"],
                     resolver=_Resolver({"app.test": ["127.0.0.1", "127.0.0.2"]}),
-                    extra_patches=[patch("harness.run_context._pinned_backend",
+                    extra_patches=[patch("harness.run_context_destination._pinned_backend",
                                          return_value=None)])
         self.assertTrue(internal.requests,
                         "unpinned clients no longer reach the rebound address -- vacuous")

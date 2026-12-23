@@ -66,7 +66,7 @@ SHAPE_KEYED = frozenset({
 })
 # Tool scans that test EVERY parameter of the request whatever parameter the finding
 # named (sqlmap runs without -p unless parameter_only), so the named parameter is not
-# part of their key; identity (R03) and workflow state still are. The 8h juice-shop
+# part of their key; identity and workflow state still are. The 8h juice-shop
 # run re-ran sqlmap on one request shape because findings named different parameters
 # (path id, query d, none) -- up to ~2.3k requests per rerun.
 TOOL_SCAN_KEYED = frozenset({"sqlmap"})
@@ -203,6 +203,16 @@ def _base_key(validator_name: str, exchange, finding_class: str | None) -> tuple
 # sent requests, but an incomplete observation cannot cover another case. Keep
 # legacy not_confirmed semantics unchanged until its callers expose completeness.
 _NOT_RUN = frozenset({"error", "skipped", "blocked", "inconclusive", "incomplete", "partial"})
+
+
+def _unconfirmed_copy(result):
+    """A copy of `result` that confirms nothing: a ValidationResult's
+    confirmed status becomes "inconclusive" with it, so status and flag agree."""
+    if hasattr(result, "unconfirmed_copy"):
+        return result.unconfirmed_copy()
+    dup = copy.copy(result)
+    dup.confirmed = False
+    return dup
 
 
 @dataclass
@@ -496,10 +506,9 @@ class ExecutionRegistry:
         if count < self._retry_limit:
             return None
         tally["retry_limited"] += 1
-        ref = copy.copy(last)
+        ref = _unconfirmed_copy(last)
         ref.baseline_artifact_id = ref.attack_artifact_id = ""
         ref.control_artifact_ids = ()
-        ref.confirmed = False
         ref.sent_count = 0
         ref.referenced_attempt = getattr(last, "attempt_id", "") or ""
         if answered:
@@ -521,10 +530,9 @@ class ExecutionRegistry:
     def _covered_copy(stored: _Stored, case_ref):
         """A copy of the stored result for `case_ref`: no exchanges, not confirmed,
         nothing sent, naming the case that holds the proof."""
-        covered = copy.copy(stored.result)
+        covered = _unconfirmed_copy(stored.result)
         covered.baseline_artifact_id = covered.attack_artifact_id = ""
         covered.control_artifact_ids = ()
-        covered.confirmed = False
         # Nothing was sent for this case; the proof lives on stored.case_ref.
         covered.sent_count = 0
         covered.covered_by = stored.case_ref

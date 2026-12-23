@@ -45,6 +45,8 @@ from .injection_targets import (
     PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, mutate, param_targets, replay_headers,
     select_targets, tested_inputs)
 from .nosql_validator import _shape, _with_segment, path_id_segments
+from .readiness import Refusal
+from .routing import LabelRule
 
 SQL, LDAP, XPATH = "sql", "ldap", "xpath"
 _CLASS = {SQL: "sqli", LDAP: "ldap_injection", XPATH: "xpath_injection"}
@@ -191,6 +193,23 @@ class InbandInjectionValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
+    polling_excluded = True
+    # LDAP and XPath labels; a SQL label reaches this leg after the sqlmap leg.
+    engagement_labels = LabelRule(phrases=("ldap", "xpath"))
+
+    @classmethod
+    def readiness(cls, q):
+        from .injection_targets import param_targets
+        from .nosql_validator import path_id_segments
+        q.mechanism = "inband_injection." + cls.language_of(q.check)
+        if not param_targets(q.exchange) and not path_id_segments(q.exchange):
+            return Refusal("needs_prerequisite", "missing_parameter",
+                           "a captured query or body parameter is required")
+        if q.method not in {"GET", "HEAD"} and q.writes_refused_by_run:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "this procedure needs explicit mutating replay permission")
+        return None
+
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
                  max_sends: int = _MAX_SENDS):
         self.allowed_hosts = allowed_hosts or []
@@ -246,7 +265,7 @@ class InbandInjectionValidator(Validator):
         if not read_only:
             try:
                 left, used, ceiling = ctx.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
                 left, used, ceiling = 0, 0, 0
             if left < _SENDS_PER_VERDICT:
                 return self._result(
@@ -263,7 +282,7 @@ class InbandInjectionValidator(Validator):
         async def send(url: str, body: str):
             if counts["sent"] >= self.max_sends:
                 return None
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
                 TypedRequest(method, url, headers=headers, body=body or None),
                 capability=self.name, session_ref=session_ref, case_ref=finding_id, max_redirects=0)
@@ -306,7 +325,7 @@ class InbandInjectionValidator(Validator):
                 result = self._result(
                     "confirmed", language,
                     f"{_NAME[language]} injection in the {where} of {method} {exchange.url}: {detail}",
-                    confirmed=True, confidence=0.95, severity="high", evidence=evidence,
+                    confidence=0.95, severity="high", evidence=evidence,
                     tested=tested)
                 result.baseline_artifact_id = first.artifact_id or ""
                 result.attack_artifact_id = attack.artifact_id or ""

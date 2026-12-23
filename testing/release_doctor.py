@@ -1,6 +1,6 @@
-"""Priority 3 (build/release) — a tiered readiness `doctor` (SC-14 offline half).
+"""Priority 3 (build/release) — a tiered readiness `doctor` (offline half).
 
-SC-14 asks for a doctor that *distinguishes the tiers* of readiness rather than
+The doctor that *distinguishes the tiers* of readiness rather than
 emitting a single green/red: executable-found vs dependency-installed vs
 service-reachable vs auth-accepted vs model-loaded vs browser-usable vs
 tool-allowed-for-this-engagement. This module implements the offline-verifiable

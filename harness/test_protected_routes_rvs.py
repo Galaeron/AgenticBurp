@@ -1,8 +1,7 @@
-"""Batch RV-S (I10): the operator declares which routes are protected.
+"""The operator declares which routes are protected.
 
-RV-M stopped the engagement chain from treating a model label or a privileged-looking
-path as a protection declaration, so the chain could no longer confirm missing
-authentication at all. The owner decided (2026-10-21) that protected routes come from
+The engagement chain never treats a model label or a privileged-looking path as a
+protection declaration. The owner decided that protected routes come from
 an operator list of path patterns per target: ``authz.protected_paths`` in
 config.local.yaml, keyed by host (or host:port), plus an optional list on the
 engagement. A listed route goes to the missing-auth probe as declared protected with
@@ -11,7 +10,7 @@ an authenticated baseline; an unlisted route stays the unconfirmed candidate it 
 Every chain case drives ``Orchestrator.investigate_engagement`` with the real
 ``_confirm`` dispatcher and the real ``missing_auth_probe`` against an owned loopback
 server. Only the engagement builder and the worklist investigator are doubled, as in
-RV-M's ``ChainMissingAuthDeclarationTests``, to hand a node to the real callbacks. The
+``ChainMissingAuthDeclarationTests``, to hand a node to the real callbacks. The
 probe identity is anonymous, as ``investigate_worklist`` picks the lowest-trust role
 that reached the node.
 
@@ -38,6 +37,7 @@ import yaml
 
 from harness import (config_schema, engagement_builder, protected_routes, role_crawl,
                      worklist_investigator)
+from harness.config_model import ConfigError, build_config
 from harness.engagement import EngagementState
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
@@ -99,7 +99,6 @@ class _Loopback:
 def _chain_config() -> dict:
     cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = True
     cfg["validators"]["allow_mutating_replay"] = False
     cfg.setdefault("iterative_agent", {})["enabled"] = True
@@ -257,7 +256,7 @@ class ListedRouteConfirmsTests(_ChainCase):
 # ------------------------------------------------------------------ S2
 class UnlistedRouteStaysCandidateTests(_ChainCase):
     """S2: with credentials available and the payload leaking, an unlisted route is
-    still not confirmed and no baseline is spent on it. RV-M's
+    still not confirmed and no baseline is spent on it.
     ChainMissingAuthDeclarationTests keep covering the anonymous-only case."""
 
     def test_route_outside_the_list_stays_a_candidate(self):
@@ -328,7 +327,7 @@ class ListedRouteDeniedTests(_ChainCase):
 
 # ------------------------------------------------------------------ S3c
 class CustomHeaderIdentityTests(_ChainCase):
-    """RV-S residual 2: an identity that authenticates only through a custom header
+    """An identity that authenticates only through a custom header
     can confirm a listed route. The baseline borrows the identity's own credential
     headers (the H1 rule, plus any non-public header the identity sets), and the
     anonymous replay carries none of them. Public headers are never credentials."""
@@ -439,9 +438,19 @@ class MalformedEntriesTests(_ChainCase):
             7: ["/admin/report"]}),
     }
 
+    # Structural type errors: since G2 the typed config refuses these
+    # when the orchestrator is built, as the server already did at startup.
+    _TYPE_ERRORS = frozenset({"host value not a list", "protected_paths not a mapping",
+                              "authz not a mapping", "malformed host key"})
+
     def test_malformed_entries_never_confirm_and_are_warned_about(self):
+        from harness.config_model import ConfigError
         for name, authz in self._CASES.items():
             with self.subTest(name):
+                if name in self._TYPE_ERRORS:
+                    with self.assertRaises(ConfigError):
+                        self._run_chain(_leak, ["/admin/report"], authz=authz)
+                    continue
                 with self.assertLogs("harness.protected_routes", "WARNING") as logs:
                     found, server = self._run_chain(_leak, ["/admin/report"], authz=authz)
                 self.assertEqual(found["/admin/report"], [])
@@ -596,22 +605,49 @@ class ConfigSchemaWarningTests(unittest.TestCase):
     def test_malformed_entries_are_warnings_not_errors(self):
         cfg = {"authz": {"protected_paths": {
             "app.example.test": ["/admin/**", "", 7, "admin", "/a/**b", "/x?y=1"],
-            "other.test": "/admin/**", "http://bad.test": ["/x"]}}}
+            "http://bad.test": ["/x"]}}}
         result = config_schema.validate_config(cfg)
         self.assertTrue(result.ok, result.errors)
         text = "\n".join(result.warnings)
-        for bad in ("''", "7", "'admin'", "'/a/**b'", "'/x?y=1'", "'other.test'",
-                    "'http://bad.test'"):
+        for bad in ("''", "7", "'admin'", "'/a/**b'", "'/x?y=1'", "'http://bad.test'"):
             self.assertIn(bad, text)
         self.assertNotIn("'/admin/**' ignored", text)
-        self.assertEqual(len(result.warnings), 7, result.warnings)
+        self.assertEqual(len(result.warnings), 6, result.warnings)
+        build_config(cfg)  # a malformed entry does not stop loading
 
-    def test_wrong_section_types_are_warnings(self):
-        for cfg in ({"authz": "x"}, {"authz": {"protected_paths": ["/admin/**"]}}):
+    _WRONG_STRUCTURE = ({"authz": "x"}, {"authz": {"protected_paths": ["/admin/**"]}},
+                        {"authz": {"protected_paths": {"other.test": "/admin/**"}}},
+                        {"authz": {"protected_paths": {7: ["/admin/**"]}}},
+                        {"authz": {"protected_path": {"a.test": ["/admin/**"]}}})
+
+    def test_wrong_section_structure_is_reported_and_refused(self):
+        for cfg in self._WRONG_STRUCTURE:
             with self.subTest(cfg=cfg):
                 result = config_schema.validate_config(cfg)
                 self.assertTrue(result.ok)
-                self.assertTrue(any("ignored" in w for w in result.warnings), result.warnings)
+                self.assertTrue(any(w.startswith("authz: ") and "ignored" in w
+                                    for w in result.warnings), result.warnings)
+                with self.assertRaises(ConfigError):
+                    build_config(cfg)
+
+    def test_the_loader_refuses_a_wrong_structure_or_a_misspelt_key(self):
+        for cfg in self._WRONG_STRUCTURE:
+            with self.subTest(cfg=cfg):
+                with self.assertRaises(ConfigError):
+                    protected_routes.ProtectedRoutes.for_target(cfg, "https://a.test/")
+        # Control: the correctly spelt key declares the route.
+        routes = protected_routes.ProtectedRoutes.for_target(
+            {"authz": {"protected_paths": {"a.test": ["/admin/**"]}}}, "https://a.test/")
+        self.assertIsNotNone(routes.match("GET", "https://a.test/admin/x"))
+
+    def test_typed_settings_are_read(self):
+        cfg = {"authz": {"protected_paths": {"a.test": ["/admin/**"]}}}
+        for config in (build_config(cfg), build_config(cfg).typed):
+            with self.subTest(config=type(config).__name__):
+                routes = protected_routes.ProtectedRoutes.for_target(config, "https://a.test/")
+                self.assertIsNotNone(routes.match("GET", "https://a.test/admin/x"))
+        self.assertEqual(protected_routes.ProtectedRoutes.for_target(
+            build_config({}).typed, "https://a.test/").patterns, [])
 
     def test_valid_and_absent_lists_have_no_warning(self):
         for cfg in ({}, {"authz": {"protected_paths": {"a.test:8080": ["GET /x/*"]}}}):

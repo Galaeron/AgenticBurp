@@ -14,6 +14,10 @@ from harness.run_context import RunContext
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.open_redirect_validator import OpenRedirectValidator, _SENTINEL_HOST
 from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f(vc):
@@ -28,21 +32,12 @@ class _Resp:
         self.headers = headers or {}
 
 
-class _GateActive(unittest.TestCase):
+class _GateActive(_RunCase, unittest.TestCase):
     def setUp(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        # Seed scope: the gate fails closed on an empty active scope (3c622c3),
-        # so without this the leg's send is refused before it can run.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
-class CategoryTests(unittest.TestCase):
+class CategoryTests(_RunCase, unittest.TestCase):
     def test_path_traversal_now_canonicalizes(self):
         # The detection hole this leg closes: these labels used to map to nothing.
         for label in ("path traversal", "Directory Traversal", "LFI", "local file inclusion"):
@@ -64,7 +59,7 @@ class PathTraversalTests(_GateActive):
             if "etc/passwd" in payload:
                 return _Resp("root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:")
             return _Resp("not found", status=404)
-        v = PathTraversalValidator(allowed_hosts=["t.test"])
+        v = self.leg(PathTraversalValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_req)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("path traversal"), self._exchange()))
@@ -75,7 +70,7 @@ class PathTraversalTests(_GateActive):
     def test_not_confirmed_when_traversal_blocked(self):
         async def _req(self, method, url, content=None, headers=None, **kw):
             return _Resp("Access denied", status=403)  # a hardened endpoint
-        v = PathTraversalValidator(allowed_hosts=["t.test"])
+        v = self.leg(PathTraversalValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_req)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("path traversal"), self._exchange()))
@@ -85,7 +80,7 @@ class PathTraversalTests(_GateActive):
     def test_skips_without_file_param(self):
         ex = HttpExchange(url="http://t.test/api/status?verbose=1", method="GET",
                           request_headers={}, request_body="", response_status=200, response_body="ok")
-        v = PathTraversalValidator(allowed_hosts=["t.test"])
+        v = self.leg(PathTraversalValidator(allowed_hosts=["t.test"]))
         # no file-shaped param, and finding class doesn't apply -> not applicable
         self.assertFalse(v.applies(_f("misconfig"), ex))
 
@@ -101,7 +96,7 @@ class PathTraversalTests(_GateActive):
             if "etc/passwd" in low or "etc%2fpasswd" in low:
                 return _Resp("root:x:0:0:root:/root:/bin/bash")
             return _Resp("not found", status=404)
-        v = PathTraversalValidator(allowed_hosts=["t.test"])
+        v = self.leg(PathTraversalValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_req)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("path traversal"), ex))
@@ -113,7 +108,7 @@ class PathTraversalTests(_GateActive):
         ex = HttpExchange(url="http://t.test/uploads/1", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="x")
         # applies even with an unrelated finding class, purely on the file-ish segment
-        self.assertTrue(PathTraversalValidator(allowed_hosts=["t.test"]).applies(_f("misconfig"), ex))
+        self.assertTrue(self.leg(PathTraversalValidator(allowed_hosts=["t.test"])).applies(_f("misconfig"), ex))
 
     def test_run_context_owns_confirmation_send_and_budget(self):
         sent = []
@@ -176,7 +171,7 @@ class OpenRedirectTests(_GateActive):
             if _SENTINEL_HOST in nxt:  # vulnerable: reflects the attacker target into Location
                 return _Resp(status=302, headers={"location": nxt})
             return _Resp(status=302, headers={"location": "/dashboard"})
-        v = OpenRedirectValidator(allowed_hosts=["t.test"])
+        v = self.leg(OpenRedirectValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_req)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("open redirect"), self._exchange()))
@@ -187,7 +182,7 @@ class OpenRedirectTests(_GateActive):
     def test_not_confirmed_when_redirect_stays_onorigin(self):
         async def _req(self, method, url, content=None, headers=None, **kw):
             return _Resp(status=302, headers={"location": "/dashboard"})  # ignores the param
-        v = OpenRedirectValidator(allowed_hosts=["t.test"])
+        v = self.leg(OpenRedirectValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_req)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("open redirect"), self._exchange()))
@@ -197,7 +192,7 @@ class OpenRedirectTests(_GateActive):
     def test_skips_without_redirect_param(self):
         ex = HttpExchange(url="http://t.test/api/items?q=shoes", method="GET",
                           request_headers={}, request_body="", response_status=200, response_body="[]")
-        v = OpenRedirectValidator(allowed_hosts=["t.test"])
+        v = self.leg(OpenRedirectValidator(allowed_hosts=["t.test"]))
         r = asyncio.run(v.validate(_f("open redirect"), ex))
         self.assertEqual(r.status, "skipped")
 

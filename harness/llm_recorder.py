@@ -34,7 +34,7 @@ Safety properties:
   `harness/llm-recordings/` is git-ignored.
 
 Where the files go (owner decision 2026-11-30): when the process stores into an
-engagement (OPS-5, `HARNESS_ENGAGEMENT_ID` or store.select_engagement_store),
+engagement ( `HARNESS_ENGAGEMENT_ID` or store.select_engagement_store),
 a call is written to `harness/engagements/<key>/llm-recordings/<run_id>.jsonl`,
 inside that engagement's own store directory, so close-engagement exports and
 removes it with the engagement's other data. This wins over `directory`, which
@@ -50,6 +50,7 @@ import atexit
 import contextlib
 import contextvars
 import datetime as _dt
+import importlib
 import json
 import logging
 import os
@@ -59,6 +60,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 log = logging.getLogger("harness.llm_recorder")
 
@@ -86,7 +88,7 @@ def restrict_windows_acl(path, *, directory: bool) -> bool:
                         done.returncode, (done.stderr or done.stdout or "").strip()[:200])
             return False
         return True
-    except Exception as exc:   # icacls missing, timeout, no user name: never fatal
+    except Exception as exc:  # boundary: icacls missing, timeout, no user name; warned, never fatal
         log.warning("llm_recorder: owner-only ACL not set on %s (%s)", path, type(exc).__name__)
         return False
 
@@ -171,21 +173,8 @@ def from_config(section) -> "Recorder | None":
         return recorder
 
 
-def current_run_id() -> str | None:
-    """The enclosing RunContext's run_id (the job id for a server job), read from
-    the calling context. run_context is not imported here: if it was never loaded,
-    no run can be active."""
-    module = sys.modules.get("harness.run_context")
-    try:
-        run = module.current_run_context() if module is not None else None
-    except Exception:
-        return None
-    run_id = getattr(run, "run_id", None)
-    return str(run_id) if run_id else None
-
-
 def current_engagement_dir() -> Path | None:
-    """The bound engagement's store directory (OPS-5), or None for the legacy
+    """The bound engagement's store directory (one database per engagement), or None for the legacy
     single store, read from harness.store when it is loaded (path arithmetic
     only, no disk access, never raises). When the store is not loaded yet, see
     _pending_engagement_id."""
@@ -194,7 +183,7 @@ def current_engagement_dir() -> Path | None:
         if module is not None:
             engagement_id = module.active_engagement()
             return module.engagement_store_dir(engagement_id) if engagement_id else None
-    except Exception:
+    except Exception:  # boundary: recording never fails the call; no engagement directory
         return None
     return None
 
@@ -213,11 +202,12 @@ def _pending_engagement_id() -> str | None:
 def call_slot(recorder: "Recorder | None", **fields):
     """Open the slot one model call notes its messages and reply into, and submit
     it when the call ends. With no recorder this is a no-op. The caller sets
-    slot["outcome"]/["error"]/["measurement"]; the exception, if any, propagates."""
+    slot["outcome"]/["error"]/["measurement"]; the exception, if any, propagates.
+    `run_id` is the run the call is made for (None: outside any run)."""
     if recorder is None:
         yield None
         return
-    slot = {"started": time.monotonic(), "ts": time.time(), "run_id": current_run_id(), **fields}
+    slot = {"started": time.monotonic(), "ts": time.time(), "run_id": None, **fields}
     token = _SLOT.set(slot)
     try:
         yield slot
@@ -270,8 +260,8 @@ def _fit_texts(texts: list[str], budget: int) -> tuple[list[str], list[int]]:
 
 class Recorder:
     def __init__(self, *, directory: Path, bodies: bool = True,
-                 max_call_bytes: int = DEFAULTS["max_call_bytes"],
-                 max_run_bytes: int = DEFAULTS["max_run_bytes"]):
+                 max_call_bytes: int = 262_144,
+                 max_run_bytes: int = 67_108_864):
         self.directory = Path(directory)
         self.bodies = bodies
         self.max_call_bytes = max_call_bytes
@@ -283,7 +273,7 @@ class Recorder:
         self._run_bytes: dict[str, int] = {}
         self._run_capped: set[str] = set()
         self._seq: dict[str, int] = {}
-        self._files: dict[str, object] = {}
+        self._files: dict[str, Any] = {}
         self._warned = False
         self.counts = {"submitted": 0, "written": 0, "dropped_queue_full": 0,
                        "dropped_run_cap": 0, "dropped_engagement_gone": 0, "truncated": 0,
@@ -298,7 +288,7 @@ class Recorder:
             self.counts["submitted"] += 1
         except queue.Full:
             self.counts["dropped_queue_full"] += 1
-        except Exception:
+        except Exception:  # boundary: recording never fails the call; counted
             self.counts["write_errors"] += 1
             self._warn("could not queue a record")
 
@@ -354,7 +344,7 @@ class Recorder:
             try:
                 if item is not None:
                     self._write(item)
-            except Exception:
+            except Exception:  # boundary: the writer thread outlives one bad record; counted
                 self.counts["write_errors"] += 1
                 self._warn("could not write a record")
             finally:
@@ -428,7 +418,9 @@ class Recorder:
         engagement_dir = item.pop("engagement_dir", None)
         pending = item.pop("engagement_env", None)
         if engagement_dir is None and pending:
-            from harness import store  # noqa: F401  selects HARNESS_ENGAGEMENT_ID, as any store use would
+            # Loading the store selects HARNESS_ENGAGEMENT_ID, as any store use would. By name:
+            # the recorder sits below the store, which this module only ever looks up.
+            importlib.import_module("harness.store")
             engagement_dir = current_engagement_dir()
         if engagement_dir is None:
             return self.directory, None
@@ -511,7 +503,7 @@ class Recorder:
                     for key in [k for k in state if k.startswith(root)]:
                         state.pop(key, None)
                 self._run_capped = {k for k in self._run_capped if not k.startswith(root)}
-        except Exception:
+        except Exception:  # boundary: recording never fails the call; warned
             self._warn("could not release an engagement's recordings")
 
     def _warn(self, what: str) -> None:
@@ -532,15 +524,22 @@ class RecordingProvider:
     same way OllamaClient's are. The provider notes its messages and reply; this
     opens the slot, reads the stage label and settles the measurement."""
 
-    def __init__(self, inner, recorder: Recorder):
+    def __init__(self, inner, recorder: Recorder, label: str = "unlabelled", breaker=None):
         self._inner = inner
         self._recorder = recorder
+        self._staged_label, self._staged_breaker = label, breaker
         self.name = getattr(inner, "name", "remote")
 
+    def with_stage(self, label: str, breaker=None) -> "RecordingProvider":
+        """This provider with its records labelled `label` and filed under the run whose
+        breaker is given (ollama_client.staged / on_run, as for a local client)."""
+        return RecordingProvider(self._inner, self._recorder, label,
+                                 breaker or self._staged_breaker)
+
     async def chat_json(self, model, system_prompt, user_prompt, temperature=0.1, **kw):
-        from harness.ollama_client import _MODEL_STAGE
         with call_slot(self._recorder, provider=self.name, api=self.name, model=model,
-                       stage=_MODEL_STAGE.get(),
+                       stage=self._staged_label,
+                       run_id=getattr(self._staged_breaker, "run_id", "") or None,
                        known_values=(getattr(self._inner, "_api_key", ""),)) as slot:
             result = await self._inner.chat_json(model, system_prompt, user_prompt,
                                                  temperature=temperature, **kw)

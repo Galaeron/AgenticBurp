@@ -15,10 +15,9 @@ This leg is the interleaved-check-then-write differential:
   1. BASELINE read   -- GET the resource, record the authority fields (reusing the
                         sequence leg's authority-field detection so the two agree).
   2. CONCURRENT burst -- fire N genuinely-overlapping copies of the captured
-                        state-changing request (asyncio.gather, like race_condition;
-                        with transport.burst_sync last_byte / single_packet, one
-                        synchronised TargetTransport.execute_burst whose mode and
-                        release spread go into the evidence and raw output).
+                        state-changing request: one HTTP/2 single-packet send when
+                        the target speaks h2 (harness/wire_raw.py), else an
+                        asyncio.gather burst (like race_condition).
   3. VERIFY read     -- GET again; CONFIRM only when a privileged/authority field
                         FLIPPED to a privileged value that the baseline did not have
                         AND >= 2 of the concurrent requests came back a clean success.
@@ -44,10 +43,10 @@ import httpx
 from harness import global_throttle
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate
-from .base import Validator, ValidationResult
 from . import effects as fx
 from .send_failures import burst_guardrail
+from .routing import LabelRule
+from .base import IMPACT_CONCURRENT_CLEAN, Validator, ValidationResult
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
@@ -64,7 +63,7 @@ _REJECTION = re.compile(
 
 class _NoResponse(Exception):
     """An in-run read that got no response: refused by the run (nothing was
-    sent) or a transport failure. Not a negative (RV-P P5)."""
+    sent) or a transport failure. Not a negative."""
 
     def __init__(self, why: str, *, refused: bool = False):
         super().__init__(why)
@@ -82,6 +81,10 @@ def _unanswered(result) -> str:
 
 class ToctouValidator(Validator):
     name = "toctou"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(
+        phrases=("toctou", "time-of-check", "time of check", "check-then-act", "check then act"),
+        together=(("privilege", "race"), ("race", "escalat")))
     finding_classes = {"toctou", "time-of-check", "time of check", "toctou_privilege_escalation",
                        "time-of-check to time-of-use", "time of check to time of use",
                        "privilege escalation race", "race privilege escalation",
@@ -108,35 +111,55 @@ class ToctouValidator(Validator):
             return False
         return (exchange.method or "").upper() in ("POST", "PUT", "PATCH")
 
+    async def _fire_h2(self, method, url, headers, content, n, unanswered, refusals):
+        """The burst as one HTTP/2 single-packet send (harness/wire_raw.py), or
+        None when the target does not speak h2 or nothing was sent (the caller
+        fires its asyncio burst instead)."""
+        from types import SimpleNamespace
+        from harness import wire_raw
+        from .transport import bind_session
+        if not wire_raw.h2_candidate(self.run_context, url):
+            return None
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        request = wire_raw.WireRequest(method, url, tuple(request_headers.items()),
+                                       content.encode())
+        result = await wire_raw.send_h2_single_packet(
+            self.run_context, [request] * n, capability=self.name, session_ref=session_ref)
+        if not result.executed:
+            log.debug("h2 single-packet burst not used: %s", result.error or result.mode)
+            return None
+        out = []
+        for i, outcome in enumerate(result.outcomes, start=1):
+            if outcome.ok:
+                out.append(SimpleNamespace(status_code=outcome.status, text=outcome.body,
+                                           headers=outcome.headers))
+                continue
+            (unanswered if outcome.executed else refusals).append(
+                f"{method} #{i}: {_unanswered(outcome)}")
+            out.append(None)
+        return out
+
     def _skip(self, why: str, guardrail=None) -> ValidationResult:
         return ValidationResult(self.name, "skipped", "toctou", summary=why, guardrail=guardrail)
 
     def _not_confirmed(self, why: str) -> ValidationResult:
         return ValidationResult(self.name, "not_confirmed", "toctou", confidence=0.2,
-                                confirmed=False, summary=why)
+                                summary=why)
 
     async def _get_json(self, url, headers):
-        if self.run_context is not None:
-            from harness.run_context import TypedRequest
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
-            result = await self.run_context.executor().execute(
-                TypedRequest("GET", url, headers=request_headers),
-                capability=self.name, session_ref=session_ref)
-            if not result.ok:
-                raise _NoResponse(_unanswered(result), refused=not result.executed)
-            try:
-                return result.status, json.loads(result.body or "")
-            except (ValueError, TypeError):
-                return result.status, None
-        await global_throttle.acquire()
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
-                                     verify=False) as client:
-            resp = await client.request("GET", url, headers=headers or None)
+        # Only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        result = await self.run_context.executor().execute(
+            TypedRequest("GET", url, headers=request_headers),
+            capability=self.name, session_ref=session_ref)
+        if not result.ok:
+            raise _NoResponse(_unanswered(result), refused=not result.executed)
         try:
-            return resp.status_code, json.loads(resp.text or "")
+            return result.status, json.loads(result.body or "")
         except (ValueError, TypeError):
-            return resp.status_code, None
+            return result.status, None
 
     def _escalation_candidates(self, baseline: dict, base_body: dict) -> dict:
         """Privileged fields to attempt to set via the racing write: the canonical
@@ -169,7 +192,7 @@ class ToctouValidator(Validator):
         except _NoResponse as e:
             if e.refused:
                 return ValidationResult(
-                    self.name, "blocked", "toctou", confidence=0.0, confirmed=False,
+                    self.name, "blocked", "toctou", confidence=0.0,
                     summary=f"TOCTOU check incomplete: the baseline read was {e}; "
                             f"not a negative result")
             return self._skip(f"baseline read failed: {e}")
@@ -197,7 +220,7 @@ class ToctouValidator(Validator):
             content = urlencode(merged)
 
         # 2. authorise + fire the concurrent burst.
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         decision = gate.authorize_burst(
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.burst_size, body=content)
@@ -209,7 +232,7 @@ class ToctouValidator(Validator):
             return self._skip(f"burst ceiling {n} < 2 -- raise validators.max_burst_size to test a "
                               f"check-then-write race (inconclusive)", burst_guardrail(decision, self.burst_size))
 
-        # Burst sends that got no response (RV-P P5): a race whose writes never
+        # Burst sends that got no response: a race whose writes never
         # answered is not a negative, and a flip under a partly failed burst
         # cannot be told apart from a plain mass-assignment.
         unanswered: list[str] = []
@@ -217,43 +240,43 @@ class ToctouValidator(Validator):
 
         async def fire_one(i):
             try:
-                if self.run_context is not None:
-                    from types import SimpleNamespace
-                    from harness.run_context import TypedRequest
-                    from .transport import bind_session
-                    session_ref, request_headers = bind_session(self.run_context, headers)
-                    result = await self.run_context.executor().execute(
-                        TypedRequest(method, exchange.url, headers=request_headers, body=content),
-                        capability=self.name, session_ref=session_ref)
-                    if not result.ok:
-                        (unanswered if result.executed else refusals).append(
-                            f"{method} #{i}: {_unanswered(result)}")
-                        return None
-                    return SimpleNamespace(status_code=result.status, text=result.body,
-                                           headers=result.headers)
-                await global_throttle.acquire()
-                async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
-                                             verify=False) as client:
-                    return await client.request(method, exchange.url, headers=headers,
-                                                content=content.encode())
-            except Exception as e:
+                # Only through the run (Validator's no-run guard).
+                from types import SimpleNamespace
+                from harness.run_context import TypedRequest
+                from .transport import bind_session
+                session_ref, request_headers = bind_session(self.run_context, headers)
+                result = await self.run_context.executor().execute(
+                    TypedRequest(method, exchange.url, headers=request_headers, body=content),
+                    capability=self.name, session_ref=session_ref)
+                if not result.ok:
+                    (unanswered if result.executed else refusals).append(
+                        f"{method} #{i}: {_unanswered(result)}")
+                    return None
+                return SimpleNamespace(status_code=result.status, text=result.body,
+                                       headers=result.headers)
+            except Exception as e:  # boundary: error recorded in `unanswered`
                 unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
                 return None
 
         from harness import transport_burst
-        sync = transport_burst.mode_for(self.run_context) if self.run_context is not None \
-            else transport_burst.GATHER
+        sync = transport_burst.mode_for(self.run_context)
         dispatch = None
-        if sync == transport_burst.GATHER:
-            responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
-        else:
+        if sync != transport_burst.GATHER:
             responses, dispatch = await self._synchronised(method, exchange.url, headers, content,
                                                            n, sync, unanswered, refusals)
+            burst_how = f"(transport.burst_sync {sync})"
+        else:
+            responses = await self._fire_h2(method, exchange.url, headers, content, n,
+                                            unanswered, refusals)
+            burst_how = "in one HTTP/2 single packet"
+            if responses is None:
+                responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
+                burst_how = "(asyncio.gather)"
         clean = 0
         for i, r in enumerate(responses, 1):
             if r is None:
                 continue
-            if throttled(r.status_code):   # FIX-429: the rate limiter answered, not the application
+            if throttled(r.status_code):   # the rate limiter answered, not the application
                 unanswered.append(f"#{i}: {throttled(r.status_code)}")
                 continue
             body = r.text or ""
@@ -265,7 +288,7 @@ class ToctouValidator(Validator):
         if not answered:
             return ValidationResult(
                 self.name, "blocked" if not unanswered else "inconclusive", "toctou",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result")
 
@@ -275,7 +298,7 @@ class ToctouValidator(Validator):
         except (_NoResponse, httpx.HTTPError) as e:
             why = str(e) if isinstance(e, _NoResponse) else e.__class__.__name__
             return ValidationResult(
-                self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: the verify read got no response ({why}), so a "
                         f"flip under the {n}-way burst could not be read back; not a negative result")
         if not isinstance(after, dict):
@@ -287,18 +310,19 @@ class ToctouValidator(Validator):
         sync_note = self._sync_note(dispatch)
         if flipped and clean >= 2:
             return self._with_sync(dispatch, sync_note, ValidationResult(
-                self.name, "confirmed", "toctou", confidence=0.85, confirmed=True,
+                self.name, "confirmed", "toctou", confidence=0.85,
                 summary=f"TOCTOU privilege escalation: field(s) {flipped} became privileged under a "
                         f"{n}-way concurrent burst ({clean} clean successes), confirmed by an "
                         f"independent re-read.",
                 evidence=f"Baseline showed {flipped} not privileged; {n} genuinely-concurrent "
-                         f"{method}s were fired (asyncio.gather), {clean} returned a clean success, and "
+                         f"{method}s were fired {burst_how}, {clean} returned a clean success, and "
                          f"a fresh GET shows the privileged value set. A single serialized write is the "
                          f"sequence leg's case; requiring concurrency + a state re-read isolates a "
-                         f"check-then-write atomicity failure on a privilege boundary."))
+                         f"check-then-write atomicity failure on a privilege boundary.",
+                impact_hits=clean, impact_trials=n, impact_unit=IMPACT_CONCURRENT_CLEAN))
         if failed:
             return self._with_sync(dispatch, sync_note, ValidationResult(
-                self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result",
                 evidence=f"{clean} of {answered} answered send(s) succeeded cleanly; authority "

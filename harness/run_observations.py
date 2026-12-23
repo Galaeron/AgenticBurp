@@ -3,7 +3,9 @@ something the run already saw but no capture kept.
 
 The run transport hands every answered hop here (before a redirect is followed),
 so a 3xx whose off-scope follow is refused still teaches something. Two facts are
-kept, both bounded and best-effort: an observer error never fails a send.
+kept, both bounded and best-effort: an observer error never fails a send. Each
+answer's status and Retry-After also go to the origin's back-off
+(global_throttle.observe_response), so a 429/503 slows that origin's next send.
 
 - Allowed redirect targets: a 3xx whose Location's host is off the request's
   origin and equals the host of an absolute-URL query value of that request. That
@@ -23,6 +25,8 @@ import json
 import re
 import threading
 from urllib.parse import parse_qsl, urljoin, urlsplit
+
+from harness import global_throttle, scope_lock
 
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
@@ -126,6 +130,9 @@ class RunObservations:
 
     def observe(self, *, method: str, url: str, status, headers, body_fn) -> None:
         try:
+            target = scope_lock.parse_scope_url(url)
+            if target is not None:
+                global_throttle.observe_response(target.origin, status, headers)
             if (method or "GET").upper() == "GET" and status in REDIRECT_STATUSES:
                 location = next((v for k, v in (headers or {}).items()
                                  if (k or "").lower() == "location"), "")
@@ -136,7 +143,7 @@ class RunObservations:
                 if isinstance(body, str) and ("-----BEGIN" in body or '"kty"' in body):
                     for kind, kid, material in public_keys_in(body):
                         self.record_public_key(url, kind, kid, material)
-        except Exception:   # passive: never fail the send
+        except Exception:  # boundary: passive observation; never fail the send
             pass
 
     def record_redirect_target(self, url: str, param: str, value: str) -> None:

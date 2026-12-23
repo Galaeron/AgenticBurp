@@ -9,14 +9,23 @@ The AgentManager uses the plugin system to discover and load agents dynamically.
 from __future__ import annotations
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Type
+import weakref
+from typing import TYPE_CHECKING, Any, Type
 
 if TYPE_CHECKING:
     from harness.ollama_client import OllamaClient
     from harness.models import HttpExchange, AgentReport
     from harness.agents.base_agent import BaseAgent
+    from harness.config_settings import AgentSection
 
 log = logging.getLogger("harness.agent_manager")
+
+
+def _agent_entry(name: str, values: dict) -> "AgentSection":
+    """The typed agents.<name> entry for `values` (enabled/model/temperature),
+    parsed strictly: an unknown key or a wrong type raises ConfigError."""
+    from harness import config_model
+    return config_model.build_config({"agents": {name: dict(values)}}).typed.agents[name]
 
 
 class AgentManager:
@@ -32,30 +41,32 @@ class AgentManager:
     - Support dynamic agent registration
     """
     
-    def __init__(self, config: dict, ollama: OllamaClient):
+    def __init__(self, config, ollama: OllamaClient):
         """
         Initialize the agent manager.
         
         Args:
-            config: Full application configuration
+            config: The typed config (settings), a LoadedConfig, or a config
+                dict -- merged over config.yaml's values and parsed strictly,
+                so a misspelt or wrong-typed key raises ConfigError.
             ollama: Ollama client for LLM access
         """
+        from harness import config_model
         self.config = config
+        self.settings = config_model.settings_from(config)
         self.ollama = ollama
         self.agents: dict[str, BaseAgent] = {}
-        self._agent_configs = config.get("agents", {})
+        # agent name -> its typed agents.<name> entry (register_agent adds to it).
+        self._agent_configs = dict(self.settings.agents)
+        self._unconfigured_agent = _agent_entry("unconfigured", {})
         self._plugin_system = None
 
-        # AR-1 (LOOP half): opt-in agent-family routing. SHIPS OFF -- absent
-        # or "agents" (the default) is today's per-agent fan-out, unchanged.
-        # "families" collapses the model-call FAN-OUT in run_multiple_agents
-        # below; it never touches _choose_agents/dispatch (agent SELECTION
-        # stays byte-for-byte identical in both modes -- see
-        # harness/agent_families.py's module docstring). Schema-validated by
-        # config_schema._VALID_ROUTING_MODES; read here defensively (falls
-        # back to "agents") so a config assembled ad hoc in a test/caller
-        # that skips validate_config() still gets the safe default.
-        self.routing_mode = (config.get("coordinator", {}) or {}).get("routing_mode", "agents")
+        # coordinator.routing_mode (config.yaml ships "families"): "families"
+        # collapses the model-call FAN-OUT in run_multiple_agents below, "agents"
+        # makes one call per dispatched agent. Agent SELECTION (_choose_agents/
+        # dispatch) is the same in both modes -- see harness/agent_families.py.
+        # Schema-validated by config_schema._VALID_ROUTING_MODES.
+        self.routing_mode = self.settings.coordinator.routing_mode
 
         # Bound how many agents run concurrently against Ollama through THIS
         # AgentManager instance.  The application orchestrator owns one manager,
@@ -70,13 +81,34 @@ class AgentManager:
         # disk-backed memory rather than actually running in parallel.
         # None or 0 means unbounded (the old behavior), for anyone who
         # knows their hardware can genuinely handle it.
-        max_parallel = config.get("concurrency", {}).get("max_parallel_agents")
+        max_parallel = self.settings.concurrency.max_parallel_agents
+        self._max_parallel = max_parallel if max_parallel and max_parallel > 0 else 0
         self._agent_semaphore = (
-            asyncio.Semaphore(max_parallel) if max_parallel and max_parallel > 0 else None
+            asyncio.Semaphore(max_parallel) if self._max_parallel else None
         )
+        # (event loop weakref, semaphore) the bound was last used under: see _loop_semaphore.
+        self._semaphore_binding: tuple[weakref.ref, asyncio.Semaphore] | None = None
 
         # Initialize agents
         self._initialize_agents()
+
+    def _loop_semaphore(self) -> asyncio.Semaphore | None:
+        """The max_parallel_agents bound for the running event loop.
+
+        An asyncio.Semaphore binds to the first loop it makes a coroutine wait
+        on and then fails on any other. The manager outlives event loops (the
+        API test client and asyncio.run callers start one per call), so a new
+        loop gets a fresh semaphore with the configured limit. Within one loop
+        every dispatch shares one semaphore, so the bound is manager-wide there."""
+        sem = self._agent_semaphore
+        if sem is None:
+            return None
+        loop = asyncio.get_running_loop()
+        binding = self._semaphore_binding
+        if binding is not None and binding[1] is sem and binding[0]() is not loop:
+            sem = self._agent_semaphore = asyncio.Semaphore(self._max_parallel or 1)
+        self._semaphore_binding = (weakref.ref(loop), sem)
+        return sem
     
     def _get_plugin_system(self):
         """Get the plugin system instance."""
@@ -98,8 +130,8 @@ class AgentManager:
         # Initialize enabled agents
         for name in agent_names:
             # Check if agent is enabled in config
-            acfg = self._agent_configs.get(name, {})
-            if not acfg.get("enabled", True):
+            acfg = self._agent_configs.get(name) or self._unconfigured_agent
+            if acfg.enabled is False:
                 log.debug(f"Agent {name} is disabled in configuration")
                 continue
             
@@ -118,28 +150,29 @@ class AgentManager:
                 # it silently will NOT follow a later change to the default, so an
                 # operator who "switches the model" leaves these agents behind on
                 # the old one. Warn so the pin is visible (see config.yaml note).
-                default_model = (self.config.get("agent_defaults") or {}).get("model")
-                if isinstance(acfg, dict) and acfg.get("model") and acfg.get("model") == default_model:
+                default_model = self.settings.agent_defaults.model
+                if acfg.model and acfg.model == default_model:
                     log.warning(
                         "Agent %s pins model %r, identical to agent_defaults.model -- a "
                         "redundant override that will NOT follow a change to the default. "
                         "Remove the per-agent `model` unless it is meant to differ.",
-                        name, acfg.get("model"))
+                        name, acfg.model)
             except Exception as e:
                 log.error(f"Failed to initialize agent {name}: {e}")
                 raise
     
-    def _create_agent(self, agent_class, agent_config):
+    def _create_agent(self, agent_class: Any, agent_config: "AgentSection") -> Any:
         """One configuration contract for initial, dynamic and recreated agents."""
         from harness import prompt_budget
-        defaults = self.config.get("agent_defaults", {})
+        defaults = self.settings.agent_defaults
         agent = agent_class(
             ollama=self.ollama,
-            model=agent_config.get("model", defaults.get("model", "qwen3:8b")),
-            temperature=agent_config.get("temperature", defaults.get("temperature", 0.1)),
+            model=agent_config.model if agent_config.model is not None else defaults.model,
+            temperature=(agent_config.temperature if agent_config.temperature is not None
+                         else defaults.temperature),
         )
-        # TOK-4: resolved before each prompt from the discovered window.
-        agent.prompt_budget = prompt_budget.for_run(self.config)
+        # Resolved before each prompt from the discovered window.
+        agent.prompt_budget = prompt_budget.for_run(self.settings)
         return agent
     
     def get_agent(self, name: str) -> BaseAgent | None:
@@ -176,77 +209,20 @@ class AgentManager:
         """
         return list(self.agents.keys())
     
-    def get_agent_config(self, name: str) -> dict:
-        """
-        Get configuration for a specific agent.
-        
-        Args:
-            name: The name of the agent
-            
-        Returns:
-            Configuration dictionary for the agent
-        """
-        return self._agent_configs.get(name, {})
-    
-    def is_agent_enabled(self, name: str) -> bool:
-        """
-        Check if an agent is enabled.
-        
-        Args:
-            name: The name of the agent
-            
-        Returns:
-            True if the agent is enabled, False otherwise
-        """
-        return name in self.agents
-    
     def register_agent(self, name: str, agent_class: Type[BaseAgent], config: dict | None = None) -> bool:
         """Initialize a runtime agent using agent_defaults; publish only on success."""
         if name in self.agents:
             log.warning("Agent %s already registered", name)
             return False
-        acfg = dict(config) if config is not None else self._agent_configs.get(name, {})
+        acfg = (_agent_entry(name, config) if config is not None
+                else self._agent_configs.get(name) or self._unconfigured_agent)
         try:
             agent = self._create_agent(agent_class, acfg)
-        except Exception as exc:
+        except Exception as exc:  # boundary: logged
             log.error("Failed to register agent %s: %s", name, exc)
             return False
         self._agent_configs[name] = acfg
         self.agents[name] = agent
-        return True
-    
-    def unregister_agent(self, name: str) -> bool:
-        """
-        Unregister an agent.
-        
-        Args:
-            name: The name of the agent to unregister
-            
-        Returns:
-            True if unregistration succeeded, False otherwise
-        """
-        if name not in self.agents:
-            log.warning(f"Agent {name} not found")
-            return False
-        
-        del self.agents[name]
-        log.info(f"Unregistered agent: {name}")
-        return True
-    
-    def reload_agent(self, name: str) -> bool:
-        """Recreate an existing agent from current configuration (not module reload).
-
-        Use its actual class so manually registered agents also work. A failed
-        recreation leaves the running instance intact.
-        """
-        if name not in self.agents:
-            return False
-        try:
-            replacement = self._create_agent(type(self.agents[name]), self._agent_configs.get(name, {}))
-        except Exception as exc:
-            log.error("Failed to recreate agent %s: %s", name, exc)
-            return False
-        self.agents[name] = replacement
         return True
     
     def get_agent_metadata(self, name: str) -> dict | None:
@@ -299,24 +275,6 @@ class AgentManager:
         
         return result
     
-    def get_agents_by_tag(self, tag: str) -> list[str]:
-        """
-        Get all enabled agents with a specific tag.
-        
-        Args:
-            tag: The tag to filter by
-            
-        Returns:
-            List of agent names with the specified tag
-        """
-        result = []
-        for name in self.agents:
-            metadata = self.get_agent_metadata(name)
-            if metadata and tag in metadata.get('tags', []):
-                result.append(name)
-        return result
-    
-    
     def run_agent(self, name: str, exchange, max_body_chars: int = 6000,
                   prior_context: str = "", effort_budget=None) -> AgentReport:
         """
@@ -356,7 +314,8 @@ class AgentManager:
             return agent.run(exchange, max_body_chars, prior_context, effort_budget)
     
     async def run_agent_async(self, name: str, exchange, max_body_chars: int = 6000,
-                              prior_context: str = "", effort_budget=None) -> AgentReport:
+                              prior_context: str = "", effort_budget=None, *,
+                              attribution=None) -> AgentReport:
         """
         Async version of run_agent.
         
@@ -381,18 +340,18 @@ class AgentManager:
             )
         
         # Run the agent
-        return await agent.run(exchange, max_body_chars, prior_context, effort_budget)
+        return await agent.run(exchange, max_body_chars, prior_context, effort_budget,
+                               attribution=attribution)
 
     async def run_multiple_agents(self, agent_names: list[str], exchange,
                                   max_body_chars: int = 6000, prior_context: str = "",
-                                  effort_budget=None) -> list:
+                                  effort_budget=None, *, attribution=None) -> list:
         """
-        Run multiple agents on an exchange. Dispatches to the per-agent path
-        (today's behavior, one model call per agent) unless
-        `coordinator.routing_mode == "families"`, in which case dispatched
+        Run multiple agents on an exchange. With `coordinator.routing_mode`
+        "families" (the default) dispatched
         agents that belong to a `harness.agent_families.DEFAULT_FAMILIES`
-        family are collapsed into one composed model call per routed family
-        (AR-1). Either way, agent SELECTION (`agent_names`, produced by
+        family are collapsed into one composed model call per routed family;
+        "agents" runs one model call per agent. Either way, agent SELECTION (`agent_names`, produced by
         `_choose_agents`/dispatch upstream) is untouched -- only the number
         of model calls the dispatched set produces changes. Return shape
         (list of AgentReport) is identical in both modes.
@@ -403,20 +362,25 @@ class AgentManager:
             max_body_chars: Maximum number of characters to include from request/response bodies
             prior_context: Prior findings context
             effort_budget: Optional effort budget to track token usage
+            attribution: the analysis' evidence_ledger.LedgerAttribution, given to
+                every agent call (None outside an analysis)
 
         Returns:
             List of AgentReport objects
         """
         if self.routing_mode == "families":
             return await self._run_multiple_agents_families(
-                agent_names, exchange, max_body_chars, prior_context, effort_budget)
+                agent_names, exchange, max_body_chars, prior_context, effort_budget,
+                attribution=attribution)
         return await self._run_multiple_agents_default(
-            agent_names, exchange, max_body_chars, prior_context, effort_budget)
+            agent_names, exchange, max_body_chars, prior_context, effort_budget,
+            attribution=attribution)
 
     async def _run_multiple_agents_default(self, agent_names: list[str], exchange,
                                            max_body_chars: int = 6000,
-                                           prior_context: str = "", effort_budget=None) -> list:
-        """Unchanged pre-AR-1 behavior: one model call per dispatched agent,
+                                           prior_context: str = "", effort_budget=None,
+                                           *, attribution=None) -> list:
+        """routing_mode "agents": one model call per dispatched agent,
         bounded by `concurrency.max_parallel_agents` in config (see __init__)
         so a large dispatch doesn't fire every agent's inference request at
         once and exhaust GPU memory. The bound is manager-scoped and therefore
@@ -430,10 +394,12 @@ class AgentManager:
             args = (name, exchange, max_body_chars, prior_context)
             if effort_budget is not None:
                 args += (effort_budget,)
-            if self._agent_semaphore is not None:
-                async with self._agent_semaphore:
-                    return await self.run_agent_async(*args)
-            return await self.run_agent_async(*args)
+            kwargs = {} if attribution is None else {"attribution": attribution}
+            semaphore = self._loop_semaphore()
+            if semaphore is not None:
+                async with semaphore:
+                    return await self.run_agent_async(*args, **kwargs)
+            return await self.run_agent_async(*args, **kwargs)
 
         for name in agent_names:
             if name in self.agents:
@@ -463,15 +429,16 @@ class AgentManager:
 
     async def _run_multiple_agents_families(self, agent_names: list[str], exchange,
                                             max_body_chars: int = 6000,
-                                            prior_context: str = "", effort_budget=None) -> list:
-        """AR-1 families path: group `agent_names` (already filtered to
+                                            prior_context: str = "", effort_budget=None,
+                                            *, attribution=None) -> list:
+        """Families path: group `agent_names` (already filtered to
         agents this manager actually has initialized) into
         `agent_families.DEFAULT_FAMILIES` families -- only members present in
         THIS dispatch form a routed family, so a family with zero dispatched
         members costs zero calls. One `FamilyRunner.run` call per routed
         family; any dispatched agent that isn't in any family still runs its
         own single call via the default per-agent path (fallback -- never
-        silently dropped). Bounded by the same `_agent_semaphore` as the
+        silently dropped). Bounded by the same `_loop_semaphore()` as the
         default path, one permit per model call (family or solo), so overall
         concurrent-inference pressure is governed identically."""
         from harness.agent_families import group_dispatched_agents, FamilyRunner
@@ -488,19 +455,24 @@ class AgentManager:
 
         async def _run_family_bounded(family_name: str, members: list[str]):
             runner = FamilyRunner(family_name, [self.agents[m] for m in members])
-            if self._agent_semaphore is not None:
-                async with self._agent_semaphore:
-                    return await runner.run(exchange, max_body_chars, prior_context, effort_budget)
-            return await runner.run(exchange, max_body_chars, prior_context, effort_budget)
+            semaphore = self._loop_semaphore()
+            if semaphore is not None:
+                async with semaphore:
+                    return await runner.run(exchange, max_body_chars, prior_context, effort_budget,
+                                            attribution=attribution)
+            return await runner.run(exchange, max_body_chars, prior_context, effort_budget,
+                                    attribution=attribution)
 
         async def _run_solo_bounded(name: str):
             args = (name, exchange, max_body_chars, prior_context)
             if effort_budget is not None:
                 args += (effort_budget,)
-            if self._agent_semaphore is not None:
-                async with self._agent_semaphore:
-                    return await self.run_agent_async(*args)
-            return await self.run_agent_async(*args)
+            kwargs = {} if attribution is None else {"attribution": attribution}
+            semaphore = self._loop_semaphore()
+            if semaphore is not None:
+                async with semaphore:
+                    return await self.run_agent_async(*args, **kwargs)
+            return await self.run_agent_async(*args, **kwargs)
 
         for family_name, members in families.items():
             tasks.append(asyncio.create_task(_run_family_bounded(family_name, members)))

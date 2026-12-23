@@ -1,30 +1,26 @@
-"""orchestrator_chain_support.py -- helpers of the engagement loop (ARC-9 split of
-orchestrator_chain.py): the confirmation cache, the driver budget scope, the
-coverage-drive leg-routing predicates, the per-run object-id harvesters and
-`EngagementRun`, the state object the investigate_engagement stages share.
-Moved verbatim."""
+"""orchestrator_chain_support.py -- helpers of the engagement loop
+(orchestrator_chain.py): the confirmation cache, the driver budget scope, the
+coverage-drive leg-routing predicates and the per-run object-id harvesters.
+The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
 from __future__ import annotations
 
 import contextlib
 import re as _re
 from urllib.parse import urlsplit
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
-# investigate_engagement and several methods have a `run_context` parameter that would shadow it.
-from harness import run_context as _run_context_mod
 from harness import access_control_gate, identity_compare
 from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange
-# W-16: the single TargetTransport. Imported by name (not as the module) because
+# The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
-from harness.run_context import ExecutionOutcome, case_scope, count_sends
+from harness.run_context import ExecutionOutcome, bind_case
 from harness.security import is_credential_header
 from harness.validators.base import binds_routed_class, mechanism_class_of
 
 
-# FR-6 (F10) sentinel appended to a header value to make it a genuinely invalid
+# Sentinel appended to a header value to make it a genuinely invalid
 # credential control -- see `_invalidated_headers` below.
 _FR6_INVALID_SENTINEL = "_fr6_invalid"
 
@@ -76,7 +72,7 @@ class _ConfirmationCache:
 
     Delegates to the run's ExecutionRegistry (execution_registry.py), whose key
     includes the IDENTITY (auth headers) and finding subtype, so a probe AS one
-    identity never returns a result computed AS another (R03), and which the
+    identity never returns a result computed AS another, and which the
     model-review path shares so one run does not repeat a check across paths.
     Each entry also remembers the case its sends were recorded under."""
 
@@ -117,14 +113,15 @@ class _ConfirmationCache:
         if case_ref is None:
             try:
                 case_ref = self._case_for(getattr(finding_obj, "vulnerability_class", ""), exchange)
-            except Exception:
+            except Exception:  # boundary: case ref bookkeeping; the proof is unbound, the verdict unchanged
                 case_ref = ""
         async def run_it():
             # Answered run-transport sends of this dispatch (batch 02). Kept apart
             # from sent_count, whose absence still means "decide from status"
-            # for validators that send through a host tool.
-            with case_scope(case_ref), count_sends() as sent:
-                result = await validator.validate(finding_obj, exchange)
+            # for validators that send through a host tool. The dispatch's copy of
+            # the validator sends under its case and counts into `sent`.
+            sent = [0]
+            result = await bind_case(validator, case_ref, sent).validate(finding_obj, exchange)
             if result is not None:
                 result.observed_sends = sent[0]
             if result is not None and not getattr(result, "attempt_id", ""):
@@ -141,7 +138,7 @@ class _ConfirmationCache:
 
     async def confirm(self, validator, finding_obj, exchange, case_ref=None, *,
                       routed_class: str = "", catalog_bound: bool = False):
-        """validate(), then the R11-1 class gate (EFF-2).
+        """validate(), then the proof-class gate.
 
         Every graph, shape-precondition and coverage leg dispatches through
         here, so this is where the gate PASS1 applies holds for them
@@ -160,7 +157,7 @@ class _ConfirmationCache:
             label = getattr(finding_obj, "vulnerability_class", "") or ""
             # A copy, as PASS1's gate makes: the cached original stays as it ran.
             result = dataclasses.replace(
-                result, confirmed=False, status="skipped", confidence=0.0,
+                result, status="skipped", confidence=0.0,
                 summary=(f"{result.validator} proved {proved!r}, not this finding's class "
                          f"{label!r}; not bound to it ({result.summary})"))
         return result
@@ -168,7 +165,7 @@ class _ConfirmationCache:
 
 # Foreign object identifiers to try in a single-principal IDOR read (usernames of
 # OTHER people mentioned in public content, numeric ids seen in links). Purely a
-# seed list: the IDOR read validator never confirms (RV-D2), so its best result
+# seed list: the IDOR read validator never confirms, so its best result
 # for any id is an inconclusive candidate and a stray id cannot confirm anything.
 _ID_QUERY_KEYS = {"id", "user", "user_id", "userid", "uid", "account", "account_id",
                   "customer", "customer_id", "profile", "pid", "oid", "owner"}
@@ -200,7 +197,7 @@ def _harvest_object_ids(captured, own_ids) -> list[str]:
             url = (ex.url if ex is not None else (cap.get("url") if isinstance(cap, dict) else "")) or ""
             body = (ex.response_body if ex is not None
                     else (cap.get("response_body") if isinstance(cap, dict) else "")) or ""
-        except Exception:
+        except Exception:  # boundary: malformed capture contributes no object ids
             continue
         for k, val in parse_qsl(urlsplit(url).query, keep_blank_values=True):
             if k.lower() in _ID_QUERY_KEYS:
@@ -228,7 +225,7 @@ def _ssti_readback_urls(captured) -> list[str]:
     for cap in (captured or []):
         try:
             cap_ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if (cap_ex.method or "GET").upper() != "GET":
             continue
@@ -326,19 +323,13 @@ class _DriverBudget:
 async def _driver_scope(run, maximum):
     import copy
     from dataclasses import replace
-    from harness.safety_gate import push_gate, pop_gate
     child = copy.copy(run)
     child.budget = run.budget if maximum is None else _DriverBudget(run.budget, maximum)
     child.gate = copy.copy(run.gate)
     child.gate.config = replace(run.gate.config, allow_mutating_replay=False)
-    gate_restore = push_gate(child.gate)
-    # Task-local binding: sibling drivers retain their own child budget.
-    token = _run_context_mod._ambient_run.set(child)
     try:
         yield child
     finally:
-        _run_context_mod._ambient_run.reset(token)
-        pop_gate(gate_restore)
         # A lazily opened default client belongs to this child, not its parent.
         if child._default_client is not None and child._default_client is not run._default_client:
             await child._default_client.aclose()
@@ -352,42 +343,14 @@ async def _driver_scope(run, maximum):
 NO_APPLICABLE_LEG = "no_applicable_leg"
 
 
-_AUTHN_ONLY_MARKERS = ("broken authentication", "broken_authentication")
-
-
-_USER_ENUMERATION = _re.compile(
-    r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
-    _re.I)
-
-
-def _authentication_only_class(vc: str) -> bool:
-    """A broken-AUTHENTICATION claim with no authorization marker: the auth-sequence
-    leg's, not the cross-identity replay's (the access-control gate lists the
-    phrase only to cap denied claims)."""
-    low = (vc or "").lower()
-    if not any(m in low for m in _AUTHN_ONLY_MARKERS):
-        return False
-    return not any(m in low for m in access_control_gate._ACCESS_CONTROL_MARKERS
-                   if m not in _AUTHN_ONLY_MARKERS)
-
-
-def _missing_auth_class(vc: str, method: str) -> bool:
-    """Classes the credential-stripped replay (missing_auth_probe) tests: the explicit
-    missing-auth labels, and an unauthenticated / exposed-admin read claim that is
-    not itself an access-control (second identity) claim."""
-    low = (vc or "").strip().lower()
-    if low in ("auth_bypass", "missing_authentication", "missing authentication"):
-        return True
-    if (method or "GET").upper() != "GET" or access_control_gate._is_access_control_class(vc):
-        return False
-    return "unauthenticated" in low or (("expos" in low or "disclos" in low) and "admin" in low)
+from harness.validators.auth_sequence_validator import USER_ENUMERATION as _USER_ENUMERATION  # noqa: E402
 
 
 def _access_control_shape_gap(exchange, xval=None) -> str:
     """Why neither cross-identity nor idor-read can test this request ('' if one can).
 
     A captured object write (PUT/PATCH/DELETE) is testable by `xval`'s write leg
-    when that validator was built with mutating replay permitted (B1-T2). r7: this
+    when that validator was built with mutating replay permitted. r7: this
     gate predated the write leg and refused every non-GET, so a write-method BOLA
     finding never reached cross_identity even with allow_mutating_replay on."""
     from harness.validators.cross_identity_validator import CrossIdentityValidator, _WRITE_METHODS
@@ -431,7 +394,7 @@ def _record_no_applicable_leg(finding: dict, leg: str, reason: str) -> None:
 
 
 def guardrail_preflight(orchestrator, run_context) -> dict | None:
-    """G1: before testing starts, every leg the configuration will keep from running
+    """before testing starts, every leg the configuration will keep from running
     this run (harness.guardrails.preflight), grouped by setting. From the config and
     the registry only: sends nothing. Logged once at INFO with the count, published on
     the activity feed and given to the run's handoff. None without a registry."""
@@ -442,14 +405,14 @@ def guardrail_preflight(orchestrator, run_context) -> dict | None:
     try:
         gate = getattr(run_context, "gate", None)
         result = registry.guardrail_preflight(getattr(gate, "config", None))
-    except Exception:
+    except Exception:  # boundary: bookkeeping; logged at debug
         log.debug("guardrail preflight failed", exc_info=True)
         return None
     settings = sorted({g["setting"] or g["code"] for g in result["groups"]})
     message = (f"guardrail preflight: {result['count']} check(s) will not be tested this run "
                f"because of guardrails (not a negative result); settings: "
                f"{', '.join(settings) or 'none'}")
-    # O1: each group's checks, a group past guardrails.COLLAPSE_CHECKS as a count.
+    # each group's checks, a group past guardrails.COLLAPSE_CHECKS as a count.
     from harness.guardrails import checks_text
     held = "; ".join(f"{g['setting'] or g['code']} [{g['code']}]: {checks_text(g)}"
                      for g in result["groups"])
@@ -462,48 +425,28 @@ def guardrail_preflight(orchestrator, run_context) -> dict | None:
         handoff = run_handoff.for_run(run_context)
         if handoff is not None:
             handoff.set_guardrail_preflight(result)
-    except Exception:
+    except Exception:  # boundary: bookkeeping; logged at debug
         log.debug("guardrail preflight publication failed", exc_info=True)
     return result
 
 
-def guardrail_result(ns) -> dict:
-    """G1: the job result's `guardrails` block: the preflight, and this run's held
+def guardrail_result(preflight, coverage, workflow_results, run_context) -> dict:
+    """the job result's `guardrails` block: the preflight, and this run's held
     cells (the coverage ledger) and refused sends (the handoff), grouped by setting."""
     from harness import guardrails, run_handoff
     groups = guardrails.Groups()
-    coverage = ns.__dict__.get("coverage") or {}
+    coverage = coverage or {}
     groups.merge(((coverage.get("phase_ledger") or {}) if isinstance(coverage, dict) else {})
                  .get("guardrails"))
-    handoff = run_handoff.for_run(ns.__dict__.get("run_context"))
+    handoff = run_handoff.for_run(run_context)
     if handoff is not None:
         groups.merge(handoff.send_guardrails())
-    # O1 (owner question 4): workflow_misuse reports outside ValidationResult; a misuse
+    # workflow_misuse reports outside ValidationResult; a misuse
     # block a guardrail held is one cell, as a leg's held result is in the ledger.
-    for entry in ns.__dict__.get("workflow_results") or ():
+    for entry in workflow_results or ():
         misuse = entry.get("misuse") if isinstance(entry, dict) else None
         if isinstance(misuse, dict) and misuse.get("guardrail"):
             groups.add(misuse["guardrail"], check=str(misuse.get("leg") or "workflow_misuse"),
                        example=str(misuse.get("workflow_id") or ""), cells=1)
-    return {"preflight": ns.__dict__.get("_guardrail_preflight"), "groups": groups.as_list(),
+    return {"preflight": preflight, "groups": groups.as_list(),
             "note": guardrails.HEADING}
-
-
-class EngagementRun:
-    """The locals `investigate_engagement` shares between its stages, as attributes of one object.
-
-    ARC-9: the method was one 2,600-line function; each stage is now a method of its own
-    (orchestrator_chain_*.py) and a local that more than one stage touches lives here.
-    The driver seeds it with the call's arguments; stages read and write the rest."""
-
-    def __init__(self, **values):
-        self.__dict__.update(values)
-
-    def __getattr__(self, name):
-        # Only reached for an attribute no stage has set yet. The old single function raised
-        # UnboundLocalError (a NameError) for a local read before its assignment, and
-        # `except NameError` guards in the stages depend on it (feature_caps, set only when the
-        # feature crawl runs); keep that exception. Protocol probes (`__deepcopy__`) stay AttributeError.
-        if name.startswith("__"):
-            raise AttributeError(name)
-        raise UnboundLocalError(f"cannot access local variable {name!r} where it is not associated with a value")

@@ -1,8 +1,8 @@
-"""R13-1: record a tool-level exchange (a browser load, a raw WebSocket handshake, a
+"""Record a tool-level exchange (a browser load, a raw WebSocket handshake, a
 captured exchange a decode-only check read) as a case-bound run artifact.
 
 The run transport (run_context.TargetTransport) records every HTTP send it makes.
-A browser visit or a raw-socket handshake does not go through it, so before R13-1
+A browser visit or a raw-socket handshake does not go through it, so without this record
 those legs named no artifact and every proof they made stayed a candidate. This is
 the path execute_browser_step already used (an ExchangeArtifact, redacted request
 and response blobs, one ledger event under the case), made callable by a validator.
@@ -51,7 +51,7 @@ def record_tool_exchange(run_context, case_ref: str, *, tool: str, url: str, req
     try:
         request_blob = store.put_evidence_blob(_scrub({"tool": tool, **request}, known_values))
         response_blob = store.put_evidence_blob(_scrub({"tool": tool, **response}, known_values))
-    except Exception:
+    except Exception:  # boundary: a blob that cannot be stored leaves the exchange incomplete, never proof
         request_blob = response_blob = ""
         outcome = "incomplete"
     event_type = (evidence_ledger.EventType.OBSERVATION if observation
@@ -64,15 +64,14 @@ def record_tool_exchange(run_context, case_ref: str, *, tool: str, url: str, req
                              data=data,
                              provenance=evidence_ledger.Provenance.capture(
                                  config=getattr(run_context, "config", None)))
-    except Exception:
+    except Exception:  # boundary: an event that was not recorded is no artifact
         return ""
     return artifact.artifact_id if outcome == "ok" else ""
 
 
-def current_case_run(run_context=None):
-    """(run_context, case_ref) for a validator's send: the bound or enclosing run
-    and the enclosing case scope; (None, "") outside either."""
-    from harness.run_context import current_case_ref, current_run_context
-    rc = run_context or current_run_context()
-    case_ref = current_case_ref()
-    return (rc, case_ref) if rc is not None and case_ref else (None, "")
+def case_run(run_context):
+    """(run, case_ref) of the case view a validator is bound to (run_context_requests.CaseRun);
+    (None, "") for a leg with no run or a run without a case."""
+    from harness.run_context_requests import case_ref_of
+    case_ref = case_ref_of(run_context)
+    return (run_context, case_ref) if case_ref else (None, "")

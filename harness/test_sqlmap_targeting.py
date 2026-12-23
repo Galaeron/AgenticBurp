@@ -1,4 +1,4 @@
-"""R11-3: sqlmap stays off long-polling transport endpoints and is time-shared per family.
+"""sqlmap stays off long-polling transport endpoints and is time-shared per family.
 
 Caller level: the real SqlmapValidator.plan()/validate() inside a RunContext, with the
 owned stand-in sqlmap from test_tool_traffic_accounting (the swap happens inside

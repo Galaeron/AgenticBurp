@@ -1,4 +1,4 @@
-"""EFF-5: LEAD is split by why it is LEAD -- refuted (a held negative control said
+"""LEAD is split by why it is LEAD -- refuted (a held negative control said
 no) vs untested (a live leg exists but none ran a held negative for this case),
 plus rejected-on-review and environment observations.
 
@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import harness.confirmation_gate as cg
+import harness.confirmation_gate as gate
+import harness.finding_lifecycle as cg
 from harness import store
 from harness.control_outcome import CONTROL_HELD
 from harness.models import AgentReport, Finding, HttpExchange, ValidationReport
@@ -39,7 +40,7 @@ class LeadReasonMappingTests(unittest.TestCase):
 
     def test_every_lead_verdict_is_mapped(self):
         # A new LEAD verdict without a reason would KeyError in lead_reason.
-        self.assertEqual(set(cg._LEAD_REASON_BY_VERDICT), set(cg._LEAD_VERDICTS))
+        self.assertEqual(set(cg._LEAD_REASON_BY_VERDICT), set(cg.LEAD_VERDICTS))
         self.assertEqual(set(cg._LEAD_REASON_BY_VERDICT.values()), set(cg.LEAD_REASONS))
 
     def test_control_confirmed_and_suspected_have_no_lead_reason(self):
@@ -87,7 +88,7 @@ class LeadReasonCallerTests(unittest.TestCase):
     def _gate_and_persist(self, outcome, path):
         finding = _finding()
         report = AgentReport(agent="sqli", model="test", findings=[finding])
-        cg.apply_confirmation_suppression([report], validation_reports=[ValidationReport(
+        gate.apply_confirmation_suppression([report], validation_reports=[ValidationReport(
             validator="sqli", status="not_confirmed", finding_class="sqli", confirmed=False,
             control_outcome=outcome)])
         store.persist_findings(HttpExchange(url=f"{_URL}/{path}", method="GET"), "sqli", [finding])

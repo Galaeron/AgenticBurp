@@ -1,4 +1,4 @@
-"""W-20: config schema validation + reproducibility fingerprint."""
+"""Config schema validation + reproducibility fingerprint."""
 import unittest
 from pathlib import Path
 
@@ -89,39 +89,42 @@ class FingerprintTests(unittest.TestCase):
                          config_schema.config_fingerprint(cfg2))
 
 
-class ParseValidatorsFlagsTests(unittest.TestCase):
-    """R01: this is the seam SafetyGateConfig.from_dict now routes through
-    instead of Python's naive bool(value)."""
+class ValidatorFlagStrictnessTests(unittest.TestCase):
+    """The safety flags are real booleans everywhere a validators section is
+    read: a quoted "false" (truthy in Python) is refused, never coerced."""
 
-    def test_quoted_false_string_coerces_to_false(self):
-        flags = config_schema.parse_validators_flags({"active_enabled": "false"})
-        self.assertFalse(flags["active_enabled"])
+    def test_validate_config_refuses_a_quoted_false(self):
+        result = config_schema.validate_config({"validators": {"active_enabled": "false"}})
+        self.assertFalse(result.ok)
+        self.assertIn("active_enabled", "; ".join(result.errors))
 
-    def test_real_bool_true_coerces_to_true(self):
-        flags = config_schema.parse_validators_flags({"active_enabled": True})
-        self.assertTrue(flags["active_enabled"])
+    def test_validate_config_accepts_real_booleans(self):
+        result = config_schema.validate_config(
+            {"validators": {"active_enabled": False, "allow_mutating_replay": False}})
+        self.assertTrue(result.ok, result.errors)
 
-    def test_ambiguous_string_raises(self):
-        with self.assertRaises(ValueError):
-            config_schema.parse_validators_flags({"allow_mutating_replay": "sort of"})
-
-    def test_missing_keys_default_false(self):
-        flags = config_schema.parse_validators_flags({})
-        self.assertEqual(flags, {"active_enabled": False, "allow_mutating_replay": False,
-                                 "structured_proof_controls": False})
-
-    def test_structured_proof_controls_parse_strictly(self):
-        # R13-1: the proof-controls key takes the same strict vocabulary.
-        self.assertTrue(config_schema.parse_validators_flags(
-            {"structured_proof_controls": "on"})["structured_proof_controls"])
-        self.assertFalse(config_schema.parse_validators_flags(
-            {"structured_proof_controls": "false"})["structured_proof_controls"])
-        with self.assertRaises(ValueError):
-            config_schema.parse_validators_flags({"structured_proof_controls": "sort of"})
+    def test_registry_and_factory_refuse_a_quoted_false(self):
+        from harness.config_model import ConfigError
+        from harness.safety_gate import reset_default_gate
+        from harness.validators.factory import ValidatorFactory
+        from harness.validators.registry import ValidatorRegistry
+        self.addCleanup(reset_default_gate)
+        for flag in ("active_enabled", "allow_mutating_replay"):
+            with self.subTest(flag=flag):
+                with self.assertRaises(ConfigError):
+                    ValidatorRegistry({"validators": {flag: "false"}})
+                with self.assertRaises(ConfigError):
+                    ValidatorFactory({"validators": {flag: "false"}})
+        # Control: the real booleans build, and read as given.
+        registry = ValidatorRegistry({"validators": {"active_enabled": True,
+                                                     "allow_mutating_replay": True}})
+        self.assertTrue(registry.active_enabled)
+        self.assertTrue(registry._allow_mutating_replay)
+        self.assertFalse(ValidatorFactory({}).allow_mutating_replay)
 
 
 class SafeDefaultGuardTests(unittest.TestCase):
-    """P0-4: CI guard against the COMMITTED harness/config.yaml drifting to an
+    """CI guard against the COMMITTED harness/config.yaml drifting to an
     unsafe default. Unlike validate_config above (type/coherence checks, not
     opinionated about which side of a boolean is "safe"), this asserts the
     actual safe-side value for each flag that sends live traffic or widens
@@ -131,7 +134,7 @@ class SafeDefaultGuardTests(unittest.TestCase):
     """
 
     # (dotted path, "is this cfg value the SAFE default?") pairs. Every flag
-    # named in IMPROVEMENT_BACKLOG.md's P0-4 acceptance criteria is covered.
+    # that must ship safe is covered.
     SAFE_CHECKS: list[tuple[str, "callable"]] = [
         ("server.allowed_hosts",
          lambda cfg: cfg.get("server", {}).get("allowed_hosts", []) == []),
@@ -282,7 +285,7 @@ class SafeDefaultGuardTests(unittest.TestCase):
     def test_each_flag_flip_is_caught_by_the_guard(self):
         """Negative control: mutate a COPY of the real committed config, one
         flag at a time, to its unsafe value and assert the guard catches it.
-        This must genuinely fail (not vacuously pass) for every flag P0-4 lists."""
+        This must genuinely fail (not vacuously pass) for every flag listed."""
         for name, _ in self.SAFE_CHECKS:
             with self.subTest(flag=name):
                 cfg = self._load_committed_config()

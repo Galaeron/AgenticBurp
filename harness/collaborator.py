@@ -24,7 +24,7 @@ Usage:
     tok = c.token(); url = c.url(tok)        # embed url in the payload
     ... send the payload ...
     if await c.wait_for_hit(tok): CONFIRMED   # the target fetched our url
-    hit = await c.wait_for_any([tok1, tok2])  # one wait for a batch of probes
+    hit = await c.wait_for_any([tok1, tok2])  # one wait for a group of probes
 """
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 
@@ -84,20 +85,29 @@ class Settings:
         return [e for e in (self.approved_origin, self.approved_ldap_endpoint) if e]
 
     @classmethod
-    def load(cls, config=None, environ=None):
-        """One construction contract; explicit environment overrides local config."""
+    def load(cls, config: Any = None, environ: Any = None) -> "Settings":
+        """One construction contract; explicit environment overrides local config.
+        `config` is typed settings, a LoadedConfig or a config dict; its
+        `collaborator` section is parsed strictly (an unknown key or a wrong
+        type raises ConfigError)."""
+        from harness import config_model
         env = os.environ if environ is None else environ
-        cfg = (config or {}).get("collaborator", {})
-        if not isinstance(cfg, dict):
-            raise ValueError("collaborator must be a mapping")
-        values = {}
+        # Only the collaborator section is parsed from a dict: the listener
+        # does not depend on (and must not refuse over) the rest of the config.
+        if config is None or isinstance(config, dict):
+            raw = (config or {}).get("collaborator")
+        else:
+            raw = config_model.settings_from(config).collaborator
+        section = config_model.section_from("collaborator", raw)
+        values: dict[str, Any] = {}
         for name in ("bind_host", "advertise_host", "port", "approved_origin", "ldap_port",
                      "approved_ldap_endpoint"):
             key = "AGENTICVIBE_OOB_" + name.upper()
+            configured = getattr(section, name)
             if key in env:
                 values[name] = env[key]
-            elif name in cfg:
-                values[name] = cfg[name]
+            elif configured is not None:
+                values[name] = configured
         if "advertise_host" not in values:
             values["advertise_host"] = values.get("bind_host", "127.0.0.1")
         for key in ("port", "ldap_port"):
@@ -137,17 +147,17 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
     def _hit(self):
         try:
             path = urlsplit(self.path).path
-            with self.server.hit_lock:  # type: ignore[attr-defined]
-                if path in self.server.tokens:  # type: ignore[attr-defined]
-                    self.server.hits.add(path)  # type: ignore[attr-defined]
-        except Exception:
+            with self.server.hit_lock:
+                if path in self.server.tokens:
+                    self.server.hits.add(path)
+        except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
         try:
             self.send_response(200)
             self.send_header("Content-Length", "2")
             self.end_headers()
             self.wfile.write(b"ok")
-        except Exception:
+        except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
 
     do_GET = do_POST = do_PUT = do_HEAD = do_OPTIONS = _hit
@@ -164,7 +174,8 @@ def dns_query_name(packet: bytes) -> str | None:
     flags, qdcount = struct.unpack("!H", packet[2:4])[0], struct.unpack("!H", packet[4:6])[0]
     if flags & 0x8000 or (flags >> 11) & 0xF or qdcount < 1:
         return None                     # a response, a non-QUERY opcode or no question
-    labels, pos = [], 12
+    labels: list = []
+    pos = 12
     while pos < len(packet):
         size = packet[pos]
         if size == 0:
@@ -390,9 +401,10 @@ class _LdapRecorder:
             count = head[1] & 0x7F
             if not 1 <= count <= 2:
                 return None
-            extra = self._read(conn, count, deadline)
-            if extra is None:
+            longer = self._read(conn, count, deadline)
+            if longer is None:
                 return None
+            extra = longer
             length = int.from_bytes(extra, "big")
         else:
             length = head[1]
@@ -440,6 +452,10 @@ class _OwnedServer(http.server.ThreadingHTTPServer):
     # HTTPServer enables SO_REUSEADDR, which permits competing binds on Windows.
     allow_reuse_address = False
     allow_reuse_port = False
+    # Set by Collaborator.start; read by _Recorder under hit_lock.
+    hits: set[str]
+    tokens: set[str]
+    hit_lock: threading.Lock
 
 
 class Collaborator:
@@ -450,9 +466,9 @@ class Collaborator:
         settings.validate()
         self.settings = settings
         self._srv = _OwnedServer((settings.bind_host, settings.port), _Recorder)
-        self._srv.hits = set()  # type: ignore[attr-defined]
-        self._srv.tokens = set()  # type: ignore[attr-defined]
-        self._srv.hit_lock = threading.Lock()  # type: ignore[attr-defined]
+        self._srv.hits = set()
+        self._srv.tokens = set()
+        self._srv.hit_lock = threading.Lock()
         self.host, self.port = self._srv.server_address
         self.advertise_host = settings.advertise_host
         self._stopped = False
@@ -541,7 +557,7 @@ class Collaborator:
         return None
 
     async def wait_for_any(self, tokens, timeout: float = 6.0) -> str | None:
-        """One wait for a batch of probes: poll for a callback carrying ANY of
+        """One wait for a group of probes: poll for a callback carrying ANY of
         `tokens`, up to `timeout` seconds. Returns the first token (in the order
         given) that was hit, or None."""
         tokens = list(tokens)
@@ -567,11 +583,11 @@ class Collaborator:
                 self._ldap.stop()
         try:
             self._srv.shutdown()
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
         try:
             self._srv.server_close()
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
         self._thread.join(timeout=2.0)
 
@@ -626,7 +642,7 @@ def listener_stopped(listener) -> bool:
         return False
     try:
         return not health().get("available", True)
-    except Exception:
+    except Exception:  # boundary: unknown health = not stopped: the probe is sent and an absent callback stays inconclusive
         return False
 
 
@@ -637,7 +653,7 @@ def unavailable_result(listener, target_url, validator, vulnerability_class):
     if reason:
         from harness.validators.base import ValidationResult
         return ValidationResult(validator, "inconclusive", vulnerability_class,
-                                confirmed=False, confidence=0.0, summary=reason)
+                                confidence=0.0, summary=reason)
     return None
 
 

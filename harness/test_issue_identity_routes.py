@@ -1,4 +1,4 @@
-"""AR-08b: route-independent issue identity through the real report path.
+"""route-independent issue identity through the real report path.
 
 Caller-level: the real JwtForgeValidator confirms against an owned loopback API
 through Orchestrator._validate_findings inside one entered RunContext, and the
@@ -62,9 +62,7 @@ class RouteIndependentIssueIdentityTests(_CallerBase, unittest.TestCase):
                         run_context=run)
                     self.assertEqual([r.status for r in reports], ["confirmed"])
                     out.extend(proofs)
-                    telemetry.bind_current_run(run.run_id)
-                    store.persist_findings(exchange, "jwt_forge", [findings[-1]])
-                telemetry.bind_current_run(None)
+                    store.persist_findings(exchange, "jwt_forge", [findings[-1]], run_id=run.run_id)
             return out
         return asyncio.run(go())
 
@@ -134,9 +132,9 @@ class RouteIndependentIssueIdentityTests(_CallerBase, unittest.TestCase):
 
 
 class HeaderPolicyStorePathTests(_CallerBase, unittest.TestCase):
-    """E2 csp/cors grouping read the in-run Finding.header_fingerprint only, which
-    the findings table does not keep. The report path now reads the fingerprint
-    AR-08a persists with the proof, so a stored csp policy on two routes is one
+    """csp/cors grouping cannot rely on the in-run Finding.header_fingerprint,
+    which the findings table does not keep. The report path reads the fingerprint
+    persisted with the proof, so a stored csp policy on two routes is one
     issue. Proofs and findings go through the real persistence functions."""
     ORIGIN = "http://shop.test"
 

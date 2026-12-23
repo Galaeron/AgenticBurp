@@ -42,7 +42,7 @@ from harness import global_throttle, guardrails, upload_files
 from harness.control_outcome import CONTROL_HELD
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from . import effects as fx
 from .injection_targets import replay_headers
@@ -147,6 +147,16 @@ def _accepted(resp) -> bool:
     return not _REJECTION_WORDS.search((resp.text or "")[:2000])
 
 
+def served_active(content_type: str | None, disposition: str | None) -> bool:
+    """Whether a stored upload served back is an ACTIVE execution context: an
+    HTML/script/XML/SVG Content-Type and not forced as an attachment (review
+    2026-09-09). Served as text/plain or as an attachment is a benign storage
+    bypass, an observation. Pure: the leg and the Burp-plane judge use it."""
+    ctl = (content_type or "").lower()
+    return (("html" in ctl or "javascript" in ctl or "xml" in ctl or ctl.startswith("image/svg"))
+            and "attachment" not in (disposition or "").lower())
+
+
 def _padded(mime: str, data: bytes, size: int) -> bytes:
     pad = size - len(data)
     if pad <= 0:
@@ -222,7 +232,8 @@ class FileUploadValidator(Validator):
 
         try:
             found = await fetch_source_form(client, self._source_page_candidates(exchange),
-                                            headers, select, failures=failures)
+                                            headers, select, failures=failures,
+                                            run=self.run_context)
         except SafetyGateBlocked as e:
             if failures is None:
                 raise
@@ -274,8 +285,8 @@ class FileUploadValidator(Validator):
         # sends nothing at all (not even the read-only source-form fetch).
         # Bound to a run, the RUN's gate decides: an ambient or process-default gate
         # that allows mutating replay must not override a run that does not.
-        run = self.run_context
-        gate = run.gate if run is not None else get_default_gate()
+        run = self.run_context   # never None: Validator's no-run guard answered already
+        gate = run.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)",
                               guardrails.make("mutating_replay_off", reason="the upload is a write"))
@@ -293,16 +304,12 @@ class FileUploadValidator(Validator):
         form_accept = ""
 
         try:
-            await global_throttle.acquire()
-            if run is not None:
-                # Every send through the bound run's executor (its gate, scope,
-                # budget, cancellation and change log), as verb_tamper's _request.
-                client_cm = GatedAsyncClient(run.gate, self.name, run_context=run,
-                                             timeout=self.timeout, follow_redirects=True,
-                                             verify=False)
-            else:
-                client_cm = GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                             follow_redirects=True, verify=False)
+            await global_throttle.acquire(self.run_context)
+            # Every send through the run's executor (its gate, scope, budget,
+            # cancellation and change log), as verb_tamper's _request.
+            client_cm = GatedAsyncClient(run.gate, self.name, run_context=run,
+                                         timeout=self.timeout, follow_redirects=True,
+                                         verify=False)
             async with client_cm as client:
                 # Multipart uploads are commonly CSRF-token-bound and use a specific
                 # file-field name (e.g. `avatar`) alongside hidden fields (csrf,
@@ -320,13 +327,13 @@ class FileUploadValidator(Validator):
                 read_headers = {k: v for k, v in (headers or {}).items()
                                 if (k or "").lower() != "content-type"}
                 files_data = {file_field: (filename, io.BytesIO(marker.encode()), "text/html")}
-                # GatedAsyncClient exposes only .request() (R04): calling .post()/.get()
+                # GatedAsyncClient exposes only .request(): calling .post()/.get()
                 # raised AttributeError before any request was ever sent.
                 resp = await client.request(method, url, headers=read_headers or None,
                                             data=extra_fields or None, files=files_data)
 
                 async def upload(name: str, data: bytes, mime: str):
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     return await client.request(
                         method, url, headers=read_headers or None, data=extra_fields or None,
                         files={file_field: (name, io.BytesIO(data), mime)})
@@ -348,12 +355,12 @@ class FileUploadValidator(Validator):
     async def _after_upload(self, client, resp, url, headers, marker, filename,
                             source_failures: list[str] | None = None, *,
                             policy_ctx: dict | None = None):
-        # A send that got no response is not part of a negative (RV-P P9): a
+        # A send that got no response is not part of a negative: a
         # rejection may be the token the unread source page would have minted,
         # and a stored copy may sit behind a fetch-back that never answered.
         if resp.status_code >= 400 and source_failures:
             return ValidationResult(
-                self.name, "inconclusive", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "file_upload", confidence=0.0,
                 summary=f"File-upload check incomplete: the in-session upload form could not be read "
                         f"({'; '.join(source_failures[:3])}), so the rejection (HTTP "
                         f"{resp.status_code}) may be a missing token or field; not a negative result",
@@ -361,12 +368,12 @@ class FileUploadValidator(Validator):
                          f"source page's fresh form fields.")
         if throttled(resp.status_code):
             return ValidationResult(
-                self.name, "inconclusive", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "file_upload", confidence=0.0, 
                 summary=f"File-upload check incomplete: {throttled(resp.status_code)}; not a negative result",
                 evidence=f"POST {url} with {filename} (text/html) → {resp.status_code}.")
         if resp.status_code >= 400:
             return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "not_confirmed", "file_upload", confidence=0.0,
                 summary=f"Upload rejected with status {resp.status_code}.",
                 evidence=f"POST {url} with {filename} (text/html) → {resp.status_code}.")
 
@@ -397,7 +404,7 @@ class FileUploadValidator(Validator):
                     u = _abs(resp_json[key])
                     if u:
                         candidates.append(u)
-        except Exception:
+        except Exception:  # boundary: non-JSON upload response: no URL to follow
             pass
         # Heuristic serving paths: many apps store an upload under a predictable
         # collection (e.g. /files/avatars/<name>) without echoing its URL in the
@@ -414,7 +421,7 @@ class FileUploadValidator(Validator):
         refused, errors, answered, held = "", [], 0, None
         for cand in ordered:
             try:
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 r = await client.request("GET", cand, headers=headers or None)
             except SafetyGateBlocked as e:
                 # Nothing more can send once the gate refuses (budget, scope).
@@ -434,7 +441,7 @@ class FileUploadValidator(Validator):
         if retrieve is None and (refused or errors):
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "file_upload", confidence=0.0,
                 summary=f"File-upload check incomplete: {len(ordered) - answered} of {len(ordered)} "
                         f"fetch-back(s) got no response ({why}); not a negative result",
                 evidence=f"Upload succeeded ({resp.status_code}); {answered} answered candidate "
@@ -448,7 +455,7 @@ class FileUploadValidator(Validator):
                 if lead is not None:
                     return lead
             return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.3, confirmed=False,
+                self.name, "not_confirmed", "file_upload", confidence=0.3,
                 summary="File accepted but the stored copy was not retrievable with our marker.",
                 evidence=f"Upload succeeded ({resp.status_code}) but none of {len(ordered)} candidate "
                          f"serving URL(s) returned the uploaded marker.")
@@ -456,26 +463,23 @@ class FileUploadValidator(Validator):
         if marker in (retrieve.text or ""):
             content_type = retrieve.headers.get("content-type", "") or ""
             disposition = (retrieve.headers.get("content-disposition", "") or "").lower()
-            ctl = content_type.lower()
             # Oracle tightened (review 2026-09-09): a stored+served .html is only a
             # DANGEROUS bypass when served as an active execution context -- an
             # HTML/script/svg Content-Type and NOT forced as an attachment. Served
             # as text/plain or as an attachment is a benign storage bypass, not a
             # confirmed dangerous upload -> observation.
-            served_active = (("html" in ctl or "javascript" in ctl or "xml" in ctl
-                              or ctl.startswith("image/svg")) and "attachment" not in disposition)
-            if served_active:
+            if served_active(content_type, disposition):
                 return ValidationResult(
-                    self.name, "confirmed", "file_upload", confidence=0.90, confirmed=True,
+                    self.name, "confirmed", "file_upload", confidence=0.90,
                     summary=f"File upload bypass confirmed: .html file stored and served as an active "
                             f"context (content-type: {content_type}).",
                     evidence=f"Uploaded {filename} (text/html) -> stored at {upload_url}. Retrieved and "
                              f"found our marker, served as {content_type} (no attachment disposition).")
-            # EFF-1: held -- the stored copy WAS served back (our marker found), and
+            # Held -- the stored copy WAS served back (our marker found), and
             # the defence (an inert content type or an attachment disposition) was
             # observed on that very copy.
             return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.4, confirmed=False,
+                self.name, "not_confirmed", "file_upload", confidence=0.4,
                 control_outcome=CONTROL_HELD,
                 summary=f"OBSERVATION (not confirmed): the .html upload was stored and served, but as "
                         f"content-type {content_type!r}"
@@ -484,7 +488,7 @@ class FileUploadValidator(Validator):
                 evidence=f"Uploaded {filename}; retrieved at {upload_url} served as {content_type!r}.")
 
         return ValidationResult(
-            self.name, "not_confirmed", "file_upload", confidence=0.1, confirmed=False,
+            self.name, "not_confirmed", "file_upload", confidence=0.1,
             summary="Uploaded file retrievable but marker not found — file may have been sanitized.",
             evidence=f"Retrieved {upload_url} but the injected marker was absent.")
 
@@ -550,7 +554,7 @@ class FileUploadValidator(Validator):
 
     async def _read_text(self, client, url: str, headers: dict) -> str | None:
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             r = await client.request("GET", url, headers=headers or None)
         except (SafetyGateBlocked, httpx.HTTPError):
             return None
@@ -597,7 +601,6 @@ class FileUploadValidator(Validator):
                 elif not _accepted(control):
                     return ValidationResult(
                         self.name, "inconclusive", "file_upload", confidence=0.0,
-                        confirmed=False,
                         summary=f"File-upload check incomplete: the .html upload was accepted "
                                 f"(HTTP {resp.status_code}) but a conforming control file "
                                 f"{cname} ({cmime}) was rejected (HTTP {control.status_code}), "
@@ -632,7 +635,7 @@ class FileUploadValidator(Validator):
         controls = ("; ".join(held) + ". ") if held else ""
         extra = ("; ".join(notes) + ". ") if notes else ""
         result = ValidationResult(
-            self.name, "not_confirmed", "file_upload", confidence=0.5, confirmed=False,
+            self.name, "not_confirmed", "file_upload", confidence=0.5,
             summary=f"Lead, not confirmed (owner rule: confirmation needs the stored copy served "
                     f"back): {detail}, a policy the app itself declares ({where}).",
             evidence=f"Declared policy: types {', '.join(tokens) or 'any'}"

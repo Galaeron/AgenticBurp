@@ -45,7 +45,8 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, field as dc_field
-from urllib.parse import quote, urljoin, urlsplit, urlunsplit, parse_qsl
+from typing import Any
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -53,45 +54,33 @@ from harness import global_throttle
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness import guardrails
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .readiness import Refusal, needs_writes
+from .injection_targets import replay_headers
 from . import effects as fx
 from . import body_encoding, encoding_parity
+from .client_trust_writes import PARITY_RETRY_DEFAULT_WRITES, _Obs, _same, _with  # noqa: F401
 from .send_failures import attach_guardrail, refusal_guardrail
-from .injection_targets import replay_headers
+from harness.trust_fields import (
+    _CSRF_KEYS,
+    _Field,
+    _flat,
+    _json,
+    _numeric,
+    _parse,
+    _value_field,
+    trust_fields,
+)
 
-# Fields whose value the SERVER should own; a client-supplied one is the bug.
-_VALUE_KEYS = re.compile(
-    r"^(price|amount|cost|total|subtotal|unit[_-]?price|fee|balance|discount|"
-    r"pay(?:ment)?_?amount|value)$", re.I)
-_CSRF_KEYS = re.compile(r"csrf|xsrf|authenticity|_token|nonce", re.I)
 # Re-read targets that commonly render a stored cart/order amount.
 _SUMMARY_PATHS = ("/cart", "/basket", "/checkout", "/order", "/orders",
                   "/cart/summary", "/my-account")
 
 
-def _parse(body: str):
-    """(fields, kind) for a urlencoded or JSON body; kind in {'form','json'}."""
-    s = (body or "").strip()
-    if s.startswith("{"):
-        try:
-            obj = json.loads(s)
-            if isinstance(obj, dict):
-                return obj, "json"
-        except ValueError:
-            pass
-    return dict(parse_qsl(body or "", keep_blank_values=True)), "form"
-
-
 def _encode(fields: dict, kind: str) -> str:
     return body_encoding.encode(fields, kind).body
-
-
-def _value_field(fields: dict) -> str | None:
-    for k, v in fields.items():
-        if _VALUE_KEYS.match(str(k)) and re.fullmatch(r"-?\d+", str(v) or ""):
-            return k
-    return None
 
 
 def _formats(cents: int) -> list[str]:
@@ -100,32 +89,6 @@ def _formats(cents: int) -> list[str]:
     return [dollars, str(cents)]
 
 
-# -- server-owned and server-constrained fields beyond a price -------------------
-# Matched on the key flattened to lowercase letters and digits, and on the value's
-# shape, so "payment_mode", "paymentMode" and {"payment": {"mode": ...}} all match.
-_PAYMENT = re.compile(r"^(?:payment|pay|billing|funding|charge)(?:mode|method|type|source|option|"
-                      r"instrument|provider|channel|gateway|id|token|with|via)?$"
-                      r"|^(?:card|wallet|instrument)(?:id|token)$")
-_PLAN = re.compile(r"^(?:plan|tier|membership|subscription|package|edition|accounttype|"
-                   r"membershiptype|membershiplevel|membershiptier|subscriptiontype|subscriptiontier|"
-                   r"subscriptionplan|plantype|planname|tiername|servicelevel)$")
-_QUANTITY = re.compile(r"^(?:qty|quantity|quantities|count|units|pieces|itemcount|numitems|nights|"
-                       r"seats|tickets|licenses|licences|copies)$")
-_CURRENCY = re.compile(r"^(?:currency|currencycode|curr|ccy|currencyiso)$")
-_COUPON = re.compile(r"^(?:coupon|couponcode|voucher|vouchercode|promo|promocode|promotion|"
-                     r"promotioncode|discountcode|giftcard|giftcode|giftcardcode|redeemcode|"
-                     r"redemptioncode|referralcode)$")
-_ROLE = re.compile(r"^(?:role|roles|usertype|accesslevel|usergroup|permission|permissions)$")
-_FLAG = re.compile(r"^(?:is)?(?:admin|superuser|staff|verified|emailverified|approved|paid|premium|"
-                   r"vip|trusted|confirmed)$")
-_STATUS = re.compile(r"^(?:status|orderstatus|paymentstatus|accountstatus|approvalstatus|"
-                     r"verificationstatus|kycstatus|state)$")
-# A status worth promoting: an early lifecycle value, never a free-form one.
-_LIFECYCLE = re.compile(r"^(?:new|pending|unpaid|draft|open|created|submitted|unverified|inactive|"
-                        r"trial|awaiting[\w-]*|on[_-]?hold|requested|initiated)$", re.I)
-_TOP_TIERS = ("enterprise", "premium", "unlimited")
-_CHEAP_CURRENCIES = ("IDR", "VND", "JPY", "USD")
-_CARD_NUMBER = re.compile(r"^\d[\d \-]{11,}$")
 # Claims and state fields that carry a principal's privilege, tier or standing.
 _AUTHORITY_CLAIM = re.compile(
     r"^(?:role|roles|tier|plan|membership|membershiptype|membershiplevel|subscription|"
@@ -139,141 +102,10 @@ _DISCOUNT_FIELD = re.compile(r"^(?:discount|discountamount|discounttotal|savings
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*")
 _ID_SEGMENT = re.compile(r"^(\d+|[0-9a-fA-F]{8,}|[0-9a-fA-F]{8}-[0-9a-fA-F-]{4,})$")
 _ID_KEYS = frozenset({"id", "uuid", "guid"})   # flattened: "_id" is "id"
-_FAMILY_ORDER = ("payment", "plan", "quantity", "currency", "coupon", "authority")
 # Families whose accepted tamper changes a principal's standing: one is enough.
 _STATEFUL = frozenset({"payment", "plan", "authority"})
-# O7 (owner question 32): with validators.encoding_parity.enabled and no explicit
-# validators.mutating_ceiling_by_check.client_trust entry, the encoding-parity retry may
-# spend this many mutating sends beyond those the captured attempt used. An entry wins.
-PARITY_RETRY_DEFAULT_WRITES = 2
 _LABEL = {"payment": "payment source", "plan": "plan/tier", "quantity": "quantity",
           "currency": "currency", "coupon": "discount code", "authority": "privilege/status"}
-
-
-def _flat(key) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(key).lower())
-
-
-@dataclass
-class _Field:
-    """One server-owned field of the captured body and the values to try."""
-    path: tuple
-    family: str
-    original: object
-    tampers: list
-
-    @property
-    def key(self) -> str:
-        return ".".join(str(p) for p in self.path)
-
-
-def _numeric(value):
-    """`value` as an int when it is an integer number or numeric string, else None."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and re.fullmatch(r"-?\d{1,9}", value.strip()):
-        return int(value)
-    return None
-
-
-def _like(original, number: int):
-    """`number` in the captured value's type (a numeric string stays a string)."""
-    return str(number) if isinstance(original, str) else number
-
-
-def _tampers_for(family: str, flat: str, value, kind: str) -> list:
-    """The adversarial values for one field, or [] when its value has the wrong shape."""
-    if family == "payment":
-        if isinstance(value, str) and len(value) <= 64 and not _CARD_NUMBER.match(value):
-            out = ["", "none", "x" + secrets.token_hex(4)]
-            return [v for v in out if v != value] + ([None] if kind == "json" else [])
-        if _numeric(value) is not None and flat.endswith("id"):
-            return [_like(value, n) for n in (0, -1, 987654321) if n != _numeric(value)]
-        return []
-    if family == "plan":
-        if isinstance(value, str) and value and len(value) <= 40:
-            return [t for t in _TOP_TIERS if t != value.strip().lower()][:2]
-        return []
-    if family == "quantity":
-        n = _numeric(value)
-        if n is None or n <= 0:
-            return []
-        negative = -(secrets.randbelow(80) + 17)
-        return [_like(value, v) for v in (negative, 0, 99999) if v != n]
-    if family == "currency":
-        if isinstance(value, str) and re.fullmatch(r"[A-Za-z]{3}", value):
-            pick = next(c for c in _CHEAP_CURRENCIES if c != value.upper())
-            return [pick if value.isupper() else pick.lower()]
-        return []
-    if family == "coupon":
-        if isinstance(value, str) and len(value) <= 64:
-            return ["WI" + secrets.token_hex(4).upper()]
-        return []
-    if family == "authority":
-        if _ROLE.match(flat):
-            if isinstance(value, list):
-                return [["admin"]] if "admin" not in [str(v).lower() for v in value] else []
-            if isinstance(value, str) and value and value.lower() != "admin":
-                return ["admin"]
-            return []
-        if _FLAG.match(flat):
-            if value is False:
-                return [True]
-            if isinstance(value, str) and value.lower() in ("false", "0", "no", "off"):
-                return ["true" if value.lower() == "false" else "1"]
-            return []
-        if isinstance(value, str) and _LIFECYCLE.match(value):
-            return ["paid" if "pay" in flat else "approved", "completed"]
-        return []
-    return []
-
-
-def _family_of(flats: tuple) -> str:
-    for name, regex in (("payment", _PAYMENT), ("plan", _PLAN), ("quantity", _QUANTITY),
-                        ("currency", _CURRENCY), ("coupon", _COUPON)):
-        if any(regex.match(f) for f in flats):
-            return name
-    if any(_ROLE.match(f) or _FLAG.match(f) or _STATUS.match(f) for f in flats):
-        return "authority"
-    return ""
-
-
-def _leaves(fields: dict, kind: str):
-    """(path, flat names, value) for each top-level field and, in a JSON body, each
-    field of a nested object (matched on its own name and on parent+child)."""
-    for k, v in fields.items():
-        if isinstance(v, dict) and kind == "json":
-            for k2, v2 in v.items():
-                if not isinstance(v2, dict):
-                    yield (k, k2), (_flat(k2), _flat(k) + _flat(k2)), v2
-        else:
-            yield (k,), (_flat(k),), v
-
-
-def trust_fields(fields: dict, kind: str = "json") -> list[_Field]:
-    """Every server-owned field (beyond an integer price/amount) this leg can
-    tamper with, best first: payment, plan, quantity, currency, coupon, authority."""
-    found = []
-    for path, flats, value in _leaves(fields or {}, kind):
-        if _CSRF_KEYS.search(str(path[-1])):
-            continue
-        family = _family_of(flats)
-        if not family:
-            continue
-        flat = next((f for f in flats if _family_of((f,)) == family), flats[0])
-        tampers = _tampers_for(family, flat, value, kind)
-        if tampers:
-            found.append(_Field(path, family, value, tampers))
-    found.sort(key=lambda f: _FAMILY_ORDER.index(f.family))
-    return found
-
-
-def body_trust_fields(body: str) -> list[_Field]:
-    """trust_fields of a raw urlencoded or JSON request body (the coverage row's
-    applicability test reads a captured template body with it)."""
-    return trust_fields(*_parse(body or ""))
 
 
 def has_trust_shape(exchange: HttpExchange) -> bool:
@@ -284,22 +116,6 @@ def has_trust_shape(exchange: HttpExchange) -> bool:
         return False
     fields, kind = _parse(exchange.request_body or "")
     return _value_field(fields) is not None or bool(trust_fields(fields, kind))
-
-
-def _with(fields: dict, path: tuple, value) -> dict:
-    out = json.loads(json.dumps(fields))
-    target = out
-    for p in path[:-1]:
-        target = target[p]
-    target[path[-1]] = value
-    return out
-
-
-def _json(text):
-    try:
-        return json.loads(text) if isinstance(text, str) and text.strip() else None
-    except ValueError:
-        return None
 
 
 def _unwrap(doc):
@@ -330,14 +146,6 @@ def _leaf(obj, path: tuple):
     if ok:
         return True, cur
     return get(obj, path[-1]) if len(path) > 1 else (False, None)
-
-
-def _same(a, b) -> bool:
-    if a is None or b is None:
-        return a is b
-    if isinstance(a, (list, dict)) or isinstance(b, (list, dict)):
-        return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
-    return str(a).strip().lower() == str(b).strip().lower()
 
 
 def _flatten(obj, prefix=""):
@@ -419,6 +227,31 @@ def _discounts(obj) -> dict:
             and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
 
 
+def response_doc(text):
+    """The object a write's JSON response is about (the leg's echo), or None."""
+    return _unwrap(_json(text))
+
+
+def negative_amount(doc) -> str | None:
+    """Strong evidence that a quantity tamper took hold: the server computed a
+    negative amount (total, price, ...) in `doc`. Pure; the Burp plane's
+    workflow_replay_compare judge shares it with the leg."""
+    neg = {p: v for p, v in _money(doc).items() if v < 0}
+    if not neg:
+        return None
+    p, v = next(iter(neg.items()))
+    return f"the server computed a negative amount ({p}={v})"
+
+
+def echoed(echo, path: tuple, key: str, value) -> str | None:
+    """Weak evidence: the write's own response echoed the tampered value (no
+    independent read showed it stored). Pure; shared with the Burp plane's judge."""
+    found, got = _leaf(echo, path)
+    if found and _same(got, value):
+        return f"the response echoed {key}={got!r}, but no independent read showed it stored"
+    return None
+
+
 def _created_id(obj) -> str:
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -454,34 +287,98 @@ def _gone(resp) -> bool:
 
 
 @dataclass
-class _Obs:
-    """One write this probe sent (the control or a tamper) and what it showed."""
+class _ValueCase:
+    """One price/amount tamper: the captured write, its value field and the
+    sentinel amount (set by _value_case), then the write's answer, the pages read
+    back and the reads that got no response. One per call."""
+    exchange: HttpExchange
+    fields: dict
+    kind: str
+    vkey: str
+    original: str
+    sentinel: int
+    method: str
+    origin: str
+    refresh_failures: list[str] = dc_field(default_factory=list)
+    resp: Any = None
+    wanted: list[str] = dc_field(default_factory=list)
+    pages: list[str] = dc_field(default_factory=list)
+    targets: list[str] = dc_field(default_factory=list)
+    refused: str = ""
+    held: Any = None                 # the guardrail behind `refused`
+    errors: list[str] = dc_field(default_factory=list)
+
+
+@dataclass
+class _StateRun:
+    """One server-owned-field check: the captured write and the field to tamper,
+    then the control and tamper writes, the state reads around them, the
+    write-back, and what was left behind or never answered. One per call."""
+    exchange: HttpExchange
+    fields: dict
+    kind: str
+    cand: _Field
+    method: str
+    url: str
+    headers: dict
+    read_headers: dict
     label: str
-    value: object = None
-    resp: object = None
-    status: int | None = None
-    echo: dict | None = None
-    claims: dict = dc_field(default_factory=dict)
-    item: str = ""
-    read: object = None
-    obj: dict | None = None
-    created: bool = False
-    removed: bool | None = None
-    error: str = ""
-    strong: list = dc_field(default_factory=list)   # the effect took hold
-    weak: list = dc_field(default_factory=list)     # accepted, echoed, not shown stored
+    stateful: bool
+    on_item: bool
+    session: dict
+    ckey: str | None
+    ctl: _Obs
+    refresh_failures: list[str] = dc_field(default_factory=list)
+    errors: list[str] = dc_field(default_factory=list)
+    leftovers: list[str] = dc_field(default_factory=list)   # created objects whose removal was not verified
+    tries: list[_Obs] = dc_field(default_factory=list)
+    before: Any = None
+    after: Any = None
+    restored: bool | None = None
+    refused_by_gate: str = ""
+    held: Any = None                 # the guardrail behind `refused_by_gate`
+    alt: Any = None                  # encoding_parity.Retry, when other encodings were tried
 
-    @property
-    def ok(self) -> bool:
-        return self.status is not None and 200 <= self.status < 300
 
-    @property
-    def refused(self) -> bool:
-        return self.status is not None and self.status >= 400
+@dataclass
+class _StateReport:
+    """What a server-owned-field verdict reports whatever its status: the writes
+    sent (evidence), the cleanup line, the artifacts, and the first tamper that
+    took hold. One per verdict."""
+    name: str
+    cleanup: str
+    evidence: str
+    artifacts: dict
+    hit: _Obs | None
+
+    def result(self, status, summary, confidence=0.0, extra="", attack=None):
+        return ValidationResult(
+            self.name, status, "business_logic", confidence=confidence,
+            summary=summary + self.cleanup, evidence=self.evidence + (" " + extra if extra else "")
+        ).with_artifacts(attack=attack.resp if attack is not None else None, **self.artifacts)
 
 
 class ClientTrustValidator(Validator):
     name = "client_trust"
+
+    @classmethod
+    def readiness(cls, q):
+        # The tamper is a write and a granted plan/membership may
+        # have no undo, so the drive needs explicit mutating permission too.
+        if q.method not in {"POST", "PUT", "PATCH"}:
+            return Refusal("unsupported", "unsupported_method",
+                           "client-trust tampers a captured POST/PUT/PATCH write")
+        if not has_trust_shape(q.exchange):
+            return Refusal("unsupported", "no_trust_field",
+                           "the captured body has no server-owned field to tamper")
+        refusal = needs_writes(q, "client-trust tampers require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        q.mechanism = "client_trust.tamper"
+        return None
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("client_trust", "business", "client-side", "price",
+                                           "excessive trust", "logic_flaw"))
     finding_classes = {
         "business_logic", "business logic", "business logic vulnerability",
         "client_side_controls", "client-side controls", "excessive trust",
@@ -506,7 +403,7 @@ class ClientTrustValidator(Validator):
         return has_trust_shape(exchange)
 
     async def _send(self, client, method, url, headers, body):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await client.request(method, url, headers=headers or None, content=body or None)
 
     def _headers(self, exchange) -> dict:
@@ -517,7 +414,7 @@ class ClientTrustValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay",
                               guardrails.make("mutating_replay_off"))
         fields, kind = _parse(exchange.request_body or "")
@@ -540,11 +437,37 @@ class ClientTrustValidator(Validator):
         return await self._validate_state(exchange, fields, kind, found[0])
 
     async def _validate_value(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
-        """The price/amount path: a sentinel amount reflected on a summary read."""
+        """The price/amount path: a sentinel amount reflected on a summary read.
+        A driver over _value_case, _value_write, _value_reads and _value_verdict."""
+        case = self._value_case(exchange)
+        if isinstance(case, ValidationResult):
+            return case
+        try:
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+                                        follow_redirects=True, verify=False) as client:
+                rejected = await self._value_write(case, client)
+                if rejected is not None:
+                    return rejected
+                await self._value_reads(case, client)
+        except SafetyGateBlocked as e:
+            return ValidationResult(
+                self.name, "blocked", "business_logic", confidence=0.0,
+                summary=f"Client-trust check incomplete: the tampered write was refused by the "
+                        f"safety gate ({e.decision.reason}); not a negative result",
+                evidence=f"No tampered {case.vkey} write reached {exchange.url}.",
+                guardrail=refusal_guardrail(e.decision))
+        except httpx.HTTPError as e:
+            return ValidationResult(self.name, "error", "business_logic",
+                                    summary=f"request failed: {e.__class__.__name__}")
+        return self._value_verdict(case)
+
+    def _value_case(self, exchange: HttpExchange) -> "ValidationResult | _ValueCase":
+        """Scope, permission, the value field and the sentinel amount; a skip when
+        the write cannot be tampered."""
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay",
                               guardrails.make("mutating_replay_off"))
 
@@ -561,80 +484,78 @@ class ClientTrustValidator(Validator):
             sentinel += 7
         method = (exchange.method or "POST").upper()
         p = urlsplit(exchange.url)
-        origin = f"{p.scheme}://{p.netloc}"
+        return _ValueCase(exchange, fields, kind, vkey, original, sentinel, method, f"{p.scheme}://{p.netloc}")
 
-        # A read-back or token refresh that got no response is not a negative
-        # (RV-P P1): the confirming page may be the one that never answered.
-        refresh_failures: list[str] = []
-        refused, errors, held = "", [], None
-        try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                        follow_redirects=True, verify=False) as client:
-                tampered = dict(fields)
-                tampered[vkey] = str(sentinel)
-                # Refresh an in-session CSRF token if the write is token-bound.
-                ckey = next((k for k in fields if _CSRF_KEYS.search(str(k))), None)
-                if ckey is not None:
-                    tampered = await self._refresh_csrf(client, exchange, tampered, ckey, kind,
-                                                        refresh_failures)
-                resp = await self._send(client, method, exchange.url,
-                                        self._headers(exchange), _encode(tampered, kind))
-                if resp.status_code >= 400 and refresh_failures:
-                    return ValidationResult(
-                        self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
-                        summary=f"Client-trust check incomplete: the in-session CSRF token could not be "
-                                f"refreshed ({'; '.join(refresh_failures[:3])}), so the rejected write "
-                                f"(HTTP {resp.status_code}) may be the stale token; not a negative result",
-                        evidence=f"POST {exchange.url} with {vkey}={sentinel} and the captured {ckey} "
-                                 f"→ {resp.status_code}; the source page that mints a fresh {ckey} "
-                                 f"never answered.")
-                if throttled(resp.status_code):
-                    return ValidationResult(
-                        self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
-                        summary=f"Client-trust check incomplete: the tampered {vkey} write: "
-                                f"{throttled(resp.status_code)}; not a negative result")
-                if resp.status_code >= 400:
-                    return ValidationResult(
-                        self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
-                        summary=f"Tampered {vkey} write rejected (HTTP {resp.status_code}).",
-                        evidence=f"POST {exchange.url} with {vkey}={sentinel} → {resp.status_code}.")
-
-                wanted = _formats(sentinel)
-                read_headers = {k: v for k, v in self._headers(exchange).items()
-                                if k.lower() != "content-type"}
-                pages = [resp.text or ""]
-                targets = list(dict.fromkeys([str(resp.url)] + [origin + sp for sp in _SUMMARY_PATHS]))
-                for t in targets:
-                    try:
-                        rr = await self._send(client, "GET", t, read_headers, None)
-                        if throttled(rr.status_code):
-                            errors.append(f"GET {t}: {throttled(rr.status_code)}")
-                            continue
-                        pages.append(rr.text or "")
-                    except SafetyGateBlocked as e:
-                        # Nothing more can send once the gate refuses (budget, scope).
-                        refused, held = e.decision.reason, guardrails.from_authorization(e.decision)
-                        break
-                    except httpx.HTTPError as e:
-                        errors.append(f"GET {t}: {e.__class__.__name__}")
-                        continue
-        except SafetyGateBlocked as e:
+    async def _value_write(self, case: "_ValueCase", client) -> ValidationResult | None:
+        """The write with the sentinel amount (on a refreshed CSRF token when the
+        write is token-bound); a result when it was rejected, else None."""
+        exchange, fields, kind, vkey, sentinel = case.exchange, case.fields, case.kind, case.vkey, case.sentinel
+        refresh_failures = case.refresh_failures
+        tampered = dict(fields)
+        tampered[vkey] = str(sentinel)
+        # Refresh an in-session CSRF token if the write is token-bound.
+        ckey = next((k for k in fields if _CSRF_KEYS.search(str(k))), None)
+        if ckey is not None:
+            tampered = await self._refresh_csrf(client, exchange, tampered, ckey, kind,
+                                                refresh_failures)
+        resp = case.resp = await self._send(client, case.method, exchange.url,
+                                            self._headers(exchange), _encode(tampered, kind))
+        if resp.status_code >= 400 and refresh_failures:
             return ValidationResult(
-                self.name, "blocked", "business_logic", confidence=0.0, confirmed=False,
-                summary=f"Client-trust check incomplete: the tampered write was refused by the "
-                        f"safety gate ({e.decision.reason}); not a negative result",
-                evidence=f"No tampered {vkey} write reached {exchange.url}.",
-                guardrail=refusal_guardrail(e.decision))
-        except httpx.HTTPError as e:
-            return ValidationResult(self.name, "error", "business_logic",
-                                    summary=f"request failed: {e.__class__.__name__}")
+                self.name, "inconclusive", "business_logic", confidence=0.0,
+                summary=f"Client-trust check incomplete: the in-session CSRF token could not be "
+                        f"refreshed ({'; '.join(refresh_failures[:3])}), so the rejected write "
+                        f"(HTTP {resp.status_code}) may be the stale token; not a negative result",
+                evidence=f"POST {exchange.url} with {vkey}={sentinel} and the captured {ckey} "
+                         f"→ {resp.status_code}; the source page that mints a fresh {ckey} "
+                         f"never answered.")
+        if throttled(resp.status_code):
+            return ValidationResult(
+                self.name, "inconclusive", "business_logic", confidence=0.0,
+                summary=f"Client-trust check incomplete: the tampered {vkey} write: "
+                        f"{throttled(resp.status_code)}; not a negative result")
+        if resp.status_code >= 400:
+            return ValidationResult(
+                self.name, "not_confirmed", "business_logic", confidence=0.0,
+                summary=f"Tampered {vkey} write rejected (HTTP {resp.status_code}).",
+                evidence=f"POST {exchange.url} with {vkey}={sentinel} → {resp.status_code}.")
+        return None
+
+    async def _value_reads(self, case: "_ValueCase", client) -> None:
+        """Read the write's own answer page and each summary page; a read that got no
+        response is recorded (a gate refusal ends the reads)."""
+        resp = case.resp
+        case.wanted = _formats(case.sentinel)
+        read_headers = {k: v for k, v in self._headers(case.exchange).items()
+                        if k.lower() != "content-type"}
+        case.pages = [resp.text or ""]
+        case.targets = list(dict.fromkeys([str(resp.url)] + [case.origin + sp for sp in _SUMMARY_PATHS]))
+        for t in case.targets:
+            try:
+                rr = await self._send(client, "GET", t, read_headers, None)
+                if throttled(rr.status_code):
+                    case.errors.append(f"GET {t}: {throttled(rr.status_code)}")
+                    continue
+                case.pages.append(rr.text or "")
+            except SafetyGateBlocked as e:
+                # Nothing more can send once the gate refuses (budget, scope).
+                case.refused, case.held = e.decision.reason, guardrails.from_authorization(e.decision)
+                break
+            except httpx.HTTPError as e:
+                case.errors.append(f"GET {t}: {e.__class__.__name__}")
+                continue
+
+    def _value_verdict(self, case: "_ValueCase") -> ValidationResult:
+        """Confirmed when a read shows the sentinel amount."""
+        vkey, sentinel, wanted, pages, refused, errors = (
+            case.vkey, case.sentinel, case.wanted, case.pages, case.refused, case.errors)
         for body in pages:
             if wanted[0] in body:  # the $DDD.CC rendering of the sentinel
                 return ValidationResult(
-                    self.name, "confirmed", "business_logic", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "business_logic", confidence=0.9,
                     summary=(f"Excessive trust in client-side controls confirmed: the server accepted a "
                              f"client-supplied {vkey} and reflected it back on an independent read."),
-                    evidence=(f"The captured request set {vkey}={original}; replaying it with "
+                    evidence=(f"The captured request set {vkey}={case.original}; replaying it with "
                               f"{vkey}={sentinel} caused the summary to show the attacker-chosen amount "
                               f"(${wanted[0]}). The server trusts the client value instead of its own "
                               f"authoritative price. No checkout/purchase was performed."))
@@ -642,15 +563,15 @@ class ClientTrustValidator(Validator):
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
-                summary=f"Client-trust check incomplete: {len(targets) - answered} of {len(targets)} "
+                self.name, "inconclusive", "business_logic", confidence=0.0,
+                summary=f"Client-trust check incomplete: {len(case.targets) - answered} of {len(case.targets)} "
                         f"read-back(s) got no response ({why}); not a negative result",
-                evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {resp.status_code}); "
+                evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {case.resp.status_code}); "
                          f"{answered} answered read-back(s) did not show ${wanted[0]}, but a page "
                          f"that never answered cannot show it.",
-                guardrail=held.to_dict() if held else None)
+                guardrail=case.held.to_dict() if case.held else None)
         return ValidationResult(
-            self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "business_logic", confidence=0.0,
             summary=f"Server did not reflect the tampered {vkey}; it appears to own the value.",
             evidence=f"Set {vkey}={sentinel} but ${wanted[0]} was not shown on re-read -- the server "
                      f"likely re-derives its own authoritative amount.")
@@ -660,133 +581,135 @@ class ClientTrustValidator(Validator):
     async def _validate_state(self, exchange: HttpExchange, fields: dict, kind: str,
                               cand: _Field) -> ValidationResult:
         """Control, then tamper `cand` with each adversarial value; confirm only on
-        an accepted tamper whose effect an independent read or a reissued token shows."""
+        an accepted tamper whose effect an independent read or a reissued token shows.
+        A driver over _state_write, _state_tampers and _state_verdict."""
         method = (exchange.method or "POST").upper()
         url = exchange.url
         headers = self._headers(exchange)
-        read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        label = _LABEL[cand.family]
-        stateful = cand.family in _STATEFUL
-        on_item = method in ("PUT", "PATCH") or _ends_with_id(url)
-        session = _claims_in(v for k, v in headers.items() if k.lower() in ("authorization", "cookie"))
-        ckey = next((k for k in fields if _CSRF_KEYS.search(str(k))), None)
-        refresh_failures: list[str] = []
-        errors: list[str] = []
-        leftovers: list[str] = []     # objects a probe created whose removal was not verified
-        ctl = _Obs("control", cand.original)
-        tries: list[_Obs] = []
-        before = after = None
-        restored: bool | None = None
-        refused_by_gate, alt, held = "", None, None
-
-        async def read(client, target):
-            try:
-                rr = await self._send(client, "GET", target, read_headers, None)
-            except httpx.HTTPError as e:
-                errors.append(f"GET {target}: {e.__class__.__name__}")
-                return None, None
-            return rr, (_unwrap(_json(rr.text)) if 200 <= rr.status_code < 300 else None)
-
-        async def remove(client, target) -> bool:
-            try:
-                rd = await self._send(client, "DELETE", target, read_headers, None)
-            except httpx.HTTPError as e:
-                errors.append(f"DELETE {target}: {e.__class__.__name__}")
-                return False
-            if rd.status_code >= 400 and rd.status_code not in (404, 410):
-                return False
-            check, _ = await read(client, target)
-            return _gone(check)
-
-        async def write(client, body_fields: dict, obs: _Obs, enc_kind: str | None = None):
-            if ckey is not None:
-                body_fields = await self._refresh_csrf(client, exchange, body_fields, ckey, kind,
-                                                       refresh_failures)
-            enc = body_encoding.encode(body_fields, enc_kind or kind)
-            try:
-                resp = await self._send(client, method, url, headers if enc_kind is None else
-                                        body_encoding.with_content_type(headers, enc), enc.body)
-            except httpx.HTTPError as e:
-                obs.error = f"{method} {url}: {e.__class__.__name__}"
-                errors.append(obs.error)
-                return
-            if throttled(resp.status_code):   # FIX-429: the rate limiter answered, not the application
-                obs.error = f"{method} {url}: {throttled(resp.status_code)}"
-                errors.append(obs.error)
-                return
-            obs.resp, obs.status = resp, resp.status_code
-            obs.echo = _unwrap(_json(resp.text))
-            obs.claims = _claims_in([resp.text or ""] + [v for k, v in resp.headers.multi_items()
-                                                         if k.lower() in ("set-cookie", "authorization")])
-            if not obs.ok:
-                return
-            if on_item:
-                obs.item = url
-            elif method == "POST":
-                loc, oid = resp.headers.get("location"), _created_id(obs.echo)
-                obs.item = urljoin(url, loc) if loc else _item_url(url, oid) if oid else ""
-                obs.created = bool(obs.item)
-                if not obs.item and resp.status_code == 201:
-                    leftovers.append(f"{url} (HTTP 201 named no id to delete it by)")
-            if obs.item:
-                obs.read, obs.obj = await read(client, obs.item)
-            if obs.created:
-                obs.removed = await remove(client, obs.item)
-                if not obs.removed:
-                    leftovers.append(obs.item)
-
-        async def state(client):
-            _, obj = await read(client, url)
-            return _authority_state(obj) if isinstance(obj, dict) else None
-
+        run = _StateRun(
+            exchange, fields, kind, cand, method, url, headers,
+            read_headers={k: v for k, v in headers.items() if k.lower() != "content-type"},
+            label=_LABEL[cand.family], stateful=cand.family in _STATEFUL,
+            on_item=method in ("PUT", "PATCH") or _ends_with_id(url),
+            session=_claims_in(v for k, v in headers.items() if k.lower() in ("authorization", "cookie")),
+            ckey=next((k for k in fields if _CSRF_KEYS.search(str(k))), None),
+            ctl=_Obs("control", cand.original))
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
-                await write(client, dict(fields), ctl)
+                await self._state_write(run, client, dict(fields), run.ctl)
                 # A usable baseline: a payment control the server refuses (the legitimate
                 # payment fails), any other control it accepts, and nothing left behind
                 # that a tamper could collide with. Anything else is reported below.
+                ctl = run.ctl
                 usable = (not ctl.error and ctl.status is not None
                           and (ctl.refused if cand.family == "payment" else ctl.ok)
                           and not (ctl.created and not ctl.removed))
                 if usable:
-                    if stateful and not on_item:
-                        before = await state(client)
-                    for value in cand.tampers:
-                        obs = _Obs("tamper", value)
-                        await write(client, _with(fields, cand.path, value), obs)
-                        tries.append(obs)
-                        if obs.created and not obs.removed:
-                            break
-                        obs.strong, obs.weak = self._evidence(cand, obs, ctl, session, None, None)
-                        if obs.ok and (stateful or obs.strong):
-                            break
-                    accepted = [t for t in tries if t.ok]
-                    if stateful and accepted and not on_item and before is not None:
-                        after = await state(client)
-                        last = accepted[-1]
-                        last.strong, last.weak = self._evidence(cand, last, ctl, session, before, after)
-                    if encoding_parity.state_retry_applies(self, cand, ctl, tries, stateful, on_item,
-                                                           errors, refresh_failures):
-                        alt = await encoding_parity.retry_state(self, client, write, cand, fields, kind, ctl,
-                                                                tries, session, on_item, get_default_gate(),
-                                                                method, url)
-                    if on_item and (accepted or (alt is not None and alt.wrote)):
-                        restored = await self._write_back(client, write, read, fields, cand, url)
+                    await self._state_tampers(run, client)
         except SafetyGateBlocked as e:
-            refused_by_gate, held = e.decision.reason, guardrails.from_authorization(e.decision)
+            run.refused_by_gate, run.held = e.decision.reason, guardrails.from_authorization(e.decision)
         except httpx.HTTPError as e:
-            errors.append(f"{e.__class__.__name__}")
-        return attach_guardrail(encoding_parity.state_result(self, alt, [exchange, cand, label, ctl, tries, leftovers, restored,
-                                                        errors, refresh_failures, refused_by_gate, stateful,
-                                                        on_item]), held)
+            run.errors.append(f"{e.__class__.__name__}")
+        return attach_guardrail(encoding_parity.state_result(self, run), run.held)
 
-    async def _write_back(self, client, write, read, fields, cand, url) -> bool | None:
+    async def _state_tampers(self, run: "_StateRun", client) -> None:
+        """Each tamper in turn (a state read before and after for a stateful field
+        written to a collection), then the write-back of an updated object."""
+        cand, fields, ctl = run.cand, run.fields, run.ctl
+        if run.stateful and not run.on_item:
+            run.before = await self._state_snapshot(run, client)
+        for value in cand.tampers:
+            obs = _Obs("tamper", value)
+            await self._state_write(run, client, _with(fields, cand.path, value), obs)
+            run.tries.append(obs)
+            if obs.created and not obs.removed:
+                break
+            obs.strong, obs.weak = self._evidence(cand, obs, ctl, run.session, None, None)
+            if obs.ok and (run.stateful or obs.strong):
+                break
+        accepted = [t for t in run.tries if t.ok]
+        if run.stateful and accepted and not run.on_item and run.before is not None:
+            run.after = await self._state_snapshot(run, client)
+            last = accepted[-1]
+            last.strong, last.weak = self._evidence(cand, last, ctl, run.session, run.before, run.after)
+        if encoding_parity.state_retry_applies(self, run):
+            run.alt = await encoding_parity.retry_state(self, client, run)
+        if run.on_item and (accepted or (run.alt is not None and run.alt.wrote)):
+            run.restored = await self._write_back(run, client)
+
+    async def _state_read(self, run: "_StateRun", client, target):
+        try:
+            rr = await self._send(client, "GET", target, run.read_headers, None)
+        except httpx.HTTPError as e:
+            run.errors.append(f"GET {target}: {e.__class__.__name__}")
+            return None, None
+        return rr, (_unwrap(_json(rr.text)) if 200 <= rr.status_code < 300 else None)
+
+    async def _state_remove(self, run: "_StateRun", client, target) -> bool:
+        try:
+            rd = await self._send(client, "DELETE", target, run.read_headers, None)
+        except httpx.HTTPError as e:
+            run.errors.append(f"DELETE {target}: {e.__class__.__name__}")
+            return False
+        if rd.status_code >= 400 and rd.status_code not in (404, 410):
+            return False
+        check, _ = await self._state_read(run, client, target)
+        return _gone(check)
+
+    async def _state_write(self, run: "_StateRun", client, body_fields: dict, obs: _Obs,
+                           enc_kind: str | None = None):
+        """One write of `body_fields`, recorded on `obs`: its answer, the object it
+        created or updated and that object's read-back; a created object is removed.
+        `enc_kind` sends it in another body encoding than the captured one."""
+        method, url = run.method, run.url
+        if run.ckey is not None:
+            body_fields = await self._refresh_csrf(client, run.exchange, body_fields, run.ckey, run.kind,
+                                                   run.refresh_failures)
+        try:
+            enc = body_encoding.encode(body_fields, enc_kind or run.kind)
+            resp = await self._send(client, method, url, run.headers if enc_kind is None else
+                                    body_encoding.with_content_type(run.headers, enc), enc.body)
+        except httpx.HTTPError as e:
+            obs.error = f"{method} {url}: {e.__class__.__name__}"
+            run.errors.append(obs.error)
+            return
+        if throttled(resp.status_code):   # the rate limiter answered, not the application
+            obs.error = f"{method} {url}: {throttled(resp.status_code)}"
+            run.errors.append(obs.error)
+            return
+        obs.resp, obs.status = resp, resp.status_code
+        obs.echo = response_doc(resp.text)
+        obs.claims = _claims_in([resp.text or ""] + [v for k, v in resp.headers.multi_items()
+                                                     if k.lower() in ("set-cookie", "authorization")])
+        if not obs.ok:
+            return
+        if run.on_item:
+            obs.item = url
+        elif method == "POST":
+            loc, oid = resp.headers.get("location"), _created_id(obs.echo)
+            obs.item = urljoin(url, loc) if loc else _item_url(url, oid) if oid else ""
+            obs.created = bool(obs.item)
+            if not obs.item and resp.status_code == 201:
+                run.leftovers.append(f"{url} (HTTP 201 named no id to delete it by)")
+        if obs.item:
+            obs.read, obs.obj = await self._state_read(run, client, obs.item)
+        if obs.created:
+            obs.removed = await self._state_remove(run, client, obs.item)
+            if not obs.removed:
+                run.leftovers.append(obs.item)
+
+    async def _state_snapshot(self, run: "_StateRun", client):
+        _, obj = await self._state_read(run, client, run.url)
+        return _authority_state(obj) if isinstance(obj, dict) else None
+
+    async def _write_back(self, run: "_StateRun", client) -> bool | None:
         """Re-send the untampered body to an updated object; True when the read-back
         shows the original value again, None when nothing could read it."""
+        cand = run.cand
         obs = _Obs("restore", cand.original)
-        await write(client, dict(fields), obs)
-        _, obj = await read(client, url)
+        await self._state_write(run, client, dict(run.fields), obs)
+        _, obj = await self._state_read(run, client, run.url)
         if obj is None:
             return None
         found, stored = _leaf(obj, cand.path)
@@ -848,12 +771,9 @@ class ClientTrustValidator(Validator):
                     strong.append(f"the read-back shows a changed standing ({'; '.join(el[:3])})")
         # A changed total: a negative amount after a quantity tamper.
         if cand.family == "quantity":
-            for src in (t.obj, t.echo):
-                neg = {p: v for p, v in _money(src).items() if v < 0}
-                if neg:
-                    p, v = next(iter(neg.items()))
-                    strong.append(f"the server computed a negative amount ({p}={v})")
-                    break
+            neg = negative_amount(t.obj) or negative_amount(t.echo)
+            if neg:
+                strong.append(neg)
         # A discount for a code that does not exist, or a total below the control's.
         if cand.family == "coupon":
             disc = _discounts(t.obj) or _discounts(t.echo)
@@ -866,17 +786,26 @@ class ClientTrustValidator(Validator):
                 strong.append(f"the total fell below the control's ({lower[0]}: "
                               f"{m_c[lower[0]]} -> {m_t[lower[0]]})")
         if not strong and not weak and cand.family != "payment" and t.echo is not None:
-            found, echoed = _leaf(t.echo, cand.path)
-            if found and _same(echoed, value):
-                weak.append(f"the response echoed {key}={echoed!r}, but no independent read showed it stored")
+            echo = echoed(t.echo, cand.path, key, value)
+            if echo:
+                weak.append(echo)
         return list(dict.fromkeys(strong)), list(dict.fromkeys(weak))
 
-    def _state_verdict(self, exchange, cand, label, ctl, tries, leftovers, restored, errors,
-                       refresh_failures, refused_by_gate, stateful, on_item) -> ValidationResult:
+    def _state_verdict(self, run: "_StateRun") -> ValidationResult:
+        """The server-owned-field verdict: a driver over _state_report (what was sent
+        and left behind), _state_decided (a confirmation, a refused or unusable
+        control) and _state_undecided (a lead, an incomplete or a held result)."""
+        report = self._state_report(run)
+        decided = self._state_decided(run, report)
+        return decided if decided is not None else self._state_undecided(run, report)
+
+    def _state_report(self, run: "_StateRun") -> "_StateReport":
+        """The writes sent, the cleanup line, the first tamper that took hold and the artifacts."""
+        exchange, cand, ctl, tries, leftovers, restored = (
+            run.exchange, run.cand, run.ctl, run.tries, run.leftovers, run.restored)
         method = (exchange.method or "POST").upper()
         path = urlsplit(exchange.url).path or "/"
         key = cand.key
-        fc = "business_logic"
         sent = [f"control {key}={cand.original!r} -> " + (f"HTTP {ctl.status}" if ctl.status is not None
                                                           else ctl.error or "not sent")]
         sent += [f"{key}={t.value!r} -> " + (f"HTTP {t.status}" if t.status is not None else t.error or "no answer")
@@ -894,21 +823,21 @@ class ClientTrustValidator(Validator):
             cleanup += f" The object was written back to {key}={cand.original!r} and the read-back verified it."
         elif restored is False:
             cleanup += f" RESTORE FAILED: the write-back of {key}={cand.original!r} did not read back."
-        elif on_item and any(t.ok for t in tries):
+        elif run.on_item and any(t.ok for t in tries):
             cleanup += f" The write-back of {key}={cand.original!r} was sent but no read could verify it."
         hit = next((t for t in tries if t.strong), None)
-        if hit is not None and stateful and not on_item:
+        if hit is not None and run.stateful and not run.on_item:
             cleanup += (" The accepted tamper changed the principal's standing and this leg knows no "
                         "route to undo it; an operator must revert it.")
         evidence = f"{method} {path}: " + "; ".join(sent) + "."
         artifacts = dict(baseline=ctl.resp, controls=[o.read for o in [ctl] + tries if o.read is not None])
+        return _StateReport(self.name, cleanup, evidence, artifacts, hit)
 
-        def result(status, summary, confidence=0.0, extra="", attack=None):
-            return ValidationResult(
-                self.name, status, fc, confidence=confidence, confirmed=status == "confirmed",
-                summary=summary + cleanup, evidence=evidence + (" " + extra if extra else "")
-            ).with_artifacts(attack=attack.resp if attack is not None else None, **artifacts)
-
+    def _state_decided(self, run: "_StateRun", report: "_StateReport") -> ValidationResult | None:
+        """A gate refusal before any tamper, a tamper that took hold, or a control
+        that leaves the tampers undecidable; else None."""
+        cand, ctl, tries, refused_by_gate = run.cand, run.ctl, run.tries, run.refused_by_gate
+        key, label, hit, result = cand.key, run.label, report.hit, report.result
         if refused_by_gate and not tries:
             return result("blocked", f"Client-trust check incomplete: the safety gate refused a write "
                                      f"({refused_by_gate}); not a negative result")
@@ -937,6 +866,7 @@ class ClientTrustValidator(Validator):
                           f"accepted (HTTP {ctl.status}), so an accepted unpaid {key} would prove nothing; "
                           f"no payment-source tamper was sent")
         if cand.family != "payment" and not ctl.ok:
+            refresh_failures = run.refresh_failures
             why = (f" (the in-session CSRF token could not be refreshed: {'; '.join(refresh_failures[:2])})"
                    if refresh_failures else "")
             return result("inconclusive",
@@ -946,6 +876,14 @@ class ClientTrustValidator(Validator):
         if not tries:
             return result("inconclusive", f"Client-trust check not decided: the untampered control "
                                           f"returned HTTP {ctl.status}; no tamper was sent")
+        return None
+
+    def _state_undecided(self, run: "_StateRun", report: "_StateReport") -> ValidationResult:
+        """Tampers were sent and none took hold: a lead, an incomplete check, or the
+        server holding its own value."""
+        cand, tries, errors, refresh_failures, refused_by_gate = (
+            run.cand, run.tries, run.errors, run.refresh_failures, run.refused_by_gate)
+        key, label, on_item, result = cand.key, run.label, run.on_item, report.result
         lead = next((t for t in tries if t.weak), None)
         if lead is not None:
             return result("supported",
@@ -993,7 +931,7 @@ class ClientTrustValidator(Validator):
 
         try:
             found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select,
-                                            failures=failures)
+                                            failures=failures, run=self.run_context)
             if found is not None:
                 tok = next((fld.value for fld in found.form.fields
                             if _CSRF_KEYS.search(fld.name or "") and fld.value), None)
@@ -1002,6 +940,6 @@ class ClientTrustValidator(Validator):
                     return out
         except SafetyGateBlocked as e:
             failures.append(f"GET {exchange.url}: refused ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in failures
             failures.append(f"GET {exchange.url}: {e.__class__.__name__}")
         return fields

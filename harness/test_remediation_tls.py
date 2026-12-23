@@ -1,4 +1,4 @@
-"""R06 trust controls: client factory spies and in-memory TLS, no sockets.
+"""TLS trust controls: client factory spies and in-memory TLS, no sockets.
 
 The appended certificates/key are public synthetic fixtures, not credentials.
 They are deliberately fixed so test execution only needs the Python stdlib.

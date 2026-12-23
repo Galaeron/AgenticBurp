@@ -1,4 +1,4 @@
-"""OPS-5: per-engagement stores, close-with-export, and the optional retention TTL.
+"""per-engagement stores, close-with-export, and the optional retention TTL.
 
 Caller-level: the server's POST /engagements/close route, the
 data_maintenance CLI, and the store's own select/close/retention entry
@@ -8,7 +8,6 @@ off, closing one engagement also removes the other's data.
 """
 import contextlib
 import hashlib
-import importlib
 import io
 import json
 import os
@@ -21,8 +20,9 @@ from unittest import mock
 
 import yaml
 
-from harness import data_maintenance, store
+from harness import data_maintenance, data_maintenance_cli, store, store_layout, store_maintenance
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _A, _B = "acme-2026", "globex-2026"
 _URL_A = "https://a.example/api/1"
@@ -155,16 +155,15 @@ class CloseRouteTests(_StoreFixture):
 
     def setUp(self):
         super().setUp()
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
         self.assertIsNone(self.server._BEARER_TOKEN,
                           "test env must have no operator auth_token/HARNESS_BEARER_TOKEN set")
         self.assertFalse(self.server._WIPE_ENDPOINT_ENABLED, "server.enable_wipe_endpoint must ship false")
         self.token = self.server._mutation_token()
         self.server._WIPE_ENDPOINT_ENABLED = True
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         self.server._WIPE_ENDPOINT_ENABLED = False
@@ -222,10 +221,10 @@ class CloseRouteTests(_StoreFixture):
         # Force the separation off: every engagement maps to one directory and
         # the ownership manifest is not checked. The same close then removes
         # B's data too, which the test above would catch.
-        with mock.patch.object(store, "engagement_store_key", lambda engagement_id: "shared-store"), \
-                mock.patch.object(store, "_claim_engagement_dir",
+        with mock.patch.object(store_layout, "engagement_store_key", lambda engagement_id: "shared-store"), \
+                mock.patch.object(store_layout, "_claim_engagement_dir",
                                   lambda directory, engagement_id: directory.mkdir(parents=True, exist_ok=True)), \
-                mock.patch.object(store, "_manifest_engagement", lambda directory: _A):
+                mock.patch.object(store_layout, "_manifest_engagement", lambda directory: _A):
             self._seed_two_engagements()
             self.assertEqual(self._findings_in(_B, _URL_B), 1)
             resp = self._close(_A, _A)
@@ -351,7 +350,7 @@ class CrossProcessAndRecoveryTests(_StoreFixture):
                 raise PermissionError("locked")
             return real(engagement_id, **kwargs)
 
-        with mock.patch.object(store, "close_engagement", flaky):
+        with mock.patch.object(store_maintenance, "close_engagement", flaky):
             result = store.apply_engagement_retention(30, apply=True)
         self.assertEqual(result["failed"], [{"engagement_id": _A, "error_type": "PermissionError"}])
         self.assertEqual([receipt["engagement_id"] for receipt in result["closed"]], [_B])
@@ -374,7 +373,7 @@ class CloseCliTests(_StoreFixture):
     def _main(self, *argv) -> tuple[int, dict]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = data_maintenance.main(list(argv))
+            code = data_maintenance_cli.main(list(argv))
         return code, json.loads(out.getvalue())
 
     def test_cli_close_requires_the_repeated_id(self):

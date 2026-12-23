@@ -1,10 +1,9 @@
 """Tests for the verbose-error / stack-trace / debug-info detector."""
 import unittest
 
+from harness.error_disclosure import scan_exchange
 from harness.models import HttpExchange
-from harness.validators.verbose_error_validator import (
-    scan_exchange, findings_from_exchange, extract_disclosed_paths,
-)
+from harness.validators.verbose_error_validator import findings_from_exchange, extract_disclosed_paths
 
 
 def _ex(body="", status=200, headers=None):
@@ -72,6 +71,8 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertTrue(findings[0].confirmed)
         self.assertEqual(findings[0].vulnerability_class, "verbose_error_disclosure")
+        # Confirmed through the one writer, which names the leg.
+        self.assertEqual(findings[0].confirmed_by_leg, "verbose_error_validator")
 
     def test_no_finding_for_clean_response(self):
         findings = findings_from_exchange(_ex('{"ok": true}'))

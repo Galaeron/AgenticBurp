@@ -1,4 +1,4 @@
-"""SEC-1: a -cloud/:cloud model is refused in every slot unless
+"""A -cloud/:cloud model is refused in every slot unless
 ollama.allow_cloud_models opts in, before any model call, and the run manifest
 records the egress state.
 
@@ -7,6 +7,7 @@ allow_cloud_models: true) reaches the model / the analysis, and a local model
 is never refused.
 """
 import asyncio
+import contextlib
 import copy
 import shutil
 import tempfile
@@ -17,10 +18,12 @@ from unittest.mock import AsyncMock, patch
 import yaml
 
 from harness import model_egress
+from harness.config_model import refresh_settings
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, OllamaCloudModelRefusedError, backend_options
 from harness.run_manifest import RunManifest
 from harness.test_ollama_context_window import FakeOllama, _FreshBreaker, _install
+from harness.testing_fixtures.server_app import make_app, server_of, set_section
 
 _HARNESS = Path(__file__).resolve().parent
 CLOUD = "gpt-oss:120b-cloud"
@@ -58,7 +61,6 @@ class DefaultConfigTests(unittest.TestCase):
                                 ("coordinator", {"cloud_primary": True}),
                                 ("coordinator", {"cloud_reasoning": True}),
                                 ("agent_defaults", {"model": CLOUD}),
-                                ("critique", {"model": CLOUD}),
                                 ("surface_prioritization", {"model": CLOUD}),
                                 ("writeups", {"model": CLOUD})):
             with self.subTest(section=section, values=values):
@@ -76,10 +78,16 @@ class DefaultConfigTests(unittest.TestCase):
             model_egress.refuse_cloud_models(cfg, {"xss": CLOUD})
 
     def test_a_role_on_another_provider_is_not_an_ollama_slot(self):
-        cfg = _with(_default_config(), critique={"model": CLOUD, "provider": "anthropic"})
+        cfg = _with(_default_config(), coordinator={"model": CLOUD, "provider": "anthropic"})
         state = model_egress.refuse_cloud_models(cfg)
         self.assertFalse(state["refused"])
-        self.assertIn("critique", state["remote_providers"])
+        self.assertEqual(state["remote_providers"], ["coordinator"])
+
+    def test_a_removed_critique_section_is_no_slot(self):
+        # There is no critique pass: a leftover `critique.model` sends nothing.
+        cfg = _with(_default_config(), critique={"model": CLOUD})
+        state = model_egress.refuse_cloud_models(cfg)
+        self.assertEqual((state["cloud_slots"], state["refused"]), ([], False))
 
     def test_opt_in_accepts_and_records_egress(self):
         # NEGATIVE CONTROL for the refusals above: the same slot with the opt-in.
@@ -90,13 +98,17 @@ class DefaultConfigTests(unittest.TestCase):
         self.assertEqual(state["cloud_slots"], [{"slot": "agent_defaults.model", "model": CLOUD}])
 
     def test_a_quoted_opt_in_is_invalid_not_true(self):
+        from harness.config_model import ConfigError
         cfg = _with(_default_config(), allow="true", agent_defaults={"model": CLOUD})
-        with self.assertRaises(ValueError):
+        # Negative control: a dict read takes the quoted "true" as an opt-in.
+        self.assertTrue(bool(cfg["ollama"]["allow_cloud_models"]))
+        # The typed config refuses it everywhere it is read, the egress record too.
+        with self.assertRaises(ConfigError):
             model_egress.refuse_cloud_models(cfg)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ConfigError):
             OllamaClient(base_url="http://fake-ollama:11434", **backend_options(cfg["ollama"]))
-        state = model_egress.egress_state(cfg)
-        self.assertEqual((state["refused"], state.get("allow_cloud_models_invalid")), (True, True))
+        with self.assertRaises(ConfigError):
+            model_egress.egress_state(cfg)
 
 
 class ClientGuardTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
@@ -211,37 +223,44 @@ class RunStartRefusalTests(_FreshBreaker, unittest.TestCase):
 
 
 class ServerRefusalTests(_FreshBreaker, unittest.TestCase):
-    """SEC-1 at the API: the default config with a cloud model in a slot gets
+    """The cloud-slot refusal at the API: the default config with a cloud model in a slot gets
     409 with the refusal reason from /analyze and /engagement/{host}/investigate,
     never a generic 500, and no request reaches the model server."""
 
     def setUp(self):
         super().setUp()
-        import importlib
         from fastapi.testclient import TestClient
         from harness import store
-        import harness.server as server_module
         tmp = tempfile.mkdtemp(prefix="model_egress_server_")
         self.addCleanup(shutil.rmtree, tmp, True)
         self.addCleanup(setattr, store, "_DB_PATH", store._DB_PATH)
         store._DB_PATH = Path(tmp) / "state.db"
-        importlib.reload(server_module)
-        self.server = server_module
-        server_module.config["runs"] = {"output_dir": tmp, "cache_namespace": "test-isolated"}
-        server_module.orchestrator.allowed_hosts = ["shop.test"]
+        srv = server_of(make_app())
+        self.server = srv
+        set_section(srv, "runs", {"output_dir": tmp, "cache_namespace": "test-isolated"})
+        srv.orchestrator.allowed_hosts = ["shop.test"]
         self.fake = FakeOllama(prompt_eval_count=10)
         _install(self, self.fake)
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
-        self.assertFalse(server_module.orchestrator.config["ollama"].get("allow_cloud_models"),
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
+        self.assertFalse(srv.orchestrator.config["ollama"].get("allow_cloud_models"),
                          "the shipped default refuses cloud models")
 
+    @contextlib.contextmanager
     def _cloud_slot(self):
-        return patch.dict(self.server.orchestrator.config["agent_defaults"], {"model": CLOUD})
+        # The run-start checks read the orchestrator's typed settings: re-parse
+        # them after changing the dict, and again after restoring it.
+        orch = self.server.orchestrator
+        try:
+            with patch.dict(orch.config["agent_defaults"], {"model": CLOUD}):
+                refresh_settings(orch)
+                yield
+        finally:
+            refresh_settings(orch)
 
     def _arm_active(self):
-        # /engagement/{host}/investigate sends target traffic, so ARC-1 admission
-        # (403 while validators.active_enabled is off) runs before the SEC-1 check.
+        # /engagement/{host}/investigate sends target traffic, so active-traffic admission
+        # (403 while validators.active_enabled is off) runs before the cloud-slot check.
         # Arm it so these tests reach the cloud-slot refusal they exercise.
         registry = self.server.orchestrator.validator_registry
         self.addCleanup(registry.set_active_enabled, registry.active_enabled)
@@ -298,11 +317,11 @@ class ManifestTests(unittest.TestCase):
                                  model_versions={"agents": agents or []})
 
     def test_opt_in_run_records_egress(self):
-        cfg = _with(_default_config(), allow=True, critique={"model": CLOUD})
+        cfg = _with(_default_config(), allow=True, writeups={"model": CLOUD})
         egress = self._start(cfg, ["qwen3:8b"]).data["model_egress"]
         self.assertEqual((egress["egress"], egress["allow_cloud_models"], egress["refused"]),
                          (True, True, False))
-        self.assertEqual(egress["cloud_slots"], [{"slot": "critique.model", "model": CLOUD}])
+        self.assertEqual(egress["cloud_slots"], [{"slot": "writeups.model", "model": CLOUD}])
 
     def test_local_run_records_no_egress(self):
         # NEGATIVE CONTROL.

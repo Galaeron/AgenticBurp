@@ -37,6 +37,8 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import ValidationResult, Validator
 from .injection_targets import replay_headers
+from .readiness import Refusal
+from .routing import LabelRule
 
 _DENIED = (401, 403)
 _SAME = 0.9
@@ -96,6 +98,14 @@ def attempts(path: str, missing: str) -> list[tuple[Attempt, Attempt]]:
     return pairs + [(address(_LOOPBACK), address(_PUBLIC))]
 
 
+def names_request_spelling_bypass(low: str) -> bool:
+    """A finding class that names the denied-read bypass access_bypass tests."""
+    text = low.replace("_", " ").replace("-", " ")
+    return "traversal" not in text and any(term in text for term in (
+        "access control bypass", "403 bypass", "401 bypass", "path normalization",
+        "path normalisation", "url rewrite", "forced browsing"))
+
+
 class AccessBypassValidator(Validator):
     name = "access_bypass"
     finding_classes = {"access_control_bypass", "access control bypass", "path normalization bypass",
@@ -104,6 +114,16 @@ class AccessBypassValidator(Validator):
     mechanism_class = "bfla"
     active = True
     effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+
+    engagement_labels = LabelRule(extra=names_request_spelling_bypass)
+
+    @classmethod
+    def readiness(cls, q):
+        if q.method != "GET" or q.path in ("", "/"):
+            return Refusal("unsupported", "unsupported_method",
+                           "only a denied GET of a path other than / is replayed")
+        q.mechanism = "access_bypass.request_spelling"
+        return None
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
         self.allowed_hosts = allowed_hosts or []
@@ -137,7 +157,7 @@ class AccessBypassValidator(Validator):
             url = urlunsplit((parts.scheme, parts.netloc, "", "", "")) + attempt.path
             if parts.query:
                 url += "?" + parts.query
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
                 TypedRequest("GET", url, headers={**base_headers, **dict(attempt.headers)}),
                 capability=self.name, session_ref=session_ref, case_ref=case_ref, max_redirects=0)
@@ -189,7 +209,7 @@ class AccessBypassValidator(Validator):
                     f"GET {exchange.url} is denied (HTTP {denied.status}) but the same principal reads it "
                     f"through {shown} ({attack.label}): HTTP {hit.status}, {len(hit.body or '')} bytes, "
                     f"the content identity {ref_name!r} is allowed to read.",
-                    confirmed=True, confidence=0.95, severity="high",
+                    confidence=0.95, severity="high",
                     evidence=f"Denied at the plain path; served twice through the {attack.label}; matches the "
                              f"allowed identity's answer; the control "
                              f"({control.path if not attack.headers else control.headers[0][1]}) answered "

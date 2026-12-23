@@ -26,7 +26,7 @@ class NoRunTests(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertFalse(res.confirmed)
         self.assertNotEqual(res.status, "not_confirmed")
-        self.assertIn("outside a run", res.summary)
+        self.assertIn("nothing was sent", res.summary)
 
 
 if __name__ == "__main__":

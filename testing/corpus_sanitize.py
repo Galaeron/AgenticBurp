@@ -1,4 +1,4 @@
-"""Corpus ground-truth contamination audit + sanitizer (PR-13 / from PR-2).
+"""Corpus ground-truth contamination audit + sanitizer.
 
 Why this exists: a path-traversal exploit exchange can legitimately disclose a
 target's own source in its response body -- a real attacker would see exactly
@@ -7,8 +7,8 @@ a production app would never ship: inline ``# BUG:`` comments naming each
 endpoint's planted vulnerability, or references to an ``ANSWER_KEY``. When the
 harness analyses such a corpus, the detector model reads that one response and
 thereby sees the answer key for the WHOLE app -- train-on-the-test contamination
-that inflates recall on the other exchanges (the PixelMart TP10 case the PR-2
-label-seeding surfaced; VERIFIED 19 marker hits in that corpus, 0 in DVWA/WebGoat).
+that inflates recall on the other exchanges (the PixelMart TP10 case label
+seeding surfaced; VERIFIED 19 marker hits in that corpus, 0 in DVWA/WebGoat).
 
 This module (a) AUDITS a corpus for such annotations and (b) SANITIZES a response
 body by removing ONLY the annotations while preserving the realistic disclosure

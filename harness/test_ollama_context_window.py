@@ -22,13 +22,14 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 import harness.ollama_client as mod
+from harness import ollama_client_context
 from harness.ollama_client import (
     ESTIMATED_LARGEST_PROMPT_TOKENS,
     OllamaClient,
     OllamaContextTruncatedError,
     context_overflow,
     is_cloud_model,
-    model_stage,
+    staged,
     recommended_num_ctx,
 )
 
@@ -158,10 +159,9 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
     async def test_r3_shaped_cut_prompt_is_counted_and_not_returned(self):
         fake = FakeOllama(prompt_eval_count=2051, eval_count=600, loaded={"qwen3:8b": 4096})
         client = self._client(fake)
-        with model_stage("critique"):
-            with self.assertRaises(OllamaContextTruncatedError) as ctx:
-                await client.chat_json_metered(model="qwen3:8b", system_prompt="s",
-                                               user_prompt=LONG_PROMPT)
+        with self.assertRaises(OllamaContextTruncatedError) as ctx:
+            await staged(client, "critique").chat_json_metered(model="qwen3:8b", system_prompt="s",
+                                           user_prompt=LONG_PROMPT)
         err = ctx.exception
         self.assertEqual((err.kind, err.window, err.window_source), ("prompt", 4096, "api_ps"))
         self.assertIn("ollama.num_ctx: 16384", str(err))
@@ -226,7 +226,7 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
             with self.subTest(num_ctx=num_ctx):
                 fake = FakeOllama(prompt_eval_count=9000, eval_count=4000,
                                   loaded={"qwen3:8b": 4096})
-                # SEC-1: a cloud model is refused unless the client opts in.
+                # A cloud model is refused unless the client opts in.
                 client = self._client(fake, num_ctx=num_ctx, allow_cloud_models=True)
                 result = await client.chat_json_metered(model="gemma4:31b-cloud", system_prompt="s",
                                                         user_prompt=LONG_PROMPT)
@@ -246,7 +246,7 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
         # result does not depend on how fast this machine runs the calls.
         fake = FakeOllama(prompt_eval_count=2051, ps_status=500)
         client = self._client(fake)
-        with patch.object(mod, "_CONTEXT_PROBE_RETRY_SECONDS", 3600.0):
+        with patch.object(ollama_client_context, "_CONTEXT_PROBE_RETRY_SECONDS", 3600.0):
             for _ in range(3):
                 result = await client.chat_json_metered(model="qwen3:8b", system_prompt="s",
                                                         user_prompt=LONG_PROMPT)
@@ -301,7 +301,7 @@ class BreakerClassificationTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
         # NEGATIVE CONTROL: a cloud model's length stop is its provider's output
         # cap, not this host's window; num_ctx advice would be wrong.
         fake = FakeOllama(prompt_eval_count=500, eval_count=80, done_reason="length")
-        client = self._client(fake, allow_cloud_models=True)  # SEC-1 opt-in
+        client = self._client(fake, allow_cloud_models=True)  # cloud-model opt-in
         result = await client.chat_json(model="gpt-oss:120b-cloud", system_prompt="s", user_prompt="u")
         self.assertEqual(result, {"ok": True})
 
@@ -314,7 +314,7 @@ class BreakerClassificationTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
                 return httpx.Response(429, headers={"Retry-After": "3"}, json={"error": "rate limited"})
             return httpx.Response(200, json={"message": {"content": '{"ok": true}'}, "done": True,
                                              "prompt_eval_count": 10, "eval_count": 5})
-        client = self._client(handler, allow_cloud_models=True)  # SEC-1 opt-in
+        client = self._client(handler, allow_cloud_models=True)  # cloud-model opt-in
         sleep = AsyncMock()
         with patch.object(mod, "_backoff_sleep", sleep):
             result = await client.chat_json(model="gpt-oss:120b-cloud", system_prompt="s", user_prompt="u")
@@ -329,7 +329,7 @@ class BreakerClassificationTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
         def handler(request):
             requests.append(request)
             return httpx.Response(429, headers={"Retry-After": "600"}, json={"error": "quota"})
-        client = self._client(handler, allow_cloud_models=True)  # SEC-1 opt-in
+        client = self._client(handler, allow_cloud_models=True)  # cloud-model opt-in
         sleep = AsyncMock()
         with patch.object(mod, "_backoff_sleep", sleep):
             for _ in range(5):
@@ -521,8 +521,7 @@ class InvestigateEngagementTests(_FreshBreaker, unittest.TestCase):
         fake = FakeOllama(prompt_eval_count=4090 if cut else 3000, eval_count=6)
         _install(self, fake)
         orch = Orchestrator(smoke._test_config())
-        # A configured window: the smoke fixture patches AsyncClient.get, so the
-        # /api/ps lookup is not what this test exercises.
+        # A configured window: the /api/ps lookup is not what this test exercises.
         orch.ollama.num_ctx = 4096
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
@@ -541,8 +540,8 @@ class InvestigateEngagementTests(_FreshBreaker, unittest.TestCase):
             return report
 
         orch.ollama.context_preflight = preflight_then_call
-        with patch("harness.engagement_builder.build_engagement", side_effect=smoke._canned_engagement), \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=smoke._responder(True)):
+        smoke._target(self, True)
+        with patch("harness.engagement_builder.build_engagement", side_effect=smoke._canned_engagement):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0))
         self.assertEqual(len(calls), 1, "the preflight runs once, at engagement start")

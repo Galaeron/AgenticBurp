@@ -1,19 +1,23 @@
-"""Engagement state routes: the engagement view, the I16 declarations (protected paths,
+"""Engagement state routes: the engagement view, the operator declarations (protected paths,
 owners) and the access-matrix questions.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+Split out of harness/server.py. build_router(srv, router) adds these
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, Field
 
 from harness import store
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 
 class DeclarationsRequest(_BaseModel):
@@ -26,7 +30,7 @@ def _declarations_target(host: str, base_url: str) -> tuple[str, int]:
     """(host, effective port) the saved declarations are keyed on, from base_url,
     after checking the route host names the same host."""
     from urllib.parse import urlsplit
-    from harness.protected_routes import _target_of
+    from harness.route_globs import _target_of
     target = _target_of(base_url or "")
     if target is None:
         raise HTTPException(status_code=400, detail="base_url has no resolvable host and port")
@@ -38,7 +42,7 @@ def _declarations_target(host: str, base_url: str) -> tuple[str, int]:
 
 
 def _validated_declarations(protected_paths: list, owners: list) -> None:
-    """422 unless every entry parses under the RV-S / RV-T grammars, so only route
+    """422 unless every entry parses under the protected-path / owner grammars, so only route
     patterns and identity labels are ever saved."""
     from harness.protected_routes import parse_pattern
     from harness.ownership_declarations import _entry
@@ -57,15 +61,15 @@ def _validated_declarations(protected_paths: list, owners: list) -> None:
         raise HTTPException(status_code=422, detail=problems[:20])
 
 
-# --- HU-1: the operator access matrix (logic in harness/access_matrix.py) ---------
+# --- The operator access matrix (logic in harness/access_matrix.py) ---------
 class AccessMatrixAnswersRequest(_BaseModel):
     operator: str = Field(min_length=1, max_length=64)
     answers: list[dict] = Field(default_factory=list, max_length=500)
     engagement_id: str = Field(default="", max_length=128)
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The engagement routes, bound to server module `srv`, added to `router`
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
+    """The engagement routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
@@ -92,7 +96,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def engagement_declarations_save(host: str, req: DeclarationsRequest,
                                            authorization: str | None = Header(default=None)):
         """Explicitly save (replace) the operator's protected_paths and owners for one
-        target (I16). Saving applies them to nothing: an investigation uses them only
+        target. Saving applies them to nothing: an investigation uses them only
         with use_saved_declarations. Empty lists for both clear the saved entry."""
         srv._require_auth(authorization)
         target = _declarations_target(host, req.base_url)
@@ -120,11 +124,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 "owners": (saved or {}).get("owners", [])}
 
     def _access_matrix_max_questions() -> int:
-        cfg = (srv.orchestrator.config or {}).get("access_matrix") or {}
-        try:
-            return max(1, int(cfg.get("max_questions_per_round", 20)))
-        except (TypeError, ValueError):
-            return 20
+        return max(1, srv.orchestrator.settings.access_matrix.max_questions_per_round)
 
     @router.get("/engagement/{host}/access-matrix")
     async def engagement_access_matrix_view(host: str,

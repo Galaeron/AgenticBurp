@@ -1,4 +1,4 @@
-"""Encoding parity (batch D): a write refused in its captured encoding, retried as form or
+"""Encoding parity (encoding_parity): a write refused in its captured encoding, retried as form or
 multipart only after a benign write in that encoding read back as the captured one did.
 
 The loopback store binds three encodings with its own parsers (json.loads, parse_qsl plus a
@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, urlencode
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_run import bind_run
 from harness.validators import body_encoding
 from harness.validators.client_trust_validator import ClientTrustValidator
 from harness.validators.registry import ValidatorRegistry
@@ -331,22 +332,24 @@ class WriteIntegrityUpdateTests(_WriteIntegrityFixture):
 
 
 class _GateFixture(_Fixture):
-    def gate(self, check, ceiling):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"],
-                                      "mutating_ceiling_by_check": {check: ceiling}})
+    def bind(self, leg, check, ceiling):
+        """`leg` on a run whose gate allows writes, `check`'s ceiling as given (None: no entry)."""
+        cfg = {"active_enabled": True, "allow_mutating_replay": True}
+        if ceiling is not None:
+            cfg["mutating_ceiling_by_check"] = {check: ceiling}
+        bind_run(self, leg, gate_config=cfg)
+        return leg
 
 
 class ClientTrustTests(_GateFixture):
     async def check(self, *, parity=True, ceiling=7):
-        self.gate("client_trust", ceiling)
         ex = HttpExchange(url=self.origin + "/api/profiles/1", method="PUT",
                           request_body=json.dumps({"name": "ann", "role": "user"}),
                           request_headers={"Content-Type": "application/json"})
         finding = Finding(vulnerability_class="client-side controls", confidence=0.5, summary="x",
                           evidence="capture", suggested_test="tamper", basis="derived")
-        leg = ClientTrustValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity)
+        leg = self.bind(ClientTrustValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity),
+                        "client_trust", ceiling)
         self.assertTrue(leg.applies(finding, ex))
         return await leg.validate(finding, ex)
 
@@ -377,12 +380,12 @@ class ClientTrustTests(_GateFixture):
 
 class SequenceTests(_GateFixture):
     async def check(self, *, parity=True, ceiling=6):
-        self.gate("sequence", ceiling)
         ex = HttpExchange(url=self.origin + "/api/profiles/1", method="PUT", request_body="",
                           request_headers={"Authorization": "Bearer a"})
         finding = Finding(vulnerability_class="mass_assignment", confidence=0.5, summary="x",
                           evidence="capture", suggested_test="flip", basis="derived")
-        leg = SequenceValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity)
+        leg = self.bind(SequenceValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity),
+                        "sequence", ceiling)
         return await leg.validate(finding, ex)
 
     async def test_read_built_write_refused_as_json_stored_as_form(self):
@@ -457,13 +460,13 @@ class SequenceCapturedRestoreTests(_GateFixture):
     parity retry it."""
 
     async def check(self, *, parity=True, ceiling=6, method="PUT", path="/api/profiles/1"):
-        self.gate("sequence", ceiling)
         ex = HttpExchange(url=self.origin + path, method=method,
                           request_body=json.dumps({"name": "ann", "role": "user"}),
                           request_headers={"Authorization": "Bearer a", "Content-Type": "application/json"})
         finding = Finding(vulnerability_class="mass_assignment", confidence=0.5, summary="x",
                           evidence="capture", suggested_test="flip", basis="derived")
-        leg = SequenceValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity)
+        leg = self.bind(SequenceValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity),
+                        "sequence", ceiling)
         self.assertTrue(leg.applies(finding, ex))
         return await leg.validate(finding, ex)
 
@@ -652,17 +655,14 @@ class ClientTrustDefaultCeilingTests(_GateFixture):
     a built-in default of 2 more writes for the retries; an explicit entry wins."""
 
     async def check(self, *, parity=True, ceiling=None):
-        safety_gate.reset_default_gate()
-        cfg = {"active_enabled": True, "allow_mutating_replay": True, "allowed_hosts": ["127.0.0.1"]}
-        if ceiling is not None:
-            cfg["mutating_ceiling_by_check"] = {"client_trust": ceiling}
-        safety_gate.get_default_gate(cfg)
         ex = HttpExchange(url=self.origin + "/api/profiles/1", method="PUT",
                           request_body=json.dumps({"name": "ann", "role": "user"}),
                           request_headers={"Content-Type": "application/json"})
         finding = Finding(vulnerability_class="client-side controls", confidence=0.5, summary="x",
                           evidence="capture", suggested_test="tamper", basis="derived")
-        return await ClientTrustValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity).validate(finding, ex)
+        leg = self.bind(ClientTrustValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity),
+                        "client_trust", ceiling)
+        return await leg.validate(finding, ex)
 
     def test_the_default_is_the_validators_constant(self):
         from harness.validators import client_trust_validator

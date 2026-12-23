@@ -20,7 +20,8 @@ import sqlite3
 import unittest
 
 from harness import store, telemetry
-from harness.assessment_health import confirmed_issue_accounting, stored_proof_artifacts_resolve
+from harness.assessment_health import confirmed_issue_accounting
+from harness.store import stored_proof_artifacts_resolve
 from harness.evidence import ProofRecord
 from harness.models import AgentReport
 from harness.run_context import _CREDENTIAL_HEADERS, RunContext, ScopePolicy
@@ -81,11 +82,9 @@ class ProofIdentityCallerTests(_CallerBase, unittest.TestCase):
                     # The finding as the confirm path left it (proof link, policy).
                     confirmed = reports_findings[-1]
                     out.extend((url, p, confirmed.model_dump()) for p in proofs)
-                    # AR-08a: also persist it the way analyze does, so a later read
+                    # Also persist it the way analyze does, so a later read
                     # (store.all_host_findings) sees only what the store kept.
-                    telemetry.bind_current_run(run.run_id)
-                    store.persist_findings(exchange, "jwt_forge", [confirmed])
-                telemetry.bind_current_run(None)
+                    store.persist_findings(exchange, "jwt_forge", [confirmed], run_id=run.run_id)
                 return run.run_id, out
         return asyncio.run(go())
 
@@ -115,7 +114,7 @@ class ProofIdentityCallerTests(_CallerBase, unittest.TestCase):
         self.assertEqual(acc["counts"]["vulnerabilities"], 2, json.dumps(acc["groups"], indent=1))
 
     def _stored_account(self, run_id):
-        """AR-08a: the accounting server.py computes from the store alone: findings
+        """The accounting server.py computes from the store alone: findings
         read back with store.all_host_findings (no header_fingerprint column) and
         proofs read back with store.proofs_for_run."""
         rows = store.all_host_findings(self.target.origin, run_id=run_id)
@@ -141,7 +140,7 @@ class ProofIdentityCallerTests(_CallerBase, unittest.TestCase):
                 self.assertTrue(all(policies), policies)
 
     def test_legacy_proof_without_fingerprint_degrades_and_never_merges(self):
-        # Control: the same two equivalent routes, but one proof predates AR-08a
+        # Control: the same two equivalent routes, but one proof is a legacy row
         # (no persisted fingerprint) and its finding was read back from the store.
         run_id, legs = self._confirm_routes([("/api/me", _JWT), ("/api/orders", _JWT)])
         legacy_id = legs[1][1]["proof_id"]

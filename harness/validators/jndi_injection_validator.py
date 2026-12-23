@@ -38,19 +38,19 @@ and reports the reason as inconclusive, never a negative.
 """
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle, guardrails
+from harness import guardrails
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from . import effects as fx
-from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
+from .base import SentAnswer, Validator, ValidationResult
 from .command_injection_validator import _wait_for_any
 from .injection_targets import (PARTIAL_COVERAGE, coverage_note, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
+from .readiness import Refusal
 
 VULN_CLASS = "jndi_injection"
 CWE = "CWE-917"
@@ -180,6 +180,17 @@ class JndiInjectionValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
+    @classmethod
+    def readiness(cls, q):
+        """A missing callback listener is a prerequisite, never a negative. Reads the
+        registered validator's own listener settings; binds nothing."""
+        leg = q.validator
+        why = readiness_reason(
+            oob_enabled=getattr(leg, "oob_callbacks_enabled", True),
+            settings=getattr(getattr(leg, "_collab", None), "settings", None),
+            target_url=q.exchange.url, modes=getattr(leg, "modes", ("dns",)))
+        return Refusal("needs_prerequisite", "missing_callback_listener", why) if why else None
+
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  collaborator=None, run_context=None, oob_callbacks_enabled: bool = True,
                  max_headers: int = 4, max_params: int = 4, modes=DEFAULT_MODES):
@@ -201,7 +212,7 @@ class JndiInjectionValidator(Validator):
 
     def _unavailable(self, why: str, guardrail=None) -> ValidationResult:
         return ValidationResult(self.name, "inconclusive", VULN_CLASS, confidence=0.0,
-                                confirmed=False, summary=f"JNDI lookup check not run: {why}; "
+                                summary=f"JNDI lookup check not run: {why}; "
                                                          f"not a negative result",
                                 guardrail=guardrail.to_dict() if guardrail else None)
 
@@ -263,8 +274,8 @@ class JndiInjectionValidator(Validator):
             oob_enabled=self.oob_callbacks_enabled, target_url=exchange.url,
             advertise_host=getattr(collab, "advertise_host", None) or (
                 urlsplit(collab.url("x")).hostname if collab is not None else None))
-        if reason:
-            return self._unavailable(reason, None if self.oob_callbacks_enabled else guardrails.make(
+        if reason or collab is None:
+            return self._unavailable(reason or "no callback listener", None if self.oob_callbacks_enabled else guardrails.make(
                 "callbacks_disabled", reason=reason,
                 consequence="opens the DNS/LDAP detection listeners and sends lookups that make "
                             "the target call them"))
@@ -276,10 +287,8 @@ class JndiInjectionValidator(Validator):
 
         method = (exchange.method or "GET").upper()
         base_headers = replay_headers(exchange)
-        session_ref = None
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, base_headers = bind_session(self.run_context, base_headers)
+        from .transport import bind_session
+        session_ref, base_headers = bind_session(self.run_context, base_headers)
         unsent: list[tuple[str, str]] = []
         sends = 0
         held: list[dict] = []   # G2b: the guardrail of each refused send, first one reported
@@ -297,44 +306,28 @@ class JndiInjectionValidator(Validator):
 
         async def send(url: str, headers: dict, body: str, label: str):
             """("ok", text) when answered; otherwise recorded in `unsent` and the
-            state is "refused" (scope, gate or budget), "error" (may have been
-            delivered: still waited on) or "failed" (a standalone transport error)."""
+            state is "refused" (scope, gate or budget), or "error" (may have been
+            delivered: still waited on)."""
             nonlocal sends
             sends += 1
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers, body=body or None),
-                    capability=self.name, session_ref=session_ref,
-                    case_ref=finding.finding_id or "", max_redirects=0)
-                if not outcome.executed:
-                    unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
-                                   + (f": {outcome.error})" if outcome.error else ")")))
-                    held.extend(filter(None, [guardrails.from_outcome(outcome)]))
-                    return "refused", ""
-                if outcome.outcome == "error":
-                    unsent.append(("error", f"{label}: {outcome.error or 'transport error'}"))
-                    return "error", ""
-                return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
-            try:
-                await global_throttle.acquire()
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as client:
-                    resp = await client.request(method, url, headers=headers or None,
-                                                content=body or None)
-            except SafetyGateBlocked as e:
-                unsent.append(("blocked", f"{label}: refused ({e.decision.reason})"))
-                g = guardrails.from_authorization(e.decision)
-                held.extend([g.to_dict()] if g else [])
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers, body=body or None),
+                capability=self.name, session_ref=session_ref,
+                case_ref=finding.finding_id or "", max_redirects=0)
+            if not outcome.executed:
+                unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
+                               + (f": {outcome.error})" if outcome.error else ")")))
+                held.extend(filter(None, [guardrails.from_outcome(outcome)]))
                 return "refused", ""
-            except httpx.HTTPError as e:
-                unsent.append(("error", f"{label}: {e.__class__.__name__}"))
-                return "failed", ""
-            return SentAnswer(("ok", resp.text), artifact_id_of(resp))
+            if outcome.outcome == "error":
+                unsent.append(("error", f"{label}: {outcome.error or 'transport error'}"))
+                return "error", ""
+            return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
 
         # Every probe first -- per point the lookup, then its inert control, each
         # with its own token -- then one wait for the attack tokens.
-        probes: dict[str, tuple[str, str, str, object, str, object]] = {}
+        probes: dict[str, tuple[str, str, str, Any, str, Any]] = {}
         refused = False
         for loc, name in points:
             for mode, (cb_host, cb_port) in endpoints.items():
@@ -349,8 +342,7 @@ class JndiInjectionValidator(Validator):
                 url, headers, body = request_for(
                     loc, name, inert_value(cb_host, cb_port, control_token, mode))
                 control = await send(url, headers, body, f"inert {mode} control via {where}")
-                if attack[0] != "failed":
-                    probes[attack_token] = (loc, name, mode, attack, control_token, control)
+                probes[attack_token] = (loc, name, mode, attack, control_token, control)
                 if control[0] == "refused":
                     refused = True
                     break
@@ -362,7 +354,7 @@ class JndiInjectionValidator(Validator):
             blocked = any(kind == "blocked" for kind, _ in unsent)
             return ValidationResult(
                 self.name, "blocked" if blocked and not answered else "inconclusive", VULN_CLASS,
-                confidence=0.0, confirmed=False,
+                confidence=0.0, 
                 summary=f"JNDI lookup check incomplete: {len(unsent)} of {sends} send(s) got no "
                         f"response ({'; '.join(w for _, w in unsent[:4])}); not a negative result",
                 evidence=f"Placed a detection-only JNDI lookup ({', '.join(endpoints)}) in "
@@ -383,7 +375,7 @@ class JndiInjectionValidator(Validator):
             else:
                 proof = await self._proof(exchange, base_headers, attack, control, send)
                 return ValidationResult(
-                    self.name, "confirmed", VULN_CLASS, confidence=0.95, confirmed=True,
+                    self.name, "confirmed", VULN_CLASS, confidence=0.95, 
                     summary=f"JNDI lookup injection ({CWE}) confirmed: a ${{jndi:{mode}:...}} "
                             f"lookup placed in the {where} was evaluated by the server.",
                     evidence=f"Placed `${{jndi:{mode}://<collaborator>/<token>}}` in the {where}; "
@@ -397,7 +389,7 @@ class JndiInjectionValidator(Validator):
             hit = await _wait_for_any(collab, remaining, 0.05) if remaining else None
         if resolved_inert:
             return ValidationResult(
-                self.name, "inconclusive", VULN_CLASS, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", VULN_CLASS, confidence=0.0, 
                 summary="JNDI lookup check inconclusive: a lookup token was queried but its "
                         "held control did not hold; not a confirmation",
                 evidence="; ".join(resolved_inert[:4]) + ". A target that queries a value "
@@ -407,7 +399,7 @@ class JndiInjectionValidator(Validator):
             return incomplete()
         if skipped:
             return ValidationResult(
-                self.name, "inconclusive", VULN_CLASS, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", VULN_CLASS, confidence=0.0, 
                 summary=f"JNDI lookup check incomplete: no {', '.join(endpoints)} lookup observed, "
                         f"but a configured mode did not run ({'; '.join(skipped)}); not a "
                         f"negative result",
@@ -418,7 +410,7 @@ class JndiInjectionValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", VULN_CLASS, confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", VULN_CLASS, confidence=0.0, 
             summary="No JNDI lookup observed -- the tested headers and parameters do not "
                     "appear to be evaluated by a JNDI-capable logger",
             evidence=f"Placed a detection-only lookup ({', '.join(endpoints)}) in {len(points)} "

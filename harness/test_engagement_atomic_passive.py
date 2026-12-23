@@ -1,4 +1,4 @@
-"""R10 synthetic SQLite/HTTP/passive orchestrator controls; no target traffic."""
+"""Synthetic SQLite/HTTP/passive orchestrator controls; no target traffic."""
 import asyncio
 import json
 import subprocess
@@ -16,6 +16,8 @@ from harness.ollama_client import OllamaResult
 from harness.run_context import RunContext
 from harness import test_pairing_contract as pairing
 from harness.test_run_summary_ledger import _build, _InertStubOllama
+from harness.config_model import refresh_settings
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 _PRIOR_HEADER = "PRIOR FINDINGS ON THIS HOST"
@@ -34,10 +36,15 @@ class ContextProvider(_InertStubOllama):
         self.marker = "ordinary-A"
         self.prompts = []
 
+    async def discovered_context_window(self, model):
+        # A served window that fits a whole family prompt: these tests check
+        # what context reaches the prompt, so nothing may be elided to fit.
+        return {"window": 32768, "source": "props", "model_max": None}
+
     async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1, seed=None):
         self.prompts.append(user_prompt)
         if "coordinator in a security-testing harness" in system_prompt:
-            return OllamaResult({"dispatch": ["misconfig"], "reason": "ordinary response metadata"}, 5, 5)
+            return OllamaResult({"dispatch": ["info_disclosure"], "reason": "ordinary response metadata"}, 5, 5)
         return OllamaResult({"findings": [{"vulnerability_class": "information_disclosure",
             "severity": "info", "confidence": 0.8, "summary": self.marker,
             "evidence": "ordinary captured metadata " + self.marker,
@@ -48,6 +55,7 @@ class HttpSnapshotTests(unittest.TestCase):
     def setUp(self):
         # Real routes loaded with synthetic config/provider and a private DB.
         pairing.PairingCallerTests.setUp(self)
+        stub_marker_start_check(self)  # the tests forbid target I/O; the check has its own tests
 
     def test_concurrent_server_updates_retain_both_and_read_partition(self):
         start = threading.Barrier(2)
@@ -301,10 +309,11 @@ finally: fixture.doCleanups()
                 self.assertEqual(response.status_code, 200)
                 refs.append(response.json()["agent_reports"][0]["findings"][0]["finding_id"])
             self.assertEqual(refs[0], refs[1], "fixture must exercise a shared deterministic finding reference")
-            @store.isolate_engagement_context
             async def record_owned_marker():
-                store.bind_engagement_context("eng-A")
-                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "A_ONLY_CONTEXT")
+                # Queued on the store writer from the loop: the owner travels as an argument.
+                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "A_ONLY_CONTEXT",
+                                     attribution=evidence_ledger.LedgerAttribution(
+                                         store._engagement_partition("eng-A")))
             asyncio.run(record_owned_marker())
             reads = [self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth,
                 params={"engagement_id": part}) for part in ["eng-A", "eng-B"]]
@@ -314,7 +323,6 @@ finally: fixture.doCleanups()
             self.assertEqual(self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth).status_code, 404)
             self.assertEqual(self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth,
                 params={"engagement_id": "unowned"}).status_code, 404)
-            self.assertEqual(store._CURRENT_ENGAGEMENT.get(), "")
 
     def test_legacy_findings_and_ledger_migrate_without_seeding_owned_context(self):
         from harness.models import Finding
@@ -325,6 +333,9 @@ finally: fixture.doCleanups()
         try:
             conn.execute("ALTER TABLE findings DROP COLUMN engagement_id")
             conn.execute("ALTER TABLE ledger_events DROP COLUMN engagement_id")
+            # A database from before these columns also predates versioned migrations
+            # Version 0, so the next connect re-runs the guarded adds.
+            conn.execute("DROP TABLE schema_version")
             conn.commit()
         finally:
             conn.close()
@@ -339,7 +350,7 @@ finally: fixture.doCleanups()
         cache.init_cache(db_path=str(Path(self.tmp.name) / "cache.db"))
         provider = ContextProvider()
         self.server.orchestrator = _build(provider)
-        # A known window large enough that prompt fitting (TOK-4) keeps the prior
+        # A known window large enough that prompt fitting keeps the prior
         # findings: with the unknown-window fallback they are elided, and both
         # the reuse check and the injected-leak control below see nothing.
         from harness import prompt_budget
@@ -435,11 +446,10 @@ finally: fixture.doCleanups()
                 contexts.append(response.json()["captured_principal_id"])
                 refs.append(response.json()["agent_reports"][0]["findings"][0]["finding_id"])
             self.assertEqual(refs[0], refs[1])
-            @store.isolate_engagement_context
             async def record_a():
-                store.bind_engagement_context("eng-A")
-                store.bind_captured_principal_context(contexts[0])
-                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "PRINCIPAL_A_ONLY_CONTEXT")
+                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "PRINCIPAL_A_ONLY_CONTEXT",
+                                     attribution=evidence_ledger.LedgerAttribution(
+                                         store._engagement_partition("eng-A"), contexts[0]))
             asyncio.run(record_a())
             reports = [self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth,
                 params={"engagement_id": "eng-A", "captured_principal_id": context}) for context in contexts]
@@ -451,7 +461,6 @@ finally: fixture.doCleanups()
                 params={"url": "http://run-summary.test/shared", "engagement_id": "eng-A"})
             for context in contexts:
                 self.assertIn(context, aggregate.text)
-            self.assertEqual(store._CURRENT_CAPTURED_PRINCIPAL.get(), "")
 
 
 class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
@@ -466,6 +475,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         cache.init_cache(db_path=str(Path(self.tmp.name) / "cache.db"))
         self.orch = _build(_InertStubOllama())
         # Any accidentally activated transport/model HTTP fails the control.
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         for target in ["harness.run_context.TargetTransport.execute", "httpx.AsyncClient.request", "httpx.Client.request"]:
             p = patch(target, side_effect=AssertionError("network forbidden in R10 fixture"))
             p.start()
@@ -534,6 +544,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/hypothesis", method="GET", response_status=200, response_body="ok")
         await self.orch.analyze(exchange, engagement_id="eng-A")
         calls = len(provider.prompts)
@@ -584,11 +595,13 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             calls = len(provider.prompts)
             await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
             self.assertEqual(len(provider.prompts), calls)
-            self.orch.config["synthetic_provider_identity"] = "provider-B"
+            # A declared key (the strict config refuses an unknown one) whose
+            # change moves the config fingerprint the cache is keyed on.
+            self.orch.config["coordinator"]["seed"] = 7
             await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
             self.assertGreater(len(provider.prompts), calls)
             calls = len(provider.prompts)
-            with patch.object(self.orch.agent_manager.agents["misconfig"], "_guide_version", return_value="guide-B"):
+            with patch.object(self.orch.agent_manager.agents["info_disclosure"], "_guide_version", return_value="guide-B"):
                 await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
                 self.assertGreater(len(provider.prompts), calls)
             for changed in [exchange.model_copy(update={"analyst_note": "ordinary note-B"}),
@@ -599,20 +612,22 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await ctx.aclose()
 
-    async def test_failed_stage_and_agent_error_are_never_cached_as_success(self):
-        from harness.models import StageOutcome, AgentReport
-        for mode in ["failed-stage", "agent-error"]:
+    async def test_agent_error_is_never_cached_as_success(self):
+        # (A failed critique StageOutcome was the other mode before the
+        # critique pass was removed; the pipeline returns reports only.)
+        from harness.models import AgentReport
+        for mode in ["agent-error"]:
             with self.subTest(mode=mode):
                 self.orch = _build(_InertStubOllama())
                 self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+                refresh_settings(self.orch)  # the mixins read the typed settings
                 ctx = RunContext.create(allowed_hosts=["run-summary.test"], config=self.orch.config)
                 exchange = HttpExchange(url="http://run-summary.test/" + mode, method="GET", response_status=200, response_body="ok")
-                failure = ([AgentReport(agent="misconfig", model="synthetic", findings=[], raw_error="synthetic error")] if mode == "agent-error" else [],
-                           0, 0, StageOutcome(name="critique", status="failed" if mode == "failed-stage" else "completed"))
-                success = ([], 0, 0, StageOutcome(name="critique", status="completed"))
+                failure = [AgentReport(agent="sqli", model="synthetic", findings=[], raw_error="synthetic error")]
+                success = []
                 pipeline = AsyncMock(side_effect=[failure, success])
                 try:
-                    with patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["misconfig"], "ordinary"))), \
+                    with patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["sqli"], "ordinary"))), \
                             patch.object(self.orch.analysis_pipeline, "run_full_analysis", pipeline):
                         first = await self.orch.analyze(exchange, run_context=ctx, engagement_id=mode)
                         second = await self.orch.analyze(exchange, run_context=ctx, engagement_id=mode)
@@ -628,16 +643,17 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from harness.models import AnalysisResponse, StageOutcome
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/stored-failure", method="GET", response_status=200, response_body="ok")
-        failed = StageOutcome(name="critique", status="failed")
+        failed = StageOutcome(name="agent_dispatch", status="failed")
         full = AnalysisResponse(coordinator_model="synthetic", dispatched_agents=[], agent_reports=[],
                                 summary="stored failure", stage_outcomes=[failed], degraded=True)
         hypothesis = SimpleNamespace(reports=[], stage_outcomes=[failed], dispatch=[], reason="stored failure", findings_reviewed=0, findings_rejected=0)
-        pipeline = AsyncMock(return_value=([], 0, 0, StageOutcome(name="critique", status="completed")))
+        pipeline = AsyncMock(return_value=[])
         with patch.object(cache.get_cache(), "get", return_value=full), \
                 patch.object(cache.get_cache(), "get_hypothesis", return_value=hypothesis), \
                 patch.object(self.orch.analysis_pipeline, "run_full_analysis", pipeline), \
-                patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["misconfig"], "ordinary"))):
+                patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["sqli"], "ordinary"))):
             response = await self.orch.analyze(exchange, engagement_id="eng-A")
         self.assertEqual(pipeline.call_count, 1)
         self.assertFalse(response.degraded)
@@ -647,6 +663,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/cache-storage", method="GET", response_status=200, response_body="ok")
         first = await self.orch.analyze(exchange, engagement_id="eng-A")
         self.assertTrue(provider.prompts, "missing entry must invoke passive inference")
@@ -669,6 +686,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/cache-authority", method="GET",
                                 response_status=200, response_body="ok")
         await self.orch.analyze(exchange, engagement_id="eng-A")
@@ -707,7 +725,8 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
-        tags = ["misconfig", "external", "knowledge", "ordinary"]
+        refresh_settings(self.orch)  # the mixins read the typed settings
+        tags = ["info_disclosure", "external", "knowledge", "ordinary"]
         for partition, marker in [("", "LEGACY_GLOBAL_PRIVATE_MARKER"),
                                   ("eng-A", "OWNED_BUT_UNATTRIBUTED_MARKER"),
                                   ("eng-B", "FOREIGN_PRIVATE_MARKER")]:
@@ -724,10 +743,14 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         await self.orch.analyze(exchange, engagement_id="eng-A")
         self.assertEqual(len(provider.prompts), calls)
         retrieve = knowledge.retrieve
+        retrieve_for_family = knowledge.retrieve_for_family
         def unscoped(agent_name, ex, **kwargs):
             return retrieve(agent_name, ex)
+        def unscoped_family(member_names, ex, **kwargs):  # family routing is the default
+            return retrieve_for_family(member_names, ex)
         provider.prompts.clear()
-        with patch.object(knowledge, "retrieve", side_effect=unscoped):
+        with patch.object(knowledge, "retrieve", side_effect=unscoped), \
+                patch.object(knowledge, "retrieve_for_family", side_effect=unscoped_family):
             await self.orch.analyze(exchange, engagement_id="eng-A", bypass_cache=True)
         with self.assertRaises(AssertionError):
             self.assertNotIn("_MARKER", " ".join(provider.prompts))
@@ -735,7 +758,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_direct_passive_also_excludes_external_knowledge(self):
         provider = ContextProvider()
         self.orch = _build(provider)
-        store.save_knowledge_note(["ordinary", "external", "knowledge", "misconfig"],
+        store.save_knowledge_note(["ordinary", "external", "knowledge", "info_disclosure"],
                                   "ordinary external knowledge LEGACY_SECRET_MARKER")
         await self.orch.analyze(HttpExchange(url="http://run-summary.test/ordinary/external/knowledge",
                                             method="GET", response_status=200, response_body="ok"))

@@ -1,4 +1,4 @@
-"""ARCH-1 caller-level controls: the iterative probe must spend the OWNING run's
+"""Caller-level controls: the iterative probe must spend the OWNING run's
 request budget / cancel token / scope and travel its ONE TargetTransport -- never a
 throwaway per-send standalone client that escapes all parent accounting.
 
@@ -19,6 +19,7 @@ from harness.iterative_agent import IterativeAgent
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import standalone_context
 from harness import safety_gate
+from harness.config_model import attach_settings
 
 
 class _ScriptedOllama:
@@ -141,7 +142,7 @@ class _RecordingAgent:
 class _ProbeHost(ConfirmMixin):
     """Just enough orchestrator surface for ConfirmMixin.run_active_probe."""
     def __init__(self, config):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = ["localhost"]
         self.ollama = object()
         self.iterative_agent_enabled = True

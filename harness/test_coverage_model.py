@@ -270,31 +270,11 @@ class MatrixTests(unittest.TestCase):
         nt = m.not_tested()
         self.assertGreater(len(nt), 0)
         for item in nt:
-            # RV-O O6: an unfinalized matrix lists its still-pending cells too
+            # An unfinalized matrix lists its still-pending cells too
             # (the old ("not_applicable", "skipped") set hid them).
             self.assertIn(item["status"], ("not_applicable", "skipped", "pending"))
             self.assertTrue(item["reason"])
         self.assertIn("pending", {item["status"] for item in nt})
-
-    def test_for_endpoint(self):
-        m = CoverageMatrix()
-        m.fill_applicability(["user", "admin"], self._endpoints())
-        ep_cells = m.for_endpoint("POST /api/login")
-        self.assertGreater(len(ep_cells), 0)
-        for (identity, check_id), cell in ep_cells.items():
-            self.assertIn(identity, ("user", "admin"))
-
-    def test_for_identity(self):
-        m = CoverageMatrix()
-        m.fill_applicability(["user"], self._endpoints())
-        id_cells = m.for_identity("user")
-        self.assertEqual(len(id_cells), len(self._endpoints()) * len(CHECK_CATALOG))
-
-    def test_for_check(self):
-        m = CoverageMatrix()
-        m.fill_applicability(["user"], self._endpoints())
-        chk_cells = m.for_check("WSTG-INJT-05")
-        self.assertEqual(len(chk_cells), len(self._endpoints()))
 
     def test_round_trip(self):
         m = CoverageMatrix()
@@ -342,8 +322,8 @@ class NegativeControlTests(unittest.TestCase):
         self.assertEqual(len(m.cells()), 0)
 
     def test_not_tested_lists_unexecuted_cells_never_an_executed_verdict(self):
-        # RV-O O7: renamed from test_not_tested_lists_only_na_and_skipped, the
-        # rule before RV-M M2 (blocked/inconclusive/error) and RV-O O6 (pending).
+        # Every unexecuted cell is listed: not_applicable and skipped, and also
+        # blocked/inconclusive/error and pending.
         m = CoverageMatrix()
         m.fill_applicability(["user"], {"GET /x": {"path": "/x", "methods": ("GET",),
                                                     "access": {}, "reachable_roles": [],

@@ -1,4 +1,4 @@
-"""WL-04: a cross-identity (BOLA/BFLA) confirmation requires declared ownership
+"""A cross-identity (BOLA/BFLA) confirmation requires declared ownership
 evidence; a resource legitimately shared with every authenticated user is never
 confirmed.
 
@@ -33,7 +33,7 @@ from unittest.mock import patch
 import httpx
 import yaml
 
-from harness import (cache, confirmation_gate, evidence_ledger, global_throttle,
+from harness import (cache, confirmation_gate, evidence_ledger, finding_lifecycle, global_throttle,
                      identity_headers, principals, report_generator, safety_gate,
                      sarif_adapter, store)
 from harness.models import HttpExchange
@@ -151,7 +151,6 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = True   # the leg sends (loopback only)
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -324,7 +323,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
                                  [("not_confirmed", "control_held")], [(v.status, v.summary) for v in reports])
                 f = self._finding(resp)
                 self.assertFalse(f.confirmed)
-                self.assertLessEqual(f.confidence, 0.35)   # RA-7 downgrade, then the gate's refutation
+                self.assertLessEqual(f.confidence, 0.35)   # the ownership downgrade, then the gate's refutation
                 self.assertIn("idor", confirmation_gate._controlled_negatives(resp.validation_reports))
 
     # --- (e) fault injection: bypass the ownership gate -------------------------
@@ -332,7 +331,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
         """If missing ownership were read as 'not entitled', the shared resource
         would confirm -- so the shared-resource control above depends on the gate."""
         with patch.object(civ.CrossIdentityValidator, "_ownership_decision",
-                          lambda self, principal, url: principals.AuthzDecision.UNAUTHORIZED):
+                          lambda self, principal, url, method="GET": principals.AuthzDecision.UNAUTHORIZED):
             resp = self._analyze("/announcements/42")
         self.assertTrue(any(v.confirmed for v in self._xid(resp)),
                         "the gate bypass no longer confirms the shared resource; the "
@@ -348,7 +347,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
         self.assertTrue(stored)
         for s in stored:
             self.assertFalse(s["confirmed"])
-            self.assertNotEqual(s["lifecycle_state"], confirmation_gate.STATE_CONFIRMED)
+            self.assertNotEqual(s["lifecycle_state"], finding_lifecycle.STATE_CONFIRMED)
             self.assertNotEqual(s["review_verdict"], "unconfirmed_hypothesis")   # not refuted
         issues = report_generator.export_issues_for_host(url)
         idor_issues = [i for i in issues if i["vulnerability_class"] == "idor"]

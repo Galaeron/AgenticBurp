@@ -1,7 +1,7 @@
-"""Priority 4 (evidence base) — frozen, clustered corpus holdout splitter (PR-D/BP-5C).
+"""Priority 4 (evidence base) — frozen, clustered corpus holdout splitter.
 
-PR-D / BP-5C require an independent labeled corpus with *clustered splits*, *frozen
-sampling*, and an *untouched curated holdout* before any confirmatory efficacy
+An efficacy claim requires an independent labeled corpus with *clustered splits*, *frozen
+sampling*, and an *untouched curated holdout* before it is a confirmatory
 claim. Independent case authoring is human work; this module is the reproducible
 splitting instrument that work needs:
 

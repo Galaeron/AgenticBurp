@@ -106,7 +106,6 @@ def _test_config() -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = False
     validators["allow_mutating_replay"] = False
@@ -146,7 +145,7 @@ async def _run_corpus() -> dict[str, list[str]]:
 
 
 def main() -> int:
-    from harness.eval_health import evaluate_health  # R01: real production consumer
+    from evaluation.eval_health import evaluate_health  # real production consumer
 
     tmp = tempfile.mkdtemp(prefix="nightly_precision_")
     orig_db_path = store._DB_PATH
@@ -182,7 +181,7 @@ def main() -> int:
                   f"got {overall}", file=sys.stderr)
             exit_code = 1
 
-        # R01/P0.7: the four independent process/artifact/target/phase health
+        # The four independent process/artifact/target/phase health
         # signals, explicit rather than a bare exit code -- the SAME failure
         # mode ("green tests, dead pipeline") this whole script exists to
         # guard against also applies to trusting a lone tp/fp/fn check.

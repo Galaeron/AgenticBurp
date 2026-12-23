@@ -1,17 +1,18 @@
 """The finishing methods of CoverageTracker: pending reasons, caller-independent credit,
 checkpoint and restore, the phase ledger and the report.
 
-Part of the ARC-9 split of harness.coverage_tracker. Import these names from
+Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 
-`_listed_in_compact_ledger` and the logger are read as `_ct.<name>` at call time (a test patches
-the former on harness.coverage_tracker).
+This module never imports the facade: `_listed_in_compact_ledger` is read at call time on its
+owner, coverage_tracker_tables (a test patches it there), as is `log`.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 
+from harness import coverage_tracker_tables as _tables
 from harness.coverage_model import (
     ATTEMPT_SCHEMA_VERSION, CHECKS_BY_ID, CellStatus, CoverageMatrix,
 )
@@ -19,6 +20,17 @@ from harness.coverage_tracker_tables import (
     CHECKPOINT_EVERY_LEGS, _CONCLUSIVE, _LEG_CONFIRMATIONS, _NO_CAPTURE_CODES, _drive_volume,
     _peer_rank,
 )
+
+
+def _guardrail_groups(rows) -> list[dict]:
+    """The rows a guardrail held back, grouped by setting; example endpoints
+    redacted as the run handoff redacts its paths."""
+    from harness import guardrails, run_handoff
+
+    def example(row):
+        method, _, path = str(row.get("endpoint") or "").partition(" ")
+        return f"{method} {run_handoff.redacted_path(path)}".strip()
+    return guardrails.group_rows(rows, example_of=example)
 
 
 class _ReportMixin:
@@ -29,14 +41,14 @@ class _ReportMixin:
         'not tested + why' audit is complete (I5). A leg-backed check on an
         endpoint the worklist DID investigate, but for which no execution was
         recorded, is skipped with an honest "attempt not tracked" reason -- it is
-        NEVER inferred as tested (R01). Everything else is either "endpoint not
+        NEVER inferred as tested. Everything else is either "endpoint not
         reached" or "needs agent/manual review"."""
         investigated_keys = investigated_keys or set()
         n = 0
         for (ident, ep_key, check_id), cell in list(self.matrix.cells().items()):
             if cell.status != CellStatus.PENDING:
                 continue
-            # A cell whose detail lives in child cases (T05) is left to aggregate
+            # A cell whose detail lives in child cases is left to aggregate
             # from them; the honest per-case reasons are in `cases_not_tested`.
             if self.matrix.has_cases(ident, ep_key, check_id):
                 continue
@@ -56,7 +68,7 @@ class _ReportMixin:
             n += 1
         return n
 
-    # --- R11-10: identity-independent checks are not one gap per identity ---
+    # --- identity-independent checks are not one gap per identity ---
 
     def _lacks_capture(self, key, cell) -> bool:
         """The cell's identity holds no capture of the endpoint: the drive's readiness
@@ -189,7 +201,7 @@ class _ReportMixin:
             if conclusive:
                 reason = "conclusive"
             elif credit is not None:
-                # R11-10: not this identity's gap and not its send (see credit_caller_independent).
+                # Not this identity's gap and not its send (see credit_caller_independent).
                 reason = credit["outcome"]
             elif disposition and not ready:
                 code = disposition.get("reason_code", "prerequisite_unmet")
@@ -257,7 +269,7 @@ class _ReportMixin:
             return ledger
         kept, omitted = [], {}
         for row in rows:
-            if _ct._listed_in_compact_ledger(row):
+            if _tables._listed_in_compact_ledger(row):
                 kept.append(row)
             else:
                 omitted[row["check"]] = omitted.get(row["check"], 0) + 1
@@ -270,7 +282,7 @@ class _ReportMixin:
     def report(self, *, compact: bool = True) -> dict:
         self.credit_caller_independent()
         s = self.matrix.summary()
-        # R11-10: a credited cell is listed under credited_by_identity, not as a gap.
+        # A credited cell is listed under credited_by_identity, not as a gap.
         s["not_tested"] = [row for row in self.matrix.not_tested()
                            if (row["identity"], row["endpoint"], row["check"]) not in self.credited]
         s["credited_by_identity"] = self.credited_summary()
@@ -286,12 +298,12 @@ class _ReportMixin:
                     reasons[row["reason"]] = reasons.get(row["reason"], 0) + 1
             s["not_tested"] = [row for row in s["not_tested"] if row["status"] != na_value]
             s["not_tested_not_applicable"] = aggregated
-        # T05: the case-granular "not tested + why" (pending/budget-skipped/blocked
+        # The case-granular "not tested + why" (pending/budget-skipped/blocked
         # child cases). Empty when no case layer was populated -- fully additive.
         s["cases_not_tested"] = [row for row in self.matrix.cases_not_tested()
                                  if (row["identity"], row["endpoint"], row["check"])
                                  not in self.credited]
-        # R01/R07: the auditable executed-vs-inferred breakdown, additive
+        # The auditable executed-vs-inferred breakdown, additive
         # alongside the matrix's own (coarser) summary -- coverage_summary.py's
         # real production consumer, reached by every live investigate_engagement
         # run through build_coverage/build_coverage_driven/build_coverage_cases_driven.
@@ -317,19 +329,5 @@ class _ReportMixin:
             return
         try:
             self.on_checkpoint(self.checkpoint())
-        except Exception as e:
-            _ct.log.warning("coverage checkpoint callback failed: %s", e)
-
-
-def _guardrail_groups(rows) -> list[dict]:
-    """G1: the rows a guardrail held back, grouped by setting; example endpoints
-    redacted as the run handoff redacts its paths."""
-    from harness import guardrails, run_handoff
-
-    def example(row):
-        method, _, path = str(row.get("endpoint") or "").partition(" ")
-        return f"{method} {run_handoff._redacted_path(path)}".strip()
-    return guardrails.group_rows(rows, example_of=example)
-
-
-from harness import coverage_tracker as _ct  # noqa: E402
+        except Exception as e:  # boundary: logged
+            _tables.log.warning("coverage checkpoint callback failed: %s", e)

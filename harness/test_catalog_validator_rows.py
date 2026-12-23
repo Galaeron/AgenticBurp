@@ -1,4 +1,4 @@
-"""WG-2: every registered validator that confirms a WSTG test has a catalog row, and
+"""Every registered validator that confirms a WSTG test has a catalog row, and
 no row names a confirmation kind that is not a registered validator.
 
 Pins:
@@ -9,11 +9,11 @@ Pins:
   - negative controls: an injected row naming an unregistered validator, a
     registered validator with neither a row nor an exclusion reason, a stale
     exclusion, and an excluded row id that has a row are each reported;
-  - the stale kinds WG-2 fixed (CSRF, NoSQL, SESS-01) and the MFA binding move;
+  - the row kinds for CSRF, NoSQL and SESS-01, and the MFA binding;
   - caller level: a CoverageTracker built over an engagement marks each new row
     applicable only on the exchange shape its leg needs, and the coverage driver
     offers the new leg-backed rows (auth_sequence, verb_tamper) as pending cells;
-  - WG-2 item 5: every row kind is a drive leg or undriven with a reason
+  - every row kind is a drive leg or undriven with a reason
     (`coverage_tracker.leg_table_problems`, with negative controls), and the
     driver offers client_trust, websocket and oauth cells only where they apply.
 """
@@ -45,7 +45,9 @@ def _registered_names() -> set[str]:
                                                 "workflow_misuse": {"enabled": True},
                                                 "uniqueness_race": {"enabled": True},
                                                 "one_time_credential": {"enabled": True},
-                                                "optimistic_lock": {"enabled": True}}})
+                                                "optimistic_lock": {"enabled": True},
+                                                "query_injection": {"enabled": True},
+                                                "jndi_injection": {"enabled": True}}})
         return set(reg.validators)
     finally:
         reset_default_gate()
@@ -71,7 +73,7 @@ class KindAuditTests(unittest.TestCase):
         for name in sorted(self.registered):
             with self.subTest(validator=name):
                 self.assertTrue(name in kinds or VALIDATOR_ROW_EXCLUSIONS.get(name, "").strip())
-        # WG-3 landed the logout leg, so SESS-06 is a row, not an exclusion.
+        # The logout leg exists, so SESS-06 is a row, not an exclusion.
         self.assertNotIn("WSTG-SESS-06", EXCLUDED_CATALOG_ROWS)
         self.assertEqual("auth_sequence", CHECKS_BY_ID["WSTG-SESS-06"].confirmation)
 
@@ -106,7 +108,7 @@ class KindAuditTests(unittest.TestCase):
 
 
 class DriveLegTableTests(unittest.TestCase):
-    """WG-2 item 5: every row kind is either a coverage-drive leg or listed as
+    """Every row kind is either a coverage-drive leg or listed as
     undriven with the reason its verdict cannot answer the row."""
 
     def test_shipped_leg_table_has_no_problems(self):

@@ -30,7 +30,7 @@ from harness import coordinator
 from harness import payload_library
 from harness import store
 from harness.models import TestPlan, ValidationSubmission
-from harness.ollama_client import OllamaClient, OllamaError, model_stage
+from harness.ollama_client import OllamaClient, OllamaError, staged
 from harness.retry_policy import Action, Attempt, AttemptStatus, RetryPolicy
 
 log = logging.getLogger("harness.active_verification")
@@ -67,7 +67,7 @@ def _to_attempt(row: dict) -> Attempt:
     )
 
 
-def _resolve_escalation_model(escalation_model: str, config: dict | None) -> str:
+def _resolve_escalation_model(escalation_model: str, config) -> str:
     """The model for the escalation LLM call: the caller's explicit choice, else
     the configured reasoning model (coordinator.reasoning_model). Returns "" when
     neither is available -- the caller then skips the escalation. Never a
@@ -75,8 +75,8 @@ def _resolve_escalation_model(escalation_model: str, config: dict | None) -> str
     silently sending payload requests to a model the operator never selected."""
     if escalation_model:
         return escalation_model
-    if config:
-        return coordinator.reasoning_model(config) or ""
+    if config is not None:  # the typed settings
+        return coordinator.reasoning_model(config.coordinator) or ""
     return ""
 
 
@@ -109,7 +109,7 @@ async def decide_next_step(
     submission: ValidationSubmission,
     ollama_client: OllamaClient | None = None,
     escalation_model: str = "",
-    config: dict | None = None,
+    config=None,
 ) -> NextStep:
     """
     `plan` is the row for submission.plan_id (store.get_test_plan's
@@ -117,7 +117,7 @@ async def decide_next_step(
     only decides what, if anything, comes next.
 
     Escalation model: `escalation_model` if given, else the configured
-    reasoning model from `config` (coordinator.reasoning_model). With neither,
+    reasoning model from `config`, the typed settings (coordinator.reasoning_model). With neither,
     the escalation is skipped with a logged reason rather than guessing a model.
     """
     if submission.confirmed or submission.status == "confirmed":
@@ -168,12 +168,11 @@ async def decide_next_step(
             failure_notes=failure_notes,
         )
         try:
-            with model_stage("escalation"):
-                result = await ollama_client.chat_json(
-                    model=model,
-                    system_prompt="You are a focused security payload assistant. Respond with ONLY the requested JSON.",
-                    user_prompt=prompt,
-                )
+            result = await staged(ollama_client, "escalation").chat_json(
+                model=model,
+                system_prompt="You are a focused security payload assistant. Respond with ONLY the requested JSON.",
+                user_prompt=prompt,
+            )
             new_payload = str(result.get("payload", "")).strip()
             rationale = str(result.get("rationale", ""))
         except OllamaError as e:

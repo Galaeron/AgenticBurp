@@ -20,8 +20,8 @@ _PR_UNCHANGED = {"N": 0.85, "L": 0.62, "H": 0.27}
 _PR_CHANGED = {"N": 0.85, "L": 0.68, "H": 0.5}
 _UI = {"N": 0.85, "R": 0.62}
 _CIA = {"H": 0.56, "L": 0.22, "N": 0.0}
-_ALLOWED = {"AV": _AV, "AC": _AC, "PR": _PR_UNCHANGED, "UI": _UI, "S": {"U": 0, "C": 0},
-            "C": _CIA, "I": _CIA, "A": _CIA}
+_ALLOWED: dict[str, dict] = {"AV": _AV, "AC": _AC, "PR": _PR_UNCHANGED, "UI": _UI, "S": {"U": 0, "C": 0},
+                             "C": _CIA, "I": _CIA, "A": _CIA}
 
 # Qualitative severity rating scale (specification section 5), as the harness's labels.
 # A 0.0 score is "None" in the specification; the harness's lowest label is "info".

@@ -1,5 +1,5 @@
 """
-RA-4: batched report-time ledger/blob reads.
+ Batched report-time ledger/blob reads.
 
 `report_generator` used to call `evidence_ledger.reconstruct_persisted(ref)`
 once PER FINDING, each opening a fresh SQLite connection for the events query
@@ -28,9 +28,10 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from harness import store, evidence_ledger
+from harness import store, store_schema, evidence_ledger
 
 
 class _TempStoreDB(unittest.TestCase):
@@ -143,11 +144,9 @@ class BoundedConnectionCountTests(_TempStoreDB):
             calls["n"] += 1
             return original()
 
-        store._connect = _counting
-        try:
+        # The store's own reads connect through store_schema; the ledger's through the facade.
+        with patch.object(store_schema, "_connect", _counting), patch.object(store, "_connect", _counting):
             fn()
-        finally:
-            store._connect = original
         return calls["n"]
 
     def _seed_k(self, k: int) -> list[str]:

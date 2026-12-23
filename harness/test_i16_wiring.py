@@ -1,15 +1,15 @@
-"""I16 wiring (Python side): operator declarations reach the engagement, and a
+"""Declaration wiring (Python side): operator declarations reach the engagement, and a
 finding's next step reaches every export.
 
-RV-S made an engagement's `protected_paths` confirmable and RV-T did the same for
-`owners`, but nothing set either list: `investigate_engagement` builds its state
-fresh, so only the config source was live. The investigate request now carries both
-lists to `investigate_engagement`, which merges them into the state after discovery.
+An engagement's `protected_paths` and `owners` are confirmable, and
+`investigate_engagement` builds its state fresh, so the lists must arrive with the
+request: the investigate request carries both lists to `investigate_engagement`,
+which merges them into the state after discovery.
 
 The chain cases drive the real `investigate_engagement`, `_confirm` dispatcher and
-`missing_auth_probe` against RV-S's owned loopback server, passing the lists as the
-new keyword arguments (the builder double no longer seeds the state). Ownership uses
-RV-T's X2 fixture. The route cases go through `POST /engagement/{host}/investigate`.
+`missing_auth_probe` against test_protected_routes_rvs's owned loopback server, passing
+the lists as keyword arguments (no builder double seeds the state). Ownership uses
+test_cross_request_decisions_rvt's X2 fixture. The route cases go through `POST /engagement/{host}/investigate`.
 
 W1  a route listed in the request's `protected_paths` confirms (source "engagement").
 W2  an unlisted route stays a candidate, and its next step says how to declare it.
@@ -112,7 +112,7 @@ _OWNERS = [{"path": "/api/invoices/*", "owner": "alice"},
 
 
 class OwnersReachTheChainTests(unittest.TestCase):
-    """RV-T's X2 app through the real `investigate_engagement`, with `owners` passed
+    """test_cross_request_decisions_rvt's X2 app through the real `investigate_engagement`, with `owners` passed
     as the engagement's declaration instead of seeded by a builder double."""
 
     def _fixture(self):
@@ -185,19 +185,20 @@ class InvestigateRouteForwardsDeclarationsTests(unittest.TestCase):
 
     def test_journal_key_changes_only_when_a_list_is_declared(self):
         from harness.coverage_tracker import resume_context_key
+        from harness.server_routes_investigate import InvestigateRequest
         server, config = self.server, self.server.config
-        bare = server.InvestigateRequest(base_url="https://captured.example/app")
+        bare = InvestigateRequest(base_url="https://captured.example/app")
         # The key as it was computed before the declaration fields existed.
         limits = bare.model_dump(exclude={"base_url", "roles", "seed_exchanges", "resume_job_id",
                                           "protected_paths", "owners", "use_saved_declarations"})
         inputs = json.dumps([bare.base_url, [], [], limits], sort_keys=True, default=str)
         before = f"{resume_context_key(config)}:{hashlib.sha256(inputs.encode()).hexdigest()[:16]}"
-        empty = server.InvestigateRequest(base_url=bare.base_url, protected_paths=[], owners=[])
+        empty = InvestigateRequest(base_url=bare.base_url, protected_paths=[], owners=[])
         self.assertEqual(server._journal_context_key(config, bare), before)
         self.assertEqual(server._journal_context_key(config, empty), before)
         for declared in (dict(protected_paths=["/admin/**"]), dict(owners=_OWNERS)):
             with self.subTest(declared=declared):
-                request = server.InvestigateRequest(base_url=bare.base_url, **declared)
+                request = InvestigateRequest(base_url=bare.base_url, **declared)
                 self.assertNotEqual(server._journal_context_key(config, request), before)
 
 
@@ -213,7 +214,7 @@ class SuggestedTestExportParityTests(unittest.TestCase):
     def _exports(self, finding):
         return [issues.export_issue(i) for i in issues.group_findings_into_issues([finding])]
 
-    def test_issue_export_sarif_and_import_carry_the_next_step(self):
+    def test_issue_export_and_sarif_carry_the_next_step(self):
         step = "Declare the route protected in authz.protected_paths, then re-run."
         exports = self._exports(self._finding(suggested_test=step))
         self.assertEqual([e["suggested_test"] for e in exports], [step])
@@ -221,9 +222,6 @@ class SuggestedTestExportParityTests(unittest.TestCase):
         self.assertEqual(sarif_adapter.validate_sarif_shape(sarif), [])
         results = [r for run in sarif["runs"] for r in run["results"]]
         self.assertEqual([r["properties"]["suggestedTest"] for r in results], [step])
-        imported = sarif_adapter.import_sarif_to_findings(sarif)
-        self.assertEqual([f["suggested_test"] for f in imported], [step])
-        self.assertFalse(imported[0]["confirmed"], "an import stays advisory")
 
     def test_missing_next_step_exports_empty(self):
         exports = self._exports(self._finding())

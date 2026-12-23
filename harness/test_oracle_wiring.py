@@ -16,6 +16,11 @@ from unittest.mock import patch
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.validators.base import Validator, ValidationResult
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.config_model import attach_settings
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _exchange():
@@ -53,7 +58,7 @@ class ConfirmingValidator(Validator):
     async def validate(self, finding, exchange):
         self.calls += 1
         return ValidationResult(
-            "ssrf", "confirmed", "ssrf", confidence=0.9, confirmed=True,
+            "ssrf", "confirmed", "ssrf", confidence=0.9,
             summary="callback observed", evidence="oob hit")
 
     def plan(self, finding, exchange):
@@ -71,7 +76,7 @@ class NeverConfirmingValidator(Validator):
     async def validate(self, finding, exchange):
         self.calls += 1
         return ValidationResult(
-            "ssrf", "not_confirmed", "ssrf", confidence=0.0, confirmed=False,
+            "ssrf", "not_confirmed", "ssrf", confidence=0.0,
             summary="no callback")
 
     def plan(self, finding, exchange):
@@ -79,7 +84,7 @@ class NeverConfirmingValidator(Validator):
 
 
 class SqlmapWiringValidator(Validator):
-    """SC-1 caller-level fixture: named "sqlmap" so the real
+    """Caller-level fixture: named "sqlmap" so the real
     negative_controls.BUILDERS["sqlmap"] (_benign_integer) is the builder the
     oracle picks up, and "sqlmap" is NOT in negative_controls.SELF_CONTROLLING,
     so a benign-variant control IS required to reach VERIFIED -- unlike
@@ -89,7 +94,7 @@ class SqlmapWiringValidator(Validator):
     original, vulnerable exchange, and every oracle reproduction of it, which
     reuse that same exchange); on the benign variant the real builder derives
     (marker replaced by a plain "1"), returns the scripted control result --
-    this is how SC-1's skipped/error/blocked-control paths are exercised
+    this is how the skipped/error/blocked-control paths are exercised
     end-to-end through the real _validate_findings -> _oracle_gate wiring."""
     name = "sqlmap"
     finding_classes = {"sqli"}
@@ -104,7 +109,7 @@ class SqlmapWiringValidator(Validator):
         self.calls += 1
         if self.ATTACK_MARKER in exchange.url:
             return ValidationResult(
-                "sqlmap", "confirmed", "sqli", confidence=0.9, confirmed=True,
+                "sqlmap", "confirmed", "sqli", confidence=0.9,
                 summary="boolean-based blind diff observed", evidence="TRUE/FALSE page diff")
         return self._control_result
 
@@ -120,7 +125,7 @@ class FakeValidatorRegistry:
     def __init__(self, validator):
         self._validator = validator
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         return [self._validator]
 
     def bind_run_context(self, validators, run_context):
@@ -134,7 +139,7 @@ class Harness(ConfirmMixin):
 
     def __init__(self, validator, config):
         self.validator_registry = FakeValidatorRegistry(validator)
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = ["127.0.0.1"]
         self.max_concurrent_validations = 6
 
@@ -156,13 +161,13 @@ def _patch_persistence():
     )
 
 
-class TestOracleGateDisabledByDefault(unittest.TestCase):
+class TestOracleGateDisabledByDefault(_RunCase, unittest.TestCase):
     def test_disabled_sends_zero_extra_probes(self):
         """Negative control: with oracle.enabled unset (default false), the
         oracle must NEVER be invoked -- the validator sees exactly the ONE
         call _validate_findings itself makes, not the N reproduction calls
         an active oracle would add."""
-        validator = ConfirmingValidator()
+        validator = self.leg(ConfirmingValidator())
         h = Harness(validator, config={})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -177,7 +182,7 @@ class TestOracleGateDisabledByDefault(unittest.TestCase):
         self.assertEqual(validator.calls, 1)
 
     def test_explicit_false_also_sends_zero_extra_probes(self):
-        validator = ConfirmingValidator()
+        validator = self.leg(ConfirmingValidator())
         h = Harness(validator, config={"oracle": {"enabled": False}})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -187,9 +192,9 @@ class TestOracleGateDisabledByDefault(unittest.TestCase):
         self.assertEqual(report.findings[0].verification_state, "candidate")
 
 
-class TestOracleGateEnabled(unittest.TestCase):
+class TestOracleGateEnabled(_RunCase, unittest.TestCase):
     def test_enabled_and_reproduces_promotes_to_verified(self):
-        validator = ConfirmingValidator()
+        validator = self.leg(ConfirmingValidator())
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 2}})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -208,7 +213,7 @@ class TestOracleGateEnabled(unittest.TestCase):
         dispatch (not_confirmed) must never reach the oracle gate at all --
         _oracle_gate is only invoked inside the `if result.confirmed:`
         branch."""
-        validator = NeverConfirmingValidator()
+        validator = self.leg(NeverConfirmingValidator())
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 3}})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -222,8 +227,8 @@ class TestOracleGateEnabled(unittest.TestCase):
         self.assertEqual(validator.calls, 1)
 
 
-class TestOracleGateNegativeControlTerminalStatuses(unittest.TestCase):
-    """SC-1 (REVIEW.md A1), caller-level: a failed/inconclusive negative
+class TestOracleGateNegativeControlTerminalStatuses(_RunCase, unittest.TestCase):
+    """Caller-level: a failed/inconclusive negative
     control must not produce VERIFIED. Drives the REAL _validate_findings ->
     _oracle_gate -> OracleRegistry -> Oracle.run_negative_control path (no
     mocking of oracle_framework itself) with a validator whose control leg
@@ -231,9 +236,9 @@ class TestOracleGateNegativeControlTerminalStatuses(unittest.TestCase):
 
     def _run_with_control_status(self, status):
         control_result = ValidationResult(
-            "sqlmap", status, "sqli", confidence=0.0, confirmed=False,
+            "sqlmap", status, "sqli", confidence=0.0,
             summary=f"control probe ended: {status}")
-        validator = SqlmapWiringValidator(control_result)
+        validator = self.leg(SqlmapWiringValidator(control_result))
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 2}})
         report = _sqli_report()
         p1, p2, p3 = _patch_persistence()

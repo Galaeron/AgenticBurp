@@ -34,6 +34,7 @@ from harness.orchestrator import Orchestrator
 from harness.security import is_session_id_param, redact_session_ids_in_url
 from harness.test_default_history_caller import _config, _RecordingModel
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding, _verdicts
+from harness.testing_fixtures.fake_run import bind_run
 from harness.validators.auth_fixation_probes import (_made_up_id, _url_session_id,
                                                      _with_url_session_id, _without_url_session_id)
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
@@ -287,6 +288,7 @@ class SessionIdInUrlCallerTests(_Base):
                                       "max_mutating_requests_per_finding": 4})
         global_throttle.configure(0)
         validator = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        bind_run(self, validator)
         return asyncio.run(validator.validate(_finding("session_id_in_url"),
                                               exchange or self._login(app)))
 

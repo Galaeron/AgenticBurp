@@ -1,4 +1,4 @@
-"""FR-7 (F11): caller-level coverage for the run-INDEPENDENT hypothesis
+"""Caller-level coverage for the run-INDEPENDENT hypothesis
 cache (harness/cache.py ExchangeCache.get_hypothesis/put_hypothesis), wired
 into Orchestrator.analyze() in orchestrator_detect.py behind
 runs.hypothesis_cache.enabled (config.yaml default: false).
@@ -138,8 +138,8 @@ def _fresh_run_context(orch: Orchestrator, host: str) -> RunContext:
     """A brand-new RunContext (fresh run_id -> fresh cache_namespace) each
     call -- the run-namespaced full-response cache (ExchangeCache.get/put)
     can therefore never cross-run-hit between two calls that each pass one
-    of these in, exactly the gap FR-7 exists to close for the pre-proof
-    half of the work."""
+    of these in; the run-independent hypothesis cache covers the pre-proof
+    half of the work across runs."""
     return RunContext.create(allowed_hosts=[host], config=orch.config)
 
 
@@ -160,6 +160,11 @@ class _HypothesisCacheTestBase(unittest.IsolatedAsyncioTestCase):
         store._DB_PATH = cls._orig_store_db
         cache._cache = cls._orig_cache
         shutil.rmtree(cls._tmp, ignore_errors=True)
+
+
+# The sqli specialist reports as itself per agent, or inside its family's
+# report under family routing (the default since 2026-12-14).
+_SQLI_REPORTS = ("sqli", "family:injection")
 
 
 class CrossRunHypothesisReuseTests(_HypothesisCacheTestBase):
@@ -205,9 +210,9 @@ class CrossRunHypothesisReuseTests(_HypothesisCacheTestBase):
         # and so is never proof-stamped at all -- not a useful signal for
         # this assertion.
         ve1 = next(f for r in resp1.agent_reports for f in r.findings
-                   if r.agent == "sqli" and f.vulnerability_class == "verbose_error")
+                   if r.agent in _SQLI_REPORTS and f.vulnerability_class == "verbose_error")
         ve2 = next(f for r in resp2.agent_reports for f in r.findings
-                   if r.agent == "sqli" and f.vulnerability_class == "verbose_error")
+                   if r.agent in _SQLI_REPORTS and f.vulnerability_class == "verbose_error")
 
         self.assertTrue(ve1.case_id, "run 1's finding has no case_id -- proof minting never ran")
         self.assertTrue(
@@ -251,11 +256,11 @@ class CrossRunHypothesisReuseTests(_HypothesisCacheTestBase):
 
         payload = json.loads(row[0])
         # The payload must never carry a proof_records key/AnalysisResponse
-        # shape at all -- it is a hand-built dict of exactly six keys.
+        # shape at all -- it is a hand-built dict of exactly four keys (the
+        # critique counts left with the critique pass, 2026-12-14).
         self.assertEqual(
             set(payload.keys()),
-            {"reports", "dispatch", "reason", "stage_outcomes",
-             "findings_reviewed", "findings_rejected"},
+            {"reports", "dispatch", "reason", "stage_outcomes"},
             f"hypothesis-cache payload has unexpected top-level keys: {sorted(payload.keys())!r}",
         )
         self.assertGreaterEqual(len(payload["reports"]), 1)
@@ -291,7 +296,8 @@ class HypothesisCacheNegativeControlTests(_HypothesisCacheTestBase):
         # The hypothesis-cache hook reads config_fingerprint(self.config) --
         # the ORCHESTRATOR's own config, independent of either RunContext --
         # so mutating it here changes the fingerprint between the two calls.
-        orch.config["_fr7_negative_control_marker"] = "changed"
+        # A declared key: the strict config refuses an unknown one.
+        orch.config["coordinator"]["seed"] = 7
 
         rc2 = _fresh_run_context(orch, host)
         await orch.analyze(exchange, run_context=rc2, engagement_id=host)
@@ -404,18 +410,17 @@ class HypothesisCacheDefaultOffTests(_HypothesisCacheTestBase):
 
 
 class FailedStageNotCachedTests(_HypothesisCacheTestBase):
-    """#5 -- R6 (FR-7 lifecycle): a FAILED inference stage must never be cached
+    """#5 -- lifecycle: a FAILED inference stage must never be cached
     as a reusable hypothesis. With the flag ON, run analyze() twice on identical
-    traffic under fresh RunContexts. Run 1's pipeline FAILS (a StageOutcome with
-    status='failed') and comes back degraded; because that failure is NOT cached,
+    traffic under fresh RunContexts. Run 1's pipeline FAILS (its model agent
+    reports a raw_error) and comes back degraded; because that failure is NOT cached,
     run 2 (a fresh RunContext) RE-INVOKES the pipeline instead of replaying the
-    failure, and recovers healthy. Pre-R6, the failed stage was put_hypothesis'd,
-    so run 2 hit the cache -- staying degraded with NO new pipeline call, which
-    prolonged the outage until TTL/bypass."""
+    failure, and recovers healthy. A cached failed stage would make run 2 hit
+    the cache -- staying degraded with NO new pipeline call until TTL/bypass."""
 
     async def test_failed_stage_is_not_cached_and_next_run_recovers(self):
         from unittest.mock import patch, AsyncMock
-        from harness.models import StageOutcome
+        from harness.models import AgentReport
 
         host = "r6-failed-stage.hyp-cache.test"
         orch, _ = _build(host, hypothesis_cache_enabled=True)
@@ -424,8 +429,8 @@ class FailedStageNotCachedTests(_HypothesisCacheTestBase):
         # side_effect has EXACTLY two entries: run 1 -> failure, run 2 -> recovery.
         # Post-R6 that is exactly the call sequence (run 2 must re-invoke). If run 2
         # wrongly replayed a cached failure it would never consume `recovery`.
-        failure = ([], 0, 0, StageOutcome(name="critique", status="failed", failed=1))
-        recovery = ([], 0, 0, StageOutcome(name="critique", status="completed"))
+        failure = [AgentReport(agent="sqli", model="m", findings=[], raw_error="synthetic outage")]
+        recovery = [AgentReport(agent="sqli", model="m", findings=[])]
         pipeline = AsyncMock(side_effect=[failure, recovery])
 
         with patch.object(orch.analysis_pipeline, "run_full_analysis", new=pipeline), \

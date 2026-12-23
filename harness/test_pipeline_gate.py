@@ -29,6 +29,10 @@ from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.ollama_client import OllamaResult
 from harness.testing_fixtures.discovery_pipeline import DiscoveryPipelineFixture
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 
 class _SilentModel:
@@ -69,7 +73,7 @@ def _install_silent_model(orch: Orchestrator) -> None:
 DISCOVERY_PROBES = 80
 ALLOWED = ["127.0.0.1", "localhost"]
 
-# The principals are NAMED (WL-04): a declared owner is matched by account name,
+# The principals are NAMED: a declared owner is matched by account name,
 # and an unnamed role would only be known by a credential alias.
 ROLES = [
     RoleSession("anonymous", {}),
@@ -79,7 +83,7 @@ ROLES = [
 
 
 def _declared_ownership(fx: DiscoveryPipelineFixture) -> principals.OwnershipLedger:
-    """WL-04: the operator's declaration of who owns the fixture's notes (note 1 is
+    """The operator's declaration of who owns the fixture's notes (note 1 is
     alice's, note 2 is bob's). It names the application's objects, not a run, and
     seeds no discovery: the route still has to be FOUND before the leg can read it,
     and the leg still has to show the second principal received the owner's object."""
@@ -117,7 +121,7 @@ class _PipelineRun:
         self.mode = mode
         self.probes = probes
         self.defect = defect
-        # WL-04: a cross-identity match confirms only against declared ownership;
+        # A cross-identity match confirms only against declared ownership;
         # False runs the same pipeline with nothing declared (the lead-only case).
         self.declare_ownership = declare_ownership
         self.exact_port = exact_port
@@ -183,10 +187,19 @@ class _PipelineRun:
             ]
             if self.defect is not None:
                 stack.append(self.defect())
+            async def investigate():
+                # As the server's engagement job (legs send only
+                # through a run): the run's own context and gate.
+                from harness.orchestrator_helpers import per_run_gate_config
+                from harness.run_context import RunContext
+                async with RunContext.create(
+                        allowed_hosts=allowed, config=cfg,
+                        gate_config=per_run_gate_config(cfg, orch.validator_registry)) as ctx:
+                    return await orch.investigate_engagement(
+                        fx.base, ROLES, max_nodes=8, step_budget=4, max_chain_rounds=0,
+                        discovery_max_probes=self.probes, run_context=ctx)
             with _nest(stack):
-                result = asyncio.run(orch.investigate_engagement(
-                    fx.base, ROLES, max_nodes=8, step_budget=4,
-                    max_chain_rounds=0, discovery_max_probes=self.probes))
+                result = asyncio.run(investigate())
             yield result, fx
         finally:
             fx.close()
@@ -258,7 +271,7 @@ def _suppress_idor_confirmation():
     async def _never_confirm(self, finding, exchange, **kw):
         return ValidationResult(
             validator="suppressed", status="not_confirmed", finding_class="idor",
-            confirmed=False, confidence=0.0,
+            confidence=0.0,
             summary="suppressed for defect injection", evidence="")
     with patch.object(civ.CrossIdentityValidator, "validate", new=_never_confirm), \
          patch.object(irv.IdorReadValidator, "validate", new=_never_confirm):
@@ -281,8 +294,7 @@ def _record_cross_identity_results(sink: list):
 
 class RealPipelineGateTest(unittest.TestCase):
     """The positive gate: real discovery -> real confirmation, against a fixture the
-    harness has to DISCOVER on its own. Ownership of the fixture's notes is declared
-    (WL-04); discovery and the cross-identity read stay real."""
+    harness has to DISCOVER on its own. Ownership of the fixture's notes is declared; discovery and the cross-identity read stay real."""
 
     def test_real_discovery_builds_the_get_post_and_object_surface(self):
         """Discovery liveness: with only /openapi.json advertised, the REAL discovery
@@ -332,7 +344,7 @@ class RealPipelineGateTest(unittest.TestCase):
         self.assertTrue(any(f.get("confirmed") for f in confirmed))
 
     def test_undeclared_ownership_leaves_the_crossing_unconfirmed(self):
-        """WL-04 negative control through the engagement caller: the same real
+        """Ownership negative control through the engagement caller: the same real
         discovery and the same real leg, but NO ownership declaration. The vulnerable
         fixture then yields a `supported` lead from the leg and no confirmed IDOR -- a
         resource shared with every account would produce the same cross-identity
@@ -366,14 +378,13 @@ class RealPipelineGateTest(unittest.TestCase):
             "was still reported as a confirmed IDOR.")
 
     def test_engagement_confirmed_idor_persists_proof_and_ledger(self):
-        """RB-4/INV-2 acceptance test: a confirmed=True finding produced by the
+        """Acceptance test: a confirmed=True finding produced by the
         ENGAGEMENT path (orchestrator_chain._apply, the graph-loop/PASS2
         confirmation -- NOT orchestrator_confirm._validate_findings/PASS1) must
         resolve to a persisted ProofRecord AND a durable evidence_ledger
         VALIDATION_DECISION -- exactly like PASS1 -- not merely a free-text
-        evidence stamp. Before RB-4 this is the documented INV-2 gap
-        (docs/investigations/INV-2-proof-gap.md): GT04/05/06 dropped from the
-        proof-linked audit because this exact path never persisted a proof."""
+        evidence stamp. Without that, GT04/05/06 drop from the proof-linked
+        audit (docs/investigations/INV-2-proof-gap.md)."""
         # store/evidence_ledger reads below must happen while this run's own
         # temp DB is still live -- run_live() only restores store._DB_PATH to
         # the shared dev DB, and deletes the temp dir, on exit from this
@@ -476,7 +487,7 @@ class RealPipelineGateDefectInjectionTest(unittest.TestCase):
             "actually come from those legs")
 
     def test_suppressed_confirmation_leg_persists_no_orphan_proof(self):
-        """RB-4/INV-2 negative control: persistence must be additive to a GENUINE
+        """Negative control: persistence must be additive to a GENUINE
         confirmation only. When the cross-identity leg is suppressed (never
         confirms, same defect injection as
         test_suppressing_the_confirmation_leg_kills_the_gate above), the
@@ -524,14 +535,28 @@ class RealPipelineGateDefectInjectionTest(unittest.TestCase):
 
 
 def _get_only_crawl(orig_crawl):
-    """Wrap crawl_roles so the returned endpoints keep only GET -- simulating the
-    method-dropping discovery regression."""
+    """Wrap crawl_roles so everything it returns keeps only GET -- simulating the
+    method-dropping discovery regression.
+
+    The crawl reports a method in three places: the access-matrix rows
+    (`endpoints`), the per-identity probes it sent (`identity_probes`, folded in as
+    replayable requests) and its substantive 2xx captures (`captured`, folded in as
+    templates). Inside a run the latter two carry the probe's
+    method too, so a method-losing crawl loses it in all three; neutering only the
+    matrix rows would leave POST on the surface through the other two."""
+    def _is_get(method) -> bool:
+        return (method or "GET").upper() == "GET"
+
     async def _wrapped(*args, **kwargs):
         result = await orig_crawl(*args, **kwargs)
         for ep in getattr(result, "endpoints", []) or []:
-            if (getattr(ep, "method", "GET") or "GET").upper() != "GET":
+            if not _is_get(getattr(ep, "method", "GET")):
                 # neuter non-GET endpoints the way a method-losing crawl would
                 ep.method = "GET"
+        for item in list(getattr(result, "identity_probes", None) or []) + \
+                list(getattr(result, "captured", None) or []):
+            if isinstance(item, dict) and not _is_get(item.get("method")):
+                item["method"] = "GET"
         return result
     return _wrapped
 

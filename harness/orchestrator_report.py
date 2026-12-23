@@ -1,4 +1,4 @@
-"""orchestrator_report.py -- ReportMixin mixin for Orchestrator (W-15 decomposition).
+"""orchestrator_report.py -- ReportMixin mixin for Orchestrator.
 
 Allocation planning, cost estimation, and the model/agent/effort management
 surface (list_models, set_*_model, effort_status, list/register agents).
@@ -119,7 +119,7 @@ class ReportMixin:
         models currently selected for the coordinator and the agents. Feeds the
         tester's model dropdowns."""
         local = await self.ollama.list_models()
-        cloud = list((self.config.get("models", {}) or {}).get("cloud", []) or [])
+        cloud = list(self.settings.models.cloud)
         agent_models = sorted({getattr(a, "model", "") for a in self.agent_manager.agents.values()
                                if getattr(a, "model", "")})
         return {
@@ -131,7 +131,7 @@ class ReportMixin:
         }
 
     def set_coordinator_model(self, model: str) -> dict:
-        """Point the coordinator (routing, critique, allocation ranking) at a
+        """Point the coordinator (routing, allocation ranking) at a
         different model -- the tester's 'orchestrator/governor model' dropdown.
         Takes effect on the next call; does not re-validate the tag exists (a
         bad tag surfaces as an OllamaModelNotFoundError on use, not here)."""
@@ -144,27 +144,30 @@ class ReportMixin:
         return {"coordinator_model": self.coordinator_model}
 
     def reasoning_model(self) -> str:
-        """Model for reasoning-heavy work (iterative agent + critique) -- the cloud
+        """Model for reasoning-heavy work (the iterative agent) -- the cloud
         model when the cloud-coordinator seam is toggled on, else local. See
-        coordinator.reasoning_model. Reads self.config live so /settings takes
+        coordinator.reasoning_model. Reads self.settings live so /settings takes
         effect without a restart."""
-        return coordinator.reasoning_model(self.config)
+        return coordinator.reasoning_model(self.settings.coordinator)
 
     def set_cloud_reasoning(self, enabled: bool) -> dict:
         """Toggle the cloud-coordinator seam (Phase 4). When ON, the iterative
-        agent and critique run on coordinator.cloud_model -- which means REAL
+        agent runs on coordinator.cloud_model -- which means REAL
         exchange content leaves the host, so this is default-off and flipped
         knowingly. In-memory (mutates self.config, shared with the analysis
         pipeline); not persisted -- gone on restart, like the validator toggles."""
         self.config.setdefault("coordinator", {})["cloud_reasoning"] = bool(enabled)
+        settings = getattr(self, "settings", None)
+        if settings is not None:  # the typed view stays in step with the dict
+            settings.coordinator.cloud_reasoning = bool(enabled)
         log.info("Cloud-reasoning seam %s (reasoning model -> %s)",
                  "ENABLED" if enabled else "disabled", self.reasoning_model())
         return self.cloud_reasoning_state()
 
     def cloud_reasoning_state(self) -> dict:
-        coord = self.config.get("coordinator", {}) or {}
-        return {"cloud_reasoning": bool(coord.get("cloud_reasoning", False)),
-                "cloud_model": coord.get("cloud_model", ""),
+        coord = self.settings.coordinator
+        return {"cloud_reasoning": coord.cloud_reasoning,
+                "cloud_model": coord.cloud_model or "",
                 "reasoning_model": self.reasoning_model()}
 
     def set_agents_model(self, model: str, agent: str | None = None) -> dict:

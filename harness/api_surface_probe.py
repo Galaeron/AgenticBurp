@@ -1,18 +1,20 @@
 """Probing and not-found calibration of SurfaceDiscovery: the scoped, budgeted request, the
 soft-404 / wildcard fingerprints and the existence check.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Part of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 
-`_host_in_scope` is read as `_asd.<name>` at call time (a test patches it on the facade).
+`_host_in_scope` is read on its owner, api_surface_data, at call time (a test patches it there).
 """
 from __future__ import annotations
 
 import hashlib
 import re
 import secrets
+import logging
 from urllib.parse import urlsplit
 
+from harness import api_surface_data
 from harness.api_surface_data import Route, _header_value, _is_not_found
 
 
@@ -24,7 +26,7 @@ class _ProbeMixin:
         never touch the network. Returns (status, body, allow) or None on error.
         Throttled and scope-gated identically to the validator path."""
         url = self.base_url + path
-        if not _asd._host_in_scope(url, self.allowed_hosts):
+        if not api_surface_data._host_in_scope(url, self.allowed_hosts):
             return None
         if self.run_context is not None:
             from harness.run_context import TypedRequest
@@ -47,7 +49,7 @@ class _ProbeMixin:
                 elif 300 <= (outcome.status or 0) < 400:
                     self._note_dir_redirect(path, _header_value(outcome.headers, "Location"))
             return outcome.status or 0, outcome.body or "", _header_value(outcome.headers, "Allow")
-        # ARC-7: no raw client. Without a run the probe sends through a standalone one
+        # No raw client. Without a run the probe sends through a standalone one
         # (transport_for): scope, budget and the connect-time pin apply, and an empty
         # scope admits no host.
         from harness import global_throttle
@@ -58,7 +60,11 @@ class _ProbeMixin:
         try:
             outcome = await _tt.send_creds(method, url, capability="surface_discovery",
                                            headers=self.headers or None, max_redirects=0)
-        except Exception:
+        except Exception as e:  # boundary: one probe's send error is counted and reported, not read as "absent"
+            self._send_errors = getattr(self, "_send_errors", 0) + 1
+            from harness.telemetry import record_error
+            record_error("surface_discovery.probe", e, detail=f"{method} {path}", level=logging.DEBUG,
+                         run_id=getattr(self.run_context, "run_id", "") or "")
             return None
         finally:
             if _owned is not None:
@@ -248,6 +254,3 @@ class _ProbeMixin:
         if 200 <= status < 300:
             self._bodies[path] = body
         return route
-
-
-from harness import api_surface_discovery as _asd  # noqa: E402

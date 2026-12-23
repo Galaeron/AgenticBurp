@@ -1,4 +1,4 @@
-"""Cookies of anonymous sends, split from run_context.py (ARC-9).
+"""Cookies of anonymous sends, split from run_context.py.
 
 The run's anonymous principal never carries a cookie an earlier response set.
 Before 2026-11-30 the run's default client (used for every send with no session,
@@ -11,7 +11,7 @@ same defect through its own persistent jar. Granularity is one send:
 `TargetTransport._execute` builds a jar per call (`send_cookies`), so a redirect
 chain inside one send carries the cookies its own hops set -- as a browser
 following the redirect would -- and nothing survives the call. The default
-client's own jar stores nothing (`no_store`).
+client's own jar stores nothing (run_context_destination._cookieless_jar).
 
 A caller whose anonymous steps must share cookies (read a form, then submit it
 with the CSRF token bound to the pre-session cookie) asks for it by name:
@@ -30,29 +30,8 @@ from __future__ import annotations
 import contextlib
 import contextvars
 from dataclasses import dataclass, field
-from http.cookiejar import CookieJar
 
 import httpx
-
-
-class _NoStoreCookieJar(CookieJar):
-    """A cookie jar that never stores anything (every Set-Cookie is dropped)."""
-
-    def set_cookie(self, cookie):
-        return None
-
-    def set_cookie_if_ok(self, cookie, request):
-        return None
-
-    def extract_cookies(self, response, request):
-        return None
-
-
-def no_store(client: httpx.AsyncClient) -> httpx.AsyncClient:
-    """`client` with a jar that never keeps a cookie between sends (the run's
-    default client). Returns the same client."""
-    client.cookies = _NoStoreCookieJar()   # httpx wraps a bare CookieJar as is
-    return client
 
 
 @dataclass
@@ -132,7 +111,7 @@ def keep_cookies(jar: httpx.Cookies, anonymous: bool, response) -> None:
     if not anonymous:
         return
     try:
-        response.request   # httpx raises RuntimeError on a response built without one
+        _ = response.request   # httpx raises RuntimeError on a response built without one
     except (AttributeError, RuntimeError):
         return
     jar.extract_cookies(response)

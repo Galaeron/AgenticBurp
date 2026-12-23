@@ -212,7 +212,7 @@ class TokenlessFirstTests(unittest.TestCase):
         self.assertEqual(result.status, "not_confirmed", result.summary)
         self.assertEqual(target.total, 3 + _FORGERY_PROBES,
                          "tokenless + replay + garbage + the forgery probes")
-        # EFF-1: the captured token's replay was seen accepted while every forgery
+        # The captured token's replay was seen accepted while every forgery
         # was rejected -> a held control.
         self.assertEqual(result.control_outcome, "control_held")
 
@@ -248,7 +248,7 @@ class TokenlessFirstTests(unittest.TestCase):
         self.assertEqual(target.counts[""], 1)
         self.assertEqual(target.total, 2 + _FORGERY_PROBES)   # tokenless + garbage + forgeries
         self.assertIn(f"probes sent: {2 + _FORGERY_PROBES}", result.evidence)
-        # EFF-1 control: no replay of the captured token was observed accepted, so
+        # Control: no replay of the captured token was observed accepted, so
         # the rejections may be a route that rejects every token -- not held.
         self.assertEqual(result.control_outcome, "")
 

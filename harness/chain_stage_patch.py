@@ -1,4 +1,4 @@
-"""Test support: patch a name where the engagement stages look it up (ARC-9).
+"""Test support: patch a name where the engagement stages look it up.
 
 `investigate_engagement` used to be one function in `orchestrator_chain.py`, so a test
 patched `harness.orchestrator_chain.<name>` and every use of the name followed. The body
@@ -24,6 +24,7 @@ CHAIN_MODULES = (
     "orchestrator_chain_worklist",
     "orchestrator_chain_coverage",
     "orchestrator_chain_finish",
+    "orchestrator_chain_stages",
 )
 
 

@@ -1,4 +1,4 @@
-"""VG-4: park an origin after it answers 429/503, honouring Retry-After.
+"""park an origin after it answers 429/503, honouring Retry-After.
 
 When enabled, the transport (`TargetTransport._execute` in run_context.py) waits
 out an origin's park before its next send to that origin. A 429 or 503 parks the
@@ -7,7 +7,7 @@ date), otherwise for an exponential back-off over that origin's consecutive
 429/503 answers; every park is clamped to `[0, max_park_s]`.
 
 By itself the park never resends the refused request: the caller still sees the
-429/503. VG-9: a capability that opted in (`may_resend`) gets ONE resend of a
+429/503. a capability that opted in (`may_resend`) gets ONE resend of a
 GET/HEAD/OPTIONS after the park, from `TargetTransport.execute`; read-only checks
 only. 500, 502 and 504 are not distress here, because payloads cause them.
 
@@ -125,7 +125,7 @@ def configure(cfg: dict) -> None:
                         default_park_s=float(cfg.get("default_park_seconds", 2.0)))
 
 
-# VG-9 (owner decision 2026-12-08): capabilities (validator names) that opted in to
+# Capabilities (validator names) that opted in to
 # ONE resend of a GET/HEAD/OPTIONS after a 429/503 park. Set by the orchestrator from
 # each validator's `resend_after_park`; read-only checks only (test_validator_effects).
 _resend_capabilities: frozenset = frozenset()
@@ -145,22 +145,21 @@ def may_resend(capability: str, method: str) -> bool:
 
 
 async def resend_once(transport, request, outcome, kw: dict):
-    """VG-9: called by `TargetTransport.execute` when `may_resend` allowed a 429/503.
+    """called by `TargetTransport.execute` when `may_resend` allowed a 429/503.
     Waits out the origin's park, then sends `request` ONE more time through the same
-    transport (paced, gated and budgeted like any send) and records it. Never inside
-    `global_throttle.unpaced()` and never after cancellation: then `outcome` stands.
+    transport (paced, gated and budgeted like any send) and records it. Never on
+    a pacing-exempt run and never after cancellation: then `outcome` stands.
     There is no loop: a second refusal is returned as it is."""
-    from harness import global_throttle, run_handoff
-    from harness.run_context import ScopePolicy, current_case_ref
+    from harness import global_throttle
+    from harness.run_context_scope import ScopePolicy
     ctx = transport.ctx
-    if global_throttle.is_unpaced():
+    if global_throttle.pacing_exempt(ctx):
         return outcome
     await pause(ScopePolicy.origin_of(request.url), ctx.cancel)
     if ctx.cancel.cancelled:
         return outcome
     outcome = await transport._execute(request, **kw)
-    run_handoff.observe_execution(ctx, request, outcome, capability=kw["capability"],
-                                  case_ref=current_case_ref() or kw["case_ref"])
+    transport.observe(request, outcome, capability=kw["capability"], case_ref=kw["case_ref"])
     return outcome
 
 

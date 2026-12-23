@@ -91,6 +91,8 @@ tasks.withType(JavaCompile).configureEach {
 
 test {
     useJUnitPlatform()
+    // ApiContractDriftTest reads the server's committed API contract.
+    inputs.file('../api/openapi.json')
 }
 
 // Shadow jar bundles Gson into the extension jar so Burp doesn't need it

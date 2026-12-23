@@ -1,4 +1,4 @@
-"""Fault injection for evidence-bound confirmation tests (I11).
+"""Fault injection for evidence-bound confirmation tests.
 
 A control that stays green when its leg is disconnected is hollow evidence: a
 validator that never reached the target also "does not confirm". This helper

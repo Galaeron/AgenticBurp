@@ -70,8 +70,8 @@ This is the core path. When the Burp extension sends an HTTP exchange to `POST /
 3. **Worklist sweep** -- the iterative agent investigates the highest-ranked nodes. Each node whose shape warrants it also gets a deterministic confirmation leg, chosen by class: cross-identity replay for access control, sqlmap for SQL injection, the nosql validator for NoSQL injection, a headless browser for XSS, and so on. A NoSQL finding goes to the nosql leg, never to sqlmap.
 4. **Capture review** -- the model reviews the captured exchanges. Then chain rounds link findings and re-test with any leaked credential.
 5. **Coverage matrix** -- one row per endpoint and check (`coverage_tracker.py`). Optional legs fill in the cells nothing tested (`engagement.coverage_drive_legs`).
-6. **Server-error follow-up** (`server_errors.py`, `engagement.server_errors`) -- the transport records the 5xx answers to the run's own requests. It scans the first bodies on each route; it keeps only parameter names, never values. A stack trace or debug page becomes a confirmed `verbose_error_disclosure`. A database error answering suspect input becomes an `sql_injection` / `nosql_injection` lead, bound to the parameter when exactly one parameter carried suspect input. `max_lead_confirmations` leads go to that class's leg, using the route's captured template. The default is 0, because dispatching sends active traffic (`passive-only` forces it to 0). The result's `server_errors` key lists every route that answered 5xx and what each lead became.
-7. **Retry rounds** (`retry_rounds.py`, `engagement.retry_rounds`, off by default) -- when the run is time-boxed (`investigation_seconds`), the time left is spent instead of given back. Until `reserve_seconds` before the deadline, rounds re-sweep the nodes an earlier budget skipped, the probes that ended on a model error or ran out of steps, and the captures whose review failed (including a failed critique, whose findings would otherwise ship unreviewed). Each round grows the budgets. Afterwards the server-error pass runs again, and the coverage matrix is refreshed with what the rounds found. A late unconfirmed detection never overturns a leg's verdict; a late confirmation does outrank a leg's negative.
+6. **Server-error follow-up** (`target_errors.py`, `engagement.server_errors`) -- the transport records the 5xx answers to the run's own requests. It scans the first bodies on each route; it keeps only parameter names, never values. A stack trace or debug page becomes a confirmed `verbose_error_disclosure`. A database error answering suspect input becomes an `sql_injection` / `nosql_injection` lead, bound to the parameter when exactly one parameter carried suspect input. `max_lead_confirmations` leads go to that class's leg, using the route's captured template. The default is 0, because dispatching sends active traffic (`passive-only` forces it to 0). The result's `server_errors` key lists every route that answered 5xx and what each lead became.
+7. **Retry rounds** (`run_queue.py`, `RetryRounds`, `engagement.retry_rounds`, off by default) -- when the run is time-boxed (`investigation_seconds`), the time left is spent instead of given back. Until `reserve_seconds` before the deadline, rounds re-sweep the nodes an earlier budget skipped, the probes that ended on a model error or ran out of steps, and the captures whose review failed. Each round grows the budgets. Afterwards the server-error pass runs again, and the coverage matrix is refreshed with what the rounds found. A late unconfirmed detection never overturns a leg's verdict; a late confirmation does outrank a leg's negative.
 
 ### Evidence ledger
 
@@ -81,44 +81,112 @@ Every step emits events to an append-only ledger (`evidence_ledger.py`). Events 
 
 ### Harness Server (`harness/server.py`)
 
-FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs a single `Orchestrator`, generates an ephemeral bearer token (or uses configured one), installs trusted-host and CSRF middleware. Its routes live in the router modules `harness/server_routes_*.py` (the `@router.get/post/put/delete` decorators), which `harness/server.py` registers on the app; the main ones:
+FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs a single `Orchestrator`, generates an ephemeral bearer token (or uses configured one), installs trusted-host and CSRF middleware. Its routes live in the router modules `harness/server_routes_*.py` (the `@router.get/post/put/delete` decorators), which `harness/server.py` registers on the app. The table lists every route `create_app()` serves:
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /health` | Liveness only; unauthenticated, no outbound request |
+| `GET /health/details` | Readiness (model reachable, config, unsafe-mode status); token required |
+| `GET /pairing/check` | Check a client's token without inference or state changes |
 | `POST /analyze` | Core analysis pipeline (above) |
+| `POST /prioritize` | Structure-only LLM triage of captured requests (no bodies) |
+| `POST /estimate` | Projected token cost of a full assessment |
+| `POST /plan-allocation` | Split the remaining budget across competing vulnerabilities |
+| `GET /effort` / `POST /effort/confirm-overspend` | Spend against the configured budget; unblock dispatch past it (soft mode) |
+| `GET /activity` | Live agent-activity feed (poll with the last `seq` seen) |
+| `GET /telemetry` / `GET /run-provenance` | Run telemetry; code version, config fingerprint and model of the running server |
 | `POST /engagement/{host}/run` | Graph-driven engagement: plan worklist, optionally execute |
 | `POST /engagement/{host}/investigate` | Background graph investigation job |
+| `GET /engagement/{host}/investigate` | List a host's investigation jobs (newest first) |
+| `GET /engagement/{host}/investigate/{job_id}` | Poll one job; the full result once done |
+| `GET /engagement/{host}/investigate/{job_id}/result` | The job's result as authenticated, redacted JSON chunks with a SHA-256 |
+| `POST /engagement/{host}/investigate/{job_id}/cancel` | Cancel a running job |
+| `GET /engagement/{host}` | The fused per-host worklist, every known endpoint ranked |
+| `POST /engagement/{host}/advance` | Re-crawl `base_url` as the given roles and fold the result into the engagement |
+| `GET /engagement/{host}/map` | Application map from the store (roles, objects with owners) |
+| `GET /engagement/{host}/leads` | Ranked queue of unproven leads |
+| `GET /engagement/{host}/handoff` | The newest run's handoff: what was not tested |
+| `GET /engagement/{host}/writeups` | One Markdown write-up per proof-bound issue |
+| `GET /engagement/{host}/access-matrix` / `PUT /engagement/{host}/access-matrix` | Draft access matrix with the operator's saved answers; save answers |
+| `GET /engagement/{host}/declarations` / `PUT /engagement/{host}/declarations` | The operator's protected paths and owners for a target; replace them |
+| `DELETE /engagement/{host}/evidence` | Opt-in wipe of a host's stored evidence (token required) |
+| `POST /engagements/close` | Export, then remove, one engagement's data |
 | `POST /crawl` | Page fetch + JS bundle mining for endpoint discovery |
 | `POST /crawl-roles` | Multi-role crawl with identity sessions + access matrix + IDOR detection |
 | `POST /probe-missing-auth` | Strip auth headers and probe for unauthenticated access |
 | `POST /active-probe` | Iterative agent with pivot memory |
 | `POST /retry-agents` | Per-vulnerability retry loop with budget governor |
+| `GET /identities` / `POST /identities` | List or register named test identities |
+| `POST /identities/session-headers` | Supply another identity's real session headers for cross-identity checks |
+| `POST /sessions` / `GET /hosts/{host}/sessions` | Link an identity to a captured exchange; list a host's sessions |
+| `GET /observations/{observation_id}` / `DELETE /observations/{observation_id}` | Read one observation; delete it (a tombstone stays) |
+| `POST /observations/{observation_id}/attribution` | Append a new attribution revision (`expected_revision` required) |
 | `GET /report` | Markdown report for a host's findings |
-| `GET /settings` / `POST /settings` | Runtime toggles: active validation, cross-identity, throttle, cloud reasoning |
-| `POST /scan/confidential` | Deterministic regex secrets/PII scan (no model) |
+| `GET /report/sarif` | The same findings as SARIF 2.1.0 |
+| `POST /findings/suppress` / `DELETE /findings/suppress/{fingerprint}` / `GET /findings/suppressions` | Suppress a finding fingerprint, reverse it, list suppressions |
+| `POST /issues/{host}/merge` / `DELETE /issues/{host}/merge/{source_id}` / `GET /issues/{host}/merges` | Operator override that two issues are one; reverse it; list merges |
 | `GET /findings/{ref}/evidence` | Evidence ledger reconstruction + reproduction recipe |
+| `GET /settings` / `POST /settings` | Runtime toggles: active validation, cross-identity, throttle, cloud reasoning, unsafe agent limits |
+| `GET /models` / `POST /models/select` | Local and cloud model choices; set the coordinator and agent models |
+| `GET /cache/stats` / `POST /cache/clear` / `POST /cache/enable` / `POST /cache/disable` | Analysis-result cache |
+| `GET /knowledge` / `POST /knowledge` | Retrievable knowledge notes (methodology, house rules, remembered findings) |
+| `GET /tools` / `POST /tools/recommend` | Web-app tool catalog; recommend an external tool for a finding |
+| `POST /scan/confidential` | Deterministic regex secrets/PII scan (no model) |
+| `GET /test-plans/{id}` | One Burp-plane test plan |
 | `POST /test-plans/{id}/dispatch` | Issue the single-use nonce and the live policy for one Burp-plane run (below) |
 | `POST /validation-results` | Accept a Burp-side validation submission, once, under that nonce (below) |
+| `POST /test-plans/{id}/observations` | Judge what a Burp-plane run observed, record the verdict under that nonce and return it (below) |
+| `POST /unsafe-agent/runs` | Start an unsafe agent run on the acknowledged target, from an earlier run's capture or inline exchanges (unsafe mode only) |
+| `GET /unsafe-agent/runs/{run_id}` | A run's phase, budgets used, pause cause, pending approvals and leads by tier (unsafe mode only) |
+| `GET /unsafe-agent/runs/{run_id}/approvals` | The confirmations a run waits on (unsafe mode only) |
+| `POST /unsafe-agent/runs/{run_id}/approvals/{request_id}` | Approve or refuse one confirmation; the actor is the authenticated caller (unsafe mode only) |
+| `POST /unsafe-agent/runs/{run_id}/steer` | Queue an operator note for the run's next turn (unsafe mode only) |
+| `POST /unsafe-agent/runs/{run_id}/pause` | Pause at the next step and save the state for resume (unsafe mode only) |
+| `POST /unsafe-agent/runs/{run_id}/resume` | Continue a paused run with its saved target, mode and limits (unsafe mode only) |
+| `POST /unsafe-agent/runs/{run_id}/cancel` | Stop a run: its run context, its tool processes, then its task (unsafe mode only) |
+
+**Unsafe agent (off by default).** The `/unsafe-agent` routes drive the unsafe-mode agent. Every one of them
+answers 403 unless `unsafe_mode.enabled: true` is set in `harness/config.local.yaml` (the committed
+`config.yaml` refuses it) with a valid acknowledgement: `engagement_terms` naming the target, the operator and a
+start and end that cover now, and a request whose target host is that target. Auth comes first (401), and starting
+or resuming a run also needs active traffic enabled. A run whose acknowledgement lapses is cancelled on its next
+request. One run at a time per server; runs live in memory, and a paused run's state file stays in `runs.output_dir`.
+A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 400000, `max_sends` 500,
+`wall_clock_seconds` 1800, `recon_steps` 12 by default; any value above zero, no upper bound). `POST /settings`
+`{"unsafe_agent": {"limits": {...}}}` changes them for the next run (logged, and listed in every live run's
+`limit_changes`); `GET /settings` returns `unsafe_agent.limits` (effective), `configured` and `changes`. A start
+body's `limits` override them for that run. `unsafe_agent.shell_tools` (default false) adds a `bash` and a `browser`
+tool, run in the sandbox container behind the egress proxy only, after a passing live egress proof on this machine
+(`python tools/egress_proxy_live_proof.py --build`); see [docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md).
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns
 `{plan_id, dispatch_nonce, policy: {active_enabled, allow_mutating_replay}, request_budget}`: the live
 values of the two flags and the run request ceiling (`runs.max_requests`). The plane sends mutating
 requests only when both flags are on, and stops at the budget. `POST /validation-results` accepts a
-result only under the plan's current, unconsumed nonce, for a plan that holds no verdict. A refusal
-consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
+result only under the plan's current, unconsumed nonce, for a plan that holds no verdict.
+`POST /test-plans/{id}/observations` takes the same nonce, executor and binding with one typed
+observation for the plan's capability (e.g. `csp_clickjacking`); the harness judges it with its own
+validator's judge and returns the recorded `{status, confidence, confirmed, summary, evidence}`. Burp makes
+no verdict for any capability: every arm posts observations, and `/validation-results` takes only the
+plumbing statuses `inconclusive` and `error` (else `observations_required`; a Burp jar older than the
+harness, which still posts its own verdicts, gets that 422 and must be upgraded with it). Burp Collaborator
+(`controlled_callback_probe`, `xxe_validation`) runs in active mode only (judged under the policy stored with
+the plan's dispatch, not the live toggle when the observation arrives), and an interaction counts only for
+its own payload id inside its send window; `subdomain_takeover_detection` is passive on both planes (DNS
+CNAME chain plus the captured answer; the local leg sends nothing either). `POST /sessions` returns the new id as both `id` and `session_id`. A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |
 |---|---|
 | 404 | `unknown_plan` |
 | 409 | `not_dispatched`, `dispatch_nonce_mismatch`, `duplicate_submission`, `plan_terminal` |
-| 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid` |
+| 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid`, `observation_mismatch`, `observations_required` |
 
 The harness and the Burp jar must be upgraded together: an older harness fails the dispatch with a version hint.
 
 ### Orchestrator (`harness/orchestrator.py`)
 
-Assembled from the mixins below. `__init__` constructs: `OllamaClient`, coordinator + critique LLM providers (local Ollama or optional remote), `Coordinator`, `AgentManager`, `AnalysisPipeline`, `FastPathSelector`, `ValidatorRegistry`, `EffortBudget`, GitHub Advisory + KEV + package registry clients, engagement policy, global throttle.
+Assembled from the mixins below. `__init__` constructs: `OllamaClient`, the coordinator LLM provider (local Ollama or optional remote), `Coordinator`, `AgentManager`, `AnalysisPipeline`, `FastPathSelector`, `ValidatorRegistry`, `EffortBudget`, GitHub Advisory + KEV + package registry clients, engagement policy, global throttle.
 
 | Mixin | Module | Key methods |
 |---|---|---|
@@ -131,27 +199,27 @@ Assembled from the mixins below. `__init__` constructs: `OllamaClient`, coordina
 
 The specialist agents are `BaseAgent` subclasses, each with a `name` attribute, discovered at runtime by `AgentPluginSystem` (file scan of the `agents/` directory). `BaseAgent` handles: prompt construction with exchange body truncation (preserves high-signal content like stack traces beyond the truncation point via regex), quarantine fencing (random-nonce boundaries to contain prompt injection from target responses), and structured finding extraction.
 
-The default routing mode dispatches each agent as an individual model call. An opt-in family routing mode (`coordinator.routing_mode: "families"`) groups them into the families below and issues one composed call per family:
+The default routing mode (`coordinator.routing_mode: "families"`) groups the dispatched agents into the families below and issues one composed call per family; `"agents"` makes one model call per dispatched agent (kept as the ablation baseline):
 
 | Family | Members |
 |---|---|
 | injection | sqli, nosql, command_injection, ssti, xss, xxe |
-| access_control | idor, auth, csrf, oauth, jwt, race_condition |
+| access_control | idor, csrf, oauth, jwt, race_condition |
 | server_side | ssrf, deserialization, http_request_smuggling, web_cache_poisoning, open_redirect, websocket |
-| config_headers | cors, csp, header_injection, misconfig, info_disclosure, crypto |
-| api_logic | api_security, graphql, business_logic, business_logic_enhanced, rate_limit, ai_security |
-| recon_supply | recon, subdomain_takeover, supply_chain, anomaly, ai_llm, file_upload |
+| config_headers | cors, csp, header_injection, info_disclosure, crypto |
+| api_logic | api_security, graphql, business_logic, business_logic_enhanced, ai_security |
+| recon_supply | recon, subdomain_takeover, ai_llm, file_upload |
 
-Family routing ships OFF. Any agent not in a family falls back to a solo call.
+Any agent not in a family falls back to a solo call. The critique pass and the auth, misconfig, supply_chain, anomaly and rate_limit agents were removed on 2026-12-14 (item-13 ablation: no unique true positive); their vulnerability classes stay in the taxonomy, and the rate-limit, auth-sequence, verb-tamper and security-header checks still test them deterministically.
 
 ### Validators (`harness/validators/registry.py`)
 
 The validators are registered in `ValidatorRegistry.__init__()`, each togglable. Matched to findings via `for_finding()` based on vulnerability class. Categories:
 
-**Passive (no network):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection).
+**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer; a CNAME into a watched provider whose target is NXDOMAIN, a dangling CNAME, is a strong lead (supported 0.6) from DNS alone, not confirmed, since DNS does not show the provider lets anyone claim the name; the local leg queries CNAME records with dnspython).
 
 **Active (gated by `validators.active_enabled`):**
-- **In-band probes:** inband_injection (SQL, LDAP, XPath), graphql, access_bypass, ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon, subdomain_takeover
+- **In-band probes:** inband_injection (SQL, LDAP, XPath), graphql, access_bypass, ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon
 - **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port
 - **Replay/forge:** jwt_forge (incl. guessable HMAC secrets), sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token
@@ -166,6 +234,7 @@ Mutating validators are gated by `safety_gate.py` -- hard ceilings on burst size
 |---|---|
 | `safety_gate.py` | Checkpoint for mutating/amplifying requests. Hard ceilings baked into code; config can only restrict further. Every gated decision is logged. |
 | `run_context.py` | Per-run isolation: own safety gate, scope, budget, cancellation. `TargetTransport` wraps httpx with manual redirect loop -- scope enforced before every hop, credentials not forwarded across origins. |
+| `traffic_marker.py` | Every request to a target carries a marker header (`traffic_marker.header`, default `X-Harness-Run: <run id>`; on by default): the transport, raw/HTTP-2 sends, tool argv, the egress proxy (plaintext) and the Burp plane add it. A run refuses to start when it is on but unusable or a send path drops it (`traffic_marker_check.py`). |
 | `scope_lock.py` | Single `host_in_scope()` function shared by all validators and the gate. Fail-open when unconfigured; fail-closed once `allowed_hosts` is set. Hostname check only (no DNS pinning). |
 
 ### Burp Suite Extension (`burp-extension/`)
@@ -176,7 +245,7 @@ Java plugin using Burp's Montoya API. Connects to `http://localhost:8787`. Regis
 - **"Harness Tools" tab** -- `HarnessToolsPanel` with model selection, discovery controls, active testing toggles, budget/effort display, tool catalog, confidential scan, activity feed.
 - **Context menu** -- `HarnessContextMenu` for right-click "Send to LLM Harness" from Proxy/Repeater/Target.
 - **`ValidationExecutor`** -- executes test plans returned by the server using Burp's HTTP stack.
-- **`logic/` package** -- the client-side modules: most are per-vulnerability-class deterministic checks (SQLi, XSS, SSRF, XXE, JWT forgery, CSRF, mass assignment, etc.), plus shared identity/URL/pool-comparison helpers (`IdentityCompareLogic`, `UrlIdentifierDiff`, `PoolCandidateResolver`, `WorkflowReplayLogic`) they build on.
+- **`logic/` package** -- the client-side modules: most are per-vulnerability-class deterministic checks (SQLi, XSS, SSRF, XXE, JWT forgery, CSRF, mass assignment, etc.), plus shared identity/URL/pool helpers (`IdentityCandidateResolver`, `UrlIdentifierDiff`, `PoolCandidateResolver`) they build on.
 
 ### Configuration
 
@@ -243,7 +312,12 @@ ollama:
   that still overflows is discarded and the run is marked `degraded`.
 - `ollama.allow_cloud_models` is `false`: a model named `*-cloud` or `*:cloud`
   runs on Ollama's cloud and sends exchange content off this machine, so a run
-  that would use one is refused before its first model call (HTTP 409).
+  that would use one is refused before its first model call (HTTP 409). The unsafe
+  agent honours the same switch. With it on, every prompt to a cloud model or a remote
+  provider has its cookies, credential headers, bearer tokens, JWTs, API-key-shaped
+  strings and the run's session and identity secrets replaced by numbered placeholders
+  (`harness/cloud_redaction.py`); the run manifest and `/health/details` record the
+  cloud models under `model_egress` with `cloud_redaction: true`.
 - `ollama.rate_limit` paces model calls (shipped: `enabled: true`, `burst_calls: 10`,
   `calls_per_minute: 10`, `max_wait_seconds: 300`). Raising or disabling it
   loosens a safeguard, so do that in `config.local.yaml` only. The run manifest

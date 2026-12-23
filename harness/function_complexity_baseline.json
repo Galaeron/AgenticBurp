@@ -1,47 +1,11 @@
 {
- "access_matrix:build_draft": {
-  "complexity": 72,
-  "lines": 123
- },
- "agents.http_request_smuggling_agent:HttpRequestSmugglingAgent.specialty_prompt": {
-  "complexity": 1,
-  "lines": 240
- },
- "agents.recon_agent:ReconAgent.specialty_prompt": {
-  "complexity": 1,
-  "lines": 157
- },
- "analysis_pipeline:AnalysisPipeline._critique": {
-  "complexity": 26,
-  "lines": 183
- },
- "api_surface_discovery:SurfaceDiscovery.discover": {
-  "complexity": 36,
-  "lines": 98
- },
- "app_map:build_map": {
-  "complexity": 101,
-  "lines": 220
+ "app_map:_map_step_overlay": {
+  "complexity": 40,
+  "lines": 46
  },
  "app_map:render_markdown": {
   "complexity": 32,
   "lines": 57
- },
- "ar10_scorer:score_repeat": {
-  "complexity": 31,
-  "lines": 60
- },
- "assessment_health:confirmed_issue_accounting": {
-  "complexity": 84,
-  "lines": 157
- },
- "browser_driver:PlaywrightDriver.crawl_spa": {
-  "complexity": 33,
-  "lines": 145
- },
- "browser_driver:PlaywrightDriver.cross_site_submit": {
-  "complexity": 27,
-  "lines": 131
  },
  "browser_driver_router:_IdentityRouter._send_and_fulfill": {
   "complexity": 36,
@@ -51,49 +15,21 @@
   "complexity": 31,
   "lines": 47
  },
- "coverage_tracker_drive:_DriveMixin._drive_parameter_cases": {
-  "complexity": 33,
-  "lines": 83
- },
  "coverage_tracker_report:_ReportMixin.phase_ledger": {
   "complexity": 46,
   "lines": 92
- },
- "crawler:crawl": {
-  "complexity": 102,
-  "lines": 247
  },
  "data_maintenance:close_engagement_store": {
   "complexity": 33,
   "lines": 86
  },
- "engagement_builder:build_engagement": {
-  "complexity": 84,
-  "lines": 213
+ "events_audit_chain:verify": {
+  "complexity": 35,
+  "lines": 73
  },
  "evidence_ledger:_assess_completeness": {
   "complexity": 34,
   "lines": 72
- },
- "experiment:_run_browser_experiment": {
-  "complexity": 55,
-  "lines": 82
- },
- "experiment:run_experiment": {
-  "complexity": 36,
-  "lines": 73
- },
- "experiment:run_experiment_loop": {
-  "complexity": 38,
-  "lines": 102
- },
- "experiment:translate_browser": {
-  "complexity": 58,
-  "lines": 107
- },
- "experiment:translate_cross_account": {
-  "complexity": 90,
-  "lines": 174
  },
  "feature_workflow:_FormParser.handle_starttag": {
   "complexity": 39,
@@ -111,81 +47,21 @@
   "complexity": 32,
   "lines": 54
  },
- "iterative_agent:IterativeAgent._run_loop": {
-  "complexity": 77,
-  "lines": 294
- },
  "js_api_harvest:harvest": {
   "complexity": 77,
   "lines": 151
+ },
+ "lead_proof:_prove_by_replay": {
+  "complexity": 34,
+  "lines": 90
  },
  "leads:_finding_facts": {
   "complexity": 31,
   "lines": 36
  },
- "ollama_client:OllamaClient._send_once": {
-  "complexity": 37,
-  "lines": 135
- },
- "orchestrator:Orchestrator.__init__": {
-  "complexity": 17,
-  "lines": 130
- },
- "orchestrator_chain:ChainMixin.run_engagement": {
-  "complexity": 38,
-  "lines": 88
- },
- "orchestrator_chain_coverage:ChainCoverageMixin._engagement_stage_coverage": {
-  "complexity": 181,
-  "lines": 466
- },
- "orchestrator_chain_coverage:ChainCoverageMixin._engagement_stage_coverage._run_captured_leg": {
-  "complexity": 37,
-  "lines": 77
- },
- "orchestrator_chain_coverage:ChainCoverageMixin._engagement_stage_coverage._run_leg_core": {
-  "complexity": 47,
-  "lines": 107
- },
- "orchestrator_chain_discovery:ChainDiscoveryMixin._engagement_stage_discovery": {
-  "complexity": 80,
-  "lines": 213
- },
- "orchestrator_chain_finish:ChainFinishMixin._engagement_stage_finish": {
-  "complexity": 140,
-  "lines": 404
- },
- "orchestrator_chain_legs:ChainLegsMixin._engagement_stage_legs": {
-  "complexity": 301,
-  "lines": 626
- },
- "orchestrator_chain_legs:ChainLegsMixin._engagement_stage_legs._confirm": {
-  "complexity": 177,
-  "lines": 287
- },
- "orchestrator_chain_worklist:ChainWorklistMixin._engagement_stage_rounds": {
-  "complexity": 50,
-  "lines": 156
- },
- "orchestrator_chain_worklist:ChainWorklistMixin._engagement_stage_worklist": {
-  "complexity": 71,
-  "lines": 290
- },
- "orchestrator_confirm:ConfirmMixin._validate_findings": {
-  "complexity": 86,
-  "lines": 288
- },
- "orchestrator_detect:DetectMixin._analyze_inner": {
-  "complexity": 140,
-  "lines": 538
- },
  "orchestrator_helpers:shape_precondition_legs": {
   "complexity": 34,
   "lines": 54
- },
- "orchestrator_review:_review_captured_exchanges": {
-  "complexity": 57,
-  "lines": 134
  },
  "pivot_memory:attach_to_proven_issues": {
   "complexity": 36,
@@ -195,21 +71,9 @@
   "complexity": 31,
   "lines": 70
  },
- "report_generator:_render_finding": {
-  "complexity": 49,
-  "lines": 117
- },
- "report_generator:generate_markdown_report": {
-  "complexity": 57,
-  "lines": 166
- },
- "role_crawl:crawl_roles": {
-  "complexity": 99,
-  "lines": 262
- },
  "run_handoff:render_markdown": {
   "complexity": 34,
-  "lines": 69
+  "lines": 68
  },
  "scope_lock:parse_scope_entry": {
   "complexity": 48,
@@ -219,61 +83,45 @@
   "complexity": 34,
   "lines": 52
  },
- "server_routes_active:build_router": {
-  "complexity": 38,
-  "lines": 248
- },
- "server_routes_admin:build_router": {
-  "complexity": 49,
-  "lines": 250
- },
- "server_routes_data:build_router": {
-  "complexity": 21,
-  "lines": 186
- },
- "server_routes_ingest:build_router": {
-  "complexity": 56,
-  "lines": 250
- },
- "server_routes_investigate:build_router": {
-  "complexity": 94,
-  "lines": 332
- },
- "server_routes_investigate:build_router.engagement_investigate": {
-  "complexity": 70,
-  "lines": 254
- },
- "server_routes_reports:build_router": {
-  "complexity": 16,
-  "lines": 171
- },
  "spa_navigation:_explore_clicks": {
-  "complexity": 53,
-  "lines": 95
+  "complexity": 44,
+  "lines": 82
  },
- "spa_navigation:crawl_views": {
-  "complexity": 121,
-  "lines": 242
- },
- "store_maintenance:wipe_engagement": {
-  "complexity": 30,
-  "lines": 154
- },
- "store_schema:_initialise_connection": {
+ "store_migrations:_m1_baseline": {
   "complexity": 49,
-  "lines": 192
+  "lines": 188
  },
  "tool_proxy:ToolProxy._serve": {
   "complexity": 40,
   "lines": 78
  },
+ "trust_fields:_tampers_for": {
+  "complexity": 43,
+  "lines": 44
+ },
+ "unsafe_agent.http_send:build": {
+  "complexity": 36,
+  "lines": 57
+ },
+ "unsafe_agent.run:run_unsafe_agent": {
+  "complexity": 33,
+  "lines": 127
+ },
  "validators.access_bypass_validator:AccessBypassValidator.validate": {
   "complexity": 56,
   "lines": 96
  },
+ "validators.api_security_exposure:_exposure_hits": {
+  "complexity": 39,
+  "lines": 49
+ },
+ "validators.api_security_exposure:_exposure_hits.walk": {
+  "complexity": 35,
+  "lines": 38
+ },
  "validators.api_security_validator:ApiSecurityValidator._probe_exposure": {
-  "complexity": 64,
-  "lines": 120
+  "complexity": 63,
+  "lines": 119
  },
  "validators.api_security_validator:ApiSecurityValidator._probe_mass_assignment": {
   "complexity": 33,
@@ -281,107 +129,47 @@
  },
  "validators.api_security_validator:ApiSecurityValidator.validate": {
   "complexity": 36,
-  "lines": 80
- },
- "validators.api_security_validator:_exposure_hits": {
-  "complexity": 39,
-  "lines": 49
- },
- "validators.api_security_validator:_exposure_hits.walk": {
-  "complexity": 35,
-  "lines": 38
+  "lines": 86
  },
  "validators.auth_sequence_support:_self_read_urls": {
   "complexity": 31,
   "lines": 33
  },
- "validators.auth_sequence_validator:AuthSequenceValidator._check_logout_invalidation": {
-  "complexity": 31,
-  "lines": 104
- },
- "validators.auth_sequence_validator:AuthSequenceValidator._check_mfa_bypass": {
-  "complexity": 39,
-  "lines": 86
- },
  "validators.auth_sequence_validator:AuthSequenceValidator._check_session_fixation": {
   "complexity": 34,
-  "lines": 69
- },
- "validators.auth_sequence_validator:AuthSequenceValidator._check_username_enum": {
-  "complexity": 49,
-  "lines": 140
+  "lines": 70
  },
  "validators.authz_reads_validator:AuthzReadsValidator._owner_filters": {
   "complexity": 45,
   "lines": 89
  },
  "validators.browser_xss_validator:BrowserXssValidator.validate": {
-  "complexity": 39,
-  "lines": 106
+  "complexity": 38,
+  "lines": 107
  },
  "validators.business_flow_validator:BusinessFlowValidator._amount_flows": {
   "complexity": 34,
   "lines": 61
  },
  "validators.business_flow_validator:BusinessFlowValidator._codes": {
-  "complexity": 33,
-  "lines": 35
+  "complexity": 37,
+  "lines": 38
  },
  "validators.business_flow_validator:BusinessFlowValidator._coupon": {
   "complexity": 33,
   "lines": 66
  },
- "validators.business_flow_validator:BusinessFlowValidator._race": {
-  "complexity": 40,
-  "lines": 90
- },
  "validators.challenge_echo_validator:ChallengeEchoValidator._active": {
-  "complexity": 51,
-  "lines": 107
+  "complexity": 50,
+  "lines": 105
  },
  "validators.client_trust_validator:ClientTrustValidator._evidence": {
-  "complexity": 58,
-  "lines": 71
- },
- "validators.client_trust_validator:ClientTrustValidator._state_verdict": {
-  "complexity": 58,
-  "lines": 102
- },
- "validators.client_trust_validator:ClientTrustValidator._validate_state": {
-  "complexity": 55,
-  "lines": 113
- },
- "validators.client_trust_validator:ClientTrustValidator._validate_value": {
-  "complexity": 31,
-  "lines": 104
- },
- "validators.client_trust_validator:_tampers_for": {
-  "complexity": 43,
-  "lines": 44
- },
- "validators.command_injection_validator:CommandInjectionValidator.validate": {
-  "complexity": 57,
-  "lines": 180
- },
- "validators.cors_validator:CorsValidator.validate": {
-  "complexity": 40,
-  "lines": 117
- },
- "validators.cross_identity_validator:CrossIdentityValidator._confirm_bfla": {
-  "complexity": 32,
-  "lines": 130
- },
- "validators.cross_identity_validator:CrossIdentityValidator._validate_with_ownership_method": {
-  "complexity": 44,
-  "lines": 154
- },
- "validators.cross_identity_validator:CrossIdentityValidator._write_locked": {
-  "complexity": 89,
-  "lines": 187
+  "complexity": 56,
+  "lines": 68
  },
  "validators.dom_xss_validator:DomXssValidator.validate": {
-  "complexity": 52,
-  "lines": 128
+  "complexity": 51,
+  "lines": 129
  },
  "validators.encoding_parity:retry_creates": {
   "complexity": 52,
@@ -400,8 +188,8 @@
   "lines": 43
  },
  "validators.file_upload_validator:FileUploadValidator._after_upload": {
-  "complexity": 45,
-  "lines": 118
+  "complexity": 41,
+  "lines": 115
  },
  "validators.file_upload_validator:FileUploadValidator._declared_policy": {
   "complexity": 40,
@@ -409,43 +197,27 @@
  },
  "validators.graphql_authz_validator:GraphQLAuthzValidator.validate": {
   "complexity": 38,
-  "lines": 93
+  "lines": 95
  },
  "validators.graphql_validator:GraphqlValidator.validate": {
   "complexity": 43,
   "lines": 81
- },
- "validators.idor_read_validator:IdorReadValidator.validate": {
-  "complexity": 63,
-  "lines": 206
  },
  "validators.inband_injection_validator:InbandInjectionValidator.validate": {
   "complexity": 53,
   "lines": 100
  },
  "validators.jndi_injection_validator:JndiInjectionValidator.validate": {
-  "complexity": 59,
-  "lines": 171
- },
- "validators.jwt_forge_validator:JwtForgeValidator.validate": {
-  "complexity": 78,
-  "lines": 194
- },
- "validators.nosql_validator:NosqlValidator._operator_differential": {
-  "complexity": 66,
-  "lines": 162
+  "complexity": 53,
+  "lines": 152
  },
  "validators.open_redirect_validator:OpenRedirectValidator.validate": {
-  "complexity": 39,
-  "lines": 106
+  "complexity": 38,
+  "lines": 107
  },
  "validators.optimistic_lock_validator:_Attempt._steps": {
   "complexity": 35,
   "lines": 56
- },
- "validators.path_traversal_validator:PathTraversalValidator.validate": {
-  "complexity": 65,
-  "lines": 150
  },
  "validators.prototype_pollution_validator:PrototypePollutionValidator._attempt": {
   "complexity": 55,
@@ -454,26 +226,6 @@
  "validators.query_injection_validator:QueryInjectionValidator._decide": {
   "complexity": 33,
   "lines": 70
- },
- "validators.race_condition_validator:RaceConditionValidator._validate_email_race": {
-  "complexity": 59,
-  "lines": 159
- },
- "validators.race_condition_validator:RaceConditionValidator.validate": {
-  "complexity": 48,
-  "lines": 195
- },
- "validators.rate_limit_validator:RateLimitValidator.validate": {
-  "complexity": 31,
-  "lines": 99
- },
- "validators.registry:ValidatorRegistry.__init__": {
-  "complexity": 94,
-  "lines": 378
- },
- "validators.registry:ValidatorRegistry.capability_for_check": {
-  "complexity": 184,
-  "lines": 348
  },
  "validators.reset_token_validator:analyze_tokens": {
   "complexity": 35,
@@ -485,79 +237,27 @@
  },
  "validators.sequence_validator:SequenceValidator._captured_with_restore": {
   "complexity": 43,
-  "lines": 108
+  "lines": 106
  },
  "validators.sequence_validator:SequenceValidator.validate_from_read": {
   "complexity": 51,
-  "lines": 152
- },
- "validators.sqlmap:SqlmapValidator._boolean_probe_fallback": {
-  "complexity": 58,
-  "lines": 151
- },
- "validators.sqlmap:SqlmapValidator._technique_probe": {
-  "complexity": 59,
-  "lines": 129
- },
- "validators.sqlmap:SqlmapValidator._validate_request": {
-  "complexity": 99,
-  "lines": 294
- },
- "validators.ssti_validator:SstiValidator.validate": {
-  "complexity": 69,
-  "lines": 203
- },
- "validators.stored_xss_validator:StoredXssValidator._validate": {
-  "complexity": 47,
-  "lines": 88
+  "lines": 150
  },
  "validators.toctou_validator:ToctouValidator.validate": {
-  "complexity": 47,
+  "complexity": 45,
   "lines": 138
  },
  "validators.uniqueness_race_validator:UniquenessRaceValidator._run": {
   "complexity": 37,
-  "lines": 112
- },
- "validators.verb_tamper_validator:VerbTamperValidator.validate": {
-  "complexity": 76,
-  "lines": 198
+  "lines": 111
  },
  "validators.write_integrity_judges:_JudgingMixin._judge_validation": {
   "complexity": 34,
   "lines": 51
  },
- "validators.write_integrity_validator:WriteIntegrityValidator._run_creates": {
-  "complexity": 62,
-  "lines": 115
- },
- "validators.write_integrity_validator:WriteIntegrityValidator._unauthorized_update_locked": {
-  "complexity": 69,
-  "lines": 171
- },
- "validators.write_integrity_validator:WriteIntegrityValidator._update_authorship": {
-  "complexity": 60,
-  "lines": 156
- },
- "validators.write_integrity_validator:WriteIntegrityValidator._update_tamper": {
-  "complexity": 54,
-  "lines": 133
- },
- "validators.write_integrity_validator:WriteIntegrityValidator.validate": {
-  "complexity": 36,
-  "lines": 64
- },
- "workflow_engine:execute_workflow": {
-  "complexity": 62,
-  "lines": 123
- },
- "workflow_engine:execute_workflow.run_step": {
-  "complexity": 35,
-  "lines": 71
- },
- "worklist_investigator:investigate_worklist": {
-  "complexity": 143,
-  "lines": 319
+ "validators.write_integrity_validator:WriteIntegrityValidator._validate": {
+  "complexity": 39,
+  "lines": 69
  },
  "writeups:_proof_facts": {
   "complexity": 69,

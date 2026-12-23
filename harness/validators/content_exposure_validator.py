@@ -38,6 +38,22 @@ _PROM_HELP = re.compile(r"^# HELP [A-Za-z_:][\w:]* ", re.M)
 _PROM_TYPE = re.compile(r"^# TYPE [A-Za-z_:][\w:]* (?:counter|gauge|histogram|summary|untyped|info|stateset)\b", re.M)
 _CALLBACK_PARAMS = ("callback", "jsonp", "cb")
 
+_SAMPLE = re.compile(r"^([A-Za-z_:][\w:]*)(\{[^}]*\})?\s+[-+0-9.eEInfNa]+(?:\s+\d+)?\s*$", re.M)
+
+
+def is_metrics_exposition(status, headers: dict | None, body: str) -> bool:
+    """A 2xx Prometheus/OpenMetrics text exposition: a `# HELP` and a `# TYPE` line,
+    or a text/plain; version=0.0.4 / openmetrics body with sample lines."""
+    from harness.api_surface_discovery import _is_html_document
+    if not (isinstance(status, int) and 200 <= status < 300) or not (body or "").strip() \
+            or _is_html_document(body or ""):
+        return False
+    if _PROM_HELP.search(body) and _PROM_TYPE.search(body):
+        return True
+    ctype = next((str(v) for k, v in (headers or {}).items() if k.lower() == "content-type"), "").lower()
+    declared = "openmetrics" in ctype or ("text/plain" in ctype and "version=0.0.4" in ctype)
+    return declared and len(_SAMPLE.findall(body)) >= 3
+
 
 def _jsonp_callback(url: str, body: str) -> str | None:
     """The callback value when `body` calls the callback the request named."""
@@ -113,6 +129,6 @@ class ContentExposureValidator(Validator):
             return ValidationResult(self.name, "not_confirmed", finding.vulnerability_class,
                                     confidence=0.9, summary=f"AV-EXPOSURE-01 held: {audit['reason']}")
         return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                confidence=0.95, confirmed=True, severity="medium",
+                                confidence=0.95, severity="medium",
                                 summary=f"AV-EXPOSURE-01 fails on {target}: {audit['reason']}",
                                 evidence="; ".join(f"{name}: {snippet}" for name, snippet in audit["matches"]))

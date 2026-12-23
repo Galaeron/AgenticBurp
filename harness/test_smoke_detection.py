@@ -18,7 +18,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 from harness import store
 from harness import cache
-from harness import coordinator
+from harness import telemetry
 from harness.orchestrator import Orchestrator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
@@ -96,7 +96,6 @@ def _test_config() -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = False
     validators["allow_mutating_replay"] = False
@@ -156,7 +155,7 @@ class SmokeDetectionTest(unittest.TestCase):
         return [f for report in resp.agent_reports for f in report.findings]
 
     def test_known_sqli_survives_pipeline(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = _build(detect=True)
         resp = asyncio.run(orch.analyze(_SQLI_EXCHANGE, bypass_cache=True))
 
@@ -176,7 +175,7 @@ class SmokeDetectionTest(unittest.TestCase):
         # coordinator must NOT have failed open to all agents (T4.1). A non-zero
         # count here means routing silently degraded to the fire-everything path.
         self.assertEqual(
-            coordinator.fail_open_stats()["count"], 0,
+            telemetry.fail_open_stats()["count"], 0,
             "coordinator failed open during normal detection -- routing silently fell back "
             "to dispatching all agents instead of the fast-path selection.",
         )
@@ -196,7 +195,7 @@ class SmokeDetectionTest(unittest.TestCase):
         )
 
     def test_finding_is_persisted_with_api_shape(self):
-        """PERSISTENCE + read-back stage (W-10 coverage gap).
+        """PERSISTENCE + read-back stage.
 
         A finding that survives analyze() but never reaches the store -- or
         persists malformed -- would pass the spine test above yet be invisible
@@ -230,7 +229,7 @@ class SmokeDetectionTest(unittest.TestCase):
         self.assertEqual(row["url"], exchange.url)
         self.assertEqual(row["method"], exchange.method)
         # severity/confidence are legitimately ADJUSTED by gating (an
-        # unconfirmed model finding is demoted -- the behavior W-7 formalizes),
+        # unconfirmed model finding is demoted -- the lifecycle state formalizes it),
         # so assert they are well-formed, not that they equal the stub's input.
         self.assertIn(
             str(row["severity"]).lower(),

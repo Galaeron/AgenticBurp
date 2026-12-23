@@ -1,4 +1,4 @@
-"""TargetTransport's per-send policy, split from run_context.py (ARC-9).
+"""TargetTransport's per-send policy, split from run_context.py.
 
 One send is admitted, accounted and recorded here, in four steps that
 `TargetTransport._execute` (a single send with its manual redirect loop) and
@@ -11,22 +11,80 @@ paths cannot drift apart:
   admit_hop     -- once per hop, before anything is sent: cancellation, scope,
                    target_policy, the route circuit, gate.authorize, the host
                    pause, origin pacing, the budget reservation, the credential
-                   forwarding rule, ARC-6 header filtering, the User-Agent label
+                   forwarding rule, header filtering, the User-Agent label
                    and the anonymous-cookie rule. A refusal is an ExecutionOutcome.
   after_response -- what one answered hop feeds back: cookies, sent counts, the
                    route circuit, the backoff, server errors, session health and
                    freshness, the route feed, the run's observations.
   ok_outcome    -- the final ok outcome with its artifact (and self-ownership).
 
-Import these names from harness.run_context; this module reads run_context's
-names at call time, so a patch on the facade reaches it.
+Import these names from harness.run_context. This module never imports that
+facade; it takes the transport and reads its run (`transport.ctx`).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
-from harness import guardrails as _guardrails
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, run_context_cookies,
+                     security, traffic_marker, transport_politeness)
+from harness.run_context_destination import DestinationBlocked
+from harness.run_context_requests import ExecutionOutcome, case_ref_of
+from harness.run_context_scope import ScopePolicy
+from harness.run_context_sessions import TransportHealth
 from harness.target_cookies import CookieCarry
+
+# Request headers the HTTP client derives from the request itself. Host comes
+# from the URL; the hop-by-hop set (RFC 9110 7.6.1, plus every Proxy-* name) and the
+# framing pair are computed for the bytes actually sent. A caller-supplied copy is
+# dropped here (a replayed exchange's `Connection: keep-alive` loses nothing) and
+# refused outright when a model proposes one (iterative_agent). Names match
+# case-insensitively after surrounding whitespace is stripped.
+_HOP_BY_HOP_HEADERS = frozenset({"connection", "keep-alive", "te", "trailer", "trailers",
+                                 "upgrade"})
+_FRAMING_HEADERS = frozenset({"content-length", "transfer-encoding"})
+TRANSPORT_CONTROLLED_HEADERS = frozenset({"host"}) | _HOP_BY_HOP_HEADERS | _FRAMING_HEADERS
+
+
+def is_transport_controlled_header(name) -> bool:
+    """True for a header name only the transport may set."""
+    n = str(name or "").strip().lower()
+    return n in TRANSPORT_CONTROLLED_HEADERS or n.startswith("proxy-")
+
+
+def _drop_transport_controlled(headers: dict, *, allow_framing: bool) -> dict:
+    """`headers` without the transport-controlled names. `allow_framing` (one call's
+    explicit opt-in, see TargetTransport.send) keeps the framing and connection
+    headers a desync probe must send as written; Host and Proxy-* go regardless."""
+    kept = {}
+    for k, v in headers.items():
+        n = str(k or "").strip().lower()
+        if allow_framing and n in (_HOP_BY_HOP_HEADERS | _FRAMING_HEADERS):
+            kept[k] = v
+        elif not is_transport_controlled_header(n):
+            kept[k] = v
+    return kept
+
+
+# The capability of the session health probe itself (its sends give no session feedback).
+_HEALTH_CAPABILITY = "session_health"
+
+
+def _response_size(resp) -> int:
+    """Body bytes of a response; a stub client's response may carry only `.text`."""
+    content = getattr(resp, "content", None)
+    return len(content if content is not None else str(getattr(resp, "text", "")).encode("utf-8"))
+
+
+def _case_attribution(ctx, case_ref: str):
+    """The LedgerAttribution registered on the run for `case_ref`, or None (a send
+    outside an analysis' validation, or a run object without the map)."""
+    return (getattr(ctx, "case_attribution", None) or {}).get(case_ref) if case_ref else None
+
+
+def _session_expired_message(session) -> str:
+    return (f"session {session.name} is expired: its credentials were rejected by the health "
+            "probe; refresh or re-authenticate this identity to resume its tests")
 
 
 @dataclass
@@ -34,14 +92,14 @@ class SendCall:
     """One execute() call's fixed state: who sends it, as whom, for which case."""
     capability: str
     session_ref: str | None
-    session: object
-    mutation_key: str       # the caller's own case_ref: R16 accounting, finding_ref
+    session: Any
+    mutation_key: str       # the caller's own case_ref: accounting, finding_ref
     case_ref: str           # the record's case (the enclosing case_scope, if any)
     finding_ref: str
     keeps: bool
-    jar: object
-    transport_cfg: dict
-    carry: object = field(default_factory=CookieCarry)   # an identity's redirect hops, this call only
+    jar: Any
+    transport_cfg: Any   # the run's typed `transport` section
+    carry: CookieCarry = field(default_factory=CookieCarry)   # an identity's redirect hops, this call only
     allow_cancelled_cleanup: bool = False
     allow_framing_headers: bool = False
 
@@ -49,7 +107,7 @@ class SendCall:
                guardrail=None):
         """An outcome for a send refused unsent (`kind` is the artifact's outcome;
         `guardrail`, a harness.guardrails.Guardrail, when a guardrail refused it)."""
-        return _rc.ExecutionOutcome(
+        return ExecutionOutcome(
             outcome=outcome, final_url=url, error=error,
             guardrail=guardrail.to_dict() if guardrail is not None else None,
             artifact=transport._artifact(url, kind, self.session_ref, case_ref=self.case_ref,
@@ -66,7 +124,7 @@ class SendHop:
     route_key: tuple
     credential_destination: bool
     anonymous: bool
-    sent_generation: object
+    sent_generation: Any
 
 
 async def admit_call(transport, request, *, capability: str, session_ref: str | None,
@@ -74,37 +132,37 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                      allow_framing_headers: bool = False):
     """The call-level checks; a SendCall, or the refusal's ExecutionOutcome."""
     ctx = transport.ctx
-    # R16 accounting and the record's finding_ref: the caller's own case_ref,
+    # accounting and the record's finding_ref: the caller's own case_ref,
     # never ambient. The record's case: the enclosing case_scope, if any.
     mutation_key = case_ref
-    case_ref = _rc.current_case_ref() or case_ref
+    case_ref = case_ref_of(ctx) or case_ref
     session = ctx.sessions.get(session_ref)
     call = SendCall(capability=capability, session_ref=session_ref, session=session,
                     mutation_key=mutation_key, case_ref=case_ref,
                     finding_ref=mutation_key or case_ref, keeps=False, jar=None,
-                    transport_cfg=ctx.config.get("transport", {}) or {},
+                    transport_cfg=ctx.transport_settings(),
                     allow_cancelled_cleanup=allow_cancelled_cleanup,
                     allow_framing_headers=allow_framing_headers)
     url = request.url
     if session_ref and session is None:
         return call.refuse(transport, "unknown_session", url, "unknown_session",
                            f"unknown session reference: {session_ref}")
-    if not session_ref and any(_rc.is_identity_credential_header(k) for k in (request.headers or {})):
-        # A bug in the calling check, not a policy: an error, never a guardrail (O1).
+    if not session_ref and any(security.is_identity_credential_header(k) for k in (request.headers or {})):
+        # A bug in the calling check, not a policy: an error, never a guardrail.
         return call.refuse(transport, "blocked", url, "credentials_require_session",
                            "credential-bearing request requires an explicit session reference")
-    if session and _rc.ScopePolicy.origin_of(url) not in session.allowed_origins:
-        # O1 (owner question 1): a fixed guardrail, carried like hard_deny.
+    if session and ScopePolicy.origin_of(url) not in session.allowed_origins:
+        # O1: a fixed guardrail, carried like hard_deny.
         why = "session is not authorized for the requested destination"
         return call.refuse(transport, "blocked", url, "credential_destination_blocked", why,
                            guardrail=_guardrails.make("credential_policy", reason=why))
     if session and session.health in ("expired", "stale"):
-        # E5a: the health probe rejected this identity's credentials; nothing is sent.
+        # the health probe rejected this identity's credentials; nothing is sent.
         # A stale session (session_freshness) is refused the same way, so its
         # denials are never read as the target's access control.
         return call.refuse(transport, "session_expired", url, "session_expired",
-                           _rc._session_expired_message(session))
-    # P0-1: PLANNED_ACTION, the "what we intend to send" half of a finding's audit
+                           _session_expired_message(session))
+    # PLANNED_ACTION, the "what we intend to send" half of a finding's audit
     # trail, once per call before any decision; read-only, never changes the send.
     if case_ref:
         method = (request.method or "GET").upper()
@@ -113,10 +171,11 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
             evidence_ledger.emit(
                 evidence_ledger.EventType.PLANNED_ACTION, call.finding_ref,
                 f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
-                provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref)
-        except Exception:
+                provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref,
+                run_id=ctx.run_id, attribution=_case_attribution(ctx, case_ref))
+        except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
             pass
-    call.keeps, call.jar = _rc._anon_cookies.send_cookies(session)   # this send's (or flow's) jar
+    call.keeps, call.jar = run_context_cookies.send_cookies(session)   # this send's (or flow's) jar
     return call
 
 
@@ -134,12 +193,12 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     if reason:
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))
-    # 1b. E5a route circuit -- a route that has only ever answered 5xx is not
+    # 1b. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.
-    route_key = _rc.TransportHealth.route_key_for(method, url, session)
+    route_key = TransportHealth.route_key_for(method, url, session)
     if ctx.health.route_blocked(route_key, float(
-            call.transport_cfg.get("route_circuit_cooldown_seconds", 300))):
+            call.transport_cfg.route_circuit_cooldown_seconds)):
         return call.refuse(transport, "route_unavailable", url, "route_unavailable",
                            f"route {route_key[0]} {route_key[2]} answered 5xx to every request; "
                            "paused until its cooldown ends")
@@ -153,21 +212,20 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return call.refuse(transport, "blocked", url, "blocked", decision.reason,
                            guardrail=_guardrails.from_authorization(decision))
     # 2a. Host pause (transport.backoff): wait out a 429/503 pause, or refuse unsent.
-    if refused := await _rc.transport_politeness.before_send(
+    if refused := await transport_politeness.before_send(
             ctx, url, capability, allow_cancelled_cleanup=cleanup):
         return call.refuse(transport, refused[0], url, refused[0], refused[1])
-    # 2b. ARC-3 pace -- one slot from this ORIGIN's process-wide bucket
+    # 2b. pace -- one slot from this ORIGIN's process-wide bucket
     #     (global_throttle), shared by every run and concurrent job, so the
     #     configured rate binds the target however many callers send. Each
     #     redirect hop is paced (a burst capability is charged, not delayed).
     #     A spent budget is refused at once, unpaced.
-    if getattr(ctx.budget, "remaining", None) != 0:
-        # VG-4: wait out this origin's 429/503 park (off unless
-        # throttle.adaptive.enabled). Never resends the refused request.
-        if not _rc.global_throttle.is_unpaced():
-            from harness import adaptive_pacing
-            await adaptive_pacing.pause(_rc.ScopePolicy.origin_of(url), ctx.cancel)
-        await _rc.global_throttle.acquire_origin(_rc.ScopePolicy.origin_of(url),
+    #     A pacing-exempt run (the leg self-test's loopback fixture) is not.
+    if getattr(ctx.budget, "remaining", None) != 0 and not global_throttle.pacing_exempt(ctx):
+        # Wait out this origin's 429/503 park (off unless throttle.adaptive.enabled).
+        # Never resends the refused request.
+        await adaptive_pacing.pause(ScopePolicy.origin_of(url), ctx.cancel)
+        await global_throttle.acquire_origin(ScopePolicy.origin_of(url),
                                                  capability=capability)
         if ctx.cancel.cancelled and not cleanup:
             return call.refuse(transport, "cancelled", url, "cancelled")
@@ -175,33 +233,33 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
     if not (ctx.budget.reserve(1, label=capability) if hasattr(ctx.budget, "by_label")
             else ctx.budget.reserve(1)):
-        # G1: the run's request ceiling (runs.max_requests) is a guardrail; a share
+        # the run's request ceiling (runs.max_requests) is a guardrail; a share
         # the run holds back for a later stage is its own scheduling, not one.
         ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
         return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
                            guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "
                                                       "is spent") if ceiling else None)
-    # 3b. I05-B: the run's clients pin the CONNECT target (AddressPins): one address
+    # 3b. the run's clients pin the CONNECT target (AddressPins): one address
     #     per name per run; scope, gate and credentials keep keying on the name.
     # 4. Credential-forwarding rule: attach the session's auth headers ONLY
     #    when this hop is the session's own origin. Cross-origin -> no creds.
     credential_destination = bool(
-        session and _rc.ScopePolicy.origin_of(url) in session.allowed_origins)
+        session and ScopePolicy.origin_of(url) in session.allowed_origins)
     # Without a session only identity credentials are withheld (and those
-    # were refused above); a CSRF/idempotency header goes out as before H1.
+    # were refused above); a CSRF/idempotency header goes out as supplied.
     # A session's hop off its own origin drops every credential header.
-    withheld = _rc.is_identity_credential_header if session is None else _rc.is_credential_header
+    withheld = security.is_identity_credential_header if session is None else security.is_credential_header
     send_headers = {k: v for k, v in headers.items()
                     if credential_destination or not withheld(k)}
     if session and credential_destination:
         for k, v in session.headers.items():
             send_headers.setdefault(k, v)
-    send_headers = _rc.transport_politeness.identify(ctx, url, _rc._drop_transport_controlled(
-        send_headers, allow_framing=call.allow_framing_headers))
+    send_headers = transport_politeness.identify(ctx, url, traffic_marker.of(ctx).apply(
+        _drop_transport_controlled(send_headers, allow_framing=call.allow_framing_headers)))
     anonymous = not (call.keeps and credential_destination)   # on the default client
-    send_headers = _rc._anon_cookies.with_jar_cookies(call.jar, anonymous, method, url, send_headers)
-    if not anonymous and not _rc._anon_cookies.private_jar(session):
-        send_headers = call.carry.apply(url, send_headers)   # FIX-COOKIE: this call's hops only
+    send_headers = run_context_cookies.with_jar_cookies(call.jar, anonymous, method, url, send_headers)
+    if not anonymous and not run_context_cookies.private_jar(session):
+        send_headers = call.carry.apply(url, send_headers)   # this call's hops only
     # The credentials this send carries. A send that raced a refresh (another
     # coroutine replaced them while it was in flight) answers for the old
     # login, so its status says nothing about the session as it now is.
@@ -217,14 +275,14 @@ def client_for(transport, call: SendCall, hop: SendHop):
     ctx = transport.ctx
     if hop.anonymous:
         return ctx.default_client(destination=hop.url)
-    use_http2 = bool(call.transport_cfg.get("http2", False))
+    use_http2 = call.transport_cfg.http2 is True
     return call.session.client(ctx.timeout, http2=use_http2, trust_policy=ctx.tls_policy,
                                destination=hop.url, address_pins=ctx.address_pins)
 
 
 def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     """The outcome of a hop whose send raised (DestinationBlocked: nothing was sent)."""
-    if isinstance(exc, _rc.DestinationBlocked):
+    if isinstance(exc, DestinationBlocked):
         return call.refuse(transport, "blocked", url, "destination_blocked", str(exc),
                            guardrail=_guardrails.make("destination_blocked", reason=str(exc)))
     # transport error -> honest error artifact, never a crash
@@ -234,28 +292,27 @@ def send_failed(transport, call: SendCall, url: str, exc: BaseException):
 async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
     """Feed one answered hop back into the run (cookies, counts, health, observers)."""
     ctx, capability, session, url = transport.ctx, call.capability, call.session, hop.url
-    _rc._anon_cookies.keep_cookies(call.jar, hop.anonymous, resp)
+    run_context_cookies.keep_cookies(call.jar, hop.anonymous, resp)
     if not hop.anonymous:
         call.carry.observe(url, resp.headers)
     transport.sent_count += 1
-    for counter in _rc._ambient_send_counters.get():
+    for counter in getattr(ctx, "send_counters", ()):
         counter[0] += 1
     ctx.health.route_observed(hop.route_key, resp.status_code,
-                              int(call.transport_cfg.get("route_5xx_threshold", 8)))
-    _rc.transport_politeness.observe(ctx, url, capability, resp.status_code, resp.headers)
-    if not _rc.global_throttle.is_unpaced():
-        from harness import adaptive_pacing
+                              call.transport_cfg.route_5xx_threshold)
+    transport_politeness.observe(ctx, url, capability, resp.status_code, resp.headers)
+    if not global_throttle.pacing_exempt(ctx):
         if adaptive_pacing.pacer.enabled:   # disabled: resp is not even read
-            adaptive_pacing.pacer.observe(_rc.ScopePolicy.origin_of(url), resp.status_code,
+            adaptive_pacing.pacer.observe(ScopePolicy.origin_of(url), resp.status_code,
                                           resp.headers.get("retry-after"))
-    if capability != _rc._HEALTH_CAPABILITY and ctx.server_errors is not None:
+    if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:
         # Passive: a 5xx body is scanned for the follow-up; never raises.
         ctx.server_errors.observe(
             method=hop.method, url=url, status=resp.status_code, capability=capability,
             body_fn=lambda: getattr(resp, "text", ""), request_body=hop.body,
             content_type=next((v for k, v in hop.send_headers.items()
                                if (k or "").lower() == "content-type"), ""))
-    if (session and hop.credential_destination and capability != _rc._HEALTH_CAPABILITY
+    if (session and hop.credential_destination and capability != _HEALTH_CAPABILITY
             and session.generation == hop.sent_generation):
         await transport._session_feedback(session, resp.status_code, url)
         await transport._freshness_feedback(session, hop.method, url, resp.status_code)
@@ -269,17 +326,17 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
                 request_body=hop.body, response_headers=dict(resp.headers),
                 response_body=lambda: getattr(resp, "text", ""),
                 session=session if session and hop.credential_destination else None)
-        except Exception:   # feedback is additive; never fail the send
+        except Exception:  # boundary: feedback is additive; never fail the send
             pass
     observations = getattr(ctx, "observations", None)
-    if observations is not None and capability != _rc._HEALTH_CAPABILITY:
+    if observations is not None and capability != _HEALTH_CAPABILITY:
         # Passive, before any redirect is followed: an off-scope follow is
         # refused, so this hop is the only place its Location is seen.
         try:
             observations.observe(method=hop.method, url=url, status=resp.status_code,
                                  headers=dict(resp.headers),
                                  body_fn=lambda: getattr(resp, "text", ""))
-        except Exception:   # feedback is additive; never fail the send
+        except Exception:  # boundary: feedback is additive; never fail the send
             pass
 
 
@@ -291,7 +348,7 @@ def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float)
             source="transport", method=hop.method, url=hop.url, status=resp.status_code,
             principal_id=session.principal_id if session and hop.credential_destination else "",
             response_body=resp.text, request_body=body if isinstance(body, str) else None)
-    return _rc.ExecutionOutcome(
+    return ExecutionOutcome(
         outcome="ok", status=resp.status_code, body=resp.text, headers=dict(resp.headers),
         final_url=hop.url,
         artifact=transport._artifact(
@@ -300,8 +357,5 @@ def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float)
             req_body=body if isinstance(body, str) else None,
             resp_headers=dict(resp.headers), resp_body=resp.text,
             capability=call.capability, elapsed_ms=elapsed_ms,
-            size_bytes=_rc._response_size(resp)))
+            size_bytes=_response_size(resp)))
 
-
-# Bound last (run_context imports this module): read only at call time.
-from harness import run_context as _rc  # noqa: E402

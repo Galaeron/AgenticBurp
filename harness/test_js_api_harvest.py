@@ -41,6 +41,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from harness import cache, config_schema, engagement_builder, global_throttle, js_api_harvest, store
 from harness.browser_driver import PlaywrightDriver
+from harness.config_model import section_of
+from harness.spa_navigation import crawl_spa
 from harness.js_api_harvest import HarvestConfig, api_candidates, chunk_urls, inferred_required
 from harness.role_crawl import RoleSession
 from harness.test_spa_declared_views import _CHROMIUM, _config
@@ -56,6 +58,11 @@ _ACTIVE = {"active_enabled": True}
 # --------------------------------------------------------------------------
 
 S = "http://app.test/static/js/runtime.js"
+
+
+def _capture(raw):
+    """The typed `driver_capture` section, as the engagement builder receives it."""
+    return section_of({"driver_capture": raw}, "driver_capture")
 
 
 class ChunkUrlsTest(unittest.TestCase):
@@ -134,8 +141,8 @@ class HarvestConfigTest(unittest.TestCase):
         self.assertIs(dc["api_harvest"], False)
         self.assertFalse(HarvestConfig.from_capture_config(dc).enabled)
         self.assertIn("driver_capture.api_harvest", config_schema._PASSIVE_FORCE_OFF_KNOBS)
-        self.assertEqual(engagement_builder._harvest_kwargs(dc), {})
-        self.assertEqual(engagement_builder._harvest_kwargs(dict(dc, api_harvest=True)),
+        self.assertEqual(engagement_builder._harvest_kwargs(_capture(dc)), {})
+        self.assertEqual(engagement_builder._harvest_kwargs(_capture(dict(dc, api_harvest=True))),
                          {"api_scripts": True})
         self.assertEqual(HarvestConfig.from_capture_config(dict(dc, api_harvest=True)),
                          HarvestConfig(enabled=True, max_chunks=40, max_chunk_bytes=10_000_000,
@@ -269,12 +276,12 @@ class PlaywrightHarvestTest(unittest.TestCase):
 
     def _run(self, *, api_scripts=True, gate=_ACTIVE, hosts=("127.0.0.1",), **cfg):
         from harness.run_context import RunContext
-        config = HarvestConfig(enabled=True, **cfg)
 
         async def run():
             async with RunContext.create(allowed_hosts=list(hosts), gate_config=gate) as ctx:
                 engagement_builder.register_role_sessions(ctx, self.base, [LOW])
-                crawl = await PlaywrightDriver().crawl_spa(
+                crawl = await crawl_spa(
+                PlaywrightDriver(), 
                     f"{self.base}/", wait_ms=300, headers=IDENTITY, scope=ctx.scope,
                     gate=ctx.gate, budget=ctx.budget, cancel=ctx.cancel, max_views=4,
                     api_scripts=api_scripts)

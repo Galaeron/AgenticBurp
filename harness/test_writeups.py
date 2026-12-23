@@ -1,7 +1,7 @@
-"""HU-6: write-ups for proof-bound issues, bound to the proof facts.
+"""Write-ups for proof-bound issues, bound to the proof facts.
 
 Caller-level: a real cross-identity confirmation is produced through
-Orchestrator.analyze against an owned loopback fixture (the WL-04 harness in
+Orchestrator.analyze against an owned loopback fixture (the harness in
 test_cross_identity_ownership_gate: alice owns object 7, bob reads it), then the
 write-up is read back through report_generator.export_issues_for_host -- the
 existing issue-export path. Only the model is canned.
@@ -19,6 +19,7 @@ import yaml
 from harness import report_generator, writeups
 from harness.run_context import SessionManager
 from harness import test_cross_identity_ownership_gate as xid
+from harness.testing_fixtures.server_app import app_server
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"
 TWO_USERS = (("alice", "alice-token", "user"), ("bob", "bob-token", "user"))
@@ -74,7 +75,7 @@ class WriteupCallerTests(unittest.TestCase):
         self.assertIn("On `GET /objects/{id}`, add a server-side object-level authorization check", remediation)
         self.assertIn("`bob` must get a denial (403 or 404) for `alice`'s object, and never its `secret`",
                       remediation)
-        self.assertIn(report_generator._remediation_for("idor"), remediation)   # generic part only
+        self.assertIn(writeups._remediation_for("idor"), remediation)   # generic part only
         with tempfile.TemporaryDirectory() as d:
             exports = self._export(export_markdown=True)
             paths = writeups.write_files(exports, d)
@@ -194,13 +195,17 @@ class WriteupCallerTests(unittest.TestCase):
 
     def test_writeups_route_serves_files_only_when_enabled(self):
         from fastapi.testclient import TestClient
-        import harness.server as server
+        server = app_server(self)
         self._prove_cross_owner_read()
         host = self.h.fx.base.split("//", 1)[1]
         client = TestClient(server.app, base_url="http://localhost",
                             headers={"Authorization": f"Bearer {server._mutation_token()}"})
+        from harness.config_model import build_config
         for enabled in (False, True):
-            with self.subTest(enabled=enabled), patch.object(server, "config", _cfg(export_markdown=enabled)):
+            # The route reads the typed settings; the export reads the config dict.
+            cfg = _cfg(export_markdown=enabled)
+            with (self.subTest(enabled=enabled), patch.object(server, "config", cfg),
+                  patch.object(server, "settings", build_config(cfg).typed)):
                 body = client.get(f"/engagement/{host}/writeups").json()
                 self.assertEqual((body["enabled"], body["sends_traffic"]), (enabled, False))
                 self.assertEqual(body["writeup_count"], int(enabled))
@@ -237,7 +242,7 @@ class FactBindingUnitTests(unittest.TestCase):
 
     def test_template_is_bound_and_absent_facts_are_not(self):
         md = writeups.render(self.FACTS)
-        hint = (report_generator._remediation_for("idor"),)
+        hint = (writeups._remediation_for("idor"),)
         self.assertEqual(writeups.fact_binding_violations(md, self.FACTS, allowed_text=hint), [])
         for bad in ("`ssn`", "user_email", "`GET /things/3/history`", "'u9'", "http://127.0.0.1:9/admin",
                     "account carol"):
@@ -294,7 +299,7 @@ class CapturedNamingUnitTests(unittest.TestCase):
         md = writeups.render(facts)
         self.assertIn(f"`u2` read an object of {writeups.UNMAPPED_CAPTURED} at", md)
         self.assertNotIn(f"`{writeups.UNMAPPED_CAPTURED}`", md)
-        hint = (report_generator._remediation_for("idor"),)
+        hint = (writeups._remediation_for("idor"),)
         self.assertEqual(writeups.fact_binding_violations(md, facts, allowed_text=hint), [])
 
 

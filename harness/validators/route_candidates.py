@@ -25,12 +25,13 @@ the run's scope, gate and budget.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlsplit
 
-from harness.client_routes import (PAGE, QUERY, ROUTE, SEGMENT, fragment_route, payload_url,
-                                   route_segments)
+from harness.client_routes import fragment_route, payload_url, route_segments
+from harness.route_templates import PAGE, QUERY, ROUTE, SEGMENT
 
 FRAGMENT = "fragment"
 
@@ -131,7 +132,7 @@ def renders_script(exchange) -> bool | None:
 
 
 # stored_routes: (database path, host) -> (read at, ClientRouteMap or None), for
-# this many seconds, so a batch of standalone validations reads the snapshot once.
+# this many seconds, so a run of standalone validations reads the snapshot once.
 _STORED_TTL_S = 30.0
 _STORED: dict[tuple[str, str], tuple[float, object]] = {}
 
@@ -156,7 +157,7 @@ def stored_routes(url: str):
         if data:
             from harness.client_routes import ClientRouteMap
             routes = ClientRouteMap.from_dict(data)
-    except Exception:
+    except Exception:  # boundary: no stored routes: candidates from the capture only
         routes = None
     if len(_STORED) > 64:
         _STORED.clear()
@@ -164,18 +165,39 @@ def stored_routes(url: str):
     return routes
 
 
-def mapped_routes(exchange, payloads: list[str], run_context) -> list[list[Candidate]]:
+def _run_routes(run_context):
+    return getattr(run_context, "client_routes", None) if run_context is not None else None
+
+
+async def resolve_routes(exchange, run_context):
+    """The route map mapped_routes uses, for an async caller: the run's own map, or
+    the host's stored snapshot read OFF the event loop (a store read on a
+    loop thread blocks every coroutine of the run for the SQLite call)."""
+    routes = _run_routes(run_context)
+    if routes is None:
+        routes = await asyncio.to_thread(stored_routes, getattr(exchange, "url", "") or "")
+    return routes
+
+
+UNRESOLVED = object()
+
+
+def mapped_routes(exchange, payloads: list[str], run_context,
+                  routes=UNRESOLVED) -> list[list[Candidate]]:
     """One group per (route, route parameter) a crawled view showed issuing this
     request: from the run's route map, or, for a validator run without one (no run
-    context, or a run that built none), from the host's stored engagement snapshot."""
-    routes = getattr(run_context, "client_routes", None) if run_context is not None else None
-    if routes is None:
-        routes = stored_routes(getattr(exchange, "url", "") or "")
+    context, or a run that built none), from the host's stored engagement snapshot.
+    An async caller passes `routes` from resolve_routes (None: no map), so nothing
+    here reads the store on its event loop."""
+    if routes is UNRESOLVED:
+        routes = _run_routes(run_context)
+        if routes is None:
+            routes = stored_routes(getattr(exchange, "url", "") or "")
     if routes is None:
         return []
     try:
         links = routes.routes_for_api(exchange.method, exchange.url)
-    except Exception:
+    except Exception:  # boundary: no route links: candidates from the capture only
         return []
     groups, seen = [], set()
     for route, route_param, _api_param in links:

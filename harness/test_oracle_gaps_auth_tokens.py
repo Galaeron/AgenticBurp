@@ -225,7 +225,7 @@ class TokenLogoutTests(_Base):
         report = self.dispatch("session_timeout", _login(app))
         self.assertEqual(report.status, "not_confirmed", report.summary)
         self.assertIn("Token revoked on logout", report.summary)
-        self.assertEqual(report.control_outcome, "control_held")   # EFF-1
+        self.assertEqual(report.control_outcome, "control_held")   # a real control held
         self.assertIn("/rest/session/revoke", [r["path"] for r in app.received])
 
     def test_challenge_page_after_revocation_is_not_a_held_control(self):

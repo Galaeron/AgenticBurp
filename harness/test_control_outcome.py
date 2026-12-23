@@ -1,4 +1,4 @@
-"""EFF-1: a validator's `not_confirmed` is tri-state on its control (held / failed /
+"""A validator's `not_confirmed` is tri-state on its control (held / failed /
 unknown), and only a held control refutes a finding.
 
 Before this, the confirmation gate counted `control_outcome in ("", "control_held")`
@@ -26,6 +26,7 @@ from harness.run_context import RunContext
 from harness.validators.base import ValidationResult
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 _NOT_HELD = ("", None, CONTROL_FAILED, CONTROL_NOT_RUN, "inconclusive",
              NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE, "unrecognised-value")
@@ -105,7 +106,7 @@ class ConfirmationCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": hosts},
                       "validators": {"enabled": True, "active_enabled": True}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = hosts
             caller.validator_registry = ValidatorRegistry(config)
             leg = caller.validator_registry.validators["ssti"]
@@ -119,7 +120,7 @@ class ConfirmationCallerTests(unittest.TestCase):
             context = RunContext.create(allowed_hosts=hosts, config=config,
                                         gate_config={"active_enabled": True})
             verdict = ValidationResult("ssti", "not_confirmed", "ssti", confidence=0.0,
-                                       confirmed=False, summary="no evaluated product",
+                                       summary="no evaluated product",
                                        control_outcome=outcome)
             try:
                 with ExitStack() as stack:

@@ -1,4 +1,4 @@
-"""Tests for testing/rescore_run.py (NC-1). Offline, deterministic, read-only.
+"""Tests for testing/rescore_run.py. Offline, deterministic, read-only.
 
 Proves the runner MAKES the strict scorer load-bearing (re-review N01): it applies
 `eval_adapter.rescore_saved_run` to a saved run AND runs the three mandatory
@@ -154,7 +154,7 @@ class RunFromFilesTests(unittest.TestCase):
 
 
 class RescoreCompletionThroughRunnerTests(unittest.TestCase):
-    """R41 at the runner's own boundary: the scorecard's provenance carries the
+    """At the runner's own boundary: the scorecard's provenance carries the
     source run's completion status instead of asserting complete=True."""
 
     def _card(self, complete):
@@ -185,7 +185,7 @@ def _manifest_doc(recs, *, declared_hash=None):
 
 
 class ManifestIntegrityTests(unittest.TestCase):
-    """R42: a manifest whose declared content hash does not match its records
+    """A manifest whose declared content hash does not match its records
     must be refused before anything is scored, by the file-based caller and by
     the CLI entry point that wraps it."""
 

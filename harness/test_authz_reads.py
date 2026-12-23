@@ -83,7 +83,7 @@ class _App:
         if method != "GET":
             return 405, {"error": "method"}
         caller = _TOKENS.get(headers.get("authorization", ""))
-        self.callers.append((path, caller, any(k.startswith("x-") for k in headers)))
+        self.callers.append((path, caller, any(k.startswith("x-") and k != "x-harness-run" for k in headers)))
         q = dict(query)
         if path == "/api/me":
             hid = headers.get("x-user-id")

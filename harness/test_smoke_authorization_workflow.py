@@ -1,10 +1,10 @@
 """
-Astra T04 -- authorization vertical slice over ACTUAL HTTP.
+Authorization vertical slice over ACTUAL HTTP.
 
 Drives the REAL cross-identity confirmation path against a local vulnerable/patched
 fixture: real socket transport (no mock), the real CrossIdentityValidator, the real
-T03 RunContext Executor (scope + gate + budget, per-hop redirect re-check), the real
-T02 ownership decision, and real T01 proof persistence + finding ingestion.
+RunContext Executor (scope + gate + budget, per-hop redirect re-check), the real
+ownership decision, and real proof persistence + finding ingestion.
 
 Seeded + model-stubbed, honestly: discovery is supplied (the object endpoint and the
 other identity are seeded via identity_headers, the tester-fed seed interface), and
@@ -150,12 +150,12 @@ class AuthorizationSliceSmokeTest(EvidenceCase):
         # Seed the SOURCE principal (Alice) as the only "other" identity -> self-comparison.
         _ex, res = self._validate(fx, "7", ledger=self._ledger(fx),
                                   identities=(("alice", "alice-token"),))
-        self.assertNotEqual(res.status, "confirmed")   # R10: you cannot IDOR against yourself
+        self.assertNotEqual(res.status, "confirmed")   # You cannot IDOR against yourself
 
     def test_3c_ownership_declaration_decides_lead_sharing_or_crossing_over_real_http(self):
         fx = AuthorizationWorkflowFixture("vulnerable")
         self.addCleanup(fx.close)
-        # Object 5 is Alice's. WL-04: WITHOUT any ownership declaration the crossing is
+        # Object 5 is Alice's. WITHOUT any ownership declaration the crossing is
         # a `supported` lead, never a confirmation (a resource shared with every account
         # would match identically); WITH the shared-with-Bob fact it is authorized
         # sharing; WITH an owner-only fact (Bob not entitled) it confirms. The

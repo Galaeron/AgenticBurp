@@ -26,14 +26,16 @@ from __future__ import annotations
 from harness import scope_lock
 
 import secrets
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult, artifact_id_of
 from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
@@ -55,8 +57,31 @@ def _payloads(nonce: str) -> list[str]:
     return [f"{nonce}{syn % _EXPR}{nonce}" for syn in _SYNTAXES]
 
 
+def evaluated_marker(payload: str) -> str | None:
+    """What an engine that evaluated `payload` writes: the product between the
+    payload's own nonce boundaries. None when `payload` is not one of this leg's
+    probes (a 6-character nonce, one of _SYNTAXES around _EXPR, the same nonce),
+    so a probe of any other shape proves nothing."""
+    nonce = payload[:6]
+    if len(nonce) < 6 or not nonce.isalnum() or payload[-6:] != nonce:
+        return None
+    if payload[6:-6] not in {syn % _EXPR for syn in _SYNTAXES}:
+        return None
+    return f"{nonce}{_PRODUCT}{nonce}"
+
+
+def judge_ssti_probe(evaluated_seen: bool, payload_seen: bool) -> str:
+    """One probe's outcome, pure (the Burp plane's judge): "confirmed" when the
+    response carries the evaluated marker and not the raw payload; "candidate"
+    when both survived (partial evaluation, or the marker reached the page some
+    other way: worth a manual check, never a confirmation); else "rejected"."""
+    if evaluated_seen and not payload_seen:
+        return "confirmed"
+    return "candidate" if evaluated_seen else "rejected"
+
+
 def _restore_succeeded(outcome) -> tuple[bool, str]:
-    """Whether the restore send reached the target and was accepted (R12). A send the
+    """Whether the restore send reached the target and was accepted. A send the
     gate or budget refused, one that errored, and one the target rejected (HTTP 4xx/5xx)
     all leave the planted value in place, so none of them is a restoration."""
     if not getattr(outcome, "executed", False):
@@ -71,8 +96,36 @@ def _restore_succeeded(outcome) -> tuple[bool, str]:
     return True, f"HTTP {status}" if status is not None else "sent"
 
 
+@dataclass
+class _SstiRun:
+    """One validation's shared request parts, and what its sends and restores have seen so far."""
+    finding: Finding
+    exchange: HttpExchange
+    targets: list[tuple[str, str]]
+    coverage: str
+    method: str
+    session_ref: Any
+    request_headers: dict
+    readbacks: list[str]
+    baseline_product: dict[str, bool] = field(default_factory=dict)
+    baseline_reads: dict[str, Any] = field(default_factory=dict)
+    # Every attempt to put the captured request back is checked, and any that
+    # failed is disclosed on whatever result this call returns.
+    residual: list[str] = field(default_factory=list)
+    last_plant: str = ""
+    answered: int = 0
+    # Sends that got no response. A check that never reached the
+    # target is not a negative.
+    failed: list[str] = field(default_factory=list)
+    sends: int = 0
+    restores: list = field(default_factory=list)  # accepted restore sends: the original request replayed
+
+
 class SstiValidator(Validator):
     name = "ssti"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("ssti", "template injection"))
     finding_classes = {"ssti", "template injection", "server-side template injection",
                        "server side template injection"}
     active = True
@@ -101,7 +154,7 @@ class SstiValidator(Validator):
         try:
             gate = self.run_context.gate
             left, used, _ = gate.mutating_headroom(getattr(finding, "finding_id", "") or "", self.name)
-        except Exception:
+        except Exception:  # boundary: an unreadable gate names no guardrail; the send is still gated
             return None
         if left >= need:
             return None
@@ -112,7 +165,7 @@ class SstiValidator(Validator):
 
     def _cleanup_unaffordable(self, finding: Finding, reads: int) -> str | None:
         """Why the run cannot pay for a stored plant AND its restore, or None when it
-        can (R12). The restore is a second mutating send plus its own request, and the
+        can. The restore is a second mutating send plus its own request, and the
         readbacks sit between them: if the per-finding write ceiling or the request
         budget cannot cover all of it, the plant must not be written, because the
         restore would be refused and the planted value would stay behind."""
@@ -126,11 +179,11 @@ class SstiValidator(Validator):
                     f"{reads} readback(s) and the restore need {need}")
         finding_id = getattr(finding, "finding_id", "") or ""
         if finding_id:
-            # RV-L L6: the gate's public read-only view; anything it cannot
+            # The gate's public read-only view; anything it cannot
             # answer refuses the plant (fail closed).
             try:
                 left, used, ceiling = run.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: refuses with the reason
                 return ("the safety gate's mutating-send accounting cannot be read, so the "
                         "restore cannot be guaranteed")
             if left < 2:
@@ -147,232 +200,260 @@ class SstiValidator(Validator):
         targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
         if not targets:
             return self._skip("no parameter to inject a template expression into")
+        run = self._ssti_setup(finding, exchange, targets, coverage)
+        await self._ssti_baseline_reads(run)
+        for loc, param in targets:
+            result = await self._ssti_param(run, loc, param)
+            if result is not None:
+                return result
+        return self._ssti_unconfirmed(run)
+
+    def _ssti_setup(self, finding: Finding, exchange: HttpExchange, targets: list,
+                    coverage: str) -> _SstiRun:
+        """The session the sends share and, for a write, the same-origin pages a stored plant may render on."""
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
-        async def _send(send_method: str, send_url: str, *, send_body=None,
-                        send_headers=None, redirects=0):
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                return await self.run_context.executor().execute(
-                    TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
-                    capability=self.name, session_ref=session_ref,
-                    case_ref=finding.finding_id or "", max_redirects=redirects)
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name,
-                                        timeout=self.timeout, follow_redirects=False,
-                                        verify=False) as client:
-                resp = await client.request(send_method, send_url,
-                                            headers=send_headers or None,
-                                            content=send_body)
-            class _Outcome:
-                executed = True
-                ok = True
-                outcome = "ok"
-                body = resp.text
-                artifact_id = artifact_id_of(resp)
-            return _Outcome()
-
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
         # A stored template setting can be written at one endpoint and evaluated
         # only when a different page renders.  Establish a negative control before
         # changing state, then require the product to appear on the same page after
         # the write.  Credential binding and scope checks remain in RunContext.
         readbacks = []
-        if self.run_context is not None and method in ("POST", "PUT", "PATCH"):
+        if method in ("POST", "PUT", "PATCH"):
             origin = f"{urlsplit(exchange.url).scheme}://{urlsplit(exchange.url).netloc}"
             readbacks = [u for u in self.readback_urls
                          if u.startswith(origin + "/") and u != exchange.url][:_MAX_READBACKS]
-        baseline_product = {}
-        baseline_reads = {}
-        for read_url in readbacks:
-            out = await _send("GET", read_url, send_headers=request_headers, redirects=2)
+        return _SstiRun(finding, exchange, targets, coverage, method, session_ref,
+                        request_headers, readbacks)
+
+    async def _ssti_send(self, run: _SstiRun, send_method: str, send_url: str, *, send_body=None,
+                         send_headers=None, redirects=0):
+        """One send through the run, in this check's session and case."""
+        # Only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        return await self.run_context.executor().execute(
+            TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
+            capability=self.name, session_ref=run.session_ref,
+            case_ref=run.finding.finding_id or "", max_redirects=redirects)
+
+    async def _ssti_baseline_reads(self, run: _SstiRun) -> None:
+        """Read each rendering page before any plant: whether the product is already there."""
+        for read_url in run.readbacks:
+            out = await self._ssti_send(run, "GET", read_url, send_headers=run.request_headers,
+                                        redirects=2)
             if out.ok:
-                baseline_product[read_url] = _PRODUCT in (out.body or "")
-                baseline_reads[read_url] = out
+                run.baseline_product[read_url] = _PRODUCT in (out.body or "")
+                run.baseline_reads[read_url] = out
 
-        # R12: every attempt to put the captured request back is checked, and any that
-        # failed is disclosed on whatever result this call returns.
-        residual: list[str] = []
-        last_plant = ""
-        answered = 0
-        # RV-L L3: sends that got no response. A check that never reached the
-        # target is not a negative.
-        failed: list[str] = []
-        sends = 0
-        restores: list = []  # accepted restore sends: the original request replayed
+    async def _ssti_restore(self, run: _SstiRun):
+        """Replay the captured request. None when no stored plant is in play, else
+        (restored, detail) from the send's outcome, never assumed."""
+        if not run.readbacks:
+            return None
+        exchange = run.exchange
+        try:
+            restore_outcome = await self._ssti_send(run, run.method, exchange.url,
+                                                    send_body=exchange.request_body or None,
+                                                    send_headers=run.request_headers, redirects=2)
+        except (SafetyGateBlocked, httpx.HTTPError) as exc:
+            ok, detail = False, f"{type(exc).__name__}: {exc}"
+        else:
+            ok, detail = _restore_succeeded(restore_outcome)
+            if ok:
+                run.restores.append(restore_outcome)
+        if not ok:
+            run.residual.append(detail)
+        return ok, detail
 
-        async def _restore_original():
-            """Replay the captured request. None when no stored plant is in play, else
-            (restored, detail) from the send's outcome, never assumed."""
-            if not readbacks:
-                return None
-            try:
-                restore_outcome = await _send(method, exchange.url,
-                                              send_body=exchange.request_body or None,
-                                              send_headers=request_headers, redirects=2)
-            except (SafetyGateBlocked, httpx.HTTPError) as exc:
-                ok, detail = False, f"{type(exc).__name__}: {exc}"
-            else:
-                ok, detail = _restore_succeeded(restore_outcome)
-                if ok:
-                    restores.append(restore_outcome)
-            if not ok:
-                residual.append(detail)
-            return ok, detail
+    def _ssti_finish(self, run: _SstiRun, result: ValidationResult) -> ValidationResult:
+        """The result with its tested inputs and any restore that failed disclosed."""
+        # Every send from here on targets `targets` only.
+        result.tested_parameters = tested_inputs(run.finding, run.targets)
+        if not run.residual:
+            return result
+        note = (f"RESIDUAL STATE: the original captured request was NOT restored "
+                f"({'; '.join(dict.fromkeys(run.residual))}). The target may still hold the "
+                f"injected value `{run.last_plant}` at {run.exchange.url} and the pages that render "
+                f"it; restore it manually.")
+        return replace(result, summary=f"{result.summary} [{note.split(':')[0]}: original "
+                                       f"setting NOT restored]",
+                       evidence=f"{result.evidence} {note}".strip())
 
-        def _finish(result: ValidationResult) -> ValidationResult:
-            # Every send from here on targets `targets` only.
-            result.tested_parameters = tested_inputs(finding, targets)
-            if not residual:
+    async def _ssti_param(self, run: _SstiRun, loc: str, param: str) -> ValidationResult | None:
+        """Every payload in one parameter; the first decisive result, or None."""
+        payloads = _payloads(secrets.token_hex(3))
+        # Some preference fields hold an expression fragment (for example
+        # `user.name`) that the server later places inside its own template
+        # delimiters.  A plain arithmetic expression is the correct benign
+        # probe for that shape; the baseline read above supplies its nonce-like
+        # collision control.
+        contextual = any(token in param.lower() for token in
+                         ("template", "display", "format", "expression", "view"))
+        if contextual and run.readbacks:
+            payloads.insert(0, _EXPR)
+        for payload in payloads:
+            result = await self._ssti_payload(run, loc, param, payload)
+            if result is not None:
                 return result
-            note = (f"RESIDUAL STATE: the original captured request was NOT restored "
-                    f"({'; '.join(dict.fromkeys(residual))}). The target may still hold the "
-                    f"injected value `{last_plant}` at {exchange.url} and the pages that render "
-                    f"it; restore it manually.")
-            return replace(result, summary=f"{result.summary} [{note.split(':')[0]}: original "
-                                           f"setting NOT restored]",
-                           evidence=f"{result.evidence} {note}".strip())
+        return None
 
-        for loc, param in targets:
-            payloads = _payloads(secrets.token_hex(3))
-            # Some preference fields hold an expression fragment (for example
-            # `user.name`) that the server later places inside its own template
-            # delimiters.  A plain arithmetic expression is the correct benign
-            # probe for that shape; the baseline read above supplies its nonce-like
-            # collision control.
-            contextual = any(token in param.lower() for token in
-                             ("template", "display", "format", "expression", "view"))
-            if contextual and readbacks:
-                payloads.insert(0, _EXPR)
-            for payload in payloads:
-                nonce = payload[:6]
-                evaluated = f"{nonce}{_PRODUCT}{nonce}"
-                if readbacks:
-                    # R12: do not write a plant the run cannot afford to take back.
-                    unaffordable = self._cleanup_unaffordable(
-                        finding, len(readbacks) if payload == _EXPR else 0)
-                    if unaffordable:
-                        held = self._ceiling_held(finding)
-                        return _finish(ValidationResult(
-                            self.name, "inconclusive" if answered else "blocked", "ssti",
-                            confidence=0.0, confirmed=False,
-                            summary=f"Stored SSTI check NOT completed: {unaffordable}, so the plant "
-                                    f"would be written without a guaranteed restore and was refused. "
-                                    f"This is not a negative result.",
-                            evidence=f"{answered} plant(s) were sent and restored before the run "
-                                     f"ran out of room to restore another.",
-                            guardrail=held.to_dict() if held else None))
-                url, body = mutate(exchange, loc, param, payload)
-                last_plant = payload if readbacks else last_plant
-                sends += 1
-                try:
-                    outcome = await _send(method, url, send_body=body or None,
-                                          send_headers=request_headers, redirects=2)
-                    if not outcome.executed:
-                        declined = f"SSTI replay declined: {outcome.outcome}" + (
-                            f" ({outcome.error})" if getattr(outcome, "error", "") else "")
-                        held = guardrails.from_outcome(outcome)
-                        if not answered:
-                            return _finish(self._skip(declined, guardrails.Guardrail.from_dict(held)))
-                        # Refused after answered sends (e.g. the mutating ceiling):
-                        # the payloads not yet sent are untested, so no negative.
-                        return _finish(ValidationResult(
-                            self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
-                            summary=f"SSTI check incomplete: {declined}; not a negative result",
-                            evidence=f"{answered} answered send(s) showed no evaluated product "
-                                     f"before the rest were refused.", guardrail=held))
-                    if not outcome.ok:
-                        error = getattr(outcome, "error", "") or ""
-                        failed.append(f"{loc} {param!r}: {outcome.outcome}"
-                                      + (f" ({error})" if error else ""))
-                        # the plant may have landed even though no response came back
-                        await _restore_original()
-                        continue
-                    text = outcome.body or ""
-                except SafetyGateBlocked as e:
-                    return _finish(self._skip("mutating SSTI replay not authorized "
-                                              "(set validators.allow_mutating_replay)",
-                                              guardrails.from_authorization(e.decision)))
-                except httpx.HTTPError as exc:
-                    failed.append(f"{loc} {param!r}: {type(exc).__name__}")
-                    await _restore_original()
-                    continue
-                answered += 1
-                if evaluated in text:
-                    restore = await _restore_original()
-                    # Ticket 6 proof exchanges, never verdict inputs. A stored plant
-                    # names its restore as the baseline and sends no control: another
-                    # write could leave no room for the restore.
-                    proof_control = proof_baseline = None
-                    if restore:
-                        proof_baseline = restores[-1] if restore[0] else None
-                    elif self.run_context is not None:
-                        # Control: the nonce-wrapped expression without template
-                        # syntax, named only when it was not evaluated. Baseline: the
-                        # original request replayed, sent last. Outside a run they
-                        # would name nothing, so they are not sent.
-                        control_url, control_body = mutate(exchange, loc, param, f"{nonce}{_EXPR}{nonce}")
-                        try:
-                            proof_control = await _send(method, control_url, send_body=control_body or None,
-                                                        send_headers=request_headers, redirects=2)
-                            proof_baseline = await _send(method, exchange.url,
-                                                         send_body=exchange.request_body or None,
-                                                         send_headers=request_headers, redirects=2)
-                        except (SafetyGateBlocked, httpx.HTTPError):
-                            pass
-                        if proof_control is not None and (
-                                not proof_control.ok or evaluated in (proof_control.body or "")):
-                            proof_control = None
-                    return _finish(ValidationResult(
-                        self.name, "confirmed", "ssti", confidence=0.95, confirmed=True,
-                        summary=f"SSTI confirmed: a template expression in the {loc} parameter {param!r} "
-                                f"was evaluated server-side.",
-                        evidence=f"Injected `{payload}`; the response contained the evaluated product "
-                                 f"`{evaluated}` (not the literal `{_EXPR}`), proving template evaluation."
-                    ).with_artifacts(baseline=proof_baseline, attack=outcome, controls=[proof_control]))
-                if payload == _EXPR and readbacks:
-                    for read_url in readbacks:
-                        rendered = await _send("GET", read_url,
-                                               send_headers=request_headers, redirects=2)
-                        if (rendered.ok and not baseline_product.get(read_url, False)
-                                and _PRODUCT in (rendered.body or "")):
-                            # Restore the captured setting before returning, and say
-                            # only what the restore send actually achieved (R12).
-                            restore = await _restore_original()
-                            if restore and restore[0]:
-                                replayed = (f"The original captured setting was replayed afterward "
-                                            f"({restore[1]}).")
-                            else:
-                                replayed = (f"The original captured setting was NOT restored"
-                                            f"{f' ({restore[1]})' if restore else ''}.")
-                            return _finish(ValidationResult(
-                                self.name, "confirmed", "ssti", confidence=0.95,
-                                confirmed=True,
-                                summary=(f"Stored SSTI confirmed: the {loc} parameter {param!r} "
-                                         "was evaluated on a separate rendered page."),
-                                evidence=(f"Baseline `{read_url}` lacked `{_PRODUCT}`; after saving "
-                                          f"`{_EXPR}`, the rendered page contained `{_PRODUCT}`. "
-                                          f"{replayed}")
-                            # Ticket 6: the original setting replayed (baseline), the
-                            # page after the plant (attack), the page before it (control).
-                            ).with_artifacts(baseline=restores[-1] if restore and restore[0] else None,
-                                             attack=rendered, controls=[baseline_reads.get(read_url)]))
-                await _restore_original()
-        if failed:
-            return _finish(ValidationResult(
-                self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
-                summary=f"SSTI check incomplete: {len(failed)} of {sends} send(s) got no response "
-                        f"({'; '.join(dict.fromkeys(failed[:3]))}); not a negative result",
-                evidence=f"{answered} answered send(s) showed no evaluated product, but a send that "
+    async def _ssti_payload(self, run: _SstiRun, loc: str, param: str,
+                            payload: str) -> ValidationResult | None:
+        """Plant one payload, look for its product, then put the captured request back."""
+        nonce = payload[:6]
+        evaluated = f"{nonce}{_PRODUCT}{nonce}"
+        if run.readbacks:
+            # Do not write a plant the run cannot afford to take back.
+            unaffordable = self._cleanup_unaffordable(
+                run.finding, len(run.readbacks) if payload == _EXPR else 0)
+            if unaffordable:
+                held = self._ceiling_held(run.finding)
+                return self._ssti_finish(run, ValidationResult(
+                    self.name, "inconclusive" if run.answered else "blocked", "ssti",
+                    confidence=0.0,
+                    summary=f"Stored SSTI check NOT completed: {unaffordable}, so the plant "
+                            f"would be written without a guaranteed restore and was refused. "
+                            f"This is not a negative result.",
+                    evidence=f"{run.answered} plant(s) were sent and restored before the run "
+                             f"ran out of room to restore another.",
+                    guardrail=held.to_dict() if held else None))
+        outcome, stop = await self._ssti_plant(run, loc, param, payload)
+        if stop is not None:
+            return stop
+        if outcome is None:
+            return None
+        run.answered += 1
+        if evaluated in (outcome.body or ""):
+            return await self._ssti_reflected(run, loc, param, payload, outcome)
+        if payload == _EXPR and run.readbacks:
+            stored = await self._ssti_stored(run, loc, param)
+            if stored is not None:
+                return stored
+        await self._ssti_restore(run)
+        return None
+
+    async def _ssti_plant(self, run: _SstiRun, loc: str, param: str, payload: str):
+        """Send the plant: (answered outcome, None), (None, a result that ends the check) or
+        (None, None) when it got no response (recorded, and the restore attempted)."""
+        url, body = mutate(run.exchange, loc, param, payload)
+        run.last_plant = payload if run.readbacks else run.last_plant
+        run.sends += 1
+        try:
+            outcome = await self._ssti_send(run, run.method, url, send_body=body or None,
+                                            send_headers=run.request_headers, redirects=2)
+            if not outcome.executed:
+                declined = f"SSTI replay declined: {outcome.outcome}" + (
+                    f" ({outcome.error})" if getattr(outcome, "error", "") else "")
+                held = guardrails.from_outcome(outcome)
+                if not run.answered:
+                    return None, self._ssti_finish(run, self._skip(
+                        declined, guardrails.Guardrail.from_dict(held)))
+                # Refused after answered sends (e.g. the mutating ceiling):
+                # the payloads not yet sent are untested, so no negative.
+                return None, self._ssti_finish(run, ValidationResult(
+                    self.name, "inconclusive", "ssti", confidence=0.0,
+                    summary=f"SSTI check incomplete: {declined}; not a negative result",
+                    evidence=f"{run.answered} answered send(s) showed no evaluated product "
+                             f"before the rest were refused.", guardrail=held))
+            if not outcome.ok:
+                error = getattr(outcome, "error", "") or ""
+                run.failed.append(f"{loc} {param!r}: {outcome.outcome}"
+                                  + (f" ({error})" if error else ""))
+                # the plant may have landed even though no response came back
+                await self._ssti_restore(run)
+                return None, None
+        except SafetyGateBlocked as e:
+            return None, self._ssti_finish(run, self._skip("mutating SSTI replay not authorized "
+                                                           "(set validators.allow_mutating_replay)",
+                                                           guardrails.from_authorization(e.decision)))
+        except httpx.HTTPError as exc:
+            run.failed.append(f"{loc} {param!r}: {type(exc).__name__}")
+            await self._ssti_restore(run)
+            return None, None
+        return outcome, None
+
+    async def _ssti_reflected(self, run: _SstiRun, loc: str, param: str, payload: str,
+                              outcome) -> ValidationResult:
+        """The product came back in the answer: confirmed, with its proof exchanges."""
+        nonce = payload[:6]
+        evaluated = f"{nonce}{_PRODUCT}{nonce}"
+        exchange = run.exchange
+        restore = await self._ssti_restore(run)
+        # Ticket 6 proof exchanges, never verdict inputs. A stored plant
+        # names its restore as the baseline and sends no control: another
+        # write could leave no room for the restore.
+        proof_control = proof_baseline = None
+        if restore:
+            proof_baseline = run.restores[-1] if restore[0] else None
+        else:
+            # Control: the nonce-wrapped expression without template
+            # syntax, named only when it was not evaluated. Baseline: the
+            # original request replayed, sent last. Outside a run they
+            # would name nothing, so they are not sent.
+            control_url, control_body = mutate(exchange, loc, param, f"{nonce}{_EXPR}{nonce}")
+            try:
+                proof_control = await self._ssti_send(run, run.method, control_url,
+                                                       send_body=control_body or None,
+                                                       send_headers=run.request_headers, redirects=2)
+                proof_baseline = await self._ssti_send(run, run.method, exchange.url,
+                                                       send_body=exchange.request_body or None,
+                                                       send_headers=run.request_headers, redirects=2)
+            except (SafetyGateBlocked, httpx.HTTPError):
+                pass
+            if proof_control is not None and (
+                    not proof_control.ok or evaluated in (proof_control.body or "")):
+                proof_control = None
+        return self._ssti_finish(run, ValidationResult(
+            self.name, "confirmed", "ssti", confidence=0.95,
+            summary=f"SSTI confirmed: a template expression in the {loc} parameter {param!r} "
+                    f"was evaluated server-side.",
+            evidence=f"Injected `{payload}`; the response contained the evaluated product "
+                     f"`{evaluated}` (not the literal `{_EXPR}`), proving template evaluation."
+        ).with_artifacts(baseline=proof_baseline, attack=outcome, controls=[proof_control]))
+
+    async def _ssti_stored(self, run: _SstiRun, loc: str, param: str) -> ValidationResult | None:
+        """Read each rendering page after the plant: confirmed when the product newly appears."""
+        for read_url in run.readbacks:
+            rendered = await self._ssti_send(run, "GET", read_url,
+                                             send_headers=run.request_headers, redirects=2)
+            if (rendered.ok and not run.baseline_product.get(read_url, False)
+                    and _PRODUCT in (rendered.body or "")):
+                # Restore the captured setting before returning, and say
+                # only what the restore send actually achieved.
+                restore = await self._ssti_restore(run)
+                if restore and restore[0]:
+                    replayed = (f"The original captured setting was replayed afterward "
+                                f"({restore[1]}).")
+                else:
+                    replayed = (f"The original captured setting was NOT restored"
+                                f"{f' ({restore[1]})' if restore else ''}.")
+                return self._ssti_finish(run, ValidationResult(
+                    self.name, "confirmed", "ssti", confidence=0.95,
+                    summary=(f"Stored SSTI confirmed: the {loc} parameter {param!r} "
+                             "was evaluated on a separate rendered page."),
+                    evidence=(f"Baseline `{read_url}` lacked `{_PRODUCT}`; after saving "
+                              f"`{_EXPR}`, the rendered page contained `{_PRODUCT}`. "
+                              f"{replayed}")
+                # Ticket 6: the original setting replayed (baseline), the
+                # page after the plant (attack), the page before it (control).
+                ).with_artifacts(baseline=run.restores[-1] if restore and restore[0] else None,
+                                 attack=rendered, controls=[run.baseline_reads.get(read_url)]))
+        return None
+
+    def _ssti_unconfirmed(self, run: _SstiRun) -> ValidationResult:
+        """No product seen: inconclusive when a send got no response, else not_confirmed."""
+        if run.failed:
+            return self._ssti_finish(run, ValidationResult(
+                self.name, "inconclusive", "ssti", confidence=0.0,
+                summary=f"SSTI check incomplete: {len(run.failed)} of {run.sends} send(s) got no response "
+                        f"({'; '.join(dict.fromkeys(run.failed[:3]))}); not a negative result",
+                evidence=f"{run.answered} answered send(s) showed no evaluated product, but a send that "
                          f"never reached the target cannot show one."))
-        return _finish(ValidationResult(
-            self.name, "not_confirmed", "ssti", confidence=0.0, confirmed=False,
+        return self._ssti_finish(run, ValidationResult(
+            self.name, "not_confirmed", "ssti", confidence=0.0,
             summary="No template expression was evaluated -- parameters are reflected literally, if at all",
-            evidence=f"Tried {len(targets)} parameter(s) across {len(_SYNTAXES)} engine syntaxes; "
+            evidence=f"Tried {len(run.targets)} parameter(s) across {len(_SYNTAXES)} engine syntaxes; "
                      f"the arithmetic product never appeared between the nonce boundaries."
-                     + coverage_note(coverage, finding),
-            control_outcome=coverage))
+                     + coverage_note(run.coverage, run.finding),
+            control_outcome=run.coverage))

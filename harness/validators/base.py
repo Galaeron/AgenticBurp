@@ -6,16 +6,20 @@ from dataclasses import dataclass, field
 
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.categories import canonicalize, distinctive_token
+from harness.evidence import status_confirms
 
 # ValidationResult.evidence_source / ProofRecord.evidence_source: an external tool's
 # detection that the harness did not reproduce with its own exchanges.
 TOOL_REPORTED = "tool_reported"
 
+# ValidationResult.impact_unit of a concurrent burst: clean successes of the copies fired.
+IMPACT_CONCURRENT_CLEAN = "concurrent copies returned a clean success"
+
 _SEVERITY_ORDER = ("info", "low", "medium", "high", "critical")
 
 
 def capped_severity(severity: str, cap: str) -> str:
-    """VG-7: `severity` lowered to `cap` when it is more severe; otherwise unchanged
+    """`severity` lowered to `cap` when it is more severe; otherwise unchanged
     (also when either is not a known severity name)."""
     sev, top = (severity or "").lower(), (cap or "").lower()
     if sev not in _SEVERITY_ORDER or top not in _SEVERITY_ORDER:
@@ -29,12 +33,14 @@ class ValidationResult:
     status: str  # confirmed | not_confirmed | skipped | error
     finding_class: str
     confidence: float = 0.0
-    confirmed: bool = False
+    # Derived from `status` (evidence.status_confirms), never set on its own (batch
+    # H): not a constructor argument, and assigning it is refused unless it agrees.
+    confirmed: bool = field(init=False, default=False)
     summary: str = ""
     evidence: str = ""
     raw_output: str = ""
     command: list[str] = field(default_factory=list)
-    # EFF-1 (harness/control_outcome.py): what the leg's control said about a
+    # harness/control_outcome.py: what the leg's control said about a
     # not_confirmed. ONLY "control_held" (the attack reached the case and the
     # defence was observed working against a reference the leg also observed)
     # is a controlled negative the confirmation gate may count as a refutation.
@@ -42,7 +48,7 @@ class ValidationResult:
     # validator did not say) all leave the finding unverified. Trailing +
     # defaulted so existing positional/keyword construction stays valid.
     control_outcome: str = ""
-    # I04: operator guidance when a check cannot confirm automatically but the
+    # Operator guidance when a check cannot confirm automatically but the
     # shape stays worth a human look (e.g. CSRF). Never confirmation authority.
     manual_verification: str = ""
     # Ticket 6: the run-transport exchanges this verdict rests on. The
@@ -88,21 +94,54 @@ class ValidationResult:
     # expired mid-scan, the route was paused after 5xx answers). The execution
     # registry keeps a retry for it however many requests the attempt was answered.
     transient_stop: bool = False
-    # R11-1: the classes THIS result proves, for a leg routed by exchange shape or
+    # The classes THIS result proves, for a leg routed by exchange shape or
     # evidence rather than by the finding's class (the exposure oracle, the
     # .well-known probe). The dispatcher binds a confirmation to the finding only
     # when the validator claims the finding's class (Validator.claims_class) or the
     # finding's issue class is one of these; otherwise the proof is filed as a
     # finding of the first class named here. Empty: the validator's own classes.
     mechanism_classes: tuple[str, ...] = ()
-    # R11-1 (b): an observation ("not a vulnerability", severity info) never
+    # An observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
-    # G1 (harness/guardrails.py): a `skipped` result a guardrail held back (a setting
-    # that is off, a ceiling, a policy) carries Guardrail.to_dict() here, so the
+    # The measured impact with its denominator, counted by the leg from its own
+    # sends ("3 of 20 payloads returned rows": hits 3, trials 20, unit "payloads
+    # returned rows"). Trials 0 means not measured. Copied onto the ProofRecord.
+    impact_hits: int = 0
+    impact_trials: int = 0
+    impact_unit: str = ""
+    # The objects owned by another identity this leg read or wrote for the finding
+    # (run_changes.FindingObjects; at most FOREIGN_OBJECT_CAP per finding). Copied
+    # onto the ProofRecord.
+    foreign_object_ids: tuple[str, ...] = ()
+    # A `skipped` result a guardrail held back (a setting that is off, a ceiling, a
+    # policy) carries Guardrail.to_dict() here (harness/guardrails.py), so the
     # ledger reports it as "not tested because of a guardrail", never a negative.
     # None: not a guardrail refusal (or the leg did not say). Build with guardrails.skip.
     guardrail: dict | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "confirmed", status_confirms(self.status))
+
+    def __setattr__(self, name, value) -> None:
+        if name == "confirmed" and "confirmed" in self.__dict__:
+            if bool(value) != status_confirms(self.status):
+                raise AttributeError(
+                    "ValidationResult.confirmed is derived from status; use "
+                    "unconfirmed_copy() or dataclasses.replace(status=...)")
+            return
+        object.__setattr__(self, name, value)
+        if name == "status" and "confirmed" in self.__dict__:
+            object.__setattr__(self, "confirmed", status_confirms(value))
+
+    def unconfirmed_copy(self) -> "ValidationResult":
+        """A shallow copy that confirms nothing: a confirmed status becomes
+        "inconclusive" (the copy is not this case's proof), any other status stays."""
+        import copy as _copy
+        dup = _copy.copy(self)
+        if dup.confirmed:
+            dup.status = "inconclusive"
+        return dup
 
     def with_artifacts(self, *, baseline=None, attack=None, controls=()) -> "ValidationResult":
         """Name the sends behind this verdict; each is an ExecutionOutcome, a
@@ -146,12 +185,41 @@ class SentAnswer(tuple):
         return answer
 
 
-def proof_artifact_kwargs(result) -> dict:
+def proof_artifact_kwargs(result, target_url: str = "") -> dict:
     """ProofRecord.from_validation_result keyword arguments for the exchanges a
     result names. Only a reached verdict (confirmed / not_confirmed) that names
-    at least one exchange declares executed=True; anything else stays legacy."""
+    at least one exchange declares executed=True; anything else stays legacy.
+
+    Also carries the structured inputs of the proof's assessment: the control
+    outcome, numeric confidence, measured impact counts, the ids of the objects
+    owned by another identity it touched, and the URL the leg sent to
+    (`target_url`; a lab address makes the proof "proven lab")."""
     if (getattr(result, "status", "") or "").lower() not in ("confirmed", "not_confirmed"):
         return {}
+    return {**_artifact_kwargs(result), **_assessment_kwargs(result, target_url)}
+
+
+def _assessment_kwargs(result, target_url: str) -> dict:
+    out: dict = {}
+    control = getattr(result, "control_outcome", "") or ""
+    if control:
+        out["control_outcome"] = control
+    confidence = getattr(result, "confidence", None)
+    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) and confidence > 0:
+        out["confidence"] = float(confidence)
+    trials = getattr(result, "impact_trials", 0) or 0
+    if isinstance(trials, int) and trials > 0:
+        out.update(impact_hits=int(getattr(result, "impact_hits", 0) or 0), impact_trials=trials,
+                   impact_unit=getattr(result, "impact_unit", "") or "")
+    foreign = tuple(getattr(result, "foreign_object_ids", ()) or ())
+    if foreign:
+        out["foreign_object_ids"] = foreign
+    if target_url:
+        out["target_url"] = target_url
+    return out
+
+
+def _artifact_kwargs(result) -> dict:
     # A tool-reported verdict names no exchanges of its own; its marker still
     # travels so the proof is accounted as tool-reported, not as a bare legacy one.
     source = getattr(result, "evidence_source", "") or ""
@@ -162,7 +230,7 @@ def proof_artifact_kwargs(result) -> dict:
         return {"evidence_source": source} if source else {}
     kwargs = {"executed": True, "baseline_artifact_id": baseline,
               "attack_artifact_id": attack, "control_artifact_ids": controls}
-    # AR-08a: the policy the verdict was decided under travels on the proof itself.
+    # The policy the verdict was decided under travels on the proof itself.
     policy = getattr(result, "header_fingerprint", "") or ""
     if policy:
         kwargs["policy_fingerprint"] = policy
@@ -171,7 +239,7 @@ def proof_artifact_kwargs(result) -> dict:
     return kwargs
 
 
-# R13-1: the one limitation a CONFIRMED result carries onto its proof -- its baseline
+# The one limitation a CONFIRMED result carries onto its proof -- its baseline
 # and control sends are behind validators.structured_proof_controls (default off),
 # so it names only its attack exchange and stays a candidate.
 PROOF_CONTROLS_OFF = ("proof controls are off (validators.structured_proof_controls): no baseline or "
@@ -219,10 +287,24 @@ def observed_result_of(result, limit: int = 500) -> str:
     return base[:max(0, limit - len(tail))] + tail
 
 
-def _enclosing_run():
-    """The entered RunContext enclosing this call, if any (I05)."""
-    from harness.run_context import current_run_context
-    return current_run_context()
+NO_RUN_SKIP = "skipped: no run"
+
+
+def no_run_result(validator, finding) -> ValidationResult:
+    """The result of an active leg asked to validate with no run: nothing sent."""
+    return ValidationResult(
+        validator=getattr(validator, "name", "") or type(validator).__name__,
+        status="skipped", finding_class=getattr(finding, "vulnerability_class", "") or "",
+        summary=f"{NO_RUN_SKIP}: an active leg sends only through a run's transport "
+                "(bind one with the validator factory or enter a RunContext)",
+        control_outcome="not_run")
+
+
+def class_key(label: str | None) -> str:
+    """The key a free-text class label is matched under: stripped, lowercased,
+    spaces and hyphens turned into underscores ("Stack Trace" -> "stack_trace"),
+    the form validators declare in finding_classes."""
+    return (label or "").strip().lower().replace(" ", "_").replace("-", "_")
 
 
 class Validator(ABC):
@@ -239,50 +321,105 @@ class Validator(ABC):
     # 429/503 park. Read-only checks only; test_validator_effects enforces it.
     resend_after_park: bool = False
     _bound_run = None
+    # What the registry reads from the class, never from its name.
+    # polling_excluded: the leg mutates a parameter or body (injection) or replays a
+    # state-changing request (CSRF), so an Engine.IO long-poll (framing, not input)
+    # is no target (volatile_params.is_polling_transport; planner's
+    # POLLING_EXCLUDED_CAPABILITIES is the planning-side list).
+    polling_excluded: bool = False
+    # header_audit: run on every captured exchange by the universal header audit.
+    header_audit: bool = False
+    # takes_ownership: the leg consults the declared-ownership ledger before it
+    # confirms (ValidatorRegistry.set_ownership injects it).
+    takes_ownership: bool = False
+    # unbound_checks: catalog check id -> why this class has no exact procedure for it.
+    unbound_checks: dict[str, str] = {}
+
+    @classmethod
+    def check_precondition(cls, q):
+        """Readiness before availability (the capture may be None): a Refusal or None.
+        See validators/readiness.py."""
+        reason = cls.unbound_checks.get(q.check_id)
+        if reason:
+            from .readiness import Refusal
+            return Refusal("unsupported", "check_adapter_missing", reason)
+        return None
+
+    @classmethod
+    def readiness(cls, q):
+        """The class's shape and permission gates for a catalog check on a capture:
+        a readiness.Refusal, a readiness.Ready, or None (no objection). Performs no
+        I/O; may set q.mechanism / q.finding_class."""
+        return None
 
     @property
     def run_context(self):
-        """I05: the run this validator sends under. An explicitly bound run wins;
-        an unbound validator dispatched inside an entered run uses that run, so its
-        plain-client fallback cannot escape the run's budget, scope, cancellation
-        and TLS policy (the same rule as I03's GatedAsyncClient routing)."""
-        if self._bound_run is not None:
-            return self._bound_run
-        return _enclosing_run()
+        """The run this validator sends under: the one bound to it (the validator
+        factory, ValidatorRegistry.bind_run_context, or a caller's assignment), else
+        None. An entered run never binds a validator implicitly."""
+        return self._bound_run
 
     @run_context.setter
     def run_context(self, value) -> None:
         self._bound_run = value
+
+    def __init_subclass__(cls, **kwargs):
+        """An active leg sends only through its run's transport.
+        Each subclass's own validate() is wrapped so that an active validator with
+        no run (none bound, none entered) returns NO_RUN_SKIP and sends nothing --
+        there is no plain-client path to fall back to."""
+        super().__init_subclass__(**kwargs)
+        validate = cls.__dict__.get("validate")
+        if validate is None or getattr(validate, "_requires_run", False) \
+                or getattr(validate, "__isabstractmethod__", False):
+            return
+        import functools
+
+        @functools.wraps(validate)
+        async def validate_under_run(self, finding, exchange, *args, **kw):
+            if getattr(self, "active", False) and self.run_context is None:
+                return no_run_result(self, finding)
+            return await validate(self, finding, exchange, *args, **kw)
+        validate_under_run._requires_run = True
+        cls.validate = validate_under_run
 
     def plan(self, finding: Finding, exchange: HttpExchange) -> TestPlan | None:
         """Return a declarative plan when this capability can be executed by Burp."""
         return None
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
-        # Same free-text-vs-exact-match problem as planner.py had: an LLM
-        # writing "SQL Injection" instead of "sqli" must still match here.
-        # Fall back to the raw lowercase string too, so a validator whose
-        # finding_classes set happens to contain a phrase not yet in
-        # categories.py's synonym table (e.g. "sql injection" itself)
-        # still works during the transition.
+        # The model writes free text ("Stack Trace", "SQL Injection") while
+        # validators declare underscore keys: try the lowercased raw label and its
+        # class_key() form, each matched raw, canonically and by embedded token.
         raw = finding.vulnerability_class.lower()
-        category = canonicalize(finding.vulnerability_class)
+        return any(self._applies_label(label) for label in dict.fromkeys((raw, class_key(raw))))
+
+    def _applies_label(self, raw: str) -> bool:
+        # The raw lowercase string matches too, so a validator whose
+        # finding_classes set happens to contain a phrase not yet in
+        # categories.py's synonym table (e.g. "sql injection" itself) still works.
+        category = canonicalize(raw)
         fcs = self.finding_classes
         if raw in fcs or (category is not None and category in fcs):
             return True
-        # Review pt 6 -- synonym/canonical spelling mismatch: a validator may
-        # declare a SYNONYM in finding_classes (e.g. verbose_error lists
-        # "information_disclosure") while the agent writes the CANONICAL class
-        # ("info_disclosure"), or vice-versa. Compare on canonical identity so
-        # the two spellings of the same class never silently fail to route.
+        # Declared classes are keyed the same way, so a validator declaring a
+        # spaced or hyphenated phrase ("client-side cross-site scripting") matches
+        # the underscore, spaced and hyphenated label forms alike.
+        if class_key(raw) in {class_key(fc) for fc in fcs}:
+            return True
+        # Synonym/canonical spelling mismatch: a validator may declare a SYNONYM
+        # in finding_classes (e.g. verbose_error lists "information_disclosure")
+        # while the agent writes the CANONICAL class ("info_disclosure"), or
+        # vice-versa. Compare on canonical identity so the two spellings of the
+        # same class never silently fail to route.
         canon_fcs = {canonicalize(fc) or fc for fc in fcs}
         if category is not None and category in canon_fcs:
             return True
-        # Review pt 6 -- embedded-title token: the model often writes a
-        # specific finding TITLE that embeds an unambiguous class token
-        # ("Missing CSRF Token", "JWT None Algorithm") which canonicalize()
-        # deliberately leaves unmapped. Route on that token only when it maps
-        # to one of THIS validator's own classes -- never a global guess.
+        # Embedded-title token: the model often writes a specific finding TITLE
+        # that embeds an unambiguous class token ("Missing CSRF Token", "JWT None
+        # Algorithm") which canonicalize() deliberately leaves unmapped. Route on
+        # that token only when it maps to one of THIS validator's own classes --
+        # never a global guess.
         if category is None:
             tok = distinctive_token(raw)
             if tok is not None and tok in canon_fcs:
@@ -290,7 +427,7 @@ class Validator(ABC):
         return False
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: whether a confirmation from this validator can be the finding's
+        """Whether a confirmation from this validator can be the finding's
         own class's proof -- decided by the finding's class only, never by the
         exchange's shape or evidence. Defaults to applies(): a validator that
         routes by class alone claims exactly what it routes. A validator whose
@@ -304,7 +441,7 @@ class Validator(ABC):
         raise NotImplementedError
 
 
-# R11-1 (b): classes an observation may stand for -- reconnaissance, not a flaw.
+# Classes an observation may stand for -- reconnaissance, not a flaw.
 _OBSERVATION_CLASSES = frozenset({"recon"})
 
 
@@ -337,7 +474,7 @@ def mechanism_class_of(validator, result) -> str:
 
 
 def proves_finding_class(validator, result, finding, exchange=None) -> bool:
-    """R11-1: a confirmed result is the finding's proof only when the validator's
+    """A confirmed result is the finding's proof only when the validator's
     mechanism is the finding's class -- the validator claims that class
     (claims_class), or the result names it among the classes it proves. An
     observation never stands for a vulnerability class (b). A validator without
@@ -363,7 +500,7 @@ def proves_finding_class(validator, result, finding, exchange=None) -> bool:
 
 def binds_routed_class(validator, result, finding, exchange=None, *,
                        routed_class: str = "", catalog_bound: bool = False) -> bool:
-    """EFF-2: the R11-1 class gate for the dispatchers that pick a leg by check or
+    """The proof-class gate for the dispatchers that pick a leg by check or
     by label substring rather than by applies(): the engagement graph's _confirm,
     its shape-precondition legs and its coverage drive (all through
     orchestrator_chain._ConfirmationCache). A confirmed result counts for `finding`

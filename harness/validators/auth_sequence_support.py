@@ -1,16 +1,20 @@
-"""Session, token and login-flow readers for the auth-sequence validator: moved verbatim out of
-auth_sequence_validator.py (ARC-9). Pure functions over captured exchanges and responses;
-every send, gate call and scope check stays in the validator module."""
+"""Session, token and login-flow readers for the auth-sequence validator, its credential-check
+readiness rules, and the per-call records of its username-enumeration and MFA checks: moved
+verbatim out of auth_sequence_validator.py. Pure functions and data over captured exchanges
+and responses; every send, gate call and scope check stays in the validator module."""
 
 from __future__ import annotations
 
 import httpx
 import json
 import re
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit, parse_qsl
 
 from harness.intermediary_block import intermediary_block
 from harness.models import HttpExchange
+from .readiness import Ready, Refusal
 
 
 _USER_KEYS = ("username", "user", "email", "login", "userid", "user_name")
@@ -69,7 +73,7 @@ def _anonymous_denial(status: int, body: str, location: str) -> str:
     is not one (E3). Only an answer that says "log in first" counts: 401/403, a
     redirect to a login page, or a 2xx login page. A 5xx, a 404, a rate limit or
     a page that is neither the account nor a login wall says nothing about
-    whether the page needs the session (the rule RV-D2 applies to IDOR)."""
+    whether the page needs the session (the rule the IDOR read leg applies)."""
     from harness.missing_auth_probe import _LOGIN_PAGE
     if intermediary_block(body):
         return ""   # VG-1: a WAF/CDN page, not the application's answer
@@ -138,7 +142,7 @@ def _is_expiry_class(low: str) -> bool:
 
 
 def token_identity(payload) -> str:
-    """R13-1: a run-independent id for one token's shape: its issuer and its claim
+    """A run-independent id for one token's shape: its issuer and its claim
     names, hashed (never a claim value). Two logins of one account flow share it;
     a session token and a 2FA setup token with other claims do not."""
     import hashlib
@@ -479,12 +483,12 @@ def _revocation_routes(bodies, exchange, ctx) -> list[tuple[str, str, str | None
     return unique
 
 
-# R11-8 (c): the summary the recovery-lookup shape leg gives its finding.
+# The summary the recovery-lookup shape leg gives its finding.
 RECOVERY_LOOKUP_SHAPE = "account identifier in the query"
 
 
 def is_recovery_lookup_leg(finding) -> bool:
-    """True for a finding the R11-8 (c) recovery-lookup paths raised: the shape
+    """True for a finding the recovery-lookup paths raised: the shape
     leg (its summary names RECOVERY_LOOKUP_SHAPE) or the coverage drive, whose
     derived finding carries only its class (summary == class, no evidence). An
     agent's finding carries its own summary and keeps the older behaviour."""
@@ -513,3 +517,116 @@ def _with_query_value(url: str, name: str, value: str) -> str:
     pairs = [(k, value if k == name else v)
              for k, v in parse_qsl(parts.query, keep_blank_values=True)]
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), parts.fragment))
+
+
+def _mask_echo(b: str, u: str) -> str:
+    """Mask echoed username AND strip dynamic tokens so a body that
+    merely reflects the input or contains per-request nonces isn't
+    mistaken for (or confused with) an existence oracle."""
+    b = re.sub(re.escape(u), "<U>", b, flags=re.I)
+    b = re.sub(r"[0-9a-f]{32,}", "<TOKEN>", b)
+    b = re.sub(r"\d{10,13}", "<TS>", b)
+    b = re.sub(r'"csrf[^"]*"\s*:\s*"[^"]*"', '"csrf":"<CSRF>"', b, flags=re.I)
+    b = re.sub(r'name="[^"]*(?:csrf|token|nonce)[^"]*"\s+value="[^"]*"',
+               'name="<CSRF>" value="<V>"', b, flags=re.I)
+    return b
+
+
+# Catalog checks whose leg replays a captured credential write (or, for
+# username enumeration, a GET lookup that takes the identifier in its query).
+_CREDENTIAL_CHECKS = frozenset({"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04",
+                                "WSTG-ATHN-11", "WSTG-SESS-06"})
+_REGISTRATION_WORDS = ("regist", "signup", "sign-up")
+_LOGIN_WORDS = ("login", "signin", "sign-in", "session")
+
+
+def _credential_check_readiness(q):
+    """Readiness of one _CREDENTIAL_CHECKS row on its capture (no I/O): a Refusal,
+    a Ready, or None. Sets q.mechanism / q.finding_class for the row's sub-check."""
+    fields, _kind = _parse_body(q.exchange)
+    password, user = _find_key(fields, _PASS_KEYS), _find_key(fields, _USER_KEYS)
+    path = q.path
+    if (q.check_id == "WSTG-IDNT-04" and q.method == "GET"
+            and _query_identifier(q.exchange) is not None):
+        # A GET lookup that takes the account identifier in its
+        # query (a recovery lookup). r11 never dispatched one: only a
+        # captured credential write passed this gate.
+        q.mechanism = "auth.account_lookup"
+        return Ready("identifier lookup")
+    if q.method not in {"POST", "PUT"}:
+        return Refusal("unsupported", "unsupported_method",
+                       "auth procedure needs a captured credential write")
+    if q.check_id == "WSTG-ATHN-07":
+        if not any(word in path for word in _REGISTRATION_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "weak-password procedure requires registration")
+        q.finding_class, q.mechanism = "weak_password_policy", "auth.weak_password_policy"
+    elif q.check_id == "WSTG-ATHN-11":
+        # The MFA leg replays a step-1 login, never a registration.
+        if (any(word in path for word in _REGISTRATION_WORDS)
+                or not any(word in path for word in _LOGIN_WORDS + ("auth",))):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "MFA procedure requires an observed login")
+        q.mechanism = "auth.mfa_bypass"
+    elif q.check_id == "WSTG-IDNT-04":
+        # The enumeration leg swaps the captured username (the
+        # password is optional), so a capture without one must not spend budget.
+        q.mechanism = "auth.username_enumeration"
+        if not user or not str(fields.get(user) or "").strip():
+            return Refusal("needs_prerequisite", "missing_credentials",
+                           "a captured username/email field is required")
+    elif q.check_id == "WSTG-SESS-06":
+        # The logout leg mints its own throwaway login from the
+        # captured one, so it needs that login, as session fixation does.
+        if not any(word in path for word in _LOGIN_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "logout invalidation requires an observed login")
+        q.mechanism = "auth.logout_invalidation"
+    else:
+        if not any(word in path for word in _LOGIN_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "session fixation requires an observed login")
+        q.finding_class, q.mechanism = "session_fixation", "auth.session_fixation"
+    if q.check_id != "WSTG-IDNT-04" and (not password or not user):
+        return Refusal("needs_prerequisite", "missing_credentials",
+                       "captured username/password fields are required")
+    return None
+
+
+@dataclass
+class _EnumCase:
+    """One username-enumeration check: the request and its two identifiers (set by
+    _enum_case), then the two answers, their statuses and masked bodies. One per call."""
+    fc: str
+    exchange: HttpExchange
+    fields: dict
+    kind: str
+    ukey: str | None
+    pkey: str | None
+    query: tuple | None
+    qname: str
+    valid_user: str
+    known_as: str
+    invalid_user: str
+    wrong_pw: str
+    method: str
+    headers: dict
+    r_valid: Any = None
+    r_invalid: Any = None
+    vstatus: int = 0
+    istatus: int = 0
+    vmask: str = ""
+    imask: str = ""
+
+
+@dataclass
+class _MfaRun:
+    """One MFA-bypass check: the captured login, the step-1 answer, and the first
+    reached page whose anonymous control did not deny it. One per call."""
+    fc: str
+    exchange: HttpExchange
+    method: str
+    username: str
+    origin: str
+    resp: Any = None
+    unproven: str = ""

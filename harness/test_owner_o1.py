@@ -2,7 +2,7 @@
 
 1. A guardrail group naming more than guardrails.COLLAPSE_CHECKS checks renders as a
    count (report section, run handoff, preflight INFO line); the JSON keeps the names.
-2. validators.cross_identity.auto_arm: true keeps W-12's automatic arming; false holds
+2. validators.cross_identity.auto_arm: true keeps the automatic arming; false holds
    it, the preflight lists it, and a held cross-user cell carries that guardrail.
 3. credential_destination_blocked is the fixed `credential_policy` guardrail;
    credentials_require_session stays an error with no guardrail.
@@ -25,6 +25,7 @@ import httpx
 import yaml
 
 from harness import guardrails, identity_headers, run_handoff
+from harness.validators.send_failures import guardrail_skip
 from harness.coverage_model import CHECKS_BY_ID
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext, TypedRequest
@@ -162,7 +163,7 @@ class AutoArmTests(unittest.TestCase):
         group, = [g for g in pre["groups"] if g["setting"] == guardrails.XID_AUTO_ARM]
         self.assertEqual((group["code"], group["checks"]), ("check_disabled", ["cross_identity"]))
         self.assertIn("cross_identity", pre["legs"])
-        # Passive run: the W-12 path would not arm anyway, so it is not listed.
+        # Passive run: automatic arming would not arm anyway, so it is not listed.
         passive = _registry(auto_arm=False, active=False).guardrail_preflight()
         self.assertNotIn(guardrails.XID_AUTO_ARM, {g["setting"] for g in passive["groups"]})
         # Explicit registration is not held by auto_arm.
@@ -238,7 +239,7 @@ class CredentialRefusalTests(unittest.TestCase):
         _Ok.hits = 0
 
     def _send(self, *, session_ref, headers):
-        from harness.orchestrator_chain_support import EngagementRun, guardrail_result
+        from harness.orchestrator_chain_support import guardrail_result
         rc = RunContext.create(run_id="o1cred", allowed_hosts=["127.0.0.1"], max_requests=20,
                                gate_config={"active_enabled": True}, config={})
         rc.sessions.register("alice", "alice", {"Authorization": "Bearer a"},
@@ -251,7 +252,7 @@ class CredentialRefusalTests(unittest.TestCase):
                     TypedRequest("GET", self.base + "/me", headers, None), capability="leg_x",
                     session_ref=session_ref, max_redirects=0)
         outcome = asyncio.run(go())
-        job = guardrail_result(EngagementRun(run_context=rc, coverage={}))
+        job = guardrail_result(None, {}, [], rc)
         return outcome, handoff.snapshot()["untested"]["guardrails"], job
 
     def test_destination_refusal_is_the_fixed_credential_policy_guardrail(self):
@@ -278,7 +279,7 @@ class CredentialRefusalTests(unittest.TestCase):
             findings=[], template=None)})
 
         async def run_leg(*_a):
-            return guardrails.skip("sqlmap", "sqli", g)
+            return guardrail_skip("sqlmap", "sqli", g)
         ledger = asyncio.run(build_coverage_driven(state, ["anonymous"], run_leg,
                                                    driveable={"sqlmap"}, budget=4))["phase_ledger"]
         rows = [r for r in ledger["cells"] if r["attempted"]]
@@ -297,7 +298,7 @@ class CredentialRefusalTests(unittest.TestCase):
         self.assertEqual(job["groups"], [])
 
     def test_own_origin_send_carries_nothing(self):
-        from harness.orchestrator_chain_support import EngagementRun, guardrail_result
+        from harness.orchestrator_chain_support import guardrail_result
         rc = RunContext.create(run_id="o1ok", allowed_hosts=["127.0.0.1"], max_requests=20,
                                gate_config={"active_enabled": True}, config={})
         rc.sessions.register("alice", "alice", {"Authorization": "Bearer a"},
@@ -313,7 +314,7 @@ class CredentialRefusalTests(unittest.TestCase):
         self.assertEqual((outcome.outcome, _Ok.hits), ("ok", 1))
         self.assertIsNone(outcome.guardrail)
         self.assertEqual(handoff.snapshot()["untested"]["guardrails"], [])
-        self.assertEqual(guardrail_result(EngagementRun(run_context=rc, coverage={}))["groups"], [])
+        self.assertEqual(guardrail_result(None, {}, [], rc)["groups"], [])
 
 
 # --------------------------------------------------------------------------- 4. workflow_misuse

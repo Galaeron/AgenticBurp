@@ -1,4 +1,4 @@
-"""B1-T2: cross_identity write-side authorization leg with mandatory restore.
+"""cross_identity write-side authorization leg with mandatory restore.
 
 Every case runs against an owned loopback HTTP fixture (a generic JSON object
 store), dispatched through the real registry (for_finding + bind_run_context)
@@ -10,6 +10,7 @@ import json
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, patch
 
@@ -18,6 +19,7 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
+from harness.config_model import attach_settings
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -48,6 +50,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(403, {})
         if not writer and self.server.mode == "restore_failed":
             return self.reply(500, {})
+        if not writer and self.server.slow_marker_reads and "harness_authz_" in json.dumps(self.server.obj):
+            # Widen the window on the restore side too: the race control must not
+            # depend on how long the harness takes between verify and restore (store
+            # writes on the event loop would otherwise stretch it).
+            time.sleep(0.3)
         if writer and self.server.mode == "unchanged":
             return self.reply(200, self.server.obj)   # accepted, silently ignored
         if self.command == "DELETE":
@@ -213,6 +220,33 @@ class WriteAuthorizationTests(_Fixture):
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertEqual(self.server.obj, self.original)
         self.assertEqual([m for m, _ in self.server.received], ["GET", "DELETE", "GET", "PUT", "GET"])
+
+
+class OwnershipMethodTests(_Fixture):
+    """The ownership gate reads the validated exchange's method
+    passed down explicitly (was a ContextVar set around validate())."""
+
+    async def _methods_asked(self, method):
+        seen = []
+        real = principals.OwnershipLedger.authorization_source
+
+        def spy(ledger, principal, ref, m="GET"):
+            seen.append(m)
+            return real(ledger, principal, ref, m)
+        with mock.patch.object(principals.OwnershipLedger, "authorization_source", spy):
+            result, _ = await self.dispatch(method=method)
+        return result, seen
+
+    async def test_a_put_is_judged_as_a_put(self):
+        result, seen = await self._methods_asked("PUT")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {"PUT"})
+
+    async def test_control_a_patch_is_judged_as_a_patch(self):
+        result, seen = await self._methods_asked("PATCH")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(set(seen), {"PATCH"})
 
 
 class RestoreSafetyTests(_Fixture):
@@ -442,7 +476,7 @@ class ConfirmationCallerTests(_Fixture):
         from harness.orchestrator_confirm import ConfirmMixin
         reg, run = self.build(registry_writes=registry_writes)
         caller = ConfirmMixin()
-        caller.config = {"validators": {"active_enabled": True}}
+        attach_settings(caller, {"validators": {"active_enabled": True}})
         caller.allowed_hosts = ["127.0.0.1"]
         caller.validator_registry = reg
         reg.validators = {"cross_identity": reg.validators["cross_identity"]}

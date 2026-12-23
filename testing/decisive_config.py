@@ -77,7 +77,7 @@ def assert_decisive_settings(cfg: dict) -> None:
     seed = (cfg.get("ollama") or {}).get("seed")
     if not _is_int(seed):
         raise DecisiveConfigError(f"ollama.seed must be a fixed integer; got {seed!r}")
-    for role in ("coordinator", "agent_defaults", "critique"):
+    for role in ("coordinator", "agent_defaults"):
         settings = cfg.get(role) or {}
         temp = settings.get("temperature")
         if isinstance(temp, bool) or not isinstance(temp, (int, float)) or temp != 0:

@@ -1,20 +1,25 @@
-"""I05-B connect-time destination policy (AddressPins and the pinned network
-backend), split from run_context.py (ARC-9). Import these names from
-harness.run_context; this module reads run_context's names at call time,
-so a patched `run_context._default_resolver` reaches AddressPins.
+"""Connect-time destination policy (AddressPins and the pinned network
+backend) and the target client built on it, split from run_context.py. Import these names from
+harness.run_context. This module never imports that facade: it owns the resolver, the
+pinned backend and the cookie jar its client reads, so a test patches them here
+(`run_context_destination._default_resolver` reaches AddressPins).
 """
 from __future__ import annotations
 
-import asyncio
+import http.cookiejar
 import ipaddress
 import socket
 import threading
 
 import httpcore
+import httpx
+
+from harness import cancel_guard
+from harness.address_ranges import special_purpose_reason
 
 
 # ---------------------------------------------------------------------------
-# I05-B: connect-time destination policy -- one address per name for the whole run.
+# Connect-time destination policy -- one address per name for the whole run.
 #
 # ScopePolicy authorizes HOSTNAMES, not resolved addresses (see its docstring). A
 # name whose DNS answer changes during a run (DNS rebinding) could otherwise move a
@@ -22,14 +27,16 @@ import httpcore
 # tester's own loopback services, or cloud metadata. Every client a run builds
 # therefore connects through AddressPins: each name is resolved ONCE per run and
 # that first answer holds for every later request and redirect hop. A name that
-# resolves to a special-purpose address (link-local incl. 169.254.169.254, multicast,
-# unspecified, reserved) is refused before any socket opens; an IP-literal URL is
-# connected as written (scope must already list that literal).
+# resolves to a special-purpose address (harness/address_ranges.py: link-local incl.
+# 169.254.169.254, multicast, unspecified, reserved, carrier-grade NAT, cloud
+# metadata, and an IPv6 spelling that carries one of those IPv4 ranges) is refused
+# before any socket opens. An IP-literal URL is connected as written (scope must
+# already list that literal) after the same check.
 #
 # The pin sits in the httpcore network backend, so the Host header, TLS SNI and
 # certificate hostname checks stay on the name, and nothing changes for clients that
 # never open a socket (mock transports). ON by default; `security.pin_connect_address:
-# false` is an explicit opt-out. ARC-14: target clients never honour HTTP(S)_PROXY /
+# false` is an explicit opt-out. Target clients never honour HTTP(S)_PROXY /
 # ALL_PROXY from the environment (trust_env=False), so a proxy can never take over
 # resolving the target and bypass the pin; the harness has no configured upstream
 # proxy for target traffic. A name whose FIRST answer is private or loopback is
@@ -59,25 +66,11 @@ def _is_ip_literal(host: str) -> bool:
         return False
 
 
-def special_purpose_reason(ip: str) -> str:
-    """Why `ip` is never a target reached through a NAME, or "" when it may be."""
-    addr = ipaddress.ip_address(ip)
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        addr = addr.ipv4_mapped
-    if addr.is_loopback:      # ::1 sits in a "reserved" block; loopback is allowed like 127/8
-        return ""
-    for label, hit in (("link-local", addr.is_link_local), ("multicast", addr.is_multicast),
-                       ("unspecified", addr.is_unspecified), ("reserved", addr.is_reserved)):
-        if hit:
-            return f"resolved to a special-purpose ({label}) address {addr}"
-    return ""
-
-
 class AddressPins:
     """Per-run name -> address pins; the first answer for a name holds for the run."""
 
     def __init__(self, resolver=None):
-        self.resolver = resolver or _rc._default_resolver
+        self.resolver = resolver or _default_resolver
         self._pins: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -87,6 +80,10 @@ class AddressPins:
 
     async def address_for(self, host: str) -> str:
         if _is_ip_literal(host):
+            reason = special_purpose_reason(host)
+            if reason:
+                raise DestinationBlocked(f"{host} {reason.replace('resolved to', 'is', 1)}; "
+                                         "no connection was opened")
             return host
         key = host.lower()
         with self._lock:
@@ -103,70 +100,86 @@ class AddressPins:
 
 
 class _CancelSafeBackend(httpcore.AsyncNetworkBackend):
-    """httpcore network backend whose TCP connect cannot lose its caller's cancellation.
+    """httpcore's anyio network backend with the connect cancel-safe: a cancel the
+    task received during the connect (anyio's happy-eyeballs scope can swallow one,
+    harness/cancel_guard.py) closes the new connection and raises before any byte of
+    the request is sent."""
 
-    anyio's connect_tcp (under httpcore's AnyIOBackend) connects inside a task group
-    and, once an attempt succeeds, cancels that group's own scope. A task.cancel()
-    landing in that window is taken for the scope's own cancellation and swallowed:
-    connect_tcp returns a connected stream and the caller never sees its cancel. A
-    send loop that reconnected on every request lost about 1 cancel in 20 this way
-    (test_idle_review's cancelled engagement ran its whole sweep: CI run 388 and the
-    race-sync merge's run). The connect therefore runs in its own task, awaited
-    through asyncio.shield, so the caller's cancellation is raised at that await and
-    never enters anyio's scopes; a stream that connects after the caller gave up is
-    closed, not leaked."""
+    def __init__(self):
+        self._inner = httpcore.AnyIOBackend()
 
-    def __init__(self, inner=None):
-        self._inner = inner or httpcore.AnyIOBackend()
-
-    async def _connect(self, host, port, **options):
-        return await self._inner.connect_tcp(host, port, **options)
+    async def _address(self, host):
+        return host
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None,
                           socket_options=None):
-        connect = asyncio.ensure_future(self._connect(
-            host, port, timeout=timeout, local_address=local_address,
-            socket_options=socket_options))
-        try:
-            return await asyncio.shield(connect)
-        except BaseException:
-            if connect.done():
-                _close_unused(connect)
-            else:
-                connect.cancel()
-                connect.add_done_callback(_close_unused)
-            raise
+        address = await self._address(host)
+        with cancel_guard.keep_cancel() as guard:
+            stream = await self._inner.connect_tcp(address, port, timeout=timeout,
+                                                   local_address=local_address,
+                                                   socket_options=socket_options)
+            if guard.lost():
+                await stream.aclose()
+        return stream
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
-        return await self._inner.connect_unix_socket(path, timeout=timeout,
-                                                     socket_options=socket_options)
+        with cancel_guard.keep_cancel() as guard:
+            stream = await self._inner.connect_unix_socket(path, timeout=timeout,
+                                                           socket_options=socket_options)
+            if guard.lost():
+                await stream.aclose()
+        return stream
 
     async def sleep(self, seconds: float) -> None:
-        await self._inner.sleep(seconds)
-
-
-_CLOSING: set = set()   # close tasks for streams nobody took, kept until they finish
-
-
-def _close_unused(connect) -> None:
-    """Close the stream a connect produced after its caller had stopped waiting."""
-    if connect.cancelled() or connect.exception() is not None:
-        return
-    closing = asyncio.ensure_future(connect.result().aclose())
-    _CLOSING.add(closing)
-    closing.add_done_callback(lambda t: (_CLOSING.discard(t), t.cancelled() or t.exception()))
+        with cancel_guard.keep_cancel():
+            await self._inner.sleep(seconds)
 
 
 class _PinnedBackend(_CancelSafeBackend):
-    """Cancel-safe backend that connects a name to its run-pinned address."""
+    """The cancel-safe backend, connecting a name to its run-pinned address."""
 
     def __init__(self, pins: AddressPins):
         super().__init__()
         self._pins = pins
 
-    async def _connect(self, host, port, **options):
-        ip = await self._pins.address_for(host)
-        return await self._inner.connect_tcp(ip, port, **options)
+    async def _address(self, host):
+        return await self._pins.address_for(host)
+
+
+class _CancelSafeStream(httpx.AsyncByteStream):
+    """A response body whose reads and close re-raise a cancel anyio swallowed."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __aiter__(self):
+        chunks = self._inner.__aiter__()
+        while True:
+            with cancel_guard.keep_cancel():
+                try:
+                    chunk = await chunks.__anext__()
+                except StopAsyncIteration:
+                    return
+            yield chunk
+
+    async def aclose(self) -> None:
+        with cancel_guard.keep_cancel():
+            await self._inner.aclose()
+
+
+class _CancelSafeTransport(httpx.AsyncHTTPTransport):
+    """The run clients' transport: a cancel the task received during a send (the
+    connection pool's waits and anyio's read/write timeouts can swallow one, or turn
+    it into a timeout error) is raised as a CancelledError, never lost and never
+    reported as a transport error. The connect itself is guarded by the backend."""
+
+    async def handle_async_request(self, request):
+        with cancel_guard.keep_cancel() as guard:
+            response = await super().handle_async_request(request)
+            if guard.lost():
+                await response.aclose()
+        response.stream = _CancelSafeStream(response.stream)
+        return response
 
 
 def _pinned_backend(pins: "AddressPins | None"):
@@ -175,5 +188,38 @@ def _pinned_backend(pins: "AddressPins | None"):
     return _PinnedBackend(pins) if pins is not None else _CancelSafeBackend()
 
 
-# Bound last (run_context imports this module): read only at call time.
-from harness import run_context as _rc  # noqa: E402
+def _cookieless_jar() -> http.cookiejar.CookieJar:
+    """A cookie jar that never stores a cookie, so never sends one."""
+    return http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+
+
+def _target_client(*, verify, timeout: float, http2: bool,
+                   pins: "AddressPins | None") -> httpx.AsyncClient:
+    """An httpx client for target traffic whose connections honour the run's pins.
+
+    trust_env=False on the client and its transport, so no environment
+    proxy (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is
+    applied: every send connects to the pinned target address itself.
+
+    A run client keeps no cookies. The default client carries every
+    leg's session-less sends (and a session's client every leg's sends as that
+    session, the anonymous one included), so a Set-Cookie one send received would
+    otherwise go out on every later send through it, whichever leg made it -- an
+    "anonymous" control carrying a login's cookie. A send carries a cookie only
+    from its own headers: a registered session's, or the caller's (a
+    GatedAsyncClient keeps its own per-client jar for a leg's multi-step flow)."""
+    transport = _CancelSafeTransport(verify=verify, http2=http2, trust_env=False)
+    transport._pool._network_backend = _pinned_backend(pins)   # always cancel-safe
+    # A CookieJar (not an httpx.Cookies, which the client would copy without its
+    # policy) is used as-is, policy included.
+    return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
+                             cookies=_cookieless_jar(),
+                             http2=http2, transport=transport, trust_env=False)
+
+
+def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
+    """The run's address pins, or None when security.pin_connect_address is off."""
+    from harness import config_model
+    pin = config_model.section_of(config, "security").pin_connect_address
+    return AddressPins() if pin else None
+

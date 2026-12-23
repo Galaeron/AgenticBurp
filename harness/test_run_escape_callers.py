@@ -1,7 +1,7 @@
-"""I05 batch A: target sends that belong to a run must not escape it.
+"""Target sends that belong to a run must not escape it.
 
-I03 proved the engagement's own legs spend the owning run. Two opt-in production
-paths still sent outside their run, through validators or helpers that fall back
+The engagement's own legs spend the owning run. Two opt-in production
+paths could send outside their run, through validators or helpers that fall back
 to a private client or a throwaway context when no run is handed to them:
 
   - engagement.coverage_drive_legs: the coverage drive dispatched the registry's
@@ -12,8 +12,8 @@ to a private client or a throwaway context when no run is handed to them:
 
 Both are driven here through their real callers against an owned loopback target
 that counts what it actually receives. The class-level guards are tested at their
-seams: an unbound validator, or transport_for(None), inside an entered run uses
-that run. Disabling each guard must be detected.
+seams: neither an unbound validator nor transport_for(None) inside an entered run
+takes that run implicitly. Disabling each guard must be detected.
 
 Caller verification only: no live target, no tool or container launch (the
 sqlmap binary is deliberately absent), no recall or accuracy measurement.
@@ -35,11 +35,15 @@ from urllib.parse import unquote_plus
 from harness import cache, evidence_ledger, global_throttle, safety_gate, store
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
-from harness.run_context import RunContext, current_run_context, transport_for
+from harness.run_context import RunContext, transport_for
 from harness.validators.base import ValidationResult
 from harness.test_engagement_transport_callers import (
     _ROLES, _Model, _Target, _canned, _config, _install_model)
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 # Reachable and captured by both identities. These coverage caller tests suppress
 # earlier shape dispatch so a cached worklist result cannot replace the SQL leg.
@@ -65,7 +69,7 @@ def _captured_alice_search(base):
 
 async def _skip_timing_leg(self, finding, exchange):
     """The command-injection leg waits on real time-delay probes (~140 s here) and
-    is not under test; I03 covers the engagement legs' accounting in general."""
+    is not under test; the engagement legs' accounting is covered elsewhere."""
     return ValidationResult(self.name, "skipped", finding.vulnerability_class,
                             summary="stubbed in the I05 caller test")
 
@@ -74,7 +78,7 @@ def _is_sqli_preflight(request) -> bool:
     return "' OR '1'='" in unquote_plus(request[1])
 
 
-class _IsolatedStateBase(unittest.TestCase):
+class _IsolatedStateBase(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="i05a_escape_")
         self._orig = (store._DB_PATH, cache._cache)
@@ -161,13 +165,14 @@ class CoverageDriveSqlmapLegTests(_IsolatedStateBase, unittest.TestCase):
         target, rc, _ = self._run(max_requests=200, run_hosts=("other.test",))
         self.assertEqual(target.requests, [])
 
-    def test_disabling_the_validator_run_fallback_is_detected(self):
-        """Fault injection: without the Validator base's enclosing-run fallback the
-        unbound registry sqlmap sends past the exhausted budget again."""
-        target, _, _ = self._run(max_requests=0, extra_patches=[
-            patch("harness.validators.base._enclosing_run", return_value=None)])
+    def test_the_drive_binds_its_leg_to_the_owning_run(self):
+        """The coverage drive's sqlmap sends only through the owning run (every
+        send counted by its budget): the drive binds its legs to the run itself,
+        and a leg with no run sends nothing at all (test_validator_no_run_guard)."""
+        target, rc, _ = self._run(max_requests=200)
         self.assertTrue([r for r in target.requests if _is_sqli_preflight(r)],
-                        "removing the fallback no longer leaks -- the control is vacuous")
+                        "the coverage drive never reached the sqlmap preflight")
+        self.assertEqual(len(target.requests), rc.budget.used, target.requests)
 
 
 # --- A2: auto-escalation inside analyze() ------------------------------------------
@@ -381,13 +386,15 @@ class ApiSecurityLimitProbeTests(_IsolatedStateBase, unittest.TestCase):
 
 
 # --- A3: the class-level guards at their seams --------------------------------------
-class EnclosingRunSeamTests(unittest.TestCase):
+class EnclosingRunSeamTests(_RunCase, unittest.TestCase):
+    enclosed_hosts = None   # these tests enter (and leave) their own runs
+
     def _registry_validators(self):
         cfg = _config(mutating=False)
         orch = Orchestrator(cfg)
         return list(orch.validator_registry.validators.values())
 
-    def test_unbound_validators_resolve_to_the_enclosing_run(self):
+    def test_an_entered_run_never_binds_unbound_validators(self):
         validators = self._registry_validators()
         self.assertGreater(len(validators), 10)
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=1)
@@ -406,24 +413,26 @@ class EnclosingRunSeamTests(unittest.TestCase):
 
         outside, inside, explicit = asyncio.run(go())
         self.assertEqual({k for k, v in outside.items() if v is not None}, set())
-        self.assertEqual({k for k, v in inside.items() if v is not rc}, set())
-        self.assertIs(explicit, other, "an explicitly bound run must win")
+        self.assertEqual({k for k, v in inside.items() if v is not None}, set(),
+                         "a validator sends under the run bound to it, never an enclosing one")
+        self.assertIs(explicit, other, "an explicitly bound run is the validator's run")
 
-    def test_transport_for_without_a_run_uses_the_enclosing_run(self):
+    def test_transport_for_takes_only_the_run_it_is_given(self):
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=1)
 
         async def go():
             async with rc:
-                inside = transport_for(None, allowed_hosts=["127.0.0.1"], active_mode=True)
-                self.assertIs(current_run_context(), rc)
-            outside = transport_for(None, allowed_hosts=["127.0.0.1"], active_mode=True)
-            await outside[1].aclose()
-            return inside, outside
+                given = transport_for(rc, allowed_hosts=["127.0.0.1"], active_mode=True)
+                unpassed = transport_for(None, allowed_hosts=["127.0.0.1"], active_mode=True)
+                await unpassed[1].aclose()
+            return given, unpassed
 
-        (tt_in, owned_in), (tt_out, owned_out) = asyncio.run(go())
-        self.assertIsNone(owned_in, "inside a run nothing may build a throwaway context")
-        self.assertIs(tt_in.ctx, rc)
-        self.assertIsNotNone(owned_out, "outside any run the standalone context remains")
+        (tt_given, owned_given), (tt_none, owned_none) = asyncio.run(go())
+        self.assertIsNone(owned_given, "a given run is borrowed, never owned")
+        self.assertIs(tt_given.ctx, rc)
+        # Control: an entered run is not found implicitly; no run means standalone.
+        self.assertIsNotNone(owned_none)
+        self.assertIsNot(tt_none.ctx, rc)
 
 
 if __name__ == "__main__":

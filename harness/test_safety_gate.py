@@ -2,25 +2,25 @@ import unittest
 from harness.safety_gate import (
     SafetyGate, SafetyGateConfig, ActionRiskTier, GatedAsyncClient,
     SafetyGateBlocked, HARD_MAX_BURST_SIZE, get_default_gate, reset_default_gate,
-    gate_scope, push_gate, pop_gate,
+    gate_scope, run_gate,
 )
 
 
 class TestSafetyGateConfigFromDict(unittest.TestCase):
-    """R01: config validation parsed a typed view but `from_dict` re-read the
+    """Config validation parsed a typed view but `from_dict` re-read the
     ORIGINAL untyped dict with Python's naive bool(value) -- where bool("false")
     is True, since any nonempty string is truthy. A quoted `active_enabled:
-    "false"` in config.local.yaml was therefore interpreted as enabled."""
+    "false"` in config.local.yaml was therefore interpreted as enabled. The
+    policy is now read from the strictly typed `validators` section: only a real
+    boolean is a safety flag, any string is refused."""
 
-    def test_quoted_false_string_is_not_interpreted_as_enabled(self):
-        cfg = SafetyGateConfig.from_dict({"active_enabled": "false", "allow_mutating_replay": "false"})
-        self.assertFalse(cfg.active_enabled)
-        self.assertFalse(cfg.allow_mutating_replay)
-
-    def test_quoted_true_string_is_interpreted_as_enabled(self):
-        cfg = SafetyGateConfig.from_dict({"active_enabled": "true", "allow_mutating_replay": "true"})
-        self.assertTrue(cfg.active_enabled)
-        self.assertTrue(cfg.allow_mutating_replay)
+    def test_quoted_flag_strings_are_refused_not_read_as_enabled(self):
+        from harness.config_model import ConfigError
+        self.assertTrue(bool("false"))  # negative control: the old naive read
+        for value in ("false", "true", "no", "yes", "0", "1", "disabled"):
+            for flag in ("active_enabled", "allow_mutating_replay"):
+                with self.subTest(flag=flag, value=value), self.assertRaises(ConfigError):
+                    SafetyGateConfig.from_dict({flag: value})
 
     def test_real_booleans_pass_through_unchanged(self):
         cfg = SafetyGateConfig.from_dict({"active_enabled": True, "allow_mutating_replay": False})
@@ -31,23 +31,46 @@ class TestSafetyGateConfigFromDict(unittest.TestCase):
         cfg = SafetyGateConfig.from_dict({})
         self.assertFalse(cfg.active_enabled)
         self.assertFalse(cfg.allow_mutating_replay)
+        self.assertEqual((cfg.max_burst_size, cfg.max_mutating_requests_per_finding), (1, 1))
 
     def test_ambiguous_string_value_raises_instead_of_guessing(self):
         with self.assertRaises(ValueError):
             SafetyGateConfig.from_dict({"active_enabled": "disabled"})
 
-    def test_numeric_and_extended_vocabulary_strings_are_coerced(self):
-        # yes/no/on/off/1/0 are the same vocabulary an operator plausibly
-        # writes by hand and that pydantic's own lax bool validation accepts.
-        self.assertFalse(SafetyGateConfig.from_dict({"active_enabled": "no"}).active_enabled)
-        self.assertTrue(SafetyGateConfig.from_dict({"active_enabled": "yes"}).active_enabled)
-        self.assertFalse(SafetyGateConfig.from_dict({"active_enabled": "0"}).active_enabled)
-        self.assertTrue(SafetyGateConfig.from_dict({"active_enabled": "1"}).active_enabled)
+    def test_misspelt_or_wrong_typed_policy_keys_raise(self):
+        from harness.config_model import ConfigError
+        self.assertEqual({"max_burst_sise": 5}.get("max_burst_size", 1), 1)  # negative control
+        for cfg in ({"max_burst_sise": 5}, {"max_burst_size": "5"},
+                    {"mutating_ceiling_by_check": {"second_order_plant": "2"}},
+                    {"active_enabeld": True}):
+            with self.subTest(cfg=cfg), self.assertRaises(ConfigError):
+                SafetyGateConfig.from_dict(cfg)
 
-    def test_numeric_thresholds_still_come_from_raw_dict(self):
-        cfg = SafetyGateConfig.from_dict({"max_burst_size": 5, "max_mutating_requests_per_finding": 3})
+    def test_numeric_thresholds_come_from_the_section(self):
+        cfg = SafetyGateConfig.from_dict({"max_burst_size": 5, "max_mutating_requests_per_finding": 3,
+                                          "allowed_hosts": ["x.example"]})
         self.assertEqual(cfg.max_burst_size, 5)
         self.assertEqual(cfg.max_mutating_requests_per_finding, 3)
+        self.assertEqual(cfg.allowed_hosts, frozenset({"x.example"}))
+
+    def test_live_policy_with_active_off_and_mutating_on_is_a_policy_not_an_error(self):
+        # A run's gate takes the registry's live active_enabled: an operator who
+        # turns active testing off keeps allow_mutating_replay on. The config FILE
+        # refuses that combination; the gate policy is built and refuses sends.
+        from harness.config_model import ConfigError, build_config
+        with self.assertRaises(ConfigError):
+            build_config({"validators": {"active_enabled": False, "allow_mutating_replay": True}})
+        cfg = SafetyGateConfig.from_dict({"active_enabled": False, "allow_mutating_replay": True,
+                                          "allowed_hosts": ["x.example"]})
+        self.assertFalse(SafetyGate(cfg).authorize(validator_name="v", method="POST",
+                                                   url="https://x.example/a", finding_id="f").allowed)
+
+    def test_typed_section_gives_the_same_policy(self):
+        from harness.config_model import build_config
+        typed = build_config({"validators": {"active_enabled": True, "max_burst_size": 2}}).typed
+        self.assertEqual(SafetyGateConfig.from_settings(typed.validators, allowed_hosts=["x.example"]),
+                         SafetyGateConfig.from_dict({"active_enabled": True, "max_burst_size": 2,
+                                                     "allowed_hosts": ["x.example"]}))
 
 
 class TestSafetyGateClassification(unittest.TestCase):
@@ -351,8 +374,12 @@ class TestDefaultGateSingleton(unittest.TestCase):
 # test_the_gate_routed_exceptions_actually_route_through_the_gate.
 _GATE_ROUTED_EXCEPTIONS = {
     "api_security_validator.py", "race_condition_validator.py", "sqlmap.py",
-    # race-unique-otc-20261201: their literal "POST" bursts are authorized by
-    # authorize_burst and sent through the run's gate-routed execute / execute_burst.
+    # sqlmap_probes.py: sqlmap.py's boolean and technique probes (SqlmapProbes, the
+    # validator's base class); each probe send goes through run_context.executor()
+    # after gate.classify / mutating_headroom -- verified below.
+    "sqlmap_probes.py",
+    # Their literal "POST" bursts are authorized by authorize_burst and sent through the
+    # run's gate-routed execute / execute_burst -- verified below.
     "uniqueness_race_validator.py", "one_time_credential_validator.py",
     # ssrf/xxe replay the request as a live (possibly mutating) send but
     # route it through GatedAsyncClient -- verified in
@@ -371,7 +398,7 @@ _GATE_ROUTED_EXCEPTIONS = {
     # beacon, gate-routed + self-gated on allow_mutating_replay.
     "deserialization_oob_validator.py",
     # jndi_injection replays the captured method carrying a DNS-only lookup,
-    # through the run executor or GatedAsyncClient.
+    # only through the run executor.
     "jndi_injection_validator.py",
     # auth_sequence replays the captured auth method (login/register) for
     # its multi-request flow, gate-routed + self-gated.
@@ -404,7 +431,7 @@ _GATE_ROUTED_EXCEPTIONS = {
     # every send; it preflights each write with gate.authorize and is self-gated
     # on allow_mutating_replay.
     "write_integrity_validator.py",
-    # business_flow (R11-7) replays the run's captured cart/settlement/coupon/2FA
+    # business_flow replays the run's captured cart/settlement/coupon/2FA
     # writes only through the run executor (the SafetyGate authorizes every send),
     # needs allow_mutating_replay plus an explicit per-check ceiling, and its one
     # send helper refuses DELETE.
@@ -502,7 +529,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # mutating-method sqlmap.py:114-115 case is covered by
             # gate_routed_exceptions above, not this one.
             "sqlmap.py",
-            # sqlmap_policy.py (ARC-9: moved verbatim out of sqlmap.py). create_endpoint_reason
+            # sqlmap_policy.py (sqlmap.py's policy helpers). create_endpoint_reason
             # reads the captured method only to name a request ceiling and a reason string. The
             # module holds no gate call, client or sqlmap launch (harness/test_validator_split.py
             # pins that for every sibling), so the method is never sent from there.
@@ -537,12 +564,12 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # The module holds no client and sends nothing; its candidates are page
             # URLs the browser loads by GET navigation.
             "route_candidates.py",
-            # challenge_echo (R11-8 c): exchange.method appears only in a GET-only
+            # challenge_echo: exchange.method appears only in a GET-only
             # shape guard and as the route key that pairs captures. Its opt-in live
             # sends (challenge GETs hardcoded; the captured submission's own method)
             # go through the gate-routed RunContext executor, never a raw client.
             "challenge_echo_validator.py",
-            # password_change_session (R11-8 b): the captured change-password
+            # password_change_session: the captured change-password
             # flow is resent with its own method (and restored) through the run's
             # gate-routed transport (send_creds), charged to the check's mutating
             # ceiling; it holds no raw client.
@@ -552,16 +579,16 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # gate-routed transport, charged to the check's mutating ceiling; it
             # holds no raw client.
             "prototype_pollution_validator.py",
-            # authz_reads (authz-reads-20261201): its only exchange.method reference
+            # authz_reads: its only exchange.method reference
             # is the GET-only guard in candidate_shape; every send hardcodes "GET"
             # through the run's gate-routed transport. No raw client.
             "authz_reads_validator.py",
-            # one_time_credential (race-unique-otc-20261201): its exchange.method references
+            # one_time_credential: its exchange.method references
             # are POST-only shape guards; every login, second-factor submission and refresh is
             # a POST through the run's gate-routed transport (execute / execute_burst), charged
             # to the check's mutating ceiling and authorize_burst. No raw client.
             "one_time_credential_validator.py",
-            # uniqueness_race (race-unique-otc-20261201): its exchange.method reference is the
+            # uniqueness_race: its exchange.method reference is the
             # POST-create shape guard; its creates hardcode "POST" (and deletes "DELETE")
             # through the run's gate-routed transport and authorize_burst. No raw client.
             "uniqueness_race_validator.py",
@@ -570,7 +597,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # mutating ceiling) is resent with its own method through the run's
             # gate-routed executor; PUT/PATCH/DELETE are refused. No raw client.
             "query_injection_validator.py",
-            # optimistic_lock (optimistic-lock-20261201): the captured PUT/PATCH is
+            # optimistic_lock: the captured PUT/PATCH is
             # resent with its own method (positive control, stale write, optional
             # no-token write, restore) through the run's gate-routed executor, charged
             # to the check's mutating ceiling and preflighted; it holds no raw client.
@@ -583,6 +610,26 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # (test_inband_injection.test_write_needs_the_ceiling_and_never_widens);
             # it holds no raw client.
             "inband_injection_validator.py",
+            # graphql_authz_shape.py: is_candidate-style parsing passes the captured method to
+            # graphql_document.parse_request (where the document sits). Pure functions: no
+            # client, gate call or transport.
+            "graphql_authz_shape.py",
+            # readiness.py: ReadinessQuery.method upper-cases the
+            # captured method once for the classes' readiness shape comparisons
+            # (capability_for_check performs no I/O). The module holds no client,
+            # gate call or transport, so the method is never sent from there.
+            "readiness.py",
+            # write_integrity_support.py: _is_create and chain_routes read the
+            # captured method to classify a capture (a create, a write the chain
+            # routes to this leg). The module holds no client, gate call or
+            # transport, so the method is never sent from there.
+            "write_integrity_support.py",
+            # cross_identity_verdicts.py: _bfla_match and _write_judgement pass the
+            # validated exchange's method to _ownership_decision, a lookup in the
+            # declared ownership (which methods a principal may use on the object).
+            # The module holds no client, gate call or transport, so the method is
+            # never sent from there.
+            "cross_identity_verdicts.py",
         }
 
         violations = []
@@ -632,12 +679,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         """
         The exchange.method grep above is blind to a HARDCODED mutating
         method: a literal `method="POST"` for a live send sails straight
-        past it -- which is exactly how the CORS preflight-bypass POST
-        (W-1) shipped an ungated state-changing request to the target and
-        was not caught. This flags any hardcoded POST/PUT/PATCH/DELETE in a
-        validator outside the set of files verified to route such sends
-        through the SafetyGate. On the pre-W-1 tree cors_validator.py
-        (raw httpx, not gate-routed) would be the violation.
+        past it, so a CORS preflight-bypass POST sent through a raw client
+        would ship an ungated state-changing request to the target unnoticed.
+        This flags any hardcoded POST/PUT/PATCH/DELETE in a validator outside
+        the set of files verified to route such sends through the SafetyGate
+        (a raw-httpx cors_validator.py, for one, would be the violation).
         """
         import re
         pat = re.compile(r'method\s*=\s*["\'](POST|PUT|PATCH|DELETE)', re.IGNORECASE)
@@ -666,23 +712,23 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
 
         self.assertIn("GatedAsyncClient", api_sec,
                        "api_security_validator.py uses exchange.method but doesn't import GatedAsyncClient")
-        self.assertIn("get_default_gate", api_sec)
+        self.assertIn("self.run_context.gate, self.get_name()", api_sec)
 
         self.assertIn("authorize_burst", race,
                        "race_condition_validator.py uses exchange.method but doesn't call authorize_burst")
-        self.assertIn("get_default_gate", race)
+        self.assertIn("self.run_context.gate", race)
 
         rate = (here / "validators" / "rate_limit_validator.py").read_text()
         self.assertIn("authorize_burst", rate,
                        "rate_limit_validator.py replays the captured method but doesn't call authorize_burst")
-        self.assertIn("get_default_gate", rate)
+        self.assertIn("self.run_context.gate", rate)
 
         toctou = (here / "validators" / "toctou_validator.py").read_text()
         self.assertIn("authorize_burst", toctou,
                        "toctou_validator.py fires a burst but doesn't call authorize_burst")
-        self.assertIn("get_default_gate", toctou)
+        self.assertIn("self.run_context.gate", toctou)
 
-        self.assertIn("get_default_gate", sqlmap_src,
+        self.assertIn("self.run_context.gate", sqlmap_src,
                        "sqlmap.py uses exchange.method for --method but doesn't call the safety gate")
         self.assertIn(".authorize(", sqlmap_src)
 
@@ -705,6 +751,25 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         self.assertNotIn("httpx", parity, "encoding_parity must not hold a raw client")
         self.assertNotIn("GatedAsyncClient(", parity, "encoding_parity must not open a client")
 
+        for name in ("uniqueness_race_validator.py", "one_time_credential_validator.py"):
+            burst = (here / "validators" / name).read_text()
+            self.assertIn("gate.authorize_burst(", burst, name)
+            self.assertIn("executor()", burst, name)
+            for raw in ("httpx.AsyncClient(", "httpx.Client(", "httpx.request(", "httpx.post("):
+                self.assertNotIn(raw, burst, name)
+
+        jndi = (here / "validators" / "jndi_injection_validator.py").read_text()
+        self.assertIn("self.run_context.executor().execute(", jndi)
+        self.assertNotIn("GatedAsyncClient(", jndi, "jndi_injection sends only through its run")
+
+        probes = (here / "validators" / "sqlmap_probes.py").read_text()
+        self.assertIn("run_context.executor().execute(", probes,
+                      "sqlmap_probes.py sends but not through the run executor")
+        self.assertIn("gate.classify(", probes)
+        # httpx only for its error types: no raw client is built there.
+        for raw in ("httpx.AsyncClient(", "httpx.Client(", "httpx.request(", "httpx.get(", "httpx.post("):
+            self.assertNotIn(raw, probes, "sqlmap_probes.py must not hold a raw client")
+
         flows = (here / "validators" / "business_flow_validator.py").read_text()
         self.assertIn("executor().execute(", flows,
                       "business_flow_validator.py writes but not through the run executor")
@@ -718,7 +783,6 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
                      "path_traversal_validator.py", "open_redirect_validator.py",
                      "sequence_validator.py", "deserialization_oob_validator.py",
                      "auth_sequence_validator.py", "stored_xss_validator.py",
-                     "jndi_injection_validator.py",
                      # client_trust replays the captured write with a tampered value
                      # field through the gate; verify it too routes through it.
                      "client_trust_validator.py",
@@ -728,7 +792,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             src = (here / "validators" / name).read_text()
             self.assertIn("GatedAsyncClient", src,
                           f"{name} replays exchange.method but doesn't route through GatedAsyncClient")
-            self.assertIn("get_default_gate", src)
+            # Each leg sends under its run: a client carrying the run's gate, or the
+            # run's own executor.
+            self.assertRegex(src, r"GatedAsyncClient\(self\.run_context\.gate|"
+                                  r"run_context=self\.run_context|"
+                                  r"self\.run_context\.executor\(\)\.execute\(", name)
 
     def test_sqlmap_command_never_contains_destructive_flags(self):
         import pathlib
@@ -764,9 +832,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
 
 
 class PerFindingMutationCeilingTests(unittest.TestCase):
-    """R16: max_mutating_requests_per_finding must actually be ENFORCED. Before
-    the fix it was declared in config but never counted, so N separate POSTs for
-    one finding all passed with a configured ceiling of one."""
+    """max_mutating_requests_per_finding must actually be ENFORCED: counted per
+    finding, so N separate POSTs for one finding cannot all pass under a
+    configured ceiling of one."""
 
     def _gate(self, ceiling=1):
         return SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True,
@@ -871,16 +939,10 @@ class PerFindingMutationCeilingTests(unittest.TestCase):
                                            url="https://x/a", finding_id="F1").allowed)
 
 
-class TestAmbientGateScope(unittest.TestCase):
-    """2026-09-17 coverage-recovery plan, Step 1: get_default_gate() used to be a
-    process-wide singleton that cached whichever config it saw FIRST and ignored
-    every later invocation -- a real live run armed active_enabled via a runtime
-    toggle, but SQLMap and CSRF (which fall back to a bare get_default_gate() call
-    at their own send site with no run_context of their own) still saw the earlier
-    safe-default gate and were BLOCKED. gate_scope()/push_gate()/pop_gate() make
-    the ambient gate invocation-scoped (a ContextVar, not a mutable global), so a
-    later invocation's policy is visible to these bare callers, and an
-    invocation's gate never leaks into an unrelated one before or after it."""
+class TestRunGate(unittest.IsolatedAsyncioTestCase):
+    """A caller with a run reads that run's gate (run_gate); get_default_gate() is
+    only the process-wide fallback and never finds an entered run on its own, so
+    one invocation's policy cannot leak into a caller that was not given it."""
 
     def setUp(self):
         reset_default_gate()
@@ -888,76 +950,40 @@ class TestAmbientGateScope(unittest.TestCase):
     def tearDown(self):
         reset_default_gate()
 
-    def test_active_run_after_a_default_gate_is_visible_to_bare_get_default_gate(self):
-        # 1. "Create a default gate first" -- a caller with no invocation of its
-        # own (e.g. a standalone script) seeds the safe fallback singleton.
+    @staticmethod
+    def _run(**gate_config):
+        from harness.run_context import RunContext
+        return RunContext.create(allowed_hosts=["127.0.0.1", "x"], config={},
+                                 gate_config={"allowed_hosts": ["127.0.0.1", "x"], **gate_config})
+
+    async def test_run_gate_is_the_runs_own_policy(self):
+        get_default_gate({"active_enabled": False})
+        async with self._run(active_enabled=True, allow_mutating_replay=True) as run:
+            self.assertIs(run_gate(run), run.gate)
+            self.assertTrue(run_gate(run).authorize(
+                validator_name="sqlmap", method="POST", url="http://127.0.0.1:5002/api/login").allowed)
+
+    async def test_an_entered_run_is_not_the_default_gate(self):
+        # Negative control: inside an entered active run, the fallback stays the
+        # safe default and still refuses the write the run's own gate admits.
         default_gate = get_default_gate({"active_enabled": False})
-        self.assertFalse(default_gate.config.active_enabled)
-
-        # 2. "create an active run afterward" -- an invocation installs its OWN
-        # gate as ambient for its lifetime.
-        active_gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True,
-                                                  allowed_hosts={"127.0.0.1"}))
-        with gate_scope(active_gate):
-            # SQLMap's exact fallback expression (self.run_context is None):
-            # `get_default_gate()`, then .authorize(POST ...).
-            sqlmap_decision = get_default_gate().authorize(
-                validator_name="sqlmap", method="POST", url="http://127.0.0.1:5002/api/login")
-            self.assertTrue(sqlmap_decision.allowed, sqlmap_decision.reason)
-            # CSRF's exact fallback expression: GatedAsyncClient(get_default_gate(), ...)
-            # -- authorize() is what GatedAsyncClient.request() calls internally.
-            csrf_decision = get_default_gate().authorize(
-                validator_name="csrf", method="POST", url="http://127.0.0.1:5002/api/register")
-            self.assertTrue(csrf_decision.allowed, csrf_decision.reason)
-            self.assertIs(get_default_gate(), active_gate)
-
-    def test_a_safe_run_afterward_is_not_contaminated_by_the_earlier_active_one(self):
-        active_gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True,
-                                                  allowed_hosts={"x"}))
-        with gate_scope(active_gate):
-            self.assertTrue(get_default_gate().authorize(
+        async with self._run(active_enabled=True, allow_mutating_replay=True) as run:
+            self.assertIs(get_default_gate(), default_gate)
+            self.assertIsNot(get_default_gate(), run.gate)
+            self.assertFalse(get_default_gate().authorize(
                 validator_name="sqlmap", method="POST", url="http://x/login").allowed)
 
-        # 3. A later, unrelated safe/default invocation must NOT inherit the
-        # active gate the prior invocation used -- no cross-run leakage forward.
-        safe_gate = SafetyGate(SafetyGateConfig(active_enabled=False))
-        with gate_scope(safe_gate):
-            decision = get_default_gate().authorize(
-                validator_name="sqlmap", method="POST", url="http://x/login")
-            self.assertFalse(decision.allowed)
+    def test_no_run_reads_the_fallback(self):
+        fallback = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
+        with gate_scope(fallback):
+            self.assertIs(run_gate(None), fallback)
+        self.assertIsNot(run_gate(None), fallback)
 
-    def test_scope_exit_restores_whatever_was_ambient_before_it(self):
-        default_gate = get_default_gate({"active_enabled": False})
-        active_gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
-        with gate_scope(active_gate):
-            self.assertIs(get_default_gate(), active_gate)
-        # Back to the fallback singleton once the active invocation's scope ends.
-        self.assertIs(get_default_gate(), default_gate)
-
-    def test_nested_scopes_unwind_in_order(self):
-        outer = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
-        inner = SafetyGate(SafetyGateConfig(active_enabled=False))
-        with gate_scope(outer):
-            self.assertIs(get_default_gate(), outer)
-            with gate_scope(inner):
-                self.assertIs(get_default_gate(), inner)
-            self.assertIs(get_default_gate(), outer)
-
-    def test_manual_push_pop_matches_the_context_manager(self):
-        gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
-        token = push_gate(gate)
-        try:
-            self.assertIs(get_default_gate(), gate)
-        finally:
-            pop_gate(token)
-        self.assertIsNot(get_default_gate(), gate)
-
-    def test_active_run_without_allow_mutating_replay_still_denies_mutation(self):
-        # Item 3: active_enabled alone is not enough -- the stricter opt-in
-        # (allow_mutating_replay) must still be honored inside an active scope.
-        gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=False))
-        with gate_scope(gate):
-            decision = get_default_gate().authorize(
+    async def test_active_run_without_allow_mutating_replay_still_denies_mutation(self):
+        # active_enabled alone is not enough: the stricter opt-in
+        # (allow_mutating_replay) must still be honored inside an active run.
+        async with self._run(active_enabled=True, allow_mutating_replay=False) as run:
+            decision = run_gate(run).authorize(
                 validator_name="sqlmap", method="POST", url="http://x/login")
             self.assertFalse(decision.allowed)
 

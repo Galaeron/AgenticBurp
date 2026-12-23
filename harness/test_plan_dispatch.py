@@ -178,8 +178,13 @@ class DispatchPlansTests(_TempDb):
     def test_dispatch_limit_reads_optional_config(self):
         self.assertEqual(plan_dispatch.dispatch_limit({}), plan_dispatch.DEFAULT_MAX_DISPATCH)
         self.assertEqual(plan_dispatch.dispatch_limit({"validators": {"plan_dispatch_max": 2}}), 2)
-        self.assertEqual(plan_dispatch.dispatch_limit({"validators": {"plan_dispatch_max": True}}),
+        self.assertEqual(plan_dispatch.dispatch_limit({"validators": {"plan_dispatch_max": -1}}),
                          plan_dispatch.DEFAULT_MAX_DISPATCH)
+        from harness.config_model import ConfigError
+        for validators in ({"plan_dispatch_max": True}, {"plan_dispatch_max": "2"},
+                           {"plan_dispatch_mx": 2}):
+            with self.subTest(validators=validators), self.assertRaises(ConfigError):
+                plan_dispatch.dispatch_limit({"validators": validators})
 
 
 class InjectionFollowupTests(unittest.TestCase):

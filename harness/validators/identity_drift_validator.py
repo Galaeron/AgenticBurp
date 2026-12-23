@@ -62,8 +62,8 @@ CWE-178 when the only difference that logged in is letter case, else CWE-289; (4
 variant that logs in as a DIFFERENT existing account in phase A is a LEAD of its own (both
 accounts named masked), unless the check confirms.
 
-Not covered: password recovery, magic links and invitations need a mail sink (backlog
-WG-5); the result records them as needs_follow_up, never as a negative. Addresses,
+Not covered: password recovery, magic links and invitations need a mail sink (not
+available here); the result records them as needs_follow_up, never as a negative. Addresses,
 passwords and tokens never appear in a finding or a log line: variants are named by
 their transformation, identities by their run label.
 """
@@ -77,6 +77,7 @@ import secrets
 import unicodedata
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from harness import guardrails, scope_lock
@@ -84,6 +85,7 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import Validator, ValidationResult
 from .send_failures import ceiling_guardrail
+from .readiness import Ready, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -311,14 +313,14 @@ def find_registration(run, exchange, address: str) -> RegistrationShape | None:
     return None
 
 
-def _change_capture(run, origin: str):
+def _change_capture(run, origin: str) -> tuple | None:
     from harness.run_context import ScopePolicy
     from .password_change_validator import change_shape
     for item in _captured(run):
         url = str(_get(item, "url") or "")
         if ScopePolicy.origin_of(url) != origin:
             continue
-        ex = SimpleNamespace(url=url, method=str(_get(item, "method") or "POST"),
+        ex: Any = SimpleNamespace(url=url, method=str(_get(item, "method") or "POST"),
                              request_body=_get(item, "request_body") or "",
                              request_headers=dict(_get(item, "request_headers") or {}))
         shape = change_shape(ex)
@@ -334,19 +336,20 @@ def mail_allowed(domain: str, mail_domains) -> bool:
 def readiness(exchange, run_context, mail_domains) -> tuple[str, str, str]:
     """(status, reason_code, reason) for the coverage drive; sends nothing."""
     from harness.run_context import ScopePolicy
-    if registration_shape(exchange) is None:
+    shape = registration_shape(exchange)
+    if shape is None:
         return ("unsupported", "unsupported_boundary",
                 "needs the run's own captured registration (email and password body, 2xx)")
     gate = getattr(run_context, "gate", None)
     cfg = getattr(gate, "config", None)
-    if cfg is None or not cfg.allow_mutating_replay or \
+    if gate is None or cfg is None or not cfg.allow_mutating_replay or \
             "identity_drift" not in (cfg.mutating_ceiling_by_check or {}) or \
             gate.mutating_headroom(None, "identity_drift")[2] < MIN_CEILING:
         return ("policy_denied", "mutating_policy_denied",
                 "registrations need allow_mutating_replay and an explicit "
                 f"mutating_ceiling_by_check.identity_drift >= {MIN_CEILING}")
     logins = email_logins(run_context, ScopePolicy.origin_of(exchange.url))
-    address = registration_shape(exchange).address
+    address = shape.address
     if not any(str(l.fields.get(l.user_key)).casefold() == address.casefold() for l in logins):
         return ("needs_prerequisite", "missing_credentials",
                 "the registration is not a run-owned identity's (no declared email login for it)")
@@ -414,6 +417,16 @@ class IdentityDriftValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
+    @classmethod
+    def readiness(cls, q):
+        from .factory import setting
+        status, code, reason = readiness(q.exchange, q.run_context,
+                                         setting(q.settings, "mail_domains", ()))
+        if status != "ready":
+            return Refusal(status, code, reason)
+        q.mechanism = "identity_drift.registration_collision"
+        return Ready(reason)
+
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
                  mail_domains=(), max_variants: int = MAX_VARIANTS_DEFAULT):
         self.allowed_hosts = list(allowed_hosts or [])
@@ -433,12 +446,12 @@ class IdentityDriftValidator(Validator):
 
     def _result(self, status, summary, evidence="", *, raw=None, confidence=0.0, limitation="",
                 control="", manual="", guardrail=None, cwe=CWE):
-        follow = ("Not covered, needs_follow_up (a mail sink, backlog WG-5): "
+        follow = ("Not covered, needs_follow_up (a mail sink): "
                   + ", ".join(NEEDS_FOLLOW_UP) + ".")
         raw = dict(raw or {}) | {"needs_follow_up": list(NEEDS_FOLLOW_UP), "cwe": cwe}
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
-            confirmed=status == "confirmed", summary=summary,
+            summary=summary,
             evidence=(evidence + " " if evidence else "") + follow,
             raw_output=json.dumps(raw), limitation=limitation or (
                 summary[:400] if status not in ("confirmed", "not_confirmed") else ""),
@@ -689,9 +702,9 @@ class IdentityDriftValidator(Validator):
         fresh_key = await self._select(case, fresh, fresh_pw) if accepted else ""
         if not fresh_key or fresh_key == case.original_key:
             return self._result(
-                "inconclusive", f"Identity-drift phase B unavailable: the positive control (a "
-                f"fresh address on the identity's domain) did not register and log in as a new, "
-                f"different principal, so the replayed registration is not shown to work.",
+                "inconclusive", "Identity-drift phase B unavailable: the positive control (a "
+                "fresh address on the identity's domain) did not register and log in as a new, "
+                "different principal, so the replayed registration is not shown to work.",
                 evidence_a, raw=self._raw(case) | {"positive_control": False},
                 limitation=self._left_note(case))
         results, confirmed, leads = {}, None, []
@@ -833,10 +846,10 @@ class IdentityDriftValidator(Validator):
         the run's change log."""
         if not case.writes:
             return
-        from harness import run_handoff
+        from harness import run_changes
         try:
-            run_handoff.mark_restore(self.run_context, case.writes, ok=False,
+            run_changes.mark_restore(self.run_context, case.writes, ok=False,
                                      detail=("identity_drift " + self._left_note(case) + " "
                                              + case.changed).strip())
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             log.debug("identity_drift: mark_restore failed", exc_info=True)

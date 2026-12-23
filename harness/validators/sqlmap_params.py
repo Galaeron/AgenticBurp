@@ -1,5 +1,5 @@
 """Parameter enumeration, mutation and request-shape helpers for the sqlmap validator: moved
-verbatim out of sqlmap.py (ARC-9). Pure functions over a captured request; nothing here sends."""
+verbatim out of sqlmap.py. Pure functions over a captured request; nothing here sends."""
 
 from __future__ import annotations
 
@@ -189,9 +189,21 @@ def _responses_differ(resp_a: httpx.Response, resp_b: httpx.Response) -> bool:
     flagging noise (a timestamp, a nonce) on very small responses as a
     false differential.
     """
-    if resp_a.status_code != resp_b.status_code:
+    return answers_differ(resp_a.status_code, len(resp_a.content), resp_b.status_code, len(resp_b.content))
+
+
+def boolean_probe_payloads(marker: str) -> tuple[str, str]:
+    """The boolean-probe pair: a tautology and a contradiction with the same syntax,
+    both led by a fresh marker (without it the contradiction reduces to `field = ''`,
+    which a stored empty value matches)."""
+    return f"{marker}' OR '1'='1' -- ", f"{marker}' OR '1'='2' -- "
+
+
+def answers_differ(status_a: int, len_a: int, status_b: int, len_b: int) -> bool:
+    """_responses_differ over (status, body length in bytes) pairs. Pure: the
+    boolean-probe fallback and the Burp-plane judge use it."""
+    if status_a != status_b:
         return True
-    len_a, len_b = len(resp_a.content), len(resp_b.content)
     if len_a == 0 and len_b == 0:
         return False
     delta = abs(len_a - len_b)
@@ -253,3 +265,51 @@ def _looks_like_auth_request(exchange: HttpExchange) -> bool:
         return True
     path = (urlsplit(exchange.url).path or "").lower()
     return any(seg in _AUTH_PATH_SEGMENTS for seg in path.split("/") if seg)
+
+
+def response_code_args(exchange: HttpExchange) -> list[str]:
+    """--code / --ignore-code so the endpoint's normal non-2xx answers are analysed, not skipped."""
+    args: list[str] = []
+    ignore_codes: list[str] = []
+    if exchange.response_status is not None and not (200 <= exchange.response_status < 300):
+        # Verified against a live target (OWASP Juice Shop's login
+        # endpoint, which returns 401 for invalid credentials --
+        # the normal, expected baseline response): without this,
+        # sqlmap's default behavior is to treat ANY non-2xx
+        # response as "not authorized to test this target" and
+        # skip it entirely, producing zero injection attempts and
+        # no error -- indistinguishable from "tested, not
+        # injectable" unless you read the raw output closely. Any
+        # endpoint whose normal/expected response is non-2xx
+        # (failed auth attempts, permission-gated endpoints, etc.)
+        # would silently never be tested. Ignoring the exchange's
+        # OWN baseline status code (rather than hardcoding 401) is
+        # the general form of this fix: it tells sqlmap "this is
+        # this endpoint's normal response," not "ignore all
+        # errors everywhere."
+        ignore_codes.append(str(exchange.response_status))
+    if _looks_like_auth_request(exchange):
+        # The other half of the same problem (HANDOVER_6 §3/§6.3): a login
+        # captured with VALID credentials has a 2xx baseline, so the branch
+        # above never fires -- yet sqlmap's injection payloads break the
+        # credential predicate and get 401/403, which sqlmap then skips as
+        # "target not testable." The 2xx-vs-401 flip IS the boolean-blind
+        # signal; tell sqlmap those auth-rejection codes are valid responses
+        # to analyse. Scoped to credential/auth-shaped requests, not a
+        # blanket ignore-all. `--ignore-code` accepts a comma list (verified
+        # against the pinned image).
+        for code in _AUTH_REJECTION_CODES:
+            if code not in ignore_codes:
+                ignore_codes.append(code)
+        if exchange.response_status is not None and 200 <= exchange.response_status < 300:
+            # live-v8: a successful login answers with a per-request token, so
+            # two identical requests differ in content and sqlmap's stability
+            # check passes or fails by timing. Failed, it compares page content
+            # and never reads the 2xx-vs-401 flip (v8, 191 requests, nothing
+            # found); passed, it picks --code itself (v7). Naming the success
+            # status makes the flip the comparison either way.
+            args += ["--code", str(exchange.response_status)]
+    if ignore_codes:
+        args += ["--ignore-code", ",".join(ignore_codes)]
+    return args
+

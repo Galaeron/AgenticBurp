@@ -7,10 +7,9 @@ across requests) and parses the actual CSP directive list and framing
 headers. Inside a run the fresh GET replays the captured request's identity
 (cookie, authorization, ...) under the run's registered session, so an
 authenticated route is judged on the response its own caller received, not on
-an anonymous 401 or error page. Standalone (no run) it sends only User-Agent,
-Accept and Accept-Language from the captured request, so no credential of any
-name, and follows no redirect. A fetch that ends on another route (a login
-page, a foreign host) is inconclusive, never a verdict on the route.
+an anonymous 401 or error page; with no run it sends nothing.
+A fetch that ends on another route (a login page, a foreign host) is
+inconclusive, never a verdict on the route.
 
 Checks performed:
 1. CSP presence and directive analysis (unsafe-inline, unsafe-eval,
@@ -31,12 +30,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-import httpx
 
 from harness import security
 
-from .base import Validator, ValidationResult, header_fingerprint
 from . import effects as fx
+from .base import Validator, ValidationResult, header_fingerprint
+from .readiness import Refusal
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -57,12 +56,6 @@ _NOT_REPLAYED = frozenset({
     "accept-encoding", "range", "if-range", "if-match", "if-none-match",
     "if-modified-since", "if-unmodified-since",
 })
-
-# The only captured request headers a standalone fresh GET sends (no run, so no
-# session registry decides where a credential may go). An allowlist, so a
-# credential header under any name (X-Functions-Key, X-JWT-Assertion, ...) is
-# dropped with every other header.
-_STANDALONE_HEADERS = frozenset({"user-agent", "accept", "accept-language"})
 
 _FRAMING_CLAIM = re.compile(r"clickjack|framing|frame ancestors|x frame options|ui redress")
 _CSP_CLAIM = re.compile(r"\bcsp\b|content security policy")
@@ -149,10 +142,96 @@ def _parse_csp(csp: str) -> dict[str, list[str]]:
     return directives
 
 
+_SCHEME_ONLY_SOURCE = re.compile(r"^[a-z][a-z0-9+.-]*:$")
+_HOST_SOURCE = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?([^/:]*)(?::[0-9*]+)?(?:/.*)?$")
+
+
+def frame_ancestors_source_lists(csp: str | None) -> list[list[str]]:
+    """The source list of each policy's frame-ancestors directive, one entry per
+    comma-separated policy that has one (the first occurrence in a policy wins,
+    as in browsers). Sources are lower-cased. A "frame-ancestors" substring in
+    another directive's value (report-uri /frame-ancestors/report) is not a
+    directive. Ported from the Burp plane's CspClickjackingLogic."""
+    lists: list[list[str]] = []
+    for policy in (csp or "").split(","):
+        for directive in policy.split(";"):
+            tokens = directive.strip().lower().split()
+            if tokens and tokens[0] == "frame-ancestors":
+                lists.append(tokens[1:])
+                break
+    return lists
+
+
+def admits_any_origin(sources: list[str]) -> bool:
+    """True if a frame-ancestors source list lets any origin frame the page:
+    '*', a scheme-only source (https:, data: ...) or a host source whose host is
+    '*'. An empty list or 'none' blocks framing; 'self' and named hosts restrict
+    it."""
+    for source in sources:
+        if source.startswith("'"):
+            continue  # 'self', 'none' and other keywords
+        if source == "*" or _SCHEME_ONLY_SOURCE.match(source):
+            return True
+        host = _HOST_SOURCE.match(source)
+        if host and host.group(1) == "*":
+            return True
+    return False
+
+
+def judge_framing(csp: str | None, x_frame_options: str | None) -> CspTestResult:
+    """The framing-protection verdict on one response's headers (pure). Every
+    enforced policy applies, so one restrictive frame-ancestors is protection;
+    a frame-ancestors that admits any origin is not, and browsers that enforce
+    frame-ancestors then ignore X-Frame-Options."""
+    lists = frame_ancestors_source_lists(csp)
+    for sources in lists:
+        if not admits_any_origin(sources):
+            return CspTestResult("Framing Protection", True, "low",
+                                 f"frame-ancestors restricts framing: {sources or ['(empty: none)']}",
+                                 "", vulnerable=False)
+    if lists:
+        return CspTestResult(
+            "Framing Protection", False, "medium",
+            f"frame-ancestors admits any origin: {lists[0]}"
+            + (f" (X-Frame-Options {x_frame_options!r} is ignored where frame-ancestors is enforced)"
+               if x_frame_options else ""),
+            f"frame-ancestors: {lists[0]}", vulnerable=True,
+        )
+    xfo = (x_frame_options or "").strip()
+    if x_frame_options is not None:
+        if xfo.upper() not in ("DENY", "SAMEORIGIN"):
+            return CspTestResult(
+                "Framing Protection", False, "medium",
+                f"X-Frame-Options has a non-standard value: {x_frame_options}",
+                f"X-Frame-Options: {x_frame_options}", vulnerable=True,
+            )
+        return CspTestResult("Framing Protection", True, "low",
+                             f"X-Frame-Options: {xfo}", "", vulnerable=False)
+    return CspTestResult(
+        "Framing Protection", False, "medium",
+        "No frame-ancestors CSP directive and no X-Frame-Options header -- "
+        "this page can be framed by any site (clickjacking exposure)",
+        "Both frame-ancestors and X-Frame-Options absent", vulnerable=True,
+    )
+
+
 class CspValidator(Validator):
     """Validator for CSP weaknesses and clickjacking exposure."""
 
     name = "csp_validator"
+    header_audit = True
+
+    @classmethod
+    def readiness(cls, q):
+        content_type = next((str(v).lower() for k, v in q.exchange.response_headers.items()
+                             if k.lower() == "content-type"), "")
+        if not content_type:
+            return Refusal("needs_prerequisite", "missing_response_media_type",
+                           "observed response media type is required")
+        if "html" not in content_type:
+            return Refusal("unsupported", "non_html_response",
+                           "this CSP procedure requires an HTML response")
+        return None
     finding_classes = {"csp", "content security policy", "content_security_policy", "clickjacking"}
     # The universal header audit evaluates each class listed here from one fetch
     # (CspValidator.audit), not whichever finding class a set iteration yields first,
@@ -243,14 +322,23 @@ class CspValidator(Validator):
                 fetched.final_url = exchange.url
             for c in supported:
                 results[c] = self._verdict(c, kinds[c], exchange, fetched, source)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"CSP validation error: {e}")
             for c in supported:
                 results.setdefault(c, ValidationResult(
                     validator=self.get_name(), status="error",
-                    finding_class=c, confidence=0.0, confirmed=False,
+                    finding_class=c, confidence=0.0,
                     summary=f"CSP validation failed: {e}", evidence="", raw_output=str(e)))
         return {c: results[c] for c in classes}
+
+    def judge_headers(self, finding_class: str, exchange: HttpExchange, fetched: FetchedHeaders,
+                      source: str) -> ValidationResult:
+        """The verdict on response headers another plane observed (the
+        Burp plane posts them, this judges). Sends nothing. A class that names
+        no CSP or framing claim is judged as a framing claim: the plane runs
+        this procedure only for csp_clickjacking_validation."""
+        return self._verdict(finding_class, _claim_kinds(finding_class) or {"framing"},
+                             exchange, fetched, source)
 
     def _verdict(self, finding_class: str, kinds: set[str], exchange: HttpExchange,
                  fetched: FetchedHeaders, source: str) -> ValidationResult:
@@ -309,7 +397,6 @@ class CspValidator(Validator):
             status="confirmed" if vulnerable else "not_confirmed",
             finding_class=finding_class,
             confidence=0.85 if vulnerable else 0.2,
-            confirmed=vulnerable,
             summary=" ".join(summary_parts),
             evidence=f"{observed} | {self._build_evidence(checked)}",
             raw_output=self._build_raw_output(tests),
@@ -323,7 +410,7 @@ class CspValidator(Validator):
                  summary: str) -> ValidationResult:
         return ValidationResult(
             validator=self.get_name(), status="skipped",
-            finding_class=finding_class, confidence=0.0, confirmed=False,
+            finding_class=finding_class, confidence=0.0,
             summary=summary, evidence=observed, raw_output=self._build_raw_output(tests))
 
     def _observed(self, url: str, fetched: FetchedHeaders, content_type: str,
@@ -359,40 +446,26 @@ class CspValidator(Validator):
         fetch could not be made (denied, errored, redirect limit): the caller
         then falls back to the captured response headers."""
         try:
-            from harness.run_context import TypedRequest, current_run_context
+            from harness.run_context import TypedRequest
             replay = self._replay_headers(exchange)
-            run = self.run_context or current_run_context()  # I03: enclosing run if unbound
-            if run is not None:
-                # Authorization / Cookie / Proxy-Authorization only travel under a
-                # session registered for them (and this origin); otherwise the
-                # executor refuses the send and the captured headers are used.
-                # Every other captured header goes to this URL only: the executor
-                # sends none of them on a redirect hop.
-                session_ref, request_headers = run.sessions.bind_headers(replay)
-                outcome = await run.executor().execute(
-                    TypedRequest("GET", exchange.url, headers=request_headers),
-                    capability=self.get_name(), session_ref=session_ref,
-                    max_redirects=self.max_redirects)
-                if not outcome.ok or outcome.status is None:
-                    return None
-                fetched = FetchedHeaders(outcome.headers)
-                fetched.status, fetched.final_url = outcome.status, outcome.final_url
-                return fetched
-            # Standalone: no session registry decides where a credential may go, so
-            # only the _STANDALONE_HEADERS allowlist is sent (no credential of any
-            # name), and a redirect is reported rather than followed (the next hop
-            # is unchecked scope and would answer for the route).
-            allowed = {k: v for k, v in replay.items() if k.lower() in _STANDALONE_HEADERS}
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
-                from harness import global_throttle
-                await global_throttle.acquire()
-                response = await client.get(exchange.url, headers=allowed)
-                location = response.headers.get("location")
-                target = response.url.join(location) if response.is_redirect and location else response.url
-                fetched = FetchedHeaders(response.headers)
-                fetched.status, fetched.final_url = response.status_code, str(target)
-                return fetched
-        except Exception as e:
+            # Only through the run (Validator's no-run guard).
+            run = self.run_context
+            # Authorization / Cookie / Proxy-Authorization only travel under a
+            # session registered for them (and this origin); otherwise the
+            # executor refuses the send and the captured headers are used.
+            # Every other captured header goes to this URL only: the executor
+            # sends none of them on a redirect hop.
+            session_ref, request_headers = run.sessions.bind_headers(replay)
+            outcome = await run.executor().execute(
+                TypedRequest("GET", exchange.url, headers=request_headers),
+                capability=self.get_name(), session_ref=session_ref,
+                max_redirects=self.max_redirects)
+            if not outcome.ok or outcome.status is None:
+                return None
+            fetched = FetchedHeaders(outcome.headers)
+            fetched.status, fetched.final_url = outcome.status, outcome.final_url
+            return fetched
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Fresh fetch failed: {e}")
             return None
 
@@ -446,38 +519,8 @@ class CspValidator(Validator):
                               f"CSP: {csp[:200]}", vulnerable=False)
 
     def _check_framing(self, headers_lower: dict) -> CspTestResult:
-        csp = headers_lower.get("content-security-policy", "")
-        directives = _parse_csp(csp) if csp else {}
-        has_frame_ancestors = "frame-ancestors" in directives
-        xfo = headers_lower.get("x-frame-options", "")
-
-        if has_frame_ancestors:
-            fa = directives["frame-ancestors"]
-            if "*" in fa:
-                return CspTestResult(
-                    "Framing Protection", False, "medium",
-                    f"frame-ancestors allows any origin: {fa}",
-                    f"frame-ancestors: {fa}", vulnerable=True,
-                )
-            return CspTestResult("Framing Protection", True, "low",
-                                  f"frame-ancestors restricts framing: {fa}", "", vulnerable=False)
-
-        if xfo:
-            if xfo.upper() not in ("DENY", "SAMEORIGIN"):
-                return CspTestResult(
-                    "Framing Protection", False, "medium",
-                    f"X-Frame-Options has a non-standard value: {xfo}",
-                    f"X-Frame-Options: {xfo}", vulnerable=True,
-                )
-            return CspTestResult("Framing Protection", True, "low",
-                                  f"X-Frame-Options: {xfo}", "", vulnerable=False)
-
-        return CspTestResult(
-            "Framing Protection", False, "medium",
-            "No frame-ancestors CSP directive and no X-Frame-Options header -- "
-            "this page can be framed by any site (clickjacking exposure)",
-            "Both frame-ancestors and X-Frame-Options absent", vulnerable=True,
-        )
+        return judge_framing(headers_lower.get("content-security-policy"),
+                             headers_lower.get("x-frame-options"))
 
     def _build_evidence(self, tests: list[CspTestResult]) -> str:
         vulnerable = [t for t in tests if t.vulnerable]

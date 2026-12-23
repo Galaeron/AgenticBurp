@@ -9,7 +9,7 @@ and `node(id:)` (relay `Order:<id>`), hand-written resolvers over two accounts: 
   none        no object check: any logged-in caller reads any order
   correct     the order's owner only
   first_only  authorises only the FIRST order/node field of a request (a per-request
-              check): a single foreign read is refused, an alias batch is not
+              check): a single foreign read is refused, several aliased ones are not
 Denials answer HTTP 200 with the field null and an authorization error (anonymous:
 "Unauthenticated"), the way GraphQL servers do. A mutation `cancelOrder` exists so the
 fixture can assert none was ever received. Ownership is declared on the ledger at
@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from harness import global_throttle
 from harness import graphql_document as gql
+from harness.config_model import ConfigError
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.principals import OwnershipLedger, Principal
@@ -445,9 +446,9 @@ class QueryAsReadGateTests(unittest.TestCase):
         d = gate.authorize(validator_name="graphql_authz", method="POST", url=self.URL,
                            body=_body("{ me { id } }"))
         self.assertFalse(d.allowed)
-        quoted = SafetyGate(SafetyGateConfig.from_dict(
-            {"active_enabled": True, "graphql_authz": {"query_as_read": "true"}}))
-        self.assertEqual(self.tier(quoted, _body("{ me { id } }")), ActionRiskTier.MUTATING)
+        with self.assertRaises(ConfigError):       # a quoted "true" is refused, never read as on
+            SafetyGateConfig.from_dict(
+                {"active_enabled": True, "graphql_authz": {"query_as_read": "true"}})
 
     def test_query_only_post_is_a_read_for_this_leg_only(self):
         gate = _gate()

@@ -1,6 +1,6 @@
 """The README's endpoint table and its Burp-plane dispatch paragraph agree with harness/server.py.
 
-c3 (ARC-4, ARC-12) added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
+c3 added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
 route in its table in `METHOD /path` form; this module requires each to be a real route of server.py (a
 route renamed or removed fails here), the dispatch route to be listed, and the refusal table to be the
 (status, reason) set server.py maps, so a new or renamed code fails until the README follows.
@@ -12,8 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
-SERVER = ast.parse((ROOT / "harness/server.py").read_text(encoding="utf-8"))
-# ARC-9: the routes live in the router modules that server.py registers.
+# The app, its middleware and _PLANE_REFUSALS live in server_app.py.
+SERVER = ast.parse((ROOT / "harness/server_app.py").read_text(encoding="utf-8"))
+# The routes live in the router modules that server.py registers.
 ROUTERS = [ast.parse(p.read_text(encoding="utf-8"))
            for p in sorted((ROOT / "harness").glob("server_routes_*.py"))]
 
@@ -22,22 +23,43 @@ def _normal(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "{}", path)
 
 
+def _module_strings(tree: ast.Module) -> dict[str, str]:
+    """Module-level `NAME = "literal"` assignments, e.g. a router's `PREFIX`."""
+    return {t.id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+            for t in node.targets if isinstance(t, ast.Name)}
+
+
+def _path_of(expr: ast.expr, names: dict[str, str]) -> str | None:
+    """A route path literal, a module string constant, or `+` of those (`PREFIX + "/{run_id}"`)."""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if isinstance(expr, ast.Name):
+        return names.get(expr.id)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        left, right = _path_of(expr.left, names), _path_of(expr.right, names)
+        return None if left is None or right is None else left + right
+    return None
+
+
 def server_routes() -> set[tuple[str, str]]:
     found = set()
     for tree in (SERVER, *ROUTERS):
+        names = _module_strings(tree)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for dec in node.decorator_list:
                     if (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)
                             and isinstance(dec.func.value, ast.Name)
-                            and dec.func.value.id in ("app", "router")
-                            and dec.args and isinstance(dec.args[0], ast.Constant)):
-                        found.add((dec.func.attr.upper(), _normal(dec.args[0].value)))
+                            and dec.func.value.id in ("app", "router") and dec.args):
+                        path = _path_of(dec.args[0], names)
+                        if path is not None:
+                            found.add((dec.func.attr.upper(), _normal(path)))
     return found
 
 
 def plane_refusals() -> dict[str, int]:
-    """reason -> HTTP status, from the `_PLANE_REFUSALS` literal in server.py."""
+    """reason -> HTTP status, from the `_PLANE_REFUSALS` literal in server_app.py."""
     for node in ast.walk(SERVER):
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "_PLANE_REFUSALS" for t in node.targets):
             table = ast.literal_eval(node.value)

@@ -1,4 +1,4 @@
-"""Uniqueness race (R2, AV-RACE-UNIQUE-01; WSTG-BUSL-05, CWE-362).
+"""Uniqueness race (AV-RACE-UNIQUE-01; WSTG-BUSL-05, CWE-362).
 
 Question: is a "unique" field (an email, a username, a handle) checked in application
 code rather than by a unique index, so that two creates arriving together both pass the
@@ -28,7 +28,7 @@ case, and validators.uniqueness_race.enabled; off by default):
      (validators.max_burst_size >= 2);
   5. read-back: two or more listed objects carrying U2 confirm; exactly one is the held
      control (the uniqueness held under concurrency);
-  6. restore in `finally` (shielded from cancellation, inside run_handoff.restore_scope):
+  6. restore in `finally` (shielded from cancellation, each delete carrying TypedRequest.restore_ref):
      every U2 object is DELETEd and verified gone, and a final listing must show none.
 
 With no DELETE route for the created objects (route inventory or
@@ -56,6 +56,7 @@ from .write_integrity_support import (
     _ok2xx, _PASSWORD_KEY, _pid, _refused, _run_identities, _unique_keys, _uniquify,
 )
 from .write_integrity_validator import WriteIntegrityValidator
+from .readiness import Refusal
 
 log = logging.getLogger(__name__)
 
@@ -111,10 +112,25 @@ def _carrying(items, key: str, value: str) -> list[str]:
 class UniquenessRaceValidator(WriteIntegrityValidator):
     """write_integrity's create, location and restore rules, with a concurrent attack."""
     name = LEG
-    finding_classes = FINDING_CLASSES
+    finding_classes = set(FINDING_CLASSES)
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
     mechanism_version = "1"
+
+    takes_ownership = False
+    engagement_labels = None
+
+    @classmethod
+    def readiness(cls, q):
+        why = candidate_shape(q.exchange)
+        if why:
+            return Refusal("unsupported", "unsupported_boundary", why)
+        if not q.writes_allowed or LEG not in (q.gate_config.mutating_ceiling_by_check or {}):
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "the creates and deletes need allow_mutating_replay and an explicit "
+                           "mutating_ceiling_by_check.uniqueness_race")
+        q.mechanism = "uniqueness_race.concurrent_create"
+        return None
 
     def __init__(self, *, allowed_hosts=None, run_context=None, restore_routes=(),
                  route_inventory=None, allow_writes: bool = False, mail_domains=(),
@@ -250,12 +266,11 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
 
     async def _delete(self, case: _Case, oid: str, state: dict) -> bool:
         """DELETE one listed object and verify it is gone (write_integrity's _undo order)."""
-        from harness import run_handoff
         item = _item_url(case.exchange.url, oid)
         for who in self._readers(case):
-            with run_handoff.restore_scope(f"{case.case_ref}:uniqueness_race_restore"):
-                undo = await self._send(case, "DELETE", item, ident=who, cleanup=True)
-                check = await self._send(case, "GET", item, ident=who, cleanup=True)
+            undo = await self._send(case, "DELETE", item, ident=who, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:uniqueness_race_restore")
+            check = await self._send(case, "GET", item, ident=who, cleanup=True)
             state["deletes"] += 1
             if _absent(check):
                 return True
@@ -286,7 +301,7 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         fc = case.finding.vulnerability_class
         c_body, key, u1 = self._fresh(case, "c")
         a_body, _k, u2 = self._fresh(case, "a")
-        state = {"deletes": 0, "failed": [], "label": {u1: "control", u2: "attack"}, "created": set(),
+        state: dict = {"deletes": 0, "failed": [], "label": {u1: "control", u2: "attack"}, "created": set(),
                  "removed": set()}
         notes, legs, verdict = [], {}, None
         outs = []
@@ -349,7 +364,7 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
             await attempt()
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: reported as the probe's failure after the cleanup
             failure = f"probe raised {type(exc).__name__}"
         finally:
             task = asyncio.ensure_future(cleanup())
@@ -359,7 +374,7 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
                 except asyncio.CancelledError:
                     cancelled = True
                     await task
-            except Exception as exc:
+            except Exception as exc:  # boundary: reported as a failed restore
                 state["failed"].append(f"the restore raised {type(exc).__name__}")
         self._mark(case, legs, outs, state)
         dispatch = state.get("dispatch") or {}
@@ -391,7 +406,7 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         elif state["created"]:
             summary += ". Every created object was deleted and its removal verified"
         result = self._result(status, fc, summary + ".", evidence=evidence,
-                              confirmed=status == "confirmed",
+                              
                               confidence=0.9 if status == "confirmed" else 0.0, control_outcome=control)
         return result.with_artifacts(baseline=legs.get("control"),
                                      attack=next((o for o in outs if _ok2xx(o)), None),
@@ -405,9 +420,9 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         if not [a for a in artifacts if a]:
             return
         try:
-            from harness import run_handoff
-            run_handoff.mark_restore(self.run_context, [a for a in artifacts if a], ok=not state["failed"],
+            from harness import run_changes
+            run_changes.mark_restore(self.run_context, [a for a in artifacts if a], ok=not state["failed"],
                                      detail="uniqueness_race creates deleted and verified gone"
                                      if not state["failed"] else "uniqueness_race creates NOT all removed")
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             log.debug("uniqueness_race: mark_restore failed", exc_info=True)

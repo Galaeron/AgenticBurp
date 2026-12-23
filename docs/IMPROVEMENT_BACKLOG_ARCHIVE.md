@@ -26,13 +26,13 @@ re-reading the whole review.
 
 **2026-10-17 canonical owners:** each of the 31 unchecked and 4 partial headings below has
 one canonical owner, either a ticket (I01–I17 in
-[the remaining-implementation plan](docs/REMAINING_IMPLEMENTATION_PLAN_2026-10-17.md)) or an
+[the remaining-implementation plan](REMAINING_IMPLEMENTATION_PLAN_2026-10-17.md)) or an
 explicit deferral. The owner table is in
-[the I01 candidate manifest](docs/I01_CANDIDATE_MANIFEST_2026-10-17.md). A `[x]` here closes only
+[the I01 candidate manifest](I01_CANDIDATE_MANIFEST_2026-10-17.md). A `[x]` here closes only
 the acceptance scope that entry names; it is not a caller, live or release claim.
 
 **2026-09-24 benchmark follow-up:** The BP-0 through BP-7 implementation
-path is in [Benchmark precision implementation path](docs/BENCHMARK_PRECISION_IMPLEMENTATION_PATH.md).
+path is in [Benchmark precision implementation path](BENCHMARK_PRECISION_IMPLEMENTATION_PATH.md).
 Start with provenance-tracked seed labels, then BP-1a strict scoring and BP-1b
 separate evidence grading, caller integration, historical rescoring, adjudication
 and targeted fixes. BP-5C corpus expansion/evaluation adequacy is mandatory before
@@ -41,7 +41,7 @@ This is a planning pointer, not an automation dispatch or a completion claim;
 it preserves existing queue rules and completed B2/AR work.
 
 **Evaluation correction (2026-09-20):** Read
-[the reassessment](docs/EVALUATION_REASSESSMENT_2026-09-20.md) when interpreting
+the reassessment (`docs/EVALUATION_REASSESSMENT_2026-09-20.md`) when interpreting
 the original review. Completed items' original Evidence/Problem paragraphs are
 historical motivation, not current defects. Real-model benchmarks already exist;
 P0-3 concerns reproducibility and measuring subsequent changes. Ledger wiring is
@@ -54,7 +54,7 @@ item first. Then select INV-1, INV-2, INV-3, INV-4 below, in that order, before
 resuming the ordinary priority queue. These are bounded OFFLINE investigations;
 do not skip them merely because their eventual efficacy checks need a live run.
 Opus reviews/selects; Sonnet investigates one item per iteration. Read
-[docs/INVESTIGATION_DISPATCH_2026-09-20.md](docs/INVESTIGATION_DISPATCH_2026-09-20.md)
+`docs/INVESTIGATION_DISPATCH_2026-09-20.md`
 for exact scope, deliverables, evidence rules, and review criteria. This dispatch
 does not start an automation or authorize live execution. Preserve existing work.
 
@@ -191,7 +191,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   2325 OK / 2 skip, exit 0. Follow-on nit filed: P3-4.
 - **Domain:** Architecture / Trust · **Effort:** M · **Depends on:** none
 - **Evidence (VERIFIED):** `EvidenceLedger` / `EventType.EXECUTION` /
-  `record_execution` appear only in [harness/evidence_ledger.py](harness/evidence_ledger.py)
+  `record_execution` appear only in [harness/evidence_ledger.py](../harness/evidence_ledger.py)
   and its tests; no production module records into it. The ledger docstring itself
   says pipeline wiring is "the follow-on."
 - **Problem:** The append-only, provenance-stamped record that lets a finding be
@@ -233,7 +233,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   retire the static table on a run, set `leg_self_test.enabled: true` per-run/CI.
 - **Domain:** Reliability / Trust · **Effort:** M · **Depends on:** none
 - **Evidence (VERIFIED):** `LIVE_VERIFIED_MARKERS` / `PROVISIONAL_MARKERS` in
-  [harness/confirmation_gate.py:202-270](harness/confirmation_gate.py) are hand-maintained
+  [harness/confirmation_gate.py:202-270](../harness/confirmation_gate.py) are hand-maintained
   frozensets seeded from historical "session-11" / "Phase 2" fixture runs.
 - **Problem:** "live-verified" is asserted, not measured. If a leg silently
   regresses, the gate keeps stamping its class as trustworthy → false confidence.
@@ -259,7 +259,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   artifact inflates this slightly — see report caveat); config fingerprint
   `514b4afd650ae1103f0c1621df2351ec111b2fcc72e3823426344c68d6e60e83`. Full
   metrics, exact command, checkout state and caveats:
-  [reviews/2026-09-22/BLIND_SCORECARD_P0-3.md](reviews/2026-09-22/BLIND_SCORECARD_P0-3.md).
+  [reviews/2026-09-22/BLIND_SCORECARD_P0-3.md](../reviews/2026-09-22/BLIND_SCORECARD_P0-3.md).
   This satisfies the acceptance criterion (re-runnable command + results file
   with the metrics + config fingerprint) as a single-sample measurement. NOT
   done: the `run_eval_n_times` variance pass (n≥5) RB-8 also built — one
@@ -272,8 +272,8 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   root `SCORECARD.md` to dismiss this evidence. INV-1 inventories remaining
   reproducibility/metric gaps and prepares measurement of subsequent changes.
 - **Domain:** Efficacy / Evaluation · **Effort:** M · **Depends on:** P0-1 (nice), else none
-- **Evidence (VERIFIED):** [SCORECARD.md](SCORECARD.md) is `model=stubbed/none`
-  (a plumbing check); [CURRENT_STATE.md](CURRENT_STATE.md) states no real-model or
+- **Evidence (VERIFIED):** [SCORECARD.md](../testing/SCORECARD.md) is `model=stubbed/none`
+  (a plumbing check); [CURRENT_STATE.md](../CURRENT_STATE.md) states no real-model or
   blind run was performed. There is no current precision/recall/FP number.
 - **Problem:** The product's core claim (it finds/confirms real vulns) is
   unmeasured. This blocks trust and any go-to-market.
@@ -299,7 +299,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   `coordinator.cloud_*`. No test weakened (scope-dependent tests self-provide
   scope). Full suite green, exit 0.
 - **Domain:** Safety hygiene · **Effort:** S · **Depends on:** none
-- **Evidence (VERIFIED):** [harness/config.yaml](harness/config.yaml) ships
+- **Evidence (VERIFIED):** [harness/config.yaml](../harness/config.yaml) ships
   `allowed_hosts: ["localhost","127.0.0.1"]` (its own comment says revert to `[]`);
   contradicts CLAUDE.md hazard #2. Also: interleaved/out-of-order comment blocks
   near the `reporting:` / `pattern_memory:` keys.
@@ -390,7 +390,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   resolvability) and are correctly NOT rerouted. **Remaining (why still `[ ]`):** only the
   single-command scorecard that emits scorecard+provenance+health+coverage in one run —
   needs a live model run, OWNER/LIVE, out of offline loop scope. Map:
-  [reviews/2026-09-26/P1-3_METRICS_CONSOLIDATION.md](reviews/2026-09-26/P1-3_METRICS_CONSOLIDATION.md).
+  [reviews/2026-09-26/P1-3_METRICS_CONSOLIDATION.md](../reviews/2026-09-26/P1-3_METRICS_CONSOLIDATION.md).
 - **Progress (2026-11-02, slice 4, VERIFIED offline):** `4db35bc` — the "consolidation
   complete" grep above missed `harness/eval_repeat.py` (W-23 `run_repeated` driver), which
   still hand-rolled `statistics.fmean/pstdev` in `EvalReport._agg`. Now routed through
@@ -467,7 +467,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   vs reconstructed old inline reads). Full suite 2398 OK / 2 skip. Gate verified parity
   field-by-field and re-ran the test subsets.
 - **Domain:** Maintainability · **Effort:** S · **Depends on:** none
-- **Evidence (VERIFIED):** [harness/orchestrator.py:199-274](harness/orchestrator.py).
+- **Evidence (VERIFIED):** [harness/orchestrator.py:199-274](../harness/orchestrator.py).
 - **Recommendation:** Introduce `EngagementPolicy`/`ActivePolicy` dataclasses with
   `from_config`, so the orchestrator holds one policy object and "what is actually
   on" is answerable and testable in one place.
@@ -609,8 +609,8 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   0.182) shows the quality lives in the *routed multi-specialist* behavior, which
   G preserves and B destroys → the right collapse is agents→families, not
   agents→one. Acceptance met (results table + decision + numbers):
-  [reviews/2026-09-23/ABLATION_P2-2_RERUN.md](reviews/2026-09-23/ABLATION_P2-2_RERUN.md)
-  + [ablation_results_A-B-C-G.json](reviews/2026-09-23/ablation_results_A-B-C-G.json).
+  `reviews/2026-09-23/ABLATION_P2-2_RERUN.md`
+  + ablation_results_A-B-C-G.json (`reviews/2026-09-23/ablation_results_A-B-C-G.json`).
   Cost win is MODEST (fixed coordinator+critique floor + larger family prompts
   offset the fan-out collapse — do not oversell families as a big efficiency
   gain; the win is quality-parity + fewer serial round-trips + smaller
@@ -643,7 +643,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   agent, 0 errors) hit recall 0.364 vs A/C's degraded 0.182 — not strong
   enough alone to decide anything. Full diagnosis + a single-exchange log
   trace proving the mechanism + concrete next steps before re-attempting:
-  [reviews/2026-09-22/ABLATION_P2-2.md](reviews/2026-09-22/ABLATION_P2-2.md).
+  [reviews/2026-09-22/ABLATION_P2-2.md](../reviews/2026-09-22/ABLATION_P2-2.md).
   E (minus-graph-loop) not run — residual, needs an owner engagement corpus
   (see `NO_GRAPH_RESIDUAL`). **This item stays `[ ]`**: the harness (RB-7) is
   built and correct; what's missing is a trustworthy real-model run, which
@@ -1455,12 +1455,12 @@ Verify every proposed diff against the code before implementing.
 
 > **OWNER/LIVE runs that the above instruments unblock (NOT loop-consumable):** the
 > real-model blind scorecard single pass is done (P0-3, 2026-09-22,
-> [reviews/2026-09-22/BLIND_SCORECARD_P0-3.md](reviews/2026-09-22/BLIND_SCORECARD_P0-3.md));
+> [reviews/2026-09-22/BLIND_SCORECARD_P0-3.md](../reviews/2026-09-22/BLIND_SCORECARD_P0-3.md));
 > the ≥5-run variance pass and cross-identity REJECT-on live run remain open.
 > The A–F ablation run (P2-2, via RB-7) was attempted 2026-09-22 and is
 > INCONCLUSIVE — a reproduced circuit-breaker starvation issue on this
 > hardware invalidated the D/F rows; see
-> [reviews/2026-09-22/ABLATION_P2-2.md](reviews/2026-09-22/ABLATION_P2-2.md)
+> [reviews/2026-09-22/ABLATION_P2-2.md](../reviews/2026-09-22/ABLATION_P2-2.md)
 > for the reliability fix needed before re-attempting. Also open: P1-10
 > (connect-time IP pinning — needs a custom resolver), and RB-2b (the
 > `fail_open_mode: curated` default flip, gated on RB-8's measured recall delta —
@@ -1469,9 +1469,9 @@ Verify every proposed diff against the code before implementing.
 ## Batch 2 — 2026-09-22 (post-live-run findings)
 
 Filed from the two owner/live runs at HEAD `0f047e8`: the P0-3 blind scorecard
-([reviews/2026-09-22/BLIND_SCORECARD_P0-3.md](reviews/2026-09-22/BLIND_SCORECARD_P0-3.md))
+([reviews/2026-09-22/BLIND_SCORECARD_P0-3.md](../reviews/2026-09-22/BLIND_SCORECARD_P0-3.md))
 and the P2-2 ablation attempt
-([reviews/2026-09-22/ABLATION_P2-2.md](reviews/2026-09-22/ABLATION_P2-2.md)). The RB batch is
+([reviews/2026-09-22/ABLATION_P2-2.md](../reviews/2026-09-22/ABLATION_P2-2.md)). The RB batch is
 closed; these are the next loop-consumable items the live runs surfaced. **Loop pick order:**
 B2-1 -> B2-2 -> B2-3 -> B2-4 -> B2-5. `Mode: LOOP` = offline, stubbed-model-testable,
 Sonnet-implementable. The `OWNER/LIVE` portions (a real-model re-run, live active-validator
@@ -1756,7 +1756,7 @@ per-run breaker isolation + loud-fail on a starvation cascade is already **B2-2*
 REUSE those, not build a parallel mechanism.
 
 **Freeze compliance (updated 2026-09-23):** P2-2 landed = **COLLAPSE**
-([reviews/2026-09-23/ABLATION_P2-2_RERUN.md](reviews/2026-09-23/ABLATION_P2-2_RERUN.md)).
+(`reviews/2026-09-23/ABLATION_P2-2_RERUN.md`).
 The freeze that gated ER-3/ER-5 has therefore *resolved against adding surface*: both widen the
 detection surface the collapse just trimmed, so they stay **DEPRIORITIZED**, not auto-unblocked
 into pickable work. Do NOT pick ER-3/ER-5 on the strength of "P2-2 is now `[x]`"; reopen them only
@@ -2085,10 +2085,10 @@ apply (safe config defaults, a caller-test + negative control per item, never re
 ## Principal review batch — 2026-09-24 (PR-*)
 
 **Dispatch (2026-09-24, user-requested):** Filed from the
-[principal review](reviews/2026-09-24/principal-review/REVIEW.md) (findings
+[principal review](../reviews/2026-09-24/principal-review/REVIEW.md) (findings
 R01–R16, independently re-verified for R01/R04/R05/R06/R07/R14). Full sequenced
 spec, do-not-duplicate map and acceptance detail:
-[docs/PRINCIPAL_REVIEW_IMPLEMENTATION_PATH.md](docs/PRINCIPAL_REVIEW_IMPLEMENTATION_PATH.md).
+[docs/PRINCIPAL_REVIEW_IMPLEMENTATION_PATH.md](PRINCIPAL_REVIEW_IMPLEMENTATION_PATH.md).
 Loop order: **PR-1 → PR-2 → PR-3 → PR-4 → PR-5 → PR-6 → PR-7 → PR-9 →
 PR-10(offline) → PR-11(offline)**. `Mode: OWNER/LIVE` items (PR-A..PR-E) are NOT
 loop-consumable — leave `[ ]`, skip, and note why in the report. R03 -> P1-10,
@@ -2393,9 +2393,9 @@ green before close.
 ## Re-review cycle-2 batch — 2026-09-24 (NC-*)
 
 **Dispatch (2026-09-24, cycle 2):** filed from the delta re-review
-[reviews/2026-09-24/principal-review-r2/REVIEW.md](reviews/2026-09-24/principal-review-r2/REVIEW.md)
+[reviews/2026-09-24/principal-review-r2/REVIEW.md](../reviews/2026-09-24/principal-review-r2/REVIEW.md)
 (new findings N01–N05). Full spec + do-not-duplicate map:
-[reviews/2026-09-24/principal-review-r2/IMPLEMENTATION_PATH.md](reviews/2026-09-24/principal-review-r2/IMPLEMENTATION_PATH.md).
+[reviews/2026-09-24/principal-review-r2/IMPLEMENTATION_PATH.md](../reviews/2026-09-24/principal-review-r2/IMPLEMENTATION_PATH.md).
 Loop order **NC-1 → NC-2 → NC-3 → NC-4**; NC-O1..NC-O5 are OWNER/LIVE (skip).
 Coding constraint: Sonnet coder weekly-limited until 2026-09-28 → loop items are
 Opus-authored or deferred. Honour cycle-1 non-negotiables (safe defaults, caller
@@ -2508,7 +2508,7 @@ test + negative control, never read `*ANSWER_KEY*`/blind `app.py`, `full` green)
 ## Benchmark-driven batch — 2026-09-25 (BM-*)
 
 Filed from the live full performance benchmark
-([reviews/2026-09-25/benchmark/BENCHMARK_REPORT.md](reviews/2026-09-25/benchmark/BENCHMARK_REPORT.md);
+([reviews/2026-09-25/benchmark/BENCHMARK_REPORT.md](../reviews/2026-09-25/benchmark/BENCHMARK_REPORT.md);
 pooled exact-class P=0.23, R=0.81 across 4 corpora on `qwen3:8b`). The evaluation is
 now trustworthy (strict exact-class scorer + sanitized corpus + baseline gate); these
 items act on what it measured. Honour the standing non-negotiables (safe defaults,
@@ -2566,7 +2566,7 @@ caller test + negative control, `full` green before close).
 ## Founder-review batch — 2026-09-25 (FR-*)
 
 Derived from the founder decision review
-([reviews/2026-09-25/founder-review/REVIEW.md](reviews/2026-09-25/founder-review/REVIEW.md)) and an
+(`reviews/2026-09-25/founder-review/REVIEW.md`) and an
 offline re-score of the 2026-09-25 captured benchmark findings. The review's verdict: a promising
 local-first Burp copilot whose main weakness is the *distance between its safety/evidence vocabulary
 and what its boundaries actually guarantee* — a declaration used as evidence of enforcement, sparse
@@ -2851,13 +2851,13 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
 - **Domain:** Evidence / Trust · **Effort:** S-M · **Depends on:** none (P0-1/P0-6/FR-2 `[x]`) · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED):** `reproduction_recipe` builds each step as
   `{"request": e.data.get("request",""), "expected": e.data.get("expected","")}`
-  ([evidence_ledger.py:326-329](harness/evidence_ledger.py)). But the EXECUTION producer sets
+  ([evidence_ledger.py:326-329](../harness/evidence_ledger.py)). But the EXECUTION producer sets
   `data = {"request": artifact.request_ref, "response": artifact.response_ref, ...}` and the REAL
   replayable, hash-verified evidence in `data["request_blob"]`/`data["response_blob"]`
-  ([run_context.py:385-423](harness/run_context.py)); `data["expected"]` is NEVER set in production.
+  ([run_context.py:385-423](../harness/run_context.py)); `data["expected"]` is NEVER set in production.
   `_assess_completeness` sets `completeness.resolvable=True` only when those blobs resolve
-  ([evidence_ledger.py:195](harness/evidence_ledger.py)). So `GET /findings/{ref}/evidence`
-  ([server.py:1508](harness/server.py)) can return `resolvable=True` beside a recipe whose steps carry
+  ([evidence_ledger.py:195](../harness/evidence_ledger.py)). So `GET /findings/{ref}/evidence`
+  ([server.py:1508](../harness/server.py)) can return `resolvable=True` beside a recipe whose steps carry
   only a redacted-URL ref and an empty `expected`, referencing none of the blobs — producer/consumer
   out of contract.
 - **Problem:** The one artifact a triager uses to replay a finding omits the replayable request/response
@@ -2886,7 +2886,7 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
 - **Evidence (VERIFIED):** `_require_read_auth` is wired into only `/telemetry`, `/report`,
   `/test-plans/{id}`, GET `/settings`. These sensitive reads still call only `_require_auth` (which
   returns immediately on the default loopback+no-token deploy): `GET /findings/{finding_ref}/evidence`
-  ([server.py:1508](harness/server.py) — reconstructed request/response + reproduction recipe, the most
+  ([server.py:1508](../harness/server.py) — reconstructed request/response + reproduction recipe, the most
   sensitive read), `/engagement/{host}` (:1045), `/identities` (:1451), `/hosts/{host}/sessions` (:1471),
   `/findings/suppressions` (:1502), `/issues/{host}/merges` (:1561), and the investigate-job read.
   Founder-review F12 is thus only half-closed.
@@ -2939,8 +2939,8 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
 - **Domain:** Efficiency · **Effort:** M · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED):** `report_generator.py:618` calls `evidence_ledger.reconstruct_persisted(...)`
   per finding; each → `ledger_from_store` → `store.ledger_events_for` opens a fresh `_connect()`
-  ([store.py:1530](harness/store.py)), then `_assess_completeness` → `evidence_blob_resolves` opens
-  ANOTHER fresh connection per blob via `get_evidence_blob` ([store.py:1582,1598](harness/store.py)). A
+  ([store.py:1530](../harness/store.py)), then `_assess_completeness` → `evidence_blob_resolves` opens
+  ANOTHER fresh connection per blob via `get_evidence_blob` ([store.py:1582,1598](../harness/store.py)). A
   report over N findings × E execution events does ~N×(1+2E) serial connect+query cycles at render time;
   no batch reader exists.
 - **Problem:** `GET /report` on a host with hundreds of findings pays hundreds–thousands of serial
@@ -2972,7 +2972,7 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   byte-identical); a concrete/confirmed finding is never omitted. Covered by R07's tests.
 - **Domain:** Trust / UX · **Effort:** S · **Depends on:** RA-5 `[x]`, RA-3 `[x]` · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED):** RA-5 wired the surfacing gates into `GET /report` (markdown) but `GET /report/sarif`
-  ([server.py](harness/server.py)) still runs `all_host_findings → group_findings_into_issues →
+  ([server.py](../harness/server.py)) still runs `all_host_findings → group_findings_into_issues →
   export_issues_to_sarif` with no gating, so with a gate armed the two routes disagree on what is surfaced.
 - **Problem:** Minor inconsistency: an operator who opts into catch-all gating sees it on the markdown report
   but not the SARIF export.
@@ -2994,7 +2994,7 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   (flag ON → 401 / valid token → 200 for all three; flag OFF default → not 401 negative control). Full suite
   green (harness 2767 OK/2 skip, exit 0).
 - **Domain:** Security / Privacy · **Effort:** S · **Depends on:** RA-2 `[x]` · **Mode:** LOOP (offline)
-- **Source:** [founder-refresh REVIEW.md](reviews/2026-09-26/founder-refresh/REVIEW.md) R06.
+- **Source:** founder-refresh REVIEW.md (`reviews/2026-09-26/founder-refresh/REVIEW.md`) R06.
 
 ### [x] R07 — Route `/report/sarif` through the canonical enriched + gated export
 - **Result (VERIFIED offline):** `41bec3c` — from the 2026-09-26 founder-refresh (R07). RA-3's SARIF endpoint
@@ -3007,7 +3007,7 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   history match the canonical export; gate ON omits catch-all / gate OFF byte-identical). Full suite green
   (harness 2769 OK/2 skip, exit 0).
 - **Domain:** Evidence / Export / UX · **Effort:** S-M · **Depends on:** RA-3 `[x]`, RA-5 `[x]` · **Mode:** LOOP (offline)
-- **Source:** [founder-refresh REVIEW.md](reviews/2026-09-26/founder-refresh/REVIEW.md) R07.
+- **Source:** founder-refresh REVIEW.md (`reviews/2026-09-26/founder-refresh/REVIEW.md`) R07.
 
 ### [x] R01 — Stop reproduction_recipe/completeness overstating reproducibility
 - **Result (VERIFIED offline):** `455cfe3` — from the 2026-09-26 founder-refresh (R01). New
@@ -3021,12 +3021,12 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   method round-trip via the REAL producer). No existing test weakened. Full suite green (harness 2773 OK/2 skip,
   exit 0). Honesty-tightening only — no verdict/confirm logic changed.
 - **Domain:** Evidence / Trust · **Effort:** M · **Depends on:** RA-1 `[x]`, FR-2 `[x]` · **Mode:** LOOP (offline)
-- **Source:** [founder-refresh REVIEW.md](reviews/2026-09-26/founder-refresh/REVIEW.md) R01.
+- **Source:** founder-refresh REVIEW.md (`reviews/2026-09-26/founder-refresh/REVIEW.md`) R01.
 
 ## Swarm-comparison batch — 2026-09-27 (SC-*)
 
-Source: [reviews/2026-09-27/swarm-comparison/REVIEW.md](reviews/2026-09-27/swarm-comparison/REVIEW.md)
-+ [VERIFICATION.md](reviews/2026-09-27/swarm-comparison/VERIFICATION.md). A source-inspected
+Source: `reviews/2026-09-27/swarm-comparison/REVIEW.md`
++ VERIFICATION.md (`reviews/2026-09-27/swarm-comparison/VERIFICATION.md`). A source-inspected
 comparison against `Armur-Ai/Pentest-Swarm-AI` (upstream HEAD `661c2182`) reviewed at local HEAD
 `678dcce`. Two groups: **SC-1..SC-9** are local verification/shipping defects (the review's A1–A9),
 each re-verified against current source this session; **SC-10..SC-15** are the six borrowable
@@ -3059,10 +3059,10 @@ report polish.
   2780 OK / 2 skip, pytest 38, evaluation 221, evaluation-integrity 42, exit 0.
 - **Domain:** Verification / Trust · **Effort:** M · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `OracleValidator.run_negative_control`
-  ([harness/oracle_framework.py:180](harness/oracle_framework.py)) returns
+  ([harness/oracle_framework.py:180](../harness/oracle_framework.py)) returns
   `(available, not _is_confirmed(res), res)` — so a control that is `skipped` / `blocked` / `error`
   is counted `clean=True`. After N-of-N successful reproductions, `ConfirmMixin._oracle_gate`
-  ([harness/orchestrator_confirm.py:58](harness/orchestrator_confirm.py)) stamps the case
+  ([harness/orchestrator_confirm.py:58](../harness/orchestrator_confirm.py)) stamps the case
   `verified`. The review reproduced this end-to-end through the real `_oracle_gate` + registry with a
   stub validator (`probe_agenticvibe.py`); a confirmed control correctly leaves it `candidate`, but a
   non-executed control verifies.
@@ -3104,7 +3104,7 @@ report polish.
   evaluation-integrity 42, exit 0.
 - **Domain:** Verification / Trust · **Effort:** M · **Depends on:** SC-1 (nice) · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `_credential_grants_access`
-  ([harness/orchestrator_chain.py:276](harness/orchestrator_chain.py)) already carries the **FR-6**
+  ([harness/orchestrator_chain.py:276](../harness/orchestrator_chain.py)) already carries the **FR-6**
   differential (credentialed vs anonymous vs invalid-token, fail-closed on control failure). The review
   reproduced that a credential is still "granted" when the three public responses merely *differ*
   (nonce/timestamp/CSRF/ads/login-redirect noise) — a differential exists but proves nothing. Static
@@ -3149,7 +3149,7 @@ report polish.
   targeted `test_confirmation_gate` 28 OK).
 - **Domain:** Verification / Trust · **Effort:** M · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `_has_controlled_negative`
-  ([harness/confirmation_gate.py:610](harness/confirmation_gate.py)) — **FR-5** already stops a negative
+  ([harness/confirmation_gate.py:610](../harness/confirmation_gate.py)) — **FR-5** already stops a negative
   recorded under a *different named* parameter from refuting a finding, but the current code still has
   `if "" in params: return True`, so a negative with an **empty/unknown parameter key** refutes any
   finding of that class. `_controlled_negatives` keys only on `(class, parameter)` — it does not bind run
@@ -3189,7 +3189,7 @@ report polish.
   pytest 38 + evaluation 221 + evaluation-integrity 42; targeted `test_workflow_engine` 28 OK).
 - **Domain:** Verification / Reliability · **Effort:** S · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `_assertions_hold`
-  ([harness/workflow_engine.py:198](harness/workflow_engine.py)) handles `status` / `body_contains` /
+  ([harness/workflow_engine.py:198](../harness/workflow_engine.py)) handles `status` / `body_contains` /
   `json_pointer` and returns `(True, "")` for any unrecognized `kind`. A workflow with
   `Assertion(kind="misspelled_status", expected=403)` "passes" against a `200`. Reproduced through the
   real `execute_workflow`.
@@ -3229,10 +3229,10 @@ report polish.
   `test_sarif_endpoint` 26 OK).
 - **Domain:** Reporting / Trust · **Effort:** S-M · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `ReadOnlyMcpAdapter.read_resource`
-  ([harness/mcp_adapter.py:130](harness/mcp_adapter.py)) calls
+  (`harness/mcp_adapter.py:130`, since deleted) calls
   `report_generator.export_issues_for_host(host)` with **no `config`**, so the `reporting.*` surfacing
   gates that **RA-6 / R07 / RA-5** added to `export_issues_for_host(url, config=...)`
-  ([harness/report_generator.py:773](harness/report_generator.py)) are bypassed on the MCP path — the
+  ([harness/report_generator.py:773](../harness/report_generator.py)) are bypassed on the MCP path — the
   adapter cannot reproduce a configured report policy.
 - **Problem:** The same confirmed/candidate/quarantined/merged fixtures render differently depending on
   the export path; a finding the operator's config would demote is surfaced in full through MCP.
@@ -3340,7 +3340,7 @@ report polish.
 - **Evidence (SUPPORTED — review source-verified; not re-read this session):** `EffortBudget.allow` checks
   already-recorded usage with no in-flight reservation, so concurrent calls can all pass before any result
   records; the duration deadline is initialized by the first `record`
-  ([harness/effort.py:184](harness/effort.py)) — after that first call finishes.
+  ([harness/effort.py:184](../harness/effort.py)) — after that first call finishes.
 - **Problem:** A hard budget is not actually hard under concurrency, and a run with a slow/blocking first
   call has no deadline until it returns.
 - **Recommendation:** Create the deadline at run creation. Reserve an upper-bound token/cost allowance
@@ -3612,12 +3612,12 @@ The pass found NO other offline item above the bar; the remaining backlog is own
   2 skip, pytest 38, evaluation 221, evaluation-integrity 42; targeted 29 OK).
 - **Domain:** Confirmation-correctness / recall+honesty · **Effort:** M · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** the deterministic cross-identity reject-downgrade block
-  ([harness/orchestrator_confirm.py:622-638](harness/orchestrator_confirm.py)) fires on ANY
+  ([harness/orchestrator_confirm.py:622-638](../harness/orchestrator_confirm.py)) fires on ANY
   `result.validator == "cross_identity" and result.status == "not_confirmed" and not finding.confirmed and
   finding.confidence > _CROSS_IDENTITY_REJECT_CAP` (`_CROSS_IDENTITY_REJECT_CAP = 0.15`,
-  [orchestrator_helpers.py:60](harness/orchestrator_helpers.py) — fires on essentially every real
+  [orchestrator_helpers.py:60](../harness/orchestrator_helpers.py) — fires on essentially every real
   finding), stamping severity=low, confidence=0.15, `review_verdict="downgraded"` (∈ `_LEAD_VERDICTS`,
-  [confirmation_gate.py:296-317](harness/confirmation_gate.py) → LEAD) and a note "access correctly
+  [confirmation_gate.py:296-317](../harness/confirmation_gate.py) → LEAD) and a note "access correctly
   restricted (every configured other identity and the anonymous baseline were denied)". But
   `cross_identity_validator` returns `not_confirmed` for THREE different outcomes: a GENUINE reject
   (rejects==considered, conf 0.8, [cross_identity_validator.py:461-467] and BFLA :350-356) where the
@@ -3669,7 +3669,7 @@ The pass found NO other offline item above the bar; the remaining backlog is own
 - **Domain:** Workflow robustness / fail-closed · **Effort:** S · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `_assertions_hold` does
   `if assertion.kind == "status" and status != int(assertion.expected):`
-  ([harness/workflow_engine.py:206](harness/workflow_engine.py)) with `int(assertion.expected)` UNGUARDED;
+  ([harness/workflow_engine.py:206](../harness/workflow_engine.py)) with `int(assertion.expected)` UNGUARDED;
   `_load_assertion` (:377-386) requires `expected is not None` for status/body_contains but does NOT check
   int-coercibility, and `workflow_from_dict` (:396) passes `a.get("expected")` raw — so
   `{"kind":"status","expected":"twohundred"}` loads fine. `_assertions_hold` is called from `run_step`
@@ -3695,8 +3695,8 @@ The pass found NO other offline item above the bar; the remaining backlog is own
 
 ## Swarm-refresh batch — 2026-09-28 (R-*)
 
-Source: [`reviews/2026-09-28/swarm-refresh/REVIEW.md`](reviews/2026-09-28/swarm-refresh/REVIEW.md) +
-[`VERIFICATION.md`](reviews/2026-09-28/swarm-refresh/VERIFICATION.md) (delta refresh of the SC-*/FR-7/RA-7/
+Source: `reviews/2026-09-28/swarm-refresh/REVIEW.md` +
+`reviews/2026-09-28/swarm-refresh/VERIFICATION.md` (delta refresh of the SC-*/FR-7/RA-7/
 RA-8 batches against `ce387cf3`). At review time no production file was modified. By the time this batch
 was filed (same day), R1/R3/R4/R5/R6 already had **uncommitted** production fixes on disk; this session
 re-verified each by re-running the review's `probes.py` against the current working tree (it needed one
@@ -4485,7 +4485,7 @@ Open items left after the initial milestone (fe8859b) and batches 01 (9404f29), 
 - **Domain:** Evaluation · **Effort:** L · **Depends on:** all prior batches incl. AR-09 ·
   **Mode:** LOOP for the spec; OWNER/LIVE for any target run or model A/B (each needs its own
   execution task). Spec: "Batch 10" in IMPLEMENTATION_TASK.md.
-- **Spec:** [docs/AR10_INTEGRATED_ACCEPTANCE_SPEC.md](docs/AR10_INTEGRATED_ACCEPTANCE_SPEC.md)
+- **Spec:** [docs/AR10_INTEGRATED_ACCEPTANCE_SPEC.md](AR10_INTEGRATED_ACCEPTANCE_SPEC.md)
   (2026-11-02, 2081d70). Open: merge + frozen offline acceptance (part A), prerequisites P1–P3,
   and the OWNER/LIVE live run and model A/B (parts B, C).
 

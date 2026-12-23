@@ -39,6 +39,26 @@ _CACHE_INDICATOR_HEADERS = (
 )
 
 
+def looks_cached(cache_status: str | None, age: str | None) -> bool:
+    """A cache-hit indicator (X-Cache: HIT, CF-Cache-Status: HIT ...) or Age > 0.
+    Ported from the Burp plane's WebCachePoisoningLogic."""
+    if cache_status and "hit" in cache_status.lower():
+        return True
+    try:
+        return int((age or "").strip()) > 0
+    except ValueError:
+        return False
+
+
+def cache_status_of(headers) -> str | None:
+    """The first cache-status header a response carries."""
+    for name in ("X-Cache", "CF-Cache-Status", "X-Cache-Status"):
+        value = headers.get(name)
+        if value:
+            return value
+    return None
+
+
 @dataclass
 class CacheTestResult:
     test_name: str
@@ -127,7 +147,7 @@ class WebCachePoisoningValidator(Validator):
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts))
         tests: list[CacheTestResult] = []
         # Every send, as ("ok" | "blocked" | "error", description): a probe that
-        # never reached the target is not a negative (RV-L rule).
+        # never reached the target is not a negative.
         attempts: list[tuple[str, str]] = []
 
         try:
@@ -151,7 +171,7 @@ class WebCachePoisoningValidator(Validator):
                 return ValidationResult(
                     validator=self.get_name(),
                     status="blocked" if refused and not answered else "inconclusive",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Web cache poisoning check incomplete: {len(unsent)} of {len(attempts)} "
                             f"send(s) got no response ({failed}); not a negative result",
                     evidence=f"{answered} answered probe(s) showed no unkeyed-input primitive, but a "
@@ -180,19 +200,17 @@ class WebCachePoisoningValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.4 if vulnerable_tests else 0.1,
-                confirmed=False,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Web cache poisoning validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(),
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"Web cache poisoning validation failed: {e}",
                 evidence="",
                 raw_output=str(e),
@@ -206,31 +224,23 @@ class WebCachePoisoningValidator(Validator):
         headers.setdefault("User-Agent", self.user_agent)
         record = attempts.append if attempts is not None else (lambda _entry: None)
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    if outcome.outcome == "error":
-                        failure = (getattr(outcome.artifact, "transport_outcome", "")
-                                   .partition(":")[2] or outcome.error or "transport error")
-                        record(("error", f"{label}: {failure}"))
-                    else:
-                        record(("blocked", f"{label}: refused ({outcome.outcome}"
-                                + (f": {outcome.error})" if outcome.error else ")")))
-                    return None
-                record(("ok", label))
-                return outcome.to_httpx_response(method, url)
-            async with httpx.AsyncClient(
-                timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-            ) as client:
-                from harness import global_throttle
-                await global_throttle.acquire()
-                resp = await client.request(method, url, headers=headers)
+            # Only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                if outcome.outcome == "error":
+                    failure = (getattr(outcome.artifact, "transport_outcome", "")
+                               .partition(":")[2] or outcome.error or "transport error")
+                    record(("error", f"{label}: {failure}"))
+                else:
+                    record(("blocked", f"{label}: refused ({outcome.outcome}"
+                            + (f": {outcome.error})" if outcome.error else ")")))
+                return None
             record(("ok", label))
-            return resp
-        except Exception as e:
+            return outcome.to_httpx_response(method, url)
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Request failed: {e}")
             record(("error", f"{label}: {e.__class__.__name__}"))
             return None
@@ -268,33 +278,15 @@ class WebCachePoisoningValidator(Validator):
 
         reflected = marker in (poisoned.text or "") or marker in poisoned.headers.get("Location", "")
         if not reflected:
-            return CacheTestResult("Unkeyed Host Header", True, "low",
-                                    "X-Forwarded-Host not reflected in body or redirect Location", "", vulnerable=False)
+            return judge_unkeyed_header(marker, False, False)
 
-        # Reflected -- now check persistence: re-request WITHOUT the injected header.
-        # If the marker still comes back, this specific response is actually cached
-        # and poisoned, not just reflected per-request.
         await asyncio.sleep(0.5)
         followup = await self._send(exchange.url, method="GET",  # never replay the captured method
                                     attempts=attempts, label="follow-up GET")
-        if followup is not None and marker in (followup.text or ""):
-            return CacheTestResult(
-                "Unkeyed Host Header", False, "critical",
-                "X-Forwarded-Host was reflected AND persisted on a follow-up request that did not send it "
-                "-- the poisoned response is being served from cache to other requests",
-                f"Marker {marker} present in follow-up response without re-sending the header",
-                vulnerable=True,
-            )
-
-        return CacheTestResult(
-            "Unkeyed Host Header", False, "medium",
-            "X-Forwarded-Host is reflected into the response (confirmed unkeyed-input influence), "
-            "but did not persist on this follow-up -- either not cached, cached briefly, or this "
-            "cache layer doesn't store single-request probes. Still worth checking with real traffic "
-            "in front, since Age/Cache-Control indicate whether caching happens here at all.",
-            f"Marker {marker} reflected in initial response but not in follow-up",
-            vulnerable=True,
-        )
+        persisted = followup is not None and (marker in (followup.text or "")  # Location: ported
+                                              or marker in followup.headers.get("Location", ""))
+        headers = followup.headers if followup is not None else {}
+        return judge_unkeyed_header(marker, True, persisted, cache_status_of(headers), headers.get("Age"))
 
     async def _test_cache_deception(self, exchange: HttpExchange,
                                     attempts: list | None = None) -> CacheTestResult:
@@ -343,3 +335,39 @@ class WebCachePoisoningValidator(Validator):
     def _build_raw_output(self, tests: list[CacheTestResult]) -> str:
         import json
         return json.dumps([t.to_dict() for t in tests], indent=2)
+
+
+def judge_unkeyed_header(marker: str, probe_reflected: bool, followup_reflected: bool,
+                         followup_cache_status: str | None = None,
+                         followup_age: str | None = None) -> CacheTestResult:
+    """The unkeyed-header probe's verdict (pure; Also the judge of the
+    Burp plane's web_cache_poisoning_detection observations). The marker
+    surviving into a follow-up that did not send the header is the poisoning
+    signal, whether or not the probe's own response showed it (ported); a
+    cache-hit indicator on that follow-up makes it critical (ported), without
+    one it is high."""
+    if followup_reflected:
+        cached = looks_cached(followup_cache_status, followup_age)
+        return CacheTestResult(
+            "Unkeyed Host Header", False, "critical" if cached else "high",
+            "X-Forwarded-Host was reflected AND persisted on a follow-up request that did not send it "
+            + ("and the follow-up is cache-served (cache hit / Age > 0) -- the poisoned response is "
+               "being served from cache to other requests" if cached else
+               "-- reflection is unkeyed, but no cache-hit indicator was seen on the follow-up; confirm "
+               "it is served cross-client before reporting"),
+            f"Marker {marker} present in follow-up response without re-sending the header "
+            f"(cache status: {followup_cache_status}, Age: {followup_age})",
+            vulnerable=True,
+        )
+    if not probe_reflected:
+        return CacheTestResult("Unkeyed Host Header", True, "low",
+                               "X-Forwarded-Host not reflected in body or redirect Location", "", vulnerable=False)
+    return CacheTestResult(
+        "Unkeyed Host Header", False, "medium",
+        "X-Forwarded-Host is reflected into the response (confirmed unkeyed-input influence), "
+        "but did not persist on this follow-up -- either not cached, cached briefly, or this "
+        "cache layer doesn't store single-request probes. Still worth checking with real traffic "
+        "in front, since Age/Cache-Control indicate whether caching happens here at all.",
+        f"Marker {marker} reflected in initial response but not in follow-up",
+        vulnerable=True,
+    )

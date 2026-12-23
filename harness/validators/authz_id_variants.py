@@ -52,7 +52,7 @@ _ACCOUNT_KEYS = frozenset({"user", "user_id", "userid", "uid", "account", "accou
 def settings(validators_cfg: dict | None) -> dict:
     """`validators.authz_reads` merged over the defaults."""
     raw = (validators_cfg or {}).get("authz_reads", {}) or {}
-    out = dict(DEFAULTS)
+    out: dict = dict(DEFAULTS)
     if isinstance(raw, dict):
         out.update(raw)
     out["max_sends_per_endpoint"] = max(0, int(out.get("max_sends_per_endpoint") or 0))
@@ -98,7 +98,7 @@ def endpoint_budget(run_context, url: str, cap: int, method: str = "GET") -> Sen
         table = {}
         try:
             run_context._authz_reads_budgets = table
-        except Exception:
+        except Exception:  # boundary: a run view that keeps no attribute gets its own budget
             return SendBudget(cap)
     if key not in table:
         table[key] = SendBudget(cap)
@@ -153,7 +153,7 @@ def account_ids(run_context, principal_id: str, name: str, cfg: dict) -> list[st
     if so is not None and principal_id:
         try:
             return list(so.account_ids(principal_id))
-        except Exception:
+        except Exception:  # boundary: no readable ownership record names no account
             return []
     return []
 
@@ -168,8 +168,8 @@ async def cross_identity(validator, fc, exchange, ident, candidate, plain):
         return None
     from harness import identity_compare
     from harness.principals import AuthzDecision
-    from .cross_identity_validator import _not_reached, _principal_for
-    from .idor_read_validator import _locate_id
+    from .cross_identity_fields import _not_reached, _principal_for
+    from .object_id_location import _locate_id
     loc = _locate_id(exchange)
     if loc is None or loc[0] != "query":
         return None
@@ -188,7 +188,7 @@ async def cross_identity(validator, fc, exchange, ident, candidate, plain):
             if _not_reached(attempt):
                 continue
             anon = await validator._probe(url, {}, anon_ref)
-        except Exception:
+        except Exception:  # boundary: one identity's failed probe is no evidence; the next is tried
             continue
         if _not_reached(anon):
             continue
@@ -201,7 +201,7 @@ async def cross_identity(validator, fc, exchange, ident, candidate, plain):
             continue
         return ValidationResult(
             validator=validator.name, status="confirmed", finding_class=fc,
-            confidence=ev.confidence, confirmed=True,
+            confidence=ev.confidence, 
             summary=(f"Cross-identity ({ident['name']}): {ev.summary} (id variant: {label} on "
                      f"the query id {key!r}; the plain id was refused)"),
             evidence=(f"{validator._ownership_kind(exchange)} ownership of "

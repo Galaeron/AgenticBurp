@@ -1,7 +1,7 @@
-"""W-7: explicit CONFIRMED / SUSPECTED / LEAD finding lifecycle state.
+"""Explicit CONFIRMED / SUSPECTED / LEAD finding lifecycle state.
 
 The demotion of unconfirmed findings already lives in confirmation_gate
-(apply_confirmation_suppression). W-7 adds one canonical state label derived
+(apply_confirmation_suppression). This adds one canonical state label derived
 from (confirmed, review_verdict) and surfaces it through the findings API
 (store.all_host_findings) and the report, so "unconfirmed != confirmed" is
 visible at a glance instead of hidden behind a raw confidence number.
@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import harness.confirmation_gate as cg
+import harness.confirmation_gate as gate
+import harness.finding_lifecycle as cg
 from harness import store
 from harness.models import HttpExchange, Finding
 
@@ -86,7 +87,7 @@ class LifecycleStateAfterGateTests(unittest.TestCase):
             confirmed = False
             finding_class = "sqli"
 
-        cg.apply_confirmation_suppression([report], [_VR()])
+        gate.apply_confirmation_suppression([report], [_VR()])
         self.assertFalse(f.confirmed)
         self.assertEqual(cg.finding_lifecycle_state(f), "LEAD")
         self.assertIn(f.severity, ("info", "low"))  # demoted, not medium+

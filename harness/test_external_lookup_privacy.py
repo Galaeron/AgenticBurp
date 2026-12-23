@@ -1,15 +1,14 @@
-"""WL-11 / audit E19: `privacy.external_lookups` gates third-party lookups.
+"""`privacy.external_lookups` gates third-party lookups.
 
 "Passive" analysis looks up components seen in captured target traffic at
-api.github.com, registry.npmjs.org, pypi.org and www.cisa.gov (and has a
-malware-feed loader for malware-list.aikido.dev). These tests drive the
+api.github.com, registry.npmjs.org, pypi.org and www.cisa.gov. These tests drive the
 production `Orchestrator.analyze()` with only two boundaries replaced:
 
   * the model (a stub that names two components the exchange really advertises);
   * the outbound HTTP client (`httpx.AsyncClient`), swapped for a fake that
     RECORDS each request and answers from canned data. No real socket is ever
     opened; `socket.getaddrinfo` is additionally guarded so a path that bypassed
-    the fake would be recorded as a DNS lookup of one of the five hosts.
+    the fake would be recorded as a DNS lookup of one of the four hosts.
 
 What each test proves:
   * default config      -> lookups are attempted (recorded) and the per-service
@@ -38,7 +37,7 @@ import yaml
 
 _HARNESS = Path(__file__).resolve().parent
 
-from harness import cache, config_schema, package_registry_checks, store, telemetry
+from harness import cache, config_schema, store, telemetry
 from harness.github_advisories import (
     GitHubAdvisoryClient, STATUS_SKIPPED_EXTERNAL_DISABLED as GHA_SKIPPED)
 from harness.kev_check import KevClient, STATUS_SKIPPED_EXTERNAL_DISABLED as KEV_SKIPPED
@@ -54,12 +53,11 @@ _HOST_SERVICE = {
     "registry.npmjs.org": "npm_registry",
     "pypi.org": "pypi_registry",
     "www.cisa.gov": "cisa_kev",
-    "malware-list.aikido.dev": "aikido_malware_feed",
 }
 _SERVICES = sorted(_HOST_SERVICE.values())
 _EVENT_PREFIX = "external_lookup:"
 
-_SUPPLY_ANCHOR = "Supply chain and dependency risk"  # supply_chain_agent.specialty_prompt only
+_COMPONENT_ANCHOR = "Information disclosure vulnerabilities"  # info_disclosure specialty only
 
 # Both name and version are literally present in the exchange below, so they pass
 # `_verify_component_observation` and reach the lookups.
@@ -71,7 +69,7 @@ _COMPONENTS = [
 ]
 _CVE = {"werkzeug": "CVE-2099-0001", "express": "CVE-2099-0002"}
 
-# /health routes to misconfig + supply_chain by the deterministic fast path.
+# /health routes to recon + info_disclosure by the deterministic fast path.
 _EXCHANGE = HttpExchange(
     url="http://localhost/app/health",
     method="GET",
@@ -133,8 +131,6 @@ class _Recorder:
             return _FakeResponse(200, {"vulnerabilities": [
                 {"cveID": cve, "dateAdded": "2099-01-01", "knownRansomwareCampaignUse": "Unknown"}
                 for cve in _CVE.values()]})
-        if host == "malware-list.aikido.dev":
-            return _FakeResponse(200, [])
         return _FakeResponse(404, {})
 
 
@@ -200,14 +196,14 @@ def _delta(before: dict, after: dict) -> dict[str, int]:
 
 
 class _StubOllama:
-    """The model boundary: names the two components for the supply_chain
+    """The model boundary: names the two components for the info_disclosure
     specialist, nothing for anyone else."""
 
     def __init__(self):
         self.component_answers = 0
 
     def _answer(self, system_prompt: str) -> dict:
-        if _SUPPLY_ANCHOR in system_prompt:
+        if _COMPONENT_ANCHOR in system_prompt:
             self.component_answers += 1
             return {"findings": [], "components": [dict(c) for c in _COMPONENTS]}
         return {"findings": [], "components": []}
@@ -227,7 +223,6 @@ def _config(external_lookups=True, *, snapshot_path=None, omit_privacy=False) ->
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = False
     validators["allow_mutating_replay"] = False
@@ -317,7 +312,7 @@ class _PrivacyTestBase(unittest.TestCase):
     def assert_components_reached_the_lookups_stage(self, out: _Outcome):
         """Non-vacuity: the exchange really did yield verified components, so
         absence of lookups is due to the flag and nothing else."""
-        self.assertIn("supply_chain", out.resp.dispatched_agents)
+        self.assertIn("info_disclosure", out.resp.dispatched_agents)
         self.assertGreater(out.stub.component_answers, 0)
 
 
@@ -511,14 +506,6 @@ class ConfigValidationTest(unittest.TestCase):
 class ClientLevelTest(unittest.TestCase):
     """Each client, alone: gate at the network site, count at the boundary."""
 
-    def setUp(self):
-        self._feed_cache = mock.patch.object(package_registry_checks, "_malware_feed_cache", {})
-        self._feed_time = mock.patch.object(package_registry_checks, "_malware_feed_last_load", None)
-        self._feed_cache.start()
-        self._feed_time.start()
-        self.addCleanup(self._feed_cache.stop)
-        self.addCleanup(self._feed_time.stop)
-
     @staticmethod
     def _comp(ecosystem="npm", name="express", version="4.17.1"):
         return ComponentCandidate(ecosystem=ecosystem, name=name, version=version, source="test")
@@ -577,26 +564,6 @@ class ClientLevelTest(unittest.TestCase):
         self.assertEqual((res.status, rec.hosts(), delta["pypi_registry"]),
                          ("checked", ["pypi.org"], 1))
 
-    def test_aikido_malware_feed_is_gated_and_never_a_false_clean(self):
-        off = PackageRegistryClient(external_lookups=False)
-        res, rec, delta = self._run(lambda: off.check_malware(self._comp()))
-        self.assertEqual(res.status, REG_SKIPPED)
-        self.assertFalse(res.is_malicious)
-        self.assertEqual((rec.requests, delta), ([], {s: 0 for s in _SERVICES}))
-        _, rec, delta = self._run(off._load_malware_feeds)
-        self.assertEqual((rec.requests, delta), ([], {s: 0 for s in _SERVICES}))
-        # A feed cache loaded earlier by an ENABLED client must not let a
-        # disabled one report "checked / No malware detected".
-        package_registry_checks._malware_feed_cache["cross_ecosystem"] = []
-        res, _, _ = self._run(lambda: off.check_malware(self._comp()))
-        self.assertEqual(res.status, REG_SKIPPED)
-        package_registry_checks._malware_feed_cache.clear()
-        on = PackageRegistryClient(external_lookups=True)
-        res, rec, delta = self._run(lambda: on.check_malware(self._comp()))
-        self.assertEqual(res.status, "checked")
-        self.assertEqual(rec.hosts(), ["malware-list.aikido.dev"] * 2)
-        self.assertEqual(delta["aikido_malware_feed"], 2)
-
     def test_kev_client(self):
         off = KevClient(external_lookups=False)
         for call in (lambda: off.check("CVE-2099-0001"), off._ensure_loaded):
@@ -626,7 +593,6 @@ class ClientLevelTest(unittest.TestCase):
         async def everything():
             await gha.lookup(self._comp("PyPI", "Werkzeug", "2.0.1"))
             await reg.check(self._comp("npm", "express"))
-            await reg.check_malware(self._comp("npm", "express"))
             await kev.check("CVE-2099-0001")
 
         self._run(everything)

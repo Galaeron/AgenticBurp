@@ -15,10 +15,9 @@ payload could only have reached a sink via CLIENT-SIDE code reading
 `location.hash` -- proof of a DOM source->sink taint, not server reflection.
 
 Same real-browser driver seam as browser_xss (Playwright/CDP, injectable fake in
-tests), same computed-challenge oracle (RV-L L7: the payload alerts and logs
+tests), same computed-challenge oracle (the payload alerts and logs
 a*b, and only a console message or an alert/confirm/prompt dialog exactly equal
-to the product confirms -- the dialog is RV-O O8, an owner decision of
-2026-10-21; an echo or log of the fragment text cannot produce it, and any
+to the product confirms; an echo or log of the fragment text cannot produce it, and any
 other dialog or a page error is a candidate to check by hand, never a
 negative), same safe posture: GET navigation only, scope-gated, throttled,
 degrades to skipped when no browser is installed.
@@ -43,7 +42,9 @@ from urllib.parse import urlsplit, urlunsplit
 
 from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
-from harness.client_routes import PAGE, QUERY, ROUTE, SEGMENT, fragment_route
+from harness.client_routes import fragment_route
+from harness.route_templates import PAGE, QUERY, ROUTE, SEGMENT
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .browser_proof import name_browser_proof
 from . import effects as fx
@@ -64,7 +65,7 @@ def _challenge() -> tuple[int, int, str]:
 def _fragment_payloads(a: int, b: int) -> list[str]:
     """Payloads that, if a client-side sink reads location.hash and writes it to
     an HTML/JS context, show the product a*b in an alert and then log it to the
-    console (RV-O O8: a sink that lets only alert() run still shows it). Placed
+    console (a sink that lets only alert() run still shows it). Placed
     in the fragment, so they never reach the server."""
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [
@@ -93,8 +94,7 @@ def _dialog_messages(obs) -> list[str]:
 
 def _unmatched_signal(obs) -> tuple[str, str]:
     """(note, detail) for a page that raised a dialog or a page error without
-    the computed product -- a candidate to check by hand, never a negative
-    (RV-O O8) -- or ("", "") when it raised neither."""
+    the computed product -- a candidate to check by hand, never a negative -- or ("", "") when it raised neither."""
     if getattr(obs, "dialogs", None):
         return ("a dialog fired, but not with the computed value; check manually",
                 f"dialog {str(obs.dialogs[0])[:120]!r}")
@@ -106,6 +106,8 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 
 class DomXssValidator(Validator):
     name = "dom_xss"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("dom_xss", "dom-based", "client-side xss"), together=(("dom", "xss"),))
     finding_classes = {"dom_xss", "dom xss", "dom-based xss", "dom based xss",
                        "dom-based cross-site scripting", "client-side xss",
                        "client side xss", "client-side cross-site scripting"}
@@ -117,7 +119,7 @@ class DomXssValidator(Validator):
                  cdp_endpoint: str | None = None, run_context=None,
                  proof_controls: bool = False):
         self.timeout = timeout
-        # R13-1: validators.structured_proof_controls (default off) -- the baseline
+        # Validators.structured_proof_controls (default off) -- the baseline
         # and benign-value loads a confirmation's proof names (browser_proof.py).
         self.proof_controls = bool(proof_controls)
         self.allowed_hosts = allowed_hosts or []
@@ -125,7 +127,7 @@ class DomXssValidator(Validator):
         self.max_visits = max_visits
         self.cdp_endpoint = cdp_endpoint or None
         self._driver = driver
-        # R7: see browser_xss_validator's identical field -- bound per-dispatch
+        # See browser_xss_validator's identical field -- bound per-dispatch
         # by ValidatorRegistry.bind_run_context, threaded into the browser's
         # request interception below so mid-visit redirects/subresources are
         # policed by this run's actual scope/gate/budget.
@@ -154,7 +156,8 @@ class DomXssValidator(Validator):
         return [c.url for c in self._fragment_candidates(exchange, a, b)][: self.max_visits]
 
     def _candidates(self, exchange: HttpExchange, a: int, b: int, only: str | None,
-                    location: str, run_context) -> list[Candidate]:
+                    location: str, run_context,
+                    routes=route_candidates.UNRESOLVED) -> list[Candidate]:
         """Every URL this validation loads, bounded by max_visits.
 
         A per-parameter dispatch tests its one input: a parameter in the fragment
@@ -171,7 +174,7 @@ class DomXssValidator(Validator):
         dom = route_candidates.dom_payloads(a, b)
         if only is not None and location == route_candidates.FRAGMENT:
             groups = [self._fragment_candidates(exchange, a, b)]
-            groups += route_candidates.mapped_routes(exchange, dom, run_context)
+            groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
             return route_candidates.interleave(groups, self.max_visits)
         if only is not None:
             return route_candidates.per_parameter(exchange.url, location, only, dom)[: self.max_visits]
@@ -179,7 +182,7 @@ class DomXssValidator(Validator):
         groups += route_candidates.own_route(exchange.url, dom)
         if route_candidates.renders_script(exchange):
             groups += route_candidates.own_query(exchange.url, dom)
-        groups += route_candidates.mapped_routes(exchange, dom, run_context)
+        groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
         return route_candidates.interleave(groups, self.max_visits)
 
     @staticmethod
@@ -284,11 +287,12 @@ class DomXssValidator(Validator):
         tested = tested_inputs(finding, [only] if only is not None else [])
 
         a, b, expected = _challenge()
-        # R7: only forwarded when a RunContext is bound -- see
+        # Only forwarded when a RunContext is bound -- see
         # browser_xss_validator's identical comment.
-        from harness.run_context import current_run_context
-        rc = self.run_context or current_run_context()  # I03: enclosing run if unbound
-        candidates = self._candidates(exchange, a, b, only, location, rc)
+        rc = self.run_context
+        # The stored route map is read off the event loop, here.
+        routes = await route_candidates.resolve_routes(exchange, rc)
+        candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
             return ValidationResult(
                 validator=self.name, status="skipped", finding_class="dom_xss",
@@ -296,25 +300,26 @@ class DomXssValidator(Validator):
                 control_outcome=NAMED_PARAMETER_UNTESTED)
         errors: list[str] = []
         signal: tuple[str, str, str] | None = None  # (url, note, detail) of the first candidate
-        visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel)
+        visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel,
+                         run_context=rc)
                     if rc is not None else {})
         for c in candidates:
             url = c.url
             if not self._host_allowed(route_candidates.origin_of(url)):
                 errors.append(f"{url[:120]}: out of scope")
                 continue
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             try:
-                # R25: drive the browser AS the captured identity, not anonymously.
+                # Drive the browser AS the captured identity, not anonymously.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in the result's errors
                 errors.append(f"{url[:120]}: {e.__class__.__name__}")
                 continue
             if getattr(obs, "load_error", None):
                 errors.append(f"{url[:120]}: {obs.load_error}")
                 continue
-            # RV-L L7 / RV-O O8: an exact console message, or dialog message,
+            # An exact console message, or dialog message,
             # equal to the computed product. A page that logs or shows the
             # fragment text carries a*b, not the product, so it never confirms.
             how = ("console" if any(str(m).strip() == expected for m in obs.console) else
@@ -340,9 +345,9 @@ class DomXssValidator(Validator):
                 summary, evidence = self._executed(c, how, expected, a, b)
                 confirmed = ValidationResult(
                     validator=self.name, status="confirmed", finding_class="dom_xss",
-                    confidence=0.95, confirmed=True, summary=summary, evidence=evidence,
+                    confidence=0.95, summary=summary, evidence=evidence,
                     raw_output=obs.all_text()[:800], tested_parameters=tested)
-                # R13-1: name the attack load, the captured URL's load and a
+                # Name the attack load, the captured URL's load and a
                 # benign-value control (two more loads, after execution only).
                 return await name_browser_proof(
                     confirmed, validator=self, driver=driver, run_context=rc, attack_url=url,
@@ -359,7 +364,7 @@ class DomXssValidator(Validator):
             url, note, detail = signal
             return ValidationResult(
                 validator=self.name, status="inconclusive", finding_class="dom_xss",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"DOM-based XSS candidate, not confirmed: {note}",
                 evidence=(f"Tried {n} {what}; neither the console nor a dialog showed the computed "
                           f"product {expected} from a client-side source. Loading {url[:300]}: "
@@ -368,7 +373,7 @@ class DomXssValidator(Validator):
         status = "not_confirmed" if not errors or len(errors) < n else "error"
         return ValidationResult(
             validator=self.name, status=status, finding_class="dom_xss",
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary="No DOM-based script execution observed in a headless browser",
             evidence=(f"Tried {n} {what}; neither the console nor a dialog showed the computed "
                       f"product {expected}."

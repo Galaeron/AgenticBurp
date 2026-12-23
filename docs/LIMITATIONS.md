@@ -4,7 +4,8 @@ An honest accounting of what this prototype does **not** yet do well. It exists
 so the project stops over-claiming: the software runs and its parts are tested,
 but its real-world effectiveness is unproven and several rough edges matter on a
 real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
-**[by-design]**.
+**[by-design]**. What the harness does not protect against is listed under
+[Residual risks](../SECURITY.md#residual-risks) in SECURITY.md.
 
 ## Effectiveness is unproven
 
@@ -49,8 +50,8 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
 - **[open] "Blind" is a misnomer for the committed targets.** `test-target`
   (PixelMart) and `blind-target-2` are developed-against tuning corpora. The only
   genuinely-blind mechanism is `testing/blind-test-kit/` (its target has no
-  committed answer key). Its driver drives the installed `harness` package; it no
-  longer vendors a copy (REV-14), so a blind run describes the code it was given.
+  committed answer key). Its driver now imports the repository's real `harness`
+  package; the stale vendored copy was deleted on 2026-12-13.
 
 ## Fits into a tester's workflow poorly
 
@@ -163,9 +164,7 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   names, to `registry.npmjs.org` or `pypi.org` (package age); any
   `GITHUB_TOKEN` or `github_advisories.token` goes to GitHub as well. The
   version is compared locally and is not sent. The CISA KEV catalog
-  (`www.cisa.gov`) is downloaded whole and matched locally, and the Aikido
-  malware-feed loader (`malware-list.aikido.dev`, same switch) is not called by
-  the analysis path today. These services can still infer which technologies a
+  (`www.cisa.gov`) is downloaded whole and matched locally. These services can still infer which technologies a
   client's target runs, and see the analyst's IP. To stop all of it, set
   `privacy: {external_lookups: false}` in git-ignored `harness/config.local.yaml`
   and restart; the value must be an unquoted boolean (a quoted `"false"` is

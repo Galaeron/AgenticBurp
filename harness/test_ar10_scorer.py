@@ -1,4 +1,4 @@
-"""AR-10 P3: the sealed scorer, driven through its CLI on synthetic fixtures only.
+"""The experiment's sealed scorer, driven through its CLI on synthetic fixtures only.
 
 Every mapping and export here is invented for the test. No real mapping, answer key,
 blind label or target implementation is read.
@@ -18,8 +18,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import ar10_scorer
-from harness.ar10_scorer import decide
+from evaluation import ar10_scorer
+from evaluation.ar10_scorer import decide
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -156,7 +156,7 @@ class ScorerCliTests(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             [str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])]))
         proc = subprocess.run(
-            [sys.executable, "-m", "harness.ar10_scorer", "--manifest", str(fx.manifest_path),
+            [sys.executable, "-m", "evaluation.ar10_scorer", "--manifest", str(fx.manifest_path),
              "--mapping", str(fx.mapping_path), "--out", str(fx.out)],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr)

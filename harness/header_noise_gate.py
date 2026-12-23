@@ -127,7 +127,7 @@ def apply_local_cleartext_gate(exchange, reports) -> int:
     """Classify cleartext-transport findings on a plain-HTTP loopback
     target as environment (hardening) observations, in place: severity capped to
     `info` (pre-cap severity kept), review_verdict ENVIRONMENT_VERDICT and the
-    reason in review_note. Never deletes a finding; a finding the critique
+    reason in review_note. Never deletes a finding; a finding already
     rejected, or any finding on an HTTPS or public target, is left alone.
     Returns how many findings were classified."""
     host = local_plain_http_host(getattr(exchange, "url", "") or "")

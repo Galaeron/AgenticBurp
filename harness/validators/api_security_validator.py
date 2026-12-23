@@ -46,11 +46,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 
-from .base import Validator, ValidationResult
+from .factory import build_validator as _build_validator
 from . import effects as fx
+from .base import Validator, ValidationResult
+from .api_security_exposure import (
+    _claim_hits, _claim_identity_keys, _credential_jwts, _exposure_hits, _SECRET_FIELDS, _SELF_SECRETS,
+    exposure_evidence,
+)
 from harness import guardrails
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from harness.intermediary_block import throttled
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -68,357 +73,6 @@ _HUGE_LIMIT = 999999
 # Keys under which an answer may declare the page size it applied.
 _CAP_KEYS = {"limit", "max_limit", "maxlimit", "page_size", "pagesize", "per_page", "perpage",
              "max_page_size", "maxpagesize", "cap", "max"}
-
-# Sensitive-field exposure: exact normalized keys (lowercase, non-alphanumerics
-# dropped), never substring matches, so a label such as "Password" in an i18n
-# table or "passwordHint" is not a secret field.
-_SECRET_FIELDS = frozenset({
-    "password", "passwordhash", "passwd", "totpsecret", "twofactorsecret",
-    "2fasecret", "mfasecret", "otpsecret", "apikey", "apitoken", "accesstoken",
-    "refreshtoken", "sessiontoken", "sessionid", "authtoken", "token",
-    "cardpan", "cardnumber", "pan",
-})
-# Secrets that are a finding even on the caller's own object: no client needs to
-# read back its own password (hash) or second-factor seed. A caller's own token
-# or card number is ordinary account data and is not.
-_SELF_SECRETS = frozenset({"password", "passwordhash", "passwd", "totpsecret",
-                           "twofactorsecret", "2fasecret", "mfasecret", "otpsecret"})
-# Object keys whose scalar value names the account an object belongs to. An
-# object's own primary "id" is deliberately absent: a card or order id that
-# happens to equal another account's id names nobody. An account document is
-# still attributed, by its identifying fields (email, username) -- the only
-# shape in which its "id" would mean the account, and those fields name the
-# account by themselves.
-_OWNER_KEYS = frozenset({"userid", "owner", "ownerid", "accountid", "email",
-                         "principalid", "username"})
-# Fixed placeholder values that never carry a secret.
-_PLACEHOLDERS = frozenset({"null", "none", "nil", "undefined", "redacted", "masked",
-                           "hidden", "password", "passwordhash", "secret", "token",
-                           "changeme", "placeholder", "n/a", "na", "[redacted]",
-                           "<redacted>", "[filtered]", "filtered", "removed", "empty"})
-_MASK_RE = re.compile(r"[*\u2022\u25cf]|[xX]{4,}|^(.)\1+$")
-_MIN_SECRET_LEN = 4
-_MAX_WALK_DEPTH = 12
-_MAX_LIST_ITEMS = 1000
-
-
-def _field_key(key) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(key).lower())
-
-
-# Compound secret-like names ("<prefix>Token", "client_secret", "private-key"),
-# counted ONLY on another account's object: the last word names a credential.
-_COMPOUND_LAST = frozenset({"token", "secret", "password", "passwd", "apikey"})
-_COMPOUND_PAIRS = frozenset({("api", "key"), ("private", "key")})
-_COMPOUND_EXCLUDED = frozenset({"csrf", "xsrf"})
-_NON_SECRET_LAST = frozenset({"type", "expires", "expiry", "at", "length", "len"})
-_MIN_COMPOUND_LEN = 8
-
-
-def _key_words(key) -> list[str]:
-    """camelCase, snake_case and kebab-case key split into lowercase words."""
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(key))
-    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
-    return [w for w in re.split(r"[^A-Za-z0-9]+", text.lower()) if w]
-
-
-def _compound_secret(key, value) -> bool:
-    """A compound key whose last word names a credential, holding a value that
-    can carry one: never a csrf/xsrf token, a *_type/*_expires/*_at/*length
-    attribute, a boolean or a short enum-like value."""
-    words = _key_words(key)
-    if len(words) < 2 or _COMPOUND_EXCLUDED & set(words) or words[-1] in _NON_SECRET_LAST:
-        return False
-    if words[-1] not in _COMPOUND_LAST and tuple(words[-2:]) not in _COMPOUND_PAIRS:
-        return False
-    return (isinstance(value, str) and len(value.strip()) >= _MIN_COMPOUND_LEN
-            and _secret_value(value))
-
-
-def _secret_value(value) -> bool:
-    """True for a value that can carry a secret: a non-empty scalar that is not
-    a fixed placeholder, not masked, and not prose (a label has whitespace)."""
-    if isinstance(value, bool) or not isinstance(value, (str, int)):
-        return False
-    text = str(value).strip()
-    return (len(text) >= _MIN_SECRET_LEN and text.lower() not in _PLACEHOLDERS
-            and not _MASK_RE.search(text) and not re.search(r"\s", text))
-
-
-# Credential material recognised by value shape. A crypt/PHC hash (bcrypt,
-# argon2, pbkdf2, scrypt, sha-crypt) is a password hash under any key; a bare
-# hex or base64 digest is one only under a password-named key (a checksum,
-# etag or content hash is not); a base32 seed is a TOTP secret only under a
-# one-time-password-named key.
-_CRYPT_HASH = re.compile(
-    r"^(?:\$(?:2[abxy]?|argon2(?:id|i|d)|pbkdf2(?:-sha\d+)?|scrypt|sha(?:256|512)|[1356]|apr1|y|7)"
-    r"\$[./A-Za-z0-9$=,+-]{16,}"
-    r"|(?:pbkdf2_sha(?:1|256|512)|bcrypt(?:_sha256)?|argon2|scrypt)\$[./A-Za-z0-9$=,+-]{16,})$")
-_HEX_DIGEST = re.compile(r"^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{56}|[0-9a-fA-F]{64}"
-                         r"|[0-9a-fA-F]{96}|[0-9a-fA-F]{128})$")
-_B64_DIGEST = re.compile(r"^[A-Za-z0-9+/]{22,88}={0,2}$")
-_BASE32_SEED = re.compile(r"^[A-Z2-7]{16,64}=*$")
-_PASSWORD_WORDS = frozenset({"password", "passwd", "pwd", "pass", "passphrase", "passcode"})
-_OTP_WORDS = frozenset({"totp", "otp", "mfa", "2fa", "twofactor", "authenticator"})
-_SEED_WORDS = frozenset({"secret", "seed", "key"})
-# Words that make a key a checksum, an id or an attribute of a credential, never
-# the credential itself.
-_NOT_MATERIAL_WORDS = frozenset({
-    "checksum", "etag", "integrity", "fingerprint", "id", "uuid", "guid", "hint", "policy",
-    "type", "length", "len", "at", "expires", "expiry", "changed", "reset", "updated",
-    "strength", "rule", "rules", "required", "format", "algorithm", "algo", "version",
-    "count", "attempts", "enabled", "set", "url", "link"})
-
-
-def _credential_material(key, value) -> str:
-    """What credential material `value` under `key` is ("password hash",
-    "password digest", "TOTP secret"), or "" when it is none."""
-    if not isinstance(value, str) or isinstance(value, bool):
-        return ""
-    text = value.strip()
-    words = _key_words(key)
-    if not text or _NOT_MATERIAL_WORDS & set(words[-1:]) or not _secret_value(text):
-        return ""
-    if _CRYPT_HASH.match(text):
-        return "password hash"
-    flat = _field_key(key)
-    password_named = bool(_PASSWORD_WORDS & set(words)) or flat in {"password", "passwordhash", "passwd"}
-    if password_named and (_HEX_DIGEST.match(text) or (
-            _B64_DIGEST.match(text) and re.search(r"[0-9+/]", text) and re.search(r"[A-Z]", text)
-            and re.search(r"[a-z]", text))):
-        return "password digest"
-    if (_OTP_WORDS & set(words) or "totp" in flat or "twofactor" in flat) and (
-            words[-1] in _SEED_WORDS) and _BASE32_SEED.match(text):
-        return "TOTP secret"
-    return ""
-
-
-_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
-
-
-def _jwt_claims(value) -> dict | None:
-    """The decoded payload of a JWT string (signature not checked: anyone who
-    holds the token can read it), else None."""
-    import base64
-    if not isinstance(value, str):
-        return None
-    m = _JWT_RE.fullmatch(value.strip())
-    if not m:
-        return None
-    payload = value.strip().split(".")[1]
-    try:
-        claims = jsonlib.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    except (ValueError, TypeError):
-        return None
-    return claims if isinstance(claims, dict) else None
-
-
-def _credential_jwts(headers) -> list[tuple[str, dict]]:
-    """(header name, claims) of each JWT the request's identity credentials carry
-    (an Authorization bearer, a token cookie, an API-token header)."""
-    from harness.security import is_identity_credential_header
-    out = []
-    for name, value in (headers or {}).items():
-        if not is_identity_credential_header(name) and str(name).lower() not in ("authorization", "cookie"):
-            continue
-        for token in _JWT_RE.findall(str(value or "")):
-            claims = _jwt_claims(token)
-            if claims is not None:
-                out.append((str(name), claims))
-    return out
-
-
-def _claim_identity_keys(claims) -> set:
-    """Account keys (the self_ownership forms) a token's claims name: its email
-    and its user id, at the top level or one wrapper down ({"data": {...}})."""
-    from harness.self_ownership import _email_key
-    keys: set = set()
-    if not isinstance(claims, dict):
-        return keys
-    # A wrapped account object's own "id" names the account; a top-level "id"
-    # may be the token's own id, so only user-id claims count there.
-    docs = [(claims, ("userid", "uid", "sub", "accountid"))] + [
-        (v, ("id", "userid", "uid", "accountid")) for v in claims.values() if isinstance(v, dict)]
-    for doc, id_keys in docs:
-        for k, v in doc.items():
-            if isinstance(v, bool) or not isinstance(v, (str, int)) or not str(v).strip():
-                continue
-            fk = _field_key(k)
-            if fk in ("email", "mail") and "@" in str(v):
-                keys.add(_email_key(v))
-            elif fk in id_keys:
-                keys.add("id:" + str(v).strip())
-    return keys - {""}
-
-
-def _claim_hits(name: str, claims: dict) -> list[tuple]:
-    """(claim path, kind) of each credential secret in a token's own claims: a
-    _SELF_SECRETS claim holding a value, or credential material by shape."""
-    hits: list[tuple] = []
-
-    def walk(value, path, depth):
-        if depth > _MAX_WALK_DEPTH:
-            return
-        if isinstance(value, list):
-            for i, item in enumerate(value[:_MAX_LIST_ITEMS]):
-                walk(item, f"{path}[{i}]", depth + 1)
-        elif isinstance(value, dict):
-            for key, item in value.items():
-                kind = _credential_material(key, item) or (
-                    "credential secret" if _field_key(key) in _SELF_SECRETS and _secret_value(item) else "")
-                if kind:
-                    hits.append((f"{path}.{key}", kind))
-                if isinstance(item, (dict, list)):
-                    walk(item, f"{path}.{key}", depth + 1)
-
-    walk(claims, f"request.{name}<jwt>", 0)
-    return hits
-
-
-def _owner_keys(value) -> set:
-    from harness.self_ownership import _email_key
-    text = str(value).strip()
-    return {text, "id:" + text} | ({_email_key(value)} - {""})
-
-
-_UNREGISTERED = "unregistered-account:"
-
-
-# R11-9: the owner an anonymous read's account object is attributed to when no
-# registered session holds it (an anonymous caller owns no account).
-_ANY_ACCOUNT = "an account no session holds"
-
-
-def _exposure_hits(outcome, accounts: dict, caller_id: str, anonymous: bool = False) -> list[tuple]:
-    """(field path, owner, object path, value digest) for each unmasked secret
-    field on an object owned by exactly one identified account in `accounts`,
-    that is either another account's or a _SELF_SECRETS field of the caller's.
-    Credential material by shape (a password hash or digest under a password
-    key, a TOTP seed: _credential_material) counts on any identified account's
-    object, the caller's included, and on an account object whose email is
-    shown to differ from the caller's (an account no session is registered
-    for). A JWT value is read as its claims. Only a 2xx JSON answer is read.
-
-    `anonymous` (R11-9): the caller sent no credentials, so every account is
-    another's: an account object (it carries an owner key) that no session holds
-    counts too, for credential material and allowlisted secret fields only."""
-    import hashlib
-    if not 200 <= (outcome.status or 0) < 300:
-        return []
-    try:
-        doc = jsonlib.loads(outcome.body or "")
-    except ValueError:
-        return []
-    hits: list[tuple] = []
-
-    def walk(value, path, owner, object_path, depth):
-        if depth > _MAX_WALK_DEPTH:
-            return
-        if isinstance(value, list):
-            for i, item in enumerate(value[:_MAX_LIST_ITEMS]):
-                # A list member is its own object: it never inherits its wrapper's owner.
-                walk(item, f"{path}[{i}]", "", "", depth + 1)
-            return
-        if not isinstance(value, dict):
-            return
-        ids = [v for k, v in value.items() if _field_key(k) in _OWNER_KEYS
-               and isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip()]
-        if ids:
-            keys = set().union(*(_owner_keys(v) for v in ids))
-            owners = {pid for pid, account in accounts.items() if keys & account}
-            # Ambiguous or unknown owner: this object and its children name nobody.
-            owner = next(iter(owners)) if len(owners) == 1 else ""
-            emails = {k for k in keys if k.startswith("email:")}
-            mine = {k for k in accounts.get(caller_id, ()) if str(k).startswith("email:")}
-            if not owners and emails and mine and not emails & mine:
-                # An account object whose email is not the caller's: another
-                # account, though no session is registered for it.
-                owner = _UNREGISTERED + sorted(emails)[0].split(":", 1)[1]
-            elif anonymous and not owner:
-                owner = _ANY_ACCOUNT
-            object_path = path
-        for key, item in value.items():
-            field = _field_key(key)
-            claims = _jwt_claims(item)
-            if claims is not None:
-                walk(claims, f"{path}.{key}<jwt>", owner, object_path, depth + 1)
-            material = bool(_credential_material(key, item))
-            unregistered = owner.startswith(_UNREGISTERED)
-            exact = (field in _SECRET_FIELDS and _secret_value(item)
-                     and ((owner != caller_id and not unregistered) or field in _SELF_SECRETS))
-            # A compound name counts only on a registered other account's object.
-            if owner and (material or exact or (owner != caller_id and not unregistered
-                                                and owner != _ANY_ACCOUNT
-                                                and _compound_secret(key, item))):
-                digest = hashlib.sha256(str(item).encode()).hexdigest()[:16]
-                hits.append((f"{path}.{key}", owner, object_path, digest))
-            if isinstance(item, (dict, list)):
-                walk(item, f"{path}.{key}", owner, object_path, depth + 1)
-
-    walk(doc, "$", "", "", 0)
-    return hits
-
-
-def _json_docs(text):
-    """The JSON value in `text`: the whole text, else the first object or list
-    embedded in it (an evidence excerpt with a prefix). None when there is none."""
-    text = text or ""
-    if not text.strip():
-        return None
-    try:
-        return jsonlib.loads(text)
-    except ValueError:
-        pass
-    starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
-    if not starts:
-        return None
-    try:
-        return jsonlib.JSONDecoder().raw_decode(text, min(starts))[0]
-    except ValueError:
-        return None
-
-
-def exposure_fields(text) -> list[str]:
-    """Paths of every allowlisted credential-secret field (_SECRET_FIELDS) that
-    holds an unmasked value (_secret_value) in a JSON text. Ownership is not
-    decided here -- this is the routing signal, never a confirmation."""
-    doc = _json_docs(text)
-    found: list[str] = []
-
-    def walk(value, path, depth):
-        if depth > _MAX_WALK_DEPTH or len(found) >= 50:
-            return
-        if isinstance(value, list):
-            for i, item in enumerate(value[:_MAX_LIST_ITEMS]):
-                walk(item, f"{path}[{i}]", depth + 1)
-        elif isinstance(value, dict):
-            for key, item in value.items():
-                if ((_field_key(key) in _SECRET_FIELDS and _secret_value(item))
-                        or _compound_secret(key, item) or _credential_material(key, item)):
-                    found.append(f"{path}.{key}")
-                claims = _jwt_claims(item)
-                if claims is not None:
-                    walk(claims, f"{path}.{key}<jwt>", depth + 1)
-                if isinstance(item, (dict, list)):
-                    walk(item, f"{path}.{key}", depth + 1)
-
-    if isinstance(doc, (dict, list)):
-        walk(doc, "$", 0)
-    return found
-
-
-def exposure_evidence(finding, exchange) -> list[str]:
-    """Allowlisted secret fields a finding's captured GET carries in a 2xx (or
-    unrecorded-status) response body or in the finding's own evidence body.
-    Empty for any other method: the exposure check replays a GET only."""
-    if exchange is None or (getattr(exchange, "method", "") or "GET").upper() != "GET":
-        return []
-    status = getattr(exchange, "response_status", None)
-    found = []
-    if status is None or 200 <= status < 300:
-        found = exposure_fields(getattr(exchange, "response_body", "") or "")
-    return found or exposure_fields(getattr(finding, "evidence", "") or "")
-
 
 @dataclass
 class ApiSecurityTestResult:
@@ -450,20 +104,23 @@ def _incomplete(test_name: str, kind: str, detail: str, guardrail=None) -> ApiSe
                                  guardrail=guardrail)
 
 
-def _probe_values(value: Any, _depth: int = 0) -> list:
-    """Every value the probe field holds in a parsed JSON value (objects nest
-    under wrapper keys and lists)."""
+def field_values(value: Any, field: str, _depth: int = 0) -> list:
+    """Every value `field` holds in parsed JSON (nested too); plane_observations uses it."""
     if _depth > 8:
         return []
     out = []
     if isinstance(value, dict):
-        if _MASS_ASSIGNMENT_PROBE_FIELD in value:
-            out.append(value[_MASS_ASSIGNMENT_PROBE_FIELD])
+        if field in value:
+            out.append(value[field])
         value = list(value.values())
     if isinstance(value, list):
         for v in value:
-            out += _probe_values(v, _depth + 1)
+            out += field_values(v, field, _depth + 1)
     return out
+
+
+def _probe_values(value: Any) -> list:
+    return field_values(value, _MASS_ASSIGNMENT_PROBE_FIELD)
 
 
 def _holds(values: list, submitted: bool) -> bool:
@@ -545,7 +202,7 @@ class ApiSecurityValidator(Validator):
         return super().applies(finding, exchange) or bool(exposure_evidence(finding, exchange))
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: the label half of applies(). A finding routed here by response
+        """The label half of applies(). A finding routed here by response
         evidence alone is bound only by the exposure result's own mechanism
         (data exposure; access control when another account's object leaked)."""
         return Validator.applies(self, finding, exchange)
@@ -581,12 +238,12 @@ class ApiSecurityValidator(Validator):
         )
 
     async def _mass_assignment_from_read(self, finding: Finding, exchange: HttpExchange):
-        """R11-6 (b): an update with no captured body (or only the crawler's guess)
+        """An update with no captured body (or only the crawler's guess)
         is probed by the sequence leg with a body built from the object's own read
         (settable fields only, snapshot restored and verified)."""
-        from .sequence_validator import SequenceValidator
-        seq = SequenceValidator(allowed_hosts=list(getattr(self, "allowed_hosts", None) or []),
-                                timeout=getattr(self, "timeout", 10.0))
+        seq = _build_validator("sequence", run_context=self.run_context,
+                              allowed_hosts=list(getattr(self, "allowed_hosts", None) or []),
+                              timeout=getattr(self, "timeout", 10.0))
         res = await seq.validate_from_read(exchange)
         res.validator = self.get_name()
         res.finding_class = finding.vulnerability_class
@@ -602,7 +259,7 @@ class ApiSecurityValidator(Validator):
         if "versioning" in fc or "inventory" in fc:
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary="Whether an endpoint looks deprecated or internal is judgment -- not "
                         "mechanically confirmable by resending a request. Needs manual review.",
                 evidence="", raw_output="[]")
@@ -615,7 +272,7 @@ class ApiSecurityValidator(Validator):
         try:
             if (exchange.method.upper() in ("POST", "PUT", "PATCH") and exchange.request_body
                     and not request_body_is_placeholder(exchange)):
-                # R11-6: a harness-guessed placeholder body is never sent as the
+                # A harness-guessed placeholder body is never sent as the
                 # write: it holds none of the endpoint's real fields.
                 result = await self._probe_mass_assignment(exchange, finding)
                 if result is not None:
@@ -628,7 +285,7 @@ class ApiSecurityValidator(Validator):
             if not tests:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="Neither mass-assignment (needs a JSON POST/PUT/PATCH body) nor "
                             "unbounded-limit (needs a limit/count/page_size-style parameter) "
                             "checks applied to this exchange",
@@ -672,17 +329,23 @@ class ApiSecurityValidator(Validator):
             else:
                 status, confidence = "not_confirmed", 0.2
             held = next((g for g in (guardrails.Guardrail.from_dict(t.guardrail) for t in tests) if g), None)
-            if held and (vulnerable or candidate_tests):   # G2b: a partial run names the held probe
+            if held and (vulnerable or candidate_tests):   # a partial run names the held probe
                 summary_parts.append(f"(a probe a guardrail ({held.code}) held was not tested)")
-            return ValidationResult(self.get_name(), status, finding.vulnerability_class, confidence=confidence,
-                                    confirmed=vulnerable, summary=" ".join(summary_parts),
-                                    evidence=self._build_evidence(tests), raw_output=self._build_raw_output(tests),
-                                    guardrail=held.to_dict() if held else None)
-        except Exception as e:
+            return ValidationResult(
+                validator=self.get_name(),
+                status=status,
+                finding_class=finding.vulnerability_class,
+                confidence=confidence,
+                summary=" ".join(summary_parts),
+                evidence=self._build_evidence(tests),
+                raw_output=self._build_raw_output(tests),
+                guardrail=held.to_dict() if held else None,
+            )
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"API security validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"API security validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -693,41 +356,40 @@ class ApiSecurityValidator(Validator):
         object for a secret about the caller itself (_SELF_SECRETS). Two replays as
         the caller (baseline, attack) must show the same value, so a per-response
         nonce is never a stored secret; an anonymous replay is the control."""
-        from harness.run_context import TypedRequest, current_run_context
+        from harness.run_context import TypedRequest
         from harness.security import is_identity_credential_header
         from .cross_identity_validator import (CrossIdentityValidator, _auth_signature,
                                                 _principal_for, _source_identity)
 
         def result(status, summary, evidence="", limitation="", other_account=False, guardrail=None):
-            # R11-1: what an exposure proof proves -- a data exposure, plus an
+            # What an exposure proof proves -- a data exposure, plus an
             # object-level access-control break when the secret is another account's.
             proves = ("excessive data exposure", "info_disclosure") + (
                 ("idor",) if other_account else ())
             return ValidationResult(self.get_name(), status, finding.vulnerability_class,
-                                    confirmed=status == "confirmed",
                                     confidence=0.9 if status == "confirmed" else 0.0,
                                     summary=summary, evidence=evidence, limitation=limitation, guardrail=guardrail,
                                     mechanism_classes=proves if status == "confirmed" else ())
 
         if (exchange.method or "GET").upper() != "GET":
             return result("skipped", "Sensitive-field exposure is checked on a captured GET only")
-        run = self.run_context or current_run_context()
+        run = self.run_context
         if run is None:
             return result("skipped", "Sensitive-field exposure needs a run with registered sessions")
-        cross = CrossIdentityValidator(run_context=run)
+        cross = _build_validator("cross_identity", run_context=run, allowed_hosts=[])
         identities = cross._run_identities(urlparse(exchange.url).hostname or "")
         signature = _auth_signature(exchange.request_headers)
         source = _source_identity(identities, signature)
         token_bound = False
         if source is None and signature:
-            # R11-6: credentials not byte-equal to a session's (server cookies added,
+            # Credentials not byte-equal to a session's (server cookies added,
             # or a token from before a refresh) but carrying a token the run issued
             # to exactly one identity: the capture is that identity's request.
             from harness import run_tokens
             source = run_tokens.issued_identity(identities, exchange.request_headers,
                                                 getattr(run, "sessions", None))
             token_bound = source is not None
-        # R11-9 (owner decision 2026-11-19): a capture with no credentials at all is
+        # A capture with no credentials at all is
         # an anonymous caller's read. It proves a data exposure only: no owner is
         # compared (BOLA/BFLA stays authz.owners-bound) and no missing-auth claim
         # is made (that stays authz.protected_paths-bound).
@@ -849,7 +511,7 @@ class ApiSecurityValidator(Validator):
             found = access_matrix.expectation_for(
                 None, urlparse(exchange.url).netloc, getattr(caller, "role", "") or "",
                 shape[0], shape[1], principal_id=str(caller.id))
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("access-matrix lookup failed", exc_info=True)
             return None
         return found if found and found.get("answer") == "allowed" else None
@@ -878,7 +540,7 @@ class ApiSecurityValidator(Validator):
     def _captured_create(exchange: HttpExchange) -> bool:
         """A POST to a collection that the capture shows created an object (201
         Created, or a Location header): replaying it creates another one."""
-        from .write_integrity_validator import _is_create
+        from .write_integrity_support import _is_create
         if not _is_create(exchange):
             return False
         headers = {str(k).lower() for k in (exchange.response_headers or {})}
@@ -890,18 +552,15 @@ class ApiSecurityValidator(Validator):
         create with the canonical privileged fields (role/isAdmin/...), each read
         back and deleted again under its restore rule. A create this harness
         cannot undo is not sent here."""
-        from harness.run_context import current_run_context
         from .write_integrity_validator import MASS_ASSIGNMENT_CREATE, WriteIntegrityValidator
         name = "Mass Assignment Probe"
-        run = self.run_context or current_run_context()
+        run = self.run_context
         if run is None:
             return _incomplete(name, "blocked", "A replayed create needs a run (sessions, change "
                                                 "log, restore); nothing was written")
-        wi_cfg = ((getattr(run, "config", None) or {}).get("validators") or {}).get("write_integrity") or {}
-        leg = WriteIntegrityValidator(
-            allowed_hosts=[urlparse(exchange.url).hostname or ""], run_context=run,
-            restore_routes=wi_cfg.get("restore_routes") or (),
-            allow_writes=bool(run.gate.config.allow_mutating_replay))
+        leg = _build_validator("write_integrity", run_context=run,
+                              allowed_hosts=[urlparse(exchange.url).hostname or ""],
+                              allow_writes=bool(run.gate.config.allow_mutating_replay))
         probe = (finding.model_copy(update={"vulnerability_class": MASS_ASSIGNMENT_CREATE})
                  if finding is not None and hasattr(finding, "model_copy") else None)
         if probe is None:
@@ -945,7 +604,7 @@ class ApiSecurityValidator(Validator):
         unread = ""  # L4: an accepted write's read-back that got no response
         try:
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(),
+                self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
@@ -958,12 +617,12 @@ class ApiSecurityValidator(Validator):
                 submitted = not (before is not None and _holds(before, True))
                 probed_body = dict(body)
                 probed_body[_MASS_ASSIGNMENT_PROBE_FIELD] = submitted
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 response = await client.request(
                     exchange.method, url,
                     headers=headers, content=jsonlib.dumps(probed_body),
                 )
-                # R18: an echo is not persistence (a 400 that names the field to
+                # An echo is not persistence (a 400 that names the field to
                 # reject it echoes it too). Only an accepted write is re-read,
                 # with an independent GET of the object that was baselined.
                 if 200 <= response.status_code < 300:
@@ -979,14 +638,14 @@ class ApiSecurityValidator(Validator):
             return _incomplete("Mass Assignment Probe", "blocked",
                                f"Write not sent: refused by the safety gate ({e.decision.reason})",
                                guardrails.from_authorization(e.decision))
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Mass assignment probe failed: {e}")
             return _incomplete("Mass Assignment Probe", "error",
                                f"Write got no response: {type(e).__name__}: {e}")
 
         try:
             resp_json = response.json()
-        except Exception:
+        except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
         field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(submitted)
@@ -1078,18 +737,18 @@ class ApiSecurityValidator(Validator):
         headers["User-Agent"] = self.user_agent
         try:
             from harness import global_throttle
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             got = await client.request("GET", url, headers=headers)
         except SafetyGateBlocked as e:
             return None, f"(GET blocked by safety gate: {e.decision.reason})", False
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Mass assignment state read failed: {e}")
             return None, f"(GET {url} failed: {type(e).__name__}: {e})", False
         if not 200 <= got.status_code < 300:   # FIX-429: a rate limiter's answer is no answer
             return None, f"(GET {url} -> status {got.status_code})", not throttled(got.status_code)
         try:
             return got.json(), "", True
-        except Exception:
+        except Exception:  # boundary: returns a 'no JSON' note; incomplete, not negative
             return None, f"(GET {url} returned no JSON)", True
 
     async def _probe_unbounded_limit(self, exchange: HttpExchange) -> ApiSecurityTestResult | None:
@@ -1102,14 +761,14 @@ class ApiSecurityValidator(Validator):
         probe_url = _limit_url(parsed, qs, limit_param, _HUGE_LIMIT)
         small = small_note = None
         try:
-            # I05: the gated client, like the mass-assignment probe, so inside an
+            # The gated client, like the mass-assignment probe, so inside an
             # entered run this probe spends that run (budget, scope, cancellation, TLS).
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(),
+                self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 response = await client.request(
                     "GET", probe_url,  # pagination is inherently a read operation; never replay the captured method
                     headers={"User-Agent": self.user_agent},
@@ -1120,19 +779,19 @@ class ApiSecurityValidator(Validator):
                     # L5: the control. A list that follows the client's limit
                     # shrinks to at most _SMALL_LIMIT items when that is asked for.
                     try:
-                        await global_throttle.acquire()
+                        await global_throttle.acquire(self.run_context)
                         small = await client.request(
                             "GET", _limit_url(parsed, qs, limit_param, _SMALL_LIMIT),
                             headers={"User-Agent": self.user_agent})
                     except SafetyGateBlocked as e:
                         small_note = f"refused by the safety gate ({e.decision.reason})"
-                    except Exception as e:
+                    except Exception as e:  # boundary: the note is reported with the probe
                         small_note = f"{type(e).__name__}: {e}"
         except SafetyGateBlocked as e:
             return _incomplete("Unbounded Limit Probe", "blocked",
                                f"{limit_param}={_HUGE_LIMIT} not sent: refused by the safety gate "
                                f"({e.decision.reason})", guardrails.from_authorization(e.decision))
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Unbounded limit probe failed: {e}")
             return _incomplete("Unbounded Limit Probe", "error",
                                f"{limit_param}={_HUGE_LIMIT} got no response: {type(e).__name__}: {e}")

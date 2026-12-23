@@ -1,4 +1,4 @@
-"""Tests for testing/config_manifest.py (NC-3, R14 residual). Offline, read-only.
+"""Tests for testing/config_manifest.py. Offline, read-only.
 
 The load-bearing test regenerates the safety-defaults manifest from the live
 harness/config.yaml and asserts it matches the committed snapshot -- so a silent

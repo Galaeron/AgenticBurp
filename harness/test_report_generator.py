@@ -24,7 +24,7 @@ def sample(url="https://example.com/api/x", vulnerability_class="sqli", severity
 
 class TestConfidenceAndBasisLabels(unittest.TestCase):
     def test_model_score_is_not_worded_as_a_probability(self):
-        # EFF-4: confidence is uncalibrated, so it never reads as a likelihood.
+        # Confidence is uncalibrated, so it never reads as a likelihood.
         for score in (0.95, 0.7, 0.4, 0.1):
             text = _model_score(score)
             self.assertEqual(text, f"{score:.2f} (uncalibrated, not a probability)")
@@ -40,7 +40,7 @@ class TestConfidenceAndBasisLabels(unittest.TestCase):
 
 
 class TestEvidenceTierIsThePrimarySignal(unittest.TestCase):
-    """EFF-4 (S): each finding's status block leads with the evidence tier and shows
+    """Each finding's status block leads with the evidence tier and shows
     confidence only as an uncalibrated model score, never as a probability."""
 
     _PROBABILITY = re.compile(r"(?i)\d(?:\.\d+)?\s*\((?:very likely|likely|possible|speculative)\)"
@@ -81,7 +81,7 @@ class TestReportStructure(unittest.TestCase):
         report = generate_markdown_report("example.com", findings)
         self.assertNotIn("Steps to reproduce:** Rotate the signing key", report)
         self.assertIn("Fix note (from the detector):** Rotate the signing key", report)
-        # HU-2 (c): with no recorded send, say so -- never a generic replay hint
+        # With no recorded send, say so -- never a generic replay hint
         self.assertIn("**Steps to reproduce:** no reproducible request recorded.", report)
         self.assertNotIn("replay the exact captured request", report)
 
@@ -144,14 +144,14 @@ class TestReportStructure(unittest.TestCase):
         self.assertIn("✅ CONFIRMED", report)
 
     def test_suspected_status_badge_present(self):
-        # W-7: an open unconfirmed hypothesis renders as SUSPECTED, not a bare
+        # An open unconfirmed hypothesis renders as SUSPECTED, not a bare
         # "UNCONFIRMED" -- distinct from a demoted LEAD.
         findings = [sample(confirmed=False)]
         report = generate_markdown_report("example.com", findings)
         self.assertIn("❓ SUSPECTED", report)
 
     def test_lead_status_badge_present(self):
-        # W-7: an unconfirmed finding a reliable leg refuted renders as LEAD.
+        # An unconfirmed finding a reliable leg refuted renders as LEAD.
         f = sample(confirmed=False)
         f["review_verdict"] = "unconfirmed_hypothesis"
         report = generate_markdown_report("example.com", [f])
@@ -210,7 +210,7 @@ class TestReportStructure(unittest.TestCase):
         import sys
         sys.path.insert(0, ".")
         from harness.categories import CANONICAL_CATEGORIES
-        from harness.report_generator import _REMEDIATION_HINTS
+        from harness.writeups import _REMEDIATION_HINTS
         missing = [c for c in CANONICAL_CATEGORIES if c not in _REMEDIATION_HINTS and c != "ai_llm" and c != "anomaly"]
         self.assertEqual(missing, [], f"Categories with no remediation guidance: {missing}")
 
@@ -458,7 +458,7 @@ class TestDuplicateCollapse(unittest.TestCase):
 
 
 class MarkdownRedactionTests(unittest.TestCase):
-    """R03: the Markdown report path shares no redaction with the structured
+    """The Markdown report path shares no redaction with the structured
     issue-export path (issues.redact/redact_url) -- a captured secret quoted
     into url/summary/evidence/suggested_test survived here even though the
     separate JSON export already masked it."""

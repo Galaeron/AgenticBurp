@@ -86,7 +86,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(cell.status, CellStatus.DETECTED)
 
     def test_reviewer_repro_report_audited_distinguishes_executed_from_attributed(self):
-        """R01/R07: CoverageTracker.report()["audited"] is coverage_summary.py's
+        """CoverageTracker.report()["audited"] is coverage_summary.py's
         real production consumer -- an agent-attributed CONFIRMED (no leg ran)
         counts as inferred there, while a real recorded leg execution counts
         as executed, even though both show CONFIRMED in the coarser top-level
@@ -107,7 +107,7 @@ class BuildTests(unittest.TestCase):
 
     def test_execution_event_marks_not_detected(self):
         """A REAL recorded leg execution with a not_detected outcome marks the
-        cell not_detected (R01: only actual executions, never inference)."""
+        cell not_detected (only actual executions, never inference)."""
         st = _state_with([
             ("GET", "/api/tickets/{id}", {"reachable_roles": ["user"]}),
         ])
@@ -132,7 +132,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(cell.status, CellStatus.CONFIRMED)
 
     def test_no_execution_events_never_invents_not_detected(self):
-        """R01 NEGATIVE CONTROL: an endpoint the worklist investigated, with NO
+        """NEGATIVE CONTROL: an endpoint the worklist investigated, with NO
         recorded leg execution, must NOT be marked not_detected. It is skipped
         with an explicit "attempt not tracked" reason -- never inferred as tested."""
         st = _state_with([
@@ -148,7 +148,7 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(any("attempt not tracked" in r for r in skipped_reasons))
 
     def test_summary_excludes_skipped_and_error_from_tested(self):
-        """R02: skipped/error/pending/running never count as tested/attempted."""
+        """skipped/error/pending/running never count as tested/attempted."""
         st = _state_with([
             ("GET", "/api/tickets/{id}", {"reachable_roles": ["user"]}),
             ("POST", "/api/search", {"reachable_roles": ["user"]}),
@@ -279,7 +279,7 @@ class DriveLegsTests(unittest.TestCase):
 
 
 class PrincipalIdentityTests(unittest.TestCase):
-    """R02: two same-role principals + anonymous stay THREE distinct coverage
+    """Two same-role principals + anonymous stay THREE distinct coverage
     identities -- role no longer collapses Alice and Bob into one column."""
 
     def test_same_role_principals_are_distinct_identities(self):
@@ -320,7 +320,7 @@ class PrincipalIdentityTests(unittest.TestCase):
 
 
 class CasesDrivenTests(unittest.TestCase):
-    """T05: case-granular driving -- fan a parameter leg out over the endpoint's
+    """case-granular driving -- fan a parameter leg out over the endpoint's
     real inputs, drive per case, and keep un-run siblings honestly pending."""
 
     def _state(self):
@@ -387,7 +387,7 @@ class CasesDrivenTests(unittest.TestCase):
         self.assertNotIn(("WSTG-INJT-05", "sort"), nt)
 
     def test_control_request_level_confirm_does_not_credit_parameter_siblings(self):
-        """Control (R01): a leg that cannot test one input (NoSQL injection) is still
+        """Control: a leg that cannot test one input (NoSQL injection) is still
         driven once on the request-level case; its confirm marks the cell as RISK
         but the parameter inputs stay inconclusive (untested), as before."""
         import asyncio
@@ -471,7 +471,7 @@ class CasesDrivenTests(unittest.TestCase):
         self.assertIn(("POST /api/search", "WSTG-INJT-05.6", "sort"), nt)
 
     def test_failing_callback_is_recorded_as_error_and_consumes_budget(self):
-        # R05: a raising callback must be recorded ERROR (visible) and the budget must
+        # A raising callback must be recorded ERROR (visible) and the budget must
         # bound DISPATCH ATTEMPTS -- budget=1 permits exactly one attempt.
         import asyncio
         st = self._state()
@@ -493,7 +493,7 @@ class CasesDrivenTests(unittest.TestCase):
         self.assertEqual(t.matrix.case_summary()["error"], 1 + calls["passive"])  # every failure is visible
 
     def test_none_result_is_inconclusive_not_silent(self):
-        # R05: a callback that returns None is recorded INCONCLUSIVE (dispatched, no
+        # A callback that returns None is recorded INCONCLUSIVE (dispatched, no
         # usable send) -- distinct from an untested case, never silently dropped.
         import asyncio
         st = self._state()

@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F (I10), finding R11: a leg that was blocked, skipped or
+"""A leg that was blocked, skipped or
 gave no verdict is untested coverage; only an executed negative satisfies it.
 
 Drives the production coverage driver (``build_coverage_driven``, and
@@ -20,6 +20,10 @@ from harness import cache, store
 from harness.models import Finding
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange
+from harness.testing_fixtures.fake_run import PERMISSIVE_GATE, enclosed_case, run_for
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 ORIGIN = "http://shop.invalid"
 
@@ -35,9 +39,9 @@ def _brief(report):
                                        "skipped", "confirmed", "error", "legs_driven")}
 
 
-# ------------------------------------------------------------------ R11
-class CoverageBlockedLegTests(unittest.TestCase):
-    """R11: only an executed negative satisfies tested coverage."""
+# ----------------------------------------------------------------
+class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
+    """Only an executed negative satisfies tested coverage."""
 
     def _state(self):
         return SimpleNamespace(endpoints={"POST /search": SimpleNamespace(
@@ -69,8 +73,13 @@ class CoverageBlockedLegTests(unittest.TestCase):
         ex = _exchange(ORIGIN + "/search", {"Content-Type": "application/x-www-form-urlencoded"})
         ex.method, ex.request_body = "POST", "q=test"
 
+        # The leg's run is the engagement's: its gate is the configured one.
+        from harness.safety_gate import get_default_gate
+        from harness.testing_fixtures.fake_run import run_for
+        run = run_for(self, ["shop.invalid"], gate=get_default_gate())
+
         async def make():
-            return await SqlmapValidator(allowed_hosts=["shop.invalid"]).validate(
+            return await SqlmapValidator(allowed_hosts=["shop.invalid"], run_context=run).validate(
                 _finding("sqli"), ex)
         return make
 
@@ -95,7 +104,7 @@ class CoverageBlockedLegTests(unittest.TestCase):
         from harness.validators.base import ValidationResult
 
         async def make():
-            return ValidationResult("sqlmap", "confirmed", "sqli", confirmed=True)
+            return ValidationResult("sqlmap", "confirmed", "sqli")
         report, _ = self._drive(make)
         self.assertEqual((report["tested"], report["confirmed"]), (1, 1), _brief(report))
 
@@ -129,12 +138,12 @@ class CoverageBlockedLegTests(unittest.TestCase):
 
     def test_fault_injection_projecting_blocked_as_negative_is_detected(self):
         """Fault injection: the old projection (anything unmapped is a negative)."""
-        from harness import coverage_tracker
+        from harness import coverage_tracker_tables
         from harness.coverage_model import CellStatus
         legacy = {"confirmed": CellStatus.CONFIRMED, "not_confirmed": CellStatus.NOT_DETECTED,
                   "skipped": CellStatus.SKIPPED, "error": CellStatus.ERROR}
-        with patch.object(coverage_tracker, "_LEG_STATUS", legacy), \
-                patch.object(coverage_tracker, "_LEG_STATUS_UNKNOWN", CellStatus.NOT_DETECTED):
+        with patch.object(coverage_tracker_tables, "_LEG_STATUS", legacy), \
+                patch.object(coverage_tracker_tables, "_LEG_STATUS_UNKNOWN", CellStatus.NOT_DETECTED):
             report, results = self._drive(self._sqlmap_blocked())
         self.assertEqual([r.status for r in results], ["blocked"])
         self.assertEqual(report["tested"], 1,
@@ -142,8 +151,8 @@ class CoverageBlockedLegTests(unittest.TestCase):
                          "tested -- the guard test is vacuous: " + str(_brief(report)))
 
 
-class CoverageBlockedEngagementTests(unittest.TestCase):
-    """R11 through the production caller: investigate_engagement drives the legs."""
+class CoverageBlockedEngagementTests(_RunCase, unittest.TestCase):
+    """The executed-negative rule through the production caller: investigate_engagement drives the legs."""
 
     @classmethod
     def setUpClass(cls):
@@ -168,10 +177,9 @@ class CoverageBlockedEngagementTests(unittest.TestCase):
         orch.engagement_coverage_drive = True
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
+        smoke._target(self, False)
         with patch("harness.engagement_builder.build_engagement",
                    side_effect=smoke._canned_engagement), \
-                patch("httpx.AsyncClient.get", new_callable=AsyncMock,
-                      side_effect=smoke._responder(False)), \
                 patch.object(JwtForgeValidator, "validate", leg):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0))
@@ -189,8 +197,8 @@ class CoverageBlockedEngagementTests(unittest.TestCase):
 
 
 
-class CoverageSharedAuthLegEngagementTests(unittest.TestCase):
-    """WG-2 (3) through the production caller: investigate_engagement's real
+class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
+    """The shared auth row through the production caller: investigate_engagement's real
     ``_run_leg_core`` hands a shared ``auth`` row its ``leg_class``, so a driven
     IDNT-04 / ATHN-11 cell on a login endpoint reaches auth_sequence's real
     sub-check dispatch instead of the "no auth_sequence check applies" skip.
@@ -244,7 +252,7 @@ class CoverageSharedAuthLegEngagementTests(unittest.TestCase):
             async def _stub(self_, exchange, **_kw):
                 reached.append(name)
                 return ValidationResult("auth_sequence", "not_confirmed", fc, confidence=0.0,
-                                        confirmed=False, summary=f"stub {name} check ran")
+                                        summary=f"stub {name} check ran")
             return _stub
 
         real_pending = CoverageTracker.pending_leg_cells
@@ -253,16 +261,16 @@ class CoverageSharedAuthLegEngagementTests(unittest.TestCase):
             return [c for c in real_pending(self_, driveable) if c[2].confirmation == "auth_sequence"]
 
         orch = Orchestrator(smoke._test_config())
+        # The engagement's run. Its gate allows mutating replay: the login sub-checks
+        # replay POSTs, which a gate built from this config (no mutating replay) refuses.
+        run = run_for(self, ["localhost"], gate_config=PERMISSIVE_GATE)
         orch.engagement_coverage_drive = True
         orch.engagement_coverage_case_drive = False
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
-        gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=True))
+        smoke._target(self, False)
         with (patch("harness.engagement_builder.build_engagement", side_effect=canned),
-              patch("httpx.AsyncClient.get", new_callable=AsyncMock,
-                    side_effect=smoke._responder(False)),
               patch.object(CoverageTracker, "pending_leg_cells", auth_only),
-              patch.object(asv, "get_default_gate", return_value=gate),
               patch.object(asv.AuthSequenceValidator, "_check_username_enum",
                            sub_check("enum", "username_enumeration")),
               patch.object(asv.AuthSequenceValidator, "_check_weak_password",
@@ -274,7 +282,8 @@ class CoverageSharedAuthLegEngagementTests(unittest.TestCase):
               patch.object(asv.AuthSequenceValidator, "_check_logout_invalidation",
                            sub_check("logout", "session_timeout"))):
             result = asyncio.run(orch.investigate_engagement(
-                smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0))
+                smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0,
+                run_context=run))
         coverage = result.get("coverage") or {}
         return coverage, reached
 

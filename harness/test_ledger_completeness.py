@@ -1,12 +1,11 @@
-"""Tests for the ledger reproducibility assessment (P0-6 / R10; FR-2 / F03).
+"""Tests for the ledger reproducibility assessment.
 
 `complete` (a verdict was reached) is deliberately separate from whether a tester
-can independently reproduce a finding. FR-2 tightened `resolvable` further: it now
+can independently reproduce a finding. `resolvable`
 requires a REAL, content-addressed, hash-verified blob for BOTH the request and the
 response (harness.store.evidence_blob_resolves) -- a nonempty `request`/`response`
 STRING like a bare URL or "HTTP 200" is a human-readable reference, not reproducible
-evidence, and is no longer sufficient by itself (that was the old, honestly-wrong
-P0-6 behavior this file used to assert). These tests exercise the `completeness`
+evidence, and is not sufficient by itself. These tests exercise the `completeness`
 block reconstruct() returns: a blob-backed EXECUTION is resolvable; a status-only /
 string-only EXECUTION, a mixed one (one blob present, one absent), a verdict with no
 execution, and an execution with an empty response capture are all honestly reported
@@ -54,8 +53,8 @@ class ResolvableTests(unittest.TestCase):
         store._DB_PATH = self._orig
 
     def test_execution_with_verified_blobs_is_resolvable(self):
-        # FR-2 positive case: both request and response were actually stored,
-        # content-addressed, and hash-verify -- this is what "resolvable" now means.
+        # Positive case: both request and response were actually stored,
+        # content-addressed, and hash-verify -- this is what "resolvable" means.
         req_hash = store.put_evidence_blob(b'{"method":"GET","url":"http://a.test/x"}')
         resp_hash = store.put_evidence_blob(b'{"status":200,"body":"other-user data"}')
         led = _ledger_with(
@@ -73,9 +72,9 @@ class ResolvableTests(unittest.TestCase):
         self.assertEqual(c["missing"], [])
 
     def test_status_only_string_reference_is_not_resolvable(self):
-        # FR-2 (F03) -- the defect this backlog item fixes: "GET /x" and
+        # "GET /x" and
         # "HTTP 200 other-user data" are just strings, no blob was ever hashed or
-        # stored, so this must NOT read as resolvable (the old, wrong behavior).
+        # stored, so this must NOT read as resolvable.
         led = _ledger_with(
             (EventType.HYPOTHESIS, "suspected idor", {}),
             (EventType.EXECUTION, "ok: GET /x", {"request": "GET http://a.test/x",
@@ -92,7 +91,7 @@ class ResolvableTests(unittest.TestCase):
             c["missing"])
 
     def test_mixed_request_blob_present_response_blob_absent_is_not_resolvable(self):
-        # MIXED case from the FR-2 acceptance criteria: one side is real,
+        # MIXED case: one side is real,
         # hash-verified evidence, the other is only ever a reference -- still not
         # resolvable, because reproduction needs BOTH halves of the exchange.
         req_hash = store.put_evidence_blob(b'{"method":"GET","url":"http://a.test/x"}')
@@ -109,7 +108,7 @@ class ResolvableTests(unittest.TestCase):
         self.assertIn("no response blob recorded -- reference only", c["missing"])
 
     def test_negative_control_deleting_the_stored_blob_flips_resolvable_to_false(self):
-        # THE negative control FR-2 requires: prove resolvability is storage-backed,
+        # THE negative control: prove resolvability is storage-backed,
         # not a nonempty-string illusion, by taking an otherwise-resolvable record
         # and deleting its stored blob out from under it.
         req_hash = store.put_evidence_blob(b'{"method":"GET","url":"http://a.test/x"}')
@@ -160,9 +159,8 @@ class ResolvableTests(unittest.TestCase):
         self.assertIn("execution recorded but the response capture is empty", c["missing"])
 
     def test_no_conclusion_is_reported_missing(self):
-        # FLIPPED under FR-2: this used to assert `resolvable` True purely because
-        # the legacy request/response STRINGS were nonempty -- exactly the illusion
-        # F03 identified. No blob was ever stored here, so it now honestly reads
+        # Nonempty legacy request/response STRINGS alone do not make it
+        # `resolvable`. No blob was ever stored here, so it honestly reads
         # NOT resolvable; the missing-verdict reason is still reported independently.
         led = _ledger_with(
             (EventType.EXECUTION, "ok", {"request": "GET http://a.test/x", "response": "HTTP 200"}),
@@ -195,8 +193,8 @@ class PersistedCompletenessTests(unittest.TestCase):
         self.assertFalse(recon["completeness"]["has_execution"])
 
     def test_full_chain_persists_and_is_resolvable(self):
-        # FLIPPED under FR-2: previously "resolvable" here came from the legacy
-        # request/response STRINGS alone. Now the positive persisted case must
+        # The legacy request/response STRINGS alone are not enough: the positive
+        # persisted case must
         # actually store and hash-verify blobs to demonstrate real resolvability.
         req_hash = store.put_evidence_blob(b'{"method":"GET","url":"http://a.test/x"}')
         resp_hash = store.put_evidence_blob(b'{"status":200,"body":"leaked"}')
@@ -213,8 +211,8 @@ class PersistedCompletenessTests(unittest.TestCase):
         self.assertEqual(recon["completeness"]["missing"], [])
 
     def test_full_chain_with_string_only_refs_is_no_longer_resolvable(self):
-        # New coverage: the exact durable shape run_context._artifact wrote before
-        # FR-2 (request/response strings, no blob hashes) must reconstruct as NOT
+        # The legacy durable shape run_context._artifact wrote
+        # (request/response strings, no blob hashes) must reconstruct as NOT
         # resolvable from the persisted store, not just from the in-memory ledger.
         for ev in (
             LedgerEvent(event_type=EventType.EXECUTION, finding_ref=_REF, summary="ok",

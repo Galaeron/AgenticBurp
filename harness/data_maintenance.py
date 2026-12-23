@@ -1,13 +1,12 @@
 """Explicit SQLite snapshot maintenance. No implicit paths or destructive commands.
 
-OPS-5: `close-engagement` exports, then removes, one engagement's store and its
+`close-engagement` exports, then removes, one engagement's store and its
 attributed rows in the legacy store; `retention` lists (and with --apply closes)
 engagement stores past store.engagement_retention_days. Both are explicit
 commands; nothing here runs on its own.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -81,7 +80,7 @@ def inspect_database(conn: sqlite3.Connection) -> dict:
                         raise ValueError("Malformed evidence reference")
                     references.add(digest)
     if "exchange_observations" in tables:
-        # I02-C: an observation's sanitized-capture blob is a registered reference too.
+        # An observation's sanitized-capture blob is a registered reference too.
         for (digest,) in conn.execute(
                 "SELECT evidence_sha256 FROM exchange_observations WHERE evidence_sha256 != ''"):
             if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
@@ -144,9 +143,9 @@ def snapshot(source: Path, destination: Path, *, expected_sha256: str | None = N
         temporary.unlink(missing_ok=True)
 
 
-_CONTEXT_OWNED_TABLES = ("findings", "ledger_events", "scoped_engagement_state", "knowledge_notes",
-                         "work_items", "exchange_observations", "observation_attributions")
-# ARC-13: ledger_chain has no engagement_id; a context owns the chain rows of its events.
+_CONTEXT_OWNED_TABLES = ("findings", "ledger_events", "scoped_engagement_state", "engagement_parts",
+                         "knowledge_notes", "exchange_observations", "observation_attributions")
+# ledger_chain has no engagement_id; a context owns the chain rows of its events.
 _LEDGER_CHAIN = "ledger_chain"
 _CONTEXT_CHAIN_ROWS = "event_id IN (SELECT event_id FROM ledger_events WHERE engagement_id=?)"
 _SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
@@ -196,7 +195,7 @@ def _delete_context(conn: sqlite3.Connection, engagement_id: str, inventory: dic
                     candidate: set, surviving: set) -> dict:
     counts = {}
     if _LEDGER_CHAIN in inventory["tables"]:
-        # ARC-13: an event's chain row goes with it (first: the subquery needs the events).
+        # An event's chain row goes with it (first: the subquery needs the events).
         counts[_LEDGER_CHAIN] = conn.execute(
             f"DELETE FROM {_LEDGER_CHAIN} WHERE {_CONTEXT_CHAIN_ROWS}", (engagement_id,)).rowcount
     for name in _CONTEXT_OWNED_TABLES:
@@ -242,7 +241,7 @@ def wipe_context(source: Path, engagement_id: str) -> dict:
 
 
 def context_row_count(source: Path, engagement_id: str) -> int:
-    """OPS-5: rows one database explicitly attributes to `engagement_id` (0 when
+    """Rows one database explicitly attributes to `engagement_id` (0 when
     the file is missing or has no ownership columns). Read-only."""
     engagement_id = _validated_context(engagement_id)
     source = Path(source)
@@ -312,7 +311,7 @@ def _extract_context(conn: sqlite3.Connection, engagement_id: str, inventory: di
         try:
             tables = [name for name in _CONTEXT_OWNED_TABLES if "engagement_id" in columns.get(name, set())]
             if _LEDGER_CHAIN in inventory["tables"]:
-                tables.append(_LEDGER_CHAIN)   # so the export's ledger still verifies (ARC-13)
+                tables.append(_LEDGER_CHAIN)   # so the export's ledger still verifies
             if "evidence_blobs" in inventory["tables"]:
                 tables.append("evidence_blobs")
             for name in tables:
@@ -343,7 +342,7 @@ def _extract_context(conn: sqlite3.Connection, engagement_id: str, inventory: di
 
 
 def close_context(source: Path, engagement_id: str, destination: Path) -> dict:
-    """OPS-5: export, then delete, the rows one database explicitly attributes to
+    """Export, then delete, the rows one database explicitly attributes to
     `engagement_id` (the wipe_context subset). Both run under one write lock, so
     the export at `destination` (a new file) holds exactly what was deleted."""
     engagement_id = _validated_context(engagement_id)
@@ -455,7 +454,7 @@ def _set_store_aside(store_dir: Path, closing: Path):
 
 def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy_db: Path | None,
                            export_dir: Path) -> dict:
-    """OPS-5: export, then remove, one engagement's data.
+    """Export, then remove, one engagement's data.
 
     `store_dir` is the engagement's own store directory (or None); `legacy_db` a
     shared database whose rows attributed to the engagement are closed with
@@ -560,76 +559,6 @@ def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy
     return receipt
 
 
-def configured_engagement_retention_days() -> float:
-    """store.engagement_retention_days from config.yaml, overlaid by the
-    git-ignored config.local.yaml (0 = off, the shipped default)."""
-    import yaml
-    from harness import store
-    base = Path(__file__).with_name("config.yaml")
-    section: dict = {}
-    for path in (base, base.with_name("config.local.yaml")):
-        if path.is_file():
-            loaded = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("store") or {}
-            if "engagement_retention_days" in loaded:
-                section["engagement_retention_days"] = loaded["engagement_retention_days"]
-    return store.engagement_retention_days({"store": section})
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("plan", help="Print supported scope and exclusions; reads no files")
-    wipe = commands.add_parser("wipe-context", help="Explicit deletion of engagement-attributed SQLite rows only")
-    wipe.add_argument("--source", type=Path, required=True)
-    wipe.add_argument("--engagement-id", required=True)
-    commands.add_parser("engagements", help="List engagement stores (metadata only)")
-    close = commands.add_parser("close-engagement",
-                                help="Export, then remove, one engagement's store and attributed rows")
-    close.add_argument("--engagement-id", required=True)
-    close.add_argument("--confirm", required=True, help="The same engagement ID again")
-    close.add_argument("--export-dir", type=Path, default=None)
-    retention = commands.add_parser("retention", help="List engagement stores past the retention TTL; "
-                                                      "--apply closes them (export first)")
-    retention.add_argument("--days", type=float, default=None,
-                           help="Override store.engagement_retention_days (0 = off)")
-    retention.add_argument("--export-dir", type=Path, default=None)
-    retention.add_argument("--apply", action="store_true")
-    for command in ("backup", "restore"):
-        action = commands.add_parser(command)
-        action.add_argument("--source", type=Path, required=True)
-        action.add_argument("--destination", type=Path, required=True)
-        if command == "restore":
-            action.add_argument("--expected-sha256", required=True)
-    args = parser.parse_args(argv)
-    if args.command == "plan":
-        print(json.dumps(maintenance_plan(), sort_keys=True))
-        return 0
-    try:
-        if args.command == "wipe-context":
-            result = wipe_context(args.source, args.engagement_id)
-        elif args.command in ("engagements", "close-engagement", "retention"):
-            from harness import store
-            if args.command == "engagements":
-                result = {"active": store.active_engagement(), "stores": store.list_engagement_stores(),
-                          "interrupted_closes": [str(path) for path in store.interrupted_closes()]}
-            elif args.command == "close-engagement":
-                if args.confirm != args.engagement_id:
-                    raise ValueError("--confirm must repeat the engagement ID")
-                result = store.close_engagement(args.engagement_id, export_root=args.export_dir)
-            else:
-                days = configured_engagement_retention_days() if args.days is None else \
-                    store.engagement_retention_days({"store": {"engagement_retention_days": args.days}})
-                result = store.apply_engagement_retention(days, apply=args.apply, export_root=args.export_dir)
-        else:
-            result = snapshot(args.source, args.destination,
-                              expected_sha256=getattr(args, "expected_sha256", None))
-    except (OSError, ValueError, LookupError, sqlite3.Error) as exc:
-        # Exception strings may contain raw database values or operator paths.
-        print(json.dumps({"status": "failed", "error_type": type(exc).__name__}))
-        return 1
-    print(json.dumps({"status": "ok", **result}, sort_keys=True))
-    return 0
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from harness import data_maintenance_cli
+    raise SystemExit(data_maintenance_cli.main())

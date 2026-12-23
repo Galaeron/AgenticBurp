@@ -35,6 +35,7 @@ from harness.validators.verb_tamper_validator import VerbTamperValidator
 from harness.validators.verbose_error_validator import VerboseErrorValidator
 from harness.chain_stage_patch import chain_patch
 from harness import orchestrator_chain_support as ocs
+from harness.validators import routing
 
 _O = "http://127.0.0.1:3000"
 
@@ -54,7 +55,7 @@ def _ex(path: str, method: str = "GET", status=200, body: str = "", req_body: st
 
 def _skip(name: str) -> ValidationResult:
     return ValidationResult(validator=name, status="skipped", finding_class="x",
-                            confidence=0.0, confirmed=False, summary="test stub",
+                            confidence=0.0, summary="test stub",
                             evidence="", raw_output="")
 
 
@@ -119,16 +120,16 @@ class RoutingHelperTests(unittest.TestCase):
         self.assertIsNone(ocs._USER_ENUMERATION.search("broken object/resource enumeration"))
 
     def test_authentication_only_class(self):
-        self.assertTrue(ocs._authentication_only_class("Broken Authentication"))
-        self.assertFalse(ocs._authentication_only_class("Broken Authentication / IDOR"))
-        self.assertFalse(ocs._authentication_only_class("idor"))
+        self.assertTrue(routing.authentication_only_class("Broken Authentication"))
+        self.assertFalse(routing.authentication_only_class("Broken Authentication / IDOR"))
+        self.assertFalse(routing.authentication_only_class("idor"))
 
     def test_missing_auth_class(self):
-        self.assertTrue(ocs._missing_auth_class("Exposed Administrative Configuration Data", "GET"))
-        self.assertTrue(ocs._missing_auth_class("missing_authentication", "POST"))
-        self.assertFalse(ocs._missing_auth_class("Exposed Administrative Configuration Data", "POST"))
-        self.assertFalse(ocs._missing_auth_class("Information Disclosure", "GET"))
-        self.assertFalse(ocs._missing_auth_class("idor", "GET"))
+        self.assertTrue(routing.missing_auth_class("Exposed Administrative Configuration Data", "GET"))
+        self.assertTrue(routing.missing_auth_class("missing_authentication", "POST"))
+        self.assertFalse(routing.missing_auth_class("Exposed Administrative Configuration Data", "POST"))
+        self.assertFalse(routing.missing_auth_class("Information Disclosure", "GET"))
+        self.assertFalse(routing.missing_auth_class("idor", "GET"))
 
     def test_auth_plan_binds_auth_sequence(self):
         self.assertIn("auth_sequence",
@@ -210,7 +211,7 @@ class ChainLegRoutingTests(unittest.TestCase):
         orch.allowed_hosts = ["127.0.0.1"]
         notes = []
         with patch.object(engagement_builder, "build_engagement", new=build), \
-                patch("harness.run_handoff.note_guardrail",
+                patch("harness.run_changes.note_guardrail",
                       side_effect=lambda *a, **k: notes.append(k)), \
                 patch.object(worklist_investigator, "investigate_worklist", new=investigate), \
                 chain_patch("review_captured_exchanges",

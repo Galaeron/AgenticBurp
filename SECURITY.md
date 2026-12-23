@@ -2,7 +2,8 @@
 
 AgenticVibe is a research prototype (version 0.1.0, see [CHANGELOG.md](CHANGELOG.md)) that
 sends HTTP traffic to targets you authorize and prompts to a model you configure.
-[docs/LIMITATIONS.md](docs/LIMITATIONS.md) lists what it does not yet do safely.
+[docs/LIMITATIONS.md](docs/LIMITATIONS.md) lists what it does not yet do safely, and
+[Residual risks](#residual-risks) below lists what it does not protect against.
 
 ## Reporting a vulnerability
 
@@ -42,6 +43,79 @@ research project.
 - Findings the tool reports about someone else's application; report those to that application's owner.
 - Personal data in captured traffic that is sent to the model you configured: the docs say it is
   not redacted. Choose a local model, or confirm the egress policy, first.
+
+## Residual risks
+
+What the harness does not protect against today, each with its mitigation or the owner's
+decision. Decision records are in [docs/adr/](docs/adr/README.md).
+
+- **Carrier-grade NAT targets are refused.** Every target connect refuses 100.64.0.0/10
+  (`harness/address_ranges.py`), because a cloud metadata address sits in it; a lab reached
+  over Tailscale or another CGNAT overlay cannot be tested. Mitigation: expose the lab on a
+  loopback or private (RFC 1918) address.
+- **Run start resolves the model hosts.** Before any model call, `model_egress.refuse_cloud_models`
+  looks up every model `base_url` host in DNS to refuse a link-local or metadata address. The
+  lookup tells your resolver which model hosts you use; a name that does not resolve is not
+  refused there (its model call fails on its own); and the check cannot stop a later answer
+  for the same name from changing. Mitigation: give model endpoints as loopback, LAN or IP
+  literal addresses.
+- **Captured traffic reaches the model you configure.** Personal data in requests and
+  responses is not redacted from prompts. A prompt to a cloud model (an allowed `-cloud`
+  Ollama model, in safe or unsafe mode, or a remote provider) has its cookies, credential
+  headers, bearer tokens, JWTs, API-key-shaped strings and the run's session and identity
+  secrets replaced on the send path (`harness/cloud_redaction.py`); a secret in another
+  shape (an opaque value under an unrecognised name) still leaves the host. Mitigation: a
+  local model, or an egress policy you have confirmed (`ollama.allow_cloud_models` is off
+  by default).
+- **Tools on the host are not network-confined.** Docker's egress policy confines a tool only
+  when it runs in its container. Inside a run, sqlmap is pointed at the run's loopback proxy,
+  so its requests pass scope, budget and the gate; a tool run on the host outside a run has
+  no such bound. Mitigation: configure the container images and run tools inside runs.
+- **Wire-level sends open their own sockets.** The byte-exact HTTP/1.1 send and the HTTP/2
+  single-packet send (`harness/wire_raw.py`) pass the same checks as other target sends, but
+  not through httpx, so anything that intercepts only httpx misses them. A request-smuggling
+  probe against a real CL.TE front end can desynchronise its back-end connection once, so
+  another client of a shared lab front end may receive one wrong response.
+- **The traffic marker does not reach inside an HTTPS tunnel.** Every request the harness
+  sends to a target carries a marker header (`traffic_marker.header`, default `X-Harness-Run`,
+  value the run id; on by default, `harness/traffic_marker.py`), so target logs can separate
+  harness traffic by run. The run's transport, the raw/HTTP-2 sends, the Burp plane and each
+  sandboxed tool's own argv (ffuf and sqlmap `-H`) add it, and a run refuses to start when it
+  is on but unusable or a send path drops it. The egress proxy adds it only to plaintext
+  requests that lack it: it cannot read a tool's HTTPS tunnel, where the argv rule is the
+  only cover. The Playwright browser legs do not send it (a custom header changes their CORS
+  behaviour; `traffic_marker.EXCEPTIONS`). Turning it off (`traffic_marker.enabled: false`)
+  is allowed and logged; the run manifest and the report record the marker in use.
+- **Write checks change target data when enabled.** Mutating replays and cross-identity writes
+  stay off until `validators.allow_mutating_replay` and the write checks are enabled; then they
+  create, change or delete objects on the target. Mitigation: enable them only on a target
+  you can reset.
+- **Unsafe mode's intended reach.** Unsafe mode is off by default, can be enabled only in
+  `harness/config.local.yaml` with an acknowledgement (target, dates, operator) and is checked
+  at each run start ([0001](docs/adr/0001-unsafe-mode-naming-and-gating.md),
+  [0002](docs/adr/0002-unsafe-mode-acknowledgement-in-config-local.md)). Today it only marks a
+  run. When its behaviour lands it is meant to let the model choose requests beyond the
+  bounded legs, inside the run's scope, terms, budget and a sandbox with an egress proxy; its
+  output stays a lead until a harness proof reproduces it (`unsafe-reproduced`,
+  [0004](docs/adr/0004-tier-name-unsafe-reproduced.md)). It never adds stealth or detection
+  evasion, post-exploitation, default brute force, automatic scope widening or a docker.sock
+  mount. While the switch is on, every tool runs in its container behind the egress proxy,
+  whatever `security.tool_egress_proxy` says; a tool that cannot be run that way is refused
+  ([docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md)).
+- **The unsafe agent's bash and browser tools (off by default).** `unsafe_agent.shell_tools: true`
+  gives the agent a shell (curl) and a headless browser. They run only after a passing live
+  egress proof recorded on this machine for the installed proxy image
+  (`python tools/egress_proxy_live_proof.py --build`), only against a plain http target, and
+  each command only in a fresh hardened container (read-only root, non-root, no host mounts, no
+  docker socket) whose one way out is the egress proxy pinned to the target's host and port. That
+  proxy refuses tunnels, adds the run's marker, caps the command at the run's remaining sends and
+  refuses writes unless the operator approved them for that command. Every command goes to the
+  audit log. Residual risk: what the command does inside its container (CPU, memory, its own
+  output) is bounded only by the container's caps and a 60 s timeout, and the proof is a point in
+  time: re-run it after Docker or network changes.
+- **No target-class floor.** Nothing refuses government, military or intergovernmental targets
+  as a class; authorization and the configured scope decide
+  ([0006](docs/adr/0006-no-government-military-floor.md)).
 
 ## Supported versions
 

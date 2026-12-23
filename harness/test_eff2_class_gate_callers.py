@@ -1,4 +1,4 @@
-"""EFF-2: the R11-1 class gate holds on every confirmation path, not only PASS1.
+"""The finding-class gate holds on every confirmation path, not only PASS1.
 
 PASS1 (orchestrator_confirm._validate_findings) refuses a confirmation that proves
 another class than the finding's (validators.base.proves_finding_class). The
@@ -31,31 +31,39 @@ from harness.validators.base import ValidationResult
 
 _FORCE_GATE_OPEN = "harness.validators.base.proves_finding_class"
 _JWT_VALIDATE = "harness.validators.jwt_forge_validator.JwtForgeValidator.validate"
+_RESET_VALIDATE = "harness.validators.reset_token_validator.ResetTokenValidator.validate"
 
 
 def _observation(validator, cls):
     """An informational result: a security.txt was published. Not a vulnerability."""
-    return ValidationResult(validator, "confirmed", cls, confidence=0.9, confirmed=True,
+    return ValidationResult(validator, "confirmed", cls, confidence=0.9,
                             severity="info", observation=True,
                             mechanism_classes=("security_txt",),
                             summary="Observation (not a vulnerability): a security.txt is published")
 
 
 def _confirmed(validator, cls):
-    return ValidationResult(validator, "confirmed", cls, confidence=0.9, confirmed=True,
+    return ValidationResult(validator, "confirmed", cls, confidence=0.9,
                             summary="stub: a forged token was accepted")
 
 
 class _GraphCase(_EngagementCallerBase):
-    def _engage(self, cookie, leg_result, *, probe_findings=(), force_gate_open=False):
+    def _engage(self, cookie, leg_result, *, probe_findings=(), force_gate_open=False,
+                reset_result=None):
         roles = [RoleSession("anonymous", {}), RoleSession("user", {"Cookie": f"session={cookie}"})]
         legs = []
+        reset_legs = self.reset_legs = []
 
         async def leg(self_validator, finding, exchange, *a, **kw):
             legs.append((finding.vulnerability_class, exchange.url))
             return leg_result()
 
         patches = [patch(_JWT_VALIDATE, new=leg)]
+        if reset_result is not None:
+            async def reset_leg(self_validator, finding, exchange, *a, **kw):
+                reset_legs.append((finding.vulnerability_class, exchange.url))
+                return reset_result()
+            patches.append(patch(_RESET_VALIDATE, new=reset_leg))
         if force_gate_open:
             patches.append(patch(_FORCE_GATE_OPEN, return_value=True))
         wrap = None
@@ -91,10 +99,11 @@ class ShapeLegClassGateCallerTests(_GraphCase, unittest.TestCase):
 
 
 class GraphConfirmClassGateCallerTests(_GraphCase, unittest.TestCase):
-    """An agent finding labelled `weak_token` reads as reset_token (categories), but
-    the graph's _confirm routes it to jwt-forge by substring. A forged-JWT proof
-    (X = jwt) must not confirm it (Y = reset_token). The role's cookie is opaque, so
-    no jwt shape leg runs and the only jwt-forge dispatch is the agent finding's."""
+    """An agent finding labelled `weak_token` reads as reset_token (categories), and
+    the graph's _confirm routes it by that reading to the reset-token leg, never to
+    jwt-forge (which would confirm it here). An observation from that leg
+    (X = security_txt) must not confirm it (Y = reset_token). The role's cookie is
+    opaque, so no jwt shape leg runs."""
 
     _WEAK = {"vulnerability_class": "weak_token", "confidence": 0.6, "severity": "high",
              "summary": "The session token looks weak", "evidence": "", "suggested_test": "",
@@ -104,14 +113,17 @@ class GraphConfirmClassGateCallerTests(_GraphCase, unittest.TestCase):
         self.assertEqual(finding_class("weak_token"), "reset_token")
         result, legs = self._engage("opaque-session-0123456789",
                                     lambda: _confirmed("jwt_forge", "jwt"),
-                                    probe_findings=(self._WEAK,), **kw)
-        self.assertIn("weak_token", [cls for cls, _ in legs],
-                      "_confirm never routed the weak_token finding to jwt-forge: vacuous")
+                                    probe_findings=(self._WEAK,),
+                                    reset_result=lambda: _observation("reset_token", "weak_token"), **kw)
+        self.assertNotIn("weak_token", [cls for cls, _ in legs],
+                         "_confirm routed the weak_token finding to jwt-forge")
+        self.assertIn("weak_token", [cls for cls, _ in self.reset_legs],
+                      "_confirm never routed the weak_token finding to reset-token: vacuous")
         weak = [f for f in result["findings"] if f.get("vulnerability_class") == "weak_token"]
         self.assertTrue(weak, "the agent finding did not reach the engagement result")
         return weak
 
-    def test_a_jwt_proof_does_not_confirm_a_reset_token_finding(self):
+    def test_an_observation_does_not_confirm_a_reset_token_finding(self):
         weak = self._graph()
         self.assertFalse([f for f in weak if f.get("confirmed")], weak)
         self.assertFalse([f for f in weak if f.get("proof_id")], weak)

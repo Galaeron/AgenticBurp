@@ -76,7 +76,7 @@ class EngagementLegHonoursEnabledFlagTest(unittest.TestCase):
 
         confirmed = ValidationResult(
             validator="sqlmap", status="confirmed", finding_class="sqli",
-            confidence=0.99, confirmed=True, summary="boolean differential",
+            confidence=0.99, summary="boolean differential",
             evidence="true/false responses differed")
         validate = AsyncMock(return_value=confirmed)
         orch = Orchestrator(cfg)

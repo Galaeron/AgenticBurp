@@ -60,11 +60,7 @@ class AgentLifecycleTests(unittest.TestCase):
         self.assertTrue(manager.register_agent('custom', SqliAgent))
         original = manager.get_agent('custom')
         self.assertEqual((original.model, original.temperature), ('specialists', .25))
-        self.assertTrue(manager.reload_agent('custom'))
-        self.assertIsNot(original, manager.get_agent('custom'))
-        self.assertEqual(manager.get_agent('custom').model, 'specialists')
         self.assertTrue(manager.register_agent('override', SqliAgent, {'model': 'explicit', 'temperature': .4}))
-        self.assertTrue(manager.reload_agent('override'))
         self.assertEqual((manager.get_agent('override').model, manager.get_agent('override').temperature), ('explicit', .4))
 
     def test_failed_registration_does_not_publish_config_or_instance(self):
@@ -75,10 +71,6 @@ class AgentLifecycleTests(unittest.TestCase):
         self.assertFalse(manager.register_agent('broken', BrokenAgent, {'model': 'invalid'}))
         self.assertNotIn('broken', manager.agents)
         self.assertNotIn('broken', manager._agent_configs)
-        original = manager.get_agent('sqli')
-        with patch.object(manager, '_create_agent', side_effect=ValueError('broken factory')):
-            self.assertFalse(manager.reload_agent('sqli'))
-        self.assertIs(manager.get_agent('sqli'), original)
 
 
 if __name__ == '__main__':

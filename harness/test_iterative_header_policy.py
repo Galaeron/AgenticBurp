@@ -1,4 +1,4 @@
-"""ARC-6: the model may not set the headers the transport or the session manager own.
+"""The model may not set the headers the transport or the session manager own.
 
 Caller-level: the production probe (IterativeAgent.run) is driven by a scripted
 model; the wire is the fake at `httpx.AsyncClient.request`, so `net.sent` counts
@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import run_context as rc
+from harness import run_context_send
 from harness import safety_gate
 from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
@@ -20,6 +21,13 @@ from harness.validators.http_request_smuggling_validator import HttpRequestSmugg
 
 _STOP = {"action": "stop", "verdict": "not_found", "thought": "done"}
 
+
+
+def _without_marker(headers) -> dict:
+    """The sent headers minus OH-28's traffic marker, which must be there exactly once."""
+    marked = [k for k in headers if k.strip().lower() == "x-harness-run"]
+    assert len(marked) == 1, f"traffic marker missing or repeated: {sorted(headers)}"
+    return {k: v for k, v in headers.items() if k not in marked}
 
 class _Resp:
     def __init__(self, status=200, text="ok"):
@@ -105,7 +113,7 @@ class SetHeaderDenyTests(unittest.IsolatedAsyncioTestCase):
     async def test_negative_control_removing_the_deny_entry_lets_the_send_happen(self):
         """With "host" taken out of the deny set the very same action is sent, so
         the zero-send result above is the deny entry's doing."""
-        with patch.object(rc, "TRANSPORT_CONTROLLED_HEADERS",
+        with patch.object(run_context_send, "TRANSPORT_CONTROLLED_HEADERS",
                           rc.TRANSPORT_CONTROLLED_HEADERS - {"host"}):
             result, net, _ = await _drive([_hdr("Host", "localhost:5002"), _STOP])
         self.assertEqual(len(net.sent), 1)
@@ -164,16 +172,16 @@ class TransportHeaderFilterTests(unittest.IsolatedAsyncioTestCase):
     async def test_transport_drops_controlled_headers_by_default(self):
         outcome, net = await self._send()
         self.assertEqual(len(net.sent), 1)
-        self.assertEqual(net.sent[0][2], {"X-Keep": "1"})
+        self.assertEqual(_without_marker(net.sent[0][2]), {"X-Keep": "1"})
 
     async def test_negative_control_without_the_filter_the_headers_go_out(self):
-        with patch.object(rc, "_drop_transport_controlled", lambda h, allow_framing: dict(h)):
+        with patch.object(run_context_send, "_drop_transport_controlled", lambda h, allow_framing: dict(h)):
             _, net = await self._send()
         self.assertIn("Host", net.sent[0][2])
 
     async def test_per_call_opt_in_keeps_framing_but_never_host_or_proxy(self):
         _, net = await self._send(allow_framing_headers=True)
-        sent = {k.strip().lower() for k in net.sent[0][2]}
+        sent = {k.strip().lower() for k in _without_marker(net.sent[0][2])}
         self.assertEqual(sent, {"connection", "keep-alive", "transfer-encoding",
                                 "content-length", "te", "upgrade", "x-keep"})
 
@@ -188,7 +196,7 @@ class TransportHeaderFilterTests(unittest.IsolatedAsyncioTestCase):
                 headers={"Proxy-Authorization": "Basic eA==", "X-Keep": "1"})
         await ctx.aclose()
         self.assertEqual(len(net.sent), 1)
-        self.assertEqual({k.lower() for k in net.sent[0][2]}, {"x-keep"})
+        self.assertEqual({k.lower() for k in _without_marker(net.sent[0][2])}, {"x-keep"})
 
     def test_opt_in_is_not_reachable_from_the_agent_path(self):
         """The agent sends only through send_creds(), which has no opt-in."""

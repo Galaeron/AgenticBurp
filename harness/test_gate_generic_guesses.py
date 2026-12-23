@@ -1,20 +1,18 @@
-"""Tests for confirmation_gate.is_low_confidence_generic_guess (B2-5) and
-confirmation_gate.is_uncorroborated_catchall_guess (FR-4, 2026-09-25).
+"""Tests for confirmation_gate.is_low_confidence_generic_guess and
+confirmation_gate.is_uncorroborated_catchall_guess.
 
-B2-5 gates UNCONFIRMED, low-confidence (< floor) findings in a narrow set of
+The generic-class gate moves UNCONFIRMED, low-confidence (< floor) findings in a narrow set of
 generic vulnerability classes -- the scorecard's dominant FP driver -- into
 the same `leads` bucket generate_markdown_report already builds for
 quarantine_unverified_leads. It must NEVER suppress a confirmed finding or a
 high-confidence one (hard recall guard), and it ships OFF: with the flag
-False, generate_markdown_report's output must be byte-for-byte identical to
-before this feature existed.
+False, generate_markdown_report's output is byte-for-byte identical to a
+report rendered without the gate parameters.
 
-FR-4 fixes two linked defects verified by an offline re-score of captured
-benchmark findings: (a) the generic-class gate's normalization missed the
-model's actual dominant spellings (snake_case `security_misconfiguration`,
-and every `info_disclosure` variant) because `categories.canonicalize()`
-didn't fold them and the raw-lowercase fallback didn't match either; (b)
-confidence is the wrong lever for these two catch-all classes specifically
+Two rules come from an offline re-score of captured benchmark findings: (a) the
+generic-class gate's normalization folds the model's actual dominant spellings
+(snake_case `security_misconfiguration`, and every `info_disclosure` variant)
+through `categories.canonicalize()`; (b) confidence is the wrong lever for these two catch-all classes specifically
 (most already sit at confidence >= 0.5) -- the measured effective lever is
 requiring a confirming leg (confirmed OR oracle_verified) before a
 `misconfig`/`info_disclosure` finding is surfaced, regardless of confidence.
@@ -35,6 +33,7 @@ Covers:
   - No-op control: flag off -> output identical to the pre-feature baseline
 """
 import unittest
+from datetime import datetime, timezone
 
 from harness.categories import canonicalize
 from harness.confirmation_gate import (
@@ -143,15 +142,15 @@ class TestIsLowConfidenceGenericGuess(unittest.TestCase):
 
     def test_default_generic_classes_are_narrow(self):
         # Reviewability guard: the default set stays small and explicit.
-        # FR-4 (2026-09-25): info_disclosure joins the set now that its
-        # spelling variants actually fold to one canonical key -- see
+        # info_disclosure is in the set because its spelling variants fold to
+        # one canonical key -- see
         # TestGenericClassNormalizationFR4 below.
         self.assertEqual(DEFAULT_GENERIC_CLASSES, frozenset({
             "misconfig", "broken access control (workflow bypass)", "sqli",
             "info_disclosure",
         }))
 
-    # --- FR-4 normalization: the model's actual dominant spellings ---------
+    # --- Normalization: the model's actual dominant spellings ---------
 
     def test_snake_case_security_misconfiguration_is_gated(self):
         # Verified defect: canonicalize("security_misconfiguration") used to
@@ -192,15 +191,14 @@ class TestIsLowConfidenceGenericGuess(unittest.TestCase):
             _finding_dict(vulnerability_class="Information Disclosure", confidence=0.4), floor=0.5))
 
     def test_ambiguous_owasp_heading_still_returns_none(self):
-        # MUST still hold after the FR-4 synonym additions -- canonicalize()'s
+        # Holds alongside the spelling synonyms: canonicalize()'s
         # "return None rather than guess" guarantee for a genuinely ambiguous
-        # OWASP Top 10 heading is untouched by this change.
+        # OWASP Top 10 heading.
         self.assertIsNone(canonicalize("Broken Access Control"))
 
 
 class TestIsUncorroboratedCatchallGuess(unittest.TestCase):
-    """Pure-predicate tests for confirmation_gate.is_uncorroborated_catchall_guess
-    (FR-4): unlike is_low_confidence_generic_guess, this ignores confidence
+    """Pure-predicate tests for confirmation_gate.is_uncorroborated_catchall_guess: unlike is_low_confidence_generic_guess, this ignores confidence
     entirely -- the two catch-all classes sit at confidence >= 0.5 far too
     often for a confidence floor to be an effective lever (measured: 86/96
     misconfig + 65/76 info-disclosure findings in the captured benchmark runs).
@@ -270,10 +268,10 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
     """Caller-level: generate_markdown_report routes gated findings to leads."""
 
     def _run(self, findings, gate_low_confidence_generic=True, generic_confidence_floor=0.5,
-             quarantine_leads=False):
+             quarantine_leads=False, generated_at=None):
         from harness.report_generator import generate_markdown_report
         return generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=generated_at,
             quarantine_leads=quarantine_leads,
             gate_low_confidence_generic=gate_low_confidence_generic,
             generic_confidence_floor=generic_confidence_floor,
@@ -311,7 +309,7 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
         # Mixed fixture: confirmed, high-confidence unconfirmed, and a
         # low-confidence generic-class guess that WOULD be gated if the flag
         # were on. With the flag off, output must be identical to calling
-        # generate_markdown_report with none of the B2-5 params at all.
+        # generate_markdown_report with none of the gate params at all.
         findings = [
             _finding_dict(vulnerability_class="Security misconfiguration", confidence=0.4,
                          confirmed=True, url="https://test.host/api/a"),
@@ -323,14 +321,17 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
                          confirmed=False, url="https://test.host/api/d"),
         ]
         from harness.report_generator import generate_markdown_report
-        baseline = generate_markdown_report("test.host", findings)
+        # One fixed stamp: the header prints the minute, so renders taken either
+        # side of a minute boundary would differ in that line alone.
+        at = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        baseline = generate_markdown_report("test.host", findings, generated_at=at)
         explicit_off = generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=at,
             quarantine_leads=False,
             gate_low_confidence_generic=False,
             generic_confidence_floor=0.5,
         )
-        gated_off_via_helper = self._run(findings, gate_low_confidence_generic=False)
+        gated_off_via_helper = self._run(findings, gate_low_confidence_generic=False, generated_at=at)
         self.assertEqual(baseline, explicit_off,
                          "default call must be byte-for-byte identical to an explicit flag-off call")
         self.assertEqual(baseline, gated_off_via_helper)
@@ -364,15 +365,15 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
 
 
 class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
-    """Caller-level (FR-4): generate_markdown_report routes
+    """Caller-level: generate_markdown_report routes
     gate_uncorroborated_catchall-matching findings to leads -- mirrors
     TestGateGenericGuessesReportIntegration above for the new predicate."""
 
     def _run(self, findings, gate_uncorroborated_catchall=True, quarantine_leads=False,
-             gate_low_confidence_generic=False):
+             gate_low_confidence_generic=False, generated_at=None):
         from harness.report_generator import generate_markdown_report
         return generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=generated_at,
             quarantine_leads=quarantine_leads,
             gate_low_confidence_generic=gate_low_confidence_generic,
             gate_uncorroborated_catchall=gate_uncorroborated_catchall,
@@ -414,7 +415,7 @@ class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
     def test_negative_control_concrete_classes_still_surfaced_no_global_leg_requirement(self):
         # CRITICAL negative control: with the flag ON, unconfirmed
         # sqli/xss/path_traversal findings on a clean exchange are STILL
-        # surfaced. Only the two catch-all classes are gated -- FR-4
+        # surfaced. Only the two catch-all classes are gated
         # explicitly forbids a global leg requirement (measured to collapse
         # recall to 0.05).
         findings = [
@@ -445,15 +446,18 @@ class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
                          confirmed=False, url="https://test.host/api/d"),
         ]
         from harness.report_generator import generate_markdown_report
-        baseline = generate_markdown_report("test.host", findings)
+        # One fixed stamp: the header prints the minute, so renders taken either
+        # side of a minute boundary would differ in that line alone.
+        at = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        baseline = generate_markdown_report("test.host", findings, generated_at=at)
         explicit_off = generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=at,
             quarantine_leads=False,
             gate_low_confidence_generic=False,
             generic_confidence_floor=0.5,
             gate_uncorroborated_catchall=False,
         )
-        gated_off_via_helper = self._run(findings, gate_uncorroborated_catchall=False)
+        gated_off_via_helper = self._run(findings, gate_uncorroborated_catchall=False, generated_at=at)
         self.assertEqual(baseline, explicit_off,
                          "default call must be byte-for-byte identical to an explicit flag-off call")
         self.assertEqual(baseline, gated_off_via_helper)

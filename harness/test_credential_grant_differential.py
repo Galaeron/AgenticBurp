@@ -1,4 +1,4 @@
-"""FR-6 (F10) tests: `_credential_grants_access` must require a differential
+"""Tests: `_credential_grants_access` must require a differential
 between the credentialed response and BOTH an anonymous and an invalid-token
 control on the same URL, not just a single <400 response.
 
@@ -16,12 +16,13 @@ from harness import orchestrator_chain as oc
 from harness.run_context import ExecutionOutcome
 from harness.chain_stage_patch import chain_patch
 from harness import orchestrator_chain_support as ocs
+from harness.config_model import attach_settings
 
 
 class _FakeTransport:
     """Canned-response stand-in for TargetTransport. `send` always answers the
     "anonymous" probe; `send_creds` answers "credentialed" unless the forwarded
-    headers carry the FR-6 invalid-token sentinel, in which case it answers
+    headers carry the invalid-token sentinel, in which case it answers
     "invalid". Call counts let a test prove the early-exit path never spends
     the two control probes."""
 
@@ -60,7 +61,7 @@ class _DummyOrch(oc.ChainMixin):
 
     def __init__(self, allowed_hosts=("shop.test",)):
         self.allowed_hosts = list(allowed_hosts)
-        self.config = {}
+        attach_settings(self, {})
 
 
 def _run_grant(fake_transport, *, url="http://shop.test/secret", headers=None, allowed_hosts=("shop.test",)):
@@ -141,7 +142,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertTrue(_run_grant(ft))
 
     def test_same_status_different_body_without_denial_signal_returns_no_grant(self):
-        """R1: body dissimilarity ALONE -- with no actual denial on either
+        """Body dissimilarity ALONE -- with no actual denial on either
         control -- is not a positive access fact (a nonce-bearing or
         content-varying public page would pass the same check). Both
         controls here answer 200, so there is no denial signal; the
@@ -165,7 +166,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertTrue(_run_grant(ft))
 
     def test_dissimilar_status_without_denial_returns_no_grant(self):
-        """R1 (SC-2 residual): status jitter across controls (200/202/203),
+        """Status jitter across controls (200/202/203),
         none of which is an actual denial, must not be treated as a grant
         even though `_responses_materially_same` sees them as different."""
         ft = _FakeTransport(
@@ -176,7 +177,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_only_one_control_denied_returns_no_grant(self):
-        """R1 core guarantee: a grant requires BOTH controls to be actually
+        """Core guarantee: a grant requires BOTH controls to be actually
         denied. Here the anonymous probe is denied (401) but the invalid-token
         probe still succeeds (200) on a distinct public body, so the
         credentialed 200 is NOT proven to be credential-driven access. Pins the
@@ -190,7 +191,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_server_error_controls_are_not_a_denial_returns_no_grant(self):
-        """R1: a 5xx on the controls is a server fault, not an access denial.
+        """A 5xx on the controls is a server fault, not an access denial.
         Both controls answering 500 while the credentialed request returns 200
         must NOT count as a grant. Pins `_denied`'s status set -- a naive
         `status >= 300` would misread a 500 as 'denied' and wrongly grant."""
@@ -202,7 +203,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_noisy_public_resource_with_differing_nonce_returns_no_grant(self):
-        """SC-2: cred/anon/invalid all answer 200 with the SAME page, differing
+        """cred/anon/invalid all answer 200 with the SAME page, differing
         only by a per-request volatile nonce (CSRF/timestamp-style token). The
         old byte-exact `_responses_equivalent` would see three distinct bodies
         and wrongly call this a grant; the noise-tolerant check must recognise
@@ -218,7 +219,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_genuinely_different_privileged_body_vs_denied_controls_returns_grant(self):
-        """SC-2 paired positive: a genuinely different privileged body (not
+        """Paired positive: a genuinely different privileged body (not
         merely a differing nonce on an otherwise-shared page) against denied
         controls must still count as a grant under the noise-tolerant check."""
         ft = _FakeTransport(

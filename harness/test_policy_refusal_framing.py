@@ -245,7 +245,7 @@ class PromptGrowthTests(_Base):
         self.assertEqual(result.duplicate_proposals, self.N)
         self.assertEqual(result.stop_reason, "gave_up")
         final = model.prompts[-1]
-        # main's TOK-3 history window shows only the latest steps as their own lines
+        # the history window shows only the latest steps as their own lines
         # (older ones fold into the summary table), so each duplicate's line is read
         # across all the prompts: every one of the N reached the model framed, the
         # first in full, every later one in the short form only.

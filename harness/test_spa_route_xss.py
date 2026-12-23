@@ -38,8 +38,8 @@ from urllib.parse import parse_qsl, urlsplit
 import yaml
 
 from harness import cache, coverage_tracker, engagement, engagement_builder, store
-from harness.client_routes import (HASH, HISTORY, PAGE, ROUTE, ClientRouteMap, fragment_route,
-                                   payload_url)
+from harness.client_routes import HASH, HISTORY, ClientRouteMap, fragment_route, payload_url
+from harness.route_templates import PAGE, ROUTE
 from harness.coverage_model import (CHECKS_BY_ID, CellStatus, CoverageMatrix,
                                     derive_input_cases_from_template)
 from harness.models import Finding, HttpExchange
@@ -48,6 +48,10 @@ from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, case_target
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
 ROLES = [RoleSession("anonymous", {})]
@@ -198,7 +202,7 @@ def _keys(routes) -> dict:
     return {r.endpoint_key: r for r in routes.routes()}
 
 
-class _Server(unittest.TestCase):
+class _Server(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.mkdtemp(prefix="spa_route_xss_")
@@ -352,7 +356,7 @@ class RouteCandidateTest(_Server):
                 **finding_kw):
         driver = _Recorder()
         v = validator_cls(driver=driver, allowed_hosts=["127.0.0.1"], max_visits=max_visits,
-                          run_context=rc)
+                          run_context=rc or self.enclosed_run)
         res = asyncio.run(v.validate(_finding(**finding_kw), HttpExchange(
             url=url, method="GET", response_headers=response_headers or {})))
         return res, driver.visited
@@ -434,7 +438,7 @@ class RouteCandidateTest(_Server):
 
     def test_an_out_of_scope_page_is_never_loaded(self):
         driver = _Recorder()
-        v = DomXssValidator(driver=driver, allowed_hosts=["other.invalid"])
+        v = self.leg(DomXssValidator(driver=driver, allowed_hosts=["other.invalid"]))
         res = asyncio.run(v.validate(_finding(), HttpExchange(
             url=f"{self.base}/#/find?term=x", method="GET")))
         self.assertEqual((res.status, driver.visited), ("skipped", []))
@@ -494,7 +498,7 @@ class RouteCoverageCellsTest(_Server):
 @unittest.skipUnless(_CHROMIUM, "headless Chromium is not installed")
 class RealBrowserRouteXssTest(_Server):
     def _run(self, validator_cls, url, rc=None, **finding_kw):
-        v = validator_cls(allowed_hosts=["127.0.0.1"], wait_ms=500, run_context=rc)
+        v = validator_cls(allowed_hosts=["127.0.0.1"], wait_ms=500, run_context=rc or self.enclosed_run)
         return asyncio.run(v.validate(_finding(**finding_kw), HttpExchange(url=url, method="GET")))
 
     def test_the_hash_route_dom_sink_is_confirmed_by_both_legs(self):
@@ -511,8 +515,8 @@ class RealBrowserRouteXssTest(_Server):
             self.assertEqual(r.status, "not_confirmed", f"{cls.__name__}: {r.summary}")
 
     def test_the_old_fragment_candidates_miss_the_route_and_still_find_a_raw_hash_sink(self):
-        v = DomXssValidator(allowed_hosts=["127.0.0.1"], wait_ms=500)
-        v._candidates = lambda ex, a, b, only, loc, rc: v._fragment_candidates(ex, a, b)
+        v = self.leg(DomXssValidator(allowed_hosts=["127.0.0.1"], wait_ms=500))
+        v._candidates = lambda ex, a, b, only, loc, rc, routes=None: v._fragment_candidates(ex, a, b)
         r = asyncio.run(v.validate(_finding(), HttpExchange(url=f"{self.base}/#/find?term=lamp", method="GET")))
         self.assertEqual(r.status, "not_confirmed", "raw fragments reached the route parameter")
         r = self._run(DomXssValidator, f"{self.base}/legacy")

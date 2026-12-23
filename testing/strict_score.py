@@ -1,8 +1,8 @@
 """
 strict_score.py -- versioned strict exact-class scorer + indiscriminate
-baselines (PR-3, BP-1a).
+baselines.
 
-Fixes R06: ``testing/score.py`` maps a finding's raw ``vulnerability_class``
+Why: ``testing/score.py`` maps a finding's raw ``vulnerability_class``
 string to a COARSE OWASP-2021 bucket (e.g. A03:Injection covers SQLi AND
 XSS AND SSTI AND command injection together), and its SSRF keyword list
 includes the bare substring ``"request forgery"`` -- so a literal
@@ -14,7 +14,7 @@ bucket's TP.
 
 This module keeps ``testing/score.py`` UNCHANGED (it stays the explicit
 coarse/historical metric -- see its own ``METRIC_SCOPE``) and adds a strict
-scorer on top of the PR-2 exact-class label manifest
+scorer on top of the exact-class label manifest
 (``testing.labels.manifest``). It classifies a raw ``vulnerability_class``
 string to ONE exact alias from ``labels.manifest.EXACT_CLASSES`` (or
 ``None``), and reports THREE metric families side by side, never merged:
@@ -34,7 +34,7 @@ string to ONE exact alias from ``labels.manifest.EXACT_CLASSES`` (or
   * ``evidence_supported``   -- DEFINED here (see ``score_evidence_supported``
     and ``EvidenceGradeHook``) but left as an explicit ``"unavailable"``
     sentinel -- NEVER a fabricated ``0`` -- until a caller supplies an
-    evidence-grading hook. PR-4/BP-1b (reusing
+    evidence-grading hook. testing/evidence_grade.py (reusing
     ``evaluation_integrity/evidence_audit.py``) populates this by passing
     ``evidence_grade_hook=...`` into ``score()`` without needing to reshape
     this API.
@@ -48,7 +48,7 @@ Matching + dedup units (explicit, load-bearing for the tests):
     (FN), never silently ignored.
   * ``inconclusive`` (unresolved) and ``setup`` exchanges are EXCLUDED from
     scoring entirely -- this module only ever iterates
-    ``Manifest.scorable()`` (positive + negative), reusing PR-2's own
+    ``Manifest.scorable()`` (positive + negative), reusing the manifest's own
     partitioning rather than re-deriving "is this scorable" locally. They
     are never treated as secure and never eligible to become FPs, no
     matter what a predictor emits for their exchange_id.
@@ -78,7 +78,7 @@ if str(_TESTING_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTING_DIR))
 
 from labels.manifest import EXACT_CLASSES, Manifest  # noqa: E402
-# P1-3: precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
+# precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
 # Bare top-level import (not `from testing import eval_metrics`) to match how
 # this module itself is always loaded -- as a bare `strict_score` module with
 # `testing/` on sys.path (see the sys.path trick above), never as a dotted
@@ -95,7 +95,7 @@ SCORER_VERSION = "1.0.0"
 Predictions = dict[str, list[str]]
 
 # (exchange_id, exact_class, raw_prediction_string) -> one of
-# {"supported", "unsupported", "insufficient", "unavailable"}. PR-4/BP-1b
+# {"supported", "unsupported", "insufficient", "unavailable"}. testing/evidence_grade.py
 # supplies the real implementation (reusing evaluation_integrity's
 # evidence_audit.py); only "supported" counts towards an evidence-backed TP
 # here -- see score_evidence_supported.
@@ -106,8 +106,8 @@ EvidenceGradeHook = Callable[[str, str, str], str]
 # Ordered most-specific label phrases first is a READABILITY choice, not a
 # correctness requirement: classify_exact() below picks the LONGEST matching
 # keyword across ALL classes, not the first list entry that matches, so the
-# result does not depend on this tuple's order (that is the "order-safe"
-# fix for R06 -- a future edit that reorders this list, or adds an
+# result does not depend on this tuple's order (that is what makes it
+# "order-safe" -- a future edit that reorders this list, or adds an
 # overlapping keyword to the wrong class, cannot silently resurrect the
 # "cross-site request forgery" -> ssrf bug: csrf's specific phrase is
 # strictly longer than any generic "request forgery"-shaped ssrf keyword,
@@ -285,12 +285,12 @@ def score_exact_class(manifest: Manifest, predictions: Predictions) -> dict:
     }
 
 
-# --- metric family: evidence-supported precision/recall (PR-4 scaffold) -----
+# --- metric family: evidence-supported precision/recall ----------------------
 
 def score_evidence_supported(manifest: Manifest, predictions: Predictions,
                              evidence_grade_hook: EvidenceGradeHook | None = None) -> dict:
-    """Evidence-supported precision/recall -- the structure PR-4/BP-1b
-    populates. With no hook supplied this returns an explicit
+    """Evidence-supported precision/recall -- the structure
+    testing/evidence_grade.py populates. With no hook supplied this returns an explicit
     ``status: "unavailable"`` sentinel with every numeric field ``None``:
     NEVER a fabricated ``0`` that would read as "we checked and found no
     evidence-backed findings" when really no evidence grading ran at all.

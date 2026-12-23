@@ -1,4 +1,4 @@
-"""Caller-level coverage for AnalysisResponse.coordinator_fallback (RB-2 / P0.9).
+"""Caller-level coverage for AnalysisResponse.coordinator_fallback.
 
 orchestrator_detect.py's analyze() stamps coordinator_fallback on the response
 it builds from coordinator.is_fallback_reason(reason), where reason comes from
@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import cache, coordinator, store
+from harness import cache, coordinator, store, telemetry
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 from harness.orchestrator import Orchestrator
@@ -59,7 +59,7 @@ class _RoutingStubOllama:
             if self._fail_routing:
                 raise RuntimeError("simulated coordinator routing failure")
             return OllamaResult(
-                data={"dispatch": ["misconfig"], "reason": "plausible config surface"},
+                data={"dispatch": ["info_disclosure"], "reason": "plausible config surface"},
                 prompt_tokens=1, completion_tokens=1,
             )
         return OllamaResult(data={"findings": [], "components": []},
@@ -86,7 +86,7 @@ def _build(ollama) -> Orchestrator:
 
 
 class CoordinatorFallbackResponseFlagTests(unittest.IsolatedAsyncioTestCase):
-    """RB-2: a coordinator fail-open must be observable on the AnalysisResponse
+    """A coordinator fail-open must be observable on the AnalysisResponse
     itself (coordinator_fallback), not just in telemetry/logs."""
 
     @classmethod
@@ -104,10 +104,10 @@ class CoordinatorFallbackResponseFlagTests(unittest.IsolatedAsyncioTestCase):
         shutil.rmtree(cls._tmp, ignore_errors=True)
 
     def setUp(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     def tearDown(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     async def test_coordinator_routing_failure_sets_flag_and_increments_stats(self):
         orch = _build(_RoutingStubOllama(fail_routing=True))
@@ -118,10 +118,10 @@ class CoordinatorFallbackResponseFlagTests(unittest.IsolatedAsyncioTestCase):
             "AnalysisResponse.coordinator_fallback was not set True on a forced "
             "coordinator routing failure -- the flag is dead/inert.",
         )
-        stats = coordinator.fail_open_stats()
+        stats = telemetry.fail_open_stats()
         self.assertEqual(
             stats["count"], 1,
-            f"coordinator.fail_open_stats()['count'] did not increment for the "
+            f"telemetry.fail_open_stats()['count'] did not increment for the "
             f"forced routing failure; got {stats!r}",
         )
 
@@ -137,7 +137,7 @@ class CoordinatorFallbackResponseFlagTests(unittest.IsolatedAsyncioTestCase):
             "AnalysisResponse.coordinator_fallback was True for a healthy routing "
             "decision -- false positive.",
         )
-        self.assertEqual(coordinator.fail_open_stats()["count"], 0)
+        self.assertEqual(telemetry.fail_open_stats()["count"], 0)
 
 
 if __name__ == "__main__":

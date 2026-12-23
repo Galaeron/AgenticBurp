@@ -38,7 +38,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 from harness import store
 from harness import cache
-from harness import coordinator
+from harness import coordinator, telemetry
 from harness.orchestrator import Orchestrator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
@@ -95,7 +95,6 @@ def _test_config() -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True             # arm active legs
     validators["allow_mutating_replay"] = True      # the XML POST is mutating
@@ -157,7 +156,7 @@ class SmokeShapePreconditionTest(unittest.TestCase):
                 if f.vulnerability_class == "xxe"]
 
     def _run(self, hit: bool):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = _build(hit=hit)
         # Stub the mutating XML POST so nothing hits the network; the validator
         # ignores the HTTP response and decides purely on the OOB callback.

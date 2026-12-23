@@ -1,4 +1,4 @@
-"""RB-5/INV-3: investigate_engagement must re-link chains after the second-order
+"""investigate_engagement must re-link chains after the second-order
 and coverage phases, not only from the pre-those-phases snapshot the 741/771
 links compute.
 
@@ -18,7 +18,7 @@ per-node agent/network investigation loop) are replaced with synthetic in-memory
 fixtures, and the second-order phase's real plant/read HTTP legs
 (harness.second_order.auto_confirm_candidates) are replaced with a canned
 confirmation -- so a finding "confirmed in the second-order phase" is injected at
-exactly the boundary RB-5 describes, with no live Ollama, no network target and
+exactly the final re-link's boundary, with no live Ollama, no network target and
 no answer-key read anywhere in the run.
 
 Positive: with the real `_relink_chains` in place, the chain composed from a
@@ -26,7 +26,7 @@ pre-existing finding plus the second-order-phase finding IS present in
 `result["chains"]`.
 
 Negative control (defect injection): with `_relink_chains` patched to fail (the
-seam RB-5 added specifically so this could be disabled), the exact same chain is
+seam that lets the re-link be disabled), the exact same chain is
 ABSENT -- proving the assertion depends on the final re-link, not a tautology.
 """
 from __future__ import annotations
@@ -116,9 +116,11 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     v = cfg.setdefault("validators", {})
     v["allow_mutating_replay"] = True  # gates the second-order block below
+    # Mutating replay without active validators is a config error (the server
+    # refuses it at startup; since G2 so does the Orchestrator).
+    v["active_enabled"] = True
     for k in ("autonomous_discovery", "github_advisories", "kev_check",
               "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -155,7 +157,7 @@ class _EngagementRelinkRun:
     """One investigate_engagement call with the discovery/worklist/model
     boundaries stubbed and the second-order phase's real plant/read HTTP legs
     replaced by a canned confirmation of FINDING_B. `disable_relink=True` patches
-    out the RB-5 seam (Orchestrator._relink_chains) to prove the negative
+    out the final re-link seam (Orchestrator._relink_chains) to prove the negative
     control."""
 
     def __init__(self, *, disable_relink: bool = False):
@@ -174,7 +176,7 @@ class _EngagementRelinkRun:
             # The second-order phase's real network plant/read legs are never
             # reached here -- this replaces harness.second_order.auto_confirm_
             # candidates itself, injecting FINDING_B exactly at the "confirmed
-            # in the second-order phase" boundary RB-5 describes.
+            # in the second-order phase" boundary the final re-link reads.
             patch("harness.second_order.auto_confirm_candidates",
                  new=AsyncMock(return_value=[dict(FINDING_B)])),
         ]
@@ -226,7 +228,7 @@ def _chain_signatures(result: dict) -> set[str]:
 class ChainRelinkAfterLaterPhasesTest(unittest.TestCase):
     """Positive: the chain composed from FINDING_A (present before the
     second-order phase) and FINDING_B (confirmed only inside it) must be present
-    in the final result -- proving the RB-5 re-link picked up a later-phase
+    in the final result -- proving the final re-link picked up a later-phase
     confirmation the 741/771 snapshot could not have seen."""
 
     def test_chain_composed_across_second_order_phase_is_present(self):
@@ -242,7 +244,7 @@ class ChainRelinkAfterLaterPhasesTest(unittest.TestCase):
 
     def test_negative_control_disabled_relink_loses_the_chain(self):
         """Defect injection: with Orchestrator._relink_chains patched to raise --
-        the exact seam RB-5 added -- the same chain must NOT appear (only the
+        the final re-link seam -- the same chain must NOT appear (only the
         stale pre-second-order `chains` snapshot survives), and the run must
         surface a 'final_chain_relink' error rather than silently degrading.
         This proves the positive assertion above actually depends on the final

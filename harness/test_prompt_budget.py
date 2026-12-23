@@ -29,12 +29,11 @@ from unittest.mock import patch
 
 import yaml
 
-from harness import cache, coordinator, engagement, prompt_budget, security, store
+from harness import cache, coordinator, engagement, prompt_budget, security, store, telemetry
 from harness.agents.base_agent import BaseAgent
 from harness.agents.plugin import get_plugin_system
-from harness.analysis_pipeline import AnalysisPipeline
 from harness.models import AgentReport, Finding, HttpExchange
-from harness.ollama_client import OllamaResult, _MODEL_STAGE
+from harness.ollama_client import UNLABELLED, OllamaResult, _StagedClient
 
 _HARNESS = Path(__file__).resolve().parent
 _MARK = "omitted to fit the model context window"
@@ -75,7 +74,7 @@ _PRIOR = "\n".join(f"- [xss] http://localhost/path{i}: reflected parameter q, fi
 # a record's original_chars and the prompt's "N more characters" marker refer to.
 _LARGE_PROMPT_BODY = len(security.redact_secrets_in_body(security.sanitized_exchange(_LARGE).response_body))
 # Agents named in the r3 evidence plus a spread of others; the 4096 test runs all.
-_NAMED = ("info_disclosure", "http_request_smuggling", "auth", "sqli", "idor", "cors")
+_NAMED = ("info_disclosure", "http_request_smuggling", "api_security", "sqli", "idor", "cors")
 
 # The marker each recorded part leaves in the prompt it was cut from.
 _PART_MARKERS = {
@@ -96,7 +95,7 @@ def _budget(num_ctx: int) -> prompt_budget.PromptBudget:
 
 
 def _agents(names=None) -> list[BaseAgent]:
-    """Instances of the agents that make a model call (AnomalyAgent overrides run)."""
+    """Instances of the agents that make a model call (an agent that overrides run is skipped)."""
     ps = get_plugin_system()
     out = []
     for name in (names or ps.list_agents()):
@@ -111,8 +110,9 @@ def _sent(system: str, user: str) -> int:
 
 
 class _RecordingOllama:
-    """Silent model that records every prompt it is sent, with its model_stage.
-    `window` is the context window its server reports (TOK-4); None = unknown."""
+    """Silent model that records every prompt it is sent, with the stage its caller
+    named through `ollama_client.staged` (the stage is a call argument).
+    `window` is the context window its server reports; None = unknown."""
 
     def __init__(self, window=None):
         self.calls: list[dict] = []
@@ -122,8 +122,11 @@ class _RecordingOllama:
         return {"window": self.window, "source": "props" if self.window else None,
                 "model_max": None}
 
+    def with_stage(self, label):
+        return _StagedClient(self, label)
+
     def _record(self, kwargs):
-        self.calls.append({"stage": _MODEL_STAGE.get(), "system": kwargs["system_prompt"],
+        self.calls.append({"stage": kwargs.get("stage", UNLABELLED), "system": kwargs["system_prompt"],
                            "user": kwargs["user_prompt"]})
 
     async def chat_json(self, **kwargs):
@@ -306,57 +309,11 @@ class FitFaultTest(unittest.TestCase):
         self.assertEqual(stub.calls[0]["user"], sanitize_for_inference("", expected_user)[1])
 
 
-class CritiquePromptFitTest(unittest.TestCase):
-    def _critique(self, config, window=None):
-        stub = _RecordingOllama(window)
-        pipeline = AnalysisPipeline(agent_manager=None, effort_budget=None, store=store,
-                                    config=config, ollama_client=stub)
-        findings = [Finding(vulnerability_class="info_disclosure", confidence=0.9,
-                            summary=f"user listing exposes emails ({i})",
-                            evidence=f"finding {i}: " + _EVIDENCE[: 2500 + i],
-                            suggested_test="GET /api/Users as another user", basis="derived")
-                    for i in range(12)]
-        report = AgentReport(agent="info_disclosure", model="m", findings=findings)
-        outcome, _, _ = asyncio.run(pipeline._critique(_LARGE, [report]))
-        calls = [c for c in stub.calls if c["stage"] == "critique"]
-        self.assertEqual(len(calls), 1)
-        return calls[0], outcome
-
-    def test_oversized_critique_listing_fits_with_marked_evidence(self):
-        config = {"critique": {"enabled": True}, "ollama": {"num_ctx": 4096}}
-        call, outcome = self._critique(config)
-        budget = _budget(4096)
-        self.assertEqual(outcome.status, "completed")
-        self.assertLessEqual(_sent(call["system"], call["user"]), budget.prompt_tokens)
-        self.assertIn(_MARK, call["user"])
-        self.assertIsNotNone(outcome.prompt_fit)
-        self.assertTrue(outcome.prompt_fit["fits"])
-        self.assertEqual(outcome.prompt_fit["elided"][0]["part"], "finding_evidence")
-        self.assertEqual(outcome.prompt_fit["elided"][0]["findings"], 12)
-
-    def test_unknown_window_still_fits_the_listing(self):
-        # TOK-4: no window configured or reported: fitted to the fallback,
-        # never sent whole.
-        call, outcome = self._critique({"critique": {"enabled": True}})
-        self.assertLessEqual(_sent(call["system"], call["user"]), _budget(4096).prompt_tokens)
-        self.assertIn(_MARK, call["user"])
-        self.assertEqual(outcome.prompt_fit["source"],
-                         "fallback:prompt_budget.unknown_context_tokens")
-
-    def test_reported_large_window_leaves_the_listing_whole(self):
-        # NEGATIVE CONTROL: a server reporting a large window gets the whole listing.
-        call, outcome = self._critique({"critique": {"enabled": True}}, window=131072)
-        self.assertNotIn(_MARK, call["user"])
-        self.assertIn("finding 11: " + _EVIDENCE[:2511], call["user"])
-        self.assertIsNone(outcome.prompt_fit)
-
-
 def _review_config(num_ctx=None, max_body_chars=None) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
     cfg.setdefault("github_advisories", {})["enabled"] = False
     cfg.setdefault("kev_check", {})["enabled"] = False
@@ -381,7 +338,7 @@ class CaptureReviewElisionTest(unittest.TestCase):
 
     def _review(self, num_ctx, max_body_chars=None, window=None):
         from harness.orchestrator import Orchestrator, review_captured_exchanges
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = Orchestrator(_review_config(num_ctx, max_body_chars))
         stub = _RecordingOllama(window)
         orch.ollama = stub
@@ -396,7 +353,11 @@ class CaptureReviewElisionTest(unittest.TestCase):
         stats: dict = {}
         asyncio.run(review_captured_exchanges(
             orch, state, [_LARGE.model_dump(), _SMALL.model_dump()], stats=stats))
-        agent_calls = [c for c in stub.calls if c["stage"] in orch.agent_manager.agents]
+        # Family routing is the default: one composed "family:<name>" call per
+        # family, plus solo per-agent calls for agents outside any family.
+        agent_calls = [c for c in stub.calls
+                       if c["stage"] in orch.agent_manager.agents
+                       or str(c["stage"]).startswith("family:")]
         return orch, stats, agent_calls
 
     def _check_elided(self, stats, agent_calls, budget, *, small_whole):
@@ -435,8 +396,8 @@ class CaptureReviewElisionTest(unittest.TestCase):
         self._check_elided(stats, agent_calls, _budget(8192), small_whole=True)
 
     def test_control_without_fitting_the_check_fails(self):
-        def unfitted(agent, exchange, body_chars, prior_context, budget):
-            return agent._system_prompt(), agent._user_prompt(exchange, body_chars, prior_context), None
+        def unfitted(agent, exchange, body_chars, prior_context, budget, **kw):
+            return agent._system_prompt(), agent._user_prompt(exchange, body_chars, prior_context, **kw), None
 
         with patch.object(prompt_budget, "fit_agent_prompts", side_effect=unfitted):
             _, stats, agent_calls = self._review(4096)
@@ -445,7 +406,7 @@ class CaptureReviewElisionTest(unittest.TestCase):
         self.assertEqual(stats["elided"], [])
 
     def test_unknown_window_falls_back_and_fits(self):
-        # TOK-4: no num_ctx and no reported window: fitted to the 4096 fallback.
+        # No num_ctx and no reported window: fitted to the 4096 fallback.
         orch, stats, agent_calls = self._review(None)
         self.assertTrue(all(a.prompt_budget.configured is None
                             for a in orch.agent_manager.agents.values()))

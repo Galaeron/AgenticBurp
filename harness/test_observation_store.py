@@ -1,4 +1,4 @@
-"""I02 batch C (C1): storage contract for supplied observations.
+"""Storage contract for supplied observations.
 
 These are store-level tests of record_observation / select_observations and the
 analyst actions, with real temporary SQLite. They do not establish caller
@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import data_maintenance, store
+from harness import data_maintenance, store, store_observations, store_rows
 from harness.models import HttpExchange
 
 _URL = "https://shop.example/api/orders/1001"
@@ -87,7 +87,7 @@ class DuplicateRuleTests(_TempStore):
         self.assertEqual(self._rows("SELECT * FROM exchange_observations"), before)
 
     def test_same_capture_id_from_other_credentials_is_rejected(self):
-        """I07's same-ID/different-tenant case: other credentials change the digest."""
+        """Same-ID/different-tenant case: other credentials change the digest."""
         store.record_observation(_exchange(capture_id="cap-1"))
         self.assertEqual(store.record_observation(_exchange(capture_id="cap-1", token=_TOKEN_B))["status"],
                          "conflict")
@@ -121,7 +121,7 @@ class DuplicateRuleTests(_TempStore):
     def test_fault_without_a_stable_key_replays_duplicate(self):
         """Fault injection: a per-call identity breaks idempotency, and the replay
         count assertion notices."""
-        with patch.object(store, "exchange_identity", lambda e: (uuid.uuid4().hex[:16], "content")):
+        with patch.object(store_rows, "exchange_identity", lambda e: (uuid.uuid4().hex[:16], "content")):
             store.record_observation(_exchange(capture_id="cap-1"))
             store.record_observation(_exchange(capture_id="cap-1"))
         self.assertNotEqual(self._count(), 1)
@@ -198,14 +198,14 @@ class RetrievalScopeTests(_TempStore):
         """Fault injection: removing the attribution predicate joins the other
         tenant, and the isolation assertion notices."""
         store.record_observation(_exchange(), attribution={"tenant": "tenant-one"})
-        with patch.object(store, "_attribution_join", lambda *a: (True, "fault")):
+        with patch.object(store_observations, "_attribution_join", lambda *a: (True, "fault")):
             leaked = self._select(_exchange('{"id": 1001}', token=_TOKEN_B),
                                   attribution={"tenant": "tenant-two"})
         self.assertNotEqual(leaked["selected"], [])
 
     def test_fault_collapsing_piles_is_detected(self):
         """Fault injection: dropping the pile from the key merges named piles."""
-        with patch.object(store, "_engagement_partition", lambda e: ""):
+        with patch.object(store_rows, "_engagement_partition", lambda e: ""):
             store.record_observation(_exchange(), engagement_id="review-1")
             leaked = self._select(_exchange('{"id": 1001}'), engagement_id="review-2")
         self.assertNotEqual(leaked["selected"], [])
@@ -233,7 +233,7 @@ class RetrievalScopeTests(_TempStore):
         self.assertIn("capture time unknown", store.observation_context_block(selection))
 
     def test_fault_replacing_capture_time_with_arrival_order_is_detected(self):
-        with patch.object(store, "_supplied_capture_fields", lambda e: {}):
+        with patch.object(store_rows, "_supplied_capture_fields", lambda e: {}):
             store.record_observation(_exchange('{"state": "placed"}', captured_at=200.0))
             store.record_observation(_exchange('{"state": "new"}', captured_at=100.0))
         selection = self._select(_exchange('{"state": "shipped"}', captured_at=300.0))
@@ -309,7 +309,7 @@ class CorrectionAndDeletionTests(_TempStore):
     def test_fault_keeping_the_blob_on_delete_is_detected(self):
         a = store.record_observation(_exchange())
         blob = self._rows("SELECT evidence_sha256 FROM exchange_observations")[0][0]
-        with patch.object(store, "_blob_still_referenced", lambda conn, digest: True):
+        with patch.object(store_observations, "_blob_still_referenced", lambda conn, digest: True):
             store.delete_observation(a["observation_id"])
         self.assertTrue(store.evidence_blob_resolves(blob), "fault left the deleted capture's bytes behind")
 

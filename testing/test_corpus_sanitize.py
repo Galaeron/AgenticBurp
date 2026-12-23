@@ -1,4 +1,4 @@
-"""Tests for testing/corpus_sanitize.py (PR-13). Offline, deterministic.
+"""Tests for testing/corpus_sanitize.py. Offline, deterministic.
 
 Synthetic tests (always run) prove the sanitizer removes ground-truth annotations
 while preserving realistic disclosed source, plus the mandatory byte-identical
@@ -116,7 +116,7 @@ class RealCorpusAuditTests(unittest.TestCase):
     @unittest.skipUnless(_PIXELMART.exists(), "pixelmart corpus absent (untracked, C:/tmp)")
     def test_pixelmart_is_flagged_contaminated(self):
         report = cs.audit_corpus_file(_PIXELMART)
-        # PR-2 surfaced this: TP10 discloses app.py source with BUG:/ANSWER_KEY.
+        # Label seeding surfaced this: TP10 discloses app.py source with BUG:/ANSWER_KEY.
         self.assertFalse(report["clean"], "expected PixelMart to carry ground-truth annotations")
         self.assertGreater(report["total_marker_hits"], 0)
 

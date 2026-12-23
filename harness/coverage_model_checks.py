@@ -1,6 +1,6 @@
 """Check model: the applicability predicates, ExternalRef and the Check row type.
 
-Part of the ARC-9 split of harness.coverage_model. Import these names from
+Split out of harness.coverage_model. Import these names from
 harness.coverage_model, the facade, not from this module.
 """
 from __future__ import annotations
@@ -12,9 +12,9 @@ from typing import Callable
 from urllib.parse import parse_qsl, urlsplit
 
 from harness.categories import canonicalize
-from harness.client_routes import (
-    CLIENT_ROUTE_LEGS, route_params_of_template, route_segments_of_template,
-)
+from harness.path_keys import GRAPHQL_PATH, is_self_read
+from harness.route_templates import (CLIENT_ROUTE_LEGS, route_params_of_template,
+                                     route_segments_of_template)
 from harness.coverage_model_cells import Phase, captured_parameter_names
 from harness.wstg_ids import WSTG_RELEASE_LABEL
 
@@ -86,7 +86,7 @@ _LOOKUP_IDENTIFIERS = ("username", "user", "email", "login", "userid", "user_nam
 
 def _has_auth_endpoint_or_lookup(endpoint: dict) -> tuple[bool, str]:
     """An auth endpoint, or a GET whose capture names an account in its query (a
-    recovery lookup such as ?email=). R11-8 (c): r11 never opened the enumeration
+    recovery lookup such as ?email=). r11 never opened the enumeration
     cell on a lookup whose path names no auth word."""
     hit, reason = _has_auth_endpoint(endpoint)
     if hit:
@@ -156,7 +156,7 @@ def _accepts_create(endpoint: dict) -> tuple[bool, str]:
     return False, "endpoint accepts no POST create"
 
 
-# --- WG-2: narrow predicates for the rows of already-registered validators. Each
+# --- Narrow predicates for the rows of already-registered validators. Each
 # fires only where the exchange shape fits the validator's own oracle, so a new row
 # does not add coverage-drive work on endpoints its leg would decline anyway.
 
@@ -251,7 +251,7 @@ _CLIENT_VALUE_PATH = ("cart", "checkout", "basket", "order", "payment", "purchas
 def _flow_shape(kind: str):
     """A predicate: the endpoint's captured write has the business-flow shape `kind`."""
     def predicate(endpoint: dict) -> tuple[bool, str]:
-        from harness.validators.business_flow_validator import endpoint_flow_kind
+        from harness.flow_kinds import endpoint_flow_kind
         got = endpoint_flow_kind(endpoint)
         if got == kind:
             return True, f"captured write has the {kind} flow shape"
@@ -267,7 +267,7 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
 
 
 def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
-    """race-unique-otc (R2): a POST create whose captured body names a unique-looking
+    """A POST create whose captured body names a unique-looking
     field (email, username, login, handle); the leg re-checks the capture itself."""
     if not _accepts_create(endpoint)[0]:
         return False, "endpoint accepts no POST create"
@@ -321,7 +321,7 @@ def _has_client_value_field(endpoint: dict) -> tuple[bool, str]:
     if body:
         # The leg's own recogniser (payment source, plan/tier, currency, coupon,
         # role/status flag), so the row applies wherever the leg has a field to tamper.
-        from harness.validators.client_trust_validator import body_trust_fields
+        from harness.trust_fields import body_trust_fields
         found = body_trust_fields(body)
         if found:
             return True, f"write carries a server-owned {found[0].family} field ({found[0].key})"
@@ -348,7 +348,6 @@ def _is_get(endpoint: dict) -> tuple[bool, str]:
 def _is_authed_self_read(endpoint: dict) -> tuple[bool, str]:
     """An authenticated GET whose last path segment is a self-scoped read (/me,
     /whoami, /userinfo ...): the identity-from-header check's input."""
-    from harness.self_ownership import is_self_read
     if not any(m == "GET" for m in endpoint.get("methods", ())):
         return False, "not a GET endpoint"
     if not is_self_read("http://endpoint" + str(endpoint.get("path") or "")):
@@ -361,7 +360,6 @@ def _is_authed_self_read(endpoint: dict) -> tuple[bool, str]:
 def _is_authed_collection_read(endpoint: dict) -> tuple[bool, str]:
     """An authenticated GET of a collection (its last path segment is a name, not an
     object id or a self-scoped read): the hidden owner-filter check's input."""
-    from harness.self_ownership import is_self_read
     if not any(m == "GET" for m in endpoint.get("methods", ())):
         return False, "not a GET endpoint"
     path = str(endpoint.get("path") or "").split("?")[0]
@@ -403,8 +401,7 @@ def _is_denied_get(endpoint: dict) -> tuple[bool, str]:
     return False, "no role is denied (401/403) this read"
 
 def _is_graphql(endpoint: dict) -> tuple[bool, str]:
-    from harness.validators.graphql_validator import _PATH
-    if _PATH.search(endpoint.get("path") or ""):
+    if GRAPHQL_PATH.search(endpoint.get("path") or ""):
         return True, "GraphQL-named path"
     return False, "not a GraphQL endpoint"
 
@@ -445,12 +442,12 @@ class Check:
     """A single security check in the catalog.
 
     The `id` is the check's PRIMARY identifier. For checks that map cleanly onto a
-    WSTG test it is the current WSTG id (WG-1: checked against the vendored list in
+    WSTG test it is the current WSTG id (checked against the vendored list in
     `harness/wstg_ids.py`; `wstg_version` names the release it is anchored to). For a
     scenario with NO clean WSTG mapping it is an INTERNAL `AV-*` id, and the real
     external sources live in `external_refs` -- so the catalog never falsely labels a
-    scenario with a WSTG id that means something else. IDs the catalog used before
-    WG-1 resolve through `LEGACY_CHECK_ID_ALIASES`. WSTG and Academy are *reference
+    scenario with a WSTG id that means something else. The catalog's older check
+    IDs resolve through `LEGACY_CHECK_ID_ALIASES`. WSTG and Academy are *reference
     catalogs* here, not an exploitation runner.
     """
     id: str                              # e.g. "WSTG-INJT-05" or an internal "AV-*" id
@@ -465,15 +462,15 @@ class Check:
     wstg_version: str = WSTG_RELEASE_LABEL   # the WSTG release a genuine WSTG id is anchored to
     external_refs: tuple[ExternalRef, ...] = ()   # independently-verified external sources
     origin_scoped: bool = False  # A transport/deployment fact, not a response policy.
-    # WG-2 (4): finding-class tokens (lower-case; space and snake forms) that pick out
+    # Finding-class tokens (lower-case; space and snake forms) that pick out
     # THIS row among the rows sharing its canonical class, so one finding is attributed
     # to the one cell it names, not to every sibling. Required on every row of a shared
     # class (`shared_class_specificity_problems`); no token may sit on two rows.
     specific_classes: tuple[str, ...] = ()
-    # WG-2 (3): the class the coverage driver hands the leg. Empty = vulnerability_class.
+    # The class the coverage driver hands the leg. Empty = vulnerability_class.
     # Lets a shared-class row route to its own sub-check (e.g. auth_sequence's enum leg).
     leg_class: str = ""
-    # R11-10: True when the check's verdict on an endpoint does not depend on who
+    # True when the check's verdict on an endpoint does not depend on who
     # sends the request (injection, error handling, client policy headers ...). Then
     # one identity's run of the check on an endpoint stands for every identity's
     # cell there, and an identity with no capture of that endpoint is not a gap
@@ -525,5 +522,3 @@ class Check:
         return f"{self.id} (internal scenario)"
 
     # Back-compat alias; only meaningful for genuine WSTG ids.
-    def wstg_ref(self) -> str:
-        return self.reference_label()

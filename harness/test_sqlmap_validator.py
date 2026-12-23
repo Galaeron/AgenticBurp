@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate, reset_default_gate
 from harness.run_context import ExecutionOutcome, RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
 from harness.validators.sqlmap import (
@@ -24,6 +23,10 @@ from harness.validators.sqlmap import (
     _inferred_content_type_for_body,
     _looks_like_auth_request,
 )
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['x.test', 'localhost', '127.0.0.1', 'lab.test'])
 
 
 def _login_exchange(body='{"email":"bob@bob.com","password":"bobbob"}', url="http://localhost:3000/rest/user/login"):
@@ -41,7 +44,7 @@ def _finding(vulnerability_class="sqli"):
     )
 
 
-class JsonParamHelpersTests(unittest.TestCase):
+class JsonParamHelpersTests(_RunCase, unittest.TestCase):
     def test_top_level_params_lists_string_and_numeric_fields(self):
         params = _json_top_level_params('{"email":"a@b.com","age":30,"active":true}')
         self.assertIn("email", params)
@@ -59,7 +62,7 @@ class JsonParamHelpersTests(unittest.TestCase):
         self.assertEqual(_json_top_level_params('[1,2,3]'), [])
 
 
-class FormParamHelpersTests(unittest.TestCase):
+class FormParamHelpersTests(_RunCase, unittest.TestCase):
     def test_top_level_params(self):
         self.assertEqual(_form_top_level_params("id=1&sort=name"), ["id", "sort"])
 
@@ -70,7 +73,7 @@ class FormParamHelpersTests(unittest.TestCase):
         self.assertNotIn("name", result)
 
 
-class QueryParamHelpersTests(unittest.TestCase):
+class QueryParamHelpersTests(_RunCase, unittest.TestCase):
     def test_top_level_params(self):
         self.assertEqual(_query_top_level_params("https://x.test/search?q=widget&page=1"), ["q", "page"])
 
@@ -84,7 +87,7 @@ class QueryParamHelpersTests(unittest.TestCase):
         self.assertIsNone(_mutate_query_param("https://x.test/search?q=widget", "not_present", "x"))
 
 
-class ResponsesDifferTests(unittest.TestCase):
+class ResponsesDifferTests(_RunCase, unittest.TestCase):
     def test_status_code_difference_is_always_a_differential(self):
         a = httpx.Response(200, request=httpx.Request("GET", "https://x.test"))
         b = httpx.Response(401, request=httpx.Request("GET", "https://x.test"))
@@ -106,7 +109,7 @@ class ResponsesDifferTests(unittest.TestCase):
         self.assertFalse(_responses_differ(a, b))
 
 
-class DbErrorMarkerTests(unittest.TestCase):
+class DbErrorMarkerTests(_RunCase, unittest.TestCase):
     def test_sqlite_error_text_detected(self):
         self.assertTrue(_text_has_db_error_markers(
             "Error: SQLITE_ERROR: SELECTs to the left and right of UNION do not have the same number of result columns"
@@ -116,7 +119,7 @@ class DbErrorMarkerTests(unittest.TestCase):
         self.assertFalse(_text_has_db_error_markers('{"status":"success","data":[]}'))
 
 
-class InferredContentTypeTests(unittest.TestCase):
+class InferredContentTypeTests(_RunCase, unittest.TestCase):
     def test_json_body_without_content_type(self):
         self.assertEqual(_inferred_content_type_for_body('{"a":1}', ""), "application/json")
         self.assertEqual(_inferred_content_type_for_body('  [1,2]', ""), "application/json")
@@ -134,9 +137,9 @@ class InferredContentTypeTests(unittest.TestCase):
         self.assertIsNone(_inferred_content_type_for_body("", ""))
 
 
-class BooleanProbeFallbackTests(unittest.IsolatedAsyncioTestCase):
+class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     def _validator(self):
-        return SqlmapValidator(binary="sqlmap")
+        return self.leg(SqlmapValidator(binary="sqlmap"))
 
     async def test_run_context_actual_probe_preserves_session_and_budget(self):
         fixture = _Fixture()
@@ -192,7 +195,7 @@ class BooleanProbeFallbackTests(unittest.IsolatedAsyncioTestCase):
                 outcome="ok", status=200, body="x" * 10,
                 headers={"Content-Encoding": "gzip", "Content-Length": "23"}),
         ]
-        # BM-2: a differential is repeated in reverse order before it confirms.
+        # A differential is repeated in reverse order before it confirms.
         transport.execute = AsyncMock(side_effect=answers + answers[::-1])
         ctx.executor = lambda: transport
         validator = SqlmapValidator(binary="sqlmap", run_context=ctx)
@@ -406,24 +409,17 @@ class BooleanProbeFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(mock_req.call_count, v._MAX_PROBE_PARAMS * 2)
 
 
-class SqlmapValidatorFallsBackWhenBinaryMissingTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """End-to-end through validate() itself, not just the helper -- proves
     the FileNotFoundError path (sqlmap not installed, the exact real
     condition found live this session) actually reaches the fallback
     rather than just returning the old bare error."""
 
     def setUp(self):
-        reset_default_gate()
-        # Seed the fixture host so the boolean-probe fallback clears the fail-closed
-        # gate (3c622c3) instead of being refused out-of-scope before it runs.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def test_missing_binary_falls_back_to_boolean_probe(self):
-        v = SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz")
+        v = self.leg(SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz"))
         exchange = _login_exchange()
         resp_a = httpx.Response(200, request=httpx.Request("POST", exchange.url))
         resp_b = httpx.Response(401, request=httpx.Request("POST", exchange.url))
@@ -433,14 +429,14 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(unittest.IsolatedAsyncioTes
         self.assertTrue(result.confirmed)
 
     async def test_missing_binary_with_no_mutable_parameter_reports_plain_error(self):
-        v = SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz")
+        v = self.leg(SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz"))
         exchange = HttpExchange(url="http://localhost:3000/rest/user/whoami", method="GET")
         result = await v.validate(_finding(), exchange)
         self.assertEqual(result.status, "error")
         self.assertIn("sqlmap executable not found", result.summary)
 
     async def test_get_query_boolean_preflight_confirms_without_launching_sqlmap(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = HttpExchange(
             url="https://x.test/filter?category=Pets", method="GET",
             response_status=200, response_body="baseline")
@@ -460,7 +456,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(unittest.IsolatedAsyncioTes
         sqlmap_run.assert_not_called()
 
     async def test_quick_only_inconclusive_get_does_not_launch_sqlmap(self):
-        v = SqlmapValidator(binary="sqlmap", quick_only=True)
+        v = self.leg(SqlmapValidator(binary="sqlmap", quick_only=True))
         exchange = HttpExchange(
             url="https://x.test/product?productId=18", method="GET",
             response_status=200, response_body="baseline")
@@ -476,7 +472,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(unittest.IsolatedAsyncioTes
         sqlmap_run.assert_not_called()
 
 
-class AuthRequestDetectionTests(unittest.TestCase):
+class AuthRequestDetectionTests(_RunCase, unittest.TestCase):
     def test_credential_body_field_is_auth(self):
         self.assertTrue(_looks_like_auth_request(_login_exchange()))
 
@@ -495,7 +491,7 @@ class AuthRequestDetectionTests(unittest.TestCase):
             self.assertFalse(_looks_like_auth_request(ex), url)
 
 
-# sqlmap's real negative ending: it exits 1 with this verdict (EFF-1). A nonzero
+# sqlmap's real negative ending: it exits 1 with this verdict. A nonzero
 # exit WITHOUT it is a tool error, which the validator reports as inconclusive.
 _SQLMAP_NEGATIVE = ("[CRITICAL] all tested parameters do not appear to be injectable. "
                     "Try to increase values for '--level'/'--risk' options")
@@ -508,7 +504,7 @@ class _FakeProc:
         self.stderr = stderr
 
 
-class SqlmapAuthLoginTuningTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """HANDOVER_6 §3/§6.3: a valid-cred (2xx) login capture defeats sqlmap because
     its injection payloads flip the response to 401 and sqlmap skips non-2xx as
     'not testable'. Two fixes: tell sqlmap to ignore the auth-rejection codes, and
@@ -516,17 +512,10 @@ class SqlmapAuthLoginTuningTests(unittest.IsolatedAsyncioTestCase):
     directly) when sqlmap still misses."""
 
     def setUp(self):
-        reset_default_gate()
-        # Seed the fixture host so the boolean-probe fallback clears the fail-closed
-        # gate (3c622c3) instead of being refused out-of-scope before it runs.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def test_ignore_code_includes_auth_rejection_codes_for_login(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = _login_exchange()  # POST, 2xx baseline, password field
         same = httpx.Response(200, content=b"x" * 100, request=httpx.Request("POST", exchange.url))
         with patch("harness.tool_runner.run_process",
@@ -539,7 +528,7 @@ class SqlmapAuthLoginTuningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("403", codes)
 
     async def test_boolean_probe_secondary_confirms_when_sqlmap_misses_login(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = _login_exchange()
         big = httpx.Response(200, content=b"x" * 500, request=httpx.Request("POST", exchange.url))
         small = httpx.Response(401, content=b"y" * 5, request=httpx.Request("POST", exchange.url))
@@ -553,7 +542,7 @@ class SqlmapAuthLoginTuningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sqlmap_confirmation_is_not_overridden_by_secondary(self):
         # If sqlmap DOES confirm, that result stands -- the secondary never runs.
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = _login_exchange()
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=0, stdout="parameter is vulnerable")), \
@@ -564,7 +553,7 @@ class SqlmapAuthLoginTuningTests(unittest.IsolatedAsyncioTestCase):
         mock_req.assert_not_called()  # secondary probe never fired
 
     async def test_non_auth_endpoint_gets_no_auth_rejection_codes(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         url = "https://x.test/api/products?id=1"
         exchange = HttpExchange(url=url, method="GET", response_status=200)
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", url))
@@ -612,7 +601,7 @@ class _SqliteLogin:
         return httpx.Response(status, json=body, request=httpx.Request(method, url))
 
 
-class SqlmapLoginDiscriminationTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """live-v8 (job f2a78499593e) missed the injectable login that v7 confirmed. sqlmap
     judged its boolean tests by page content, and a login answer carries a fresh token,
     so the page was 'not stable' and the 200<->401 flip went unread (v7's audit run got
@@ -623,16 +612,11 @@ class SqlmapLoginDiscriminationTests(unittest.IsolatedAsyncioTestCase):
     _ACCOUNTS = [("admin@x.test", "admin123"), ("bob@bob.com", "bobbob"), ("", "")]
 
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def _validate(self, login, exchange=None):
         self.addCleanup(login.db.close)   # the fixture's in-memory table
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=1, stdout=_SQLMAP_NEGATIVE)), \
              patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=login.request):
@@ -651,7 +635,7 @@ class SqlmapLoginDiscriminationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("--code", result.command)
         url = "http://localhost/api/products?id=1"
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", url))
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=1, stdout="not vulnerable")), \
              patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=same):
@@ -664,8 +648,13 @@ class SqlmapLoginDiscriminationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
         self.assertIn("body:email", result.summary)
-        # The BM-2 repeat sends the pair again in reverse order.
-        self.assertEqual([status for _, status in login.answers], [200, 401, 401, 200])
+        # The reversed repeat sends the pair again in reverse order; then the run
+        # replays the original value as the proof baseline (Ticket 6). Active mode
+        # then compares the remaining parameter (password, hashed: no flip) for the
+        # measured impact only.
+        self.assertEqual([status for _, status in login.answers],
+                         [200, 401, 401, 200, 200, 401, 401])
+        self.assertEqual((result.impact_hits, result.impact_trials), (1, 2))
 
     async def test_control_a_parameterized_login_with_the_same_accounts_is_not_confirmed(self):
         login = _SqliteLogin(self._ACCOUNTS, parameterized=True)
@@ -679,15 +668,15 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class ContainerEgressRoutingTests(unittest.IsolatedAsyncioTestCase):
-    """PR-11/R02: the containerised sqlmap path routes through tool_runner.run
+class ContainerEgressRoutingTests(_RunCase, unittest.IsolatedAsyncioTestCase):
+    """The containerised sqlmap path routes through tool_runner.run
     (force-clean wrapper) with an enforced per-run egress policy, NOT a bare
     docker_cmd + subprocess.run. Docker is fully mocked -- no real container."""
 
     async def test_container_run_routes_through_tool_runner_with_enforced_egress(self):
         from harness import tool_runner
-        validator = SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
-                                    allowed_hosts=["127.0.0.1"])
+        validator = self.leg(SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
+                                    allowed_hosts=["127.0.0.1"]))
         exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                 request_headers={}, response_status=200)
         captured = {}
@@ -716,7 +705,7 @@ class ContainerEgressRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.confirmed)
 
 
-class SqlmapVerdictEvidenceTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapVerdictEvidenceTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """The ledger keeps only evidence[:1000], and sqlmap's own verdict comes last in
     a ~7k log (the 8h juice-shop run lost every one of them). The verdict lines now
     lead the evidence and ride on the result as its limitation. Docker is mocked."""
@@ -742,8 +731,8 @@ class SqlmapVerdictEvidenceTests(unittest.IsolatedAsyncioTestCase):
         from harness import tool_runner
         self.assertGreater(len(self._LOG), 4000)
         self.assertNotIn("all tested parameters", self._LOG[:1000])
-        validator = SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
-                                    allowed_hosts=["127.0.0.1"])
+        validator = self.leg(SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
+                                    allowed_hosts=["127.0.0.1"]))
         exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                 request_headers={}, response_status=200)
         with patch.object(tool_runner, "available", return_value=(True, "27")), \
@@ -762,8 +751,8 @@ class SqlmapVerdictEvidenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_negative_control_a_log_without_verdict_lines_is_left_as_is(self):
         from harness import tool_runner
         log = "\n".join(f"[12:00:{i:02d}] [INFO] testing 'variant {i}'" for i in range(40))
-        validator = SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
-                                    allowed_hosts=["127.0.0.1"])
+        validator = self.leg(SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
+                                    allowed_hosts=["127.0.0.1"]))
         exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                 request_headers={}, response_status=200)
         with patch.object(tool_runner, "available", return_value=(True, "27")), \
@@ -773,8 +762,8 @@ class SqlmapVerdictEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.limitation, "")
         self.assertNotIn("sqlmap verdict:", result.evidence)
 
-class SqlmapNonzeroExitTests(unittest.IsolatedAsyncioTestCase):
-    """EFF-1: a sqlmap that exits nonzero without its own tested-parameter verdict
+class SqlmapNonzeroExitTests(_RunCase, unittest.IsolatedAsyncioTestCase):
+    """A sqlmap that exits nonzero without its own tested-parameter verdict
     (a crash, a bad option, a tool error) compared nothing, so it is inconclusive,
     never a negative. sqlmap's normal negative also exits 1 but carries the verdict;
     it stays not_confirmed, with no held control, so the gate does not refute it."""
@@ -782,17 +771,13 @@ class SqlmapNonzeroExitTests(unittest.IsolatedAsyncioTestCase):
     URL = "http://localhost/api/products?id=1"
 
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True})
 
     async def _run(self, proc):
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", self.URL))
         with patch("harness.tool_runner.run_process", return_value=proc), \
              patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=same):
-            return await SqlmapValidator(binary="sqlmap").validate(
+            return await self.leg(SqlmapValidator(binary="sqlmap")).validate(
                 _finding(), HttpExchange(url=self.URL, method="GET", response_status=200))
 
     @staticmethod

@@ -1,5 +1,5 @@
 """pool_strict_runs.py -- pure, offline aggregation over strict exact-class
-benchmark runs (FR-3 / F15, reviews/2026-09-25/founder-review/REVIEW.md).
+benchmark runs (reviews/2026-09-25/founder-review/REVIEW.md).
 
 The problem this fixes: `reviews/2026-09-25/benchmark/BENCHMARK_REPORT.md`'s
 headline `tp=30, fp=101, fn=7` is a HAND-TRANSCRIBED number that happens to
@@ -146,7 +146,7 @@ def pool_strict_runs(artifacts: Iterable[dict]) -> dict[str, Any]:
 def first_run_pool(artifacts: Iterable[dict]) -> dict[str, Any]:
     """Sum of tp/fp/fn using ONLY each artifact's first run (`runs[0]`).
 
-    This reproduces the (drift-prone, hand-transcribed) headline FR-3 fixes
+    This reproduces the (drift-prone, hand-transcribed) headline figures
     -- one repeat per corpus, so the denominator is genuinely "4 apps, one
     measurement each". Exposed here as an explicit, named comparison point
     only; it is never returned as part of `pool_strict_runs`'s output so a

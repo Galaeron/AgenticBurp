@@ -44,10 +44,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # no canonical home, so every wording was its own class. No specialist agent or
     # validator owns them yet; they exist for issue grouping and the coverage ledger.
     "insecure_transport", "missing_headers", "bfla",
-    # R11-8 (b): a session token that never expires (WSTG-SESS-07), its own class so
+    # A session token that never expires (WSTG-SESS-07), its own class so
     # the proof never stands for the logout check (session_timeout).
     "session_expiry",
-    # R11-8 (b): a token issued before a password change still works after it.
+    # A token issued before a password change still works after it.
     "session_after_password_change",
     # SAML SP accepts an unsigned or altered assertion (WSTG-ATHN-12, CWE-347).
     "saml_signature_bypass",
@@ -103,7 +103,7 @@ _SYNONYMS: dict[str, str] = {
     "race condition": "business_logic",
     "misconfig": "misconfig", "misconfiguration": "misconfig",
     "security misconfiguration": "misconfig",
-    # 2026-09-25 FR-4: the model's dominant snake_case spelling of this class
+    # The model's dominant snake_case spelling of this class
     # (35x in the captured benchmark runs) was NOT covered by _normalize()'s
     # hyphen-to-space folding (underscores are deliberately left untouched --
     # see _normalize's docstring -- so this needs its own explicit entry
@@ -146,7 +146,7 @@ _SYNONYMS: dict[str, str] = {
     "info_disclosure": "info_disclosure", "information disclosure": "info_disclosure",
     "info disclosure": "info_disclosure", "information leak": "info_disclosure",
     "data leak": "info_disclosure", "sensitive data exposure": "info_disclosure",
-    # 2026-09-25 FR-4: every one of these snake_case/compound variants missed
+    # Every one of these snake_case/compound variants missed
     # entirely before this fix (canonicalize() returned None, so the gate's
     # raw-lowercase fallback never matched the "info_disclosure" key) -- the
     # model's dominant info-disclosure spellings in the captured benchmark
@@ -303,8 +303,8 @@ _SYNONYMS: dict[str, str] = {
     "workflow bypass": "workflow_circumvention", "workflow_bypass": "workflow_circumvention",
     "workflow step skip": "workflow_circumvention", "step skipping": "workflow_circumvention",
     "improper enforcement of behavioral workflow": "workflow_circumvention",
-    # race-unique-otc-20261201: R2 is a race_condition (uniqueness checked in code, not
-    # by an index); R3's two one-time credential classes.
+    # the uniqueness race is a race_condition (uniqueness checked in code, not
+    # by an index); then the two one-time credential classes.
     "uniqueness_race": "race_condition", "uniqueness race": "race_condition",
     "unique constraint race": "race_condition", "duplicate creation race": "race_condition",
     "otp_reuse": "otp_reuse", "otp reuse": "otp_reuse", "totp reuse": "otp_reuse",
@@ -363,7 +363,7 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "create_validation": "business_logic", "create validation": "business_logic",
     "mass_assignment_create": "api_security", "mass assignment create": "api_security",
     "write_integrity": "business_logic", "write integrity": "business_logic",
-    # business_flow_validator's classes (R11-7: multi-step flows on run-owned accounts).
+    # business_flow_validator's classes (multi-step flows on run-owned accounts).
     "payment_tamper": "business_logic", "payment tamper": "business_logic",
     "coupon_misuse": "business_logic", "coupon misuse": "business_logic",
     "mfa_disable_stepup": "business_logic", "mfa disable stepup": "business_logic",
@@ -513,8 +513,8 @@ def distinctive_token(raw: str | None) -> str | None:
     return next(iter(hits)) if len(hits) == 1 else None
 
 
-# R11-2 (r11, 2026-11-18): issue GROUPING reads agent label variants that canonicalize()
-# leaves alone. r11 filed one metrics exposure as `exposed_metrics_endpoint`, `exposed
+# Issue GROUPING reads agent label variants that canonicalize() leaves alone. A live
+# run filed one metrics exposure as `exposed_metrics_endpoint`, `exposed
 # metrics endpoint` and `exposed_public_metrics_endpoint`, and `potential_idor` beside
 # `idor`; each spelling was its own issue. Grouping only: canonicalize() routes
 # validators and keys the coverage ledger, legacy_canonicalize() keys the stored
@@ -573,13 +573,13 @@ def grouping_class(raw: str | None) -> str | None:
 
 
 def finding_class(raw: str | None) -> str:
-    """The one class reading used wherever a proof meets a claim (EFF-2): the R11-1
+    """The one class reading used wherever a proof meets a claim: the
     class gate (validators.base.proves_finding_class), proof binding to stored rows
     (store.bind_confirmation_proof) and issue grouping (issues.issue_class).
 
     The canonical class, else a distinctive class token in the label ("Broken Access
-    Control (BOLA) on Workflow Scope" -> idor), else the label variant's class (R11-2:
-    case and separators folded, a "potential_"/lead marker dropped,
+    Control (BOLA) on Workflow Scope" -> idor), else the label variant's class
+    (case and separators folded, a "potential_"/lead marker dropped,
     "exposed_public_metrics_endpoint" -> metrics_exposure; see grouping_class), else
     the raw lowercased label. The stored fingerprint keeps legacy_canonicalize, so
     suppressions stay valid."""

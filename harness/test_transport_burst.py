@@ -1,4 +1,4 @@
-"""R1: synchronised race bursts in TargetTransport (transport_burst, execute_burst).
+"""Synchronised race bursts in TargetTransport (transport_burst, execute_burst).
 
 Every test talks to an owned 127.0.0.1 fixture over real sockets: an asyncio
 HTTP/1.1 server (optionally TLS with the throwaway leaf certificate the TLS tests
@@ -291,7 +291,7 @@ class PolicyParityTests(_Base):
                     self.assertEqual(_shape(burst), _shape(single))
                     self.assertFalse(burst.ok)
                     if name == "special_purpose_address":   # named as the pinned backend names it
-                        self.assertIn("special-purpose (link-local)", burst.error)
+                        self.assertIn("special-purpose (metadata)", burst.error)
                         self.assertEqual(burst.artifact.transport_outcome, "destination_blocked")
         self.assertEqual(srv.requests, [], "a refused copy reached the fixture")
         self.assertEqual(srv.connections, 0)
@@ -481,7 +481,7 @@ class RaceFoundBySyncTests(_Base):
         self.assertNotIn("mode", ast.literal_eval(g_result.raw_output)["dispatch"])
         self.assertLess(sync_spread_ms, _ClaimShop.WINDOW * 1000.0)
         self.assertGreater(gather_spread_ms, _ClaimShop.WINDOW * 1000.0)
-        print(f"\n[R1] server-side arrival spread of the 5-copy burst: last_byte "
+        print(f"\n[burst] server-side arrival spread of the 5-copy burst: last_byte "
               f"{sync_spread_ms:.3f} ms, gather {gather_spread_ms:.3f} ms "
               f"(release spread recorded by last_byte: {raw['dispatch']['spread_ms']} ms)")
 
@@ -500,7 +500,7 @@ class ArrivalSpreadTests(_Base):
             self.assertTrue(all(o.ok for o in outs), [o.error for o in outs])
             completes = [r["complete"] for r in srv.requests]
             spreads[mode] = ((max(completes) - min(completes)) * 1000.0, outs.dispatch["spread_ms"])
-        print(f"\n[R1] plain HTTP, 12 copies, server-side arrival spread (ms) / recorded spread "
+        print(f"\n[burst] plain HTTP, 12 copies, server-side arrival spread (ms) / recorded spread "
               f"(ms): gather {spreads['gather'][0]:.3f} / {spreads['gather'][1]}, last_byte "
               f"{spreads['last_byte'][0]:.3f} / {spreads['last_byte'][1]}")
         self.assertLess(spreads["last_byte"][0], 100.0)
@@ -589,7 +589,7 @@ class EvidenceTests(_Base):
             responses = [b for b in blobs if "status" in b]
             self.assertEqual((len(requests), len(responses)), (len(outs), len(outs)))
             records[kind] = (requests, responses)
-        (ex_req, ex_resp), (b_req, b_resp) = records["execute"], records["burst"]
+        (ex_req, _), (b_req, b_resp) = records["execute"], records["burst"]
         dumped = json.dumps(b_req + b_resp)
         self.assertNotIn("burst-fixture-token", dumped)
         auth = [v for k, v in b_req[0]["headers"].items() if k.lower() == "authorization"]

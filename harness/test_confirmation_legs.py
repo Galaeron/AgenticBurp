@@ -21,6 +21,10 @@ from harness.validators.jwt_forge_validator import (JwtForgeValidator, _JWT_RE, 
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.validators.xxe_validator import XxeValidator
 from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,7 +41,7 @@ def _real_token():
     return f"{hdr}.{pl}.c2lnbmF0dXJl"
 
 
-class CollaboratorTests(unittest.TestCase):
+class CollaboratorTests(_RunCase, unittest.TestCase):
     def test_records_a_callback_hit(self):
         c = collaborator.Collaborator()
         try:
@@ -57,7 +61,7 @@ class CollaboratorTests(unittest.TestCase):
 
 
     def test_stop_releases_the_listening_socket(self):
-        # I11 socket trace: stop() ended the serve loop but never closed the bound
+        # Socket trace: stop() ended the serve loop but never closed the bound
         # socket, so every stopped collaborator left an unclosed loopback socket that
         # surfaced as a ResourceWarning at garbage collection. Closing it in the owner
         # (not in each caller) is the fix; the warning must not come back.
@@ -89,7 +93,7 @@ class CollaboratorTests(unittest.TestCase):
         self.assertTrue(second.was_hit(tok))
 
     def test_shared_collaborator_socket_is_closed_at_interpreter_exit(self):
-        # I11 socket trace: the process-wide collaborator was never stopped, so its
+        # Socket trace: the process-wide collaborator was never stopped, so its
         # listening socket was still open at interpreter exit. atexit hooks run last-in
         # first-out, so the probe below is registered BEFORE shared() registers its own
         # stop and therefore observes the socket after that hook ran. The warning is not
@@ -138,7 +142,7 @@ def _alg_of(auth):
         return None, parts[2]
 
 
-class JwtForgeTests(unittest.TestCase):
+class JwtForgeTests(_RunCase, unittest.TestCase):
     def _exchange(self):
         return HttpExchange(url="http://t.test/api/mine", method="GET",
                             request_headers={"Authorization": f"Bearer {_real_token()}"},
@@ -154,12 +158,12 @@ class JwtForgeTests(unittest.TestCase):
             if alg == "none":
                 return 200, '{"ok":1}'      # forged alg:none accepted -> vuln
             return 200, "orig"
-        r = asyncio.run(_StubJwt(responder, allowed_hosts=["t.test"]).validate(_f("jwt"), self._exchange()))
+        r = asyncio.run(self.leg(_StubJwt(responder, allowed_hosts=["t.test"])).validate(_f("jwt"), self._exchange()))
         self.assertEqual(r.status, "confirmed")
         self.assertTrue(r.confirmed)
 
     def test_skips_when_garbage_token_also_accepted(self):
-        r = asyncio.run(_StubJwt(lambda a: (200, "always ok"), allowed_hosts=["t.test"])
+        r = asyncio.run(self.leg(_StubJwt(lambda a: (200, "always ok"), allowed_hosts=["t.test"]))
                         .validate(_f("jwt"), self._exchange()))
         self.assertEqual(r.status, "skipped")  # endpoint ignores the token entirely
 
@@ -179,7 +183,7 @@ class JwtForgeTests(unittest.TestCase):
             if alg == "HS256" and payload.get("role") == "user" and sig == "c2lnbmF0dXJl":
                 return 200, "original ok"
             return 401, ""
-        r = asyncio.run(_StubJwt(responder, allowed_hosts=["t.test"]).validate(_f("jwt"), self._exchange()))
+        r = asyncio.run(self.leg(_StubJwt(responder, allowed_hosts=["t.test"])).validate(_f("jwt"), self._exchange()))
         self.assertEqual(r.status, "not_confirmed")
 
     def test_forge_alg_none_is_unsigned_and_elevates_role(self):
@@ -220,24 +224,16 @@ class _FakeCollab:
 async def _noop_request(self, method, url, headers=None, content=None):
     class _R:
         status_code = 200
+        headers = {}
         text = "ok"
     return _R()
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     """The ssrf/xxe sends are mutating POSTs -> the safety gate must be armed to
     allow a mutating replay, else it (correctly) blocks them."""
     def setUp(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        # Seed scope: the gate fails closed on an empty active scope (3c622c3), so
-        # without this the mutating ssrf/xxe POST is refused before the leg runs.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
 class SsrfTests(_GateAllowsMutating):
@@ -247,7 +243,7 @@ class SsrfTests(_GateAllowsMutating):
                             request_body='{"url":"http://example.com"}', response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._exchange()))
@@ -256,7 +252,7 @@ class SsrfTests(_GateAllowsMutating):
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._exchange()))
@@ -266,7 +262,7 @@ class SsrfTests(_GateAllowsMutating):
     def test_skips_without_url_param(self):
         ex = HttpExchange(url="http://t.test/api/x", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="{}")
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         self.assertFalse(v.applies(_f("ssrf"), ex))
 
     def _stock_form_exchange(self):
@@ -286,7 +282,7 @@ class SsrfTests(_GateAllowsMutating):
         self.assertIn(("body", "stockApi"), cands)
 
     def test_applies_and_confirms_on_stock_form_callback(self):
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         ex = self._stock_form_exchange()
         self.assertTrue(v.applies(_f("ssrf"), ex))
         responder = CountingResponder(_noop_request)
@@ -297,12 +293,12 @@ class SsrfTests(_GateAllowsMutating):
 
     def test_inband_differential_without_callback_is_only_a_candidate(self):
         # A served vs a closed loopback port change the response, but no OOB hit
-        # arrives. R17: a response difference alone is not fetch proof (a URL
+        # arrives. A response difference alone is not fetch proof (a URL
         # validator that rejects port 1 produces one too), so it stays an
-        # unconfirmed candidate. Before R17 this fixture expected "confirmed".
+        # unconfirmed candidate, never "confirmed".
         async def fetching_app(self, method, url, headers=None, content=None):
             blob = (url or "") + " " + (content or "")
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             r.status_code = 200
             if "%3A1%2F" in blob or ":1/" in blob or "127.0.0.1:1" in blob:
@@ -310,7 +306,7 @@ class SsrfTests(_GateAllowsMutating):
             else:
                 r.text = "<html><body>Internal service dashboard: 42 widgets</body></html>"
             return r
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(fetching_app)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._stock_form_exchange()))
@@ -325,12 +321,12 @@ class SsrfTests(_GateAllowsMutating):
         # After stripping the echoed URL/host the two responses are identical, so
         # no fetch-outcome differential exists -> not confirmed.
         async def echo_app(self, method, url, headers=None, content=None):
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             r.status_code = 200
             r.text = f"No stock information for URL {url} body {content}"
             return r
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(echo_app)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._stock_form_exchange()))
@@ -354,7 +350,7 @@ class XxeTests(_GateAllowsMutating):
                             request_body="<?xml version='1.0'?><r>x</r>", response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._exchange()))
@@ -362,7 +358,7 @@ class XxeTests(_GateAllowsMutating):
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._exchange()))
@@ -373,7 +369,7 @@ class XxeTests(_GateAllowsMutating):
         ex = HttpExchange(url="http://t.test/api/x", method="POST",
                           request_headers={"Content-Type": "application/json"},
                           request_body='{"a":1}', response_status=200, response_body="{}")
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         r = asyncio.run(v.validate(_f("xxe"), ex))
         self.assertEqual(r.status, "skipped")
 
@@ -398,7 +394,7 @@ class XxeTests(_GateAllowsMutating):
         # The app resolves the entity and reflects the file -> the passwd
         # signature appears in the response. No OOB callback needed.
         async def reading_app(self, method, url, headers=None, content=None):
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             r.status_code = 200
             if content and "file:///etc/passwd" in content and "&xxe;" in content:
@@ -406,7 +402,7 @@ class XxeTests(_GateAllowsMutating):
             else:
                 r.text = "ok"
             return r
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(reading_app)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._stock_xml_exchange()))
@@ -419,7 +415,7 @@ class XxeTests(_GateAllowsMutating):
 
     def test_inband_no_reflection_and_no_oob_is_not_confirmed(self):
         # Entities disabled: no passwd signature reflected and no OOB hit.
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._stock_xml_exchange()))

@@ -1,4 +1,4 @@
-"""DOC-5: the improvement backlog is an open file under 30,000 characters plus an archive, and every
+"""The improvement backlog is an open file under 30,000 characters plus an archive, and every
 open ID resolves.
 
 `IMPROVEMENT_BACKLOG.md` is generated from `docs/IMPROVEMENT_BACKLOG_ARCHIVE.md` by

@@ -15,7 +15,8 @@ import httpx
 
 from harness.ollama_client import OllamaResult
 from harness.openai_provider import ProviderCallError
-from harness import llm_recorder, security
+from harness import cancel_guard
+from harness import cloud_redaction, llm_recorder, security
 
 log = logging.getLogger("harness.anthropic_provider")
 
@@ -47,26 +48,31 @@ class AnthropicProvider:
         temperature: float = 0.1, **kw,
     ) -> OllamaResult:
         system_prompt, user_prompt = security.sanitize_for_inference(system_prompt, user_prompt)
+        # A remote provider is a cloud model: cookies and tokens never leave the host.
+        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
         started = time.monotonic()
+        messages = [{"role": "user", "content": user_prompt}]
         payload = {
             "model": model,
             "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": messages,
             "temperature": temperature,
             "max_tokens": int(kw.get("max_tokens", 4096)),
         }
         llm_recorder.note(messages=[{"role": "system", "content": system_prompt},
-                                    *payload["messages"]])   # no-op unless recorded
+                                    *messages])   # no-op unless recorded
         headers = {
             "x-api-key": self._api_key,
             "anthropic-version": _ANTHROPIC_VERSION,
             "Content-Type": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                resp = await client.post(f"{self._base_url}/messages", headers=headers, json=payload)
-                resp.raise_for_status()
-                body = resp.json()
+            # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).
+            with cancel_guard.keep_cancel():
+                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                    resp = await client.post(f"{self._base_url}/messages", headers=headers, json=payload)
+                    resp.raise_for_status()
+                    body = resp.json()
         except httpx.TimeoutException as e:
             raise ProviderCallError(f"anthropic call timed out after {self._timeout}s") from None
         except httpx.HTTPError as e:

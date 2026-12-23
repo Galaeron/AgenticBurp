@@ -62,6 +62,7 @@ from . import query_injection_grammar as g
 from .base import ValidationResult, Validator
 from .injection_targets import (QUERY, coverage_note, guessed_body, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
+from .readiness import Refusal
 
 NAME = "query_injection"
 DEFAULT_MAX_SENDS = 24
@@ -161,6 +162,23 @@ class QueryInjectionValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
+    polling_excluded = True
+    takes_ownership = True
+
+    @classmethod
+    def readiness(cls, q):
+        why = method_reason(q.exchange)
+        if why:
+            return Refusal("unsupported", "unsupported_boundary", why)
+        if not query_targets(q.exchange):
+            return Refusal("needs_prerequisite", "missing_parameter",
+                           "a captured scalar query parameter (or POST search field) is required")
+        if q.method not in {"GET", "HEAD"} and q.writes_refused_by_run:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "a POST search body needs explicit mutating replay permission")
+        q.mechanism = "query_injection.balanced_matrix"
+        return None
+
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0,
                  max_sends_per_input: int = DEFAULT_MAX_SENDS,
                  max_inputs: int = DEFAULT_MAX_INPUTS, run_context=None):
@@ -183,7 +201,7 @@ class QueryInjectionValidator(Validator):
                 confidence=0.0, control="", limitation="", manual="", tested=(), guardrail=None):
         raw = {"cwe": g.CWE_BY_CLASS[cls], "class": cls, **(raw or {})}
         return ValidationResult(
-            self.name, status, cls, confidence=confidence, confirmed=status == "confirmed",
+            self.name, status, cls, confidence=confidence, 
             summary=summary, evidence=evidence or summary,
             raw_output=json.dumps(raw, sort_keys=True, default=str),
             control_outcome=control, limitation=limitation, manual_verification=manual,
@@ -223,7 +241,7 @@ class QueryInjectionValidator(Validator):
                                                             reason="a POST search body is a write"))
             try:
                 left, used, _ = gate.mutating_headroom(finding_id or None, self.name)
-            except Exception:
+            except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
                 left = used = 0
             if left < MIN_SENDS:
                 entry = self.name in (gate.config.mutating_ceiling_by_check or {})
@@ -263,7 +281,7 @@ class QueryInjectionValidator(Validator):
                 if _state["sends"] >= cap:
                     raise _CapReached()
                 url, body = mutate(exchange, _loc, _param, str(value))
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 out = await run.target_transport().execute(
                     TypedRequest(method, url, headers=dict(headers), body=body or None),
                     capability=self.name, session_ref=session_ref, case_ref=case_ref,
@@ -409,7 +427,7 @@ class QueryInjectionValidator(Validator):
             sess = self.run_context.sessions.get(session_ref) if session_ref else None
             if sess is not None:
                 me = {getattr(sess, "principal_id", ""), getattr(sess, "name", "")} - {""}
-        except Exception:
+        except Exception:  # boundary: an unbound capture has no known caller
             me = set()
         parts = urlsplit(exchange.url)
         base = urlunsplit((parts.scheme, parts.netloc, (parts.path or "/").rstrip("/"), "", ""))

@@ -14,7 +14,8 @@ import time
 import httpx
 
 from harness.ollama_client import OllamaResult
-from harness import llm_recorder, security
+from harness import cancel_guard
+from harness import cloud_redaction, llm_recorder, security
 
 log = logging.getLogger("harness.openai_provider")
 
@@ -42,6 +43,8 @@ class OpenAiProvider:
         temperature: float = 0.1, **kw,
     ) -> OllamaResult:
         system_prompt, user_prompt = security.sanitize_for_inference(system_prompt, user_prompt)
+        # A remote provider is a cloud model: cookies and tokens never leave the host.
+        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
         started = time.monotonic()
         payload = {
             "model": model,
@@ -55,11 +58,13 @@ class OpenAiProvider:
         llm_recorder.note(messages=payload["messages"])   # no-op unless recorded
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                resp = await client.post(
-                    f"{self._base_url}/chat/completions", headers=headers, json=payload)
-                resp.raise_for_status()
-                body = resp.json()
+            # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).
+            with cancel_guard.keep_cancel():
+                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                    resp = await client.post(
+                        f"{self._base_url}/chat/completions", headers=headers, json=payload)
+                    resp.raise_for_status()
+                    body = resp.json()
         except httpx.TimeoutException as e:
             raise ProviderCallError(f"openai call timed out after {self._timeout}s") from None
         except httpx.HTTPError as e:

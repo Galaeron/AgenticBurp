@@ -38,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import coverage_tracker
+from harness import coverage_tracker, coverage_tracker_drive
 from harness.coverage_model import CHECKS_BY_ID
 from harness.coverage_tracker import (_EXCLUSIVE_LEG_CONFIRMATIONS, _LEG_CONFIRMATIONS,
                                       _PASSIVE_LEG_CONFIRMATIONS, _SHARED_LEG_CONFIRMATIONS,
@@ -202,7 +202,7 @@ class OverlapTests(unittest.TestCase):
                     pending, tracker._unauthenticated(), None if deadline is None else {})]
                 # A frozen clock: every dispatch takes 0 s, so the time-fair order
                 # read during the drive is the one computed here.
-                with patch.object(coverage_tracker, "time", SimpleNamespace(monotonic=lambda: 1000.0)):
+                with patch.object(coverage_tracker_drive, "time", SimpleNamespace(monotonic=lambda: 1000.0)):
                     _drive(state, legs, driveable={"cors", "sqlmap", "csp"}, budget=10**6,
                            deadline=None if deadline is None else 1000.0 + deadline)
                 self.assertEqual(legs.calls, expected)
@@ -231,7 +231,7 @@ class ExclusiveLaneTests(unittest.TestCase):
         def everything_shared(endpoint, check):
             lane = _LANE(endpoint, check)
             return "shared" if lane == "exclusive" else lane
-        with patch.object(coverage_tracker, "_drive_lane", everything_shared):
+        with patch.object(coverage_tracker_drive, "_drive_lane", everything_shared):
             legs, _report = self.run_mixed()
         self.assertNotEqual(legs.exclusive_overlaps, [])
 
@@ -258,7 +258,7 @@ class IdentityTests(unittest.TestCase):
             keyed = lambda item: (object(), *cell_of(item)[1:])   # noqa: E731
             return await real_pool(order, workers, claim, dispatch, keyed, stats)
         legs = _Legs(seconds=0.005)
-        with patch.object(coverage_tracker, "_run_drive_pool", no_identity_rule):
+        with patch.object(coverage_tracker_drive, "_run_drive_pool", no_identity_rule):
             _drive(_state(reads=6), legs, driveable={"cors", "csp"}, workers=8)
         self.assertNotEqual(legs.identity_overlaps, [])
 
@@ -291,7 +291,7 @@ class ClaimBudgetDeadlineTests(unittest.TestCase):
                 yield item
                 yield item
         legs = _Legs(seconds=0.002)
-        with patch.object(coverage_tracker, "_drive_order", twice):
+        with patch.object(coverage_tracker_drive, "_drive_order", twice):
             _drive(_state(reads=3), legs, driveable={"cors"}, workers=3, budget=10**6)
         self.assertNotEqual(len(legs.calls), len(set(legs.calls)))
 

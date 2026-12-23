@@ -38,7 +38,7 @@ class _AlwaysConfirms:
 
     async def validate(self, finding, exchange):
         return ValidationResult(self.name, "confirmed", "xss", confidence=0.9,
-                                confirmed=True, summary="planted defect")
+                                summary="planted defect")
 
 
 class CrossNegativeTests(unittest.TestCase):

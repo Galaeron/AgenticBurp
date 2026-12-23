@@ -14,6 +14,9 @@ import burp.api.montoya.internal.ObjectFactoryLocator;
 import burp.api.montoya.logging.Logging;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.model.AnalysisModels.TestPlan;
+import com.harness.llm.model.AnalysisModels.CsrfObservation;
+import com.harness.llm.model.AnalysisModels.ObservationSubmission;
+import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 
 import java.lang.reflect.Proxy;
@@ -49,7 +52,7 @@ final class FakeMontoya {
     /** The nonce every fake dispatch issues. */
     static final String NONCE = "fake-dispatch-nonce-0001";
 
-    /** What the fake harness answers to POST /test-plans/{id}/dispatch (ARC-4). */
+    /** What the fake harness answers to POST /test-plans/{id}/dispatch. */
     interface Dispatcher {
         HarnessClient.PlaneDispatch dispatch(String planId, String sourceExchangeHash) throws HarnessClient.HarnessException;
     }
@@ -60,20 +63,77 @@ final class FakeMontoya {
                 new PlanePolicy(activeEnabled, allowMutatingReplay, requestBudget));
     }
 
-    /** What the fake harness answers to POST /validation-results (ARC-12): accept, or throw a refusal. */
+    /** What the fake harness answers to POST /validation-results or /observations: accept,
+     * or throw a refusal. `body` is the ValidationSubmission or ObservationSubmission posted. */
     interface Submitter {
-        void submit(ValidationSubmission submission) throws HarnessClient.HarnessException;
+        void submit(Object body) throws HarnessClient.HarnessException;
     }
 
-    /** Active and mutating replay on, no budget: every arm runs as it did before ARC-4. */
+    /** Active and mutating replay on, no budget: no plan policy limits any arm. */
     static Dispatcher permissive() { return policy(true, true, PlanePolicy.NO_BUDGET); }
 
-    /** One completed execute() call: the single submission (null when none), the panel outcome,
-     * every request sent, and how many submissions there were. */
-    record Run(ValidationSubmission submission, String outcome, String outcomeDetail, List<HttpRequest> sent,
-               int submissions) {
+    /** The verdict the fake harness returns for every observation. */
+    static final String FAKE_VERDICT = "inconclusive";
+
+    /** One completed execute() call: the single result submission (null when none), the single
+     * observation (null when none, the harness judges it), the panel outcome, every
+     * request sent, and how many results plus observations were posted. */
+    record Run(ValidationSubmission submission, ObservationSubmission observation, String outcome,
+               String outcomeDetail, List<HttpRequest> sent, int submissions) {
         boolean confirmed() { return submission.confirmed; }
-        String status() { return submission.status; }
+        String status() { return submission != null ? submission.status : outcome.toLowerCase(Locale.ROOT); }
+    }
+
+    /** csrf_validation's posted observation (the harness judges it). */
+    static CsrfObservation csrfObs(Run run) {
+        if (run.observation() == null || run.observation().csrf == null) throw new AssertionError("no csrf observation posted");
+        return run.observation().csrf;
+    }
+
+    /** The jwt observation a run posted (the harness judges it, Java posts no verdict). */
+    static com.harness.llm.model.AnalysisModels.JwtObservation jwtObservation(Run run) {
+        if (run.submission() != null) throw new AssertionError("a Java verdict was submitted: " + run.submission().status);
+        if (run.observation() == null || run.observation().jwt == null) throw new AssertionError("no jwt observation posted");
+        return run.observation().jwt;
+    }
+
+    /** The reflection probe a run posted for this template (the harness judges it, Java posts no verdict). */
+    static com.harness.llm.model.AnalysisModels.XssProbeObservation xssProbe(Run run, String template) {
+        if (run.submission() != null) throw new AssertionError("a Java verdict was submitted: " + run.submission().status);
+        if (run.observation() == null || run.observation().xss == null) throw new AssertionError("no xss observation posted");
+        for (var probe : run.observation().xss.probes) if (template.equals(probe.template)) return probe;
+        throw new AssertionError("no probe posted for " + template);
+    }
+
+    private static final java.util.regex.Pattern ROLE_ADMIN = java.util.regex.Pattern.compile("\"role\"\\s*:\\s*\"admin\"");
+
+    /** Whether the mass-assignment arm observed what plane_observations._judge_mass_assignment
+     * confirms: a 2xx read before the write without "role":"admin" (nor in the captured response),
+     * an accepted (2xx) write, and a 2xx read after it with "role":"admin". */
+    static boolean maChange(Run run) {
+        var o = run.observation().mass_assignment;
+        return ok(o.before.status_code) && !ROLE_ADMIN.matcher(o.before.body).find()
+                && !ROLE_ADMIN.matcher(o.captured_response_body).find()
+                && ok(o.write.status_code) && ok(o.after.status_code) && ROLE_ADMIN.matcher(o.after.body).find();
+    }
+
+    private static boolean ok(int status) { return status >= 200 && status < 300; }
+
+    /** Whether a reflection probe's posted body carries its rendered payload raw (unescaped). */
+    static boolean xssRawReflected(com.harness.llm.model.AnalysisModels.XssProbeObservation probe) {
+        return probe.body.contains(com.harness.llm.logic.XssPayloads.render(probe.template, probe.canary));
+    }
+
+    /** Whether the CSRF probe observed what csrf_validator.judge_csrf_probe confirms, before its
+     * preflight cap: the forged request answered 2xx, the no-cookie control refused with a 4xx,
+     * and the marker absent before the forged request and read back twice after it. */
+    static boolean csrfChangeShown(Run run) {
+        CsrfObservation o = csrfObs(run);
+        var rb = o.read_back;
+        return o.forged_status >= 200 && o.forged_status < 300 && o.anonymous_status >= 400 && o.anonymous_status < 500
+                && rb != null && rb.before_status >= 200 && rb.before_status < 300 && !rb.before_has_marker
+                && rb.after_status >= 200 && rb.after_status < 300 && rb.after_has_marker
+                && rb.again_status >= 200 && rb.again_status < 300 && rb.again_has_marker;
     }
 
     @SuppressWarnings("unchecked")
@@ -211,7 +271,7 @@ final class FakeMontoya {
                        Function<HttpRequest, Reply> responder) throws Exception {
         Run run = executeUnder(permissive(), capability, request, capturedReply, responder);
         if (run.submissions() != 1) throw new AssertionError("expected one submission, got " + run.submissions());
-        if ("error".equals(run.status())) throw new AssertionError("executor errored: " + run.submission().summary);
+        if ("error".equals(run.status())) throw new AssertionError("executor errored: " + run.outcomeDetail());
         return run;
     }
 
@@ -229,6 +289,7 @@ final class FakeMontoya {
                             Reply capturedReply, Function<HttpRequest, Reply> responder) throws Exception {
         List<HttpRequest> sent = new CopyOnWriteArrayList<>();
         List<ValidationSubmission> submissions = new CopyOnWriteArrayList<>();
+        List<ObservationSubmission> observations = new CopyOnWriteArrayList<>();
         Http http = proxy(Http.class, (m, a) -> {
             if (!m.equals("sendRequest") || a.length != 1) throw new UnsupportedOperationException("Http." + m);
             HttpRequest r = (HttpRequest) a[0];
@@ -245,6 +306,14 @@ final class FakeMontoya {
             @Override public void submitValidationResult(ValidationSubmission submission) throws HarnessException {
                 submissions.add(submission);
                 submitter.submit(submission);
+            }
+            @Override public ObservationVerdict submitObservation(String planId, ObservationSubmission observation)
+                    throws HarnessException {
+                observations.add(observation);
+                submitter.submit(observation);
+                ObservationVerdict v = new ObservationVerdict();
+                v.accepted = true; v.plan_id = planId; v.status = FAKE_VERDICT; v.summary = "judged by the fake harness";
+                return v;
             }
             @Override public PlaneDispatch dispatchPlan(String planId, String sourceExchangeHash) throws HarnessException {
                 return dispatcher.dispatch(planId, sourceExchangeHash);
@@ -264,6 +333,8 @@ final class FakeMontoya {
         executor.execute(plan, (status, detail) -> { outcome[0] = status; outcome[1] = detail; done.countDown(); });
         if (!done.await(30, TimeUnit.SECONDS)) throw new AssertionError("executor did not complete within 30s");
         ValidationSubmission submission = submissions.isEmpty() ? null : submissions.get(0);
-        return new Run(submission, outcome[0], outcome[1], new ArrayList<>(sent), submissions.size());
+        ObservationSubmission observation = observations.isEmpty() ? null : observations.get(0);
+        return new Run(submission, observation, outcome[0], outcome[1], new ArrayList<>(sent),
+                submissions.size() + observations.size());
     }
 }

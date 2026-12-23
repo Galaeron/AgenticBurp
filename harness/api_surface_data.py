@@ -2,7 +2,7 @@
 Route and SurfaceResult records, the scope and not-found helpers, and the HTML / OpenAPI
 spec parsing helpers.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Split out of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 """
 from __future__ import annotations
@@ -194,7 +194,7 @@ class SurfaceResult:
     # run budget), and its hits the harness's own soft-404 fingerprint rejected.
     ffuf_requests: int = 0
     ffuf_soft404_disagreements: int = 0
-    # WL-05: one record per sensitive_file_hits entry -- the real status, content
+    # One record per sensitive_file_hits entry -- the real status, content
     # type, body length and fingerprint, and whether the body carries the
     # artifact's content signature (see sensitive_file_verdict). Never the body.
     sensitive_file_evidence: list[dict] = field(default_factory=list)
@@ -238,8 +238,8 @@ def _is_not_found(status: int, body: str) -> bool:
 def _header_value(headers, name: str) -> str:
     """A response header by name, whatever its capitalisation. The run executor
     hands back a plain dict keyed by LOWERCASE names, so an exact-case lookup
-    (``headers.get("Allow")``) never matched there and dropped every method the
-    route listed (code review 02 R13)."""
+    (``headers.get("Allow")``) would never match there and would drop every
+    method the route lists."""
     wanted = name.lower()
     for key, value in (headers or {}).items():
         if str(key).lower() == wanted:
@@ -284,7 +284,7 @@ def _extract_html_links(html: str, base_url: str) -> list[str]:
 
     try:
         _P().feed(html or "")
-    except Exception:
+    except Exception:  # boundary: HTMLParser on hostile markup; mining keeps what it parsed
         pass
     return links
 

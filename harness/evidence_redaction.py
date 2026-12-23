@@ -1,4 +1,4 @@
-"""Redaction assertion for durable evidence blobs (ARC-13).
+"""Redaction assertion for durable evidence blobs.
 
 `store.put_evidence_blob` persists bytes verbatim; its callers (`run_context`,
 `browser_driver`) redact BEFORE calling it. This module lets the store verify

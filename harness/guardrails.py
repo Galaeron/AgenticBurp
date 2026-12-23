@@ -13,9 +13,8 @@ elsewhere): not applicable, a missing capture or credentials, an adapter that is
 missing, manual-only checks, and a budget the coverage drive's own scheduling
 spent.
 
-Pure: no I/O and no import of harness.validators at module load (`skip` imports
-ValidationResult when called, so this module stays importable from the
-validators themselves).
+Pure: no I/O and no import of harness.validators (a leg's skip result for its own
+refusal is validators.send_failures.guardrail_skip).
 """
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ from dataclasses import dataclass, field
 
 __all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text",
            "from_readiness", "from_authorization", "from_outcome",
-           "burst_clamped", "skip", "Groups", "group_rows", "preflight", "render_lines",
+           "burst_clamped", "Groups", "group_rows", "preflight", "render_lines",
            "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS",
            "CALLBACK_LEGS", "COLLAPSE_CHECKS", "checks_text", "XID_AUTO_ARM"]
 
@@ -35,7 +34,7 @@ _EXAMPLES = 5
 # O1 (owner question 3): a group naming more checks than this renders as a count;
 # the JSON (job result, handoff snapshot, ledger groups) keeps every name.
 COLLAPSE_CHECKS = 10
-# O1 (owner question 5): the W-12 switch that arms cross_identity automatically.
+# The switch that arms cross_identity automatically.
 XID_AUTO_ARM = "validators.cross_identity.auto_arm"
 
 # code -> (default setting, unlockable, consequence of allowing it)
@@ -255,20 +254,6 @@ def burst_clamped(decision, requested: int) -> Guardrail | None:
     return None
 
 
-def skip(validator: str, finding_class: str, guardrail: "Guardrail | dict", summary: str = "",
-         **fields):
-    """A `skipped` ValidationResult for a leg's own guardrail refusal. Nothing was sent;
-    `control_outcome` stays "" (an unsent case, as legs leave it) and the summary says
-    "not tested", naming the setting."""
-    from harness.validators.base import ValidationResult
-    g = Guardrail.from_dict(guardrail)
-    text = summary or f"{validator}: not tested, held by {g.code}" + (
-        f" ({g.setting})" if g.setting else "") + "; nothing was sent"
-    fields.setdefault("limitation", text[:400])
-    return ValidationResult(validator, "skipped", finding_class, summary=text,
-                            guardrail=g.to_dict(), **fields)
-
-
 # ---------------------------------------------------------------------------
 # Grouping (ledger, handoff, job result)
 # ---------------------------------------------------------------------------
@@ -290,7 +275,7 @@ class Groups:
                                        "examples": []}
         if g.required and (row.get("required") or 0) < g.required:
             row["required"] = g.required
-            row["unlock"] = unlock_text(Guardrail.from_dict(row))
+            row["unlock"] = unlock_text(Guardrail.from_dict(row) or g)
         if check and check not in row["checks"]:
             row["checks"].append(check)
             row["checks"].sort()

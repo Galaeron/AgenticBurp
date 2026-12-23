@@ -20,7 +20,7 @@ import yaml
 from harness import llm_provider, llm_recorder, security
 from harness.models import HttpExchange
 from harness.ollama_client import (OllamaClient, OllamaInvalidJSONError, backend_options,
-                                   model_stage)
+                                   staged)
 from harness.run_context import RunContext
 from harness.test_ollama_context_window import FakeOllama, _FreshBreaker, _install
 
@@ -55,9 +55,9 @@ class _RecorderCase(_FreshBreaker, unittest.TestCase):
     def call(self, client, user="analyse this exchange", system="you are a reviewer",
              run_id="job-abc123", stage="routing"):
         async def go():
-            async with RunContext.create(run_id=run_id, allowed_hosts=["example.test"]):
-                with model_stage(stage):
-                    return await client.chat_json_metered("qwen3:8b", system, user)
+            async with RunContext.create(run_id=run_id, allowed_hosts=["example.test"]) as run:
+                return await staged(client, stage, run=run).chat_json_metered(
+                    "qwen3:8b", system, user)
         return asyncio.run(go())
 
     def records(self, run_id="job-abc123"):
@@ -229,9 +229,9 @@ class RemoteProviderTests(_RecorderCase):
         post = AsyncMock(return_value=self._response(body))
 
         async def go():
-            async with RunContext.create(run_id="job-remote", allowed_hosts=["example.test"]):
-                with model_stage("routing"):
-                    return await provider.chat_json_metered("gpt-x", "sys", "user prompt")
+            async with RunContext.create(run_id="job-remote", allowed_hosts=["example.test"]) as run:
+                return await staged(provider, "routing", run=run).chat_json_metered(
+                    "gpt-x", "sys", "user prompt")
         with patch("httpx.AsyncClient.post", new=post):
             result = asyncio.run(go())
         self.assertEqual(result.data, {"route": ["xss"]})
@@ -251,8 +251,8 @@ class RemoteProviderTests(_RecorderCase):
                                                    ollama_client=self._client_with(True))
 
         async def go():
-            async with RunContext.create(run_id="job-anth", allowed_hosts=["example.test"]):
-                return await provider.chat_json("claude-x", "sys", "usr")
+            async with RunContext.create(run_id="job-anth", allowed_hosts=["example.test"]) as run:
+                return await staged(provider, "agent", run=run).chat_json("claude-x", "sys", "usr")
         with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=self._response(body))):
             asyncio.run(go())
         row, = self.records("job-anth")

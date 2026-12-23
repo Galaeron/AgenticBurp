@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** ARC-4: the Burp plane's per-dispatch policy, mirroring the Python SafetyGate. */
+/** The Burp plane's per-dispatch policy, mirroring the Python SafetyGate. */
 final class PlanePolicyTest {
 
     @Test

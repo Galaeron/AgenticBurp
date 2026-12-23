@@ -23,6 +23,11 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.config_model import attach_settings
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _EMAIL = {"Bearer a": "alice@example.test", "Bearer b": "bob@example.test"}
 _ALLOWED_ACCOUNT_FIELDS = {"email", "password", "name"}
@@ -164,7 +169,7 @@ class _Store(BaseHTTPRequestHandler):
 _RESTORE_ROUTES = ["DELETE /api/items/{id}", "DELETE /api/notes/{id}", "DELETE /api/accounts/{id}"]
 
 
-class _Fixture(unittest.IsolatedAsyncioTestCase):
+class _Fixture(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
         self.server.data, self.server.next_id, self.server.updates = _seed(), 100, 0
@@ -332,7 +337,7 @@ class BusinessRuleTamperTests(_Fixture):
 
 
 class RestoreReadBackTests(_Fixture):
-    """R13-7: a restore is judged on the field it restored. The update tamper sends
+    """A restore is judged on the field it restored. The update tamper sends
     three PUTs (control, tamper, restore); the store acts on the third."""
     _BODY = {"listId": 1, "name": "seed", "quantity": 3}
 
@@ -535,13 +540,13 @@ class CapabilityTests(_Fixture):
         self.assertEqual(denied["status"], "policy_denied")
 
 
-class ChainRoutingTests(unittest.TestCase):
+class ChainRoutingTests(_RunCase, unittest.TestCase):
     def ex(self, method, path, body):
         return HttpExchange(url="http://127.0.0.1:1" + path, method=method,
                             request_body=json.dumps(body))
 
     def test_chain_routes_creates_and_tamperable_business_findings(self):
-        from harness.validators.write_integrity_validator import chain_routes
+        from harness.validators.write_integrity_support import chain_routes
         self.assertTrue(chain_routes("mass_assignment", self.ex("POST", "/api/accounts", _ACCOUNT)))
         self.assertFalse(chain_routes("mass_assignment", self.ex("PUT", "/api/accounts/1", _ACCOUNT)))
         self.assertTrue(chain_routes("business_logic", self.ex("POST", "/api/items", _ITEM)))
@@ -552,7 +557,7 @@ class ChainRoutingTests(unittest.TestCase):
         self.assertFalse(chain_routes("xss", self.ex("POST", "/api/notes", _NOTE)))
 
     def test_new_classes_are_provisional_until_confirmed(self):
-        from harness.confirmation_gate import PROVISIONAL_MARKERS
+        from harness.finding_triage import PROVISIONAL_MARKERS
         for kind in ("cross_identity_write", "forged_authorship", "business_rule_tamper",
                      "mass_assignment_create", "create_validation"):
             self.assertTrue(any(m in kind for m in PROVISIONAL_MARKERS), kind)
@@ -562,7 +567,7 @@ class SequenceHandoffTests(_Fixture):
     async def test_sequence_hands_a_collection_create_to_write_integrity_without_writing(self):
         from harness.validators.sequence_validator import SequenceValidator
         finding, ex = self.capture("mass_assignment", "/api/accounts", _ACCOUNT)
-        result = await SequenceValidator(allowed_hosts=["127.0.0.1"]).validate(finding, ex)
+        result = await self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"])).validate(finding, ex)
         self.assertEqual(result.status, "skipped", result.summary)
         self.assertIn("handed to write_integrity", result.summary)
         self.assertEqual(self.writes(), [])
@@ -633,7 +638,8 @@ class ChainCallerTests(_Fixture):
                 await orch.investigate_engagement(
                     self.origin + "/", [RoleSession("anonymous", {})], max_nodes=1,
                     max_chain_rounds=0, discovery_max_probes=1, run_context=run)
-        return [(v, r) for v, r in seen if v.run_context is run], run
+        # Each leg runs on its case's view of the run (CaseRun.run is the run itself).
+        return [(v, r) for v, r in seen if getattr(v.run_context, "run", None) is run], run
 
     async def test_chain_confirms_mass_assignment_at_create_and_deletes(self):
         seen, run = await self.run_chain("mass_assignment_create", writes=True)
@@ -662,7 +668,7 @@ class ConfirmationCallerTests(_Fixture):
         from harness.orchestrator_confirm import ConfirmMixin
         reg, run = self.build(registry_writes=registry_writes)
         caller = ConfirmMixin()
-        caller.config = {"validators": {"active_enabled": True}}
+        attach_settings(caller, {"validators": {"active_enabled": True}})
         caller.allowed_hosts = ["127.0.0.1"]
         caller.validator_registry = reg
         reg.validators = {"write_integrity": reg.validators["write_integrity"]}

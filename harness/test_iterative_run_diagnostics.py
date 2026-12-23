@@ -1,6 +1,6 @@
-"""AR-10 P1: run-level iterative diagnostics reach the job result.
+"""Run-level iterative diagnostics reach the job result.
 
-AR-09 records `diagnostics` on each probe's `iterative_result`. These tests drive
+The iterative worker records `diagnostics` on each probe's `iterative_result`. These tests drive
 `Orchestrator.investigate_engagement` (discovery canned, model scripted) through the
 real `investigate_worklist` and the real iterative probe against an owned loopback
 target, and read the counts from the job result's `worklist_summary`. The target's

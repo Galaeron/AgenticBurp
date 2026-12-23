@@ -1,6 +1,6 @@
-"""Priority 2 (containment) — offline-verifiable half of the NC-O1 egress proof.
+"""Priority 2 (containment) — offline-verifiable half of the egress-containment proof.
 
-NC-O1 requires proving that a confined tool (sqlmap in a container run with
+The proof must show that a confined tool (sqlmap in a container run with
 ``--network none`` or behind a per-run egress proxy) sends ZERO packets to an
 off-scope destination. The *live* proof needs Docker and is OWNER/LIVE. This
 module is the instrument that proof uses: a control listener bound to an off-scope
@@ -52,7 +52,7 @@ class _Server(socketserver.ThreadingTCPServer):
 
     def process_request(self, request, client_address):
         # Recorded on the accepting thread, before a handler reads anything: an
-        # accepted connection is a leak however its handler fares (R37).
+        # accepted connection is a leak however its handler fares.
         self.probe._record_accept(request, client_address)  # type: ignore[attr-defined]
         super().process_request(request, client_address)
 

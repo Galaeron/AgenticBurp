@@ -578,15 +578,6 @@ class RateLimiterRegistry:
         for limiter in self._limiters.values():
             limiter.reset()
     
-    def set_default_token_config(self, config: RateLimitConfig) -> None:
-        """Set the default token rate limiter configuration."""
-        self._default_token_config = config
-    
-    def set_default_request_config(self, config: RateLimitConfig) -> None:
-        """Set the default request rate limiter configuration."""
-        self._default_request_config = config
-
-
 # =============================================================================
 # The model-call pacer
 # =============================================================================

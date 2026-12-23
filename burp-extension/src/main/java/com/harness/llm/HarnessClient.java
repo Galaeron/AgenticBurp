@@ -38,7 +38,7 @@ public class HarnessClient {
         private String failureKind = "unspecified";
         private String refusalReason;
         public String getFailureKind() { return failureKind; }
-        /** ARC-12: the harness's refusal code for a dispatch or result it refused, or null. */
+        /** The harness's refusal code for a dispatch or result it refused, or null. */
         public String getRefusalReason() { return refusalReason; }
         private HarnessException(String kind, String message) { super(message); failureKind = kind; }
     }
@@ -58,7 +58,7 @@ public class HarnessClient {
     //
     // Default raised 600 -> 1800s: at the default max_parallel_agents=1,
     // individual qwen3:8b calls of 80-100s on a consumer GPU mean a single
-    // exchange that dispatches ~8 agents plus a critique pass can run well
+    // exchange that dispatches ~8 agents (or their family calls) can run well
     // past 600s and time the client out mid-run (findings lost, server work
     // wasted). 1800s (30 min) covers a realistic serial curated dispatch;
     // raise concurrency.max_parallel_agents on capable hardware to cut this
@@ -129,7 +129,11 @@ public class HarnessClient {
 
     public synchronized void setBaseUrl(String baseUrl) {
         String normalized = validatedBaseUrl(baseUrl);
-        if (!normalized.equals(this.baseUrl)) bearerToken = null;
+        if (!normalized.equals(this.baseUrl)) {
+            bearerToken = null;
+            unsafeModeStatus = UnsafeModeStatus.UNKNOWN;
+            unsafeModeOn = false;
+        }
         this.baseUrl = normalized;
     }
 
@@ -147,6 +151,49 @@ public class HarnessClient {
 
     private volatile String lastHealthCheckError = null;
     private volatile String lastReadinessNote = null;
+    private volatile UnsafeModeStatus unsafeModeStatus = UnsafeModeStatus.UNKNOWN;
+    // Off on every start; only the operator turns it on (setUnsafeMode), and only
+    // while the harness reports the switch on with a valid acknowledgement.
+    private volatile boolean unsafeModeOn = false;
+
+    /** The unsafe-mode status GET /health/details reported at the last connection check. */
+    public UnsafeModeStatus getUnsafeModeStatus() {
+        return unsafeModeStatus;
+    }
+
+    /** Whether /analyze and /engagement/{host}/run requests carry unsafe_mode: true. */
+    public boolean isUnsafeModeOn() {
+        return unsafeModeOn;
+    }
+
+    /** The operator's unsafe-mode choice. Turning it on is refused (IllegalStateException
+     * with the reason) unless the harness reports the switch on and the acknowledgement valid. */
+    public synchronized void setUnsafeMode(boolean on) {
+        if (on && !unsafeModeStatus.available()) {
+            unsafeModeOn = false;
+            throw new IllegalStateException("Unsafe mode unavailable: " + unsafeModeStatus.reason());
+        }
+        unsafeModeOn = on;
+    }
+
+    /** A 403 to a request that asked for unsafe mode: the server's reason, cleaned for display. */
+    static HarnessException unsafeRefusal(String body) {
+        return refusal(body, "the harness refused unsafe mode");
+    }
+
+    /** "Refused (403): <the server's detail>", or {@code fallback} when the body names none. */
+    static HarnessException refusal(String body, String fallback) {
+        String reason = null;
+        try {
+            var detail = responseObject(body).get("detail");
+            if (detail != null && detail.isJsonPrimitive() && detail.getAsJsonPrimitive().isString()) {
+                reason = UnsafeModeStatus.clean(detail.getAsString());
+            }
+        } catch (HarnessException unreadable) {
+            reason = null;
+        }
+        return failed("refused", "Refused (403): " + (reason == null ? fallback : reason));
+    }
 
     private static HarnessException failed(String kind, String message) {
         return new HarnessException(kind, message);
@@ -265,7 +312,7 @@ public class HarnessClient {
         }
     }
 
-    /** ARC-8: what the authenticated GET /health/details said after the most
+    /** What the authenticated GET /health/details said after the most
      * recent successful connectionCheck(): null when the model backend is
      * ready and nothing leaves the host, else a short note (backend degraded,
      * cloud model egress on or refused, readiness unavailable). */
@@ -274,10 +321,19 @@ public class HarnessClient {
     }
 
     /** Liveness alone does not prove permission to analyze or read results.
-     * GET /health is liveness only (ARC-8); once pairing is authenticated,
+     * GET /health is liveness only; once pairing is authenticated,
      * readiness is read from GET /health/details into getLastReadinessNote(). */
     public boolean connectionCheck() {
         lastReadinessNote = null;
+        unsafeModeStatus = UnsafeModeStatus.UNKNOWN;
+        try {
+            return connectionCheckInner();
+        } finally {
+            if (!unsafeModeStatus.available()) unsafeModeOn = false;
+        }
+    }
+
+    private boolean connectionCheckInner() {
         if (!healthCheck()) return false;
         try {
             com.google.gson.JsonObject pairing = getJson("/pairing/check", Duration.ofSeconds(5));
@@ -303,6 +359,7 @@ public class HarnessClient {
     private String readinessNote() {
         try {
             com.google.gson.JsonObject details = getJson("/health/details", Duration.ofSeconds(5));
+            unsafeModeStatus = UnsafeModeStatus.fromDetails(details);
             List<String> notes = new java.util.ArrayList<>();
             if (!stringField(details, "status") || !"ok".equals(details.get("status").getAsString())) {
                 com.google.gson.JsonObject backend = details.has("ollama") && details.get("ollama").isJsonObject()
@@ -341,7 +398,7 @@ public class HarnessClient {
         }
     }
 
-    /** GET /health/details (authenticated, ARC-8) returns {"agents": [...]}.
+    /** GET /health/details (authenticated) returns {"agents": [...]}.
      * Returns the live enabled agent names, or an empty list on any error
      * (including before pairing) -- so the "choose agents" menu can offer
      * exactly what this harness actually runs instead of a hardcoded list
@@ -376,7 +433,33 @@ public class HarnessClient {
     }
 
     /**
-     * ARC-12: the refusal codes the harness returns from the plan dispatch and
+     * POST /test-plans/{plan_id}/observations. Posts what this plane
+     * observed for a dispatched plan; the harness judges it, records the
+     * verdict under the dispatch nonce and returns it. Refusals are the same
+     * codes as for a result.
+     */
+    public com.harness.llm.model.AnalysisModels.ObservationVerdict submitObservation(
+            String planId, com.harness.llm.model.AnalysisModels.ObservationSubmission observation)
+            throws HarnessException {
+        if (planId == null || planId.isBlank()) throw failed("invalid_request", "No plan id for the observation.");
+        String path = "/test-plans/" + URLEncoder.encode(planId, StandardCharsets.UTF_8).replace("+", "%20") + "/observations";
+        HttpRequest req = newRequestBuilder(path, Duration.ofSeconds(timeoutSeconds))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(observation)))
+                .build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() != 200) throw planeFailure(resp, "observation");
+        var verdict = gson.fromJson(responseObject(resp.body()),
+                com.harness.llm.model.AnalysisModels.ObservationVerdict.class);
+        if (verdict == null || verdict.status == null) {
+            throw failed("malformed", "Harness reply to the observation carried no verdict.");
+        }
+        return verdict;
+    }
+
+    /**
+     * The refusal codes the harness returns from the plan dispatch and
      * result routes, with what each means to the analyst. Only a listed code
      * is surfaced; any other body is withheld like every upstream detail.
      */
@@ -391,7 +474,9 @@ public class HarnessClient {
             java.util.Map.entry("binding_mismatch", "the source request does not match the plan"),
             java.util.Map.entry("executor_mismatch", "the executor does not match the plan's capability"),
             java.util.Map.entry("capability_cannot_confirm", "this capability may record evidence but not a confirmation"),
-            java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"));
+            java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"),
+            java.util.Map.entry("observation_mismatch", "the observation does not fit the plan's capability"),
+            java.util.Map.entry("observations_required", "the harness judges this capability from its observations"));
 
     /** The failure for a non-200 reply from a plane route: its refusal code when the body names a known one. */
     static HarnessException planeFailure(HttpResponse<String> resp, String what) {
@@ -421,20 +506,32 @@ public class HarnessClient {
         return refused;
     }
 
-    /** ARC-4: one dispatch of a plan to this plane -- its nonce and live policy. */
+    /** One dispatch of a plan to this plane -- its nonce and live policy. */
     public static final class PlaneDispatch {
         public final String nonce;
         public final com.harness.llm.logic.PlanePolicy policy;
+        /** The traffic marker header every send of the plan carries; both null when it is off. */
+        public final String markerHeader;
+        public final String markerValue;
         public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy) {
+            this(nonce, policy, null, null);
+        }
+        public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy,
+                             String markerHeader, String markerValue) {
             this.nonce = nonce;
             this.policy = policy;
+            this.markerHeader = markerHeader;
+            this.markerValue = markerValue;
         }
     }
+
+    private static final java.util.regex.Pattern MARKER_HEADER = java.util.regex.Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}");
+    private static final java.util.regex.Pattern MARKER_VALUE = java.util.regex.Pattern.compile("[\\x21-\\x7e](?:[\\x20-\\x7e\\t]{0,254}[\\x21-\\x7e])?");
 
     private static final java.util.regex.Pattern DISPATCH_NONCE = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{16,128}");
 
     /**
-     * ARC-4: POST /test-plans/{plan_id}/dispatch before a plan runs. Returns the
+     * POST /test-plans/{plan_id}/dispatch before a plan runs. Returns the
      * single-use nonce the result must carry and the live policy to run it
      * under. Fails closed: a reply without a usable nonce is an error, a
      * missing or non-boolean policy flag reads as off, and a missing or
@@ -454,7 +551,7 @@ public class HarnessClient {
         if (resp.statusCode() != 200) {
             HarnessException failure = planeFailure(resp, "dispatch");
             if (resp.statusCode() == 404 && failure.getRefusalReason() == null) {
-                // No route at all: a harness from before the dispatch protocol (ARC-4).
+                // No route at all: a harness from before the dispatch protocol.
                 failure = failed("http_error", failure.getMessage()
                         + " The harness may predate plan dispatch; update it to match this extension.");
             }
@@ -483,8 +580,30 @@ public class HarnessClient {
                 budget = 0;
             }
         }
+        String[] marker = parseMarker(reply.get("traffic_marker"));
         return new PlaneDispatch(nonce.getAsString(), new com.harness.llm.logic.PlanePolicy(
-                trueField(policy, "active_enabled"), trueField(policy, "allow_mutating_replay"), budget));
+                trueField(policy, "active_enabled"), trueField(policy, "allow_mutating_replay"), budget),
+                marker[0], marker[1]);
+    }
+
+    /**
+     * The dispatch's traffic marker {header, value}; {null, null} when it is absent
+     * or null (the marker is off). One that is present but malformed fails the
+     * dispatch: nothing is sent without the marker the harness asked for.
+     */
+    static String[] parseMarker(com.google.gson.JsonElement el) throws HarnessException {
+        if (el == null || el.isJsonNull()) return new String[] {null, null};
+        if (el.isJsonObject()) {
+            var header = el.getAsJsonObject().get("header");
+            var value = el.getAsJsonObject().get("value");
+            if (header != null && header.isJsonPrimitive() && header.getAsJsonPrimitive().isString()
+                    && value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                    && MARKER_HEADER.matcher(header.getAsString()).matches()
+                    && MARKER_VALUE.matcher(value.getAsString()).matches()) {
+                return new String[] {header.getAsString(), value.getAsString()};
+            }
+        }
+        throw failed("malformed", "Harness dispatch carried an unusable traffic marker; nothing was sent.");
     }
 
     public synchronized void setBearerToken(String token) {
@@ -525,6 +644,9 @@ public class HarnessClient {
     }
 
     public AnalysisResponse analyze(AnalysisRequest request) throws HarnessException {
+        // Absent unless the operator turned unsafe mode on: a safe request is unchanged.
+        boolean unsafe = unsafeModeOn;
+        request.unsafe_mode = unsafe ? Boolean.TRUE : null;
         String body = gson.toJson(request);
         HttpRequest req = newRequestBuilder("/analyze", Duration.ofSeconds(analysisTimeoutSeconds))
                 .header("Content-Type", "application/json")
@@ -534,6 +656,7 @@ public class HarnessClient {
         HttpResponse<String> resp = sendBounded(req);
 
         requireAuthenticatedResponse(resp);
+        if (unsafe && resp.statusCode() == 403) throw unsafeRefusal(resp.body());
         if (resp.statusCode() != 200) {
             throw httpFailure(resp.statusCode());
         }
@@ -626,7 +749,7 @@ public class HarnessClient {
      * All named identities registered via POST /identities -- see
      * identity.Identity. Used to populate the "which identity is this
      * session" picker when registering a new session, and to resolve
-     * IdentityCompareLogic's picker labels alongside sessionsForHost().
+     * identityCompare()'s picker labels alongside sessionsForHost().
      */
     public List<IdentityInfo> listIdentities() throws HarnessException {
         HttpRequest req = newRequestBuilder("/identities", Duration.ofSeconds(timeoutSeconds))
@@ -666,7 +789,7 @@ public class HarnessClient {
     /**
      * Registers a session linking `exchangeHash` (the same SHA-256
      * fingerprint ValidationExecutor.exchangeFingerprint() computes --
-     * see IdentityCompareLogic's docstring for the verified match
+     * see ExchangeFingerprint for the verified match
      * between this and harness/planner.py::exchange_fingerprint()) to
      * an existing identity. This is the write side that makes
      * sessionsForHost() return anything at all -- without a caller of
@@ -764,7 +887,7 @@ public class HarnessClient {
     }
 
     /** POST /settings -- as above; `confirmUnlimited` is the explicit confirmation
-     * the harness requires (ARC-15) before a throttle of 0 removes a live throttle. */
+     * the harness requires before a throttle of 0 removes a live throttle. */
     public com.google.gson.JsonObject updateSettings(Double throttleRps, boolean confirmUnlimited,
                                                      java.util.Map<String, Object> retryBudget)
             throws HarnessException {
@@ -774,7 +897,7 @@ public class HarnessClient {
 
     /** The POST /settings body. A null throttle is left out (unchanged). A throttle
      * of 0 (unlimited) is sent only together with confirm_unlimited: without the
-     * confirmation it is left out, never sent bare (ARC-15). */
+     * confirmation it is left out, never sent bare. */
     public static java.util.Map<String, Object> settingsBody(Double throttleRps, boolean confirmUnlimited,
                                                              java.util.Map<String, Object> retryBudget) {
         java.util.Map<String, Object> body = new java.util.HashMap<>();
@@ -803,6 +926,39 @@ public class HarnessClient {
         java.util.Map<String, Object> body = new java.util.HashMap<>();
         body.put("validators", validators);
         return postJson("/settings", body, shortTimeout());
+    }
+
+    /** GET /settings -- the unsafe agent's limits block: {limits (effective: config plus
+     * runtime changes), configured, changes}. Throws when the harness is unreachable or
+     * reports no limits, so a caller never shows numbers the server did not just give. */
+    public com.google.gson.JsonObject unsafeAgentLimits() throws HarnessException {
+        return unsafeAgentBlock(getSettings());
+    }
+
+    /** POST /settings {"unsafe_agent": {"limits": ...}} -- change the server's unsafe agent
+     * limits for the next run (any value above zero; no upper bound). A 422 carries the
+     * server's reason. Returns the updated limits block. */
+    public com.google.gson.JsonObject setUnsafeAgentLimits(java.util.Map<String, Number> limits)
+            throws HarnessException {
+        java.util.Map<String, Object> body = java.util.Map.of("unsafe_agent", java.util.Map.of("limits", limits));
+        HttpRequest req = newRequestBuilder("/settings", shortTimeout())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(body))).build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() == 422) throw unsafeAgentRejection(422, resp.body());
+        if (resp.statusCode() != 200) throw httpFailure(resp.statusCode());
+        return unsafeAgentBlock(responseObject(resp.body()));
+    }
+
+    private static com.google.gson.JsonObject unsafeAgentBlock(com.google.gson.JsonObject settings)
+            throws HarnessException {
+        var block = settings == null ? null : settings.get("unsafe_agent");
+        if (block == null || !block.isJsonObject() || !block.getAsJsonObject().has("limits")
+                || !block.getAsJsonObject().get("limits").isJsonObject()) {
+            throw failed("malformed", "the harness reports no unsafe agent limits");
+        }
+        return block.getAsJsonObject();
     }
 
     /** POST /identities/session-headers -- supply ANOTHER identity's real session
@@ -927,9 +1083,170 @@ public class HarnessClient {
         return postJson("/engagement/" + h + "/advance", body, longTimeout());
     }
 
+    /** The POST /engagement/{host}/run body; unsafe_mode is present only when `unsafe`. */
+    static java.util.Map<String, Object> engagementRunBody(String baseUrl, int maxTargets, int maxRounds,
+                                                           boolean execute, boolean unsafe) {
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("base_url", baseUrl == null ? "" : baseUrl);
+        body.put("max_targets", maxTargets);
+        body.put("max_rounds", maxRounds);
+        body.put("execute", execute);
+        if (unsafe) body.put("unsafe_mode", true);
+        return body;
+    }
+
+    /** POST /engagement/{host}/run -- the engagement driver (plan only unless execute and
+     * engagement.driver_execute). Carries unsafe_mode: true only while the operator has it on.
+     * Every 403 names the server's reason: the unsafe-mode refusal, or for a safe run the
+     * operating-profile / active-traffic denial. */
+    public com.google.gson.JsonObject engagementRun(String host, String baseUrl, int maxTargets, int maxRounds,
+                                                    boolean execute) throws HarnessException {
+        boolean unsafe = unsafeModeOn;
+        String path = "/engagement/" + URLEncoder.encode(host, StandardCharsets.UTF_8) + "/run";
+        HttpRequest req = newRequestBuilder(path, longTimeout())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(
+                        engagementRunBody(baseUrl, maxTargets, maxRounds, execute, unsafe))))
+                .build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() == 403) {
+            throw unsafe ? unsafeRefusal(resp.body()) : refusal(resp.body(), "the harness refused the engagement run");
+        }
+        if (resp.statusCode() != 200) throw httpFailure(resp.statusCode());
+        return responseObject(resp.body());
+    }
+
     /** GET /activity?since=N -- the live agent-activity feed (V1). since=0 primes a snapshot. */
     public com.harness.llm.model.AnalysisModels.ActivitySnapshot activitySince(long sinceSeq) throws HarnessException {
         com.google.gson.JsonObject o = getJson("/activity?since=" + sinceSeq, Duration.ofSeconds(5));
         return gson.fromJson(o, com.harness.llm.model.AnalysisModels.ActivitySnapshot.class);
+    }
+
+    // ==================================================================
+    // The unsafe-mode agent: /unsafe-agent/runs and its run routes. The
+    // server admits every call (auth, then unsafe mode on with a valid
+    // acknowledgement for the run's target) and answers a refusal with its
+    // reason, which these methods carry to the caller as text. No body names
+    // an actor: the server takes it from the credential.
+    // ==================================================================
+
+    static final String UA_START = "post /unsafe-agent/runs";
+    static final String UA_STATUS = "get /unsafe-agent/runs/{run_id}";
+    static final String UA_APPROVALS = "get /unsafe-agent/runs/{run_id}/approvals";
+    static final String UA_ANSWER = "post /unsafe-agent/runs/{run_id}/approvals/{request_id}";
+    static final String UA_STEER = "post /unsafe-agent/runs/{run_id}/steer";
+    static final String UA_PAUSE = "post /unsafe-agent/runs/{run_id}/pause";
+    static final String UA_RESUME = "post /unsafe-agent/runs/{run_id}/resume";
+    static final String UA_CANCEL = "post /unsafe-agent/runs/{run_id}/cancel";
+
+    /** "method path" of each unsafe-agent route this client calls: the only source of their
+     * paths (ApiContractDriftTest checks each against api/openapi.json). */
+    public static final java.util.List<String> UNSAFE_AGENT_ROUTES = java.util.List.of(
+            UA_START, UA_STATUS, UA_APPROVALS, UA_ANSWER, UA_STEER, UA_PAUSE, UA_RESUME, UA_CANCEL);
+
+    /** The path of `route` for run `runId` (and approval `requestId`), each id path-encoded. */
+    static String unsafeAgentPath(String route, String runId, int requestId) {
+        String path = route.substring(route.indexOf(' ') + 1);
+        if (path.contains("{run_id}")) {
+            if (runId == null || runId.isBlank()) throw new IllegalArgumentException("no unsafe agent run id");
+            path = path.replace("{run_id}",
+                    URLEncoder.encode(runId.trim(), StandardCharsets.UTF_8).replace("+", "%20"));
+        }
+        return path.replace("{request_id}", Integer.toString(requestId));
+    }
+
+    /** POST /unsafe-agent/runs: start a run against the acknowledged target. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentStart(
+            com.harness.llm.model.AnalysisModels.UnsafeAgentStartRequest request) throws HarnessException {
+        return unsafeAgentCall(UA_START, null, 0, request, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** GET /unsafe-agent/runs/{id}: phase, budgets, pause cause, leads by tier. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentStatus(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_STATUS, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** GET /unsafe-agent/runs/{id}/approvals: the confirmations the run waits on. */
+    public com.harness.llm.model.UnsafeAgentModels.ApprovalsReply unsafeAgentApprovals(String runId)
+            throws HarnessException {
+        return unsafeAgentCall(UA_APPROVALS, runId, 0, null,
+                com.harness.llm.model.UnsafeAgentModels.ApprovalsReply.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/approvals/{request_id}: one answer, {"approved": bool} only. */
+    public com.harness.llm.model.UnsafeAgentModels.AnswerReply unsafeAgentAnswer(String runId, int requestId,
+                                                                                boolean approved)
+            throws HarnessException {
+        var body = new com.harness.llm.model.AnalysisModels.UnsafeAgentAnswer();
+        body.approved = approved;
+        return unsafeAgentCall(UA_ANSWER, runId, requestId, body,
+                com.harness.llm.model.UnsafeAgentModels.AnswerReply.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/steer: an operator note for the next turn. */
+    public com.harness.llm.model.UnsafeAgentModels.SteerReply unsafeAgentSteer(String runId, String note)
+            throws HarnessException {
+        var body = new com.harness.llm.model.AnalysisModels.UnsafeAgentSteer();
+        body.note = note;
+        return unsafeAgentCall(UA_STEER, runId, 0, body, com.harness.llm.model.UnsafeAgentModels.SteerReply.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/pause. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentPause(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_PAUSE, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/resume: continue a paused run from its saved state. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentResume(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_RESUME, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/cancel. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentCancel(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_CANCEL, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    private <T> T unsafeAgentCall(String route, String runId, int requestId, Object body, Class<T> type)
+            throws HarnessException {
+        HttpRequest.Builder b = newRequestBuilder(unsafeAgentPath(route, runId, requestId), shortTimeout());
+        HttpRequest req = route.startsWith("get ") ? b.GET().build()
+                : b.header("Content-Type", "application/json")
+                   .POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : gson.toJson(body))).build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        int status = resp.statusCode();
+        if (status == 403) throw refusal(resp.body(), "the harness refused the unsafe agent call");
+        if (status == 404 || status == 409 || status == 422) throw unsafeAgentRejection(status, resp.body());
+        if (status != 200) throw httpFailure(status);
+        T parsed = parseTypedResponse(resp.body(), type);
+        if (parsed == null) throw failed("malformed", "Harness returned no unsafe agent reply; details withheld.");
+        return parsed;
+    }
+
+    /** A 404/409/422 answer: the server's detail (a string, or FastAPI's list of field errors). */
+    static HarnessException unsafeAgentRejection(int status, String body) {
+        String label = status == 404 ? "Not found (404): " : status == 409 ? "Conflict (409): " : "Rejected (422): ";
+        String reason = null;
+        try {
+            var detail = responseObject(body).get("detail");
+            if (detail != null && detail.isJsonPrimitive() && detail.getAsJsonPrimitive().isString()) {
+                reason = UnsafeModeStatus.clean(detail.getAsString());
+            } else if (detail != null && detail.isJsonArray()) {
+                java.util.List<String> parts = new java.util.ArrayList<>();
+                for (var item : detail.getAsJsonArray()) {
+                    if (!item.isJsonObject()) continue;
+                    var o = item.getAsJsonObject();
+                    String msg = stringField(o, "msg") ? o.get("msg").getAsString() : null;
+                    String loc = o.has("loc") && o.get("loc").isJsonArray() ? o.get("loc").toString() : "";
+                    if (msg != null) parts.add((loc.isEmpty() ? "" : loc + " ") + msg);
+                }
+                reason = parts.isEmpty() ? null : UnsafeModeStatus.clean(String.join("; ", parts));
+            }
+        } catch (HarnessException unreadable) {
+            reason = null;
+        }
+        return failed(status == 409 ? "conflict" : "rejected",
+                label + (reason == null ? "the harness rejected the unsafe agent call" : reason));
     }
 }

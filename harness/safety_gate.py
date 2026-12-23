@@ -39,12 +39,12 @@ things MORE restrictive than these ceilings, never less.
 
 from __future__ import annotations
 import collections
-import contextvars
 import logging
 import re
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
@@ -124,6 +124,10 @@ class AuthorizationDecision:
     setting: str = ""
 
 
+# Gate-config keys that are the run's scope, not `validators:` settings.
+_RUN_SCOPE_KEYS = frozenset({"allowed_hosts", "target_policy"})
+
+
 @dataclass
 class SafetyGateConfig:
     """
@@ -151,25 +155,41 @@ class SafetyGateConfig:
 
     @classmethod
     def from_dict(cls, cfg: dict) -> "SafetyGateConfig":
-        # R01: active_enabled/allow_mutating_replay are safety-critical -- route
-        # them through config_schema's strict bool coercion, not Python's naive
-        # bool(value) (bool("false") is True). See parse_validators_flags's
-        # docstring for the exact defect this closes.
-        from harness.config_schema import parse_validators_flags
+        """A gate policy from a `validators:` section dict plus the run's scope:
+        `allowed_hosts` and `target_policy` are taken out, the rest is the
+        section (see from_settings), type-checked without the config file's
+        cross-field rules (a live gate may have active_enabled off and
+        allow_mutating_replay on)."""
+        from harness import config_model
+        section = {k: v for k, v in (cfg or {}).items() if k not in _RUN_SCOPE_KEYS}
+        return cls.from_settings(config_model.section_types_only("validators", section),
+                                 allowed_hosts=(cfg or {}).get("allowed_hosts"),
+                                 target_policy=(cfg or {}).get("target_policy"))
+
+    @classmethod
+    def from_settings(cls, validators, *, allowed_hosts=None,
+                      target_policy: TargetRequestPolicy | None = None) -> "SafetyGateConfig":
+        """A gate policy from the typed `validators` section (config.yaml's
+        values for what a dict leaves out). The section is parsed strictly, so the
+        safety-critical flags are real booleans: a quoted "false" for
+        active_enabled or allow_mutating_replay raises ConfigError instead of
+        reading as enabled, and so does a misspelt or wrong-typed key."""
+        from harness import config_model
         from harness.scope_lock import configured_entries
-        flags = parse_validators_flags(cfg)
+        per_finding = validators.max_mutating_requests_per_finding
         return cls(
-            active_enabled=flags["active_enabled"],
-            allow_mutating_replay=flags["allow_mutating_replay"],
-            max_burst_size=int(cfg.get("max_burst_size", 1)),
-            max_mutating_requests_per_finding=int(cfg.get("max_mutating_requests_per_finding", 1)),
+            active_enabled=validators.active_enabled,
+            allow_mutating_replay=validators.allow_mutating_replay,
+            max_burst_size=validators.max_burst_size,
+            max_mutating_requests_per_finding=1 if per_finding is None else per_finding,
             mutating_ceiling_by_check={
                 **DEFAULT_MUTATING_CEILING_BY_CHECK,
-                **{str(k): int(v) for k, v in (cfg.get("mutating_ceiling_by_check") or {}).items()}},
-            allowed_hosts=configured_entries(cfg.get("allowed_hosts")),
-            target_policy=cfg.get('target_policy') or TargetRequestPolicy(),
-            graphql_query_as_read=(isinstance(cfg.get("graphql_authz"), dict)
-                                   and cfg["graphql_authz"].get("query_as_read") is True),
+                **{str(k): v for k, v in (validators.mutating_ceiling_by_check or {}).items()}},
+            allowed_hosts=configured_entries(allowed_hosts),
+            target_policy=target_policy or TargetRequestPolicy(),
+            graphql_query_as_read=(
+                getattr(config_model.validator_section(validators, "graphql_authz"),
+                        "query_as_read", None) is True),
         )
 
 
@@ -203,10 +223,12 @@ class SafetyGate:
     def __init__(self, config: SafetyGateConfig | None = None):
         self.config = config or SafetyGateConfig()
         self.audit_log: list[AuditLogEntry] = []
-        # Per-finding mutating-request accounting (R16): finding_id -> count of
+        # Per-finding mutating-request accounting: finding_id -> count of
         # mutating sends already reserved this run. Enforced against
         # min(config.max_mutating_requests_per_finding, HARD ceiling).
         self._mutating_counts: dict[str, int] = {}
+        # Called with a burst this gate held back (see _note_burst); set by the run.
+        self.burst_held: Callable[..., None] | None = None
 
     def _mutating_ceiling(self, validator_name: str | None = None) -> int:
         per_check = (self.config.mutating_ceiling_by_check or {}).get(validator_name or "")
@@ -215,7 +237,7 @@ class SafetyGate:
 
     def _reserve_mutating(self, finding_id: str | None, n: int,
                           validator_name: str | None = None) -> tuple[bool, int, int]:
-        """Atomically reserve `n` mutating sends against a finding's budget (R16).
+        """Atomically reserve `n` mutating sends against a finding's budget.
         Returns (ok, used_before, ceiling). A no-op that always succeeds when no
         finding_id is supplied (accounting is opt-in per call, so existing callers
         are unaffected) or n<=0."""
@@ -268,7 +290,7 @@ class SafetyGate:
         from harness.graphql_document import query_only_body
         try:
             ok, why = query_only_body(body, url or "")
-        except Exception:   # a parser fault is never a read
+        except Exception:  # boundary: a parser fault is never a read
             return ""
         return why if ok else ""
 
@@ -316,7 +338,7 @@ class SafetyGate:
         """Authorize a single (non-repeated) request.
 
         When `finding_id` is supplied, a MUTATING request is also counted against
-        that finding's mutating-request budget (R16): once
+        that finding's mutating-request budget: once
         max_mutating_requests_per_finding (capped by the hard ceiling) sends have
         been authorized for the finding, further mutating sends are denied. `count`
         is how many sends this authorization represents (>1 for a burst)."""
@@ -364,7 +386,11 @@ class SafetyGate:
             decision = AuthorizationDecision(allowed=True, tier=tier,
                                              reason="Nominally safe method allowed under scope and endpoint policy; side effects are not established.")
         else:  # MUTATING
-            if not self.config.active_enabled:
+            terms = self.config.target_policy.terms
+            terms_reason = terms.mutating_denial(url) if terms is not None else ""
+            if terms_reason:
+                decision = AuthorizationDecision(allowed=False, tier=tier, reason=terms_reason)
+            elif not self.config.active_enabled:
                 decision = AuthorizationDecision(
                     allowed=False, tier=tier,
                     reason="Mutating method requires active testing to be enabled "
@@ -382,7 +408,7 @@ class SafetyGate:
                     guardrail_code="mutating_replay_off", setting="validators.allow_mutating_replay",
                 )
             else:
-                # Enforce the per-finding mutating-request ceiling (R16) when a
+                # Enforce the per-finding mutating-request ceiling when a
                 # finding_id is supplied -- previously this ceiling was declared in
                 # config but never counted, so N separate POSTs all passed.
                 ok, used, ceiling = self._reserve_mutating(finding_id, count, validator_name)
@@ -414,14 +440,14 @@ class SafetyGate:
         size can never exceed what the operator configured.
 
         When `finding_id` is supplied and the request is mutating, the WHOLE
-        effective burst is reserved against that finding's mutating budget (R16),
+        effective burst is reserved against that finding's mutating budget,
         atomically -- a burst that would exceed the remaining budget is denied.
         """
         # Base tier/enablement check only -- reserve the budget as a single
         # atomic unit below (not one-per-authorize), so pass no finding_id here.
         base = self.authorize(validator_name=validator_name, method=method, url=url, body=body)
         if not base.allowed:
-            _note_guardrail(validator_name, method, url, base, requested_burst_size)
+            self._note_burst(validator_name, method, url, base, requested_burst_size)
             return base
 
         effective_burst = min(requested_burst_size, self.config.max_burst_size, HARD_MAX_BURST_SIZE)
@@ -439,7 +465,7 @@ class SafetyGate:
                 decision = AuthorizationDecision(
                     allowed=False, tier=base.tier,
                     reason=f"Per-finding mutating budget exhausted: {used}/{ceiling} already used "
-                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it (R16).",
+                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it.",
                     guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
             else:
                 decision = AuthorizationDecision(
@@ -449,8 +475,24 @@ class SafetyGate:
                     allowed_burst_size=effective_burst,
                 )
         self._log(validator_name, method, url, decision, burst_size=decision.allowed_burst_size)
-        _note_guardrail(validator_name, method, url, decision, requested_burst_size)
+        self._note_burst(validator_name, method, url, decision, requested_burst_size)
         return decision
+
+    def _note_burst(self, validator_name, method, url, decision, requested: int) -> None:
+        """A burst refused, or clamped below a race (< 2 copies), is noted as held by a
+        guardrail in the handoff of the run that owns this gate (`burst_held`, set by the
+        run). A leg calls authorize_burst itself, outside the run transport, so the
+        transport never sees it. The decision is unchanged; never raises."""
+        if self.burst_held is None:
+            return
+        try:
+            from harness import guardrails
+            found = guardrails.burst_clamped(decision, requested)
+            if found is not None:
+                self.burst_held(method=method, url=url, capability=validator_name,
+                                guardrail=found.to_dict(), reason=decision.reason)
+        except Exception:  # boundary: bookkeeping; never decides an authorization
+            log.debug("guardrail note failed", exc_info=True)
 
     def _log(self, validator_name: str, method: str, url: str,
               decision: AuthorizationDecision, burst_size: int = 1) -> None:
@@ -461,25 +503,10 @@ class SafetyGate:
         )
         self.audit_log.append(entry)
         level = logging.INFO if decision.allowed else logging.WARNING
-        # fixation-20261201: a session id carried in the URL is never logged.
+        # A session id carried in the URL is never logged.
         from harness.security import redact_session_ids_in_url
         log.log(level, f"[safety_gate] {validator_name} {method} {redact_session_ids_in_url(url)[:120]} "
                         f"-> {'ALLOWED' if decision.allowed else 'BLOCKED'} ({decision.reason})")
-
-
-def _note_guardrail(validator_name, method, url, decision, requested: int) -> None:
-    """G1: a burst the gate refused, or clamped below a race (< 2 copies), is noted in
-    the ambient run's handoff as guardrail-held. A leg calls authorize_burst itself,
-    outside the run transport, so the transport never sees it. Bookkeeping only: the
-    decision is returned unchanged; never raises."""
-    try:
-        from harness import guardrails, run_handoff
-        found = guardrails.burst_clamped(decision, requested)
-        if found is not None:
-            run_handoff.note_guardrail(None, method=method, url=url, capability=validator_name,
-                                       guardrail=found.to_dict(), reason=decision.reason)
-    except Exception:
-        log.debug("guardrail note failed", exc_info=True)
 
 
 class SafetyGateBlocked(Exception):
@@ -499,24 +526,21 @@ class GatedAsyncClient:
     httpx.AsyncClient directly and never needs this wrapper.
     """
 
+    # The per-client cookie jar of sends through a run (see _request_through_run).
+    keeps_cookies = True
+
     def __init__(self, gate: SafetyGate, validator_name: str, *, run_context=None,
                  **httpx_kwargs):
         import httpx
         self._client = httpx.AsyncClient(**httpx_kwargs)
         self._gate = gate
-        # A validator bound to a run (registry/drive `run_context`) sends through
-        # THAT run even where no run is ambient, or a different gate is pushed.
+        # A client built with a run (the validator's bound run) sends through THAT run;
+        # one built without a run authorizes on `gate` and sends on its own client.
         self._run_context = run_context
         self._validator_name = validator_name
         self._headers = dict(httpx_kwargs.get("headers") or {})
         self._follow_redirects = bool(httpx_kwargs.get("follow_redirects", False))
         self._max_redirects = int(httpx_kwargs.get("max_redirects", 5) or 5)
-        # FIX-COOKIE: the run's clients keep no cookies, so a cookie the target sets
-        # in THIS conversation (a login page's session for its CSRF token, an MFA
-        # step-1 session) is carried here, to this conversation's later sends only,
-        # as the private client's own jar does when no run is entered.
-        from harness.target_cookies import CookieCarry
-        self._run_cookies = CookieCarry()
 
     async def __aenter__(self) -> "GatedAsyncClient":
         await self._client.__aenter__()
@@ -525,16 +549,14 @@ class GatedAsyncClient:
     async def __aexit__(self, *exc):
         return await self._client.__aexit__(*exc)
 
-    async def request(self, method: str, url: str, *, content=None, headers=None, **kwargs):
-        # I03: inside an entered RunContext, send through THAT run's transport so
-        # the request spends the run's budget under its scope, cancellation, TLS
-        # trust and evidence policy. Without this, every validator built on this
-        # client sent through a private (usually verify=False) httpx client.
-        from harness.run_context import current_run_context
-        run = self._run_context if self._run_context is not None else current_run_context()
+    async def request(self, method: str, url: str, *, content=None, headers=None,
+                      restore_ref: str = "", **kwargs):
+        # With a run, the request spends that run's budget under its scope,
+        # cancellation, TLS trust and evidence policy.
+        run = self._run_context
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
-                                                   headers=headers, **kwargs)
+                                                   headers=headers, restore_ref=restore_ref, **kwargs)
         decision = self._gate.authorize(
             validator_name=self._validator_name, method=method, url=url,
             body=content if isinstance(content, str) else None,
@@ -549,7 +571,8 @@ class GatedAsyncClient:
     async def post(self, url, **kwargs):
         return await self.request("POST", url, **kwargs)
 
-    async def _request_through_run(self, run, method, url, *, content=None, headers=None, **kwargs):
+    async def _request_through_run(self, run, method, url, *, content=None, headers=None,
+                                   restore_ref: str = "", **kwargs):
         import httpx
         follow = kwargs.pop("follow_redirects", self._follow_redirects)
         built = self._client.build_request(method, url, content=content, headers=headers, **kwargs)
@@ -567,7 +590,6 @@ class GatedAsyncClient:
         for name in ("content-type", "cookie"):
             if name not in lower and built.headers.get(name):
                 send_headers[name] = built.headers[name]
-        send_headers = self._run_cookies.apply(str(built.url), send_headers)
         # A gate other than the run's own still restricts; the run's gate itself is
         # consulted once, by the transport, so its counters are not spent twice.
         if self._gate is not run.gate:
@@ -577,15 +599,22 @@ class GatedAsyncClient:
                 raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(
             method, str(built.url), capability=self._validator_name, headers=send_headers,
-            body=body, max_redirects=self._max_redirects if follow else 0)
+            body=body, max_redirects=self._max_redirects if follow else 0,
+            restore_ref=restore_ref)
         request = httpx.Request(method, outcome.final_url or str(built.url))
         if outcome.ok:
-            self._run_cookies.observe(outcome.final_url or str(built.url), outcome.headers)
             # The run's exchange artifact id lets a validator name this send as a
             # proof's baseline/attack/control (validators.base.artifact_id_of).
-            return outcome.to_httpx_response(method, str(request.url))
+            response = outcome.to_httpx_response(method, str(request.url))
+            if self.keeps_cookies:
+                # A plain httpx client keeps the cookies its answers
+                # set; so does this one through the run, or a login / session-fixation
+                # / logout flow loses its session between steps. build_request (above)
+                # sends them back from the same jar unless the caller set a Cookie.
+                self._client.cookies.extract_cookies(response)
+            return response
         if outcome.outcome == "error":
-            raise httpx.ConnectError(outcome.error or "transport error", request=request)
+            raise _transport_error(outcome, request)
         tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
             ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
             else ActionRiskTier.MUTATING)
@@ -596,113 +625,66 @@ class GatedAsyncClient:
             guardrail_code=guardrail.get("code", ""), setting=guardrail.get("setting", "")))
 
 
+def _transport_error(outcome, request):
+    """The httpx error the run's transport recorded (its artifact's
+    "error:<ExceptionName>"), re-raised as that class so a caller can still tell
+    a beacon that never connected (ConnectError) from one whose response timed
+    out after delivery (ReadTimeout); ConnectError when the class is unknown."""
+    import httpx
+    recorded = getattr(getattr(outcome, "artifact", None), "transport_outcome", "") or ""
+    name = recorded.split(":", 1)[1] if recorded.startswith("error:") else ""
+    cls = getattr(httpx, name, None) if name else None
+    if not (isinstance(cls, type) and issubclass(cls, httpx.TransportError)):
+        cls = httpx.ConnectError
+    return cls(outcome.error or "transport error", request=request)
+
+
 _default_gate: SafetyGate | None = None
 
-# R-gate-01 (2026-09-17 coverage-recovery plan, Step 1): the module-level
-# singleton below is a process-wide cache that, once seeded, ignored every
-# later invocation's configuration -- a run started with active_enabled=True
-# AFTER a prior safe/default call still got the FIRST call's gate. That was
-# invisible in a short-lived test process but real in the long-lived server:
-# a runtime `/settings` toggle (ValidatorRegistry.set_active_enabled) or a
-# fresh RunContext for a new job never reached callers that just call
-# get_default_gate() with no config (IterativeAgent, missing_auth_probe,
-# feature_workflow, and every validator that has no run_context wiring at its
-# actual send site) -- they kept whatever gate was cached at first use.
-#
-# Fix: an invocation (a RunContext, or any caller that wants its OWN gate
-# used by everything nested under it) pushes that gate onto this ContextVar
-# for the dynamic extent of the call via `gate_scope()`/`push_gate()`. Being a
-# ContextVar (not a plain module global) makes this async-task-local: pushing
-# it in one asyncio Task's context does not affect a concurrent, unrelated
-# Task, and popping it restores exactly what was ambient before -- so a prior
-# invocation's gate can never leak into a later, unrelated one, in either
-# direction. `get_default_gate()` prefers this ambient gate when one is
-# active; only a caller with NO enclosing invocation at all (a standalone
-# script, or a test that never opens a scope) falls back to the historical
-# lazily-initialized singleton, which stays exactly as before for that case.
-_gate_ctx: "contextvars.ContextVar[SafetyGate | None]" = contextvars.ContextVar(
-    "harness_safety_gate_ambient", default=None)
-
-
-def push_gate(gate: SafetyGate) -> "SafetyGate | None":
-    """Make `gate` the ambient gate for `get_default_gate()` calls made
-    anywhere in the dynamic extent of the current invocation, until `pop_gate`
-    is called with the returned handle. Nests correctly: an inner push shadows
-    an outer one and popping restores it, so a sub-invocation (e.g. a
-    `standalone_context()` opened inside a larger run) cannot leak its gate
-    past its own lifetime.
-
-    Deliberately implemented with plain ContextVar.get()/set() rather than
-    the Token returned by `.set()` + `.reset(token)`: a RunContext is routinely
-    PUSHED in one asyncio Task (e.g. a request handler) and POPPED in another
-    (e.g. a background job Task it spawns to do the actual run) --
-    `Token.reset()` raises `ValueError: token was created in a different
-    Context` across that boundary, which is exactly how this is used in
-    server.py. Plain get/set has no such restriction and still composes
-    correctly (LIFO) as long as push/pop stay ordered within whichever task
-    actually uses them, which every caller here already guarantees."""
-    previous = _gate_ctx.get()
-    _gate_ctx.set(gate)
-    return previous
-
-
-def pop_gate(previous: "SafetyGate | None") -> None:
-    """Undo a `push_gate`, restoring whatever gate (or none) was ambient before it."""
-    _gate_ctx.set(previous)
+# The process-wide fallback gate is for a caller with no run of its own. A caller
+# that has a run reads that run's gate (`run_gate`); no run is found implicitly.
 
 
 @contextmanager
 def gate_scope(gate: SafetyGate):
-    """Context-manager sugar over push_gate/pop_gate for a caller that just
-    wants a `with` block, e.g. a test or a script that isn't a RunContext."""
-    previous = push_gate(gate)
+    """Test seam: `gate` is the process-wide fallback gate for the block (what a
+    caller with no enclosing run gets), restored afterwards. Not task-local, so
+    the harness itself never uses it: an invocation's gate is its run's."""
+    global _default_gate
+    previous = _default_gate
+    _default_gate = gate
     try:
         yield gate
     finally:
-        pop_gate(previous)
+        _default_gate = previous
 
 
-def get_default_gate(config: dict | None = None) -> SafetyGate:
-    """
-    Returns the gate for the CURRENT invocation.
-
-    Resolution order:
-    1. If an invocation has an ambient gate installed (via `push_gate`/
-       `gate_scope` -- RunContext does this for the duration of its
-       `async with` block), that
-       gate is returned and `config` is ignored: the invocation's own
-       validated configuration already built it, and it is what every
-       validator in this call tree -- including one with no run_context
-       wiring of its own -- must see.
-    2. Otherwise, fall back to a process-wide singleton built from `config`
-       the first time this path is taken (and reused, ignoring `config`, on
-       later no-scope calls) -- unchanged behaviour for a standalone caller
-       that opens no invocation of its own.
-    """
-    ambient = _gate_ctx.get()
-    if ambient is not None:
-        return ambient
+def get_default_gate(config: "SafetyGateConfig | dict | None" = None) -> SafetyGate:
+    """The process-wide fallback gate, for a caller with no run of its own: built
+    from `config` (a SafetyGateConfig, or a validators-section dict as from_dict
+    takes it) the first time and reused, ignoring `config`, afterwards. A caller
+    with a run reads the run's gate instead (`run_gate`)."""
     global _default_gate
     if _default_gate is None:
-        _default_gate = SafetyGate(SafetyGateConfig.from_dict(config or {}))
+        _default_gate = SafetyGate(config if isinstance(config, SafetyGateConfig)
+                                   else SafetyGateConfig.from_dict(config or {}))
     return _default_gate
 
 
+def run_gate(run_context, config: dict | None = None) -> SafetyGate:
+    """`run_context`'s gate, or the process-wide fallback gate when there is no run."""
+    gate = getattr(run_context, "gate", None)
+    return gate if gate is not None else get_default_gate(config)
+
+
 def reset_default_gate() -> None:
-    """Test-only: clears the process-wide fallback gate (not the ambient
-    per-invocation one -- that resets itself when its scope exits) so tests
-    don't leak state into each other."""
+    """Test-only: clears the process-wide fallback gate (not a run's own gate)
+    so tests don't leak state into each other."""
     global _default_gate
     _default_gate = None
 
 
-def ambient_gate() -> "SafetyGate | None":
-    """ARC-11: the gate an enclosing invocation installed (push_gate/gate_scope), or
-    None. Unlike get_default_gate() it never falls back to the process-wide gate."""
-    return _gate_ctx.get()
-
-
-# ARC-11: validators.active_enabled as last set, and every change to it (the
+# validators.active_enabled as last set, and every change to it (the
 # /settings toggle, a registry rebuilt from config), so a run manifest records the
 # value a run started under and any flip made while it was live.
 _ACTIVE_ENABLED_MAX_CHANGES = 200

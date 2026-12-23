@@ -38,7 +38,8 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
 from .injection_targets import replay_headers
@@ -63,7 +64,7 @@ def _b64_decodes_to_pickle(value: str) -> bool:
         return False
     try:
         raw = base64.b64decode(v + "===", validate=False)
-    except Exception:
+    except (ValueError, TypeError):
         return False
     return _looks_like_pickle(raw)
 
@@ -101,16 +102,41 @@ def _pickle_payload(url: str, shell: bool = False) -> str:
 # A beacon whose connection never opened cannot have reached the target, so its
 # callback is not waited on. Any other transport failure (a read timeout after
 # the request was written) may have delivered it, so the callback window is
-# still waited (RV-P P3, the rule RV-O applies to SSRF). Inside a run the gated
-# client re-raises every transport error as ConnectError (safety_gate keeps only
-# the message), so there a failed beacon counts as unsent: inconclusive, never
-# a negative.
+# still waited (the rule the SSRF leg applies). The run's gated client
+# re-raises the transport's own error class (safety_gate._transport_error); a
+# failed beacon is inconclusive, never a negative.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout,
                httpx.UnsupportedProtocol, httpx.LocalProtocolError)
 
 
+def sink_candidates(exchange: HttpExchange) -> list[tuple[str, str]]:
+    """(location, name) points where a base64-pickle value currently lives --
+    the deserialization sink to overwrite. Cookies first (the classic pickle
+    sink), then query/body params."""
+    out: list[tuple[str, str]] = []
+    headers = exchange.request_headers or {}
+    cookie = headers.get("Cookie") or headers.get("cookie")
+    if cookie:
+        for part in cookie.split(";"):
+            if "=" in part:
+                n, _, v = part.strip().partition("=")
+                if _b64_decodes_to_pickle(v):
+                    out.append(("cookie", n))
+    for n, v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True):
+        if _b64_decodes_to_pickle(v):
+            out.append(("query", n))
+    body = exchange.request_body or ""
+    if body and "=" in body and _b64_decodes_to_pickle(body.split("=", 1)[-1]):
+        for n, v in parse_qsl(body, keep_blank_values=True):
+            if _b64_decodes_to_pickle(v):
+                out.append(("body", n))
+    return out
+
+
 class DeserializationOobValidator(Validator):
     name = "deserialization_oob"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("deserial", "pickle", "object injection"))
     finding_classes = {"deserialization", "insecure deserialization", "insecure_deserialization",
                        "pickle", "python pickle", "object injection"}
     active = True
@@ -126,27 +152,7 @@ class DeserializationOobValidator(Validator):
         return _collab.resolve(self._collab)
 
     def _sink_candidates(self, exchange: HttpExchange):
-        """(location, name) points where a base64-pickle value currently lives --
-        the deserialization sink to overwrite. Cookies first (the classic pickle
-        sink), then query/body params."""
-        out: list[tuple[str, str]] = []
-        headers = exchange.request_headers or {}
-        cookie = headers.get("Cookie") or headers.get("cookie")
-        if cookie:
-            for part in cookie.split(";"):
-                if "=" in part:
-                    n, _, v = part.strip().partition("=")
-                    if _b64_decodes_to_pickle(v):
-                        out.append(("cookie", n))
-        for n, v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True):
-            if _b64_decodes_to_pickle(v):
-                out.append(("query", n))
-        body = exchange.request_body or ""
-        if body and "=" in body and _b64_decodes_to_pickle(body.split("=", 1)[-1]):
-            for n, v in parse_qsl(body, keep_blank_values=True):
-                if _b64_decodes_to_pickle(v):
-                    out.append(("body", n))
-        return out
+        return sink_candidates(exchange)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(self._sink_candidates(exchange))
@@ -186,7 +192,7 @@ class DeserializationOobValidator(Validator):
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
         # Executing code on the target is strictly stronger than a read, so require
         # the mutating opt-in regardless of the HTTP method carrying the cookie.
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("deserialization RCE beacon requires validators.allow_mutating_replay",
                               guardrails.make("mutating_replay_off",
                                               reason="a code-execution beacon is treated as a write"))
@@ -210,8 +216,8 @@ class DeserializationOobValidator(Validator):
                 label = f"{loc} {name!r} ({'os.system' if shell else 'urllib'} beacon)"
                 sends += 1
                 try:
-                    await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                    await global_throttle.acquire(self.run_context)
+                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         await client.request(method, url, headers=headers or None,
                                              content=body or None)
@@ -227,7 +233,7 @@ class DeserializationOobValidator(Validator):
                 if await collab.wait_for_hit(token, timeout=self.timeout):
                     kind = "os.system(curl)" if shell else "urllib fetch"
                     return ValidationResult(
-                        self.name, "confirmed", "deserialization", confidence=0.95, confirmed=True,
+                        self.name, "confirmed", "deserialization", confidence=0.95,
                         summary=f"Insecure deserialization RCE confirmed: a pickle placed in the {loc} "
                                 f"value {name!r} was deserialised and executed on the server.",
                         evidence=f"Replaced the base64-pickle {loc} {name!r} with a benign beacon "
@@ -243,7 +249,7 @@ class DeserializationOobValidator(Validator):
                       f"waited on without a hit." if timed_out else "")
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "deserialization",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"Deserialization check incomplete: {unanswered} of {sends} beacon send(s) got "
                         f"no response ({why}); not a negative result",
                 evidence=f"Overwrote {len(sinks)} pickle-shaped sink(s) with a benign beacon payload; "
@@ -254,7 +260,7 @@ class DeserializationOobValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "deserialization", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "deserialization", confidence=0.0,
             summary="No out-of-band callback -- the pickle value does not appear to be deserialised unsafely",
             evidence=f"Overwrote {len(sinks)} pickle-shaped sink(s) with a benign beacon payload; "
                      f"no collaborator hit within the window.")

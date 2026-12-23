@@ -1,4 +1,4 @@
-"""EFF-3: occurrences, issues and root causes are three counts, each with its unit.
+"""Occurrences, issues and root causes are three counts, each with its unit.
 
 r11 reported "117 unique" vulnerabilities: one group per proof-bound case. By root cause
 it had about 16-18 (r11-postmortem.md). One CSP policy was 135 records, and 15 groups
@@ -203,13 +203,14 @@ class RootCauseTableGuardTests(unittest.TestCase):
                 self.assertEqual(issue_class(cls), cls, mechanism)
 
     def test_proof_wording_markers_are_the_validators_own(self):
-        from harness.validators import api_security_validator, cross_identity_validator
+        from harness.validators import api_security_validator, cross_identity_validator, cross_identity_verdicts
         api = inspect.getsource(api_security_validator)
         self.assertIn(issues._TOKEN_CLAIM_MARK, api)
         self.assertIn(issues._RESPONSE_FIELD_MARK, api)
-        cross = inspect.getsource(cross_identity_validator)
-        self.assertIn('summary=f"Cross-identity ({', cross)
-        self.assertIn('summary=(f"Broken object-level write authorization: {', cross)
+        self.assertIn('summary=f"Cross-identity ({', inspect.getsource(cross_identity_validator))
+        # The write leg's verdict is a CrossIdentityValidator method defined in cross_identity_verdicts.
+        self.assertIn('summary=(f"Broken object-level write authorization: {',
+                      inspect.getsource(cross_identity_verdicts))
 
 
 def proof(pid, case, validator, *, principal="eval-user-1", location="", name="", observed=""):
@@ -335,7 +336,7 @@ class ServerAndManifestCallerTests(unittest.TestCase):
                           side_effect=lambda c: [p for p in proofs if p["case"]["case_id"] == c]), \
                 patch.object(store, "proofs_for_run", return_value=proofs), \
                 patch.object(fixture.server, "_attempt_findings", return_value=stored), \
-                patch.object(assessment_health, "stored_proof_artifacts_resolve", return_value=True):
+                patch.object(store, "stored_proof_artifacts_resolve", return_value=True):
             done = fixture.poll(fixture.start(), "done")
         manifest = json.loads(Path(done["manifest_path"]).read_text())
         for result in (done["result"], manifest):

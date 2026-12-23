@@ -1,4 +1,4 @@
-"""R13-3: the iterative step prompt stays under a bound once a probe has run K steps.
+"""The iterative step prompt stays under a bound once a probe has run K steps.
 
 Caller-level: IterativeAgent.run is driven by a scripted model over a fake wire
 (`httpx.AsyncClient.request`), on a long URL with long payload values (the shape

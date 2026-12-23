@@ -55,16 +55,18 @@ class FreshnessConfig:
     denial_rate: float = 0.6  # denials / window entries
 
     @classmethod
-    def from_config(cls, config: dict | None) -> "FreshnessConfig":
-        transport = (config or {}).get("transport", {}) or {}
-        raw = transport.get("session_freshness") or {}
-        if not isinstance(raw, dict):
-            return cls()
-        return cls(enabled=bool(raw.get("enabled", False)),
-                   window=max(1, int(raw.get("window", 20))),
-                   min_denials=max(1, int(raw.get("min_denials", 6))),
-                   min_routes=max(1, int(raw.get("min_routes", 2))),
-                   denial_rate=min(1.0, max(0.0, float(raw.get("denial_rate", 0.6)))))
+    def from_config(cls, config) -> "FreshnessConfig":
+        """transport.session_freshness of typed settings, a LoadedConfig or a
+        config dict (only its transport section parsed, strictly: a misspelt or
+        wrong-typed key raises ConfigError); counts are at least 1 and the rate
+        is clamped to [0, 1]."""
+        from harness import config_model
+        raw = config_model.section_of(config, "transport").session_freshness
+        return cls(enabled=raw.enabled,
+                   window=max(1, raw.window),
+                   min_denials=max(1, raw.min_denials),
+                   min_routes=max(1, raw.min_routes),
+                   denial_rate=min(1.0, max(0.0, float(raw.denial_rate))))
 
 
 @dataclass
@@ -149,7 +151,7 @@ def login_refresher(run_context, login: dict, base_url: str):
     validators.allow_mutating_replay, like any POST) and the budget apply.
     Returns `async () -> dict | None`: the new credential headers, or None.
     Credentials stay in memory; nothing here logs or stores them."""
-    from harness.run_context import TypedRequest
+    from harness.run_context_requests import TypedRequest
     from urllib.parse import urljoin
 
     method = str(login.get("method") or "POST").upper()

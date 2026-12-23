@@ -23,11 +23,11 @@ from unittest.mock import patch
 
 from harness.agent_families import FamilyRunner
 from harness.agents import base_agent
-from harness.agents.auth_agent import AuthAgent
 from harness.agents.base_agent import BaseAgent
 from harness.agents.cors_agent import CorsAgent
 from harness.agents.csp_agent import CspAgent
-from harness.agents.misconfig_agent import MisconfigAgent
+from harness.agents.idor_agent import IdorAgent
+from harness.agents.info_disclosure_agent import InfoDisclosureAgent
 from harness.agents.web_cache_poisoning_agent import WebCachePoisoningAgent
 from harness.agents.xss_agent import XssAgent
 from harness.models import HttpExchange
@@ -129,10 +129,10 @@ class HeaderOnlyAgentBudgetTests(unittest.TestCase):
         self.assertEqual(report.input_body_chars, 2500)
 
     def test_agents_that_read_the_body_still_get_all_6000_chars(self):
-        # xss/misconfig/auth/web_cache_poisoning do not set the attribute: the
+        # xss/info_disclosure/idor/web_cache_poisoning do not set the attribute: the
         # body is what their verdict depends on (reflections, debug pages,
         # listings), so they keep the full shared budget.
-        for agent_cls in (XssAgent, MisconfigAgent, AuthAgent, WebCachePoisoningAgent):
+        for agent_cls in (XssAgent, InfoDisclosureAgent, IdorAgent, WebCachePoisoningAgent):
             with self.subTest(agent=agent_cls.name):
                 self.assertIsNone(agent_cls.input_body_chars)
                 prompt, report = run_agent(agent_cls, make_body())
@@ -213,9 +213,9 @@ class FamilyRunnerBudgetTests(unittest.TestCase):
         self.assertEqual(report.input_body_chars, 1500)
 
     def test_family_with_a_body_reading_member_keeps_the_full_body(self):
-        # cors is the primary (first member) but misconfig shares the prompt and
+        # cors is the primary (first member) but info_disclosure shares the prompt and
         # needs the body: the family must not be shortened to cors' budget.
-        prompt, report = self.run_family([CorsAgent, MisconfigAgent], make_body())
+        prompt, report = self.run_family([CorsAgent, InfoDisclosureAgent], make_body())
         assert_body_budget(self, prompt, MAX_BODY_CHARS)
         self.assertIsNone(report.input_body_chars)
 
@@ -249,9 +249,9 @@ class NegativeControlTests(unittest.TestCase):
         assert_body_budget(self, prompt, MAX_BODY_CHARS)
 
     def test_control_budget_wrongly_set_on_a_body_reading_agent_is_caught(self):
-        # If misconfig/xss/web_cache_poisoning were given a header-only budget
+        # If info_disclosure/xss/web_cache_poisoning were given a header-only budget
         # the "still get all 6,000 chars" check would fail for them.
-        for agent_cls in (XssAgent, MisconfigAgent, WebCachePoisoningAgent):
+        for agent_cls in (XssAgent, InfoDisclosureAgent, WebCachePoisoningAgent):
             with self.subTest(agent=agent_cls.name):
                 with patch.object(agent_cls, "input_body_chars", 1500):
                     prompt, _ = run_agent(agent_cls, make_body())
@@ -285,14 +285,14 @@ class NegativeControlTests(unittest.TestCase):
         primary_only = lambda self, max_body_chars: self._primary._body_budget(max_body_chars)
         with patch.object(FamilyRunner, "_body_budget", primary_only):
             prompt, report = FamilyRunnerBudgetTests.run_family(
-                [CorsAgent, MisconfigAgent], make_body())
+                [CorsAgent, InfoDisclosureAgent], make_body())
         self.assert_check_fails(prompt, MAX_BODY_CHARS)
         self.assertEqual(shown_body_chars(prompt), 1500)
         self.assertEqual(report.input_body_chars, 1500)
 
 
 class MeasuredReductionTests(unittest.TestCase):
-    AGENTS = (CorsAgent, CspAgent, XssAgent, MisconfigAgent, AuthAgent)
+    AGENTS = (CorsAgent, CspAgent, XssAgent, InfoDisclosureAgent, IdorAgent)
 
     def prompt_sizes(self, restricted):
         """agent name -> user-prompt characters for the same 9,984-char capture,
@@ -324,7 +324,7 @@ class MeasuredReductionTests(unittest.TestCase):
 
         self.assertGreaterEqual((pair_before - pair_after) / pair_before, 0.25)
         # The body-reading agents are untouched.
-        for name in ("xss", "misconfig", "auth"):
+        for name in ("xss", "info_disclosure", "idor"):
             self.assertEqual(before[name], after[name], name)
 
     def test_control_reduction_vanishes_without_the_budget(self):

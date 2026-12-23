@@ -1,6 +1,6 @@
-"""I03: budget, cancellation, scope, gate and TLS at the real engagement callers.
+"""Budget, cancellation, scope, gate and TLS at the real engagement callers.
 
-The ARCH-1/ARCH-2 tests call `run_active_probe` and `second_order.send_through_run`
+The run-transport tests call `run_active_probe` and `second_order.send_through_run`
 directly. These drive `Orchestrator.investigate_engagement` itself -- entered as the
 server does, inside `async with run_context` -- into the iterative probe and the
 second-order plant/read closures, against an owned loopback target that records
@@ -160,7 +160,6 @@ def _config(*, mutating: bool) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     v = cfg.setdefault("validators", {})
     v["active_enabled"] = True
     v["allow_mutating_replay"] = mutating
@@ -285,7 +284,7 @@ class _EngagementCallerBase(unittest.TestCase):
 
 
 class EngagementProbeCallerTests(_EngagementCallerBase):
-    """ARCH-1 at the engagement caller: investigate_engagement -> worklist -> probe."""
+    """The probe's run at the engagement caller: investigate_engagement -> worklist -> probe."""
 
     def test_allowed_probe_send_is_counted_by_the_owning_run(self):
         target = self._target()
@@ -321,7 +320,7 @@ class EngagementProbeCallerTests(_EngagementCallerBase):
 
     def test_defect_dropping_probe_context_forwarding_is_detected(self):
         """Fault injection: the engagement calls the probe without its run context
-        (the pre-ARCH-1 behaviour). The probe then builds its own context and sends
+        (a probe call that drops it). The probe then builds its own context and sends
         past the exhausted run budget -- the invariant above must catch that."""
         def drop_context(original):
             async def probe(exchange, hypothesis, specialty, *a, **kw):
@@ -336,7 +335,7 @@ class EngagementProbeCallerTests(_EngagementCallerBase):
 
 
 class EngagementSecondOrderCallerTests(_EngagementCallerBase):
-    """ARCH-2 at the engagement caller: the real plant/read closures."""
+    """The second-order run at the engagement caller: the real plant/read closures."""
 
     _PAIR = (_write, _read)
 
@@ -409,7 +408,7 @@ class EngagementSecondOrderCallerTests(_EngagementCallerBase):
         self.assertFalse(_confirmed_second_order(result))
 
     def test_plant_and_read_closures_forward_the_owning_run(self):
-        """Negative control for ARCH-2 wiring: every second-order send must be
+        """Negative control for the second-order wiring: every second-order send must be
         handed THIS run. A closure that forwards None (or another context) fails."""
         import harness.second_order as so
         original = so.send_through_run

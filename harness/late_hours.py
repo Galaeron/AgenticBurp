@@ -1,9 +1,9 @@
 """
-Late hours (R13-2): stop the iterative agent re-running what it already settled, and,
+Late hours: stop the iterative agent re-running what it already settled, and,
 after a long run of unconfirmed probes, give the time left to pending coverage cells.
 
 r13 (job 979faca0ec90) confirmed nothing in its last 7 hours. That time went to one
-retry round of 116 iterative probes: 18 "found", none confirmed. R13-6 showed every
+retry round of 116 iterative probes: 18 "found", none confirmed. It showed every
 "found" claim already reached its validator. The waste was elsewhere:
 - the same target was probed again and again (8 of 15 idor runs on one exchange, as
   one capture variant after another);
@@ -64,17 +64,14 @@ class LateHoursConfig:
     unconfirmed_streak: int = 0       # K; 0 = off
 
     @classmethod
-    def from_config(cls, config: dict | None) -> "LateHoursConfig":
-        raw = ((config or {}).get("engagement", {}) or {}).get("late_hours") or {}
-        if not isinstance(raw, dict):
-            return cls()
-        try:
-            streak = max(0, int(raw.get("unconfirmed_streak", 0) or 0))
-        except (TypeError, ValueError):
-            streak = 0
-        return cls(repeat_suppression=bool(raw.get("repeat_suppression", True)),
-                   skip_untestable_shapes=bool(raw.get("skip_untestable_shapes", True)),
-                   unconfirmed_streak=streak)
+    def from_config(cls, config) -> "LateHoursConfig":
+        """From engagement.late_hours: typed settings, a LoadedConfig, or a config dict
+        merged over config.yaml's values."""
+        from harness import config_model
+        late = config_model.section_of(config, "engagement").late_hours
+        return cls(repeat_suppression=late.repeat_suppression,
+                   skip_untestable_shapes=late.skip_untestable_shapes,
+                   unconfirmed_streak=max(0, late.unconfirmed_streak))
 
     @property
     def active(self) -> bool:
@@ -128,7 +125,7 @@ class IterativeGuard:
     handoff: dict | None = None                    # what the late-hours drive did
 
     @classmethod
-    def from_config(cls, config: dict | None) -> "IterativeGuard | None":
+    def from_config(cls, config) -> "IterativeGuard | None":
         cfg = LateHoursConfig.from_config(config)
         return cls(cfg) if cfg.active else None
 
@@ -157,7 +154,7 @@ class IterativeGuard:
 
     def record(self, node: dict, specialty: str, stop_reason, findings) -> None:
         """After an agent probe returned (findings already through confirm_fn)."""
-        from harness.retry_rounds import RETRYABLE_STOPS
+        from harness.run_queue import RETRYABLE_STOPS
         confirmed = any(isinstance(f, dict) and f.get("confirmed") for f in findings or [])
         if self.counting and not self.tripped:
             self.counted += 1

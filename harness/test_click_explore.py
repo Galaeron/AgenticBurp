@@ -52,7 +52,8 @@ from harness.models import Finding, HttpExchange
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext, ScopePolicy
 from harness.safety_gate import ActionRiskTier, AuthorizationDecision
-from harness.spa_navigation import click_hints, click_refusal, crawl_views, view_key
+from harness.config_model import section_of
+from harness.spa_navigation import crawl_spa, click_hints, click_refusal, crawl_views, view_key
 from harness.test_spa_declared_views import _CHROMIUM, _config
 from harness.validators import route_candidates
 from harness.validators.registry import ValidatorRegistry
@@ -66,6 +67,11 @@ _GATE = {"active_enabled": True, "allow_mutating_replay": True}
 # --------------------------------------------------------------------------
 # click_refusal
 # --------------------------------------------------------------------------
+
+def _capture(raw):
+    """The typed `driver_capture` section, as the engagement builder receives it."""
+    return section_of({"driver_capture": raw}, "driver_capture")
+
 
 class ClickRefusalTest(unittest.TestCase):
     def _d(self, **kw):
@@ -247,9 +253,9 @@ class ClickConfigTest(unittest.TestCase):
             cfg = yaml.safe_load(f)
         self.assertIs(cfg["driver_capture"]["click_explore"], False)
         self.assertIn("driver_capture.click_explore", config_schema._PASSIVE_FORCE_OFF_KNOBS)
-        self.assertEqual(engagement_builder._click_kwargs(cfg["driver_capture"]), {})
+        self.assertEqual(engagement_builder._click_kwargs(_capture(cfg["driver_capture"])), {})
         on = dict(cfg["driver_capture"], click_explore=True)
-        self.assertEqual(engagement_builder._click_kwargs(on),
+        self.assertEqual(engagement_builder._click_kwargs(_capture(on)),
                          {"clicks_per_view": 8, "max_clicks": 60, "click_seconds": 120.0})
 
 
@@ -426,7 +432,8 @@ class PlaywrightClickCrawlTest(unittest.TestCase):
         scope = ScopePolicy(allowed_hosts=frozenset(hosts))
         kw.setdefault("clicks_per_view", 8)
         kw.setdefault("max_clicks", 30)
-        return asyncio.run(PlaywrightDriver().crawl_spa(
+        return asyncio.run(crawl_spa(
+                PlaywrightDriver(), 
             f"{self.base}/#/", wait_ms=400, headers=IDENTITY, scope=scope, gate=gate, **kw))
 
     def _clicks(self, res):

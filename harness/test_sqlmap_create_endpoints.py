@@ -21,6 +21,10 @@ from harness.test_tool_traffic_accounting import _FAKE_SQLMAP, _AccountingFixtur
 from harness.validators.base import proof_limitation_of
 from harness.validators.sqlmap import (LIGHT_TECHNIQUES, SqlmapValidator,
                                        create_endpoint_reason)
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _ex(method="POST", path="/api/Users", status=201, body='{"status":"success","data":{"id":9}}',
@@ -30,7 +34,7 @@ def _ex(method="POST", path="/api/Users", status=201, body='{"status":"success",
                         request_body=request_body, response_status=status, response_body=body)
 
 
-class CreateEndpointDetectionTests(unittest.TestCase):
+class CreateEndpointDetectionTests(_RunCase, unittest.TestCase):
     def test_creates(self):
         self.assertIn("201", create_endpoint_reason(_ex()))
         self.assertIn("201", create_endpoint_reason(_ex(method="PUT", path="/api/Items/4")))
@@ -101,16 +105,14 @@ class LightCappedSqlmapTests(_AccountingFixture, unittest.TestCase):
         self.assertNotIn("cap reached", result.limitation)
 
     def test_without_a_run_a_create_endpoint_is_not_scanned(self):
+        # With no run the leg never launches (the no-run guard
+        # answers before the create-endpoint cap is consulted).
+        from harness.validators.base import NO_RUN_SKIP
         validator = SqlmapValidator(binary=_FAKE_SQLMAP, allowed_hosts=["127.0.0.1"])
-        from harness.safety_gate import get_default_gate
-        from unittest.mock import patch
-        allow = type("D", (), {"allowed": True, "reason": ""})()
-        with patch.object(get_default_gate(), "authorize", return_value=allow):
-            result = asyncio.run(validator.validate(_sqli(), _ex()))
+        result = asyncio.run(validator.validate(_sqli(), _ex()))
         self.assertEqual(self.launched, [])
         self.assertEqual(result.status, "skipped")
-        self.assertIn("needs a run to enforce the cap", result.summary)
-        self.assertIn("light sqlmap", proof_limitation_of(result))
+        self.assertTrue(result.summary.startswith(NO_RUN_SKIP), result.summary)
 
     def test_negative_control_other_endpoints_keep_the_full_scan(self):
         self.env["I05D_REQUESTS"] = "12"

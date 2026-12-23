@@ -1,4 +1,4 @@
-"""Synchronised race bursts for TargetTransport (R1, `TargetTransport.execute_burst`).
+"""Synchronised race bursts for TargetTransport (`TargetTransport.execute_burst`).
 
 A race leg (race_condition, toctou, the business-flow settlement race) sends N
 copies of a state-changing request and needs them to ARRIVE together: many
@@ -24,7 +24,7 @@ how a burst is sent:
 Policy. Every copy is admitted by the same code as a single send
 (run_context_send.admit_call / admit_hop: cancellation, scope, target_policy, the
 route circuit, gate.authorize, the host pause, origin pacing, the budget, the
-credential-forwarding rule, ARC-6 header filtering, the User-Agent label, the
+credential-forwarding rule, header filtering, the User-Agent label, the
 anonymous-cookie rule) BEFORE any copy is sent; the connect address comes from the
 run's AddressPins, which refuse special-purpose addresses exactly as the pinned
 httpx backend does. A refused copy is not sent and keeps its refusal outcome; the
@@ -32,11 +32,11 @@ rest are still released together. No redirect is followed and no copy is retried
 (transport_politeness retries would break the synchronisation and repeat a state
 change). Every answered copy is fed back and recorded like a normal send
 (run_context_send.after_response / ok_outcome: artifact, sent_count, route circuit,
-429/503 observation, session feedback) and offered to run_handoff. Each copy is
+429/503 observation, session feedback) and offered to the run's change log. Each copy is
 counted in flight (transport.max_in_flight_per_origin) and never held: a held copy
 would wait on its own primed siblings.
 
-Cancellation (owner answer 2026-12-02, question 9). Admission checks the run's cancel
+Cancellation. Admission checks the run's cancel
 token as a single send does. A synchronised burst checks it once more after every copy
 is primed and before the release: a run cancelled in between abandons the burst. The
 primed connections are closed with each final byte (or HTTP/2 final frame) unwritten,
@@ -59,6 +59,7 @@ import logging
 import socket
 import time
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import h11
@@ -115,12 +116,12 @@ def _h2_module():
 @dataclass
 class _Copy:
     index: int
-    call: object
-    hop: object
-    request: httpx.Request = None
-    client: object = None
-    reader: object = None
-    writer: object = None
+    call: Any      # run_context_send.SendCall
+    hop: Any       # run_context_send.SendHop
+    request: Any = None   # the httpx.Request, once built
+    client: Any = None
+    reader: Any = None
+    writer: Any = None
     data: bytes = b""
     released_at: float | None = None
     completed_at: float | None = None
@@ -128,7 +129,7 @@ class _Copy:
     response: httpx.Response | None = None
     error: BaseException | None = None
     alpn: str | None = None
-    h11: object = None
+    h11: Any = None
     stream_id: int = 0
     chunks: list = field(default_factory=list)
     status: int | None = None
@@ -148,7 +149,7 @@ async def execute_burst(transport, requests: list, *, capability: str,
     if mode == GATHER:
         return await _gather(transport, requests, refs, capability=capability, case_ref=case_ref,
                              allow_cancelled_cleanup=allow_cancelled_cleanup)
-    from harness import run_context as rc
+    from harness import run_context_send as rc, transport_politeness
     outcomes: list = [None] * n
     copies: list[_Copy] = []
     # 1. Every copy passes the transport's policy before anything is sent.
@@ -169,7 +170,7 @@ async def execute_burst(transport, requests: list, *, capability: str,
             copy.request = copy.client.build_request(
                 hop.method, hop.url, headers=hop.send_headers or None,
                 content=hop.body if isinstance(hop.body, str) else None)
-        except Exception as e:   # an unbuildable request: an honest error, never a crash
+        except Exception as e:  # boundary: an unbuildable request: an honest error, never a crash
             copy.error = e
         copies.append(copy)
     used, fallback = mode, ""
@@ -183,7 +184,7 @@ async def execute_burst(transport, requests: list, *, capability: str,
     # 2. Send: every live copy counted in flight (never held) until it is answered.
     async with contextlib.AsyncExitStack() as stack:
         for c in copies:
-            await stack.enter_async_context(rc.transport_politeness.in_flight(
+            await stack.enter_async_context(transport_politeness.in_flight(
                 ctx, c.hop.url, capability, burst=True))
         if used == SINGLE_PACKET:
             reason = await _single_packet(ctx, copies, dispatch)
@@ -207,13 +208,11 @@ async def execute_burst(transport, requests: list, *, capability: str,
                 c.client.cookies.extract_cookies(c.response)
         await rc.after_response(transport, c.call, c.hop, c.response)
         elapsed = ((c.completed_at - c.released_at) * 1000.0
-                   if c.completed_at is not None and c.released_at is not None else None)
+                   if c.completed_at is not None and c.released_at is not None else 0.0)
         outcomes[c.index] = rc.ok_outcome(transport, c.call, c.hop, c.response, elapsed)
     dispatch.pop("_first", None)
-    from harness import run_handoff
     for request, outcome in zip(requests, outcomes):
-        run_handoff.observe_execution(ctx, request, outcome, capability=capability,
-                                      case_ref=rc.current_case_ref() or case_ref)
+        transport.observe(request, outcome, capability=capability, case_ref=case_ref)
     return BurstOutcomes(outcomes, dispatch)
 
 
@@ -258,8 +257,8 @@ def _single_packet_unavailable(copies) -> str:
         return ""
     if {(urlsplit(c.hop.url).scheme or "").lower() for c in live} != {"https"}:
         return "plain HTTP: h2 is only negotiated by ALPN over TLS"
-    from harness import run_context as rc
-    if len({rc.ScopePolicy.origin_of(c.hop.url) for c in live}) != 1:
+    from harness.run_context_scope import ScopePolicy
+    if len({ScopePolicy.origin_of(c.hop.url) for c in live}) != 1:
         return "the copies target more than one origin (one HTTP/2 connection carries one)"
     return ""
 
@@ -336,7 +335,7 @@ async def _last_byte(ctx, copies: list[_Copy], dispatch: dict) -> None:
     async def primed(c: _Copy):
         try:
             await asyncio.wait_for(prime(c), timeout)
-        except BaseException as e:   # noqa: BLE001 -- recorded on the copy, never raised
+        except BaseException as e:  # boundary: recorded on the copy; a cancel is re-raised  # noqa: BLE001
             c.error = e
             _close(c)
             if isinstance(e, asyncio.CancelledError):
@@ -413,7 +412,7 @@ async def _read_h11(c: _Copy, timeout: float, dispatch: dict) -> None:
         status, headers, body = await asyncio.wait_for(read(), timeout)
         _finish(c, dispatch)
         c.response = _response(c, status, headers, body, b"HTTP/1.1")
-    except Exception as e:   # recorded on the copy: an honest error outcome
+    except Exception as e:  # boundary: recorded on the copy: an honest error outcome
         _finish(c, dispatch)
         c.error = e
 
@@ -429,7 +428,7 @@ async def _single_packet(ctx, copies: list[_Copy], dispatch: dict) -> str:
     url = live[0].hop.url
     try:
         reader, writer, alpn = await asyncio.wait_for(_connect(ctx, url, ["h2", "http/1.1"]), timeout)
-    except Exception as e:   # no connection: every copy fails here, nothing was sent
+    except Exception as e:  # boundary: no connection: every copy fails here, nothing was sent
         for c in live:
             c.error = e
         return ""
@@ -453,7 +452,7 @@ async def _single_packet(ctx, copies: list[_Copy], dispatch: dict) -> str:
                     conn.send_data(c.stream_id, body[:-1])
                 finals.append((c, body[-1:]))
                 by_stream[c.stream_id] = c
-            except Exception as e:   # this stream could not be framed; the rest go
+            except Exception as e:  # boundary: this stream could not be framed; the rest go
                 c.error = e
         writer.write(conn.data_to_send())
         await asyncio.wait_for(writer.drain(), timeout)
@@ -473,7 +472,7 @@ async def _single_packet(ctx, copies: list[_Copy], dispatch: dict) -> str:
         _record_release(copies, dispatch)
         dispatch["spread_ms"] = round((end - start) * 1000.0, 3) if dispatch["sent"] else None
         await asyncio.wait_for(_read_h2(h2, conn, reader, writer, by_stream, dispatch), timeout)
-    except Exception as e:   # recorded on every unanswered copy
+    except Exception as e:  # boundary: recorded on every unanswered copy
         for c in by_stream.values():
             if c.response is None and c.error is None:
                 c.error = e

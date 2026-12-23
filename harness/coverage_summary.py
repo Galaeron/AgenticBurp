@@ -1,7 +1,7 @@
-"""Auditable coverage summary (P0.6/R07, evaluation integrity).
+"""Auditable coverage summary (evaluation integrity).
 
-`CoverageMatrix.summary()` already gives honest per-status counts (I2/R02:
-skipped/pending/not_applicable never inflate "tested"). What it does NOT do
+`CoverageMatrix.summary()` already gives honest per-status counts
+(skipped/pending/not_applicable never inflate "tested"). What it does NOT do
 is separate an EXECUTED verdict (a deterministic leg actually dispatched a
 request/comparison for this cell -- `CellResult.executed`) from an INFERRED
 one (a conclusive status set from an agent's finding with no leg behind it --
@@ -12,7 +12,7 @@ its numerator and denominator and is None rather than a fabricated number
 when the denominator is zero (a 0/0 "100% covered" is exactly the kind of
 number that made an untested surface look tested before).
 
-R07 correction: `CellResult.validator` is populated BOTH when a leg actually
+Note: `CellResult.validator` is populated BOTH when a leg actually
 ran AND when an agent's finding was merely attributed to a check's catalog
 confirmation name with no request ever sent -- a validator NAME is
 provenance, not execution evidence. This module reads the dedicated

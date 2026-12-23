@@ -1,5 +1,5 @@
 """Retry rounds -- a time-boxed engagement keeps working, with growing budgets, until
-its deadline (harness/retry_rounds.py).
+its deadline (harness/run_queue.py, RetryRounds).
 
 The loop is driven with a fake clock and fake sweep/review callables; the worklist's
 `legs_done` set and capture review's `model_failed` set are driven for real; and
@@ -19,12 +19,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from harness import (cache, config_schema, coverage_tracker, engagement_builder,
-                     evidence_ledger, retry_rounds, safety_gate, store, worklist_investigator)
+                     evidence_ledger, run_queue as retry_rounds, safety_gate, store, worklist_investigator)
 from harness.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitState
 from harness.models import AgentReport, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_review import review_captured_exchanges
-from harness.retry_rounds import RetryLedger, RetryRoundsConfig, is_settled, round_budgets
+from harness.run_queue import RetryLedger, RetryRoundsConfig, is_settled, round_budgets
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_deterministic_first import BASE, _config
@@ -66,8 +66,10 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(cfg.enabled)
         self.assertEqual((cfg.growth, cfg.max_rounds, cfg.reserve_seconds), (1.0, 0, 60.0))
         self.assertEqual((cfg.max_step_budget, cfg.max_idle_rounds), (256, 0))
-        self.assertEqual(RetryRoundsConfig.from_config({"engagement": {"retry_rounds": "on"}}),
-                         RetryRoundsConfig())
+        # A wrong-typed section used to fall back to the defaults silently.
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            RetryRoundsConfig.from_config({"engagement": {"retry_rounds": "on"}})
 
 
 class BudgetTests(unittest.TestCase):
@@ -354,7 +356,7 @@ class ReviewModelFailedTests(unittest.IsolatedAsyncioTestCase):
         for status, expected in (("failed", 1), ("completed", 0)):
             orch = SimpleNamespace(analyze=AsyncMock(return_value=SimpleNamespace(
                 agent_reports=[AgentReport(agent="a", model="m", findings=[])],
-                stage_outcomes=[StageOutcome(name="critique", status=status)])))
+                stage_outcomes=[StageOutcome(name="agent_dispatch", status=status)])))
             failed = set()
             await review_captured_exchanges(orch, SimpleNamespace(record_template=lambda *a: None),
                                             self._captured(), seen=set(), model_failed=failed)

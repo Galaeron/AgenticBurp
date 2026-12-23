@@ -42,7 +42,7 @@ from harness import evidence_ledger
 from harness import global_throttle
 from harness import model_activity
 from harness import orchestrator_review
-from harness import review_overlap
+from harness import run_queue
 from harness import role_crawl
 from harness import store
 from harness import worklist_investigator
@@ -51,7 +51,7 @@ from harness.model_activity import ModelActivity
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient
 from harness.orchestrator import Orchestrator
-from harness.review_overlap import IdleReview
+from harness.run_queue import IdleReview
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_review_overlap import _SlowModel, _config, _install
@@ -142,15 +142,16 @@ class _Run:
     any machine). Returns (result, facts)."""
 
     def __init__(self, engagement: dict, steps, *, cancel_after: float | None = None,
-                 until_reviewed: int | None = None, cancel_when_reviewed: int | None = None):
+                 cancel_on_first_analysis: float | None = None,
+                 until_reviewed: int | None = None):
         self.engagement = engagement
         self.steps = steps
         self.model = _Model(MODEL_SECONDS)
         self.cancel_after = cancel_after
+        # Cancel once the run's first analysis is recorded (the review is running
+        # beside the sweep), waiting at most this many seconds for it.
+        self.cancel_on_first_analysis = cancel_on_first_analysis
         self.until_reviewed = until_reviewed
-        # Cancel once this many captures were reviewed (an event, not a wall-clock
-        # delay: a fixed delay raced the idle review's start on slow CI runners).
-        self.cancel_when_reviewed = cancel_when_reviewed
 
     def run(self):
         tmp = tempfile.mkdtemp(prefix="idle_review_")
@@ -186,12 +187,14 @@ class _Run:
                                gate_config={"active_enabled": True})
         facts: dict = {"sweep": None, "analyzed": [], "leftover_tasks": None, "sweeps": 0}
         real_analyze = orch.analyze
+        first_analysis = asyncio.Event()
 
         async def analyze(ex, *args, **kwargs):
             background = model_activity.current_owner() is not None
             started = time.monotonic()
             resp = await real_analyze(ex, *args, **kwargs)
             facts["analyzed"].append((ex.url, started, time.monotonic(), background))
+            first_analysis.set()
             return resp
 
         orch.analyze = analyze
@@ -242,18 +245,15 @@ class _Run:
             return []
 
         async def cancel_later():
-            if self.cancel_when_reviewed is not None:
-                # Bounded so a review that never starts fails the test instead of hanging.
-                bound = time.monotonic() + _CANCEL_WAIT_BOUND
-                while (len(facts["analyzed"]) < self.cancel_when_reviewed
-                       and time.monotonic() < bound):
-                    await asyncio.sleep(0.005)
-                # Which ended the wait: the reviews, or the bound (no review recorded).
-                facts["cancel_trigger"] = (
-                    "review" if len(facts["analyzed"]) >= self.cancel_when_reviewed else "bound")
+            if self.cancel_on_first_analysis is not None:
+                try:
+                    await asyncio.wait_for(first_analysis.wait(),
+                                           timeout=self.cancel_on_first_analysis)
+                except TimeoutError:
+                    facts["no_analysis_by_deadline"] = True
+                facts["sweep_done_at_cancel"] = facts["sweep"] is not None
             else:
                 await asyncio.sleep(self.cancel_after)
-                facts["cancel_trigger"] = "delay"
             facts["cancelled_at"] = time.monotonic()
             facts["sweep_finished_at_cancel"] = facts["sweep"] is not None
             facts["engagement"].cancel()
@@ -267,7 +267,7 @@ class _Run:
                         max_chain_rounds=0, discovery_max_probes=1, run_context=rc))
                     canceller = (asyncio.create_task(cancel_later())
                                  if self.cancel_after is not None
-                                 or self.cancel_when_reviewed is not None else None)
+                                 or self.cancel_on_first_analysis is not None else None)
                     try:
                         return await facts["engagement"]
                     except asyncio.CancelledError:
@@ -449,27 +449,15 @@ class IdleReviewBoundsCallerTest(unittest.TestCase):
         self.assertEqual(len(errors(on)), 1)
 
     def test_an_engagement_cancelled_mid_sweep_leaves_no_review_running(self):
-        # Cancel on the first reviewed capture, while the sweep is still sending. The
-        # sweep outlasts the canceller's own bound (_CANCEL_WAIT_BOUND, far longer than
-        # any runner needs), so even a cancel the bound forces lands mid-sweep, and a
-        # failure says which happened (CI run 388: an engagement that returned instead
-        # of being cancelled, with no way to tell whether the cancel had fired). The
-        # race-sync merge's run then showed trigger 'review' and saw_cancel False: anyio's
-        # connect_tcp swallowed the cancel, fixed in run_context_destination's
-        # _CancelSafeBackend (test_connect_address_pin.CancelSafeConnectTests).
-        result, facts = _Run(dict(IDLE), [("model", 2), ("send", 2 * _CANCEL_WAIT_BOUND)],
-                             cancel_when_reviewed=1).run()
-        t0 = facts.get("t0") or 0.0
-        sweep = facts.get("sweep")
-        diagnosis = (
-            f"cancel trigger={facts.get('cancel_trigger')!r}, cancelled at "
-            f"{(facts.get('cancelled_at') or t0) - t0:.2f}s, engagement saw the cancel="
-            f"{facts.get('engagement_saw_cancel', False)}, captures analyzed="
-            f"{len(facts['analyzed'])}, sweep="
-            f"{None if sweep is None else (round(sweep[0] - t0, 2), round(sweep[1] - t0, 2))}")
-        self.assertEqual(facts.get("cancel_trigger"), "review",
-                         f"the first review was never recorded: {diagnosis}")
-        self.assertIsNone(result, f"the engagement returned instead of being cancelled: {diagnosis}")
+        # The cancel lands once the idle review has finished its first analysis, while
+        # the sweep is still sending (its window outlasts any first analysis; the
+        # cancel ends it). Not a fixed delay: the first analysis pays a one-time
+        # provenance snapshot whose time varies.
+        result, facts = _Run(dict(IDLE), [("model", 2), ("send", LONG_WINDOW)],
+                             cancel_on_first_analysis=10.0).run()
+        self.assertNotIn("no_analysis_by_deadline", facts, "the idle review analyzed a capture")
+        self.assertFalse(facts["sweep_done_at_cancel"], "the cancel landed mid-sweep")
+        self.assertIsNone(result)
         self.assertEqual(facts["leftover_tasks"], [])
         cancelled_at = facts["cancelled_at"]
         self.assertFalse(facts["sweep_finished_at_cancel"], "cancelled mid-sweep")
@@ -558,10 +546,10 @@ class _FakeReview:
         try:
             while True:
                 if reviewed >= max_reviews:
-                    stopped = review_overlap.LIMIT
+                    stopped = run_queue.LIMIT
                     break
                 if deadline is not None and time.monotonic() >= deadline:
-                    stopped = review_overlap.TIME_BUDGET
+                    stopped = run_queue.TIME_BUDGET
                     break
                 stopped = should_stop()
                 if stopped or not self.left:
@@ -594,7 +582,7 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.25)
         self.assertEqual(fake.done, [0, 1, 2])
         await idle.drain()
-        self.assertEqual(idle.stopped_by, review_overlap.REVIEW_PHASE)
+        self.assertEqual(idle.stopped_by, run_queue.REVIEW_PHASE)
         self.assertEqual(idle.reviewed, 3)
 
     async def test_it_pauses_when_another_call_starts_and_resumes_when_idle(self):
@@ -641,13 +629,13 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.4)
         self.assertTrue(limited._task.done())
         await limited.drain()
-        self.assertEqual((limited.reviewed, limited.stopped_by), (3, review_overlap.LIMIT))
+        self.assertEqual((limited.reviewed, limited.stopped_by), (3, run_queue.LIMIT))
 
         timed = self._review(_FakeReview(100), activity, review_seconds=0.2).start()
         await asyncio.sleep(0.6)
         self.assertTrue(timed._task.done())
         await timed.drain()
-        self.assertEqual(timed.stopped_by, review_overlap.TIME_BUDGET)
+        self.assertEqual(timed.stopped_by, run_queue.TIME_BUDGET)
         self.assertLess(timed.reviewed, 20)
         self.assertEqual(timed.review_seconds_left, 0.0)
 
@@ -658,7 +646,7 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.6)
         self.assertTrue(idle._task.done())
         await idle.drain()
-        self.assertEqual(idle.stopped_by, review_overlap.TIME_BUDGET)
+        self.assertEqual(idle.stopped_by, run_queue.TIME_BUDGET)
         self.assertEqual(fake.done, [])
 
     async def test_drain_lets_the_capture_in_flight_finish(self):
@@ -668,7 +656,7 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.12)   # the first capture is in flight
         await idle.drain()
         self.assertEqual(fake.done, [0])
-        self.assertEqual(idle.stopped_by, review_overlap.REVIEW_PHASE)
+        self.assertEqual(idle.stopped_by, run_queue.REVIEW_PHASE)
 
     async def test_aclose_cancels_and_an_error_is_kept(self):
         activity = ModelActivity()
@@ -676,7 +664,7 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         await idle.aclose()
         self.assertTrue(idle._task.done())
-        self.assertEqual(idle.stopped_by, review_overlap.ENGAGEMENT_END)
+        self.assertEqual(idle.stopped_by, run_queue.ENGAGEMENT_END)
 
         async def broken(captured, **bounds):
             raise ValueError("bad capture")
@@ -743,11 +731,11 @@ class ReviewGroupsAcrossCallsTests(unittest.IsolatedAsyncioTestCase):
                               response_headers={}, response_body=str(n)) for n in range(3)]
         await orchestrator_review.review_captured_exchanges(
             orch, state, pages, seen=set(), errors=errors, stats=stats,
-            should_stop=lambda: review_overlap.MODEL_BUSY, report_left=False,
+            should_stop=lambda: run_queue.MODEL_BUSY, report_left=False,
             outcome_out=outcome)
         self.assertEqual(orch.analyze.await_count, 0)
         self.assertEqual((errors, stats["unreviewed"], outcome["remaining"]), ([], 0, 0))
-        self.assertEqual(outcome["stopped_by"], review_overlap.MODEL_BUSY)
+        self.assertEqual(outcome["stopped_by"], run_queue.MODEL_BUSY)
 
 
 if __name__ == "__main__":

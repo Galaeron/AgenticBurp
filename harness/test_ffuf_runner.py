@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 
 from harness import ffuf_runner
-from harness.api_surface_discovery import Route
+from harness.api_surface_data import Route
 
 
 def _b64(s: str) -> str:

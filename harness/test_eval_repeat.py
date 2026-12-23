@@ -1,7 +1,7 @@
-"""W-23: repeated eval reports variance and gates on the mean, not one run."""
+"""Repeated eval reports variance and gates on the mean, not one run."""
 import unittest
 
-from harness.eval_repeat import EvalReport, EvalRun, run_repeated
+from evaluation.eval_repeat import EvalReport, EvalRun, run_repeated
 
 
 def _scorer(recalls, precisions):
@@ -103,7 +103,7 @@ class CorpusAwareComparisonTests(unittest.TestCase):
         self.assertFalse(delta["attributable_to_model_only"])
 
     def test_reviewer_repro_partial_label_report_is_not_attributable(self):
-        """R08 reproduction: a report with ONE labeled and ONE unlabeled run,
+        """Reproduction: a report with ONE labeled and ONE unlabeled run,
         compared against a single labeled run of the same corpus, must NOT
         read as attributable_to_model_only -- corpus_ids() previously dropped
         the unlabeled run, so the remaining label set matched by accident."""

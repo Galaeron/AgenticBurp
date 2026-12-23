@@ -1,5 +1,5 @@
 """Write-integrity verdict judges and record shaping: methods of WriteIntegrityValidator moved
-verbatim out of write_integrity_validator.py (ARC-9). Every write, undo and scope check stays
+verbatim out of write_integrity_validator.py. Every write, undo and scope check stays
 in the validator module; these methods classify what came back."""
 
 from __future__ import annotations
@@ -59,9 +59,9 @@ class _JudgingMixin:
                   f"write_integrity {made.label} create NOT removed: {made.item or made.url} "
                   f"(delete HTTP {getattr(made.undo, 'status', None)})")
         try:
-            from harness import run_handoff
-            run_handoff.mark_restore(self.run_context, [artifact], ok=bool(made.restored), detail=detail)
-        except Exception:
+            from harness import run_changes
+            run_changes.mark_restore(self.run_context, [artifact], ok=bool(made.restored), detail=detail)
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
 
     @staticmethod
@@ -316,7 +316,7 @@ class _JudgingMixin:
                     getattr(self.run_context, "config", None) or {}, url,
                     engagement_paths=getattr(self.run_context, "protected_paths", None) or None,
                 ).match(method, url)
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("write_integrity: protected routes failed", exc_info=True)
                 hit = None
             if hit is not None:

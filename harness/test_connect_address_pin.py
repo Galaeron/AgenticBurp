@@ -1,8 +1,8 @@
-"""Connect-time address pinning (P1-10, superseded by I05-B's per-run pin).
+"""Connect-time address pinning (the per-run pin).
 
-P1-10 pinned each request hop to a fresh resolution by rewriting the URL; the next
-request or redirect hop resolved again, so a rebinding name could still move
-later traffic. I05-B pins at the socket instead: every client a run builds
+Pinning each request hop to a fresh resolution by rewriting the URL is not enough:
+the next request or redirect hop resolves again, so a rebinding name could still
+move later traffic. The pin is at the socket instead: every client a run builds
 connects through `AddressPins`, which resolves a name ONCE per run and refuses
 special-purpose addresses. These are the unit-level properties; the real-socket
 and real-TLS caller tests are in test_destination_policy_callers.py.
@@ -143,7 +143,7 @@ class _SwallowingConnect:
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            asyncio.current_task().uncancel()
+            pass   # swallowed as anyio does it: the request stays counted (harness/cancel_guard.py)
         return self.stream
 
 

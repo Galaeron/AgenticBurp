@@ -72,12 +72,11 @@ import re
 import sys
 from pathlib import Path
 
-# The kit drives the REAL `harness` package: install it (`pip install <repo>` or a release
-# wheel), or run from a full checkout, where the repository root below is put on sys.path.
-# It no longer vendors a copy of harness/ (REV-14: the copy had drifted from the shipped code).
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-if (_REPO_ROOT / "harness" / "__init__.py").is_file() and str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+# The kit drives the repository's real `harness` package (there is no vendored
+# copy under ./harness).
+REPO_ROOT = Path(__file__).resolve().parents[2]
+HARNESS_DIR = REPO_ROOT / "harness"
+sys.path.insert(0, str(REPO_ROOT))
 
 
 def load_config():
@@ -88,11 +87,13 @@ def load_config():
 
 
 def build_orchestrator(state_db: str, cache_db: str):
-    from harness import cache, store
-    from harness.orchestrator import Orchestrator
-    store._DB_PATH = Path(state_db)
+    from harness import store
+    store._DB_PATH = state_db
+    from harness import cache
     cache.init_cache(db_path=cache_db)
-    return Orchestrator(load_config())
+    from harness import orchestrator as orch_mod
+    orch = orch_mod.Orchestrator(load_config())
+    return orch
 
 
 def make_exchange(e: dict):

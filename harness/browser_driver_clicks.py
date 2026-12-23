@@ -1,10 +1,11 @@
 """Click exploration (crawl_spa(clicks_per_view=...), visit(clicks=...)): click one
 control as a user would, hold every write it fires, and report what it revealed.
-Split from browser_driver.py (ARC-9), like the router and the upload helpers.
-Import these names from harness.browser_driver; this module reads
-browser_driver's names at call time.
+Split from browser_driver.py, like the router and the upload helpers.
+Import these names from harness.browser_driver.
 """
 from __future__ import annotations
+
+from harness.browser_driver_policy import _quietly, is_cancelled
 
 
 # What a view shows, for "what did the click reveal": its visible text length and
@@ -27,11 +28,11 @@ async def _click_control(page, router, desc: dict, *, wait_ms: int, timeout_ms: 
     """Click the one element `desc["selector"]` names, as a user would, and report
     what it changed. The element is described again and refused (never clicked)
     when the selector no longer names exactly one element, or when it now reads
-    as destructive or state-changing (spa_navigation.click_refusal). From the
+    as destructive or state-changing (click_candidates.click_refusal). From the
     click until `end_click`, every write the page issues is held, never sent
     (router.click_hold). Returns {"clicked", "reason", "revealed", "dialog",
     "changed"}."""
-    from harness.spa_navigation import CLICK_CANDIDATES_JS, click_refusal
+    from harness.click_candidates import CLICK_CANDIDATES_JS, click_refusal
     selector = str(desc.get("selector") or "")
     if not selector:
         return {"clicked": False, "reason": "no selector"}
@@ -47,7 +48,7 @@ async def _click_control(page, router, desc: dict, *, wait_ms: int, timeout_ms: 
     refusal = click_refusal(current[0])
     if refusal:
         return {"clicked": False, "reason": f"refused: {refusal}"}
-    before = await page.evaluate(_bd._CLICK_STATE_JS)
+    before = await page.evaluate(_CLICK_STATE_JS)
     if router.click_hold is None:
         router.click_hold = {"held": [], "blocked": []}
     popups: list = []
@@ -59,17 +60,17 @@ async def _click_control(page, router, desc: dict, *, wait_ms: int, timeout_ms: 
     try:
         try:
             await locator.click(timeout=min(timeout_ms, 3000), no_wait_after=True)
-        except Exception:
+        except Exception:  # boundary: covered by a banner or toast; the element itself is activated instead
             # Covered by a banner or toast: activate the element itself.
             await locator.evaluate("e => e.click()")
         await page.wait_for_timeout(wait_ms)
     finally:
-        _bd._quiet_off(context, "page", on_page)
+        _quiet_off(context, "page", on_page)
         for popup in popups:      # a window the click opened is not followed
-            await _bd._quietly(popup.close())
+            await _quietly(popup.close())
     try:
-        after = await page.evaluate(_bd._CLICK_STATE_JS)
-    except Exception:            # the click navigated away mid-read
+        after = await page.evaluate(_CLICK_STATE_JS)
+    except Exception:  # boundary: the click navigated away mid-read, itself a change
         return {"clicked": True, "reason": "", "revealed": 0, "dialog": False, "changed": True}
     revealed = max(0, int(after.get("text", 0)) - int(before.get("text", 0)))
     dialog = int(after.get("dialogs", 0)) > int(before.get("dialogs", 0))
@@ -84,33 +85,29 @@ async def _run_recipe_clicks(page, router, obs, clicks, *, wait_ms: int, timeout
     _MAX_RECIPE_CLICKS), as `_click_control` does it, stopping at the first one
     not clicked; obs.clicks gets one line per click and obs.held_writes the
     writes they fired (held, never sent). Empty `clicks` clicks nothing."""
-    for selector in list(clicks or ())[:_bd._MAX_RECIPE_CLICKS]:
-        if _bd.is_cancelled(cancel):
+    for selector in list(clicks or ())[:_MAX_RECIPE_CLICKS]:
+        if is_cancelled(cancel):
             break
         try:
-            done = await _bd._click_control(page, router, {"selector": str(selector)},
+            done = await _click_control(page, router, {"selector": str(selector)},
                                             wait_ms=wait_ms, timeout_ms=timeout_ms)
-        except Exception as e:
+        except Exception as e:  # boundary: recorded as a click that did not happen
             done = {"clicked": False, "reason": type(e).__name__}
         obs.clicks.append(f"{selector}: clicked" if done.get("clicked") else
                           f"{selector}: not clicked ({done.get('reason')})")
         if not done.get("clicked"):
             break
     if clicks:
-        obs.held_writes = list(_bd._end_click(router).get("held") or [])
+        obs.held_writes = list(_end_click(router).get("held") or [])
 
 
 def _quiet_off(emitter, event: str, handler) -> None:
     try:
         emitter.remove_listener(event, handler)
-    except Exception:
+    except Exception:  # boundary: the listener or its page is already gone
         pass
 
 
 def _end_click(router) -> dict:
     hold, router.click_hold = router.click_hold, None
     return hold or {"held": [], "blocked": []}
-
-
-# Bound last (browser_driver imports this module): read only at call time.
-from harness import browser_driver as _bd  # noqa: E402

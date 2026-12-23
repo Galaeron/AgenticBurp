@@ -1,4 +1,4 @@
-"""ARC-11: no shared default gate on the probe paths; the escalation cap holds
+"""No shared default gate on the probe paths; the escalation cap holds
 under concurrency; an active_enabled toggle during a run is in its manifest.
 
 Caller-level throughout:
@@ -27,6 +27,7 @@ from harness.models import HttpExchange
 from harness.orchestrator_chain import ChainMixin
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_manifest import RunManifest
+from harness.config_model import attach_settings
 
 _HOST = "shop.test"
 
@@ -173,7 +174,7 @@ class _RecordingAgent:
 
 class _ProbeHost(ConfirmMixin):
     def __init__(self, config, registry=None):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = ["localhost"]
         self.ollama = object()
         self.iterative_agent_enabled = True
@@ -268,7 +269,7 @@ class AgentOutsideARunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(default.audit_log), before)
 
     async def test_negative_control_falling_back_to_the_default_gate_shares_its_log(self):
-        with patch("harness.iterative_agent.ambient_gate", safety_gate.get_default_gate):
+        with patch.object(IterativeAgent, "gate", property(lambda self: safety_gate.get_default_gate())):
             _, default, before, sent = await self._drive()
         self.assertEqual(len(sent), 1)
         self.assertGreater(len(default.audit_log), before)

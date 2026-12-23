@@ -33,7 +33,6 @@ CAPTURE = HttpExchange(
 def _config() -> dict:
     cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = True
     cfg["validators"]["allow_mutating_replay"] = False
     cfg.setdefault("iterative_agent", {})["enabled"] = True
@@ -78,7 +77,7 @@ class DeterministicFirstCallerTest(unittest.TestCase):
             validator="sqlmap",
             status="confirmed" if validator_confirms else "not_confirmed",
             finding_class="sqli", confidence=0.99,
-            confirmed=validator_confirms, summary="boolean differential",
+            summary="boolean differential",
             evidence="true/false responses differed",
         )
         orch = Orchestrator(_config())
@@ -134,7 +133,7 @@ class DeterministicFirstCallerTest(unittest.TestCase):
         self.assertEqual(result["outcomes"][0]["findings_detail"], [])
 
     def test_anonymous_admin_route_is_routed_to_missing_auth_probe(self):
-        # RV-O O7: renamed from ..._reaches_missing_auth_probe_and_confirms; the
+        # The name says routed, not confirmed: the
         # probe outcome is mocked, so this pins only the routing to the probe.
         admin_exchange = HttpExchange(
             method="GET", url=f"{BASE}administrator-panel",

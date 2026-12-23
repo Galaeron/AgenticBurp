@@ -1,12 +1,12 @@
-"""How many PRIOR ATTEMPTS each iterative_agent step prompt re-sends (R13-3);
+"""How many PRIOR ATTEMPTS each iterative_agent step prompt re-sends;
 iterative_budget.prior_attempts_block renders them.
 
-TOK-3 already bounds the step history (a window of recent steps plus a summary
+The step history is bounded (a window of recent steps plus a summary
 table). The attempt list was bounded only by count: 25 lines of up to ~360
 characters each, about 2,200 tokens once a probe has run 25 steps on a long URL.
-In r13 (job 979faca0ec90) the replies lost at the output cap came from the long
-prompts: 12-15% of calls with a 4,500-8,000-token prompt filled their cap, under
-1% below 4,500. So the block now also has a character budget. The newest lines
+In a full run the replies lost at the output cap came from the long prompts:
+12-15% of calls with a 4,500-8,000-token prompt filled their cap, under 1% below
+4,500. So the block now also has a character budget. The newest lines
 are kept; older ones are dropped whole, and the header says how many are shown.
 The pre-transport duplicate check still rejects any repeat the model proposes,
 so a dropped line costs at most one rejected proposal, never a resend. An attempt

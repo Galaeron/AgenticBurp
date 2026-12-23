@@ -40,23 +40,15 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-__all__ = ["CLIENT_ROUTE_LEGS", "CLIENT_ROUTE_LOCATIONS", "ClientRoute", "ClientRouteMap",
-           "HASH", "HISTORY", "PAGE", "QUERY", "ROUTE", "SEGMENT", "declared_views",
-           "fragment_route", "payload_url", "probe_url", "read_names_of",
-           "route_params_of_template", "route_segments", "route_segments_of_template"]
+from harness.view_links import _DESTRUCTIVE, _DOWNLOAD, resolve_view
+from harness.route_templates import (
+    PAGE, QUERY, ROUTE, SEGMENT, ok_param_name,
+)
+
+__all__ = ["ClientRoute", "ClientRouteMap", "HASH", "HISTORY", "declared_views",
+           "fragment_route", "payload_url", "probe_url", "read_names_of", "route_segments"]
 
 HASH, HISTORY = "hash", "history"
-# Coverage case locations: a parameter of the fragment route, a parameter of the page query.
-ROUTE, PAGE = "route", "page"
-# A parameter of a captured URL's own query, which a page script may also read
-# from location.search (dom_xss). It is the coverage model's own "query" input.
-QUERY = "query"
-# A `:name` segment of a route path the router config declares (`/item/:id`). The
-# route's URL keeps the `:name` placeholder, and a payload replaces that segment.
-SEGMENT = "segment"
-CLIENT_ROUTE_LOCATIONS = frozenset({ROUTE, PAGE})
-# The legs that load the page in a browser and so can test a client-side route input.
-CLIENT_ROUTE_LEGS = frozenset({"browser_xss", "dom_xss"})
 
 MAX_ROUTES = 200
 MAX_PARAMS = 8
@@ -67,14 +59,9 @@ MAX_PENDING_CALLS = 2000
 MAX_API_CLICKS = 200
 MAX_SELECTOR = 300
 
-_PARAM_NAME = re.compile(r"^[A-Za-z_$][\w$.\-\[\]]{0,63}$")
 _ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
                          re.IGNORECASE)
 _ROUTE_PATH = re.compile(r"^/[\w\-./~%]*$")
-
-
-def _ok_name(name: str) -> bool:
-    return bool(_PARAM_NAME.match(name or ""))
 
 
 def _volatile(name: str, value: str) -> bool:
@@ -100,7 +87,6 @@ def _clean_route_path(path: str) -> str | None:
 
 def _excluded(path: str) -> bool:
     """A route that looks destructive (logout, delete, ...) or is a file download."""
-    from harness.spa_navigation import _DESTRUCTIVE, _DOWNLOAD
     return bool(_DESTRUCTIVE.search(path) or _DOWNLOAD.search(path))
 
 
@@ -349,26 +335,6 @@ def payload_url(url: str, location: str, name: str, payload: str) -> str | None:
     return None
 
 
-def route_params_of_template(template: dict | None) -> tuple[str, list[str]]:
-    """`(location, parameter names)` of the client route a coverage template carries,
-    or ("", [])."""
-    cr = (template or {}).get("client_route") if isinstance(template, dict) else None
-    if not isinstance(cr, dict):
-        return "", []
-    location = cr.get("location") or ""
-    if location not in CLIENT_ROUTE_LOCATIONS:
-        return "", []
-    return location, [p for p in (cr.get("params") or []) if isinstance(p, str) and p]
-
-
-def route_segments_of_template(template: dict | None) -> list[str]:
-    """The `:name` segment names of the client route a coverage template carries."""
-    cr = (template or {}).get("client_route") if isinstance(template, dict) else None
-    if not isinstance(cr, dict) or (cr.get("location") or "") not in CLIENT_ROUTE_LOCATIONS:
-        return []
-    return [s for s in (cr.get("segments") or []) if isinstance(s, str) and _ok_name(s)]
-
-
 @dataclass
 class ClientRoute:
     """One client-side route. `document` is the path of the HTML document the
@@ -406,7 +372,7 @@ class ClientRoute:
 
     def add_params(self, names, source: str) -> None:
         for name in names:
-            if name not in self.params and _ok_name(name) and len(self.params) < MAX_PARAMS:
+            if name not in self.params and ok_param_name(name) and len(self.params) < MAX_PARAMS:
                 self.params.append(name)
         if source and source not in self.sources:
             self.sources.append(source)
@@ -473,7 +439,7 @@ def read_names_of(body: str, limit: int = 64) -> list[str]:
     for pattern in _READS:
         for m in pattern.finditer(text):
             name = m.group(1)
-            if (_ok_name(name) and name not in _READ_STOPWORDS and name not in out
+            if (ok_param_name(name) and name not in _READ_STOPWORDS and name not in out
                     and len(out) < limit):
                 out.append(name)
     return out
@@ -598,6 +564,17 @@ class ClientRouteMap:
 
     # --- sources ---
 
+    def add_route_template(self, path: str, source: str) -> bool:
+        """A route pattern a framework's build data declares (`/posts/:id`): kept as
+        a template, its `:name` segments as the route's inputs, never a guessed
+        value. False when the path is not a clean parameterised route (a wildcard,
+        a file, a destructive-looking path) or the map is full."""
+        cleaned = _segment_route_path(path)
+        if cleaned is None:
+            return False
+        self._put_segment_route(cleaned, (), source)
+        return _route_template(cleaned) in self._router
+
     def add_url(self, url: str, source: str) -> ClientRoute | None:
         """A page URL seen as a link or a crawled view. A fragment route is a hash
         route; any other URL is a history route (its page query is its input).
@@ -625,7 +602,6 @@ class ClientRouteMap:
         """Route links in an HTML document: an `href` is resolved against the page
         (a fragment route is a hash route; a same-origin link with a query is a page
         input); a router attribute value is a router path."""
-        from harness.spa_navigation import resolve_view
         if not body or not self._same_origin(page_url):
             return
         for m in _HTML_ROUTE_ATTR.finditer(body[:2_000_000]):
@@ -720,7 +696,7 @@ class ClientRouteMap:
         if route is None or _excluded(clean):
             return
         if names:
-            self._put(route, [n for n in names if _ok_name(n)], "probe")
+            self._put(route, [n for n in names if ok_param_name(n)], "probe")
         for method, url, body in calls or ():
             if len(self._pending) >= MAX_PENDING_CALLS:
                 return
@@ -731,7 +707,7 @@ class ClientRouteMap:
         `view_url`, clicking the control `selector` names fired `calls` (method,
         url, body). Each same-origin GET is kept by route, the route only (never a
         value), so a read-back can reproduce "open the view, click the control"."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         selector = str(selector or "").strip()
         if not selector or len(selector) > MAX_SELECTOR or not self._same_origin(view_url):
             return
@@ -754,7 +730,7 @@ class ClientRouteMap:
         """(page URL, selector) for each click recipe that read this API path
         (object ids collapsed): the view on `url`'s origin with no parameter set,
         and the control to click there, in the order seen."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         out: list[tuple[str, str]] = []
         for entry in self.api_clicks.get(
                 f"{(method or 'GET').upper()} {normalize_path(url)}") or []:
@@ -856,7 +832,7 @@ class ClientRouteMap:
         then drop the pending calls (they carry values). A link needs evidence: the
         call carries the value one of the view's route parameters had, or names a
         parameter the bundles read from the router."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         pending, self._pending = self._pending, []
         for view_url, method, api_url, body in pending:
             parts = urlsplit(view_url)
@@ -876,7 +852,7 @@ class ClientRouteMap:
                       if len(v) >= 2 and not _volatile(k, v)}
             api_parts = urlsplit(api_url)
             api_params = [(k, v) for k, v in parse_qsl(api_parts.query, keep_blank_values=True)
-                          if _ok_name(k)]
+                          if ok_param_name(k)]
             api_params += _body_params(body)
             api_key = f"{method} {normalize_path(api_url)}"
             if (method == "GET" and api_parts.netloc in ("", parts.netloc)
@@ -903,7 +879,7 @@ class ClientRouteMap:
     def routes_for_api(self, method: str, url: str) -> list[tuple[ClientRoute, str, str]]:
         """`(route, route parameter, API parameter)` for each route a crawled view
         showed issuing this API call."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         links = self.api_links.get(f"{(method or 'GET').upper()} {normalize_path(url)}") or []
         if not links:
             return []
@@ -925,7 +901,7 @@ class ClientRouteMap:
     def views_for_api(self, method: str, url: str) -> list[str]:
         """The page URLs, on `url`'s origin with no parameter set, of the views a
         crawl saw read this API path (object ids collapsed), in the order seen."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         out: list[str] = []
         for kind, document, route in self.api_views.get(
                 f"{(method or 'GET').upper()} {normalize_path(url)}") or []:
@@ -990,8 +966,8 @@ def _body_params(body: str) -> list[tuple[str, str]]:
         except ValueError:
             return []
         return [(k, str(v)) for k, v in data.items()
-                if isinstance(k, str) and _ok_name(k) and isinstance(v, (str, int, float))
+                if isinstance(k, str) and ok_param_name(k) and isinstance(v, (str, int, float))
                 and not isinstance(v, bool)][:MAX_PARAMS * 2]
     if "=" in body and "\n" not in body:
-        return [(k, v) for k, v in parse_qsl(body, keep_blank_values=True) if _ok_name(k)][:MAX_PARAMS * 2]
+        return [(k, v) for k, v in parse_qsl(body, keep_blank_values=True) if ok_param_name(k)][:MAX_PARAMS * 2]
     return []

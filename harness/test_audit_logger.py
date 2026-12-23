@@ -8,6 +8,7 @@ import shutil
 import json
 import logging
 import logging.handlers
+from harness.events_audit_chain import ChainedAuditFileHandler
 from harness.audit_logger import (
     AuditLogger,
     AuditEvent,
@@ -16,8 +17,6 @@ from harness.audit_logger import (
     AuditStorageUnavailable,
     _default_audit_log_path,
     get_audit_logger,
-    set_default_audit_logger,
-    log_audit_event,
     log_llm_prompt,
     log_llm_response,
     log_llm_error,
@@ -137,13 +136,17 @@ class TestAuditLogger(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_close_releases_the_audit_file(self):
-        """I11: close() detaches and closes the file handler; a replacement
+        """close() detaches and closes the file handler; a replacement
         logger with the same name closes the handlers it replaces."""
         handler = next(h for h in self.logger._logger.handlers
-                       if isinstance(h, logging.handlers.RotatingFileHandler))
+                       if isinstance(h, ChainedAuditFileHandler))
         replacement = AuditLogger(name="test", log_file=self.log_file,
                                   enable_console=False, enable_file=True)
-        self.assertIsNone(handler.stream, "a replaced audit file handler was left open")
+        self.assertNotIn(handler, replacement._logger.handlers,
+                         "a replaced audit file handler was left attached")
+        # The chained file opens per write, so nothing holds it open:
+        # the file can be renamed (what rotation does) while a logger exists.
+        os.replace(self.log_file, self.log_file + ".moved")
         replacement.close()
         self.assertEqual(replacement._logger.handlers, [])
     
@@ -323,7 +326,7 @@ class TestAuditLogger(unittest.TestCase):
             self.assertIn("[REDACTED]", content)
 
     def test_nested_dict_secret_redacted_R09(self):
-        """PR-9 / R09: _sanitize_data only sanitized TOP-LEVEL keys, so a
+        """The audit redaction only sanitized TOP-LEVEL keys, so a
         credential nested inside another dict (e.g. {"creds": {"password":
         "x"}}) survived into the persisted audit event. It must now be
         redacted at any depth."""
@@ -457,7 +460,7 @@ class TestAuditLoggerUnwritableStorage(unittest.TestCase):
 
         self.assertFalse(logger.enable_file)
         self.assertFalse(any(
-            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger._logger.handlers
+            isinstance(h, ChainedAuditFileHandler) for h in logger._logger.handlers
         ))
         # Construction must not have raised, and logging afterwards is still safe.
         logger.log(event_type=AuditEventType.LLM_PROMPT, level=AuditLogLevel.INFO)
@@ -475,7 +478,7 @@ class TestAuditLoggerUnwritableStorage(unittest.TestCase):
 
         self.assertFalse(logger.enable_file)
         self.assertFalse(any(
-            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger._logger.handlers
+            isinstance(h, ChainedAuditFileHandler) for h in logger._logger.handlers
         ))
         logger.log(event_type=AuditEventType.LLM_PROMPT, level=AuditLogLevel.INFO)
 
@@ -502,7 +505,7 @@ class TestAuditLoggerUnwritableStorage(unittest.TestCase):
 
         self.assertTrue(logger.enable_file)
         self.assertTrue(any(
-            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger._logger.handlers
+            isinstance(h, ChainedAuditFileHandler) for h in logger._logger.handlers
         ))
 
         event_id = logger.log(event_type=AuditEventType.LLM_PROMPT, level=AuditLogLevel.INFO)
@@ -548,26 +551,6 @@ class TestGlobalAuditLogger(unittest.TestCase):
         """get_audit_logger should return a logger instance."""
         logger = get_audit_logger()
         self.assertIsInstance(logger, AuditLogger)
-    
-    def test_set_default_audit_logger(self):
-        """set_default_audit_logger should set the global logger."""
-        original = get_audit_logger()
-        custom = AuditLogger(enable_console=False, enable_file=False)
-        set_default_audit_logger(custom)
-        
-        self.assertIs(get_audit_logger(), custom)
-        
-        # Restore original
-        set_default_audit_logger(original)
-    
-    def test_log_audit_event(self):
-        """log_audit_event should log events using the default logger."""
-        event_id = log_audit_event(
-            event_type=AuditEventType.LLM_PROMPT,
-            level=AuditLogLevel.INFO,
-        )
-        
-        self.assertIsNotNone(event_id)
     
     def test_convenience_functions(self):
         """Convenience functions should work."""

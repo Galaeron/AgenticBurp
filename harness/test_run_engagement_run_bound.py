@@ -1,4 +1,4 @@
-"""WL-12 (E40): `run_engagement(execute=True)` owns one bounded, cancellable run.
+"""`run_engagement(execute=True)` owns one bounded, cancellable run.
 
 The plan-execute driver behind `/engagement/{host}/run` (double-gated: the request's
 `execute` AND `engagement.driver_execute`) fetched each funded GET target through
@@ -114,7 +114,6 @@ def _config(*, runs_max=None, analyze_max=None, driver_execute=True) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = False
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -234,7 +233,7 @@ class RunEngagementRunBoundTests(unittest.TestCase):
         shutil.rmtree(self._tmp, ignore_errors=True)
 
     def _drive(self, cfg, *, execute=True, scripted=True, enclosing=None, extra_patches=(),
-               allowed_hosts=(_HOST,)):
+               allowed_hosts=(_HOST,), give_run=True):
         orch = Orchestrator(cfg)
         orch.allowed_hosts = list(allowed_hosts)
         _install_model(orch, _SilentModel())
@@ -245,7 +244,8 @@ class RunEngagementRunBoundTests(unittest.TestCase):
                                                  max_rounds=3, execute=execute)
             async with enclosing:
                 return await orch.run_engagement(_HOST, self.target.base, max_targets=_TARGETS,
-                                                 max_rounds=3, execute=execute)
+                                                 max_rounds=3, execute=execute,
+                                                 run_context=enclosing if give_run else None)
 
         patches = [self._spy, patch("harness.browser_driver.default_driver", return_value=None),
                    *extra_patches]
@@ -275,7 +275,7 @@ class RunEngagementRunBoundTests(unittest.TestCase):
                                          "cancelled": False})
         self.assertIn("run request ceiling reached",
                       [r.get("stopped") for r in result["rounds"]])
-        # Mutating replay is forced off for the driver's run, as for the RV-G routes.
+        # Mutating replay is forced off for the driver's run, as for the other active routes.
         self.assertFalse(owned.gate.config.allow_mutating_replay)
 
     def test_all_targets_run_when_the_ceiling_allows(self):
@@ -286,9 +286,9 @@ class RunEngagementRunBoundTests(unittest.TestCase):
         self.assertEqual(result["run"]["requests_used"], 2 * _TARGETS)
 
     def test_ceiling_falls_back_to_the_standalone_analysis_ceiling(self):
-        # ARC-3 ships runs.max_requests; the fallback applies only when it is unset.
+        # config.yaml ships runs.max_requests; the fallback applies only when it is unset.
         cfg = _config(analyze_max=3)
-        cfg["runs"].pop("max_requests", None)
+        cfg["runs"]["max_requests"] = None  # unset (G2: a dropped key takes config.yaml's value)
         result = self._drive(cfg)
         self.assertEqual(len(self.target.requests), 3)
         self.assertEqual(result["run"]["max_requests"], 3)
@@ -337,6 +337,18 @@ class RunEngagementRunBoundTests(unittest.TestCase):
         self.assertEqual(enclosing.budget.used, 4)
         self.assertEqual(result["run"]["owned"], False)
         self.assertEqual(result["run"]["run_id"], enclosing.run_id)
+
+    def test_an_entered_run_not_given_is_not_borrowed(self):
+        """Control: a run entered around the call but not passed as run_context is
+        not spent; run_engagement owns its own run."""
+        enclosing = RunContext.create(allowed_hosts=[_HOST], max_requests=4,
+                                      gate_config={"active_enabled": False})
+        self.created.clear()
+        result = self._drive(_config(runs_max=100), enclosing=enclosing, give_run=False)
+        self.assertEqual(len(self.created), 1)
+        self.assertEqual(enclosing.budget.used, 0)
+        self.assertEqual(result["run"]["owned"], True)
+        self.assertNotEqual(result["run"]["run_id"], enclosing.run_id)
 
     def test_real_analysis_path_borrows_the_owned_run(self):
         """No scripted boundary: the production analyze() pipeline runs per page."""

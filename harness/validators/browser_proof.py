@@ -1,7 +1,7 @@
-"""R13-1: the three exchanges a browser-observed XSS confirmation rests on.
+"""The three exchanges a browser-observed XSS confirmation rests on.
 
 browser_xss and dom_xss confirm when a page they load shows a computed product the
-payload never carries. Before R13-1 they named no exchange, so every such proof
+payload never carries. Without them they named no exchange, so every such proof
 was legacy and accounting kept it a candidate. A confirmation now names:
 
 - attack: the load that showed the product;
@@ -29,7 +29,7 @@ from dataclasses import asdict, is_dataclass
 from urllib.parse import quote, quote_plus
 
 from harness import global_throttle
-from harness.tool_artifacts import current_case_run, record_tool_exchange
+from harness.tool_artifacts import case_run, record_tool_exchange
 
 from .base import PROOF_CONTROLS_OFF
 
@@ -48,7 +48,7 @@ def benign_url(url: str, payload: str) -> tuple[str, str]:
 
 
 def _observation(obs) -> dict:
-    if is_dataclass(obs):
+    if is_dataclass(obs) and not isinstance(obs, type):
         return asdict(obs)
     return {k: v for k, v in vars(obs).items() if not k.startswith("_")} if hasattr(obs, "__dict__") else {}
 
@@ -77,7 +77,7 @@ async def name_browser_proof(result, *, validator, driver, run_context, attack_u
                              dialog_messages):
     """Name the attack, baseline and control loads of a confirmed `result`; returns
     the result (possibly withdrawn to inconclusive by its control)."""
-    rc, case_ref = current_case_run(run_context)
+    rc, case_ref = case_run(run_context)
     if rc is None:
         return result
     tool = f"{validator.name}.visit"
@@ -87,10 +87,10 @@ async def name_browser_proof(result, *, validator, driver, run_context, attack_u
         return result.with_artifacts(attack=attack or None)
 
     async def load(url):
-        await global_throttle.acquire()
+        await global_throttle.acquire(run_context)
         try:
             return await driver.visit(url, wait_ms=validator.wait_ms, headers=headers, **visit_kw)
-        except Exception:
+        except Exception:  # boundary: a load that failed is recorded as incomplete, never as proof
             return None
 
     base_obs = await load(captured_url)
@@ -101,7 +101,7 @@ async def name_browser_proof(result, *, validator, driver, run_context, attack_u
         control_obs = await load(control_url)
         if _shows(control_obs, expected, dialog_messages):
             _record(rc, case_ref, tool, control_url, control_obs, headers)
-            result.status, result.confirmed, result.confidence = "inconclusive", False, 0.0
+            result.status, result.confidence = "inconclusive", 0.0
             result.summary = ("XSS candidate, not confirmed: the benign-value control load also showed "
                               f"the computed product {expected}")
             result.evidence = (f"{result.evidence} Control: loading {control_url[:300]} (the payload "

@@ -31,6 +31,7 @@ from harness import identity_headers  # noqa: E402
 from harness.models import Finding, HttpExchange  # noqa: E402
 from harness.validators.cross_identity_validator import has_object_identifier, is_admin_namespaced  # noqa: E402
 from harness.validators.registry import ValidatorRegistry  # noqa: E402
+from harness.config_model import attach_settings
 
 _FIXTURE = _HERE / "fixtures" / "crapi_object_scoped_exchanges.json"
 
@@ -61,7 +62,7 @@ def _armed_registry(writes=True):
     return reg
 
 
-# B1-T2: with mutating replay on, an object WRITE (PUT/PATCH; DELETE only with a
+# With mutating replay on, an object WRITE (PUT/PATCH; DELETE only with a
 # declared recreation contract) arms the write-authorization leg too. A POST is
 # never armed: it creates rather than modifies a named object.
 _WRITE_LEG = {"GET", "PUT", "PATCH"}
@@ -72,7 +73,7 @@ class DryRunCrossUserDispatchTest(unittest.TestCase):
         self.exchanges = _load_exchanges()
         # Since r5 applies() admits only shapes the leg can test (a dispatch that
         # can only skip was recorded as having tested the shape). The corpus's 9
-        # GETs arm it; of its 5 writes, the 2 object PUTs arm the B1-T2 write leg
+        # GETs arm it; of its 5 writes, the 2 object PUTs arm the write leg
         # when mutating replay is on, and the 3 POSTs never do.
         self.reads = [e for e in self.exchanges if e["method"].upper() == "GET"]
         self.writes = [e for e in self.exchanges if e["method"].upper() != "GET"]
@@ -119,7 +120,7 @@ class DryRunCrossUserDispatchTest(unittest.TestCase):
         self.assertEqual(dispatched, len(self.reads) + len(self.object_writes))
 
     def test_writes_never_arm_with_mutating_replay_off(self):
-        # Negative control for B1-T2: with the write gate off, reads stay the
+        # Negative control for the write leg: with the write gate off, reads stay the
         # only shape that arms cross_identity (GET-only, as before).
         self._register_two()
         reg = _armed_registry(writes=False)
@@ -158,7 +159,7 @@ class DryRunCrossUserDispatchTest(unittest.TestCase):
             if registered:
                 self._register_two()
             caller = ConfirmMixin()
-            caller.config = {"validators": {"active_enabled": active}}
+            attach_settings(caller, {"validators": {"active_enabled": active}})
             caller.allowed_hosts = list(self.hosts) if scoped else ["outside.invalid"]
             caller.validator_registry = _armed_registry()
             caller.validator_registry.set_active_enabled(active)

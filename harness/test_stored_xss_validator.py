@@ -1,4 +1,4 @@
-"""Tests for the stored/second-order XSS validator (R7): a bound RunContext
+"""Tests for the stored/second-order XSS validator: a bound RunContext
 must be consulted for its OWN gate (plant/render) and must thread its
 scope/gate/budget/cancel into the optional execution-grade browser confirm --
 the same wiring gap browser_xss and dom_xss had. Deterministic and offline:
@@ -27,7 +27,7 @@ def _exchange(url="https://shop.test/comments"):
 
 
 class StoredXssGateSelectionTests(unittest.TestCase):
-    """R7: validate() must consult a BOUND RunContext's own gate, not always
+    """validate() must consult a BOUND RunContext's own gate, not always
     the process-wide default -- otherwise a run with its own mutation policy
     (stricter OR looser than the global) silently falls back to whatever the
     global happens to be, rather than the policy this run was actually given."""
@@ -55,12 +55,12 @@ class StoredXssGateSelectionTests(unittest.TestCase):
 
 
 class _PolicyAwareDriver:
-    """Records the SC-7 policy kwargs a caller forwards."""
+    """Records the browser gate/budget policy kwargs a caller forwards."""
     def __init__(self):
         self.calls = []
 
     async def visit(self, url, *, wait_ms=1200, headers=None,
-                     scope=None, cancel=None, gate=None, budget=None):
+                     scope=None, cancel=None, gate=None, budget=None, run_context=None):
         self.calls.append(dict(scope=scope, cancel=cancel, gate=gate, budget=budget))
         return ExecutionObservation(url=url, console=[_NONCE])
 
@@ -71,13 +71,13 @@ class _LegacyDriver:
         return ExecutionObservation(url=url, console=[_NONCE])
 
 
-# R19: execution is the planted payload's own nonce in an execution sink, not
+# Execution is the planted payload's own nonce in an execution sink, not
 # any console output, so these doubles log the nonce the confirm is asked for.
 _NONCE = "a1b2c3d4e5f6"
 
 
 class StoredXssBrowserConfirmWiringTests(unittest.TestCase):
-    """R7: the optional execution-grade browser confirm must thread a bound
+    """The optional execution-grade browser confirm must thread a bound
     RunContext's scope/gate/budget/cancel into the driver, same as the
     reflected/DOM legs (browser_xss_validator, dom_xss_validator)."""
 
@@ -102,7 +102,7 @@ class StoredXssBrowserConfirmWiringTests(unittest.TestCase):
         self.assertIs(executed, True, note)
 
     def test_console_output_without_the_nonce_is_not_execution(self):
-        """R19: the page's own console output is not the payload running."""
+        """The page's own console output is not the payload running."""
         v = StoredXssValidator(allowed_hosts=["shop.test"], driver=_LegacyDriver())
         executed, note = asyncio.run(v._browser_confirm("https://shop.test/comments", "0f0f0f0f0f0f"))
         self.assertIs(executed, False, note)

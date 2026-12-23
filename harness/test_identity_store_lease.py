@@ -8,7 +8,8 @@ Caller-level: the real Orchestrator.investigate_engagement, with the model
 silenced and discovery/worklist replaced by in-memory fixtures (the
 test_engagement_chain_relink pattern). The fake worklist runs inside the
 engagement, after registration, and records what a store reader there sees --
-the same `identities_for_host` call the cross-identity leg makes. Tokens are
+the same `identities_for_host` call the cross-identity leg makes, under the lease
+the engagement's run carries (`lease_of(run)`, passed explicitly). Tokens are
 synthetic; no header value is ever printed.
 """
 from __future__ import annotations
@@ -21,7 +22,9 @@ from harness import engagement_builder
 from harness import identity_headers
 from harness import safety_gate
 from harness import worklist_investigator
+from harness.models import Finding, HttpExchange
 from harness.orchestrator import Orchestrator
+from harness.run_context import RunContext
 from harness.role_crawl import RoleSession
 from harness.test_engagement_chain_relink import (
     BASE_URL, HOST, _config, _fake_build_engagement, _install_silent_model)
@@ -32,8 +35,9 @@ def _roles(name: str) -> list:
             RoleSession("user", {"Authorization": f"Bearer synthetic-{name}"}, name=name)]
 
 
-def _names() -> list:
-    return sorted(i["name"] for i in identity_headers.identities_for_host(HOST))
+def _names(run=None) -> list:
+    lease = identity_headers.lease_of(run)
+    return sorted(i["name"] for i in identity_headers.identities_for_host(HOST, lease=lease))
 
 
 class IdentityStoreLeaseTest(unittest.IsolatedAsyncioTestCase):
@@ -41,6 +45,7 @@ class IdentityStoreLeaseTest(unittest.IsolatedAsyncioTestCase):
         identity_headers.clear()
         self.seen: dict[str, list] = {}
         self.hooks: dict = {}
+        self.runs: dict = {}
         cfg = _config()
         cfg["validators"]["allow_mutating_replay"] = False
         self.cfg = cfg
@@ -60,20 +65,26 @@ class IdentityStoreLeaseTest(unittest.IsolatedAsyncioTestCase):
 
     async def _worklist(self, probe, state, base_url, roles, **kwargs):
         who = roles[-1].principal_id()
-        record = lambda: self.seen.setdefault(who, []).append(_names())
+        record = lambda: self.seen.setdefault(who, []).append(_names(self.runs[who]))
         record()
         hook = self.hooks.get(who)
         if hook is not None:
             await hook(record)
         return []
 
-    async def _engage(self, name: str) -> dict:
+    async def _engage(self, name: str, run=None) -> dict:
         orch = Orchestrator(self.cfg)
         orch.allowed_hosts = [HOST]
         _install_silent_model(orch)
-        return await orch.investigate_engagement(
-            BASE_URL, _roles(name), max_nodes=2, step_budget=2,
-            max_chain_rounds=1, discovery_max_probes=10)
+        self.orch = orch
+        run = run or RunContext.create(allowed_hosts=[HOST], config=self.cfg)
+        self.runs[_roles(name)[-1].principal_id()] = run
+        try:
+            return await orch.investigate_engagement(
+                BASE_URL, _roles(name), max_nodes=2, step_budget=2,
+                max_chain_rounds=1, discovery_max_probes=10, run_context=run)
+        finally:
+            await run.aclose()
 
     async def test_sequential_engagement_sees_only_its_own_roles(self):
         await self._engage("alice")
@@ -140,7 +151,9 @@ class IdentityStoreLeaseTest(unittest.IsolatedAsyncioTestCase):
         identity_headers.set_identity(HOST, "alice", {"Authorization": "Bearer synthetic-op-alice"}, "admin")
 
         async def check_shadow(record):
-            alice = [i for i in identity_headers.identities_for_host(HOST) if i["name"] == "alice"]
+            lease = identity_headers.lease_of(self.runs["alice"])
+            alice = [i for i in identity_headers.identities_for_host(HOST, lease=lease)
+                     if i["name"] == "alice"]
             self.assertEqual(alice[0]["role"], "user")
         self.hooks["alice"] = check_shadow
         result = await self._engage("alice")
@@ -149,6 +162,53 @@ class IdentityStoreLeaseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_names(), ["alice", "carol"])
         alice = [i for i in identity_headers.identities_for_host(HOST) if i["name"] == "alice"]
         self.assertEqual(alice[0]["role"], "admin")
+
+    async def test_analysis_on_the_engagement_run_arms_cross_identity_other_runs_do_not(self):
+        """The lease is passed explicitly: the confirm path inside the engagement
+        routes a finding through the registry with the engagement's run, whose lease
+        shows the roles the engagement registered, so cross-identity is auto-armed.
+        Negative controls: a different run (no lease) sees no identity and arms
+        nothing; the engagement's run after the engagement ended carries no lease."""
+        finding = Finding(vulnerability_class="IDOR", confidence=0.9, severity="high",
+                          summary="another user's note", evidence="id in path",
+                          suggested_test="replay as another identity", basis="derived")
+        exchange = HttpExchange(url=f"{BASE_URL}api/notes/2", method="GET",
+                                request_headers={}, request_body="", response_status=200,
+                                response_headers={}, response_body="{}")
+        armed: dict = {}
+
+        def names(run) -> list:
+            return [v.name for v in self.orch.validator_registry.for_finding(
+                finding, exchange, run_context=run)]
+
+        async def probe(record):
+            self.orch.validator_registry.active_enabled = True
+            other = RunContext.create(allowed_hosts=[HOST], config=self.cfg)
+            armed["engagement_run"] = names(self.runs["alice"])
+            armed["other_run"] = names(other)
+            armed["other_run_identities"] = _names(other)
+            await other.aclose()
+        self.hooks["alice"] = probe
+        await self._engage("alice")
+        self.assertIn("cross_identity", armed["engagement_run"])
+        self.assertNotIn("cross_identity", armed["other_run"])
+        self.assertEqual(armed["other_run_identities"], [])
+        self.assertIsNone(identity_headers.lease_of(self.runs["alice"]))
+        self.assertNotIn("cross_identity", names(self.runs["alice"]))
+
+    async def test_nested_engagement_on_a_borrowed_run_still_sees_the_outer_roles(self):
+        """An engagement reusing a run an outer engagement leased sees the outer roles
+        and its own; when it ends, the run carries the outer lease again."""
+        outer = identity_headers.Lease(None)
+        identity_headers.set_identity(HOST, "outer", {"Authorization": "Bearer synthetic-o"},
+                                      lease=outer)
+        run = RunContext.create(allowed_hosts=[HOST], config=self.cfg)
+        run.identity_lease = outer
+        await self._engage("alice", run=run)
+        self.assertEqual(self.seen["alice"], [["alice", "outer"]])
+        self.assertIs(identity_headers.lease_of(run), outer)
+        self.assertEqual(_names(run), ["outer"])
+        self.assertEqual(_names(), [], "a leased identity leaked to an unleased reader")
 
 
 if __name__ == "__main__":

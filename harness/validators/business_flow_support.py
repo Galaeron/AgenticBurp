@@ -1,5 +1,5 @@
 """Business-flow constants, request/response readers, tamper and effect records, flow
-classification: moved verbatim out of business_flow_validator.py (ARC-9). Nothing here sends.
+classification: moved verbatim out of business_flow_validator.py. Nothing here sends.
 `kind_for` stays in the validator module: it reads the captured request's method."""
 
 from __future__ import annotations
@@ -9,30 +9,31 @@ import hashlib
 import hmac
 import json
 import re
-import secrets
 import struct
 import time
 from dataclasses import dataclass, field as dc_field
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from typing import Any
+from urllib.parse import urlencode, urlsplit
 
 from .client_trust_validator import (
-    _COUPON,
-    _PAYMENT,
-    _QUANTITY,
     _authority_state,
     _discounts,
     _elevations,
-    _flat,
     _flatten,
-    _json,
     _money,
 )
+from .base import class_key
+from harness.trust_fields import _flat, _json
 from harness.models import Finding, HttpExchange
+from harness.flow_kinds import (
+    COUPON_MISUSE,
+    MFA_DISABLE,
+    PAYMENT_TAMPER,
+    _COUPON_FIELD,
+    _MFA_STATUS,
+)
 
 
-PAYMENT_TAMPER = "payment_tamper"
-COUPON_MISUSE = "coupon_misuse"
-MFA_DISABLE = "mfa_disable_stepup"
 KINDS = (MFA_DISABLE, COUPON_MISUSE, PAYMENT_TAMPER)
 
 _CLASS_TOKENS = {
@@ -50,31 +51,15 @@ _CLASS_TOKENS = {
 # client_trust leg (single-request tamper) does not already own.
 _GENERIC_CLASSES = ("business_logic", "business logic", "logic_flaw", "logic flaw")
 FINDING_CLASSES = {t for toks in _CLASS_TOKENS.values() for t in toks} | set(_GENERIC_CLASSES)
+# The same classes under class_key, the form a label is matched in ("Payment
+# Tampering", "payment-tampering" and "payment_tampering" are one class).
+_KIND_KEYS = {kind: frozenset(class_key(t) for t in toks) for kind, toks in _CLASS_TOKENS.items()}
+_GENERIC_KEYS = frozenset(class_key(t) for t in _GENERIC_CLASSES)
+_CLASS_KEYS = frozenset().union(*_KIND_KEYS.values()) | _GENERIC_KEYS
 
-_WRITE_METHODS = ("POST", "PUT", "PATCH")
-_SETTLE_PATH = re.compile(
-    r"(?:^|/)(?:checkout|check-out|place[-_]?order|orders?|purchase|payments?|pay|buy|settle|"
-    r"complete[-_]?order|submit[-_]?order|membership|deluxe[-_]?\w*|premium|subscribe|"
-    r"subscriptions?|upgrade|top[-_]?up|deposit)(?:/|$)", re.I)
 _CART_PATH = re.compile(r"(?:^|/)(?:carts?|baskets?|bags?|basket[-_]?items?|cart[-_]?items?|"
                         r"line[-_]?items?|items?)(?:/|$)", re.I)
-_AUTH_PATH = re.compile(r"log[-_]?in|sign[-_]?in|log[-_]?out|regist|sign[-_]?up|password|2fa|mfa|"
-                        r"totp|otp", re.I)
-_COUPON_PATH = re.compile(r"(?:^|/)(?:coupons?|vouchers?|promos?|promo[-_]?codes?|discounts?|"
-                          r"redeem)(?:/|$)", re.I)
-_COUPON_FIELD = re.compile(f"(?:{_COUPON.pattern})|^(?:coupon|voucher|promo)(?:data|value|id)$")
-_MONEY_KEYS = re.compile(r"^(?:price|amount|cost|total|subtotal|unitprice|fee|payamount|"
-                         r"paymentamount|deliveryprice|deliverycost|shippingcost|shippingprice)$")
-_DELIVERY = re.compile(r"^(?:delivery|shipping|shipment)(?:method|option|type|speed|mode)?(?:id)?$")
-_MFA_PATH = re.compile(r"(?:^|/|[-_])(?:2fa|two[-_]?factor|mfa|totp|otp|authenticator)(?:/|$|[-_.])",
-                       re.I)
-_MFA_OFF_PATH = re.compile(r"disable|deactivate|remove|turn[-_]?off|(?:^|/)off(?:/|$)", re.I)
 _MFA_ON_PATH = re.compile(r"setup|set[-_]?up|enable|activate|turn[-_]?on|verify|(?:^|/)on(?:/|$)", re.I)
-_STEP_UP = re.compile(r"^(?:password|currentpassword|oldpassword|passwd|pwd|pass|passphrase|totp|otp|"
-                      r"code|token|totptoken|otptoken|totpcode|otpcode|verificationcode|mfacode|"
-                      r"2facode|twofactorcode|pin|secret)$")
-_MFA_STATUS = re.compile(r"^(?:setup|enabled|active|status|isenabled|configured|twofactorenabled|"
-                         r"mfaenabled|totpenabled|otpenabled|twofactor|mfa|totp)$")
 _TOTAL_ORDER = ("grandtotal", "ordertotal", "totalprice", "totalamount", "total", "amountdue", "due",
                 "amount", "price", "cost", "subtotal", "balance")
 _ID_KEYS = frozenset({"id", "uuid", "guid", "orderid", "ordernumber", "number", "reference"})
@@ -104,31 +89,9 @@ def totp_code(secret: str, at: float | None = None, *, digits: int = 6, step: in
 
 # -- body and capture helpers ------------------------------------------------------
 
-def _parse(body: str):
-    """(fields, kind) for a JSON object or urlencoded body; kind 'json' | 'form' | ''."""
-    text = (body or "").strip()
-    if text.startswith("{"):
-        doc = _json(text)
-        if isinstance(doc, dict):
-            return doc, "json"
-        return {}, ""
-    if text and "=" in text:
-        return dict(parse_qsl(text, keep_blank_values=True)), "form"
-    return {}, ""
-
 
 def _encode(fields: dict, kind: str) -> str:
     return json.dumps(fields) if kind == "json" else urlencode(fields)
-
-
-def _leaves(obj, prefix=(), depth=0):
-    """(path tuple, value) of every non-container leaf in nested dicts (depth <= 3)."""
-    if isinstance(obj, dict) and depth <= 3:
-        for k, v in obj.items():
-            if isinstance(v, dict):
-                yield from _leaves(v, prefix + (k,), depth + 1)
-            elif not isinstance(v, list):
-                yield prefix + (k,), v
 
 
 def _with(fields: dict, path: tuple, value, *, drop: bool = False) -> dict:
@@ -141,20 +104,6 @@ def _with(fields: dict, path: tuple, value, *, drop: bool = False) -> dict:
     else:
         target[path[-1]] = value
     return out
-
-
-def _number(value):
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return value
-    if isinstance(value, str) and re.fullmatch(r"-?\d{1,9}(?:\.\d{1,4})?", value.strip()):
-        return float(value) if "." in value else int(value)
-    return None
-
-
-def _like(original, number):
-    return str(number) if isinstance(original, str) else number
 
 
 def _get(item, key):
@@ -201,97 +150,11 @@ def _top(doc):
 
 # -- shapes ----------------------------------------------------------------------------
 
-@dataclass
-class _Tamper:
-    """One tampered value in one step of the flow."""
-    step: int            # -1 = the settlement itself; else the prerequisite's index
-    path: tuple
-    family: str          # amount | quantity | delivery | payment | coupon
-    original: object
-    value: object = None
-    drop: bool = False
-
-    def describe(self) -> str:
-        where = "settlement" if self.step < 0 else f"cart step {self.step + 1}"
-        key = ".".join(str(p) for p in self.path)
-        return f"{where} {key}: dropped" if self.drop else \
-            f"{where} {key}={self.original!r} -> {self.value!r}"
-
-
-def _amount_tampers(fields: dict, step: int) -> list[_Tamper]:
-    out = []
-    for path, value in _leaves(fields):
-        flat = _flat(path[-1])
-        n = _number(value)
-        if n is not None and _MONEY_KEYS.match(flat) and n > 0:
-            low = 0.01 if isinstance(n, float) else 1
-            if n > low:
-                out.append(_Tamper(step, path, "amount", value, _like(value, low)))
-        elif n is not None and _QUANTITY.match(flat) and n > 0:
-            out.append(_Tamper(step, path, "quantity", value, _like(value, -1)))
-        elif _DELIVERY.match(flat) and value not in (None, ""):
-            fake = _like(value, 987654321) if n is not None else "x" + secrets.token_hex(4)
-            out.append(_Tamper(step, path, "delivery", value, fake))
-    order = {"amount": 0, "quantity": 1, "delivery": 2}
-    return sorted(out, key=lambda t: order[t.family])
-
-
-def _payment_fields(fields: dict) -> list[tuple]:
-    return [(path, value) for path, value in _leaves(fields)
-            if _PAYMENT.match(_flat(path[-1])) or _PAYMENT.match("".join(_flat(p) for p in path))]
-
-
-def coupon_location(method: str, url: str, body: str):
-    """("body", path, code) | ("path", segment index, code) | None."""
-    fields, _kind = _parse(body or "")
-    for path, value in _leaves(fields):
-        if _COUPON_FIELD.match(_flat(path[-1])) and isinstance(value, (str, int)) \
-                and not isinstance(value, bool):
-            return ("body", path, str(value))
-    segs = [s for s in (urlsplit(url or "").path or "").split("/")]
-    for i, s in enumerate(segs[:-1]):
-        if _COUPON_PATH.search("/" + s + "/") and segs[i + 1]:
-            return ("path", i + 1, segs[i + 1])
-    return None
-
-
-def flow_kind(method: str, url: str, body: str) -> str | None:
-    """The business-flow kind a captured write has the shape of, or None. Pure."""
-    method = (method or "").upper()
-    if method not in _WRITE_METHODS:
-        return None
-    path = urlsplit(url or "").path or "/"
-    fields, _kind = _parse(body or "")
-    if _MFA_PATH.search(path) and (_MFA_OFF_PATH.search(path) or any(
-            v is False or str(v).lower() == "false" for p, v in _leaves(fields)
-            if _MFA_STATUS.match(_flat(p[-1])))):
-        if any(_STEP_UP.match(_flat(p[-1])) for p, _ in _leaves(fields)):
-            return MFA_DISABLE
-        return None
-    if _AUTH_PATH.search(path):
-        return None
-    if coupon_location(method, url, body) is not None:
-        return COUPON_MISUSE
-    if _SETTLE_PATH.search(path) and (_amount_tampers(fields, -1) or _payment_fields(fields)
-                                      or _kind == "json"):
-        return PAYMENT_TAMPER
-    return None
-
-
-def endpoint_flow_kind(endpoint: dict) -> str | None:
-    """flow_kind of a coverage endpoint (its methods, path and captured template)."""
-    template = endpoint.get("template") or {}
-    methods = [m for m in (endpoint.get("methods") or ()) if m in _WRITE_METHODS]
-    method = (template.get("method") or (methods[0] if methods else "")).upper()
-    if method not in _WRITE_METHODS:
-        return None
-    return flow_kind(method, "http://x" + (endpoint.get("path") or "/"), template.get("body") or "")
-
 
 def _claimed_kind(vulnerability_class: str) -> str | None:
-    cls = (vulnerability_class or "").strip().lower()
-    for kind, tokens in _CLASS_TOKENS.items():
-        if cls in tokens:
+    cls = class_key(vulnerability_class)
+    for kind, keys in _KIND_KEYS.items():
+        if cls in keys:
             return kind
     return None
 
@@ -419,4 +282,52 @@ class _Case:
     sent: list = dc_field(default_factory=list)      # every write outcome, for the change log
     left: list = dc_field(default_factory=list)      # residue the leg could not restore
     notes: list = dc_field(default_factory=list)
-    held: list = dc_field(default_factory=list)      # G2a: (guardrail, held part) of a partial run
+    held: list = dc_field(default_factory=list)      # (guardrail, held part) of a partial run
+    # The finding's foreign-object cap (run_changes.FindingObjects): another
+    # identity's coupon code is one object that identity owns.
+    objects: object = None
+
+
+# -- the settlement race ------------------------------------------------------------------
+
+@dataclass
+class _RaceRun:
+    """One settlement race: the settling request, the burst size, and what the sequential
+    control and the burst showed."""
+    method: str
+    url: str
+    body: str | None
+    copies: int
+    first: Any = None                                 # the control's settlement
+    second: Any = None                                # its repeat in sequence
+    seq: dict = dc_field(default_factory=dict)        # read-backs after the control
+    ledgers: list = dc_field(default_factory=list)    # reads that gained exactly one entry
+    debits: dict = dc_field(default_factory=dict)     # balances one settlement spent
+    outs: list = dc_field(default_factory=list)       # the burst's answers (None: an error)
+    sync_note: str = ""                               # how a synchronised burst was released
+    race_eff: _Effect = dc_field(default_factory=_Effect)   # what the burst changed
+
+
+def _race_excess(run: _RaceRun, race_counts: dict) -> str:
+    """What the burst settled beyond the sequential control, else ""."""
+    excess = ""
+    for u in run.ledgers:
+        if race_counts.get(u, 0) >= 2:
+            excess = (f"{_path(u)} shows {race_counts[u]} new entries from one filled basket, where "
+                      f"the sequential control added 1 and refused the repeat")
+            break
+    for key, v in run.race_eff.deltas.items():
+        c = run.debits.get(key)
+        if not excess and c is not None and v < c - 1e-6:
+            u, where = key.split(" ", 1)
+            excess = (f"{_path(u)} {where} moved by {v:+} where one settlement of the same basket "
+                      f"moved it by {c:+}")
+    return excess
+
+
+def _race_evidence(run: _RaceRun, reads: list, prereqs: int, statuses: str) -> str:
+    return (f"{run.method} {_path(run.url)} after {prereqs} captured cart step(s); read back from "
+            f"{', '.join(_path(u) for u in reads)}: sequential control HTTP "
+            f"{run.first.status} then HTTP {getattr(run.second, 'status', None)}; refilled once, then "
+            f"{run.copies} concurrent settlements (burst authorized by the safety gate) answered "
+            f"{statuses}.")

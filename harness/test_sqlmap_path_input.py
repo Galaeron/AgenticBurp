@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from harness import tool_runner
 from harness.coverage_model import CellStatus
 from harness.models import Finding, HttpExchange
-from harness.test_param_dispatch_caller import _LoopbackDrive
+from harness.test_param_dispatch_caller import _LoopbackDrive, _RunCase
 from harness.validators import injection_targets
 from harness.validators.sqlmap import SqlmapValidator
 
@@ -77,8 +77,8 @@ class SqlmapPathCaseDriveTest(_LoopbackDrive):
         self.assertNotEqual(cases[("path", "object_id")].status, CellStatus.NOT_DETECTED)
 
 
-class SqlmapPathInputValidatorTest(_LoopbackDrive):
-    """The validator on its own, for a GET with a query string."""
+class SqlmapPathInputValidatorTest(_RunCase, _LoopbackDrive):
+    """The validator on its own (bound to the test's run), for a GET with a query string."""
 
     def _validate(self, url, name="object_id", **kw):
         argvs = []
@@ -88,13 +88,17 @@ class SqlmapPathInputValidatorTest(_LoopbackDrive):
         exchange = HttpExchange(method="GET", url=url, request_headers={}, request_body="",
                                 response_status=200, response_headers={}, response_body="")
         with patch.object(tool_runner, "run_process", side_effect=_fake_sqlmap(argvs)):
-            res = asyncio.run(SqlmapValidator(allowed_hosts=["127.0.0.1"], **kw).validate(finding, exchange))
+            validator = self.leg(SqlmapValidator(allowed_hosts=["127.0.0.1"], **kw))
+            res = asyncio.run(validator.validate(finding, exchange))
         return res, argvs
 
     def test_a_marked_url_keeps_the_query_and_tests_the_segment_only(self):
         res, argvs = self._validate(f"{self.base}/orders/42/lines?sort=asc")
         self.assertEqual(len(argvs), 1)
-        self.assertEqual(_arg(argvs[0], "-u"), f"{self.base}/orders/42*/lines?sort=asc")
+        # Inside a run sqlmap reaches the target through the run's tool proxy, so
+        # the authority is the proxy's; the marked path and the query are the target's.
+        marked = urlsplit(_arg(argvs[0], "-u"))
+        self.assertEqual(f"{marked.path}?{marked.query}", "/orders/42*/lines?sort=asc")
         self.assertEqual(_arg(argvs[0], "--param-filter"), "URI")
         self.assertEqual(res.status, "not_confirmed")
         self.assertEqual(res.tested_parameters, (("path", "object_id"),))

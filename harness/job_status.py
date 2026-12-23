@@ -137,7 +137,16 @@ class JobStatusStore:
         return json.loads(cls._payload(job))
 
     def create(self, job):
-        """Atomic admission; the same explicit identity never creates work twice."""
+        """Atomic admission; the same explicit identity never creates work twice.
+
+        Announced on the one event stream (job id and status only); the
+        jobs table is the sink. The job id is the run id (server_routes_investigate)."""
+        from harness import events
+        return events.emit("job_status", "job.create",
+                           {"job_id": job.get("job_id"), "status": job.get("status")},
+                           run_id=job.get("job_id") or "", sink=lambda _ev: self._create(job))
+
+    def _create(self, job):
         with closing(self._connect()) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             existing = conn.execute('SELECT payload FROM jobs WHERE job_id=?', (job['job_id'],)).fetchone()
@@ -153,6 +162,12 @@ class JobStatusStore:
             return job, True
 
     def update(self, job):
+        from harness import events
+        return events.emit("job_status", "job.update",
+                           {"job_id": job.get("job_id"), "status": job.get("status")},
+                           run_id=job.get("job_id") or "", sink=lambda _ev: self._update(job))
+
+    def _update(self, job):
         with closing(self._connect()) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             saved = self._store_result(conn, job)

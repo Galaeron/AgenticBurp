@@ -1,25 +1,33 @@
-"""Run-context sessions and route health, split from run_context.py (ARC-9).
+"""Run-context sessions and route health, split from run_context.py.
 
 One persistent client per principal (SessionManager; its jar keeps no cookies,
 harness.target_cookies) and the
 per-route 5xx circuit (TransportHealth). Import these names from
-harness.run_context; this module reads run_context's names at call time.
+harness.run_context. This module never imports that facade: it owns `_clock` (a test
+patches it here, and run_context's own code reads it here), and it reads
+`_target_client` on run_context_destination and `is_identity_credential_header` on
+security at call time, so a patch on those owners reaches it.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 
 import asyncio
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import httpx
 
+from harness import run_context_cookies, run_context_destination, security
+from harness.run_context_scope import ScopePolicy
 from harness.tls_policy import TLSPolicy
 
-if TYPE_CHECKING:  # names used only in annotations
+if TYPE_CHECKING:
     from harness.run_context_destination import AddressPins
+
+# The monotonic clock the route circuit and the session recheck read (a test patches it).
+_clock = time.monotonic
 
 
 # ---------------------------------------------------------------------------
@@ -38,7 +46,7 @@ class HealthProbe:
 class ManagedSession:
     """A principal's authenticated session: its auth headers plus its OWN persistent
     httpx client. Reusing one client per session keeps connections warm (fixes the
-    per-request-client waste). FIX-COOKIE: the client keeps no cookies, so a session
+    per-request-client waste). The client keeps no cookies, so a session
     sends only the credentials in `headers`; a Set-Cookie never rides along."""
     session_id: str
     principal_id: str
@@ -56,7 +64,7 @@ class ManagedSession:
     # the credentials -- a token, decoded claims, a cache key -- must key it on
     # (session_id, generation) so a refreshed session never serves stale state.
     generation: int = 0
-    # R11-6: digests (never values) of the credentials this session held before a
+    # Digests (never values) of the credentials this session held before a
     # replace_headers. A capture made with an earlier token is still this
     # identity's request (run_tokens.issued_identity).
     retired_credentials: set = field(default_factory=set, repr=False)
@@ -68,7 +76,7 @@ class ManagedSession:
     auth_failures: int = 0           # 401s seen on sends that carried this session's credentials
     _probe: "HealthProbe | None" = field(default=None, repr=False)
     _refresh_fn: object = field(default=None, repr=False)
-    # R11-8 (b): the operator-declared login of this identity (its credentials,
+    # The operator-declared login of this identity (its credentials,
     # kept in memory only and never logged) and the base URL it resolves against.
     # Only an identity the run owns has one; legs that log in act only on it.
     login: dict | None = field(default=None, repr=False)
@@ -95,9 +103,9 @@ class ManagedSession:
         policy = trust_policy or TLSPolicy.from_config()
         profile = policy.profile_for(destination)
         def build():
-            made = _rc._target_client(verify=profile.context, timeout=timeout,
-                                      http2=http2, pins=address_pins)
-            if _rc._anon_cookies.private_jar(self):
+            made = run_context_destination._target_client(
+                verify=profile.context, timeout=timeout, http2=http2, pins=address_pins)
+            if run_context_cookies.private_jar(self):
                 made.cookies = httpx.Cookies()   # a check's own pre-login steps
             return made
         if profile.pool_key:
@@ -120,11 +128,14 @@ class ManagedSession:
 class SessionManager:
     def __init__(self):
         self._by_id: dict[str, ManagedSession] = {}
+        # Its sessions' credentials are stripped from prompts to a cloud model.
+        from harness import cloud_redaction
+        cloud_redaction.track(self)
 
     def register(self, session_id: str, principal_id: str, headers: dict | None = None, *,
                  allowed_origins=None, role: str = "user", name: str = "",
                  principal=None, ephemeral: bool = False) -> ManagedSession:
-        normalized = frozenset(_rc.ScopePolicy.origin_of(o) for o in (allowed_origins or []))
+        normalized = frozenset(ScopePolicy.origin_of(o) for o in (allowed_origins or []))
         if "" in normalized:
             raise ValueError("sessions require valid HTTP(S) allowed origins")
         if headers and not normalized:
@@ -137,7 +148,7 @@ class SessionManager:
         return s
 
     async def unregister(self, session_id: str) -> None:
-        """Drop and close one session (I05: a learned credential's ephemeral
+        """Drop and close one session (a learned credential's ephemeral
         re-crawl session must not outlive that re-crawl inside the run)."""
         s = self._by_id.pop(session_id, None)
         if s is not None:
@@ -184,7 +195,7 @@ class SessionManager:
 
     def set_login(self, session_id: str, login: dict, base_url: str) -> None:
         """Keep this identity's declared login (role.login) for legs that must log
-        in as a run-owned identity (R11-8 b). In memory only; never logged."""
+        in as a run-owned identity. In memory only; never logged."""
         session = self._by_id.get(session_id)
         if session is None:
             raise ValueError(f"unknown session reference: {session_id}")
@@ -222,16 +233,16 @@ class SessionManager:
         # does not say who is calling, so it neither blocks the match nor is
         # removed -- it stays in the returned headers and is sent as captured.
         wanted = {k.lower(): v for k, v in supplied.items()
-                  if _rc.is_identity_credential_header(k)}
+                  if security.is_identity_credential_header(k)}
         if not wanted:
             return None, supplied
         for session in self._by_id.values():
             actual = {k.lower(): v for k, v in session.headers.items()
-                      if _rc.is_identity_credential_header(k)}
+                      if security.is_identity_credential_header(k)}
             if actual == wanted:
                 return session.session_id, {
                     k: v for k, v in supplied.items()
-                    if not _rc.is_identity_credential_header(k)}
+                    if not security.is_identity_credential_header(k)}
         return None, supplied
 
     def identity_principal(self, headers: dict | None) -> str:
@@ -287,7 +298,7 @@ class TransportHealth:
     @staticmethod
     def route_key(method: str, url: str) -> tuple:
         from harness import engagement   # lazy: the one route-template normalizer
-        return ((method or "GET").upper(), _rc.ScopePolicy.origin_of(url),
+        return ((method or "GET").upper(), ScopePolicy.origin_of(url),
                 engagement.normalize_path(url))
 
     @staticmethod
@@ -296,7 +307,7 @@ class TransportHealth:
         anonymous can still answer an authenticated user (and an IDOR leg needs
         that answer), so each identity's circuit is its own."""
         principal = (session.principal_id if session is not None
-                     and _rc.ScopePolicy.origin_of(url) in session.allowed_origins else "")
+                     and ScopePolicy.origin_of(url) in session.allowed_origins else "")
         return TransportHealth.route_key(method, url) + (principal,)
 
     def record_event(self, kind: str, message: str, **detail) -> None:
@@ -314,7 +325,7 @@ class TransportHealth:
             state = self._routes.get(key)
             if state is None or not state.open:
                 return False
-            now = _rc._clock()
+            now = _clock()
             if now - state.opened_at >= cooldown:
                 state.opened_at = now
                 return False
@@ -327,7 +338,7 @@ class TransportHealth:
                 state.errors_5xx += 1
                 if (not state.saw_non_5xx and not state.open
                         and state.errors_5xx >= max(1, threshold)):
-                    state.open, state.opened_at = True, _rc._clock()
+                    state.open, state.opened_at = True, _clock()
                     if not state.reported:
                         state.reported = True
                         self._events.append({
@@ -369,6 +380,3 @@ class TransportHealth:
             return [{"route": f"{k[0]} {k[2]}", "origin": k[1], "errors_5xx": s.errors_5xx}
                     for k, s in self._routes.items() if s.open]
 
-
-# Bound last (run_context imports this module): read only at call time.
-from harness import run_context as _rc  # noqa: E402

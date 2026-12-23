@@ -1,0 +1,8 @@
+# Static checks run by CI (refactor item 16): ruff (ruff.toml), mypy (mypy.ini) and
+# tools/import_rules.py (stdlib only). Install on top of harness/requirements.lock:
+# mypy's results depend on the third-party packages it can see.
+ruff==0.17.7
+mypy==2.4.1
+types-PyYAML==6.0.12.20261206
+# test_wheel_contents builds a real wheel; without setuptools that test skips.
+setuptools==84.2.1

@@ -1,4 +1,4 @@
-"""Session token survives a password change (R11-8 b, owner decision 2026-11-19).
+"""Session token survives a password change.
 
 Oracle: for a run-owned identity (one whose login the operator declared, see
 validators/owned_login), log in and keep its token T1; change the password with
@@ -30,6 +30,7 @@ from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import effects as fx
+from .readiness import Ready, Refusal
 from .send_failures import ceiling_guardrail
 
 FINDING_CLASS = "session_after_password_change"
@@ -52,10 +53,11 @@ def query_carries_password(url: str) -> bool:
 
 def query_password_skip(validator: str, finding_class: str, **fields):
     """The policy_other skip for a password-in-query capture (nothing is sent)."""
-    return guardrails.skip(validator, finding_class,
-                           guardrails.make("policy_other", reason=QUERY_PASSWORD_REASON),
-                           f"{validator}: not tested, {QUERY_PASSWORD_REASON}; nothing was sent",
-                           **fields)
+    from .send_failures import guardrail_skip
+    return guardrail_skip(validator, finding_class,
+                          guardrails.make("policy_other", reason=QUERY_PASSWORD_REASON),
+                          f"{validator}: not tested, {QUERY_PASSWORD_REASON}; nothing was sent",
+                          **fields)
 
 
 def change_shape(exchange: HttpExchange):
@@ -83,6 +85,22 @@ def _is_class(low: str) -> bool:
 
 class PasswordChangeSessionValidator(Validator):
     name = "password_change_session"
+
+    @classmethod
+    def readiness(cls, q):
+        if q.check_id != "AV-PWCHANGE-01":
+            return None
+        if change_shape(q.exchange) is None:
+            return Refusal("unsupported", "unsupported_boundary",
+                           "needs a captured change-password request")
+        gate = getattr(q.run_context, "gate", None)
+        if gate is None or not gate.config.allow_mutating_replay or \
+                gate.mutating_headroom(None, "password_change_session")[2] < 2:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "the change and its restore need allow_mutating_replay and "
+                           "mutating_ceiling_by_check.password_change_session >= 2")
+        q.mechanism = "auth.password_change_session"
+        return Ready("password change with restore")
     finding_classes = {
         FINDING_CLASS, "session after password change", "token survives password change",
         "session survives password change", "session not revoked on password change",
@@ -106,7 +124,7 @@ class PasswordChangeSessionValidator(Validator):
                 guardrail=None):
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
-            confirmed=status == "confirmed", summary=summary, evidence=evidence,
+            summary=summary, evidence=evidence,
             raw_output=json.dumps(raw) if raw is not None else "", limitation=limitation,
             mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else (),
             guardrail=guardrail.to_dict() if guardrail else None)

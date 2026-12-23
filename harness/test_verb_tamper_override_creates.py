@@ -23,8 +23,11 @@ import httpx
 
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
-from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
 from harness.validators.verb_tamper_validator import VerbTamperValidator, _created
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 _HOST = "shop.invalid"
 _COLLECTION = f"http://{_HOST}/api/admin/things"
@@ -101,19 +104,14 @@ def _run(*, mutating=True, max_requests=60) -> RunContext:
                              gate_config={"active_enabled": True, "allow_mutating_replay": mutating})
 
 
-def _validate(api, *, run=None, exchange=None, before=None, **kwargs):
-    """Validate inside the (entered) run, or unbound under an allowing default gate."""
+def _validate(api, *, run, exchange=None, before=None, **kwargs):
+    """Validate inside the (entered) run."""
     validator = VerbTamperValidator(allowed_hosts=[_HOST], timeout=1.0, run_context=run, **kwargs)
 
     async def go():
-        if run is not None:
-            async with run:
-                if before is not None:
-                    before(run)
-                return await validator.validate(_finding(), exchange or _exchange())
-        gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True,
-                                           allowed_hosts=frozenset({_HOST})))
-        with gate_scope(gate):
+        async with run:
+            if before is not None:
+                before(run)
             return await validator.validate(_finding(), exchange or _exchange())
 
     async def transport(client, method, url, **kw):
@@ -129,7 +127,7 @@ def _posts(run):
 
 
 # unittest.TestCase is named explicitly so the static orphan-test guard collects these.
-class OverrideCreateTests(unittest.TestCase):
+class OverrideCreateTests(_RunCase, unittest.TestCase):
 
     def test_ignored_override_that_creates_is_a_negative_and_is_deleted(self):
         api, run = _Api(), _run()
@@ -248,7 +246,7 @@ class OverrideCreateTests(unittest.TestCase):
         self.assertIn("not a negative", result.summary)
 
 
-class ObservedCreateSkipTests(unittest.TestCase):
+class ObservedCreateSkipTests(_RunCase, unittest.TestCase):
     """The run already saw a POST to this path create: no override POST without a restore route."""
 
     @staticmethod
@@ -289,23 +287,11 @@ class ObservedCreateSkipTests(unittest.TestCase):
         self.assertTrue(result.summary.startswith("OBSERVATION"), result.summary)
 
 
-class NoContextCreateTests(unittest.TestCase):
-    """Unbound, the same reading and restore go through the default gate."""
-
-    def test_unbound_create_is_deleted_through_the_default_gate(self):
-        api = _Api()
-        result = _validate(api, restore_routes=(_ROUTE,))
-        self.assertEqual(result.status, "not_confirmed", result.summary)
-        self.assertNotIn("OBSERVATION", result.summary)
-        self.assertEqual(api.things, {})
-        self.assertEqual(api.methods().count("DELETE"), 3)
-
-    def test_unbound_honoured_override_keeps_the_observation(self):
-        result = _validate(_Api(honour=True))
-        self.assertTrue(result.summary.startswith("OBSERVATION"), result.summary)
+# A leg with no run sends nothing, so there is no unbound, default-gate path to
+# test here (see test_validator_no_run_guard).
 
 
-class CreatedReadingTests(unittest.TestCase):
+class CreatedReadingTests(_RunCase, unittest.TestCase):
     def test_signals(self):
         url = _COLLECTION
         strong = _created(url, 201, {}, json.dumps({"data": {"id": 5}}))
@@ -322,7 +308,7 @@ class CreatedReadingTests(unittest.TestCase):
         self.assertIsNone(_created(url, None, {}, ""))
 
 
-class WiringTests(unittest.TestCase):
+class WiringTests(_RunCase, unittest.TestCase):
     def test_registry_passes_the_declared_restore_routes(self):
         from harness import test_smoke_investigate as smoke
         from harness.validators.registry import ValidatorRegistry

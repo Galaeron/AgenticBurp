@@ -1,5 +1,5 @@
 """
-LLM-based prioritization pass over a BATCH of candidate endpoints (method,
+LLM-based prioritization pass over a SET of candidate endpoints (method,
 URL, parameter names only -- no request/response bodies), used by the
 Burp extension's "Attack Surface Map" tab (AttackSurfacePanel.java) to
 rank pre-scanned rows beyond what the local, no-LLM PathScorer heuristic
@@ -18,36 +18,13 @@ job once the analyst picks a candidate off the ranked list.
 from __future__ import annotations
 import logging
 
+from harness import prompts
 from harness.models import PrioritizeRequestItem, PrioritizeResultItem
-from harness.ollama_client import OllamaClient, OllamaError, model_stage
+from harness.ollama_client import OllamaClient, OllamaError, staged
 
 log = logging.getLogger("harness.surface_prioritizer")
 
-_SYSTEM_PROMPT = """
-You are triaging a list of HTTP endpoints (method, URL, and parameter
-names only -- no request/response bodies, no live testing) for a security
-assessment. For EACH endpoint in the input list, assign:
-- "ai_priority": one of "critical", "high", "medium", "low"
-- "ai_score": 0.0-1.0, how much this endpoint deserves early attention
-- "reasoning": one short sentence, specific to what about THIS endpoint's
-  method/URL/parameters makes it notable (or unremarkable) -- not a
-  generic restatement of its priority level.
-
-Judge purely from structure: mutating methods (POST/PUT/DELETE/PATCH),
-parameter names that suggest identifiers/IDs (likely IDOR candidates),
-auth/admin/config-shaped paths, search/filter/sort parameters (injection
-candidates), file/upload/path-shaped parameters. You have NOT seen the
-actual request or response bodies -- do not claim to know whether
-something IS vulnerable, only how worth investigating it looks.
-
-Respond with ONLY a JSON object of this exact shape, no prose outside it:
-{"results": [
-  {"index": 0, "ai_priority": "high", "ai_score": 0.8, "reasoning": "..."}
-]}
-"index" must match the 0-based position of that endpoint in the input
-list below. Include exactly one result per input endpoint, no more, no
-fewer.
-"""
+_SYSTEM_PROMPT = prompts.section("surface_prioritizer.md", "system")
 
 
 def _placeholder(item: PrioritizeRequestItem, reason: str) -> PrioritizeResultItem:
@@ -81,10 +58,9 @@ async def prioritize(
     results = [_placeholder(it, "model did not return a result for this endpoint") for it in items]
 
     try:
-        with model_stage("surface_priority"):
-            parsed = await ollama.chat_json(
-                model=model, system_prompt=_SYSTEM_PROMPT, user_prompt=user_prompt, temperature=temperature,
-            )
+        parsed = await staged(ollama, "surface_priority").chat_json(
+            model=model, system_prompt=_SYSTEM_PROMPT, user_prompt=user_prompt, temperature=temperature,
+        )
     except OllamaError as e:
         log.warning("surface prioritization call failed: %s", e)
         return [_placeholder(it, f"prioritization call failed: {e}") for it in items]

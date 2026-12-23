@@ -1,4 +1,4 @@
-"""SKL-1: the race burst is prepared before one shared release, and its dispatch is timed."""
+"""The race burst is prepared before one shared release, and its dispatch is timed."""
 import ast
 import asyncio
 import re
@@ -9,6 +9,10 @@ from unittest import mock
 from harness.models import Finding, HttpExchange
 from harness.validators import race_condition_validator as rcv
 from harness.validators.race_condition_validator import RaceConditionValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['app.test'])
 
 
 def _finding():
@@ -106,7 +110,7 @@ def _raw(result):
 
 
 def _pre_change_verdict(statuses_bodies_ok, original_status=200):
-    """The verdict logic as it stood before SKL-1, applied to a fixed response set:
+    """The plain verdict logic (no state read-back), applied to a fixed response set:
     repeated success is a lead only (no state read-back), and unanswered sends
     make the result inconclusive rather than a negative."""
     responses = [(s, b) for s, b, ok in statuses_bodies_ok if ok]
@@ -124,7 +128,7 @@ def _pre_change_verdict(statuses_bodies_ok, original_status=200):
     return "not_confirmed", False, (0.3 if repeated else 0.2)
 
 
-class RaceDispatchTests(unittest.TestCase):
+class RaceDispatchTests(_RunCase, unittest.TestCase):
     def test_no_copy_sends_before_every_copy_is_prepared_and_spread_is_recorded(self):
         result, log, executor, _ = _run(3, [], clock=_StepClock())
         # Repeated success without a state read-back stays a lead.
@@ -197,44 +201,6 @@ class RaceDispatchTests(unittest.TestCase):
                     failed = sum(1 for _, _, ok in responses if not ok)
                     self.assertIn(f"Race burst incomplete: {failed} of 4 send(s) got no response",
                                   result.summary)
-
-    def test_fallback_path_shares_one_client_sized_for_the_burst(self):
-        created = []
-
-        class _Client:
-            def __init__(self, **kwargs):
-                self.kwargs = kwargs
-                self.requests = 0
-                self.in_flight = 0
-                self.all_in = asyncio.Event()
-                created.append(self)
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc):
-                return False
-
-            async def request(self, method, url, headers=None, content=None):
-                self.requests += 1
-                self.in_flight += 1
-                if self.in_flight >= 3:
-                    self.all_in.set()
-                await asyncio.wait_for(self.all_in.wait(), timeout=2.0)
-                return SimpleNamespace(status_code=200, text="ok", headers={})
-
-        gate = _Gate(3)
-        validator = RaceConditionValidator(burst_size=3, run_context=None, clock=_StepClock())
-        with mock.patch.object(rcv.httpx, "AsyncClient", _Client), \
-                mock.patch.object(rcv, "get_default_gate", return_value=gate):
-            result = asyncio.run(validator.validate(_finding(), _exchange()))
-        self.assertEqual(result.status, "not_confirmed")
-        self.assertEqual(result.confidence, 0.3)
-        self.assertEqual(len(created), 1)
-        self.assertEqual(created[0].requests, 3)
-        limits = created[0].kwargs["limits"]
-        self.assertEqual(limits.max_connections, 3)
-        self.assertEqual(_raw(result)["dispatch"]["spread_ms"], 2.0)
 
     def test_email_pair_is_released_together_and_spread_recorded(self):
         from harness.test_race_email_validator import _Context as EmailContext

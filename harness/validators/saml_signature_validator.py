@@ -36,6 +36,7 @@ import json
 import re
 import secrets
 from datetime import datetime, timedelta
+from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from harness import guardrails, scope_lock
@@ -46,6 +47,7 @@ from harness.saml_surface import (
 )
 from . import effects as fx
 from .base import Validator, ValidationResult
+from .readiness import Ready, Refusal
 
 FINDING_CLASS = "saml_signature_bypass"
 CWE = "CWE-347"
@@ -167,6 +169,16 @@ class SamlSignatureValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.WRITES})
 
+    @classmethod
+    def readiness(cls, q):
+        if q.check_id != "WSTG-ATHN-12":
+            return None
+        status, code, reason = saml_readiness(q.exchange, q.run_context)
+        if status != "ready":
+            return Refusal(status, code, reason)
+        q.mechanism = "saml.signature_acceptance"
+        return Ready(reason)
+
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):
         self.allowed_hosts = allowed_hosts or []
@@ -178,7 +190,7 @@ class SamlSignatureValidator(Validator):
         return ((super().applies(finding, exchange) or _is_class(low))
                 and acs_post_fields(exchange) is not None)
 
-    def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
+    def claims_class(self, finding: Finding, exchange: Any = None) -> bool:
         low = (finding.vulnerability_class or "").strip().lower()
         return super().applies(finding, exchange) or _is_class(low)
 
@@ -186,7 +198,7 @@ class SamlSignatureValidator(Validator):
                 limitation="", control_outcome="", guardrail=None):
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
-            confirmed=status == "confirmed", summary=summary, evidence=evidence,
+            summary=summary, evidence=evidence,
             raw_output=json.dumps(raw) if raw is not None else "", limitation=limitation,
             control_outcome=control_outcome, guardrail=guardrail.to_dict() if guardrail else None,
             mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())

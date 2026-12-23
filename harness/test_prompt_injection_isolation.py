@@ -1,4 +1,4 @@
-"""P1-1: Prompt-injection isolation for target responses.
+"""Prompt-injection isolation for target responses.
 
 These tests cover the quarantine/fencing layer added to BaseAgent._user_prompt:
 - an adversarial response body (classic injection payload) stays confined
@@ -10,9 +10,9 @@ These tests cover the quarantine/fencing layer added to BaseAgent._user_prompt:
 - validators consume the exchange's OWN url/body structure, never a URL a
   model chose out of body text.
 
-P3-5 extends the same neutralization to the prior-context/prior-finding block
-and the retrieved/knowledge-block text, which are also interpolated inside
-the fenced region but previously went through _user_prompt unneutralized.
+The same neutralization covers the prior-context/prior-finding block and the
+retrieved/knowledge-block text, which are also interpolated inside the fenced
+region through _user_prompt.
 """
 import asyncio
 import unittest
@@ -144,7 +144,7 @@ class DelimiterBreakoutTests(unittest.TestCase):
 
 
 class PriorContextAndKnowledgeBlockFenceTests(unittest.TestCase):
-    """P3-5: prior_context (prior-finding text) and the retrieved/knowledge
+    """prior_context (prior-finding text) and the retrieved/knowledge
     block are interpolated into the fenced region just like body/headers/
     analyst_note, and must be neutralized the same way -- a prior finding
     that echoes attacker-controlled body content could otherwise smuggle a

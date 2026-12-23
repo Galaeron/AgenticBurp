@@ -1,4 +1,4 @@
-"""BusinessContextAgent -- P2-1: one bounded application-context planning pass.
+"""BusinessContextAgent -- one bounded application-context planning pass.
 
 Routing + detection elsewhere are per-exchange and class-shaped. This agent is
 the opposite: ONE pass over the whole discovered surface that answers "what is
@@ -13,7 +13,7 @@ client-trusted value flows (price/quantity/role/is_admin/id), sensitive sinks
 (payment/PII/admin/file), and RANKED chaining hypotheses linking an object/
 workflow weakness to a sink.
 
-Design constraints (P2-1, enforced by tests):
+Design constraints (enforced by tests):
   - STRUCTURE-ONLY, ANONYMIZED input by default (mirrors feature_projection.py):
     method / path template with ids collapsed to `{id}` / parameter NAMES /
     roles / response shape -- never raw bodies/values/ids. A richer projection
@@ -23,10 +23,10 @@ Design constraints (P2-1, enforced by tests):
     anonymized projection, so it performs no egress at all.
   - The ASM is hypotheses, not facts: this module NEVER sets `confirmed`, NEVER
     produces a validator-ready URL/command, and produces ZERO live sends.
-  - Every chaining hypothesis emits an evidence-ledger HYPOTHESIS event (P0-1)
+  - Every chaining hypothesis emits an evidence-ledger HYPOTHESIS event
     keyed on the hypothesis id, so a later proposed chain step is reconstructable
     to its originating hypothesis and the observed (structure-only) evidence.
-  - Treat all response/body text as untrusted (P1-1): the deterministic core
+  - Treat all response/body text as untrusted: the deterministic core
     keys only off endpoint SHAPE and parameter NAMES, never off attacker-
     controllable response prose.
 
@@ -45,9 +45,12 @@ from harness.application_semantic_model import (
 log = logging.getLogger("harness.business_context_agent")
 
 
-def enabled(config: dict | None) -> bool:
-    """Whether the business-context pass is on. DEFAULT OFF."""
-    return bool((config or {}).get("business_context", {}).get("enabled", False))
+def enabled(config) -> bool:
+    """`business_context.enabled` (config.yaml ships false). `config` is typed
+    settings, a LoadedConfig or a config dict (parsed strictly: a misspelt or
+    wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config).business_context.enabled
 
 
 # --- vocabularies (names/shapes only; no response prose) ---------------------
@@ -188,7 +191,7 @@ def _template_param_names(template: dict | None) -> set[str]:
                 names.update(str(k) for k in data.keys())
             elif isinstance(data, list) and data and isinstance(data[0], dict):
                 names.update(str(k) for k in data[0].keys())
-        except Exception:
+        except ValueError:
             pass
     else:
         # x-www-form-urlencoded or similar: names only.
@@ -259,7 +262,7 @@ class BusinessContextAgent:
                 from harness.engagement import normalize_path
                 _merge(exo.method, normalize_path(exo.url), names,
                        proj.has_resource_id, [])
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 log.debug("project_surface: skipping unprojectable exchange: %s", e)
 
         return list(by_key.values())
@@ -267,26 +270,23 @@ class BusinessContextAgent:
     # -- the build -----------------------------------------------------------
 
     def build_model(self, host, surface, exchanges=None, *, roles=None,
-                    openapi=None, cloud_reasoning: bool = False) -> ApplicationSemanticModel:
+                    openapi=None, cloud_reasoning: bool = False, run_id: str = "") -> ApplicationSemanticModel:
         """Build the ASM for `host`. `surface` is a list of SurfaceEndpoint (or
         dicts); `exchanges` optional HttpExchange (or dicts); `roles` optional
         RoleSession list (or role-name strings). Deterministic; no send, no
         confirmation. Emits a HYPOTHESIS ledger event per chaining hypothesis."""
-        # E9: the pass is deterministic today; the label keeps any model call a
-        # later change adds out of "unlabelled".
-        from harness.ollama_client import model_stage
-        with model_stage("business_context"):
-            projected = self.project_surface(surface, exchanges, cloud_reasoning=cloud_reasoning)
-            asm = ApplicationSemanticModel(host=host or "", built_from_raw=bool(cloud_reasoning))
+        # Deterministic: no model call, so nothing to attribute to an E9 stage.
+        projected = self.project_surface(surface, exchanges, cloud_reasoning=cloud_reasoning)
+        asm = ApplicationSemanticModel(host=host or "", built_from_raw=bool(cloud_reasoning))
 
-            asm.roles = self._infer_roles(projected, roles)
-            asm.business_objects = self._infer_objects(projected)
-            asm.workflows = self._infer_workflows(projected)
-            asm.value_flows = self._infer_value_flows(projected)
-            asm.sensitive_sinks = self._infer_sinks(projected)
-            asm.chaining_hypotheses = self._infer_hypotheses(asm, projected)
+        asm.roles = self._infer_roles(projected, roles)
+        asm.business_objects = self._infer_objects(projected)
+        asm.workflows = self._infer_workflows(projected)
+        asm.value_flows = self._infer_value_flows(projected)
+        asm.sensitive_sinks = self._infer_sinks(projected)
+        asm.chaining_hypotheses = self._infer_hypotheses(asm, projected)
 
-            self._emit_hypotheses(asm)
+        self._emit_hypotheses(asm, run_id)
         log.info("business_context_agent: %s -- %d roles, %d objects, %d workflows, "
                  "%d value-flows, %d sinks, %d hypotheses",
                  asm.host, len(asm.roles), len(asm.business_objects), len(asm.workflows),
@@ -450,14 +450,14 @@ class BusinessContextAgent:
         hyps.sort(key=lambda h: (-h.rank, h.id))
         return hyps
 
-    def _emit_hypotheses(self, asm: ApplicationSemanticModel) -> None:
+    def _emit_hypotheses(self, asm: ApplicationSemanticModel, run_id: str = "") -> None:
         """One evidence-ledger HYPOTHESIS event per chaining hypothesis, keyed on
         the hypothesis id, so a later proposed chain step is reconstructable to
-        its origin + the structure-only evidence it rests on (P0-1). Best-effort:
+        its origin + the structure-only evidence it rests on. Best-effort:
         a ledger hiccup must never break the planning pass."""
         try:
             from harness import evidence_ledger
-        except Exception:  # pragma: no cover
+        except ImportError:  # pragma: no cover
             return
         prov = evidence_ledger.Provenance.capture(config=self.config,
                                                   prompt_version="business_context_agent/1")
@@ -475,5 +475,5 @@ class BusinessContextAgent:
                         "host": asm.host, "confirmed": False,
                     },
                     provenance=prov, case_ref=hyp.id, ledger=self._ledger)
-            except Exception as e:  # pragma: no cover
+            except Exception as e:  # boundary: logged at debug  # pragma: no cover
                 log.debug("business_context_agent: ledger emit failed for %s: %s", hyp.id, e)

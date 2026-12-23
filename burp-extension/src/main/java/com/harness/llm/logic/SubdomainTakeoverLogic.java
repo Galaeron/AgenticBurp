@@ -1,77 +1,100 @@
 package com.harness.llm.logic;
 
+import javax.naming.Context;
+import javax.naming.NameNotFoundException;
+import javax.naming.NamingException;
+import javax.naming.directory.Attribute;
+import javax.naming.directory.DirContext;
+import javax.naming.directory.InitialDirContext;
+import java.util.ArrayList;
+import java.util.Hashtable;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.UnaryOperator;
+
 /**
- * Classification logic for subdomain_takeover_detection. Montoya-free and
- * passive -- no new request. The executor hands over the captured response's
- * status and body; this class matches them against the well-known "dangling
- * service" fingerprints third-party hosts return when a CNAME points at an
- * unclaimed resource. A fingerprint match is a lead (SUPPORTED) only:
- * the body text alone cannot show who owns the host's DNS or the
- * provider resource, so this class never confirms a takeover.
- *
- * NOTE: authored without a JDK (hazard #6); compiled/unit-run at gradle build.
+ * subdomain_takeover_detection is passive: no request to the target, no
+ * claim or registration anywhere. ValidationExecutor posts the captured
+ * answer and the host's CNAME chain resolved here by DNS; the harness matches
+ * provider fingerprints and judges.
  */
 public final class SubdomainTakeoverLogic {
 
-    public enum Verdict { CONFIRMED, SUPPORTED, REJECTED }
-
-    public record Evidence(Verdict verdict, double confidence, boolean confirmed, String summary, String detail) {}
+    /** Most CNAME hops followed. */
+    static final int MAX_HOPS = 8;
 
     private SubdomainTakeoverLogic() {}
 
-    // Distinctive strings served by unclaimed third-party resources. Matched
-    // case-insensitively; each is specific to a takeover-prone provider.
-    private static final String[][] FINGERPRINTS = {
-            {"there isn't a github pages site here", "GitHub Pages"},
-            {"no such app", "Heroku"},
-            {"nosuchbucket", "Amazon S3"},
-            {"the specified bucket does not exist", "Amazon S3"},
-            {"fastly error: unknown domain", "Fastly"},
-            {"do not know how to serve", "Fastly"},
-            {"the request could not be satisfied", "CloudFront/S3"},
-            {"herokucdn.com/error-pages/no-such-app.html", "Heroku"},
-            {"repository not found", "GitHub/Bitbucket"},
-            {"project not found", "Surge.sh"},
-            {"this domain is not configured", "Netlify/Vercel"},
-            {"backend not found", "Shopify"},
-            {"we could not find what you're looking for", "Help Scout"},
-            {"unrecognized domain", "Zendesk/Tumblr"},
-    };
+    /** A lookup's answer: the name does not exist (NXDOMAIN). */
+    public static final class NoSuchNameException extends RuntimeException {
+        public NoSuchNameException(String name) { super(name); }
+    }
 
     /**
-     * @param statusCode captured response status
-     * @param body       captured response body (may be null)
+     * A host's CNAME targets in order (the host excluded), and whether the
+     * last name queried does not exist (NXDOMAIN): a dangling chain.
      */
-    public static Evidence evaluate(int statusCode, String body) {
-        if (body == null || body.isBlank()) {
-            return new Evidence(Verdict.REJECTED, 0.6, false,
-                    "No response body to match against subdomain-takeover fingerprints.", "");
-        }
-        String low = body.toLowerCase();
-        for (String[] fp : FINGERPRINTS) {
-            if (low.contains(fp[0])) {
-                // A lead, never a confirmation: an application's own "not
-                // found" page can carry the same words (code review 02 R29).
-                // Takeover needs DNS/provider ownership evidence this passive
-                // check does not have.
-                return new Evidence(Verdict.SUPPORTED, 0.6, false,
-                        "The response body carries the '" + fp[1] + "' unclaimed-resource fingerprint -- a "
-                                + "takeover lead, not proof: an application's own not-found page can use the same "
-                                + "words. Confirming it needs DNS/provider ownership evidence: the host's CNAME "
-                                + "points at " + fp[1] + " and the target resource there is unclaimed and "
-                                + "claimable.",
-                        "provider=" + fp[1] + " status=" + statusCode);
+    public record Chain(List<String> names, boolean dangling) {}
+
+    /** The host's CNAME chain by DNS, or null when the lookup failed. */
+    public static Chain resolve(String host) {
+        return resolve(host, SubdomainTakeoverLogic::dnsCname);
+    }
+
+    /** The CNAME targets only, or null when the lookup failed. */
+    public static List<String> cnameChain(String host, UnaryOperator<String> lookup) {
+        Chain c = resolve(host, lookup);
+        return c == null ? null : c.names();
+    }
+
+    /**
+     * Follows `lookup` (name -> its CNAME target, null = none,
+     * NoSuchNameException = NXDOMAIN) from `host`, at most MAX_HOPS, stopping
+     * at a loop. Names are lowercased without the trailing dot. Null when a
+     * lookup fails otherwise. The harness's cname_chain walks the same way.
+     */
+    public static Chain resolve(String host, UnaryOperator<String> lookup) {
+        List<String> chain = new ArrayList<>();
+        if (host == null || host.isBlank()) return new Chain(chain, false);
+        String name = normalize(host);
+        try {
+            for (int hop = 0; hop < MAX_HOPS; hop++) {
+                String next = lookup.apply(name);
+                if (next == null || next.isBlank()) break;
+                next = normalize(next);
+                if (next.equals(name) || chain.contains(next)) break;
+                chain.add(next);
+                name = next;
             }
+        } catch (NoSuchNameException e) {
+            return new Chain(chain, true);
+        } catch (RuntimeException e) {
+            return null;
         }
-        // A 404 with no fingerprint isn't proof, but on a host reached via a CNAME
-        // it's worth a manual DNS check.
-        if (statusCode == 404) {
-            return new Evidence(Verdict.SUPPORTED, 0.35, false,
-                    "The endpoint returns 404 with no known takeover fingerprint -- inconclusive on its own; "
-                            + "check whether this host's CNAME points at an unclaimed provider resource.",
-                    "status=404");
+        return new Chain(chain, false);
+    }
+
+    private static String normalize(String name) {
+        String n = name.trim().toLowerCase(Locale.ROOT);
+        return n.endsWith(".") ? n.substring(0, n.length() - 1) : n;
+    }
+
+    /** One CNAME query through the JDK's DNS provider (null = no CNAME; NoSuchNameException = NXDOMAIN). */
+    static String dnsCname(String name) {
+        Hashtable<String, String> env = new Hashtable<>();
+        env.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.dns.DnsContextFactory");
+        try {
+            DirContext ctx = new InitialDirContext(env);
+            try {
+                Attribute cname = ctx.getAttributes(name, new String[]{"CNAME"}).get("CNAME");
+                return cname == null ? null : String.valueOf(cname.get());
+            } finally {
+                ctx.close();
+            }
+        } catch (NameNotFoundException e) {
+            throw new NoSuchNameException(name);
+        } catch (NamingException e) {
+            throw new IllegalStateException("DNS lookup failed for " + name + ": " + e.getMessage(), e);
         }
-        return new Evidence(Verdict.REJECTED, 0.7, false,
-                "No dangling-service fingerprint matched in the response.", "status=" + statusCode);
     }
 }

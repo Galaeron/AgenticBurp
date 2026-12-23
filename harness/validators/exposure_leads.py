@@ -42,10 +42,12 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from harness import scope_lock
 from harness.categories import canonicalize
+from harness.evidence import status_confirms
 from harness.intermediary_block import throttled
 from .base import Validator, ValidationResult
 from . import effects as fx
-from .content_exposure_validator import _LISTING, _PROM_HELP, _PROM_TYPE
+from .readiness_rules import captured_get_shape, metrics_capture
+from .content_exposure_validator import _LISTING, _SAMPLE, is_metrics_exposition
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -213,7 +215,7 @@ def parse_listing(exchange) -> list[ListedEntry]:
         parser = _Anchors()
         try:
             parser.feed(body)
-        except Exception:
+        except Exception:  # boundary: HTMLParser on hostile markup; no leads, never a negative verdict
             return []
         # Resolve as the browser does. If no link then names a child, fall back to
         # the slash form, for a page whose links assume a trailing slash.
@@ -480,22 +482,9 @@ def classify_listed_file(name: str, status, headers: dict | None, body: str) -> 
 # Metrics exposition
 # --------------------------------------------------------------------------- #
 
-_SAMPLE = re.compile(r"^([A-Za-z_:][\w:]*)(\{[^}]*\})?\s+[-+0-9.eEInfNa]+(?:\s+\d+)?\s*$", re.M)
 _LABEL = re.compile(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"')
 _VERSION_KEYS = ("version", "revision", "branch", "goversion", "go_version", "nodejs_version",
                  "runtime_version", "build", "release")
-
-
-def is_metrics_exposition(status, headers: dict | None, body: str) -> bool:
-    """A 2xx Prometheus/OpenMetrics text exposition: a `# HELP` and a `# TYPE` line,
-    or a text/plain; version=0.0.4 / openmetrics body with sample lines."""
-    if not _is_2xx(status) or not (body or "").strip() or _is_html(body):
-        return False
-    if _PROM_HELP.search(body) and _PROM_TYPE.search(body):
-        return True
-    ctype = _header(headers, "content-type").lower()
-    declared = "openmetrics" in ctype or ("text/plain" in ctype and "version=0.0.4" in ctype)
-    return declared and len(_SAMPLE.findall(body)) >= 3
 
 
 def summarize_metrics(body: str) -> dict:
@@ -592,15 +581,14 @@ class _GetLeg(Validator):
     def get_capability(self) -> str:
         return self.capability
 
-    def _result(self, finding, status, summary, *, confirmed=False, finding_class=None,
+    def _result(self, finding, status, summary, *, finding_class=None,
                 **kwargs) -> ValidationResult:
         return ValidationResult(self.name, status, finding_class or finding.vulnerability_class,
-                                confidence=kwargs.pop("confidence", 0.95 if confirmed else 0.0),
-                                confirmed=confirmed, summary=summary, **kwargs)
+                                confidence=kwargs.pop("confidence",
+                                                      0.95 if status_confirms(status) else 0.0),
+                                summary=summary, **kwargs)
 
     def _precheck(self, finding, exchange) -> ValidationResult | None:
-        if self.run_context is None:
-            return self._result(finding, "skipped", f"{self.name}: no run context to send under")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._result(finding, "skipped",
                                 f"host {urlsplit(exchange.url).hostname!r} out of scope")
@@ -649,6 +637,8 @@ def _fetch_summary(entry: ListedEntry, outcome) -> str:
 class _ListingLeg(_GetLeg):
     """Shared listing fetch: re-fetch the listing, a nonexistent sibling and the
     listed files."""
+    readiness = captured_get_shape(parse_listing, "not_a_listing",
+                                   "the captured response is not a directory listing")
 
     async def _survey(self, finding, exchange, entries):
         session_ref, headers = self._captured_identity(exchange)
@@ -733,8 +723,8 @@ class ListingExposureValidator(_ListingLeg):
         sensitive, harmless, refused, missing = [], [], [], []
         for entry, got in survey["fetched"]:
             if self._served(got, control):
-                why = classify_listed_file(entry.name, got.status, got.headers, got.body or "")
-                (sensitive.append((entry, got, why)) if why else harmless.append((entry, got)))
+                kind = classify_listed_file(entry.name, got.status, got.headers, got.body or "")
+                (sensitive.append((entry, got, kind)) if kind else harmless.append((entry, got)))
             elif got.status in _REFUSED_STATUSES:
                 refused.append((entry, got))
             else:
@@ -773,7 +763,7 @@ class ListingExposureValidator(_ListingLeg):
                 finding, "confirmed",
                 f"Directory listing {exchange.url} serves {len(sensitive)} sensitive file(s) to this "
                 f"caller: " + ", ".join(f"{e.name} ({why.label})" for e, _g, why in sensitive[:6]),
-                confirmed=True, severity=top_why.severity,
+                severity=top_why.severity,
                 evidence="; ".join(lines + notes + [control_note]) + "; file values redacted",
             ).with_artifacts(baseline=baseline, attack=top_got, controls=[control])
         fetched = [g for _e, g in survey["fetched"]]
@@ -907,7 +897,7 @@ class FilterBypassValidator(_ListingLeg):
                     finding, "confirmed",
                     f"File filter bypass: the server refuses {entry.name} by extension but serves it as "
                     f"{entry.name}{encoding}{allowed_ext} (NUL-byte encoding before an allowed extension)",
-                    confirmed=True, severity=severity,
+                    severity=severity,
                     evidence="; ".join(lines + [
                         f"positive control: {cal_entry.name}{encoding}{allowed_ext} returned the exact "
                         f"bytes of {cal_entry.name} (sha256 {_sha(cal_got.body)})",
@@ -944,6 +934,8 @@ class MetricsExposureValidator(_GetLeg):
 
     name = "metrics_exposure_validator"
     effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+    readiness = captured_get_shape(metrics_capture, "not_metrics",
+                                   "the captured response is not a metrics exposition")
     capability = "metrics_exposure"
     finding_classes = {"exposed_metrics_endpoint", "public_metrics_endpoint", "metrics_exposure",
                        "unauthenticated_metrics", "information_disclosure", "info_disclosure"}
@@ -999,7 +991,7 @@ class MetricsExposureValidator(_GetLeg):
             finding, "confirmed",
             f"Metrics endpoint {exchange.url} is exposed without authentication: a credential-free GET "
             f"returns the exposition ({summary['family_count']} metric families)",
-            confirmed=True, severity="medium",
+            severity="medium",
             evidence="; ".join(reveals + [
                 f"credential-free GET HTTP {attack.status}",
                 f"nonexistent sibling control {sibling} answered HTTP {control.status} with no exposition",
@@ -1031,6 +1023,10 @@ def direct_file_sensitivity(exchange) -> tuple[str, Sensitivity] | None:
     return (leaf, found) if found else None
 
 
+def sensitive_file_capture(exchange) -> bool:
+    return direct_file_sensitivity(exchange) is not None
+
+
 def _sensitive_file_class_matches(finding) -> bool:
     raw, canonical = _class_tokens(finding)
     tokens = ("exposure", "exposed", "disclosure", "sensitive", "backup", "confidential", "leak",
@@ -1043,6 +1039,8 @@ class SensitiveFileValidator(_GetLeg):
 
     name = "sensitive_file_validator"
     effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+    readiness = captured_get_shape(sensitive_file_capture, "not_a_sensitive_file",
+                                   "the captured response is not a sensitive file")
     capability = "sensitive_file"
     finding_classes = {"sensitive_file_exposure", "backup_file_exposure", "exposed_backup_file",
                        "exposed_file", "confidential_document_exposure", "credential_exposure",
@@ -1099,7 +1097,7 @@ class SensitiveFileValidator(_GetLeg):
             finding, "confirmed",
             f"Sensitive file {exchange.url} is served without authentication: {served.label} "
             f"({served.reason})",
-            confirmed=True, severity=served.severity,
+            severity=served.severity,
             evidence="; ".join([
                 f"{name}: {served.label} ({served.severity}) -- {served.reason}",
                 f"credential-free GET HTTP {attack.status}, {size} bytes, sha256 {_sha(attack.body or '')}",
@@ -1129,7 +1127,7 @@ class WellKnownValidator(_GetLeg):
                 or path.startswith("/.well-known/"))
 
     def claims_class(self, finding, exchange=None) -> bool:
-        """R11-1: the class half of applies(); the /.well-known/ path alone routes a
+        """The class half of applies(); the /.well-known/ path alone routes a
         finding here but its observation is never that finding's proof."""
         raw, _canonical = _class_tokens(finding)
         return (Validator.applies(self, finding, exchange)
@@ -1189,7 +1187,7 @@ class WellKnownValidator(_GetLeg):
             result = self._result(
                 finding, "confirmed",
                 f"Observation (not a vulnerability): {origin} publishes {published}",
-                confirmed=True, severity="info", evidence="; ".join(notes),
+                severity="info", evidence="; ".join(notes),
                 observation=True, mechanism_classes=("security_txt" if security else "csaf",),
             ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
         else:

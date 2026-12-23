@@ -13,6 +13,7 @@ from unittest import mock
 
 from harness import categories, cwe_ids, issues, report_generator, sarif_adapter, store
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _KNOWN = tuple(categories.CANONICAL_CATEGORIES) + tuple(categories.GROUPING_CLASSES)
 
@@ -181,10 +182,7 @@ class CallerLevelTests(unittest.TestCase):
         self._tmpdir = tempfile.TemporaryDirectory()
         self._original_db_path = store._DB_PATH
         store._DB_PATH = Path(self._tmpdir.name) / "test_harness_state.db"
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        server_module = self.server = server_of(make_app())
         from fastapi.testclient import TestClient
         self.client = TestClient(server_module.app, base_url="http://localhost", headers={
             "Authorization": f"Bearer {server_module._mutation_token()}"})

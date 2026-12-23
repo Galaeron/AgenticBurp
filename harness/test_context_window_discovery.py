@@ -1,4 +1,4 @@
-"""TOK-4: the prompt budget is seeded from the context window the model's server
+"""The prompt budget is seeded from the context window the model's server
 reports, and fails closed when none is known.
 
 Caller level: AgentManager builds the agents from the shipped config.yaml with

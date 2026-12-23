@@ -1,17 +1,15 @@
-"""RB-8 (INV-1 fix): offline regression coverage for
+"""Offline regression coverage for
 testing/blind-target-2/run_blind_eval.py.
 
-INV-1 (verified problem): the blind-eval driver ran the real orchestrator
-over curated exchanges and dumped raw findings, but never called
-harness.report_generator.generate_markdown_report -- the SOLE caller of
-harness.confirmation_gate.should_quarantine_as_lead -- so the
-`quarantine_unverified_leads` knob was a no-op on its output. The driver
-also mutated harness.store._DB_PATH at module level with no
-`if __name__ == "__main__":` guard, so it could not be imported for testing
-without running live (live Ollama, C:\\tmp DB paths).
+The blind-eval driver runs the real orchestrator over curated exchanges and
+builds its scorecard through harness.report_generator.generate_markdown_report
+-- the SOLE caller of harness.confirmation_gate.should_quarantine_as_lead --
+so the `quarantine_unverified_leads` knob applies to its output. It has no
+module-level side effects, so it can be imported for testing without a live
+run (live Ollama, C:\\tmp DB paths).
 
 This module proves, entirely offline:
-  1. The refactored driver is now import-safe (no live run on import).
+  1. The driver is import-safe (no live run on import).
   2. Its scorecard-building code actually INVOKES the quarantine gate: a
      lead-eligible finding (basis=assumed/recalled, a live-verified class,
      unconfirmed, not oracle-verified) is quarantined -- routed to leads,
@@ -107,7 +105,7 @@ def _idor_finding(basis: str) -> dict:
 
 
 def _dependency_finding() -> dict:
-    """A host-level dependency/banner-class finding (B2-3's dedup test):
+    """A host-level dependency/banner-class finding (for the dedup test):
     `known-vulnerable-dependency:*` has no confirmation leg (leg_tier ==
     "none"), so should_quarantine_as_lead never quarantines it regardless
     of basis -- it always surfaces, like the real GHA-sourced advisories
@@ -144,8 +142,7 @@ class _CannedFindingModel:
     advisory independently observed on several urls.
     `assumed_pairs`/`derived_pairs` are (method, url) tuples, matched
     against the rendered prompt's "METHOD: <m>" line as well as the url --
-    used where two exchanges share a url but differ by method (B2-3
-    CORRECTIONS items 2/3), so only the intended exchange gets a finding.
+    used where two exchanges share a url but differ by method, so only the intended exchange gets a finding.
     Checked before the url-only sets above. Every other exchange gets empty
     findings, like _SilentModel.
     """
@@ -234,14 +231,11 @@ def _isolated_store():
 
 def _test_config(runner, *, quarantine_leads=True, **overrides):
     cfg = runner.build_eval_config(fail_open_mode="curated", quarantine_leads=quarantine_leads, **overrides)
-    # Determinism / offline-safety knobs beyond RB-8's own three injected
-    # measurement knobs -- same reasoning as test_pipeline_gate.py's
-    # _gate_config(): no critique pass (a second, differently-shaped
-    # chat_json call the canned stub doesn't model), no cloud coordinator,
-    # no network-touching advisory/registry/KEV lookups. validators.active_
-    # enabled stays at config.yaml's committed default (False) unless the
-    # caller explicitly asked for cross_identity_reject.
-    cfg["critique"]["enabled"] = False
+    # Determinism / offline-safety knobs beyond the driver's own three injected
+    # measurement knobs, as in test_pipeline_gate.py's _gate_config(): no
+    # cloud coordinator, no network-touching advisory/registry/KEV lookups.
+    # validators.active_enabled stays at config.yaml's committed default
+    # (False) unless the caller explicitly asked for cross_identity_reject.
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -288,7 +282,7 @@ class ConfigInjectionTests(unittest.TestCase):
     def test_committed_config_defaults_stay_safe(self):
         # The runner's default call (quarantine off/on aside) must not have
         # silently flipped any active/mutating/discovery/oracle default --
-        # only the three RB-8 knobs this module owns are touched.
+        # only the three knobs this module owns are touched.
         with open(self.runner.HARNESS_DIR / "config.yaml") as f:
             import yaml
             committed = yaml.safe_load(f)
@@ -408,7 +402,7 @@ class ControlsCleanMetricTests(unittest.TestCase):
 
 
 class IssueLevelControlsCleanTests(unittest.TestCase):
-    """B2-3 (+CORRECTIONS): issue-level controls_clean must (a) dedup
+    """Issue-level controls_clean must (a) dedup
     duplicate findings sharing an issue key into a single issue, (b) key
     control/vuln attribution on (method, url) -- not url alone -- so a
     write-method control sharing a url with a read-method vuln is neither
@@ -423,7 +417,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.runner = _load_runner_module()
 
     def test_same_dependency_advisory_across_two_control_urls_collapses_to_one_issue(self):
-        # (item 10, renamed/re-documented) NOT a "duplicate findings on one
+        # NOT a "duplicate findings on one
         # control" case -- this proves the fingerprint MERGES the same
         # host-wide dependency/banner advisory when it is independently
         # observed on two DIFFERENT control urls (harness.issues groups
@@ -443,7 +437,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         # Raw metric counts every dirty url separately.
         self.assertEqual(len(sc["dirty_controls"]), 2, sc["dirty_controls"])
         self.assertFalse(sc["controls_clean"])
-        # Item 12: a host-wide dependency/banner finding never dirties a
+        # A host-wide dependency/banner finding never dirties a
         # specific control -- both controls stay clean at the issue level,
         # and the merged advisory shows up in host_level_issues_on_controls.
         self.assertTrue(sc["controls_clean_issue_level"], sc["per_control_drivers"])
@@ -455,7 +449,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
                                [_CLEAN_CONTROL_URL, _DIRTY_CONTROL_URL])
 
     def test_delete_control_sharing_url_with_get_vuln_stays_clean_when_only_vuln_has_finding(self):
-        # (item 2, rewritten) GET vuln vs DELETE control on the SAME url --
+        # GET vuln vs DELETE control on the SAME url --
         # not GET/GET, which would bake the old url-only bug into the test.
         # The DELETE control IS counted in the fair denominator (its
         # (method, url) pair differs from the vuln's), and stays CLEAN
@@ -483,7 +477,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertEqual(sc["per_control_drivers"], [])
 
     def test_delete_control_with_own_finding_on_shared_url_is_caught_not_hidden(self):
-        # (item 3, NEW -- hidden-FP regression guard) GET vuln exchange PLUS
+        # (hidden-FP regression guard) GET vuln exchange PLUS
         # a DELETE control that has its OWN surfaced finding on the SAME
         # url. The old url-only logic treated the shared url as "ambiguous"
         # and excluded it from the denominator entirely, silently hiding a
@@ -528,7 +522,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
                     "host_level_issues_on_controls", "n_controls_issue_level",
                     "n_controls_clean_issue_level", "n_controls_excluded_ambiguous"):
             self.assertIn(key, sc)
-        self.assertNotIn("dirty_controls_issue_level", sc)  # item 9: duplicate key removed
+        self.assertNotIn("dirty_controls_issue_level", sc)
         self.assertIsInstance(sc["per_control_drivers"], list)
         self.assertIsInstance(sc["host_level_issues_on_controls"], list)
         self.assertTrue(sc["controls_clean"])
@@ -554,7 +548,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertIn("idor", [vc.lower() for vc in sc["per_control_drivers"][0]["vulnerability_classes"]][0])
 
     def test_host_wide_finding_on_control_excluded_endpoint_scoped_finding_still_dirties(self):
-        # (item 12, NEW) A host-wide dependency/banner finding on a control
+        # A host-wide dependency/banner finding on a control
         # url must NOT mark that control dirty -- it goes into
         # host_level_issues_on_controls instead -- while an endpoint-scoped
         # finding on a (different) control url DOES dirty it, in the same run.
@@ -582,11 +576,10 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertEqual(sc["host_level_issues_on_controls"][0]["affected_instances"], [_CLEAN_CONTROL_URL])
 
     def test_mixed_case_method_still_detected_as_ambiguous_and_excluded(self):
-        # (B2-3b review fix -- case-normalization regression guard) A
+        # Case-normalization regression guard. A
         # control record method="delete" (lowercase) vs a confirmed_vuln
         # method="DELETE" (uppercase) on the SAME url -- the SAME underlying
-        # HTTP method, just recorded with inconsistent casing (the exact
-        # scenario the review's blocker names). Case-insensitive pair
+        # HTTP method, just recorded with inconsistent casing. Case-insensitive pair
         # matching must still treat this as the same (method, url) pair the
         # same-case ambiguity test above does.
         #
@@ -597,12 +590,12 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         # the vuln's OWN surfaced finding, uppercased by the downstream
         # attribution step, then matches the (separately uppercased) fair
         # set and gets wrongly counted as dirtying "the control" -- the
-        # exact hidden-FP bug B2-3b exists to prevent, reintroduced via case
+        # exact hidden-FP bug the (method, url) keying prevents, reintroduced via case
         # mismatch. Verified empirically to go RED against that
         # raw-case-then-downstream-uppercase construction and GREEN once
         # method is normalized to uppercase AT CONSTRUCTION for every set.
         #
-        # AR-3 (LOOP half) update: only the vuln's own exchange ever
+        # With exchange-level attribution, only the vuln's own exchange ever
         # produces a finding here (the control's own exchange gets none),
         # so exchange-level provenance now POSITIVELY confirms the control
         # is clean -- rather than leaving it excluded as merely ambiguous,
@@ -662,7 +655,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertEqual(sc["per_control_drivers"][0]["url"], _DIRTY_CONTROL_URL)
 
     def test_inconclusive_exchange_sharing_pair_with_control_does_not_exclude_it(self):
-        # (item 4, NEW) An 'inconclusive'-labeled exchange sharing the SAME
+        # An 'inconclusive'-labeled exchange sharing the SAME
         # (method, url) as a control must NOT remove that control from the
         # fair denominator -- only the fixed _VULN_LABELS allow-set does.
         exchanges = [
@@ -684,8 +677,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
 
 
 class ExchangeProvenanceAttributionAR3Tests(unittest.TestCase):
-    """AR-3 (LOOP half): exact finding->exchange attribution closes the
-    B2-3b follow-on -- a control sharing the SAME (method, url) as a vuln
+    """Exact finding->exchange attribution: a control sharing the SAME (method, url) as a vuln
     exchange is no longer excluded from the fair denominator as
     "ambiguous"; it is scored on its own exchange, using
     harness.store.finding_observations (not the single, dedup-collapsed
@@ -715,7 +707,7 @@ class ExchangeProvenanceAttributionAR3Tests(unittest.TestCase):
         stub = _CannedFindingModel(assumed_urls=frozenset({shared_url}))
         # quarantine off: keep the (lead-eligible) assumed-basis finding
         # surfaced so it is in play for control scoring, matching the
-        # existing shared-url B2-3 tests' own pattern.
+        # shared-url control tests' own pattern.
         cfg = _test_config(self.runner, quarantine_leads=False)
         from harness import store
         with _isolated_store() as tmp:
@@ -837,7 +829,7 @@ class ScorecardShapeTests(unittest.TestCase):
 
 
 class CrossIdentityRejectScorecardFieldTests(unittest.TestCase):
-    """B2-4(b): the scorecard must record whether the deterministic
+    """The scorecard must record whether the deterministic
     cross-identity REJECT/downgrade path (harness/orchestrator_confirm.py's
     inline block -- NOT gated by any config flag; it fires whenever an
     active `cross_identity` validator is armed and returns not_confirmed on

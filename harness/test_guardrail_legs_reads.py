@@ -25,6 +25,7 @@ import httpx
 from harness import guardrails, run_handoff
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_run import bind_run
 from harness.safety_gate import reset_default_gate
 
 MUTATING = "validators.allow_mutating_replay"
@@ -195,7 +196,9 @@ class _Server(unittest.TestCase):
 
         async def go():
             async with rc:
-                result = await asyncio.wait_for(build(rc).validate(finding, exchange), 60)
+                leg = build(rc)
+                leg.run_context = rc
+                result = await asyncio.wait_for(leg.validate(finding, exchange), 60)
             await rc.aclose()
             return result
         result = asyncio.run(go())
@@ -260,6 +263,7 @@ class LegGuardrailTests(_Server):
                     IdorReadValidator(allowed_hosts=["127.0.0.1"]),
                     SsrfValidator(allowed_hosts=["127.0.0.1"])):
             with self.subTest(leg.__class__.__name__):
+                bind_run(self, leg)
                 with patch.object(httpx.AsyncClient, "request",
                                   AsyncMock(side_effect=AssertionError("unexpected network"))):
                     result = asyncio.run(leg.validate(_finding("x"), ex))

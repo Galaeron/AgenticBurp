@@ -1,5 +1,5 @@
 """Model-client error types and the bounded transient-retry helpers (E6),
-split from ollama_client.py (ARC-9). Import these names from
+split from ollama_client.py. Import these names from
 harness.ollama_client; OllamaClient reads the retry knobs there, so a
 patched `ollama_client.MAX_TIMEOUT_RETRIES` (etc.) still takes effect.
 """
@@ -107,7 +107,7 @@ class OllamaContextTruncatedError(OllamaError):
 
 
 class OllamaCloudModelRefusedError(OllamaError):
-    """SEC-1: a call to an Ollama cloud model (`-cloud` / `:cloud` suffix) while
+    """A call to an Ollama cloud model (`-cloud` / `:cloud` suffix) while
     `ollama.allow_cloud_models` is false. Such a model runs off-host, so the
     sanitised but real exchange content in the prompt would leave the machine.
     Raised before any request is sent; a config fault, never retried and kept
@@ -117,6 +117,14 @@ class OllamaCloudModelRefusedError(OllamaError):
     def __init__(self, message: str = "", *, slots: list[dict] | None = None):
         super().__init__(message)
         self.slots = list(slots or [])
+
+
+class ModelEndpointRefusedError(OllamaCloudModelRefusedError):
+    """A model base_url that is, or resolves to, a link-local or cloud metadata
+    address (169.254.169.254, fd00:ec2::254, 100.100.100.200 ...): prompts sent
+    there would reach the host's metadata service, not a model server. Raised
+    before anything is sent; a config fault, handled wherever a cloud-model
+    refusal is (the run is refused with the reason)."""
 
 
 class OllamaPacerTimeoutError(OllamaError):
@@ -136,6 +144,7 @@ class OllamaPacerTimeoutError(OllamaError):
 BREAKER_EXCLUDED_ERRORS = (OllamaModelNotFoundError, OllamaInvalidJSONError,
                            OllamaContextTruncatedError, OllamaEmptyResponseError,
                            OllamaRateLimitedError, OllamaCloudModelRefusedError,
+                           ModelEndpointRefusedError,
                            OllamaPacerTimeoutError)
 
 
@@ -207,4 +216,3 @@ def _cancellation_requested() -> bool:
 
 
 # Bound last (ollama_client imports this module): read only at call time.
-from harness import ollama_client as _oc  # noqa: E402

@@ -1,4 +1,4 @@
-"""R05 no-I/O caller controls; no target, provider or active fixture."""
+"""Captured-only policy: no-I/O caller controls; no target, provider or active fixture."""
 import unittest
 import socket
 import tempfile
@@ -10,6 +10,7 @@ import httpx
 
 from harness.run_context import RunContext, TypedRequest
 from harness.target_request_policy import TargetRequestPolicy
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 def completed_without_await(coro):
@@ -120,6 +121,7 @@ class CapturedOnlyPolicyTests(unittest.TestCase):
 
 class CapturedAnalysisCallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_orchestrator_analyzes_supplied_response_with_zero_target_transports(self):
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         from harness import cache, store
         from harness.models import HttpExchange
         from harness.run_context import TargetTransport
@@ -139,7 +141,14 @@ class CapturedAnalysisCallerTests(unittest.IsolatedAsyncioTestCase):
                     result = await orch.analyze(exchange, force_agents=['csp'], bypass_cache=True)
                 target.assert_not_called()
                 self.assertEqual(result.dispatched_agents, ['csp'])
-                self.assertTrue(any(r.agent == 'csp' and not r.raw_error for r in result.agent_reports))
+                # Family routing (the default) runs csp inside its family's one call,
+                # labelled "family:<name>"; per-agent routing labels it "csp".
+                from harness.agent_families import DEFAULT_FAMILIES
+                csp_labels = {'csp'} | {f'family:{name}' for name, members in DEFAULT_FAMILIES.items()
+                                        if 'csp' in members}
+                self.assertTrue(any(r.agent in csp_labels and not r.raw_error
+                                    for r in result.agent_reports),
+                                [(r.agent, r.raw_error) for r in result.agent_reports])
 
     async def test_raw_discovery_captured_only_stops_before_client(self):
         from harness import scope_discovery
@@ -176,14 +185,23 @@ class CapturedAnalysisCallerTests(unittest.IsolatedAsyncioTestCase):
 class CapturedOnlyServerAdmissionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Import actual server without consuming local operator overrides.
-        original_exists = Path.exists
-        def no_local_override(path):
-            return False if path.name == 'config.local.yaml' else original_exists(path)
-        with patch.object(Path, 'exists', no_local_override), \
-             patch.dict(os.environ, {'HARNESS_BEARER_TOKEN': 'r05-fixture'}):
-            from harness import server
-        cls.server = server
+        # The actual app over the shipped config (no local operator overrides).
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        from harness import config_model, server_routes_active as active
+        from harness.server_routes_investigate import InvestigateRequest
+        from harness.testing_fixtures.server_app import endpoint, make_app, server_of
+        config = config_model.load_config(local_path=Path(__file__).parent / 'absent.local.yaml').data
+        app = make_app(config, bearer_token='r05-fixture')
+        srv = server_of(app)
+        names = ('crawl_endpoint', 'crawl_roles_endpoint', 'probe_missing_auth_endpoint', 'active_probe',
+                 'engagement_advance', 'engagement_investigate', 'engagement_run')
+        cls.server = SimpleNamespace(
+            srv=srv, orchestrator=srv.orchestrator, _require_target_fetch=srv._require_target_fetch,
+            HTTPException=HTTPException, InvestigateRequest=InvestigateRequest,
+            **{name: endpoint(app, name) for name in names},
+            **{name: getattr(active, name) for name in ('CrawlRequest', 'RoleCrawlRequest', 'MissingAuthRequest',
+                                                        'ActiveProbeRequest', 'AdvanceRequest', 'RunEngagementRequest')})
 
     def test_actual_target_fetch_endpoints_reject_before_adapters(self):
         from harness.models import HttpExchange
@@ -198,7 +216,7 @@ class CapturedOnlyServerAdmissionTests(unittest.TestCase):
             lambda: s.engagement_investigate('target.test', s.InvestigateRequest(base_url='https://target.test/'), 'Bearer r05-fixture'),
             lambda: s.engagement_run('target.test', s.RunEngagementRequest(base_url='https://target.test/', execute=True), 'Bearer r05-fixture'),
         ]
-        with patch.object(s, '_BEARER_TOKEN', 'r05-fixture'), \
+        with patch.object(s.srv, '_BEARER_TOKEN', 'r05-fixture'), \
              patch.object(s.orchestrator, 'config', {'operating_profile': 'passive-only'}), \
              patch.object(httpx, 'AsyncClient', side_effect=AssertionError('client forbidden')):
             for call in calls:

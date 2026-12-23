@@ -1,10 +1,10 @@
 """Principal-keyed access matrix: the parity, negative controls, active probe,
-readers and API inputs that the WL-02 matrix tests do not cover (X03).
+readers and API inputs that the other access-matrix tests do not cover.
 
 Ported from the 2026-10-17 dual-mode audit probe
 (reviews/2026-10-17-dual-mode-audit-opus55/evidence/role_matrix_probe.py) and
 the F2 fixture in that audit's CROSS_REQUEST_ACCEPTANCE_SPEC.md, then adapted to
-the WL-02 representation (harness.test_principal_access_matrix): principal
+the principal-keyed representation (harness.test_principal_access_matrix): principal
 cells (`by_principal`, `access_by_principal`) are authoritative and `by_role` /
 `reachable_roles` is the role view derived from them.
 
@@ -27,6 +27,7 @@ from unittest.mock import patch
 
 from harness import engagement_builder, global_throttle, role_crawl
 from harness.role_crawl import RoleSession
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _BASE = "http://shop.test/"
 _HOSTS = ["shop.test"]
@@ -354,25 +355,25 @@ class RoleCrawlApiKeepsPrincipalNamesTests(unittest.TestCase):
 
     def setUp(self):
         global_throttle.configure(0)
-        import harness.server as server_module
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
-        self.server_module = server_module
-        self._prev_hosts = server_module.orchestrator.allowed_hosts
-        server_module.orchestrator.allowed_hosts = _HOSTS
-        self._prev_active = server_module.orchestrator.validator_registry.active_enabled
-        server_module.orchestrator.validator_registry.set_active_enabled(True)
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.srv = srv
+        self._prev_hosts = srv.orchestrator.allowed_hosts
+        srv.orchestrator.allowed_hosts = _HOSTS
+        self._prev_active = srv.orchestrator.validator_registry.active_enabled
+        srv.orchestrator.validator_registry.set_active_enabled(True)
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
     def tearDown(self):
-        self.server_module.orchestrator.validator_registry.set_active_enabled(self._prev_active)
-        self.server_module.orchestrator.allowed_hosts = self._prev_hosts
+        self.srv.orchestrator.validator_registry.set_active_enabled(self._prev_active)
+        self.srv.orchestrator.allowed_hosts = self._prev_hosts
 
     def _post(self, path, roles, **extra):
         sent: list = []
         with patch("harness.crawler.crawl", _fake_crawl()), \
              patch("harness.role_crawl._probe", _fake_probe(sent)), \
-             patch("harness.server._update_engagement", lambda host, fn: None), \
+             patch.object(self.srv, "_update_engagement", lambda host, fn: None), \
              patch("harness.store.load_engagement", lambda host: None):
             resp = self.client.post(path, json={"base_url": _BASE, "roles": roles, **extra})
         self.assertEqual(resp.status_code, 200, resp.text)

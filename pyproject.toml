@@ -23,6 +23,7 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi==0.141.1",
   "uvicorn[standard]==0.52.4",
+  "dnspython==2.9.2",
   "httpx==0.28.1",
   "pydantic==2.13.5",
   "pyyaml==6.0.3",
@@ -46,8 +47,12 @@ dev = [
 
 [tool.setuptools.packages.find]
 # The import package is `harness` (distribution name stays burp-llm-harness).
-# Picks up harness + harness.agents/validators/testing_fixtures via their __init__.py.
+# Picks up harness + harness.agents/validators via their __init__.py. Tests never ship
+# (refactor item 15): the test-fixture package is excluded here, and setup.py's build_py
+# drops every `test_*` module and the test-only helpers it lists. Evaluation tooling
+# lives in the top-level `evaluation/` package, which is not part of the wheel.
 include = ["harness*"]
+exclude = ["harness.testing_fixtures*"]
 namespaces = false
 
 [tool.setuptools]
@@ -56,21 +61,12 @@ namespaces = false
 include-package-data = false
 
 [tool.setuptools.package-data]
-harness = ["config.yaml", "workflow_pack_data/*.pack.json"]
+harness = ["config.yaml"]
+# Agent prompt text (refactor item 13): harness/prompts/__init__.py loads these.
+"harness.prompts" = ["*.md", "agents/*.md"]
 
 [tool.pytest.ini_options]
 # Most tests use unittest; three pytest-native modules need a separate runner.
 # Use `python -m harness.suite full` for both plus standalone evaluation tests.
 testpaths = ["harness"]
 python_files = ["test_*.py"]
-
-[tool.ruff]
-# REV-16 (review 2026-12-12, item #16): a lint gate that holds today and blocks regressions.
-# Start with the rule sets the tree already passes; add a rule set when its violations are fixed.
-# testing/test-target is a developed-against target corpus, not harness code.
-extend-exclude = ["testing/test-target", "archive", ".test-work"]
-
-[tool.ruff.lint]
-# E9/F63/F7: syntax and statement errors; F82: undefined names (annotation-only names
-# go under `if TYPE_CHECKING:`); F811: a redefinition of an unused name.
-select = ["E9", "F63", "F7", "F82", "F811"]

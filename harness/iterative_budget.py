@@ -1,4 +1,4 @@
-"""The iterative agent's prompt history, fenced and fitted to the context window (iterative-fit).
+"""The iterative agent's prompt history, fenced and fitted to the context window.
 
 Two jobs, both for `iterative_agent._run_loop`:
 
@@ -30,7 +30,7 @@ import json
 import logging
 from dataclasses import dataclass, replace
 
-from harness import prompt_budget
+from harness import iterative_prompt, prompt_budget
 
 log = logging.getLogger("harness.iterative_agent")
 
@@ -90,7 +90,7 @@ class Unfenced:
 
 @dataclass
 class StepEntry:
-    """One step in the prompt's history (TOK-3): `text` is its harness line, `request`
+    """One step in the prompt's history: `text` is its harness line, `request`
     the request text it sent (fenced), `detail` the full response view (responses
     only) shown under `head`, and `row` (action, knob, outcome) with the payload
     `value` is what the summary table keeps once the step has left the window."""
@@ -135,7 +135,7 @@ def summary_table(entries: list[StepEntry], max_rows: int, fence=Unfenced) -> li
 
 
 def render_history(history: list, shape: Shape, fence=Unfenced) -> str:
-    """The prompt's history (TOK-3): the header lines (a callable one is built for
+    """The prompt's history: the header lines (a callable one is built for
     `shape`); steps older than the latest `shape.window` as a compact table; the latest
     steps as their lines, the latest `shape.detailed` responses among them in full
     (request and response in one fenced block), and the request text of the others in
@@ -167,9 +167,8 @@ def render_history(history: list, shape: Shape, fence=Unfenced) -> str:
 
 def prior_attempts_block(attempts: list, duplicates: int, shape: Shape, fence=Unfenced) -> str:
     """The "PRIOR ATTEMPTS (do not repeat)" block: the last `shape.prior` distinct
-    attempts that fit iterative_prompt.PRIOR_ATTEMPTS_CHARS, one harness line each with its outcome, their request text (knob, value,
-    normalised target) in one fenced block, and the count of distinct requests tried."""
-    from harness import iterative_prompt   # R13-3: a character budget as well as a count
+    attempts that fit iterative_prompt.PRIOR_ATTEMPTS_CHARS, one harness line each with
+    its outcome, their request text (knob, value, normalised target) in one fenced block, and the count of distinct requests tried."""
     shown = iterative_prompt.newest_that_fit(
         attempts, shape.prior,
         lambda a: len(a.line()) + len(cut(a.request_text(), shape.request_chars)) + 2)

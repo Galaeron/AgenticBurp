@@ -16,7 +16,7 @@ from unittest.mock import patch
 from harness.safety_gate import (
     SafetyGate, SafetyGateConfig, GatedAsyncClient, SafetyGateBlocked,
 )
-from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
+from harness.testing_fixtures.sent_probe import CountingResponder
 
 
 class _Resp:
@@ -63,17 +63,6 @@ class CountingResponderContract(unittest.TestCase):
         with patch("httpx.AsyncClient.request", responder):
             asyncio.run(scenario())
         self.assertEqual(responder.count, 0, responder.why())
-
-    def test_seed_gate_scope_arms_the_process_gate(self):
-        from harness.safety_gate import get_default_gate
-        seed_gate_scope(["t.test"])
-        gate = get_default_gate()
-        self.assertTrue(gate.config.active_enabled)
-        self.assertIn("t.test", gate.config.allowed_hosts)
-        self.assertFalse(gate.authorize(validator_name="v", method="POST",
-                                        url="http://evil.test/x").allowed)
-        self.assertTrue(gate.authorize(validator_name="v", method="POST",
-                                       url="http://t.test/x").allowed)
 
 
 if __name__ == "__main__":

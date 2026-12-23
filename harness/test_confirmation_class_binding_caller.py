@@ -23,6 +23,7 @@ from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.validators.base import ValidationResult
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 
 class _FallbackOnly:
@@ -48,7 +49,7 @@ class _FallbackOnly:
     async def validate(self, finding, exchange):
         await asyncio.sleep(0)
         cls = self._result_class or finding.vulnerability_class
-        return ValidationResult(self.name, "confirmed", cls, confirmed=True,
+        return ValidationResult(self.name, "confirmed", cls,
                                 confidence=0.9, summary=f"{cls} proof")
 
 
@@ -75,13 +76,13 @@ class _DirectAndFallback:
     async def validate(self, finding, exchange):
         await asyncio.sleep(0)
         return ValidationResult(self.name, "confirmed", self._result_class,
-                                confirmed=True, confidence=0.9, summary="fixed proof")
+                                confidence=0.9, summary="fixed proof")
 
 
 def _caller(validators):
     config = {"validators": {"enabled": True}}
     caller = ConfirmMixin()
-    caller.config = config
+    attach_settings(caller, config)
     caller.allowed_hosts = ["routing.invalid"]
     caller.validator_registry = ValidatorRegistry(config)
     caller.validator_registry.validators = validators

@@ -1,4 +1,4 @@
-"""race-unique-otc-20261201: the uniqueness race (R2, uniqueness_race) and one-time
+"""The uniqueness race (uniqueness_race) and one-time
 credential reuse (R3a TOTP codes, R3b rotated refresh tokens; one_time_credential), each
 through the real dispatch (Orchestrator._validate_findings -> validators/registry.py inside
 an entered RunContext) against owned 127.0.0.1 fixtures, each confirm with a negative.
@@ -103,7 +103,7 @@ def _finding(cls):
                    evidence="", suggested_test="", basis="derived")
 
 
-# ---------------------------------------------------------------------------------- R2
+# -------------------- uniqueness_race
 class _Users:
     """mode: "window" (check, wait, insert), "atomic" (check and insert under one lock),
     "none" (no uniqueness check at all)."""
@@ -239,7 +239,7 @@ class UniquenessRaceTests(_LegBase, unittest.TestCase):   # named for the static
             reset_default_gate()
 
 
-# --------------------------------------------------------------------------------- R3
+# -------------------- one_time_credential
 class _Auth:
     """Login with a TOTP second factor and rotating refresh tokens.
 

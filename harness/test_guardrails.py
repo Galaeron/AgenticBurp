@@ -26,6 +26,7 @@ import httpx
 import yaml
 
 from harness import guardrails, run_handoff
+from harness.validators.send_failures import guardrail_skip
 from harness.coverage_model import CHECKS_BY_ID
 from harness.models import HttpExchange
 from harness.run_context import RunContext, TypedRequest
@@ -174,7 +175,7 @@ class LedgerGuardrailTests(unittest.TestCase):
         from harness.validators.base import ValidationResult
 
         async def held(*_a):
-            return guardrails.skip("sqlmap", "sqli", guardrails.make("mutating_replay_off"))
+            return guardrail_skip("sqlmap", "sqli", guardrails.make("mutating_replay_off"))
 
         async def plain(*_a):
             return ValidationResult("sqlmap", "skipped", "sqli", summary="no parameter")
@@ -190,7 +191,7 @@ class LedgerGuardrailTests(unittest.TestCase):
 
 class SkipHelperTests(unittest.TestCase):
     def test_skip_is_untested_never_a_negative(self):
-        res = guardrails.skip("optimistic_lock", "lost update",
+        res = guardrail_skip("optimistic_lock", "lost update",
                               guardrails.make("ceiling_missing", check="optimistic_lock", required=3))
         self.assertEqual((res.status, res.confirmed, res.control_outcome), ("skipped", False, ""))
         self.assertIn("not tested", res.summary)

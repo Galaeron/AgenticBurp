@@ -1,9 +1,9 @@
-"""P1-6: EngagementPolicy tests.
+"""EngagementPolicy tests.
 
 Covers three things:
 1. Enumeration + safe defaults: on the committed harness/config.yaml, every
    active/engagement toggle the policy holds is OFF (negative control,
-   mirrors P0-4's SafeDefaultGuardTests style/intent for this new surface).
+   mirrors test_config_schema's SafeDefaultGuardTests for this surface).
 2. Parity: `EngagementPolicy.from_config` reads the exact same keys, exact
    same defaults, and exact same coercion that Orchestrator.__init__ used
    to apply inline -- for both an all-default config and one with several
@@ -31,7 +31,7 @@ def _load_committed_config() -> dict:
 
 
 # Owner-approved default-on switches -> the off-by-default drive each refines.
-# R11-10 (owner decision 2026-11-19): credential substitution for identity-bound
+# Owner decision: credential substitution for identity-bound
 # coverage cells; it acts only inside the coverage drive (coverage_drive_legs).
 _OWNER_DEFAULT_ON = {"coverage_identity_substitution": "engagement_coverage_drive"}
 
@@ -148,7 +148,7 @@ class ParityTests(unittest.TestCase):
             # Added after the refactor: the per-(endpoint, check) share of a
             # time-bound coverage drive.
             coverage_endpoint_check_share=float(eng_cfg.get("coverage_endpoint_check_share", 0.05)),
-            # R11-10 (owner decision 2026-11-19): default on.
+            # Owner decision: default on.
             coverage_identity_substitution=bool(eng_cfg.get("coverage_identity_substitution", True)),
             # Added after the refactor: coverage-drive cells in flight, one by default
             # (strictly an int, so no coercion to reproduce).
@@ -184,12 +184,12 @@ class ParityTests(unittest.TestCase):
                 "coverage_drive_cases": True,
                 "coverage_case_budget": 3,
                 "coverage_parameter_field_cap": 2,
-                "capture_review_limit": "40",
-                "capture_review_seconds": "1800",
-                "coverage_request_reserve": "1500",
-                "investigation_seconds": "3600",
-                "coverage_drive_seconds": "900",
-                "coverage_endpoint_check_share": "0.1",
+                "capture_review_limit": 40,
+                "capture_review_seconds": 1800,
+                "coverage_request_reserve": 1500,
+                "investigation_seconds": 3600,
+                "coverage_drive_seconds": 900,
+                "coverage_endpoint_check_share": 0.1,
                 "coverage_drive_workers": 4,
             },
         }
@@ -208,14 +208,20 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(policy.investigation_seconds, 3600.0)
         self.assertEqual(policy.coverage_drive_seconds, 900.0)
 
-    def test_parity_missing_engagement_section_entirely(self):
-        """engagement: (present but empty/None) must behave like the old
-        `(config.get("engagement", {}) or {}).get(...)` pattern -- not
-        raise, and fall back to defaults."""
+    def test_null_section_or_quoted_number_is_a_config_error(self):
+        """G2: the policy is built from the strict typed config. A
+        null section or a quoted number is a ConfigError (as at server startup),
+        where the old `(config.get("engagement", {}) or {}).get(...)` reads
+        silently fell back to defaults / coerced the string (negative control)."""
+        from harness.config_model import ConfigError
         config = {"engagement": None, "adaptive_respin": None, "iterative_agent": None}
-        policy = EngagementPolicy.from_config(config)
-        self.assertEqual(policy.as_dict(), self._old_inline_reads(config))
-        self.assertFalse(policy.engagement_auto_escalate)
+        self.assertFalse(self._old_inline_reads(config)["engagement_auto_escalate"])
+        with self.assertRaises(ConfigError):
+            EngagementPolicy.from_config(config)
+        quoted = {"engagement": {"capture_review_limit": "40"}}
+        self.assertEqual(self._old_inline_reads(quoted)["capture_review_limit"], 40)
+        with self.assertRaises(ConfigError):
+            EngagementPolicy.from_config(quoted)
 
 
 class ParameterFieldCapTests(unittest.TestCase):
@@ -290,12 +296,12 @@ class OverridePrecedenceTests(unittest.TestCase):
         config = _load_committed_config()
         policy = EngagementPolicy.from_config(config)
         self.assertFalse(policy.engagement_driver_execute)
-        # orchestrator.py assigns: self.engagement_driver_execute =
+        # Orchestrator._init_engagement_policy assigns: self.engagement_driver_execute =
         # self.engagement_policy.engagement_driver_execute -- verify that
         # wiring directly in source, without constructing a full
         # Orchestrator (which needs a live Ollama/store/config stack).
         import inspect
-        init_src = inspect.getsource(Orchestrator.__init__)
+        init_src = inspect.getsource(Orchestrator._init_engagement_policy)
         self.assertIn(
             "self.engagement_driver_execute = self.engagement_policy.engagement_driver_execute",
             init_src,

@@ -76,7 +76,7 @@ def _digest(path: Path) -> str:
 
 
 def _warn_on_lock_mismatch(root: Path) -> None:
-    """OPS-3: report installed packages that differ from the snapshot's own lock.
+    """Report installed packages that differ from the snapshot's own lock.
 
     Advisory: a verification run on other versions is logged, never refused (the
     caller decides whether that run is evidence). Any failure of the check is
@@ -86,7 +86,7 @@ def _warn_on_lock_mismatch(root: Path) -> None:
         lock_preflight.log_report(
             lock_preflight.check_lock(root / 'harness' / 'requirements.lock'),
             logging.getLogger(__name__))
-    except Exception as error:
+    except Exception as error:  # boundary: logged
         logging.getLogger(__name__).warning('dependency lock check skipped (%s)', error)
 
 

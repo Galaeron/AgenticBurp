@@ -1,7 +1,7 @@
 """The WSTG / PortSwigger Academy check catalog: CHECK_CATALOG (the code-defined rows), the
 caller-independent set that marks rows, and CHECKS_BY_ID.
 
-Part of the ARC-9 split of harness.coverage_model. Import these names from
+Split out of harness.coverage_model. Import these names from
 harness.coverage_model, the facade, not from this module.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "strict-transport-security", "strict_transport_security",
               "http strict transport security", "http_strict_transport_security",
           )),
-    # WG-2: CONF-12 is the natural primary row for a bare "csp" finding (it names the
+    # CONF-12 is the natural primary row for a bare "csp" finding (it names the
     # policy itself), so "csp" is one of its specific_classes; framing goes to CLNT-09.
     Check("WSTG-CONF-12", "Content Security Policy", Phase.DOMAIN,
           "csp", _always_applicable, "csp",
@@ -84,7 +84,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "trace method", "trace_method", "http trace", "http_trace", "trace enabled",
               "trace_enabled", "cross-site tracing", "cross_site_tracing", "xst",
           )),
-    # The passive security_headers adapter (main, dbb0dab7) judges this row; WG-1
+    # The passive security_headers adapter (main, dbb0dab7) judges this row
     # moved it from v4.2 CONF-02 to current CONF-14.
     Check("WSTG-CONF-14", "Security headers", Phase.DOMAIN,
           "misconfig", _always_applicable, "security_headers",
@@ -96,7 +96,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "missing security header", "missing_security_header", "x-content-type-options",
               "x_content_type_options",
           )),
-    # WG-2: the csp validator also audits framing (X-Frame-Options / CSP
+    # The csp validator also audits framing (X-Frame-Options / CSP
     # frame-ancestors); phased and scoped like its CONF-12 sibling.
     Check("WSTG-CLNT-09", "Clickjacking", Phase.DOMAIN,
           "clickjacking", _always_applicable, "csp",
@@ -107,7 +107,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "x_frame_options", "missing x-frame-options", "missing_x_frame_options",
               "frame-ancestors", "frame_ancestors", "ui redressing", "ui_redressing",
           )),
-    # WG-2: host-level like CRYP-01; the subdomain_takeover validator checks dangling
+    # host-level like CRYP-01; the subdomain_takeover validator checks dangling
     # DNS / unclaimed-service fingerprints for the engagement's hosts.
     Check("WSTG-CONF-10", "Subdomain takeover", Phase.DOMAIN,
           "subdomain_takeover", _always_applicable, "subdomain_takeover",
@@ -131,7 +131,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           )),
 
     # === ENDPOINT phase ===
-    # WG-2: ATHZ-04 is the natural primary row for a bare "idor" finding; BFLA and
+    # ATHZ-04 is the natural primary row for a bare "idor" finding; BFLA and
     # function-level wording names ATHZ-02. The tokens include coverage_tracker's
     # access-control free-text words, which resolve through specific_classes too.
     Check("WSTG-ATHZ-04", "IDOR / Broken Object-Level Authorization", Phase.ENDPOINT,
@@ -179,7 +179,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "Read the schema by introspection and query credential-named fields that need no argument",
           "GraphQL API vulnerabilities",
           specific_classes=("graphql", "graphql introspection", "graphql_introspection")),
-    # WG-2: the five rows of class "auth" have no primary row: a bare "auth" finding
+    # The five rows of class "auth" have no primary row: a bare "auth" finding
     # is attributed to none of them as CONFIRMED. Tokens come from auth_sequence's
     # finding_classes; leg_class routes the driver to the matching sub-check.
     Check("WSTG-ATHN-04", "Authentication bypass", Phase.ENDPOINT,
@@ -201,7 +201,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "password_policy",
           ),
           leg_class="weak_password"),
-    # WG-2: auth_sequence's username-enumeration and second-factor legs. Every row
+    # auth_sequence's username-enumeration and second-factor legs. Every row
     # class must canonicalize, and no canonical class or synonym names enumeration
     # or MFA, so both carry "auth" like ATHN-04/07. The coverage driver passes that
     # class to the leg, which routes bare "auth" to no check; a narrower synonym in
@@ -255,7 +255,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "Test password-reset tokens for predictability (sequential, timestamp, "
           "below-entropy-floor, or derived from a known value)",
           "Authentication vulnerabilities"),
-    # WG-2: SESS-01's deterministic check is token predictability
+    # SESS-01's deterministic check is token predictability
     # (reset_token_validator.analyze_tokens), so it confirms via reset_token, not
     # auth_sequence. That leg replays a token-issuing POST to sample tokens, so the
     # row is scoped to auth endpoints like ATHN-09, not every session-bearing one.
@@ -288,14 +288,14 @@ CHECK_CATALOG: tuple[Check, ...] = (
     Check("WSTG-SESS-03", "Session fixation", Phase.ENDPOINT,
           "session_fixation", _has_auth_endpoint, "auth_sequence",
           "Test if session tokens are regenerated after login"),
-    # Owner answer 5 (2026-12-02): a session id carried in the URL is its own finding
+    # A session id carried in the URL is its own finding
     # (CWE-598, low), not a fixation lead. auth_sequence confirms it only when the URL id
     # alone reads as the logged-in user and a made-up URL id is denied; else an observation.
     Check("WSTG-SESS-04", "Exposed session variables (session id in the URL)", Phase.ENDPOINT,
           "session_id_in_url", _carries_url_session_id, "auth_sequence",
           "Read an authenticated page carrying only the URL session id (no cookie), then the "
           "same read with a made-up URL id: the first answers as the user, the second is denied"),
-    # WG-3: auth_sequence's logout leg (session_timeout class) mints a fresh throwaway
+    # auth_sequence's logout leg (session_timeout class) mints a fresh throwaway
     # login from a captured login and never logs the operator out, so the row is
     # scoped to auth endpoints like SESS-03. Idle/absolute timeout waits have no leg; SESS-07
     # below checks only that the session token expires at all.
@@ -303,14 +303,14 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "session_timeout", _has_auth_endpoint, "auth_sequence",
           "Test whether logout invalidates the session server-side (the pre-logout "
           "cookie must stop reaching authenticated pages)"),
-    # R11-8 (b): a session JWT with no exp claim never expires. auth_sequence's expiry
+    # A session JWT with no exp claim never expires. auth_sequence's expiry
     # check decodes the tokens the run holds (the login's token, the identities'
     # credentials) and sends nothing. Its own class, so the logout row is not proved by it.
     Check("WSTG-SESS-07", "Session timeout (token expiry)", Phase.ENDPOINT,
           "session_expiry", _has_auth_endpoint, "auth_sequence",
           "Decode the session bearer JWT (the login's token, the run identities' "
           "credentials) and check that it carries an exp claim; nothing is sent"),
-    # R11-8 (b): a run-owned identity's token kept across its own password change
+    # A run-owned identity's token kept across its own password change
     # (and restored). A write: needs the mutating ceiling for this check >= 2.
     Check("AV-PWCHANGE-01", "Session token survives a password change", Phase.ENDPOINT,
           "session_after_password_change", _has_auth_endpoint, "password_change_session",
@@ -563,7 +563,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "header_injection", _accepts_input, "header_injection",
           "Inject CRLF sequences in header-reflected parameters"),
     # WSTG-SESS-05 is the current WSTG id for CSRF (was mislabelled SESS-09 --
-    # weakness #7). WG-2: the row names the registered csrf leg, which runs the
+    # weakness #7). The row names the registered csrf leg, which runs the
     # token-strip/SameSite property check. Its verdict is still retired to an
     # observation (ORACLE_RETIREMENTS.md), so a CONFIRMED CSRF needs a browser PoC;
     # the manifest keeps the manual aspect for that.
@@ -571,7 +571,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "csrf", _accepts_body, "csrf",
           "Test state-changing requests for anti-CSRF protections",
           "Cross-site request forgery (CSRF)"),
-    # WG-2 rows for registered validators that had none.
+    # Rows for registered validators that no other row covers.
     Check("WSTG-ATHZ-05", "OAuth weaknesses", Phase.ENDPOINT,
           "oauth", _has_oauth_params, "oauth",
           "Test OAuth flows for redirect_uri validation, state/PKCE and token leakage",
@@ -581,7 +581,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "Test whether the WebSocket handshake accepts a cross-origin Origin "
           "(cross-site WebSocket hijacking)",
           "WebSockets"),
-    # WG-2: "http method" (singular) is a verb_tamper_validator finding class, so it
+    # "http method" (singular) is a verb_tamper_validator finding class, so it
     # names this row; the plural "http methods" / TRACE wording names CONF-06.
     Check("WSTG-INJT-03", "HTTP verb tampering", Phase.ENDPOINT,
           "misconfig", _has_denied_role, "verb_tamper",
@@ -723,7 +723,8 @@ CHECK_CATALOG: tuple[Check, ...] = (
               ExternalRef("CWE", "CWE-90", "https://cwe.mitre.org/data/definitions/90.html",
                           "Improper Neutralization of Special Elements used in an LDAP Query "
                           "('LDAP Injection')"),
-          )),
+          ),
+          specific_classes=("ldap injection", "ldap filter injection")),
     Check("WSTG-INJT-09", "XPath injection", Phase.PARAMETER,
           "xpath_injection", _accepts_input, "query_injection",
           "Send a quote-closing `or p=p` value and an `and p!=p` value in each quote style in "
@@ -734,7 +735,8 @@ CHECK_CATALOG: tuple[Check, ...] = (
               ExternalRef("CWE", "CWE-643", "https://cwe.mitre.org/data/definitions/643.html",
                           "Improper Neutralization of Data within XPath Expressions "
                           "('XPath Injection')"),
-          )),
+          ),
+          specific_classes=("xpath injection", "xml path injection")),
     # authz-reads-20261201: a back end that reads the caller's identity from a request
     # header (X-User-Id ...) over its credential. Internal: WSTG has no sub-test for it;
     # ATHN-04 (bypassing the authentication schema) is the closest, since the header
@@ -947,7 +949,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "create_validation", "weak_create_validation", "duplicate_registration",
               "empty_required_fields", "missing_required_field_validation",
           )),
-    # R11-7 business flows (business_flow_validator): replay the run's own captured
+    # Business flows (business_flow_validator): replay the run's own captured
     # flow on a run-owned identity, read the resulting state back, restore what can be.
     Check("WSTG-BUSL-10", "Payment functionality (settlement tamper, payment skip)",
           Phase.ENDPOINT, "payment_tamper", _flow_shape("payment_tamper"), "business_flow",
@@ -1012,7 +1014,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
           )),
-    # race-unique-otc-20261201 (R2): uniqueness checked in code, not by an index. Internal
+    # Uniqueness checked in code, not by an index. Internal
     # id: BUSL-05's row id is the generic race leg's; WSTG-BUSL-05 is its external ref.
     Check("AV-RACE-UNIQUE-01", "Uniqueness race (concurrent creates with one unique value)",
           Phase.ENDPOINT, "race_condition", _has_unique_create, "uniqueness_race",
@@ -1089,7 +1091,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           )),
 )
 
-# R11-10: rows whose verdict does not depend on the caller (Check.caller_independent).
+# Rows whose verdict does not depend on the caller (Check.caller_independent).
 # Every row NOT named here is identity-bound. Kept out on purpose, though the
 # leg may look caller-blind:
 # - every WSTG-ATHZ / ATHN / SESS row, AV-EXPOSURE-* and AV-WRITE-XID / AUTHOR

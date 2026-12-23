@@ -1,7 +1,7 @@
-"""Session-fixation probes for the auth-sequence validator (ARC-9 sibling, fixation-20261201).
+"""Session-fixation probes for the auth-sequence validator.
 
 `_FixationProbesMixin` holds the fixation probes `AuthSequenceValidator._check_session_fixation`
-runs after its login: the unrotated pre-login id (R20), the old id after a rotation (F1), a
+runs after its login: the unrotated pre-login id, the old id after a rotation (F1), a
 client-chosen id presented at login (F2, session adoption) and a session id carried in the URL.
 The probes hold no send, gate, scope or control-outcome code, and never read the captured
 method (the validator passes the login method it already replays): every request goes through the
@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 import secrets
 import string
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import unquote_plus, urljoin, urlsplit, urlunsplit, quote
 
 import httpx
@@ -126,8 +126,17 @@ def _where(sid: UrlSessionId) -> str:
 class _FixationProbesMixin:
     """The fixation probes. Each returns one result through `self._fixation_outcome`."""
 
+    if TYPE_CHECKING:   # AuthSequenceValidator's own methods
+        _candidate: Any
+        _fixation_outcome: Any
+        _fixed_id_authenticates: Any
+        _headers: Any
+        _page_headers: Any
+        _send_alone: Any
+        _url_exposure_outcome: Any
+
     async def _unrotated_id_result(self, exchange, resp, fixed: dict):
-        """R20: pre-login cookie(s) the successful login kept. Confirmed only when the fixed id
+        """Pre-login cookie(s) the successful login kept. Confirmed only when the fixed id
         alone reaches an authenticated page that an anonymous request is denied (E3)."""
         names = ", ".join(sorted(fixed))
         proof, failed_control = await self._fixed_id_authenticates(exchange, resp, fixed)

@@ -1,4 +1,4 @@
-"""WL-02: the role/access matrix is keyed by principal, and object ids share one rule.
+"""The role/access matrix is keyed by principal, and object ids share one rule.
 
 X2 of the 2026-10-21 cross-request acceptance spec: two accounts with the SAME role
 (alice and bob, both `user`) plus anonymous, against an owned loopback app with
@@ -9,10 +9,10 @@ X2 of the 2026-10-21 cross-request acceptance spec: two accounts with the SAME r
   - a UUID-addressed object      GET /api/vehicles/<uuid>/location (owner-scoped);
   - an ObjectId-addressed object GET /api/files/<24 hex>     (owner-scoped).
 
-Before WL-02 the matrix was keyed by role label, so alice and bob collapsed into
-one `user` column: the vulnerable route produced no lead, and the owner-scoped
-cell read `{'user': 403}` while `reachable_roles == ['user']`. A UUID path was not
-object-scoped. These tests drive the production callers
+The matrix is keyed by principal, not role label: keyed by role, alice and bob
+would collapse into one `user` column, the vulnerable route would produce no lead,
+and the owner-scoped cell would read `{'user': 403}` while
+`reachable_roles == ['user']`. A UUID path is object-scoped. These tests drive the production callers
 (`engagement_builder.build_engagement` -> `role_crawl.crawl_roles` -> the run's
 transport -> this loopback app, and `Orchestrator.investigate_engagement`) and
 include a fault injection that collapses principals back to role labels.
@@ -443,7 +443,7 @@ class X2EngagementIngestTests(_MatrixAssertions):
 
 
 class SharedObjectIdRuleTests(unittest.TestCase):
-    """One object-id rule for matrix rows and engagement keys (WL-02 item 5)."""
+    """One object-id rule for matrix rows and engagement keys."""
 
     def test_matrix_rows_and_engagement_keys_template_the_same_segments(self):
         cases = {
@@ -493,7 +493,6 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     v = cfg.setdefault("validators", {})
     v["active_enabled"] = True
     v["allow_mutating_replay"] = False
@@ -588,8 +587,8 @@ class X2InvestigateEngagementTests(_MatrixAssertions):
         self.assertEqual(orders["reachable_principals"], ["alice"])
         self.assertEqual(orders["access_by_principal"]["bob"]["status"], 403)
         # Negative control on confirmation: the owner-scoped twins stay unconfirmed
-        # (the shared announcement's handling by the confirmation legs is WL-04's
-        # scope and is not asserted here).
+        # (the shared announcement's handling by the confirmation legs is tested
+        # elsewhere and is not asserted here).
         for path in (ORDERS, VEHICLES, FILES):
             confirmed = [f for f in self._node(result, path)["findings"]
                          if f.get("confirmed") and "idor" in (f.get("vulnerability_class") or "")]
@@ -600,7 +599,7 @@ class X2InvestigateEngagementTests(_MatrixAssertions):
                 if f.get("confirmed") and "idor" in (f.get("vulnerability_class") or "")]
 
     def test_shared_and_undeclared_objects_stay_unconfirmed_end_to_end(self):
-        """WL-02 + WL-04 together, through the engagement caller: with no ownership
+        """Principal keying and ownership declaration together, through the engagement caller: with no ownership
         declared, neither the announcement shared with every account nor the invoice
         bob can read is a confirmed IDOR. The same-role lead above is the result."""
         result = self._investigate()
@@ -615,7 +614,7 @@ class X2InvestigateEngagementTests(_MatrixAssertions):
 
         def bypass():
             return patch.object(civ.CrossIdentityValidator, "_ownership_decision",
-                                lambda self, principal, url: principals.AuthzDecision.UNAUTHORIZED)
+                                lambda self, principal, url, method="GET": principals.AuthzDecision.UNAUTHORIZED)
         result = self._investigate(faults=(bypass,))
         self.assertNotEqual(self._confirmed_idor(result, SHARED)
                             + self._confirmed_idor(result, INVOICES), [],

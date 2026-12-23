@@ -9,7 +9,7 @@ Confirmed when the endpoint returns its own `__schema` with object types. That i
 severity on its own. It is raised to high when a read-only query with no required
 argument, chosen from that schema, returns a non-empty value of a field whose name is a
 credential (password, secret, token, api key, private key). Values are never quoted.
-Accepting a batch of operations in one request is reported as evidence, not as a flaw.
+Accepting several operations in one request is reported as evidence, not as a flaw.
 """
 from __future__ import annotations
 
@@ -19,15 +19,17 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
+from harness.path_keys import GRAPHQL_PATH
 from . import effects as fx
 from .base import ValidationResult, Validator
 from .injection_targets import replay_headers
+from .readiness import Refusal
+from .routing import LabelRule
 
 INTROSPECTION = (
     "{__schema{queryType{name}mutationType{name}types{kind name fields{name "
     "args{name type{kind}defaultValue}type{kind name ofType{kind name ofType{kind name "
     "ofType{kind name}}}}}}}}")
-_PATH = re.compile(r"(?i)(?:^|/)(?:graphi?ql|gql|graph)(?:/|$)")
 _OPERATION = re.compile(r"^\s*(?:(?:query|mutation|subscription|fragment)\b[^{]*)?\{")
 _CREDENTIAL = re.compile(
     r"(?i)^(?:.*_)?(?:password|passwd|pwd|password_?hash|hashed_?password|secret|client_?secret"
@@ -47,7 +49,7 @@ def names_graphql(vulnerability_class: str | None) -> bool:
 def is_graphql_request(exchange: HttpExchange) -> bool:
     """A GraphQL-named path, or a captured `query` that is GraphQL syntax."""
     parts = urlsplit(exchange.url or "")
-    if _PATH.search(parts.path):
+    if GRAPHQL_PATH.search(parts.path):
         return True
     query = dict(parse_qsl(parts.query)).get("query", "")
     if not query:
@@ -56,8 +58,8 @@ def is_graphql_request(exchange: HttpExchange) -> bool:
         except (TypeError, ValueError):
             return False
         doc = doc[0] if isinstance(doc, list) and doc else doc
-        query = doc.get("query") if isinstance(doc, dict) else ""
-    return isinstance(query, str) and bool(_OPERATION.match(query)) and query.rstrip().endswith("}")
+        query = str(doc.get("query") or "") if isinstance(doc, dict) else ""
+    return bool(_OPERATION.match(query)) and query.rstrip().endswith("}")
 
 
 def _document(body: str | None):
@@ -129,6 +131,16 @@ class GraphqlValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
+    # The GraphQL endpoint itself (introspection); another flaw on it goes to that flaw's leg.
+    engagement_labels = LabelRule(extra=lambda label: names_graphql(label))
+
+    @classmethod
+    def readiness(cls, q):
+        if not is_graphql_request(q.exchange):
+            return Refusal("unsupported", "not_graphql", "the capture is not a GraphQL request")
+        q.mechanism = "graphql.introspection"
+        return None
+
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
@@ -157,7 +169,7 @@ class GraphqlValidator(Validator):
         case_ref = getattr(finding, "finding_id", "") or ""
 
         async def execute(request):
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             return await ctx.target_transport().execute(
                 request, capability=self.name, session_ref=session_ref, case_ref=case_ref,
                 max_redirects=0)
@@ -218,7 +230,7 @@ class GraphqlValidator(Validator):
                 evidence += " Batched operations are accepted, so a per-request rate limit does not count them."
         summary = (f"GraphQL returns stored credentials at {endpoint}: {'; '.join(leaked)}" if leaked else
                    f"GraphQL introspection is enabled at {endpoint}: the whole schema is readable")
-        result = self._result("confirmed", summary, confirmed=True, confidence=0.95,
+        result = self._result("confirmed", summary, confidence=0.95,
                               severity="high" if leaked else "low", evidence=evidence)
         result.attack_artifact_id = attack.artifact_id or ""
         if attack is not answer:

@@ -1,4 +1,4 @@
-"""R11-9: the crawler's guessed body no longer serves as the endpoint template.
+"""The crawler's guessed body no longer serves as the endpoint template.
 
 - A PUT/PATCH of one object sent only with the crawler's guess, whose GET was
   observed, gets a template body built from that read (settable fields only),
@@ -19,12 +19,16 @@ from harness.coverage_model import derive_input_cases_from_template
 from harness.engagement import EngagementState, READ_BUILT_BODY, template_body_is_read_built
 from harness.models import Finding, HttpExchange
 from harness.orchestrator_helpers import shape_precondition_legs
-from harness.role_crawl import _GENERIC_JSON_BODY
+from harness.models import GENERIC_JSON_BODY
 from harness.validators.injection_targets import guessed_body, param_targets
 from harness.validators.nosql_validator import operator_targets
 from harness.validators.sqlmap import SqlmapValidator
 from harness.validators.stored_xss_validator import StoredXssValidator
 from harness import worklist_investigator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _BASE = "http://127.0.0.1:9"
 _ITEM = "/api/Products/7"
@@ -42,7 +46,7 @@ def _get(path=_ITEM, doc=_READ, status=200):
                         response_headers={"Content-Type": "application/json"})
 
 
-def _write(body=_GENERIC_JSON_BODY, method="PUT", path=_ITEM):
+def _write(body=GENERIC_JSON_BODY, method="PUT", path=_ITEM):
     return HttpExchange(url=_BASE + path, method=method, request_body=body,
                         request_headers=dict(_AUTH, **{"Content-Type": "application/json"}),
                         response_status=400, response_body="{}")
@@ -60,7 +64,7 @@ def _seed(state, method="PUT", path="/api/Products/{id}"):
     return node, worklist_investigator._seed_exchange(_BASE, node, dict(_AUTH), "1")
 
 
-class ReadBuiltTemplateTest(unittest.TestCase):
+class ReadBuiltTemplateTest(_RunCase, unittest.TestCase):
     def test_guessed_write_with_observed_read_gets_a_read_built_template(self):
         for order in ((_get(), _write()), (_write(), _get())):
             state = _state(*order)
@@ -93,7 +97,7 @@ class ReadBuiltTemplateTest(unittest.TestCase):
         # another object's guessed capture keeps its own (guessed) body
         other = worklist_investigator._read_built_over_guess(
             dict(nodes[0]["capture"]["template"], path_ids=["8"]), ep.template)
-        self.assertEqual(other["body"], _GENERIC_JSON_BODY)
+        self.assertEqual(other["body"], GENERIC_JSON_BODY)
 
     def test_control_a_captured_body_is_never_replaced(self):
         real = '{"name": "Banana", "price": 2}'
@@ -129,7 +133,7 @@ class ReadBuiltTemplateTest(unittest.TestCase):
                     self.assertFalse(template_body_is_read_built(ep.template), label)
 
 
-class GuessedBodyIsNotParametersTest(unittest.TestCase):
+class GuessedBodyIsNotParametersTest(_RunCase, unittest.TestCase):
     def test_guessed_body_offers_no_body_target(self):
         ex = _write()
         self.assertTrue(guessed_body(ex))
@@ -148,10 +152,10 @@ class GuessedBodyIsNotParametersTest(unittest.TestCase):
 
     def test_stored_xss_does_not_plant_into_a_guess(self):
         f = Finding(vulnerability_class="stored_xss", confidence=0.5, summary="s", evidence="", suggested_test="", basis="derived")
-        self.assertFalse(StoredXssValidator().applies(f, _write()))
+        self.assertFalse(self.leg(StoredXssValidator()).applies(f, _write()))
 
     def test_sqlmap_is_not_launched_on_a_guess_without_query(self):
-        v = SqlmapValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SqlmapValidator(allowed_hosts=["127.0.0.1"]))
         f = Finding(vulnerability_class="sqli", confidence=0.5, summary="s", evidence="", suggested_test="", basis="derived")
         res = asyncio.run(v.validate(f, _write()))
         self.assertEqual(res.status, "skipped", res.summary)

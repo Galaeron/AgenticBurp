@@ -11,6 +11,10 @@ import httpx
 from harness import collaborator
 from harness.models import Finding, HttpExchange
 from harness.validators.registry import ValidatorRegistry
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['target.test', 'example.test', '127.0.0.1'])
 
 
 def free_port():
@@ -19,7 +23,7 @@ def free_port():
         return sock.getsockname()[1]
 
 
-class CallbackConfigurationTests(unittest.TestCase):
+class CallbackConfigurationTests(_RunCase, unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {k: v for k, v in os.environ.items()
                                           if not k.startswith("AGENTICVIBE_OOB_")}, clear=True)
@@ -118,7 +122,7 @@ class CallbackConfigurationTests(unittest.TestCase):
     def run_ssrf(self, callback):
         reg = self.registry({"server": {"allowed_hosts": ["target.test"]},
                              "validators": {"active_enabled": True, "ssrf": {"timeout": 0.01}}})
-        validator = reg.validators["ssrf"]
+        validator = self.leg(reg.validators["ssrf"])
         sent = []
 
         async def send(client, method, url, **kwargs):

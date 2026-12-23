@@ -65,18 +65,20 @@ class HarvestConfig:
     max_seeds: int = 60
 
     @classmethod
-    def from_capture_config(cls, capture_config: dict | None) -> "HarvestConfig":
-        raw = capture_config or {}
-        try:
-            return cls(enabled=bool(raw.get("api_harvest", False)),
-                       max_chunks=max(0, int(raw.get("api_harvest_max_chunks", 40))),
-                       max_chunk_bytes=max(0, int(raw.get("api_harvest_max_chunk_bytes",
-                                                          10_000_000))),
-                       max_probes=max(0, int(raw.get("api_harvest_max_probes", 60))),
-                       infer_required=bool(raw.get("api_harvest_infer_required", False)),
-                       max_seeds=max(0, int(raw.get("api_harvest_max_seeds", 60))))
-        except (TypeError, ValueError):
+    def from_capture_config(cls, capture_config) -> "HarvestConfig":
+        """From the driver_capture section: typed settings, a dict merged over
+        config.yaml's values, or None (off)."""
+        if capture_config is None:
             return cls()
+        if isinstance(capture_config, dict):
+            from harness import config_model
+            capture_config = config_model.typed_section("driver_capture", capture_config)
+        return cls(enabled=capture_config.api_harvest,
+                   max_chunks=max(0, capture_config.api_harvest_max_chunks),
+                   max_chunk_bytes=max(0, capture_config.api_harvest_max_chunk_bytes),
+                   max_probes=max(0, capture_config.api_harvest_max_probes),
+                   infer_required=capture_config.api_harvest_infer_required,
+                   max_seeds=max(0, capture_config.api_harvest_max_seeds))
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +204,7 @@ def _terms(expr: str, var: str, pvars: list):
     `X.p` term (the public path) is left out and X added to `pvars`. None when a
     term is anything else."""
     expr = _strip_parens(expr.strip())
-    out = []
+    out: list[tuple] = []
     for term in _split_top(expr, "+"):
         term = _strip_parens(term)
         if re.fullmatch(_STR, term):
@@ -242,7 +244,7 @@ def _webpack_files(body: str) -> list[tuple[str, str | None]]:
                 public = _unquote(pm.group(1))
                 break
         for chunk_id in ids:
-            pieces = []
+            pieces: list[str] = []
             for t in terms:
                 if t[0] == "s":
                     pieces.append(t[1])
@@ -251,10 +253,9 @@ def _webpack_files(body: str) -> list[tuple[str, str | None]]:
                 else:
                     value = t[1].get(chunk_id)
                     if value is None and not t[2]:
-                        pieces = None
                         break
                     pieces.append(value if value is not None else chunk_id)
-            if pieces:
+            else:
                 files.append(("".join(pieces), public))
     return files
 
@@ -293,7 +294,7 @@ def asset_folders(body: str, script_url: str, chunks=()) -> set[str]:
 
 
 def _vite_files(body: str) -> list[str]:
-    out = []
+    out: list[str] = []
     for m in _VITE_DEPS.finditer(body):
         arr = _STRING_ARRAY.search(body, m.end(), m.end() + 400)
         if arr is None:
@@ -788,7 +789,7 @@ async def harvest_crawl(crawl, *, start_url: str, run_context, headers: dict | N
     from harness.engagement import normalize_path
     config = HarvestConfig.from_capture_config(capture_config)
     sources = list(getattr(crawl, "scripts", None) or [])
-    exclude = set()
+    exclude: set = set()
     for _url, body in sources:
         paths, _hint = declared_views(body)
         exclude.update(normalize_path("/" + p.lstrip("/")) for p in paths)

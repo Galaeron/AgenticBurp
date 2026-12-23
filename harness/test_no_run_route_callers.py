@@ -1,4 +1,4 @@
-"""RV-G (code review 02; I05's no-run routes): the routes that fetch outside a
+"""The no-run routes: the routes that fetch outside a
 run, and the settings toggle that arms them, obey scope, credential, active-mode
 and confirmation policy.
 
@@ -6,14 +6,14 @@ Every test drives the real route through FastAPI's TestClient against owned
 loopback servers that count the requests they actually receive. 127.0.0.1 is
 in scope; 127.0.0.2 is not and stands in for any outside host.
 
-- R01: POST /settings accepts JSON booleans only. The string "false" is refused
+- POST /settings accepts JSON booleans only. The string "false" is refused
   (422) instead of arming active testing.
-- R02: /crawl, /crawl-roles and /engagement/{host}/advance own a run, so a
+- /crawl, /crawl-roles and /engagement/{host}/advance own a run, so a
   redirect out of scope is never followed and a custom credential header
   (X-Api-Key) never leaves its own origin.
-- R03: /engagement/{host}/advance sends nothing while active testing is off.
-- R07: a destructive path listed in robots.txt is not fetched.
-- R15: /probe-missing-auth confirms missing authentication only for an
+- /engagement/{host}/advance sends nothing while active testing is off.
+- a destructive path listed in robots.txt is not fetched.
+- /probe-missing-auth confirms missing authentication only for an
   endpoint declared protected whose payload an authenticated baseline also gets.
 
 Each finding has its reviewer control as a negative control and one fault
@@ -32,6 +32,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from harness import global_throttle, safety_gate, server_admission, store
+from harness.testing_fixtures.server_app import app_server
 
 _IN_SCOPE = "127.0.0.1"
 _OUTSIDE = "127.0.0.2"
@@ -103,7 +104,7 @@ class _RouteFixture(unittest.TestCase):
     """The real server module, scoped to 127.0.0.1, with an isolated store."""
 
     def setUp(self):
-        import harness.server as server
+        server = app_server(self)
         from fastapi.testclient import TestClient
         self.server = server
         self._tmp = tempfile.mkdtemp(prefix="rvg_routes_")
@@ -137,7 +138,7 @@ class _RouteFixture(unittest.TestCase):
 
 
 class SettingsStrictBooleanTests(_RouteFixture):
-    """R01. Reviewer check: validators.active_enabled="false" must not arm
+    """Reviewer check: validators.active_enabled="false" must not arm
     active mode. Control: boolean false keeps it off."""
 
     def _active(self) -> bool:
@@ -174,16 +175,18 @@ class SettingsStrictBooleanTests(_RouteFixture):
         # the checks above would report.
         import asyncio
         self.arm(False)
-        toggles = self.server._ValidatorToggles.model_construct(
+        from harness.server_routes_admin import SettingsRequest, _ValidatorToggles
+        from harness.testing_fixtures.server_app import endpoint
+        toggles = _ValidatorToggles.model_construct(
             _fields_set={"active_enabled"}, active_enabled="false")
-        request = self.server.SettingsRequest.model_construct(validators=toggles)
-        asyncio.run(self.server.update_settings(
+        request = SettingsRequest.model_construct(validators=toggles)
+        asyncio.run(endpoint(self.server.app, "update_settings")(
             request, authorization=f"Bearer {self.server._mutation_token()}"))
         self.assertTrue(self._active())
 
 
 class CrawlRedirectScopeTests(_RouteFixture):
-    """R02 on /crawl. Reviewer check: a redirect to an outside host is not
+    """Run-owned redirects on /crawl. Check: a redirect to an outside host is not
     followed and X-Api-Key is not forwarded there. Control: an in-scope
     redirect is still followed."""
 
@@ -200,7 +203,7 @@ class CrawlRedirectScopeTests(_RouteFixture):
         self.arm()
         out = self._crawl(site.origin + "/")
         self.assertEqual(outside.requests, [])
-        self.assertEqual(site.paths(), ["/", "/robots.txt"])
+        self.assertEqual(site.paths(), ["/", "/robots.txt", "/sitemap.xml"])
         self.assertEqual(site.requests[0][2].get("x-api-key"), "synthetic-key")
         self.assertTrue(any("out_of_scope" in e for e in out["errors"]), out["errors"])
 
@@ -221,8 +224,8 @@ class CrawlRedirectScopeTests(_RouteFixture):
         self.assertNotIn("x-api-key", other.requests[0][2])
 
     def test_fault_injection_crawl_without_the_run_no_longer_escapes(self):
-        """The pre-ARC-7 fault: a crawl handed no run used a raw client that followed the
-        redirect to the out-of-scope host with the credential. Its no-run branch now sends
+        """The raw-client fault: a crawl handed no run with a raw client would follow the
+        redirect to the out-of-scope host with the credential. Its no-run branch sends
         through a standalone transport (scope per hop), so the same injection stays in
         scope. Control: test_redirect_out_of_scope_is_not_contacted (the run path)."""
         from harness import crawler
@@ -241,7 +244,7 @@ class CrawlRedirectScopeTests(_RouteFixture):
 
 
 class RoleRouteRedirectScopeTests(_RouteFixture):
-    """R02 on /crawl-roles and /engagement/{host}/advance: the role crawl and its
+    """Run-owned redirects on /crawl-roles and /engagement/{host}/advance: the role crawl and its
     access-matrix probes run in the route's own run."""
 
     def _site(self):
@@ -280,7 +283,7 @@ class RoleRouteRedirectScopeTests(_RouteFixture):
         self.assertIn("/data", site.paths())
 
     def test_fault_injection_role_crawl_without_the_run_no_longer_escapes(self):
-        """As for the crawl: with no run, the role crawl's raw client is gone (ARC-7), so
+        """As for the crawl: with no run, the role crawl's raw client is gone, so
         neither its page fetches nor its access-matrix probes reach the off-scope host."""
         from harness import role_crawl
         real_crawl_roles = role_crawl.crawl_roles
@@ -299,7 +302,7 @@ class RoleRouteRedirectScopeTests(_RouteFixture):
 
 
 class AdvanceActiveModeTests(_RouteFixture):
-    """R03. Reviewer check: advance sends nothing while active testing is off.
+    """Reviewer check: advance sends nothing while active testing is off.
     Control: armed, it advances."""
 
     def _advance(self, site):
@@ -329,8 +332,8 @@ class AdvanceActiveModeTests(_RouteFixture):
     def test_fault_injection_removing_the_gate_sends(self):
         site = self._site()
         self.arm(False)
-        # ARC-1: the master switch the shared route dependency applies (single-
-        # sourced in harness.server_admission since ARC-9).
+        # The master switch the shared route dependency applies (single-
+        # sourced in harness.server_admission).
         with patch.object(server_admission, "_admit_active_traffic", lambda orchestrator: None):
             resp = self._advance(site)
         self.assertEqual(resp.status_code, 200, resp.text)
@@ -338,7 +341,7 @@ class AdvanceActiveModeTests(_RouteFixture):
 
 
 class RobotsDestructiveNavigationTests(_RouteFixture):
-    """R07. Reviewer check: /logout is skipped as a link and must also be
+    """Reviewer check: /logout is skipped as a link and must also be
     skipped when robots.txt lists it. Control: a benign robots path is fetched."""
 
     def _crawl(self, site):
@@ -385,7 +388,7 @@ class RobotsDestructiveNavigationTests(_RouteFixture):
 
 
 class MissingAuthPreconditionTests(_RouteFixture):
-    """R15. Reviewer check: a public catalogue probed with expected_protected=false
+    """Reviewer check: a public catalogue probed with expected_protected=false
     is not confirmed. Control: a denied endpoint stays negative. Positive
     control: a declared-protected endpoint that serves its authenticated payload
     anonymously is still confirmed."""
@@ -461,7 +464,7 @@ class MissingAuthPreconditionTests(_RouteFixture):
 
 
 class MissingAuthCustomHeaderTests(_RouteFixture):
-    """RV-S residual 3: the anonymous replay keeps only public headers (the set
+    """The anonymous replay keeps only public headers (the set
     `engagement.capture_identity_key` ignores), not "everything but the credential
     names the probe knows". A caller's custom identity header never reaches it,
     whether the credential rule (H1) recognises its name (X-Tenant-Session) or

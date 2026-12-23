@@ -1,4 +1,4 @@
-"""I05 batch C: external-tool processes stop when their work is cancelled or times out.
+"""External-tool processes stop when their work is cancelled or times out.
 
 Every external tool (sqlmap on the host or in a container, ffuf in a container)
 is launched through the real launch path, but the launched program is replaced by
@@ -29,10 +29,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import store, tool_runner
+from harness import store, tool_runner, tool_runner_tree
 from harness.models import Finding, HttpExchange
 from harness.run_context import CancelToken, RunContext
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.server_app import make_app, server_of, set_section
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['x', 'shop.test', 'localhost'])
 
 _FAKE_SQLMAP = "i05c-fake-sqlmap"
 _REAL_POPEN = subprocess.Popen
@@ -113,7 +118,7 @@ def _kill_pid(pid: int) -> None:
             pass
 
 
-class _ToolFixture(unittest.TestCase):
+class _ToolFixture(_RunCase, unittest.TestCase):
     """Temp dir, worker script, Popen swap, and exact-PID cleanup."""
 
     worker_env: dict = {}
@@ -275,7 +280,7 @@ class _EarlyEmptyJob:
                                         wintypes.BOOL, wintypes.DWORD]
         k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        real_resume, real_active = tool_runner._Win.resume, tool_runner._Win.active_processes
+        real_resume, real_active = tool_runner_tree.Win.resume, tool_runner_tree.Win.active_processes
         launched, stopping = [], set()
 
         def resume(proc):
@@ -302,9 +307,9 @@ class _EarlyEmptyJob:
         def active_processes(job):
             return 0 if job in stopping else real_active(job)
 
-        self._patches = [patch.object(tool_runner._Win, "resume", resume),
-                         patch.object(tool_runner._Win, "terminate_job", terminate_job),
-                         patch.object(tool_runner._Win, "active_processes", active_processes)]
+        self._patches = [patch.object(tool_runner_tree.Win, "resume", resume),
+                         patch.object(tool_runner_tree.Win, "terminate_job", terminate_job),
+                         patch.object(tool_runner_tree.Win, "active_processes", active_processes)]
         for p in self._patches:
             p.start()
         return self
@@ -319,7 +324,8 @@ class _EarlyEmptyJob:
 # --- sqlmap on the host ----------------------------------------------------------------
 class SqlmapHostLifecycleTests(_ToolFixture, unittest.TestCase):
     def _validator(self, **kw):
-        return SqlmapValidator(binary=_FAKE_SQLMAP, allowed_hosts=["shop.test"], **kw)
+        v = SqlmapValidator(binary=_FAKE_SQLMAP, allowed_hosts=["shop.test"], **kw)
+        return v if v.run_context is not None else self.leg(v)
 
     def test_timeout_leaves_no_survivor(self):
         result = asyncio.run(self._validator(timeout_seconds=2).validate(_sqli(), _exchange()))
@@ -401,14 +407,12 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         self._jobdir = tempfile.TemporaryDirectory()
         self._orig_db = store._DB_PATH
         store._DB_PATH = Path(self._jobdir.name) / "state.db"
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
-        self.server.config["runs"] = {"output_dir": self._jobdir.name,
-                                      "cache_namespace": "i05c-isolated"}
+        srv = server_of(make_app())
+        self.server = srv
+        set_section(self.server, "runs", {"output_dir": self._jobdir.name,
+                                          "cache_namespace": "i05c-isolated"})
         self.server.orchestrator.allowed_hosts = ["shop.test"]
-        # ARC-1: /investigate needs the master switch; the stubbed investigation runs
+        # /investigate needs the master switch; the stubbed investigation runs
         # only the fake sqlmap binary, so nothing reaches shop.test.
         registry = self.server.orchestrator.validator_registry
         was_active = registry.active_enabled
@@ -417,8 +421,8 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         from fastapi.testclient import TestClient
         # One event loop for every request: outside the context manager each request
         # runs on its own loop, whose teardown cancels the job's background task.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
         self.client.__enter__()
 
     def tearDown(self):
@@ -470,19 +474,19 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         self.assertTrue(removed[0][2].startswith("harness_"))
 
 
-# --- R36: no Job Object, no tool ---------------------------------------------------------
+# --- No Job Object, no tool --------------------------------------------------------------
 def _job_creation_fails():
-    return patch.object(tool_runner._Win, "create_kill_on_close_job",
+    return patch.object(tool_runner_tree.Win, "create_kill_on_close_job",
                         side_effect=OSError("synthetic job creation failure"))
 
 
 def _pid_fallback_tree():
-    class _PidFallbackTree(tool_runner._OwnedTree):
+    class _PidFallbackTree(tool_runner_tree.OwnedTree):
         """Fault: the pre-R36 fallback -- no job, so the tree is tracked by its root PID."""
 
         def attach(self, proc) -> None:
             self._proc, self.kind = proc, "pid"
-            tool_runner._Win.resume(proc)
+            tool_runner_tree.Win.resume(proc)
 
         def terminate(self) -> None:
             subprocess.run(["taskkill", "/PID", str(self._proc.pid), "/T", "/F"],
@@ -504,8 +508,8 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
         self.env.update(I05C_SLEEP="0", I05C_CHILD_SLEEP="30", I05C_WAIT_CHILD="1")
 
     def _sqlmap(self):
-        return asyncio.run(SqlmapValidator(binary=_FAKE_SQLMAP, timeout_seconds=30,
-                                           allowed_hosts=["shop.test"]).validate(_sqli(), _exchange()))
+        return asyncio.run(self.leg(SqlmapValidator(binary=_FAKE_SQLMAP, timeout_seconds=30,
+                                           allowed_hosts=["shop.test"])).validate(_sqli(), _exchange()))
 
     def test_job_failure_refuses_the_host_sqlmap_tool(self):
         with _job_creation_fails():
@@ -519,7 +523,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
         from harness import ffuf_runner
         receipt: dict = {}
         with _job_creation_fails():
-            with self.assertRaises(tool_runner.ToolContainmentUnavailable):
+            with self.assertRaises(tool_runner_tree.ToolContainmentUnavailable):
                 tool_runner.run("harness/sqlmap:test", ["-u", "http://x/"], timeout=10,
                                 receipt=receipt)
             ffuf = ffuf_runner.run_sync("http://shop.test/", timeout=10)
@@ -542,7 +546,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
 
     def test_pid_only_fallback_is_detected(self):
         """Fault injection: the old PID fallback reports not_needed while the child runs on."""
-        with _job_creation_fails(), patch.object(tool_runner, "_OwnedTree", _pid_fallback_tree()):
+        with _job_creation_fails(), patch.object(tool_runner, "OwnedTree", _pid_fallback_tree()):
             result = tool_runner.run_process([_FAKE_SQLMAP], timeout=10)
         self.assertEqual(result.cleanup, "not_needed")
         self.assertTrue(self.pids("child") and self.survivors(),
@@ -551,7 +555,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
 
 # --- fault injection --------------------------------------------------------------------
 def _root_only_tree():
-    class _RootOnlyTree(tool_runner._OwnedTree):
+    class _RootOnlyTree(tool_runner_tree.OwnedTree):
         """Fault: contain and stop only the launched process, never its descendants."""
 
         @staticmethod
@@ -573,7 +577,7 @@ def _root_only_tree():
 class LifecycleFaultInjectionTests(_ToolFixture, unittest.TestCase):
     def test_root_only_containment_is_detected(self):
         """Without tree containment, a timeout kills only the root: the child survives."""
-        with patch.object(tool_runner, "_OwnedTree", _root_only_tree()):
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
             with self.assertRaises(subprocess.TimeoutExpired):
                 tool_runner.run("harness/sqlmap:test", ["-u", "http://x/"], timeout=2)
         self.assertTrue(self.pids("child") and self.survivors(),
@@ -613,7 +617,7 @@ class LifecycleFaultInjectionTests(_ToolFixture, unittest.TestCase):
             box["survivors"] = self.survivors()
 
         with _EarlyEmptyJob(delay=3.0), \
-                patch.object(tool_runner._Win, "member_pids", return_value=[]):
+                patch.object(tool_runner_tree.Win, "member_pids", return_value=[]):
             t = threading.Thread(target=target, daemon=True)
             t.start()
             self.wait_started()

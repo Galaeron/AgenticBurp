@@ -57,8 +57,8 @@ async def after_bfla(validator, fc, exchange, idents, anon) -> ValidationResult:
         if result.guardrail is None and result.control_outcome != "control_held":
             result.guardrail = flag.to_dict()
         else:   # one guardrail per result, and a held control carries none: the handoff
-            from harness import run_handoff
-            run_handoff.note_guardrail(validator.run_context, method="GET", url=exchange.url,
+            from harness import run_changes
+            run_changes.note_guardrail(validator.run_context, method="GET", url=exchange.url,
                                        capability=LEG, guardrail=flag.to_dict())
         return result
     found, note = await _variant(validator, fc, exchange, idents, anon)
@@ -69,7 +69,7 @@ async def after_bfla(validator, fc, exchange, idents, anon) -> ValidationResult:
 
 
 async def _variant(validator, fc, exchange, idents, anon):
-    from .cross_identity_validator import _PRIVILEGED_ROLE, _not_reached
+    from .cross_identity_fields import _PRIVILEGED_ROLE, _not_reached
     tried, unsent = 0, 0
     for ident in idents[:validator.max_identities]:
         if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
@@ -80,7 +80,7 @@ async def _variant(validator, fc, exchange, idents, anon):
         async def send(extra=None, _ref=ref, _base=base):
             try:
                 probe = await validator._probe(exchange.url, {**_base, **dict(extra or {})}, _ref)
-            except Exception:
+            except Exception:  # boundary: a failed probe is no evidence for either side
                 return None
             return None if _not_reached(probe) else probe
 
@@ -107,7 +107,7 @@ async def _variant(validator, fc, exchange, idents, anon):
             name, role = ident["name"], ident.get("role", "?")
             return ValidationResult(
                 validator=validator.name, status="confirmed", finding_class=fc,
-                confidence=0.85, confirmed=True,
+                confidence=0.85, 
                 summary=(f"Broken function-level authorization via a role header: non-privileged "
                          f"identity {name!r} (role {role!r}) reached {exchange.url} with "
                          f"{header}: {value} while the same request without the header and with "

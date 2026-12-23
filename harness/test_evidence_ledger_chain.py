@@ -1,4 +1,4 @@
-"""ARC-13: the durable evidence ledger is hash-chained and verifiable, and
+"""The durable evidence ledger is hash-chained and verifiable, and
 `put_evidence_blob` asserts that what it is given was redacted. The chain lives in
 the `ledger_chain` side table (one row per event); `ledger_events` keeps its schema.
 
@@ -15,7 +15,6 @@ an operator with sqlite3 would and runs the verifier. Negative controls:
 """
 from __future__ import annotations
 
-import contextvars
 import io
 import json
 import shutil
@@ -32,7 +31,7 @@ from unittest.mock import patch
 
 import httpx
 
-from harness import data_maintenance, evidence_ledger, evidence_redaction, security, store
+from harness import data_maintenance, evidence_ledger, evidence_redaction, security, store, store_ledger, store_proofs
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext, TypedRequest
 
@@ -55,9 +54,10 @@ class _StoreCase(unittest.TestCase):
         store._DB_PATH = self._orig_db
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def emit_many(self, ref: str, count: int, *, start: int = 0) -> None:
+    def emit_many(self, ref: str, count: int, *, start: int = 0, attribution=None) -> None:
         for i in range(start, start + count):
-            EL.emit(EL.EventType.OBSERVATION, ref, f"event {i}", data={"i": i, "note": "é✓"})
+            EL.emit(EL.EventType.OBSERVATION, ref, f"event {i}", data={"i": i, "note": "é✓"},
+                    attribution=attribution)
 
     def sql(self, statement: str, params=()):
         conn = sqlite3.connect(self.db)
@@ -230,7 +230,7 @@ class TamperDetectionTests(_StoreCase):
     def test_inserted_row_with_a_valid_own_hash_still_breaks_the_chain(self):
         rows = self.sql("SELECT row_hash, seq FROM ledger_chain WHERE event_id = ?", (self.ids[1],))
         anchor_hash, anchor_seq = rows[0]
-        forged_hash = EL.ledger_row_hash(
+        forged_hash = store.ledger_row_hash(
             prev_hash=anchor_hash, seq=anchor_seq, event_id="forged-event", event_type="observation",
             finding_ref="f1", case_ref="", summary="inserted", data_json="{}", provenance_json="{}",
             engagement_id="", captured_principal_id="", created_at=7.0)
@@ -292,7 +292,9 @@ class TamperDetectionTests(_StoreCase):
         shutil.rmtree(self._tmp)
         self._tmp = tempfile.mkdtemp()
         store._DB_PATH = self.db = Path(self._tmp) / "blind.db"
-        with patch.object(EL, "ledger_row_hash", return_value="0" * 64):
+        # The writer calls the owner's name; the verifier calls the facade's.
+        with patch.object(store_ledger, "ledger_row_hash", return_value="0" * 64), \
+                patch.object(store, "ledger_row_hash", return_value="0" * 64):
             self.emit_many("f1", 5)
             self.assertTrue(self.verify()["ok"])
             ids = self.event_ids("f1")
@@ -381,15 +383,13 @@ class LegacyLedgerTests(_StoreCase):
 
 
 class ContextCloseTests(_StoreCase):
-    """OPS-5's close and wipe of one engagement's rows in a shared store
+    """The close and wipe of one engagement's rows in a shared store
     (data_maintenance.close_context / wipe_context) must take the events' chain
     rows with them and carry them into the export, so both files still verify."""
 
     def emit_as(self, engagement_id: str, ref: str, count: int, *, start: int = 0) -> None:
-        def run():
-            store.bind_engagement_context(engagement_id)
-            self.emit_many(ref, count, start=start)
-        contextvars.copy_context().run(run)
+        self.emit_many(ref, count, start=start, attribution=EL.LedgerAttribution(
+            store._engagement_partition(engagement_id)))
 
     def setUp(self):
         super().setUp()
@@ -418,7 +418,7 @@ class ContextCloseTests(_StoreCase):
         self.assertTrue(self.verify(strict=True)["ok"])
 
     def test_negative_control_close_without_the_chain_handling(self):
-        """With ledger_chain left out of the close (the ARC-13 handling removed), the
+        """With ledger_chain left out of the close (the chain handling removed), the
         export's events are unchained and the source keeps orphan chain rows."""
         export = Path(self._tmp) / "eng-A-blind.db"
         with patch.object(data_maintenance, "_LEDGER_CHAIN", "no_such_table"):
@@ -471,7 +471,7 @@ class RedactionAssertionTests(_StoreCase):
             store.put_evidence_blob(self.SECRET_BLOB, unredacted="refuse")
         self.assertNotIn("hunter2", str(caught.exception))
         self.assertIsNone(store.get_evidence_blob(digest))
-        with patch.object(store, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
+        with patch.object(store_proofs, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
             with self.assertRaises(store.UnredactedEvidenceError):
                 store.put_evidence_blob(self.SECRET_BLOB)
             self.assertTrue(store.evidence_blob_resolves(store.put_evidence_blob(b'{"ok": true}')),
@@ -549,7 +549,7 @@ class RealCallerTests(unittest.IsolatedAsyncioTestCase):
         run_context._default_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         flags_before = store.evidence_blob_redaction_status()["unredacted_flags"]
         try:
-            with patch.object(store, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
+            with patch.object(store_proofs, "EVIDENCE_BLOB_UNREDACTED_POLICY", "refuse"):
                 outcome = await run_context.target_transport().execute(
                     TypedRequest(method="POST", url="https://a.test/login?password=url-secret-111",
                                  headers={"X-Trace": "t-1"},

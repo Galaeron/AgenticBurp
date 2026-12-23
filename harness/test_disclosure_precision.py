@@ -14,10 +14,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import cache, coordinator, engagement, store
+from harness import cache, coordinator, engagement, store, telemetry
 from harness.models import HttpExchange
 from harness.orchestrator import review_captured_exchanges
 from harness.test_smoke_phase0_capture_review import _build, _disclosure_on
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _BCRYPT = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 _MD5_HEX = "0192023a7bbd73250516f069df18b500"
@@ -59,7 +60,7 @@ class DisclosurePrecisionThroughReview(unittest.TestCase):
         cls._orig_cache = cache._cache
         store._DB_PATH = Path(cls._tmp) / "state.db"
         cache.init_cache(db_path=os.path.join(cls._tmp, "cache.db"))
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         cls.state = engagement.EngagementState(host="localhost")
         captured = [
             _capture("/i18n/en.json", _I18N),
@@ -108,10 +109,10 @@ class DisclosurePrecisionThroughReview(unittest.TestCase):
 
 class DisclosurePrecisionThroughEndpoint(unittest.TestCase):
     def setUp(self):
-        import harness.server as server_module
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
     def _scan(self, body):
         r = self.client.post("/scan/confidential", json={

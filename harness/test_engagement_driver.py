@@ -1,13 +1,13 @@
 """Tests for the engagement driver (slice 4): plan + toggle-gated execute."""
 import asyncio
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from harness import store
 from harness import engagement
 from harness.engagement import EngagementState
+from harness.testing_fixtures.fake_store import temp_store
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 def _seed_state(host="shop.test"):
@@ -24,17 +24,12 @@ def _seed_state(host="shop.test"):
 class DriverPlanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import harness.server as server_module
-        cls.orch = server_module.orchestrator
+        srv = server_of(make_app())
+        cls.orch = srv.orchestrator
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.orig = store._DB_PATH
-        store._DB_PATH = Path(self.tmp.name) / "t.db"
+        self.db = temp_store(self)
 
-    def tearDown(self):
-        store._DB_PATH = self.orig
-        self.tmp.cleanup()
 
     def test_plan_empty_state(self):
         r = asyncio.run(self.orch.plan_engagement("nohost.test"))
@@ -87,7 +82,7 @@ class DriverPlanTests(unittest.TestCase):
         class _Resp:
             status_code = 200; headers = {}; text = "{}"
 
-        async def fake_request(self, method, url, **kw):  # W-16: transport uses .request
+        async def fake_request(self, method, url, **kw):  # Transport uses .request
             fetched.append(url)
             return _Resp()
 
@@ -117,7 +112,7 @@ class DriverPlanTests(unittest.TestCase):
             headers = {}
             text = '{"data":1}'
 
-        async def fake_request(self, method, url, **kw):  # W-16: transport uses .request
+        async def fake_request(self, method, url, **kw):  # Transport uses .request
             return _Resp()
 
         # analyze is heavy (real agents) -- stub it; we're testing the driver loop.
@@ -139,20 +134,15 @@ class DriverPlanTests(unittest.TestCase):
 
 class DriverEndpointTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.orig = store._DB_PATH
-        store._DB_PATH = Path(self.tmp.name) / "t.db"
-        import harness.server as server_module
-        self.server_module = server_module
+        self.db = temp_store(self)
+        srv = server_of(make_app())
+        self.srv = srv
         from fastapi.testclient import TestClient
-        # RB-1: state-changing routes require the bearer token even from
+        # state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
-    def tearDown(self):
-        store._DB_PATH = self.orig
-        self.tmp.cleanup()
 
     def test_run_endpoint_plan(self):
         store.save_engagement("shop.test", _seed_state().to_dict())
@@ -167,7 +157,7 @@ class DriverEndpointTests(unittest.TestCase):
         resp = self.client.post("/engagement/shop.test/run", json={"execute": True})
         # execute=True with no base_url has no parseable crawl target, so the
         # fail-closed active-crawl precondition refuses it with 403 before any
-        # field-level 400 -- scope/active preconditions are checked first (W-17).
+        # field-level 400 -- scope/active preconditions are checked first.
         self.assertEqual(resp.status_code, 403)
 
 

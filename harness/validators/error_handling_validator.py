@@ -140,6 +140,6 @@ class ErrorHandlingValidator(Validator):
             return ValidationResult(self.name, "not_confirmed", finding.vulnerability_class,
                                     confidence=0.9, summary=f"WSTG-ERRH-01 held: {audit['reason']}")
         return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                confidence=0.95, confirmed=True, severity=audit["severity"],
+                                confidence=0.95, severity=audit["severity"],
                                 summary=f"WSTG-ERRH-01 fails on {target}: {audit['reason']}",
                                 evidence="; ".join(f"{name}: {snippet}" for name, _, snippet in audit["matches"]))

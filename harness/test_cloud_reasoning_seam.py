@@ -7,28 +7,42 @@ import unittest
 
 from harness import coordinator
 import harness.orchestrator as orch_mod
+from harness.config_model import attach_settings, typed_section
+
+
+def _coord(**kw):
+    return typed_section("coordinator", _cfg(**kw)["coordinator"])
 
 
 def _cfg(cloud_reasoning=False, cloud_model="cloud-frontier", model="qwen3:8b"):
-    coord = {"model": model, "cloud_reasoning": cloud_reasoning}
-    if cloud_model is not None:
-        coord["cloud_model"] = cloud_model
-    return {"coordinator": coord}
+    return {"coordinator": {"model": model, "cloud_reasoning": cloud_reasoning,
+                            "cloud_model": cloud_model}}
 
 
 class ReasoningModelTests(unittest.TestCase):
     def test_default_off_uses_local(self):
-        self.assertEqual(coordinator.reasoning_model(_cfg(cloud_reasoning=False)), "qwen3:8b")
+        self.assertEqual(coordinator.reasoning_model(_coord(cloud_reasoning=False)), "qwen3:8b")
 
     def test_enabled_with_cloud_model_uses_cloud(self):
-        self.assertEqual(coordinator.reasoning_model(_cfg(cloud_reasoning=True)), "cloud-frontier")
+        self.assertEqual(coordinator.reasoning_model(_coord(cloud_reasoning=True)), "cloud-frontier")
 
-    def test_enabled_without_cloud_model_falls_back_to_local(self):
-        self.assertEqual(
-            coordinator.reasoning_model(_cfg(cloud_reasoning=True, cloud_model=None)), "qwen3:8b")
+    def test_enabled_without_cloud_model_is_refused(self):
+        # The dict is parsed strictly, and config_schema refuses the
+        # seam on with no cloud model (it used to fall back to the local model).
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            _coord(cloud_reasoning=True, cloud_model="")
 
-    def test_missing_coordinator_block_is_empty(self):
-        self.assertEqual(coordinator.reasoning_model({}), "")
+    def test_missing_coordinator_block_uses_config_yaml(self):
+        # An omitted section takes config.yaml's values (seam off).
+        from harness.config_model import shipped_config
+        self.assertEqual(coordinator.reasoning_model(typed_section("coordinator")),
+                         shipped_config()["coordinator"]["model"])
+
+    def test_misspelt_coordinator_key_is_refused(self):
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            typed_section("coordinator", {"cloud_reasoninng": True})
 
 
 class OrchestratorSeamTests(unittest.TestCase):
@@ -36,7 +50,7 @@ class OrchestratorSeamTests(unittest.TestCase):
         # object.__new__ avoids the heavy 36-agent init; reasoning_model/toggle
         # only need self.config.
         o = object.__new__(orch_mod.Orchestrator)
-        o.config = _cfg(cloud_reasoning=False)
+        attach_settings(o, _cfg(cloud_reasoning=False))
         return o
 
     def test_reasoning_model_reflects_config(self):
@@ -58,7 +72,8 @@ class OrchestratorSeamTests(unittest.TestCase):
         o = self._orch()
         o.set_cloud_reasoning(True)
         self.assertTrue(o.config["coordinator"]["cloud_reasoning"])
-        self.assertEqual(coordinator.reasoning_model(o.config), "cloud-frontier")
+        self.assertTrue(o.settings.coordinator.cloud_reasoning)  # and on the typed view
+        self.assertEqual(coordinator.reasoning_model(o.settings.coordinator), "cloud-frontier")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """
 reconcile_benchmark.py -- read-only benchmark reconciliation + config-drift
-manifest (PR-6, BP-3).
+manifest.
 
 The 2026-09-23 five-app benchmark (`reviews/2026-09-23/benchmark/`) is
 committed, historical evidence -- this module never re-runs a model, never
@@ -37,9 +37,9 @@ the explicit `UNAVAILABLE` sentinel with a reason unless both (a) a
 corpus AND (b) the saved run is in `eval_adapter.build_eval_artifact`'s
 shape (`stages`/`attribution`) so `eval_adapter.rescore_saved_run` can be
 called honestly instead of faked. None of the five 2026-09-23 artifacts are
-in that shape (they predate PR-5's shared adapter -- see eval_adapter.py's
+in that shape (they predate the shared adapter -- see eval_adapter.py's
 own "Follow-on" note), so today this always resolves to `UNAVAILABLE`; the
-plumbing exists so a future PR-5-shaped saved run is rescorable without
+plumbing exists so a future adapter-shaped saved run is rescorable without
 touching this module again.
 
 Never reads `*ANSWER_KEY*` or a blind target's `app.py`. Offline,
@@ -89,7 +89,7 @@ CORPUS_SOURCES: dict[str, str] = {
 # so a future corpus added to CORPUS_SOURCES is classified automatically.
 
 # Each corpus's scoring CONTROL UNIT and coverage semantics -- documented,
-# not recomputed (BP-3's "document each corpus's control unit" requirement).
+# not recomputed (each corpus's control unit is documented, by requirement).
 CONTROL_UNITS: dict[str, dict[str, str]] = {
     "pixelmart": {
         "control_unit": "exchange",

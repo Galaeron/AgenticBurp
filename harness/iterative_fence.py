@@ -1,4 +1,4 @@
-"""The iterative agent's untrusted-data fence (ARTEX pass 2, iterative-fence).
+"""The iterative agent's untrusted-data fence.
 
 The passive agents enclose target-controlled text between two copies of a random
 nonce marker and defang fence-shaped tokens inside it (agents/base_agent.py:

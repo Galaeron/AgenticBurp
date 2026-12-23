@@ -1,12 +1,12 @@
-"""orchestrator_chain.py -- ChainMixin mixin for Orchestrator (W-15 decomposition).
+"""orchestrator_chain.py -- ChainMixin mixin for Orchestrator.
 
 The graph-driven engagement loop: plan/run_engagement, auto-escalation,
 credential-grant checks, and the investigate_engagement driver.
 
-ARC-9: investigate_engagement's body is six stage methods in the five
-orchestrator_chain_{discovery,legs,worklist,coverage,finish}.py mixins, sharing one
-`EngagementRun`; the helpers they use are in orchestrator_chain_support.py. `self` state is
-initialised in Orchestrator.__init__ and resolved across mixins via the MRO.
+investigate_engagement's body is six stage methods in the five
+orchestrator_chain_{discovery,legs,worklist,coverage,finish}.py mixins; each takes the typed
+outputs it reads and returns its own (orchestrator_chain_stages.py); the helpers they use
+are in orchestrator_chain_support.py. `self` state is initialised in Orchestrator.__init__ and resolved across mixins via the MRO.
 """
 from __future__ import annotations
 
@@ -18,24 +18,24 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
+# Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness import run_context as _run_context_mod
-from harness import global_throttle, identity_headers, review_overlap, scope_discovery, store
+from harness import global_throttle, identity_headers, run_queue, scope_discovery, store
 from harness.models import HttpExchange
 from harness.orchestrator_chain_coverage import ChainCoverageMixin
 from harness.orchestrator_chain_discovery import ChainDiscoveryMixin
 from harness.orchestrator_chain_finish import ChainFinishMixin
 from harness.orchestrator_chain_legs import ChainLegsMixin
+from harness.orchestrator_chain_stages import EngagementArgs
 from harness.orchestrator_chain_support import (
-    EngagementRun,
     _driver_scope,
     _invalidated_headers,
     _responses_materially_same,
 )
 from harness.orchestrator_chain_worklist import ChainWorklistMixin
 from harness.orchestrator_helpers import log, per_run_gate_config
-# W-16: the single TargetTransport. Imported by name (not as the module) because
+# The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
@@ -112,7 +112,8 @@ class ChainMixin(
                 "budget": plan.get("total_budget"), "executed": False}
 
     async def run_engagement(self, host: str, base_url: str, *, max_targets: int = 5,
-                             max_rounds: int = 3, execute: bool = False) -> dict:
+                             max_rounds: int = 3, execute: bool = False,
+                             run_context=None) -> dict:
         """The planner-executor RE-PLANNING LOOP (VulnBot Plan-Session /
         Task-Session / Summarizer). Each round: PLAN from the current fused
         worklist (governor-budgeted), EXECUTE the funded GET targets (fetch +
@@ -124,11 +125,11 @@ class ChainMixin(
         Plan-only unless `execute` is asked AND engagement.driver_execute is
         enabled in config (double-gated -- never tests automatically).
 
-        WL-12 (E40): an executing call owns ONE run for all its rounds (or borrows
-        the run that already encloses it). Every target GET and every page
+        An executing call owns ONE run for all its rounds (or borrows
+        the `run_context` it is given). Every target GET and every page
         analysis (which borrows the run instead of creating its own) spends that
         run's single request ceiling under its scope, gate, TLS policy and
-        cancellation. The owned run mirrors the RV-G route run
+        cancellation. The owned run mirrors the crawl route's run
         (server._crawl_route_run): runs.max_requests -- falling back to the
         standalone-analysis ceiling, analyze.max_requests (1000), so the call is
         never unbounded -- runs.request_timeout_seconds, the live validator gate
@@ -143,26 +144,11 @@ class ChainMixin(
             plan["note"] = "execution refused: engagement.driver_execute is disabled in config.yaml"
             return plan
 
-        driver_ceiling = (self.config.get("engagement", {}) or {}).get("driver_max_requests")
+        driver_ceiling = self.settings.engagement.driver_max_requests
         if driver_ceiling is not None and (type(driver_ceiling) is not int or driver_ceiling < 0):
             raise ValueError("engagement.driver_max_requests must be a nonnegative integer")
-        enclosing = _run_context_mod.current_run_context()
-        owned = None
-        if enclosing is None:
-            cfg = self.config if isinstance(self.config, dict) else {}
-            runs_cfg = cfg.get("runs", {}) or {}
-            ceiling = runs_cfg.get("max_requests")
-            if ceiling is None:
-                ceiling = (cfg.get("analyze", {}) or {}).get("max_requests")
-            ceiling = 1000 if ceiling is None else ceiling
-            if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
-                raise ValueError("the engagement run ceiling (runs.max_requests, else "
-                                 "analyze.max_requests) must be a nonnegative integer")
-            owned = _run_context_mod.RunContext.create(
-                allowed_hosts=self.allowed_hosts, config=cfg, max_requests=ceiling,
-                gate_config={**per_run_gate_config(cfg, getattr(self, "validator_registry", None)),
-                             "allow_mutating_replay": False},
-                timeout=float(runs_cfg.get("request_timeout_seconds", 15.0)))
+        enclosing = run_context
+        owned = self._driver_owned_run() if enclosing is None else None
 
         p = urlsplit(base_url)
         origin = f"{p.scheme}://{p.netloc}"
@@ -184,33 +170,7 @@ class ChainMixin(
                 plan = await self.plan_engagement(host, max_targets=max_targets, base_url=base_url)
                 funded = [t for t in plan["targets"]
                           if t["action"] != "deferred" and t["method"].upper() == "GET"]
-                analyzed: list[dict] = []
-                for t in funded:
-                    if run.cancel.cancelled or run.budget.remaining == 0:
-                        break
-                    url = origin + t["path"].replace("{id}", "1")
-                    if url in seen_urls or not scope_discovery.is_host_allowed(url, self.allowed_hosts):
-                        continue
-                    seen_urls.add(url)
-                    try:
-                        await global_throttle.acquire()
-                        out = await _tt.send("GET", url, capability="engagement_execute",
-                                             max_redirects=0)  # match follow_redirects=False
-                        if not out.ok:
-                            analyzed.append({"url": url, "error": out.error or out.outcome})
-                            continue
-                        exchange = HttpExchange(
-                            url=url, method="GET", request_headers={}, request_body="",
-                            response_status=out.status, response_headers=dict(out.headers),
-                            response_body=(out.body or "")[: self.max_body_chars])
-                        # Harness-fetched traffic, not a supplied capture (I02-C); the
-                        # page analysis borrows this run rather than owning another.
-                        result = await self.analyze(exchange, retain_observation=False,
-                                                    run_context=run)
-                        n = len([f for r in result.agent_reports for f in r.findings])
-                        analyzed.append({"url": url, "findings": n})
-                    except Exception as e:
-                        analyzed.append({"url": url, "error": e.__class__.__name__})
+                analyzed = await self._driver_execute_targets(run, _tt, funded, origin, seen_urls)
                 # SUMMARIZE this round (the condensed feedback the next plan reacts to).
                 rounds.append(self._summarize_round(rnd, host, analyzed))
                 if not analyzed:  # nothing new was funded/runnable -> converged
@@ -227,6 +187,57 @@ class ChainMixin(
         return {"host": host, "executed": True, "rounds": rounds, "run": run_info,
                 "targets_after": after["targets"], "guidance": after["guidance"],
                 "summary": (await self._engagement_summary(host))}
+
+    def _driver_owned_run(self):
+        """The run an executing run_engagement owns when no run encloses it: runs.max_requests,
+        else analyze.max_requests, else 1000; the live gate with mutating replay off."""
+        cfg = self.config if isinstance(self.config, dict) else {}
+        runs = self.settings.runs
+        analyze = self.settings.analyze
+        ceiling = runs.max_requests
+        if ceiling is None:
+            ceiling = analyze.max_requests if analyze is not None else None
+        ceiling = 1000 if ceiling is None else ceiling
+        if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
+            raise ValueError("the engagement run ceiling (runs.max_requests, else "
+                             "analyze.max_requests) must be a nonnegative integer")
+        return _run_context_mod.RunContext.create(
+            allowed_hosts=self.allowed_hosts, config=cfg, max_requests=ceiling,
+            gate_config=per_run_gate_config(cfg, getattr(self, "validator_registry", None))
+            .model_copy(update={"allow_mutating_replay": False}),
+            timeout=float(runs.request_timeout_seconds))
+
+    async def _driver_execute_targets(self, run, _tt, funded, origin, seen_urls) -> list[dict]:
+        """One re-planning round's EXECUTE step: GET and analyze each funded target once,
+        inside `run`, until it is cancelled or its budget is spent."""
+        analyzed: list[dict] = []
+        for t in funded:
+            if run.cancel.cancelled or run.budget.remaining == 0:
+                break
+            url = origin + t["path"].replace("{id}", "1")
+            if url in seen_urls or not scope_discovery.is_host_allowed(url, self.allowed_hosts):
+                continue
+            seen_urls.add(url)
+            try:
+                await global_throttle.acquire()
+                out = await _tt.send("GET", url, capability="engagement_execute",
+                                     max_redirects=0)  # match follow_redirects=False
+                if not out.ok:
+                    analyzed.append({"url": url, "error": out.error or out.outcome})
+                    continue
+                exchange = HttpExchange(
+                    url=url, method="GET", request_headers={}, request_body="",
+                    response_status=out.status, response_headers=dict(out.headers),
+                    response_body=(out.body or "")[: self.max_body_chars])
+                # Harness-fetched traffic, not a supplied capture; the
+                # page analysis borrows this run rather than owning another.
+                result = await self.analyze(exchange, retain_observation=False,
+                                            run_context=run)
+                n = len([f for r in result.agent_reports for f in r.findings])
+                analyzed.append({"url": url, "findings": n})
+            except Exception as e:  # boundary: error outcome recorded
+                analyzed.append({"url": url, "error": e.__class__.__name__})
+        return analyzed
 
     def _summarize_round(self, rnd: int, host: str, analyzed: list) -> dict:
         found = sum(a.get("findings", 0) for a in analyzed)
@@ -245,7 +256,7 @@ class ChainMixin(
         surface into the engagement state. The credential headers are used here
         and discarded -- never persisted.
 
-        I05: every probe and crawl request spends `run_context` (the analysis run
+        Every probe and crawl request spends `run_context` (the analysis run
         that learned the credential) -- its budget, scope, gate and cancellation.
         The learned identity gets an escalation-only session in that run, removed
         again after the crawl, so it never joins the run's other checks.
@@ -257,31 +268,22 @@ class ChainMixin(
              same leaked token never triggers a second full crawl.
           2. VERIFY -- each credential is probed against the source URL, together
              with anonymous and invalid-token controls, before a crawl is spent
-             on it (FR-6/F10); a stale/rejected token (>=400), or one that is no
+             on it; a stale/rejected token (>=400), or one that is no
              better than the anonymous/invalid baseline (a public resource or a
              login redirect), is discarded, not crawled.
           3. CAP -- a hard per-host ceiling (engagement.max_auto_escalations) on
              how many escalations fire in this process lifetime.
         Plus the usual scope gate + throttle on every request."""
         from harness import engagement, role_crawl
-        from harness import task_graph
         parts = urlsplit(source_url)
         origin = f"{parts.scheme}://{parts.netloc}/"
 
         # Guard 1: drop caps whose derived identity was already escalated.
-        fresh: list = []
-        for cap in credential_caps:
-            tid = task_graph.make_id(
-                "recrawl_as_derived",
-                f"derived:{cap.get('kind', 'cred')}@{engagement.normalize_path(source_url)}")
-            t = st.graph.tasks.get(tid)
-            if t is not None and t.status == task_graph.DONE:
-                continue
-            fresh.append(cap)
+        fresh = self._escalation_fresh_caps(source_url, credential_caps, st)
         if not fresh:
             return
 
-        # Guard 3: per-host session cap. ARC-11: the slot is RESERVED here, before
+        # Guard 3: per-host session cap. The slot is RESERVED here, before
         # the first await, so concurrent escalations of one host cannot all pass
         # the check and then all count; it is given back if no crawl lands.
         if not self._reserve_escalation(host):
@@ -291,29 +293,14 @@ class ChainMixin(
         landed = False
         try:
             # Guard 2: verify each credential actually grants access before crawling.
-            verified: list = []
-            for cap in fresh:
-                if await self._credential_grants_access(source_url, cap.get("headers", {}),
-                                                        run_context=run_context):
-                    verified.append(cap)
-                else:
-                    log.info("engagement auto-escalate: learned credential did not verify -- discarding")
+            verified = await self._escalation_verified(source_url, fresh, run_context)
             if not verified:
                 return
 
             roles = [role_crawl.RoleSession(role="anonymous", headers={})]
             for cap in verified:
                 roles.append(role_crawl.RoleSession(role="derived", headers=cap.get("headers", {})))
-            session_refs = None
-            if run_context is not None:
-                from harness.run_context import ScopePolicy
-                session_refs = []
-                for index, role in enumerate(roles):
-                    ref = f"auto-escalate:{index}:{role.principal_id()}"
-                    run_context.sessions.register(
-                        ref, role.principal_id(), dict(role.headers or {}),
-                        allowed_origins=[ScopePolicy.origin_of(origin)], role=role.role)
-                    session_refs.append(ref)
+            session_refs = self._escalation_sessions(roles, origin, run_context)
             try:
                 result = await role_crawl.crawl_roles(
                     origin, roles, allowed_hosts=self.allowed_hosts, max_pages=20, max_endpoints=80,
@@ -325,7 +312,7 @@ class ChainMixin(
                 landed = True   # the reserved slot is kept
                 log.info("engagement auto-escalate: re-crawled %s as derived identity, +%d endpoints (host total %d)",
                          origin, len(result.endpoints), self._escalation_counts.get(host, 0))
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning("engagement auto-escalate failed: %s", e)
             finally:
                 for ref in session_refs or ():
@@ -334,12 +321,53 @@ class ChainMixin(
             if not landed:   # unverified, failed or cancelled: the slot goes back
                 self._release_escalation(host)
 
+    def _escalation_fresh_caps(self, source_url: str, credential_caps: list, st) -> list:
+        """The caps whose derived identity has not been escalated yet (its
+        recrawl_as_derived task is not DONE)."""
+        from harness import engagement
+        from harness import task_graph
+        fresh: list = []
+        for cap in credential_caps:
+            tid = task_graph.make_id(
+                "recrawl_as_derived",
+                f"derived:{cap.get('kind', 'cred')}@{engagement.normalize_path(source_url)}")
+            t = st.graph.tasks.get(tid)
+            if t is not None and t.status == task_graph.DONE:
+                continue
+            fresh.append(cap)
+        return fresh
+
+    async def _escalation_verified(self, source_url: str, fresh: list, run_context) -> list:
+        """The caps whose credential grants access at `source_url`; the rest are discarded."""
+        verified: list = []
+        for cap in fresh:
+            if await self._credential_grants_access(source_url, cap.get("headers", {}),
+                                                    run_context=run_context):
+                verified.append(cap)
+            else:
+                log.info("engagement auto-escalate: learned credential did not verify -- discarding")
+        return verified
+
+    def _escalation_sessions(self, roles: list, origin: str, run_context) -> list[str] | None:
+        """Register an escalation-only session per role with the run (None without one)."""
+        if run_context is None:
+            return None
+        from harness.run_context import ScopePolicy
+        session_refs = []
+        for index, role in enumerate(roles):
+            ref = f"auto-escalate:{index}:{role.principal_id()}"
+            run_context.sessions.register(
+                ref, role.principal_id(), dict(role.headers or {}),
+                allowed_origins=[ScopePolicy.origin_of(origin)], role=role.role)
+            session_refs.append(ref)
+        return session_refs
+
     def _escalation_lock(self) -> threading.Lock:
         # On the instance, not the counts dict (tests replace that dict).
         return self.__dict__.setdefault("_escalation_counts_lock", threading.Lock())
 
     def _reserve_escalation(self, host: str) -> bool:
-        """ARC-11: take one of `host`'s auto-escalation slots, or False when the
+        """Take one of `host`'s auto-escalation slots, or False when the
         cap (engagement_max_escalations) is reached. Check and count are one step."""
         with self._escalation_lock():
             used = self._escalation_counts.get(host, 0)
@@ -349,7 +377,7 @@ class ChainMixin(
             return True
 
     def _release_escalation(self, host: str) -> None:
-        """ARC-11: give back a reserved slot whose escalation crawled nothing."""
+        """Give back a reserved slot whose escalation crawled nothing."""
         with self._escalation_lock():
             used = self._escalation_counts.get(host, 0)
             if used > 0:
@@ -357,10 +385,10 @@ class ChainMixin(
 
     async def _credential_grants_access(self, url: str, headers: dict, *,
                                         run_context=None) -> bool:
-        """FR-6 (F10): a learned credential "grants access" only when it produces
+        """A learned credential "grants access" only when it produces
         a response DISTINGUISHABLE from both an anonymous control and an
         invalid-token control on the same URL -- not merely a non-error (<400)
-        response. A single-probe <400 check (the old behaviour) is satisfied by
+        response. A single-probe <400 check would be satisfied by
         a public resource (anonymous 200) or a login redirect just as well as by
         a real credential, which falsely "grants" access, inflates chain
         plausibility, and wastes crawl budget.
@@ -386,9 +414,9 @@ class ChainMixin(
         risk exactly the false grant this fix targets."""
         if not headers or not scope_discovery.is_host_allowed(url, self.allowed_hosts):
             return False
-        # W-16: the credential probe goes through the single TargetTransport;
+        # The credential probe goes through the single TargetTransport;
         # send_creds forwards the learned credential (ephemeral session scoped to the
-        # URL's origin), matching a raw client that just sent it to `url`. I05: it
+        # URL's origin), matching a raw client that just sent it to `url`. It
         # spends the analysis run when there is one; a standalone context otherwise.
         _tt, _owned = transport_for(
             run_context, allowed_hosts=self.allowed_hosts, config=self.config,
@@ -408,14 +436,14 @@ class ChainMixin(
                 invalid = await _tt.send_creds("GET", url, capability="credential_probe",
                                                headers=_invalidated_headers(headers),
                                                max_redirects=0)
-            except Exception:
+            except Exception:  # boundary: fails closed: no differential, so no access is granted
                 return False  # control probe raised -- can't establish a differential
             if not anon.ok or not invalid.ok:
                 return False  # control probe didn't complete -- can't establish a differential
 
             if _responses_materially_same(cred, anon) or _responses_materially_same(cred, invalid):
                 return False  # public resource, or the token made no difference
-            # R1: dissimilarity alone is not authorization (random/nonce bodies or
+            # Dissimilarity alone is not authorization (random/nonce bodies or
             # status jitter on a public endpoint would pass). Require a positive
             # access fact: BOTH controls were actually denied (401/403 or a
             # redirect away) while the credentialed request succeeded.
@@ -423,14 +451,14 @@ class ChainMixin(
                 s = r.status
                 return s is not None and (s in (401, 403) or 300 <= s < 400)
             return _denied(anon) and _denied(invalid)
-        except Exception:
+        except Exception:  # boundary: fails closed: no differential, so no access is granted
             return False
         finally:
             if _owned is not None:
                 await _owned.aclose()
 
     def _relink_chains(self, state, all_findings, responses: dict) -> list:
-        """RB-5/INV-3 seam: pure chain-link recompute, no confirmation/severity/scope
+        """Seam: pure chain-link recompute, no confirmation/severity/scope
         decision of its own -- that already happened upstream in `_confirm` /
         the second-order auto-confirm phase / the coverage-driven phase. Split out
         of `investigate_engagement` so a test can monkeypatch this one method to
@@ -440,8 +468,8 @@ class ChainMixin(
         link = chain_linker.link_findings(state, all_findings, responses=responses)
         return list(link["chain_findings"])
 
-    def _apply_business_context(self, state, captured, roles):
-        """P2-1 seam: run the ONE business-context planning pass and fold its
+    def _apply_business_context(self, state, captured, roles, *, run_id: str = ""):
+        """Seam: run the ONE business-context planning pass and fold its
         Application Semantic Model into `state`.
 
         Behind `self.business_context_enabled` (default off). When off, returns
@@ -467,13 +495,13 @@ class ChainMixin(
             surface=list(state.endpoints.values()),
             exchanges=captured,
             roles=roles,
-            cloud_reasoning=cloud_reasoning)
-        state.apply_semantic_model(asm)
+            cloud_reasoning=cloud_reasoning, run_id=run_id)
+        state.apply_semantic_model(asm, run_id=run_id)
         return asm
 
-    def _experiments_config(self) -> dict:
-        eng = (getattr(self, "config", {}) or {}).get("engagement", {}) or {}
-        return eng.get("experiments", {}) or {}
+    def _experiments_config(self):
+        """The typed engagement.experiments section (enabled / max_runs / planner)."""
+        return self.settings.engagement.experiments
 
     def _experiment_ownership(self, state, run_context, base_url):
         """The engagement's ownership ledger for the experiment cycle: the one
@@ -496,7 +524,7 @@ class ChainMixin(
         if ledger is not None:
             return ledger
         from urllib.parse import urlsplit
-        from harness.protected_routes import _target_of
+        from harness.route_globs import _target_of
         origin = (urlsplit(base_url).scheme.lower(), _target_of(base_url))
         cached = getattr(run_context, "_declared_ownership", None)
         cached = cached if isinstance(cached, dict) else {}
@@ -505,7 +533,7 @@ class ChainMixin(
         return cached[origin]
 
     def _experiment_selection_readiness(self, action, run_context):
-        """AR-09: every check a selection must pass before the controller may send,
+        """Every check a selection must pass before the controller may send,
         with no send and no graph change. Returns (refusal, ready); exactly one is
         None. `refusal` is a typed disposition; `ready` carries what the handoff
         needs to run the selected hypothesis."""
@@ -517,7 +545,7 @@ class ChainMixin(
             return disposition(status, reason), None
         if set(action) != {"action", "kind", "hypothesis"}:
             return refuse("rejected", "selection fields must be action, kind, hypothesis")
-        if not self._experiments_config().get("enabled", False):
+        if not self._experiments_config().enabled:
             return refuse("disabled", "experiments disabled")
         context = getattr(run_context, "experiment_context", None)
         if not context:
@@ -537,7 +565,7 @@ class ChainMixin(
         gate = run_context.gate.config
         if not gate.active_enabled or (action["kind"] != experiment.BROWSER_HASH and not gate.allow_mutating_replay):
             return refuse("blocked", "active and mutating permissions required")
-        expectations = (self.config.get("engagement", {}) or {}).get("access_expectations", [])
+        expectations = self.settings.engagement.access_expectations
         sessions = experiment.run_sessions(run_context)
         plan = (experiment.translate_browser(hid, asm, run_context, check_cost=False) if action['kind'] in experiment.BROWSER_KINDS else
                 experiment.translate_cross_account(hyp, asm, expectations, sessions,
@@ -558,16 +586,17 @@ class ChainMixin(
                           expectations=expectations, sessions=sessions)
 
     def _experiment_catalog(self, run_context) -> dict:
-        """AR-09: the mechanisms the iterative worker may be offered right now.
+        """The mechanisms the iterative worker may be offered right now.
         `ready` passes every pre-send check; `unavailable` names each declared
         candidate that does not, with its typed reason. Pure: nothing is sent."""
         from harness import experiment, security
         context = getattr(run_context, "experiment_context", None)
-        if not context or not self._experiments_config().get("enabled", False):
+        if not context or not self._experiments_config().enabled:
             return {"ready": [], "unavailable": []}
         candidates = [(experiment.KIND, h.id) for h in getattr(context["asm"], "chaining_hypotheses", [])
                       if experiment.supports(h)]
-        bindings = ((run_context.config or {}).get("engagement", {}) or {}).get("browser_bindings", []) or []
+        from harness import config_model
+        bindings: list = config_model.section_of(run_context.config, "engagement").browser_bindings or []
         candidates += [(b.get("mechanism"), b.get("hypothesis_id")) for b in bindings
                        if b.get("mechanism") in experiment.BROWSER_KINDS]
         catalog = {"ready": [], "unavailable": []}
@@ -584,7 +613,7 @@ class ChainMixin(
     async def _handoff_experiment(self, action, run_context):
         """A closed selection of an existing hypothesis, never model-authored I/O."""
         from harness import experiment, task_graph, store
-        from harness.assessment_health import stored_proof_artifacts_resolve
+        from harness.store import stored_proof_artifacts_resolve
         def disposition(status, reason, **extra):
             return dict(status=status, readiness=reason, fresh_attempt_ids=[],
                         referenced_attempt_ids=[], budget_spent=0, **extra)
@@ -607,12 +636,12 @@ class ChainMixin(
                     out['referenced_attempt_ids'] = [task.evidence_ref]
                     return out
             if task.status == task_graph.FAILED and task.meta.get("applicability") == fingerprint:
-                if run_context.experiment_runs >= int(self._experiments_config().get("max_runs", 4)):
+                if run_context.experiment_runs >= self._experiments_config().max_runs:
                     return disposition("deferred", "engagement experiment max_runs exhausted")
                 return disposition("inconclusive", "unchanged failed attempt requires new evidence")
             if task.status in (task_graph.DONE, task_graph.FAILED):
                 state.graph.mark(task.id, task_graph.READY)
-        if run_context.experiment_runs >= int(self._experiments_config().get("max_runs", 4)):
+        if run_context.experiment_runs >= self._experiments_config().max_runs:
             return disposition("deferred", "engagement experiment max_runs exhausted")
         before = run_context.budget.used
         outcome = await self._run_experiments(state, asm, run_context,
@@ -639,25 +668,25 @@ class ChainMixin(
 
         Split out of investigate_engagement so the caller-level test can disable
         this one connection and prove the cycle depends on it."""
-        eng = (getattr(self, "config", {}) or {}).get("engagement", {}) or {}
+        eng = self.settings.engagement
         cfg = self._experiments_config()
-        if run_context is None or not cfg.get("enabled", False):
+        if run_context is None or not cfg.enabled:
             return None
         from harness import experiment, experiment_planner
         planner = None
         # The planner reasons with the LOCAL agent model on the local client --
         # never the coordinator's cloud settings. No local model configured: no planner.
-        local_model = ((self.config.get("agent_defaults") or {}).get("model") or "")
-        if cfg.get("planner", False) and local_model:
+        local_model = self.settings.agent_defaults.model or ""
+        if cfg.planner and local_model:
             planner = experiment_planner.ExperimentPlanner(
-                experiment_planner.ollama_propose_fn(self.ollama, local_model),
+                experiment_planner.ollama_propose_fn(self.ollama, local_model, run=run_context),
                 captures=captured)
         ledger = ownership if ownership is not None else self._experiment_ownership(
             state, run_context, base_url)
-        remaining = max(0, int(cfg.get("max_runs", 4)) - run_context.experiment_runs)
+        remaining = max(0, cfg.max_runs - run_context.experiment_runs)
         result = await experiment.run_experiment_loop(
             state, run_context, ledger=ledger,
-            expectations=eng.get("access_expectations", []) or [],
+            expectations=eng.access_expectations,
             sessions=experiment.run_sessions(run_context),
             max_runs=remaining, planner=planner, asm=asm, base_url=base_url,
             **({"hypothesis_ids": hypothesis_ids} if hypothesis_ids is not None else {}),
@@ -681,13 +710,12 @@ class ChainMixin(
         token; no bound is raised. A READY task left unrun is marked deferred with
         the bound that stopped it. Disabled experiments or no owning run: None, and
         nothing is sent. Split out of investigate_engagement so a test can unplug it
-        (the RB-5 `_relink_chains` precedent)."""
+        (as with `_relink_chains`)."""
         cfg = self._experiments_config()
-        if run_context is None or asm is None or not cfg.get("enabled", False):
+        if run_context is None or asm is None or not cfg.enabled:
             return None
         from harness import experiment, task_graph
-        eng = (getattr(self, "config", {}) or {}).get("engagement", {}) or {}
-        expectations = eng.get("access_expectations", []) or []
+        expectations = self.settings.engagement.access_expectations
         sessions = experiment.run_sessions(run_context)
         experiment._evaluate_browser(state, asm, run_context)
         experiment.evaluate_experiments(state, asm, expectations, sessions, base_url=base_url)
@@ -708,7 +736,7 @@ class ChainMixin(
                                            "reason": "unchanged failed attempt requires new evidence"}
                 unchanged.append(task.id)
         ready = [t.id for t in experiment.experiment_tasks(state) if t.status == task_graph.READY]
-        max_runs = int(cfg.get("max_runs", 4))
+        max_runs = cfg.max_runs
         stopped_by = ("owning run cancelled" if run_context.cancel.cancelled else
                       "engagement experiment max_runs exhausted"
                       if run_context.experiment_runs >= max_runs else
@@ -736,12 +764,11 @@ class ChainMixin(
         """engagement.discovery_ffuf (default off) and, when it is on, a non-default
         engagement.discovery_ffuf_wordlist / discovery_ffuf_image; passed on only
         when they differ."""
-        cfg = self.config if isinstance(self.config, dict) else {}
-        eng = cfg.get("engagement") or {}
-        if not eng.get("discovery_ffuf"):
+        eng = self.settings.engagement
+        if not eng.discovery_ffuf:
             return {}
-        wordlist = str(eng.get("discovery_ffuf_wordlist") or "harness")
-        image = str(eng.get("discovery_ffuf_image") or "")
+        wordlist = eng.discovery_ffuf_wordlist or "harness"
+        image = eng.discovery_ffuf_image or ""
         return {"discovery_ffuf": True,
                 **({"discovery_ffuf_wordlist": wordlist} if wordlist != "harness" else {}),
                 **({"discovery_ffuf_image": image} if image else {})}
@@ -750,19 +777,10 @@ class ChainMixin(
         """engagement.discovery_recursion_depth (default 0: off) with its request
         cap engagement.discovery_recursion_max_requests; passed on only when both
         are positive integers, so the default sends nothing new."""
-        cfg = self.config if isinstance(self.config, dict) else {}
-        eng = cfg.get("engagement") or {}
-
-        def count(key: str) -> int:
-            value = eng.get(key)
-            if isinstance(value, bool):        # passive-only forces the knob to False
-                return 0
-            try:
-                return max(0, int(value or 0))
-            except (TypeError, ValueError):
-                return 0
-        depth = count("discovery_recursion_depth")
-        cap = count("discovery_recursion_max_requests")
+        eng = self.settings.engagement
+        # Typed StrictInt (passive-only forces the depth to 0); a negative is off.
+        depth = max(0, eng.discovery_recursion_depth)
+        cap = max(0, eng.discovery_recursion_max_requests)
         if not depth or not cap:
             return {}
         return {"discovery_recursion_depth": depth, "discovery_recursion_max_requests": cap}
@@ -770,9 +788,9 @@ class ChainMixin(
     # Roles registered as replay identities below are owned by this engagement
     # and released when it ends (never leak into a later engagement on the host).
     # A capture review left running beside the later phases is cancelled and awaited
-    # when the engagement ends, however it ends (harness/review_overlap.py).
+    # when the engagement ends, however it ends (harness/run_queue.py).
     @identity_headers.leased
-    @review_overlap.reaps_review_overlaps
+    @run_queue.reaps_review_overlaps
     async def investigate_engagement(self, base_url, roles, *, max_nodes: int = 8,
                                      step_budget: int = 16, discovery_max_probes: int = 6000,
                                      discovery_max_endpoints: int | None = None,
@@ -784,7 +802,8 @@ class ChainMixin(
                                      objective_task: "ObjectiveTask | None" = None,
                                      objective_provider=None,
                                      seed_exchanges=None, coverage_checkpoint=None,
-                                     protected_paths=None, owners=None) -> dict:
+                                     protected_paths=None, owners=None, review_jobs=None,
+                                     identity_lease=None) -> dict:
         """Milestone A+B, end to end: build the app model (active discovery ->
         per-role access matrix -> prioritised worklist), then drive the ITERATIVE
         agent top-down over that worklist -- each high-value node gets a bounded
@@ -799,10 +818,10 @@ class ChainMixin(
         `discovery_max_endpoints` caps the method+path operations discovery probes
         with every role; None takes `engagement.discovery_max_endpoints` (default 0:
         every discovered operation, so the worklist sees the whole surface).
-        `protected_paths` and `owners` are the operator's engagement declarations
-        (I16): merged into the state after discovery, where the missing-auth (RV-S)
-        and ownership (RV-T) confirmations read them. None or empty changes nothing."""
-        ns = EngagementRun(
+        `protected_paths` and `owners` are the operator's engagement declarations:
+        merged into the state after discovery, where the missing-auth and
+        ownership confirmations read them. None or empty changes nothing."""
+        args = EngagementArgs(
             base_url=base_url, roles=roles, max_nodes=max_nodes, step_budget=step_budget,
             discovery_max_probes=discovery_max_probes,
             discovery_max_endpoints=discovery_max_endpoints,
@@ -811,12 +830,13 @@ class ChainMixin(
             stop_on_confirm=stop_on_confirm, objective_class=objective_class,
             objective_task=objective_task, objective_provider=objective_provider,
             seed_exchanges=seed_exchanges, coverage_checkpoint=coverage_checkpoint,
-            protected_paths=protected_paths, owners=owners)
-        await self._engagement_stage_discovery(ns)
-        await self._engagement_stage_legs(ns)
-        early = await self._engagement_stage_worklist(ns)
-        if early is not None:  # objective mode finished the run in the worklist stage
-            return early
-        await self._engagement_stage_rounds(ns)
-        await self._engagement_stage_coverage(ns)
-        return await self._engagement_stage_finish(ns)
+            protected_paths=protected_paths, owners=owners, review_jobs=review_jobs,
+            identity_lease=identity_lease)
+        disc = await self._engagement_stage_discovery(args)
+        legs = await self._engagement_stage_legs(args, disc)
+        wl = await self._engagement_stage_worklist(args, disc, legs)
+        if isinstance(wl, dict):  # objective mode finished the run in the worklist stage
+            return wl
+        rounds_out = await self._engagement_stage_rounds(args, disc, wl)
+        cov = await self._engagement_stage_coverage(args, disc, legs, wl)
+        return await self._engagement_stage_finish(args, disc, legs, wl, rounds_out, cov)

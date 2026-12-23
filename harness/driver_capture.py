@@ -1,5 +1,5 @@
 """
-Driver-based request capture (LB-2) -- a discovery mode that loads a page in a
+Driver-based request capture -- a discovery mode that loads a page in a
 real headless browser and records the actual HTTP requests the page's own
 JavaScript issues (XHR/fetch), not just the request the harness itself sent.
 
@@ -22,7 +22,7 @@ capture_requests`, `default_driver`, `playwright_available`) and
 `harness.models` is reached only indirectly via that driver. It deliberately
 touches NEITHER `playwright.async_api` NOR `harness.role_crawl` itself:
 
-  - Browser/context creation is NC-2's single-context-site invariant
+  - Browser/context creation is the single-context-site invariant
     (test_browser_interception_gate.py): exactly one file -- browser_driver.py
     -- may call the Playwright engine/context-creation entrypoints (async
     playwright, chromium launch, connect-over-CDP, new-context). This module
@@ -54,7 +54,8 @@ async def capture_requests(url: str, *, wait_ms: int = 1500,
                             budget: Any = None,
                             cdp_endpoint: str | None = None,
                             launch_timeout_ms: int = 10000,
-                            max_captured: int = 50) -> CaptureObservation:
+                            max_captured: int = 50,
+                            run_context: Any = None) -> CaptureObservation:
     """Load `url` in headless Chromium and capture the JS-issued XHR/fetch
     requests it makes, as `HttpExchange.model_dump()` dicts on the returned
     `CaptureObservation.exchanges`.
@@ -77,23 +78,23 @@ async def capture_requests(url: str, *, wait_ms: int = 1500,
     driver.launch_timeout_ms = launch_timeout_ms
     return await driver.capture_requests(
         url, wait_ms=wait_ms, headers=headers, scope=scope, cancel=cancel,
-        gate=gate, budget=budget, max_captured=max_captured)
+        gate=gate, budget=budget, max_captured=max_captured, run_context=run_context)
 
 
 async def crawl_spa(url: str, *, cdp_endpoint: str | None = None,
                     launch_timeout_ms: int = 10000, **kwargs):
     """`capture_requests` across the app's client-side views (spa_navigation):
-    a thin wrapper around `browser_driver.PlaywrightDriver.crawl_spa`. Returns a
+    a thin wrapper around `spa_navigation.crawl_spa` with the default driver. Returns a
     `spa_navigation.SpaCrawlResult`; without a browser engine, one with an error
     and no views."""
+    from harness import spa_navigation
     driver = default_driver(cdp_endpoint=cdp_endpoint)
     if driver is None:
-        from harness.spa_navigation import SpaCrawlResult
-        result = SpaCrawlResult(start_url=url)
+        result = spa_navigation.SpaCrawlResult(start_url=url)
         result.errors.append("no headless browser engine available (playwright not installed)")
         return result
     driver.launch_timeout_ms = launch_timeout_ms
-    return await driver.crawl_spa(url, **kwargs)
+    return await spa_navigation.crawl_spa(driver, url, **kwargs)
 
 
 def _dedup_key(exchange: dict) -> tuple:
@@ -109,10 +110,10 @@ async def discover(rc: Any, url: str, **kwargs) -> CaptureObservation:
     (wait_ms, headers, scope, cancel, gate, budget, cdp_endpoint,
     launch_timeout_ms, max_captured).
 
-    This is the single landing point LB-2's acceptance criteria describe:
+    This is the single landing point the capture contract describes:
     "discovery captures the real shape ... feeds them into
     RoleCrawlResult.captured so the existing legs fire." Nothing beyond this
-    (no orchestrator/crawl-loop wiring) is in scope for LB-2.
+    (no orchestrator/crawl-loop wiring) happens here.
     """
     obs = await capture_requests(url, **kwargs)
     existing = {_dedup_key(e) for e in rc.captured}

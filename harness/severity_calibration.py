@@ -67,25 +67,24 @@ def _stored_privileged_identities() -> frozenset:
         from harness import store
         from harness.principals import TRUST_BY_ROLE
         rows = store.list_identities()
-    except Exception:
+    except Exception:  # boundary: no readable store names no privileged identity
         return frozenset()
-    out = set()
+    out: set = set()
     for row in rows:
         if TRUST_BY_ROLE.get(str(row.get("role") or "").lower(), 1) >= 3:
             out.update(v for v in (row.get("id"), row.get("name")) if v)
     return frozenset(out)
 
 
-def options_from_config(config: dict | None) -> Options | None:
-    """The reporting options of an effective config (the shipped values for a key it does
-    not set, or for no config)."""
-    reporting = (config or {}).get("reporting") or {}
-    options = Options(cvss=bool(reporting.get("cvss", SHIPPED["cvss"])),
-                      calibrate=bool(reporting.get("severity_calibration",
-                                                   SHIPPED["severity_calibration"])))
+def options_from_config(config) -> Options | None:
+    """The reporting options of an effective config (typed settings, a LoadedConfig, a
+    config dict merged over config.yaml's values, or None: the shipped values)."""
+    from harness import config_model
+    reporting = config_model.section_of(config, "reporting")
+    options = Options(cvss=reporting.cvss, calibrate=reporting.severity_calibration)
     if not options.active:
         return options
-    configured = frozenset(str(p) for p in reporting.get("privileged_principals") or [])
+    configured = frozenset(str(p) for p in reporting.privileged_principals or [])
     return Options(options.cvss, options.calibrate, configured | _stored_privileged_identities())
 
 
@@ -120,7 +119,7 @@ def _cap(derived: cvss_profiles.Derived) -> tuple[str, str] | None:
 def _below_default_reasons(derived: cvss_profiles.Derived) -> list[str]:
     """Why the proof vector's impact sits below the class default, in fact labels."""
     profile = cvss_profiles.profile_for(derived.cls, derived.facts)
-    reasons = []
+    reasons: list[str] = []
     if profile is None or derived.vector is None:
         return reasons
     rank = {"N": 0, "L": 1, "H": 2}
@@ -149,7 +148,7 @@ def calibrate(row: dict, *, confirmed: bool, privileged: frozenset = frozenset()
         return {"from": original, "to": original, "reasons": [
             f"no CVSS profile for this class ({derived.reason}); label kept"],
             "vector": None, "score": None}
-    to, reasons = derived.band, []
+    to, reasons = str(derived.band), []
     if to != original:
         reasons.extend(_below_default_reasons(derived) if _RANK[to] < _RANK[original] else [])
         reasons.append(f"CVSS band of the proof vector ({derived.score})")
@@ -182,9 +181,9 @@ def export_fields(best: dict, export: dict, options: Options | None) -> dict:
     out: dict = {}
     if options.cvss:
         out.update(cvss_fields(best, confirmed=confirmed, options=options))
-    if options.calibrate and confirmed:
-        result = calibrate(best, confirmed=True, privileged=options.privileged,
-                           label=export.get("severity"))
+    result = calibrate(best, confirmed=confirmed and options.calibrate,
+                       privileged=options.privileged, label=export.get("severity"))
+    if result is not None:
         out["calibration"] = result
         out["calibrated_severity"] = result["to"]
     from harness import security
@@ -220,8 +219,8 @@ def report_lines(row: dict, options: Options | None) -> list[str]:
             lines.append(f"_CVSS basis: {_basis_text(derived.basis)}_")
     if not confirmed:
         return lines
-    if options.calibrate:
-        result = calibrate(row, confirmed=True, privileged=options.privileged)
+    result = calibrate(row, confirmed=options.calibrate, privileged=options.privileged)
+    if result is not None:
         lines.append(f"**Calibrated severity:** {calibration_line(result)}")
     elif derived.vector is not None:
         lines.append(f"**CVSS band:** {derived.band} beside the label "
@@ -260,7 +259,7 @@ def job_summary(rows: list[dict], config: dict | None) -> dict | None:
             and not is_tool_reported(row)
         if not confirmed:
             continue
-        item = {"finding_id": row.get("finding_id") or row.get("fingerprint") or "",
+        item: dict = {"finding_id": row.get("finding_id") or row.get("fingerprint") or "",
                 "vulnerability_class": cvss_profiles.harness_class(row),
                 "severity": _label(row.get("severity"))}
         if options.cvss:

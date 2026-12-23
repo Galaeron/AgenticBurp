@@ -1,4 +1,4 @@
-"""I04: the CSRF "NEEDS MANUAL CHECK" label survives real storage and every export.
+"""The CSRF "NEEDS MANUAL CHECK" label survives real storage and every export.
 
 test_csrf_reflection_control proves the validator never confirms CSRF on a
 reflecting endpoint and that Orchestrator.analyze returns the unconfirmed,
@@ -33,7 +33,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import (cache, confirmation_gate, evidence_ledger, report_generator, safety_gate,
+from harness import (cache, evidence_ledger, finding_lifecycle, finding_triage, report_generator, safety_gate,
                      sarif_adapter, store)
 from harness.orchestrator import Orchestrator
 from harness.test_csrf_reflection_control import _Reflector, _RetiredDecisionDouble, _capture
@@ -155,12 +155,12 @@ class CsrfLabelStorageExportTests(unittest.TestCase):
         self.assertFalse(row["confirmed"])
         self.assertEqual(row["severity"], "low")
         self.assertLessEqual(row["confidence"], 0.3)
-        self.assertEqual(row["lifecycle_state"], confirmation_gate.STATE_SUSPECTED)
+        self.assertEqual(row["lifecycle_state"], finding_lifecycle.STATE_SUSPECTED)
         self.assertNotEqual(row["proof_status"], "resolved")
         self.assertIn("NEEDS MANUAL CHECK", row["summary"])
         self.assertIn("csrf-test.html", row["suggested_test"])
         # manual_verification is derived, not a column: the same triage the exports use.
-        self.assertEqual(confirmation_gate.finding_triage(row)["triage_priority"], "manual_verification")
+        self.assertEqual(finding_triage.finding_triage(row)["triage_priority"], "manual_verification")
         raw = self._raw_rows()
         self.assertEqual(len(raw), 1)
         confirmed, severity, confidence, summary, suggested_test = raw[0]

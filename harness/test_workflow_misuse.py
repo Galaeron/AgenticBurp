@@ -27,7 +27,6 @@ from harness import engagement_builder, store
 from harness.run_context import RunContext
 from harness.validators import workflow_misuse_validator as wm
 from harness.workflow_engine import workflow_from_dict
-from harness.workflow_packs import PackValidationError, _validate_workflow_strict
 
 TOKENS = {"Bearer alice-token": "alice", "Bearer bob-token": "bob"}
 
@@ -396,7 +395,7 @@ class DeclaredImpactTests(_ShopTest):
         decl = declaration("http://127.0.0.1:1")
         decl["misuse"]["impact"] = {"pay": "payment"}
         self.assertEqual(workflow_from_dict(decl).misuse.impact_of("pay"), "payment")
-        self.assertIsNotNone(_validate_workflow_strict(copy.deepcopy(decl)).misuse)
+        self.assertIsNotNone(workflow_from_dict(copy.deepcopy(decl)).misuse)
         for bad, why in (({"pay": "refund"}, "must be one of"), ({"nope": "payment"},
                                                                  "unknown or cleanup"),
                          (["pay"], "must map step ids")):
@@ -444,7 +443,7 @@ class ControlTests(_ShopTest):
 
     def test_no_cleanup_step_names_the_objects_left_in_place(self):
         shop, base = self.shop(skip_pay=True)
-        with self.assertLogs("harness.run_handoff", level="ERROR") as logs:
+        with self.assertLogs("harness.run_changes", level="ERROR") as logs:
             report = _run(declaration(base, cleanup=False, once=False, owner_bound=()), base)
         self.assertTrue(any("LEFT IN PLACE" in line for line in logs.output))
         self.assertTrue(report.available, report.reason)
@@ -547,9 +546,9 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "own session"):
             workflow_from_dict(decl)
 
-    def test_packs_strict_schema_accepts_the_block_and_rejects_unknown_fields(self):
+    def test_strict_schema_accepts_the_block_and_rejects_unknown_fields(self):
         decl = declaration("http://127.0.0.1:1")
-        self.assertIsNotNone(_validate_workflow_strict(copy.deepcopy(decl)).misuse)
+        self.assertIsNotNone(workflow_from_dict(copy.deepcopy(decl)).misuse)
         for where in ("misuse", "end_state", "once", "counter"):
             with self.subTest(where=where):
                 d = copy.deepcopy(decl)
@@ -557,8 +556,8 @@ class SchemaTests(unittest.TestCase):
                           "once": d["misuse"]["once"][0],
                           "counter": d["misuse"]["once"][0]["counter"]}[where]
                 target["surprise"] = 1
-                with self.assertRaisesRegex(PackValidationError, "unknown field"):
-                    _validate_workflow_strict(d)
+                with self.assertRaisesRegex(ValueError, "unknown field"):
+                    workflow_from_dict(d)
 
 
 class CallerLevelTests(_ShopTest):

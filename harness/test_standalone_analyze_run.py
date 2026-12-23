@@ -1,13 +1,11 @@
-"""I05, owner decision 2026-10-19: a standalone analyze() publishes its own run.
+"""A standalone analyze() sends through its own run.
 
-analyze() always created a run with an explicit request ceiling
-(analyze.max_requests), but never published it as the enclosing run. Validators that send through
-GatedAsyncClient (I03's routing needs an enclosing run) therefore used a private
-client: outside the ceiling and outside the run's TLS policy (which, for those
-sends, could not be configured at all). Publishing the run puts them on the run's
-transport: the ceiling binds them, the run's scope applies, and a self-signed
-target can be trusted through the explicit TLS policy (transport.tls.ca_bundle,
-or the loopback-fixture exception used here). The model plane stays shared.
+analyze() creates a run with an explicit request ceiling (analyze.max_requests)
+and binds it to every validator it builds. A validator that sends through
+GatedAsyncClient hands it that run, so its sends go over the run's transport: the
+ceiling binds them, the run's scope applies, and a self-signed target can be
+trusted only through the explicit TLS policy (transport.tls.ca_bundle, or the
+loopback-fixture exception used here). The model plane stays shared.
 
 Driven through Orchestrator.analyze with no run passed in (the /analyze path),
 against an owned loopback target that counts what it receives. The api_security
@@ -16,6 +14,7 @@ limit probe is the gated send under test.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ssl
 import unittest
 from pathlib import Path
@@ -70,13 +69,12 @@ class StandaloneAnalyzeRunTests(_IsolatedStateBase, unittest.TestCase):
                    patch("harness.validators.command_injection_validator."
                          "CommandInjectionValidator.validate", _skip_timing_leg),
                    *extra_patches]
-        for p in patches:
-            p.start()
-        try:
+        # ExitStack stops every patch already started even when a later one fails
+        # to start, so a stub cannot leak into the next test module.
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
             asyncio.run(orch.analyze(exchange, force_agents=["api_security"]))
-        finally:
-            for p in reversed(patches):
-                p.stop()
         return created[0]
 
     @staticmethod
@@ -107,16 +105,30 @@ class StandaloneAnalyzeRunTests(_IsolatedStateBase, unittest.TestCase):
         self.assertTrue(self._limit_probes(target), "trusting the fixture did not restore the probe")
         self.assertEqual(len(target.requests), run.budget.used, target.requests)
 
-    def test_not_publishing_the_run_is_detected(self):
-        """Fault injection: analyze() creates its run but does not publish it."""
+    def test_bound_run_carries_the_gated_client(self):
+        """A validator bound to analyze()'s run hands that run to its gated client,
+        though the run is never entered: at a zero ceiling the gated limit probe is
+        refused, not sent privately."""
+        target = self._target()
+        self._analyze(target, ceiling=0)
+        self.assertEqual(self._limit_probes(target), [])
+
+    def test_a_gated_client_without_the_bound_run_is_detected(self):
+        """Fault injection: the gated client is built without the validator's bound
+        run, so the limit probe goes out on a private client past the zero ceiling."""
+        from harness.safety_gate import GatedAsyncClient
+        real_init = GatedAsyncClient.__init__
+
+        def without_run(client, gate, name, *, run_context=None, **kw):
+            real_init(client, gate, name, **kw)
         target = self._target()
         self._analyze(target, ceiling=0, extra_patches=[
-            patch.object(RunContext, "publish", lambda self: self)])
+            patch.object(GatedAsyncClient, "__init__", without_run)])
         self.assertTrue(self._limit_probes(target),
-                        "not publishing the run no longer leaks -- the control is vacuous")
+                        "a client without the run no longer leaks -- the control is vacuous")
 
     def test_shared_model_plane_is_kept(self):
-        """Publishing must not install a per-run Ollama breaker (that is `async with`)."""
+        """analyze()'s run must not install a per-run Ollama breaker (that is `async with`)."""
         target = self._target()
         run = self._analyze(target)
         self.assertIsNone(run._ollama_breaker)

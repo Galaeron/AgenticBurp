@@ -1,4 +1,4 @@
-"""business_flow (R11-7): checkout tamper, payment skip, coupon misuse and 2FA
+"""business_flow: checkout tamper, payment skip, coupon misuse and 2FA
 disable without step-up, each against an owned loopback shop.
 
 Every case runs through the real registry (for_finding + bind_run_context) over
@@ -23,6 +23,7 @@ import yaml
 from harness.coverage_model import CHECKS_BY_ID
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
+from harness import flow_kinds
 from harness.validators import business_flow_validator as bf
 from harness.validators.registry import ValidatorRegistry
 
@@ -571,7 +572,7 @@ class FlowDiscoveryTests(_Fixture):
 
 class VariantTests(unittest.TestCase):
     def tampers(self):
-        T = bf._Tamper
+        T = flow_kinds._Tamper
         return [T(-1, ("deliveryId",), "delivery", 1, 9), T(0, ("price",), "amount", 10, 1),
                 T(0, ("fee",), "amount", 3, 1), T(0, ("quantity",), "quantity", 2, -1)]
 
@@ -648,15 +649,15 @@ class TotpRestoreTests(_Fixture):
 
 class ShapeTests(unittest.TestCase):
     def test_shapes(self):
-        self.assertEqual(bf.flow_kind("POST", "http://x/api/checkout", '{"deliveryId": 1}'),
-                         bf.PAYMENT_TAMPER)
-        self.assertEqual(bf.flow_kind("PUT", "http://x/rest/basket/1/coupon/ABC", ""), bf.COUPON_MISUSE)
-        self.assertEqual(bf.flow_kind("POST", "http://x/rest/2fa/disable", '{"password": "x"}'),
-                         bf.MFA_DISABLE)
-        self.assertIsNone(bf.flow_kind("POST", "http://x/rest/2fa/disable", '{}'))
-        self.assertIsNone(bf.flow_kind("GET", "http://x/api/checkout", ""))
-        self.assertIsNone(bf.flow_kind("POST", "http://x/rest/user/login", '{"coupon": "x"}'))
-        self.assertIsNone(bf.flow_kind("POST", "http://x/api/basket/items", '{"quantity": 1}'))
+        self.assertEqual(flow_kinds.flow_kind("POST", "http://x/api/checkout", '{"deliveryId": 1}'),
+                         flow_kinds.PAYMENT_TAMPER)
+        self.assertEqual(flow_kinds.flow_kind("PUT", "http://x/rest/basket/1/coupon/ABC", ""), flow_kinds.COUPON_MISUSE)
+        self.assertEqual(flow_kinds.flow_kind("POST", "http://x/rest/2fa/disable", '{"password": "x"}'),
+                         flow_kinds.MFA_DISABLE)
+        self.assertIsNone(flow_kinds.flow_kind("POST", "http://x/rest/2fa/disable", '{}'))
+        self.assertIsNone(flow_kinds.flow_kind("GET", "http://x/api/checkout", ""))
+        self.assertIsNone(flow_kinds.flow_kind("POST", "http://x/rest/user/login", '{"coupon": "x"}'))
+        self.assertIsNone(flow_kinds.flow_kind("POST", "http://x/api/basket/items", '{"quantity": 1}'))
 
     def test_class_gate(self):
         leg = bf.BusinessFlowValidator(allow_writes=True)

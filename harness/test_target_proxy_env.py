@@ -1,4 +1,4 @@
-"""ARC-14: target traffic never follows an HTTP(S)_PROXY / ALL_PROXY from the environment.
+"""Target traffic never follows an HTTP(S)_PROXY / ALL_PROXY from the environment.
 
 Real sockets: an owned loopback target and an owned loopback "proxy" that
 records whatever reaches it. The environment points HTTP_PROXY, HTTPS_PROXY and
@@ -24,6 +24,7 @@ from unittest.mock import patch
 import httpx
 
 from harness import run_context as run_context_mod
+from harness import run_context_destination
 from harness import safety_gate
 from harness.run_context import RunContext
 
@@ -119,7 +120,7 @@ class TargetProxyEnvTests(unittest.TestCase):
             return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
                                      cookies=httpx.Cookies(), http2=http2)
 
-        with patch.object(run_context_mod, "_target_client", env_trusting_client):
+        with patch.object(run_context_destination, "_target_client", env_trusting_client):
             self.assertEqual(self._send(), "ok")
         self.assertEqual(self.target.seen, [])
         self.assertEqual(self.proxy.seen, [self.url])

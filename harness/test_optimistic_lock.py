@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from harness.models import Finding, HttpExchange
 from harness.test_r11_8b_session_legs import _LegBase
+from harness.testing_fixtures.fake_run import bind_run
 
 _TOKEN = "Bearer tok-ann-7f3a"
 _AUTH = {"Authorization": _TOKEN}
@@ -216,6 +217,7 @@ class OptimisticLockDispatchTests(_LegBase, unittest.TestCase):   # named for th
         self.assertEqual(orch.validator_registry.for_finding(_finding(), bare), [])
         # ...and the leg itself, called directly, refuses before any send.
         leg = orch.validator_registry.validators["optimistic_lock"]
+        bind_run(self, leg, ["127.0.0.1"])
         direct = asyncio.run(leg.validate(_finding(), bare))
         self.assertEqual(direct.status, "skipped", direct.summary)
         self.assertIn("not applicable: no version token", direct.summary)

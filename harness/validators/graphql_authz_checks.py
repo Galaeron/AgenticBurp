@@ -38,7 +38,7 @@ ADMIN_TRUST = 3
 def _same_endpoint(v, exchange) -> bool:
     try:
         return urlsplit(exchange.url).path == urlsplit(v._exchange.url).path
-    except Exception:
+    except Exception:  # boundary: an unparsable capture is another endpoint
         return False
 
 
@@ -50,14 +50,14 @@ def _session_of(v, exchange):
 def _graphql_captures(v):
     """(exchange, GraphQLRequest, session) for the leg's GraphQL captures of this endpoint
     made by a run identity: the capture under test first."""
-    from .graphql_authz_validator import captured_request
+    from .graphql_authz_shape import captured_request
     for ex in [v._exchange, *(v.captured or [])]:
         try:
             if not _same_endpoint(v, ex):
                 continue
             req, _why = captured_request(ex)
             session = _session_of(v, ex) if req is not None else None
-        except Exception:
+        except Exception:  # boundary: an unparsable capture is skipped
             continue
         if session is not None:
             yield ex, req, session
@@ -73,7 +73,7 @@ async def bind_accounts(v, target, ctx, a_creds, others) -> None:
     from the captures, else (when needed) by one viewer query per identity."""
     from harness import principals
     from harness.self_ownership import GRAPHQL_VIEWER_FIELDS, graphql_owner
-    from .graphql_authz_validator import field_outcome
+    from .graphql_authz_shape import field_outcome
     run = v.run_context
     so = getattr(run, "self_ownership", None)
     if so is None:
@@ -101,7 +101,7 @@ async def bind_accounts(v, target, ctx, a_creds, others) -> None:
     if ledger is not None and hasattr(ledger, "has_declaration") and ledger.has_declaration(ref, "GET"):
         return    # declared ownership decides; no probe
     names = [known] if known else list(GRAPHQL_VIEWER_FIELDS)
-    probed = []
+    probed: list = []
     for creds, pid in unbound:
         hit = ""
         for name in names:
@@ -141,7 +141,7 @@ def _unknown_field(req, index: int):
 
 async def function_level(v, ctx, a_session, others):
     """(result tuple | None, line) for the function-level field check."""
-    from .graphql_authz_validator import _canon, field_outcome, query_fields
+    from .graphql_authz_shape import _canon, field_outcome, query_fields
     req = v._req
     a_trust = _trust(a_session)
     if a_session is None or a_trust < ADMIN_TRUST:

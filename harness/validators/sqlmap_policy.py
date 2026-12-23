@@ -1,5 +1,5 @@
 """sqlmap request budgets, tool capability labels and the create-endpoint classifier: moved
-verbatim out of sqlmap.py (ARC-9). create_endpoint_reason only names a reason; it sends nothing."""
+verbatim out of sqlmap.py. create_endpoint_reason only names a reason; it sends nothing."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def ceiling_guardrail(gate, case: str, capability: str, required: int = 1,
     try:
         used = gate.mutating_headroom(case, capability)[1] if case else 0
         entry = capability in (gate.config.mutating_ceiling_by_check or {})
-    except Exception:
+    except Exception:  # boundary: an unreadable gate is reported as a missing ceiling
         used, entry = 0, False
     code = "ceiling_reached" if used else "ceiling_too_low" if entry else "ceiling_missing"
     return guardrails.make(code, check=capability, required=required, reason=reason)

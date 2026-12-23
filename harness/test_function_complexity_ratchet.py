@@ -1,6 +1,6 @@
 """REV-16b: a per-function size and complexity ratchet for the harness's production code.
 
-ARC-9's guard (test_orchestrator_split_guard) limits MODULE size, so splitting a file met it
+The module-size guard (test_orchestrator_split_guard) limits MODULE size, so splitting a file met it
 while 500- to 900-line functions moved across verbatim (review 2026-12-12, items #3 and #16).
 This guard limits FUNCTIONS: a function over either threshold below must be listed in
 function_complexity_baseline.json, and it may not grow past its listed size. A listed

@@ -51,6 +51,7 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from harness import guardrails, scope_lock
@@ -58,6 +59,7 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import Validator, ValidationResult
 from .send_failures import ceiling_guardrail
+from .readiness import Refusal
 
 FINDING_CLASS = "prototype_pollution"
 CWE = "CWE-1321"
@@ -149,6 +151,20 @@ class PrototypePollutionValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "2"
 
+    @classmethod
+    def readiness(cls, q):
+        why = candidate_shape(q.exchange)
+        if why:
+            return Refusal("unsupported", "unsupported_boundary", why)
+        if not q.writes_allowed or (
+                q.run_context.gate.mutating_headroom(None, cls.name)[2] < WRITES_NEEDED):
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           f"the control and a probe and revert per shape need "
+                           f"allow_mutating_replay and mutating_ceiling_by_check."
+                           f"prototype_pollution >= {WRITES_NEEDED}")
+        q.mechanism = "prototype_pollution.json_spaces"
+        return None
+
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):
         self.allowed_hosts = list(allowed_hosts or [])
@@ -162,7 +178,7 @@ class PrototypePollutionValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and not candidate_shape(exchange)
 
-    def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
+    def claims_class(self, finding: Finding, exchange: Any = None) -> bool:
         return Validator.applies(self, finding, exchange)
 
     # -- results ---------------------------------------------------------------
@@ -171,7 +187,7 @@ class PrototypePollutionValidator(Validator):
         raw = {"cwe": CWE, "probe": PROBE_NAME, **(raw or {})}
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
-            confirmed=status == "confirmed", summary=summary, evidence=evidence,
+            summary=summary, evidence=evidence,
             raw_output=json.dumps(raw, sort_keys=True), limitation=limitation,
             control_outcome=control, guardrail=guardrail,
             mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())
@@ -217,7 +233,8 @@ class PrototypePollutionValidator(Validator):
         return await self._attempt(exchange)
 
     # -- sends -----------------------------------------------------------------
-    async def _send(self, method, url, headers, body=None, *, case_ref="", cleanup=False):
+    async def _send(self, method, url, headers, body=None, *, case_ref="", cleanup=False,
+                    restore_ref=""):
         """One send through the run's transport, credentials bound to the run's
         session as send_creds binds them. `cleanup` lets the revert and its read
         through after a cancel (allow_cancelled_cleanup)."""
@@ -236,7 +253,8 @@ class PrototypePollutionValidator(Validator):
             hdrs = non_cred
         return await run.target_transport().send(
             method, url, capability=self.name, session_ref=session_ref, headers=hdrs,
-            body=body, case_ref=case_ref, max_redirects=0, allow_cancelled_cleanup=cleanup)
+            body=body, case_ref=case_ref, max_redirects=0, allow_cancelled_cleanup=cleanup,
+            restore_ref=restore_ref)
 
     async def _read(self, url, headers, case_ref, *, cleanup=False):
         outcome = await self._send("GET", url, headers, case_ref=case_ref, cleanup=cleanup)
@@ -244,17 +262,18 @@ class PrototypePollutionValidator(Validator):
             return outcome, None
         return outcome, indentation(outcome.body)
 
-    async def _write(self, exchange, extra, case_ref, *, cleanup=False):
+    async def _write(self, exchange, extra, case_ref, *, cleanup=False, restore_ref=""):
         body = dict(_json_object(exchange.request_body) or {})
         body.update(extra)
         headers = dict(exchange.request_headers or {})
         if not any(k.lower() == "content-type" for k in headers):
             headers["Content-Type"] = "application/json"
         return await self._send((exchange.method or "POST").upper(), exchange.url, headers,
-                                json.dumps(body), case_ref=case_ref, cleanup=cleanup)
+                                json.dumps(body), case_ref=case_ref, cleanup=cleanup,
+                                restore_ref=restore_ref)
 
     async def _attempt(self, exchange) -> ValidationResult:
-        from harness import run_handoff
+        from harness import run_changes
         method = (exchange.method or "POST").upper()
         where = f"{method} {urlsplit(exchange.url).path}"
         headers = dict(exchange.request_headers or {})
@@ -352,9 +371,9 @@ class PrototypePollutionValidator(Validator):
             detail = (f"{PROBE_NAME} set back to {NEUTRAL_VALUE} through {r['shape']}; "
                       f"GET {read_path} compact again" if r["restored"] else r["left"])
             try:
-                run_handoff.mark_restore(self.run_context, [r["artifact"]],
+                run_changes.mark_restore(self.run_context, [r["artifact"]],
                                          ok=r["restored"], detail=detail)
-            except Exception:
+            except Exception:  # boundary: handoff bookkeeping; never decides a result
                 pass
         restore_note = (f"Reverted: {PROBE_NAME} set to {NEUTRAL_VALUE} (no indentation) "
                         f"through each shape sent and GET {read_path} verified compact again; "
@@ -412,8 +431,7 @@ class PrototypePollutionValidator(Validator):
 
     async def _try_shape(self, exchange, shape, n, read_url, read_headers, case_ref):
         """One shape: the probe write and its read, then the revert and its read
-        (under restore_scope, through a cancel), whenever the probe was sent."""
-        from harness import run_handoff
+        (the revert a cleanup send, through a cancel), whenever the probe was sent."""
         rec = {"shape": shape, "sent": False, "reason": "", "write_status": None,
                "indent": None, "probe_read": None, "artifact": None, "revert_sent": False,
                "revert_status": None, "after_indent": None, "after_read": None,
@@ -425,12 +443,12 @@ class PrototypePollutionValidator(Validator):
             rec["reason"] = str(probe_write.error or probe_write.outcome)
             return rec
         rec["probe_read"], rec["indent"] = await self._read(read_url, read_headers, case_ref)
-        with run_handoff.restore_scope(f"{self.name}: revert {PROBE_NAME} ({shape})"):
-            revert_write = await self._write(exchange, shape_body(shape, NEUTRAL_VALUE),
-                                             case_ref, cleanup=True)
-            if revert_write.executed:
-                rec["after_read"], rec["after_indent"] = await self._read(
-                    read_url, read_headers, case_ref, cleanup=True)
+        revert_write = await self._write(exchange, shape_body(shape, NEUTRAL_VALUE), case_ref,
+                                         cleanup=True,
+                                         restore_ref=f"{self.name}: revert {PROBE_NAME} ({shape})")
+        if revert_write.executed:
+            rec["after_read"], rec["after_indent"] = await self._read(
+                read_url, read_headers, case_ref, cleanup=True)
         rec |= {"revert_sent": bool(revert_write.executed),
                 "revert_status": revert_write.status}
         rec["restored"] = rec["revert_sent"] and rec["after_indent"] == 0

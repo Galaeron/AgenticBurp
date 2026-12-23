@@ -1,17 +1,17 @@
-"""Code review 02 batch RV-H (I02 follow-up): evidence states at their real callers.
+"""Evidence states at their real callers.
 
-R49: a stored confirmed, oracle-verified finding whose proof is missing is demoted
-by store.all_host_findings (I02-A). The demotion must take the oracle verdict with
+A stored confirmed, oracle-verified finding whose proof is missing is demoted
+by store.all_host_findings. The demotion must take the oracle verdict with
 it, so the Markdown report never shows "VERIFIED (oracle-reproduced)" for it.
 Driven through real SQLite storage and report_generator; issue export and SARIF
 are read back from the same store.
 
-R05: a standalone analyze() of a capture that carries a bearer token must let a
+A standalone analyze() of a capture that carries a bearer token must let a
 replaying validator send as that capture, and only to the captured origin. The
 validator, run context, executor and gate are real; only the LLM stage and the
 httpx send boundary are faked.
 
-R06: a validator that raises is recorded as an error proof AND returned as an
+A validator that raises is recorded as an error proof AND returned as an
 error validation report through Orchestrator._validate_findings.
 """
 from __future__ import annotations
@@ -61,7 +61,7 @@ class _TempStore(unittest.TestCase):
 
 
 class MissingProofDemotesOracleStateTests(_TempStore):
-    """R49 through store -> report_generator (Markdown), issue export and SARIF."""
+    """Missing proof demotes the oracle state, through store -> report_generator (Markdown), issue export and SARIF."""
 
     _URL = "http://shop.invalid/review"
 
@@ -145,7 +145,7 @@ class MissingProofDemotesOracleStateTests(_TempStore):
 
 
 class CapturedBearerSessionTests(_TempStore):
-    """R05 through Orchestrator.analyze -> SstiValidator -> run-context executor."""
+    """A captured bearer session through Orchestrator.analyze -> SstiValidator -> run-context executor."""
 
     def _analyze(self, headers, *, allowed_hosts=("shop.invalid",), respond=None):
         from harness.validators.ssti_validator import SstiValidator
@@ -159,7 +159,7 @@ class CapturedBearerSessionTests(_TempStore):
         reports = [AgentReport(agent="ssti", model="fake", findings=[finding])]
 
         async def pipeline(*args, **kwargs):
-            return reports, 0, 0, StageOutcome(name="critique", status="skipped", reason="fixture")
+            return reports
         sent = []
 
         async def fake_request(client, method, url, **kwargs):
@@ -246,7 +246,7 @@ class _Holds(Validator):
 
 
 class ValidatorExceptionReportTests(_TempStore):
-    """R06 through Orchestrator._validate_findings with real proof storage."""
+    """A validator exception's report through Orchestrator._validate_findings with real proof storage."""
 
     def _validate(self, validator):
         orch = self._orch()

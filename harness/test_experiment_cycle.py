@@ -27,10 +27,10 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from harness import experiment, experiment_planner, store, task_graph
+from harness import experiment, experiment_planner, experiment_semantic, store, task_graph
 from harness.application_semantic_model import (ApplicationSemanticModel, BusinessObject,
                                                 ChainingHypothesis)
-from harness.assessment_health import stored_proof_artifacts_resolve
+from harness.store import stored_proof_artifacts_resolve
 from harness.engagement import EngagementState
 from harness.models import HttpExchange
 from harness.principals import (AuthzDecision, OwnershipLedger, Principal, declared_reference,
@@ -38,8 +38,9 @@ from harness.principals import (AuthzDecision, OwnershipLedger, Principal, decla
 from harness.run_context import RunContext
 from harness.test_confirmation_soundness_rve import _CallerBase
 from harness.test_workflow_engine import _Context, _out
-from harness.workflow_engine import (StepResult, StepStatus, Workflow, WorkflowResult,
-                                     WorkflowStep, execute_workflow)
+from harness.workflow_engine import Workflow, WorkflowResult, WorkflowStep, execute_workflow
+from harness.workflow_steps import StepResult, StepStatus
+from harness.config_model import refresh_settings
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"
 _GATE = {"active_enabled": True, "allow_mutating_replay": True}
@@ -261,6 +262,7 @@ class _CycleCase(_CallerBase, unittest.TestCase):
         engagement["access_expectations"] = expectations
         if authz is not None:
             orch.config["authz"] = authz
+        refresh_settings(orch)  # the mixins and the ownership loader read the typed settings
         if inject is not None:
             orch.validator_registry.set_ownership(inject)
         else:
@@ -1050,6 +1052,7 @@ class NegativeControlTests(_CycleCase):
     def test_no_owning_run_means_no_experiments(self):
         orch = self._orch(hosts=("127.0.0.1",))
         orch.config.setdefault("engagement", {})["experiments"] = {"enabled": True}
+        refresh_settings(orch)  # the mixins read the typed settings
         self.assertIsNone(asyncio.run(orch._run_experiments(
             EngagementState(host="x"), _asm(), None, base_url="http://127.0.0.1:1")))
 
@@ -1082,6 +1085,7 @@ class InconclusiveCycleTests(_CycleCase):
         orch = self._orch(hosts=("127.0.0.1",))
         orch.config.setdefault("engagement", {})["experiments"] = {"enabled": True}
         orch.config["engagement"]["access_expectations"] = [_note_expectation()]
+        refresh_settings(orch)  # the mixins read the typed settings
         state = EngagementState(host="127.0.0.1")
 
         async def go():
@@ -1342,9 +1346,9 @@ class ApplySemanticModelTests(unittest.TestCase):
 
     def test_experiments_replace_the_blanket_disposition_for_idor_only(self):
         state = EngagementState(host="h")
-        state.apply_semantic_model(_asm(other_class=True), experiments={
-            "expectations": [_note_expectation()], "sessions": self.SESSIONS,
-            "base_url": "http://127.0.0.1:9"})
+        state.apply_semantic_model(_asm(other_class=True), experiments=experiment_semantic.SemanticExperiments(
+            expectations=[_note_expectation()], sessions=self.SESSIONS,
+            base_url="http://127.0.0.1:9"))
         graph = state.graph
         exp_tasks = [t for t in graph.tasks.values() if t.kind == "experiment"]
         self.assertEqual(len(exp_tasks), 1)
@@ -1364,7 +1368,7 @@ class ApplySemanticModelTests(unittest.TestCase):
 
     def test_blocked_experiment_task_carries_the_missing_list_as_needs(self):
         state = EngagementState(host="h")
-        state.apply_semantic_model(_asm(), experiments={"expectations": [], "sessions": self.SESSIONS})
+        state.apply_semantic_model(_asm(), experiments=experiment_semantic.SemanticExperiments(expectations=[], sessions=self.SESSIONS))
         task = next(t for t in state.graph.tasks.values() if t.kind == "experiment")
         self.assertEqual(task.status, task_graph.BLOCKED)
         self.assertEqual(task.meta["missing"], [
@@ -1378,9 +1382,9 @@ class ApplySemanticModelTests(unittest.TestCase):
             rationale="x", rank=0.7, classes=["idor", "admin_config"],
             endpoints=["GET /api/notes/{id}"]))
         state = EngagementState(host="h")
-        state.apply_semantic_model(asm, experiments={
-            "expectations": [_note_expectation()], "sessions": self.SESSIONS,
-            "base_url": "http://127.0.0.1:9"})
+        state.apply_semantic_model(asm, experiments=experiment_semantic.SemanticExperiments(
+            expectations=[_note_expectation()], sessions=self.SESSIONS,
+            base_url="http://127.0.0.1:9"))
         self.assertEqual(len([t for t in state.graph.tasks.values() if t.kind == "experiment"]), 1)
         gates = {t.depends_on[0] for t in state.graph.tasks.values() if t.kind == "chain-hypothesis"}
         self.assertEqual(len(gates), 1)
@@ -1561,6 +1565,7 @@ class PlannerTests(_CycleCase):
             orch.coordinator_model = "claude-cloud-opus"
             orch.config["coordinator"].update(model="claude-cloud-opus",
                                               cloud_model="claude-cloud-opus", cloud_primary=True)
+            refresh_settings(orch)  # the mixins read the typed settings
         capture = HttpExchange(url=f"{app.base}/api/notes", method="POST", response_status=201,
                                response_body='{"data": {"id": 5}}')
         with patch.object(experiment_planner, "ollama_propose_fn", side_effect=factory):
@@ -1571,13 +1576,19 @@ class PlannerTests(_CycleCase):
         self.assertNotIn("cloud", seen["model"])
         self.assertIs(seen["ollama"], b.orch.ollama)
 
+    @staticmethod
+    def _no_local_model(orch):
+        # An empty agent_defaults would take config.yaml's model: blank it.
+        orch.config["agent_defaults"] = {"model": ""}
+        refresh_settings(orch)
+
     def test_no_local_model_configured_means_no_planner(self):
         app = self._app()
         capture = HttpExchange(url=f"{app.base}/api/notes", method="POST", response_status=201,
                                response_body='{"data": {"id": 5}}')
         with patch.object(experiment_planner, "ollama_propose_fn") as factory:
             b = self._cycle(app, expectations=[self._no_pointer()], planner=True, captured=[capture],
-                            tune=lambda orch: orch.config.__setitem__("agent_defaults", {}))
+                            tune=self._no_local_model)
         factory.assert_not_called()
         self.assertEqual(b.result["planner"]["calls"], 0)
 
@@ -1623,6 +1634,7 @@ class InvestigateWiringTests(_CycleCase):
             orch.config["authz"] = authz
         orch.config.setdefault("engagement", {})["experiments"] = {"enabled": enabled}
         orch.config["engagement"]["access_expectations"] = [_note_expectation()]
+        refresh_settings(orch)  # the mixins read the typed settings
         orch.business_context_enabled = True
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})

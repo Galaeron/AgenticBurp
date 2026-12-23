@@ -18,7 +18,8 @@ from harness.chain_stage_patch import chain_patch
 from harness.engagement import EngagementState
 from harness.models import Finding, HttpExchange
 from harness.orchestrator import Orchestrator
-from harness.orchestrator_helpers import names_request_spelling_bypass, shape_precondition_findings
+from harness.orchestrator_helpers import shape_precondition_findings
+from harness.validators.access_bypass_validator import names_request_spelling_bypass
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_access_bypass import ADMIN, REPORT, USER, clean

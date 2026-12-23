@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F (I10), finding R10: a cross-identity request that was
+"""A cross-identity request that was
 refused or never sent is not authorization evidence, and only an executed, denied
 request is a held control.
 
@@ -60,9 +60,9 @@ class _CallerBase(unittest.TestCase):
         return orch
 
 
-# ------------------------------------------------------------------ R10
+# ----------------------------------------------------------------
 class CrossIdentityUnsentTests(_CallerBase):
-    """R10: a cross-identity request that was refused or never sent is not
+    """A cross-identity request that was refused or never sent is not
     authorization evidence. Only an executed, denied request is a held control."""
 
     BFLA = ORIGIN + "/admin/settings"     # function-level (admin namespace) path
@@ -71,7 +71,7 @@ class CrossIdentityUnsentTests(_CallerBase):
     def _check(self, url, *, max_requests, others=("other",), allow=(), ownership=None):
         """Validate one access-control finding as the production caller does.
         Every identity in ``allow`` receives the owner's response; all else is
-        denied (403). ``ownership`` is the declared-ownership source (WL-04)."""
+        denied (403). ``ownership`` is the declared-ownership source."""
         from harness.validators.cross_identity_validator import CrossIdentityValidator
         orch = self._orch()
         orch.validator_registry.active_enabled = True
@@ -150,7 +150,7 @@ class CrossIdentityUnsentTests(_CallerBase):
                                  [("not_confirmed", "control_held")], _verdicts(reports))
 
     def test_executed_cross_identity_read_still_confirms(self):
-        # WL-04: with the object's owner declared (and "other" not entitled).
+        # With the object's owner declared (and "other" not entitled).
         led = principals.OwnershipLedger()
         led.declare(self.BOLA, owner="owner")
         reports, sent = self._check(self.BOLA, max_requests=20, allow=("Bearer other",),
@@ -159,7 +159,7 @@ class CrossIdentityUnsentTests(_CallerBase):
         self.assertTrue(any(v.confirmed for v in reports), _verdicts(reports))
 
     def test_executed_cross_identity_read_without_declaration_is_a_lead_not_a_negative(self):
-        # WL-04: the same executed read with no ownership declared is `supported`:
+        # The same executed read with no ownership declared is `supported`:
         # not confirmed, and not a held control either.
         reports, sent = self._check(self.BOLA, max_requests=20, allow=("Bearer other",))
         self.assertEqual(len(sent), 2)

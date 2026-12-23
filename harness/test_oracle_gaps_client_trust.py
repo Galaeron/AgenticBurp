@@ -19,7 +19,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.orchestrator_helpers import _has_client_trust_shape
-from harness.validators.client_trust_validator import ClientTrustValidator, has_trust_shape, trust_fields
+from harness.validators.client_trust_validator import ClientTrustValidator, has_trust_shape
+from harness.trust_fields import trust_fields
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _b64(obj) -> str:
@@ -120,7 +125,7 @@ class _Store(BaseHTTPRequestHandler):
         return self.reply(404, {"error": "not found"})
 
 
-class _Fixture(unittest.TestCase):
+class _Fixture(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
@@ -131,12 +136,9 @@ class _Fixture(unittest.TestCase):
         srv.modes, srv.received = set(), []
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.origin = f"http://127.0.0.1:{srv.server_port}"
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def tearDown(self):
-        safety_gate.reset_default_gate()
         self.server.shutdown()
         self.server.server_close()
 
@@ -147,7 +149,7 @@ class _Fixture(unittest.TestCase):
                           response_status=status)
         finding = Finding(vulnerability_class="client-side controls", confidence=0.5, summary="x",
                           evidence="capture", suggested_test="tamper", basis="derived")
-        leg = ClientTrustValidator(allowed_hosts=["127.0.0.1"])
+        leg = self.leg(ClientTrustValidator(allowed_hosts=["127.0.0.1"]))
         self.assertTrue(leg.applies(finding, ex))
         result = asyncio.run(leg.validate(finding, ex))
         text = result.summary + result.evidence
@@ -221,7 +223,7 @@ class RoleUpdateTests(_Fixture):
         self.assertEqual(self.server.profiles[7]["role"], "member")
 
 
-class TargetingTests(unittest.TestCase):
+class TargetingTests(_RunCase, unittest.TestCase):
     def ex(self, method, body):
         return HttpExchange(url="http://127.0.0.1:1/api/x", method=method, request_body=body)
 

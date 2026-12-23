@@ -1,5 +1,5 @@
 """
-RA-3: HTTP-level tests for server.py's GET /report/sarif endpoint --
+ HTTP-level tests for server.py's GET /report/sarif endpoint --
 sarif_adapter.py (export_issues_to_sarif/validate_sarif_shape) was fully
 built and tested (test_sarif_adapter.py) but had no production caller
 anywhere. This wires it up as a read-only offline export, same
@@ -9,17 +9,16 @@ test_server.py/test_local_api_csrf.py.
 Covers: a positive round trip (seeded finding -> schema-valid SARIF doc
 whose result carries the issue's rule/title), the empty-host control
 (no findings -> schema-valid doc with zero results, not a 500), the
-read-auth gate (server._READ_AUTH_ENABLED True/False, mirroring
+read-auth gate (always on, mirroring
 test_server.py::ReadAuthTests' own per-route tests), and that /report's
 existing Markdown contract is untouched by this change.
 
-R07/RA-6 (added below): the endpoint was originally built directly on
-group_findings_into_issues/export_issue -- the raw, un-enriched chain --
-which silently dropped the persisted proof-attempt history and any
-operator merge override that report_generator.export_issues_for_host (the
-canonical enriched export the Markdown /report and the MCP issues
-resource already use) applies, and ignored the reporting.* surfacing
-gates /report honors (RA-5). The added tests cover:
+Enrichment and visibility: the endpoint builds on
+report_generator.export_issues_for_host (the canonical enriched export the
+Markdown /report and the MCP issues resource use), not on the raw
+group_findings_into_issues/export_issue chain, so it keeps the persisted
+proof-attempt history and any operator merge override, and honors the
+reporting.* surfacing gates /report honors. The tests cover:
   - enrichment: a manual issue merge (store.record_issue_merge) collapses
     two findings into ONE SARIF result, and a case's full persisted proof
     history (an original attempt + a retest, store.persist_proof_record)
@@ -41,6 +40,7 @@ from harness import report_generator
 from harness import issues as issues_mod
 from harness.evidence import TestCaseRef, ProofRecord, Verdict
 from harness.models import HttpExchange, Finding
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class SarifReportEndpointTests(unittest.TestCase):
@@ -54,14 +54,12 @@ class SarifReportEndpointTests(unittest.TestCase):
         # same reasoning as test_server.py: server.py's module-level
         # Orchestrator construction must not happen before the test DB is
         # in place, and reloading avoids state bleed across tests.
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
         from fastapi.testclient import TestClient
-        # R03: use the paired token for normal export callers. Auth controls
+        # Use the paired token for normal export callers. Auth controls
         # remove the header explicitly to retain their rejection checks.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
+        self.client = TestClient(srv.app, base_url="http://localhost",
                                  headers=self._auth_header())
 
     def tearDown(self):
@@ -106,22 +104,13 @@ class SarifReportEndpointTests(unittest.TestCase):
 
     # --- Auth control -------------------------------------------------------
 
-    def test_requires_token_when_read_auth_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_requires_token(self):
         self.client.headers.pop("Authorization", None)
         resp = self.client.get("/report/sarif", params={"url": "https://example.com/x"})
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/report/sarif", params={"url": "https://example.com/x"},
                                headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
-
-    def test_legacy_false_flag_cannot_disable_sensitive_read_auth(self):
-        self.server._READ_AUTH_ENABLED = False
-        self.client.headers.pop("Authorization", None)
-        resp = self.client.get("/report/sarif", params={"url": "https://example.com/x"})
-        self.assertEqual(resp.status_code, 401)
-        self.assertEqual(self.client.get("/report/sarif", params={"url": "https://example.com/x"},
-                                        headers=self._auth_header()).status_code, 200)
 
     # --- /report's own Markdown contract is untouched ----------------------
 
@@ -132,7 +121,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         self.assertEqual(resp.headers["content-type"].split(";")[0], "text/markdown")
         self.assertIn("sqli", resp.text)
 
-    # --- R07: enrichment -- proof history + operator merges -----------------
+    # --- Enrichment -- proof history + operator merges -----------------
 
     def test_sarif_reflects_merges_and_proof_history_matching_canonical_export(self):
         host = "merge-test.example.com"
@@ -140,7 +129,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         url_b = f"https://{host}/api/legacy-orders"
 
         # One case, two persisted proof ATTEMPTS -- an original confirmation
-        # plus a later retest (append-only attempt history, R08/T06).
+        # plus a later retest (append-only attempt history).
         case = TestCaseRef(run_id="run-merge-1", request_template_id="tmpl-1",
                             check_id="sqlmap-check")
         proof1 = ProofRecord(proof_id="", case=case, validator="sqlmap_validator",
@@ -218,7 +207,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         # identical to the canonical enriched export.
         self.assertEqual(result["properties"]["evidence_refs"], canonical[0]["proof_references"])
 
-    # --- RA-6: visibility -- reporting.* gates omit a demoted catch-all -----
+    # --- Visibility -- reporting.* gates omit a demoted catch-all -----
 
     def test_gate_uncorroborated_catchall_omits_demoted_finding_keeps_concrete(self):
         host = "gate-test.example.com"

@@ -30,9 +30,13 @@ from harness.models import Finding, HttpExchange
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_default_history_caller import _exchange
 from harness.test_proof_artifacts import _ProofCallerBase, _Target, _sent_text as _sent_text_raw
-from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
+from harness.testing_fixtures.sent_probe import CountingResponder
 from harness.validators import command_injection_validator as cmdi
 from harness.validators.command_injection_validator import CommandInjectionValidator
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 't.test'])
 
 def _sent_text(proof, artifact_id) -> str:
     """What the exchange carried, url-decoded, with a query's `+` read as a space."""
@@ -135,6 +139,7 @@ class _UnverifiedCollab(_FakeCollab):
 
 class _Resp:
     status_code = 200
+    headers = {}
 
     def __init__(self, text="ok"):
         self.text = text
@@ -161,15 +166,11 @@ class _Wire:
         return _Resp("ok")
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     HOST = "t.test"
 
     def setUp(self):
-        seed_gate_scope([self.HOST])
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _exchange(self):
         return HttpExchange(url=f"http://{self.HOST}/api/ping", method="POST",
@@ -178,8 +179,8 @@ class _GateAllowsMutating(unittest.TestCase):
                             response_status=200, response_body="{}")
 
     def _validate(self, collab, wire, *, timeout=0.2, templates=None):
-        validator = CommandInjectionValidator(allowed_hosts=[self.HOST], timeout=timeout,
-                                              collaborator=collab)
+        validator = self.leg(CommandInjectionValidator(allowed_hosts=[self.HOST], timeout=timeout,
+                                              collaborator=collab))
         responder = CountingResponder(wire)
         patches = [patch("httpx.AsyncClient.request", responder)]
         if templates is not None:
@@ -258,14 +259,14 @@ class BatchedWaitTests(_GateAllowsMutating):
 
 
 class _RefuseThirdOob(_Wire):
-    """Delivers two out-of-band payloads, then the gate refuses the third."""
+    """Delivers two out-of-band payloads, then the run refuses the third (the leg
+    sends through its run: a refusal there is the transport's, nothing sent)."""
 
     async def __call__(self, client, method, url, content=None, headers=None, **kw):
         resp = await super().__call__(client, method, url, content=content, headers=headers, **kw)
         if len(self.oob_payloads) == 3:
-            from harness import safety_gate
-            raise safety_gate.SafetyGateBlocked(safety_gate.AuthorizationDecision(
-                False, list(safety_gate.ActionRiskTier)[0], "budget exhausted"))
+            from harness.run_context import DestinationBlocked
+            raise DestinationBlocked("budget exhausted")
         return resp
 
 
@@ -468,7 +469,7 @@ class RealListenerTests(_GateAllowsMutating):
         self.assertGreaterEqual(elapsed, 3.0)
 
 
-class WaitForAnyTests(unittest.TestCase):
+class WaitForAnyTests(_RunCase, unittest.TestCase):
     def setUp(self):
         self.listener = collaborator.Collaborator()
         self.addCleanup(self.listener.stop)

@@ -2,7 +2,8 @@
 from unittest.mock import patch, AsyncMock
 from harness import store
 from harness import test_experiment_cycle as cycle
-from harness.assessment_health import confirmed_issue_accounting, stored_proof_artifacts_resolve
+from harness.assessment_health import confirmed_issue_accounting
+from harness.store import stored_proof_artifacts_resolve
 
 class ExperimentExportCallerTests(cycle.InvestigateWiringTests):
     def assert_projection(self, run_id, result, *, vulnerable):
@@ -51,7 +52,7 @@ class ExperimentExportCallerTests(cycle.InvestigateWiringTests):
 
     def test_corrupt_required_artifact_excludes_confirmation_and_remains_visible(self):
         app=self._app(allow_cross=True)
-        with patch('harness.assessment_health.stored_proof_artifacts_resolve',return_value=False):
+        with patch('harness.store.stored_proof_artifacts_resolve',return_value=False):
             run_id,result=self._investigate(app)
         self.assertFalse(any(f.get('confirmed') for f in result['findings']))
         cases=result['coverage']['experiment_cases']

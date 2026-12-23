@@ -1,4 +1,4 @@
-"""R11-5: an update of one object written by someone who should not make it,
+"""An update of one object written by someone who should not make it,
 read back as its owner or an admin, and written back.
 
 The loopback store is generic: objects under /api/<collection>/<id>, every answer
@@ -11,7 +11,7 @@ only in how a PUT is checked:
            nothing" negative control);
   sticky   the first PUT lands, every later PUT is ignored (a restore that fails);
   bystander  unchecked, and another writer changes `description` right after the
-           second PUT (the restore) lands (R13-7).
+           second PUT (the restore) lands.
 
 Each test runs over real HTTP through a RunContext whose gate admits the writes,
 and checks what was left behind: the store equals its seed again and the run's
@@ -272,7 +272,7 @@ class UnauthorizedUpdateTests(_Fixture):
 class CrossIdentityCallerTests(_Fixture):
     """The r11 path: an access-control finding on an anonymous PUT capture reached
     cross_identity's write leg, which had no owner session for it and skipped. It now
-    runs the update check, and the R11-1 gate binds the confirmation."""
+    runs the update check, and the finding-class gate binds the confirmation."""
 
     async def dispatch(self, path, cls="broken_access_control", **kw):
         reg, run = self.build(xid=True, **kw)

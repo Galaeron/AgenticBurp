@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import time
 import traceback
 import uuid
@@ -46,7 +47,7 @@ def _config(host: str, *, feature_crawl: bool = False,
     engagement["driver_execute"] = True
     engagement["feature_crawl"] = feature_crawl
     engagement["coverage_drive_legs"] = False
-    engagement["coverage_case_drive"] = False
+    engagement["coverage_drive_cases"] = False
     config.setdefault("business_context", {})["enabled"] = False
     config.setdefault("autonomous_discovery", {})["enabled"] = True
     return config
@@ -77,7 +78,7 @@ def _findings(result: dict) -> list[dict]:
 
 
 def _objective_declaration(spec: str | None):
-    """LB-6: the typed objective profile from `--objective-profile` (a JSON file
+    """The typed objective profile from `--objective-profile` (a JSON file
     path or an inline JSON object), or None when the run declares no objective."""
     if not spec:
         return None
@@ -89,15 +90,21 @@ def _objective_declaration(spec: str | None):
         raise SystemExit(f"invalid --objective-profile: {exc}") from exc
 
 
-def _objective_summary(result: dict, declaration, task) -> dict:
+def _objective_summary(result: dict, declaration, task, refused: str = "") -> dict:
     """The run's objective outcome. `objective_not_attempted` unless the
-    completion stage itself reported a status for a declared objective."""
+    completion stage itself reported a status for a declared objective. A
+    declaration refused when it was read keeps `declared` and names the
+    reason in `refused`."""
     from harness.objective_completion import NOT_ATTEMPTED
     summary = {"declared": declaration.describe() if declaration else None,
                "destructive_opt_in": bool(getattr(task, "destructive_opt_in", False)),
                "status": NOT_ATTEMPTED,
                "summary": ("no objective declared for this run" if declaration is None
                            else "no confirmed finding reached the objective stage")}
+    if refused:
+        summary["refused"] = refused
+        summary["summary"] = f"objective refused when the declaration was read: {refused}"
+        return summary
     for outcome in (result or {}).get("outcomes", []) or []:
         completion = outcome.get("objective_completion")
         if isinstance(completion, dict):
@@ -270,8 +277,6 @@ async def _run(args: argparse.Namespace) -> int:
                              f"objective profile's class {declared_class!r}")
         objective_class = declared_class
     objective_class = objective_class or "sqli"
-    objective_task = (declaration.to_task(allow_destructive=args.allow_destructive_objective)
-                      if declaration is not None else None)
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     run_id = args.run_id or f"smoke-{uuid.uuid4().hex[:12]}"
@@ -282,6 +287,15 @@ async def _run(args: argparse.Namespace) -> int:
             extra_hosts.append(mailbox_host)
     config = _config(host, feature_crawl=args.feature_crawl,
                      extra_allowed_hosts=extra_hosts)
+    # The oracle URL is scope-checked here, before the run starts: an
+    # out-of-scope or other-host oracle refuses the objective and the run goes
+    # on without it. The oracle GET is scope-checked again when it is sent.
+    objective_refused = (declaration.oracle_scope_refusal(
+        target, config["server"]["allowed_hosts"]) if declaration is not None else "")
+    if objective_refused:
+        print(f"objective refused: {objective_refused}", file=sys.stderr)
+    objective_task = (declaration.to_task(allow_destructive=args.allow_destructive_objective)
+                      if declaration is not None and not objective_refused else None)
     if args.race_target_email or args.race_mailbox_url:
         validators_cfg = config.setdefault("validators", {})
         # A race cannot exist with the global safe-default ceiling of one.  This
@@ -413,7 +427,8 @@ async def _run(args: argparse.Namespace) -> int:
         "config_hash": hashlib.sha256(config_json.encode()).hexdigest(),
         "auth": auth_info,
         "findings": _findings(result),
-        "objective": _objective_summary(result, declaration, objective_task),
+        "objective": _objective_summary(result, declaration, objective_task,
+                                        objective_refused),
         "result": result,
     }
     (output / "attempt.json").write_text(

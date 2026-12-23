@@ -9,9 +9,7 @@ from harness.prompt_validator import (
     LengthValidationError,
     PatternValidationError,
     EncodingValidationError,
-    HttpPromptValidator,
     get_validator,
-    set_default_validator,
     validate_system_prompt,
     validate_user_prompt,
     validate_prompts,
@@ -138,18 +136,6 @@ class TestPromptValidator(unittest.TestCase):
         with self.assertRaises(LengthValidationError):
             self.validator.validate_prompts(system_prompt, user_prompt)
     
-    def test_sanitize_for_logging(self):
-        """Sanitize should handle long prompts and sensitive data."""
-        long_prompt = "x" * 500
-        result = self.validator.sanitize_for_logging(long_prompt)
-        self.assertEqual(len(result), 203)  # 200 + "..."
-        
-        # Test sensitive data redaction
-        sensitive_prompt = "password=secret123"
-        result = self.validator.sanitize_for_logging(sensitive_prompt)
-        self.assertNotIn("secret123", result)
-        self.assertIn("[REDACTED]", result)
-    
     def test_stats_tracking(self):
         """Validation statistics should be tracked."""
         self.validator.validate_user_prompt("valid prompt")
@@ -179,87 +165,6 @@ class TestPromptValidator(unittest.TestCase):
         self.assertEqual(stats['total_checks'], 0)
 
 
-class TestHttpPromptValidator(unittest.TestCase):
-    """Test the HttpPromptValidator class."""
-    
-    def setUp(self):
-        """Set up test validator."""
-        self.validator = HttpPromptValidator()
-    
-    def test_valid_exchange(self):
-        """Valid exchange should pass validation."""
-        url = "https://example.com/api/users"
-        method = "GET"
-        headers = {"Content-Type": "application/json"}
-        body = '{"name": "test"}'
-        
-        validated = self.validator.validate_exchange(url, method, headers, body)
-        self.assertEqual(validated[0], url)
-        self.assertEqual(validated[1], method)
-        self.assertEqual(validated[2], headers)
-        self.assertEqual(validated[3], body)
-    
-    def test_dangerous_method(self):
-        """Dangerous HTTP methods should be blocked."""
-        with self.assertRaises(PatternValidationError):
-            self.validator.validate_exchange(
-                "https://example.com", "TRACE", {}, ""
-            )
-    
-    def test_private_ip_in_url(self):
-        """Private IPs in URLs should be blocked."""
-        with self.assertRaises(PatternValidationError):
-            self.validator.validate_exchange(
-                "http://192.168.1.1/api", "GET", {}, ""
-            )
-    
-    def test_localhost_in_url(self):
-        """Localhost in URLs should be blocked."""
-        with self.assertRaises(PatternValidationError):
-            self.validator.validate_exchange(
-                "http://localhost/api", "GET", {}, ""
-            )
-    
-    def test_sensitive_headers_redacted(self):
-        """Sensitive headers should be redacted."""
-        headers = {
-            "Authorization": "Bearer secret-token",
-            "Cookie": "session=abc123",
-            "Content-Type": "application/json",
-        }
-        
-        _, _, validated_headers, _ = self.validator.validate_exchange(
-            "https://example.com", "GET", headers, ""
-        )
-        
-        self.assertEqual(validated_headers["Authorization"], "[REDACTED]")
-        self.assertEqual(validated_headers["Cookie"], "[REDACTED]")
-        self.assertEqual(validated_headers["Content-Type"], "application/json")
-    
-    def test_body_truncation(self):
-        """Long bodies should be truncated."""
-        # Use a body longer than the default max_user_prompt_chars (32000)
-        long_body = "x" * 50000
-        
-        _, _, _, validated_body = self.validator.validate_exchange(
-            "https://example.com", "POST", {}, long_body
-        )
-        
-        self.assertIn("[TRUNCATED]", validated_body)
-        self.assertLess(len(validated_body), 50000)
-    
-    def test_sensitive_data_in_body(self):
-        """Sensitive data in body should be redacted."""
-        body = '{"password": "secret123", "username": "test"}'
-        
-        _, _, _, validated_body = self.validator.validate_exchange(
-            "https://example.com", "POST", {}, body
-        )
-        
-        self.assertNotIn("secret123", validated_body)
-        self.assertIn("[REDACTED]", validated_body)
-
-
 class TestGlobalValidator(unittest.TestCase):
     """Test the global validator functions."""
     
@@ -267,17 +172,6 @@ class TestGlobalValidator(unittest.TestCase):
         """get_validator should return a validator instance."""
         validator = get_validator()
         self.assertIsInstance(validator, PromptValidator)
-    
-    def test_set_default_validator(self):
-        """set_default_validator should set the global validator."""
-        original = get_validator()
-        custom = PromptValidator()
-        set_default_validator(custom)
-        
-        self.assertIs(get_validator(), custom)
-        
-        # Restore original
-        set_default_validator(original)
     
     def test_validate_system_prompt(self):
         """validate_system_prompt should work with default validator."""
@@ -320,7 +214,7 @@ class TestRealAgentSystemPromptsPassValidation(unittest.TestCase):
     the SAME blocked_patterns check used for USER prompts (meant to
     catch attacker-injected content trying to steer the model) to the
     developer-authored, trusted system prompt too. The shared
-    _COMMON_RULES boilerplate every one of this project's specialist
+    common-rules boilerplate every one of this project's specialist
     agents includes contains the literal text "; so" -- which the
     shell-command-chaining pattern (`\\b(;\\s*\\w+|...)\\b`) matched,
     meaning EVERY agent dispatch failed prompt validation before any
@@ -332,17 +226,17 @@ class TestRealAgentSystemPromptsPassValidation(unittest.TestCase):
     These tests exist specifically to close that blind spot: they
     construct the REAL system prompt text every agent actually sends,
     not a stand-in, and assert it passes validation. If a future edit
-    to _COMMON_RULES or any specialty_prompt reintroduces a pattern
+    to the common rules or any specialty_prompt reintroduces a pattern
     match, one of these fails immediately instead of silently breaking
     every agent again.
     """
 
     def test_common_rules_boilerplate_passes_system_prompt_validation(self):
-        import harness.agents.base_agent as ba
+        from harness import prompts
         # Must not raise -- this exact call, with this exact text, is
         # what silently failed for every agent before the fix.
-        result = validate_system_prompt(ba._COMMON_RULES)
-        self.assertEqual(result, ba._COMMON_RULES)
+        result = validate_system_prompt(prompts.common_rules())
+        self.assertEqual(result, prompts.common_rules())
 
     def test_every_specialist_agents_full_constructed_system_prompt_passes(self):
         """
@@ -350,7 +244,7 @@ class TestRealAgentSystemPromptsPassValidation(unittest.TestCase):
         AgentManager (the actual plugin-discovery mechanism the live
         dispatch path uses -- not a guessed-at static registry), and
         validate every real agent's full system prompt
-        (_COMMON_RULES + its own specialty_prompt) via the exact method
+        (the common rules + its own specialty_prompt) via the exact method
         the live path calls.
         """
         import yaml

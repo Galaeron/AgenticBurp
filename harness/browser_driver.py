@@ -24,15 +24,14 @@ Navigation is GET-only. That used to be where policy stopped: only the initial
 URL was scope-checked, and the captured identity's Authorization was handed to
 the browser context wholesale (`extra_http_headers`), so it rode along on
 *every* request the page went on to make -- a redirect, a cross-origin
-subresource, a fetch the page's own JS fired -- none of which were re-checked
-(R01). `PlaywrightDriver.visit` now intercepts EVERY request the browser makes
+subresource, a fetch the page's own JS fired -- none of which were re-checked. `PlaywrightDriver.visit` now intercepts EVERY request the browser makes
 (navigation, redirects, subresources) through `evaluate_browser_request` below
 and attaches credentials only to requests that land on the exact origin the
 run navigated to. `evaluate_browser_request` and the cancel-signal helper are
 pure stdlib code with no Playwright import, so the policy itself is fully
-unit-tested with Playwright ABSENT; only `PlaywrightDriver.visit`, its LB-2
+unit-tested with Playwright ABSENT; only `PlaywrightDriver.visit`, its
 sibling `PlaywrightDriver.capture_requests` (request capture for discovery --
-see harness/driver_capture.py), and its LB-5 sibling
+see harness/driver_capture.py), and its sibling
 `PlaywrightDriver.cross_site_submit` (a self-contained cross-site CSRF
 browser PoC, with its own narrow `evaluate_cross_site_submit_request` policy
 -- see harness/validators/csrf_validator.py) touch the real
@@ -45,6 +44,7 @@ its own).
 """
 from __future__ import annotations
 import asyncio
+import contextlib
 import html
 import json
 import logging
@@ -60,9 +60,14 @@ if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import co
 
 log = logging.getLogger("harness.browser_driver")
 
-# ARC-9: parts of this module live in sibling modules; every name stays importable
-# from here. The siblings read this module's names at call time (patches reach them).
-# Browser contexts are still created and closed only in this file (NC-2).
+# Parts of this module live in sibling modules; every name stays importable
+# from here. The siblings never import this module: they import the module that
+# owns a name (a test patches it there). Browser contexts are still created and
+# closed only in this file.
+from harness.browser_driver_policy import (  # noqa: E402
+    _ALLOWED_SCHEMES, _ALLOWED_RESOURCE_TYPES, BrowserRequestDecision, evaluate_browser_request,
+    is_cancelled, _JS_ISSUED_RESOURCE_TYPES, _with_identity, _extra_headers_and_cookies, _quietly,
+)
 from harness.browser_driver_router import (  # noqa: E402
     _REDIRECT_STATUSES, _MAX_REDIRECT_HOPS, _MAX_NAVIGATION_BODIES, _NAVIGATION_BODY_BYTES,
     _VIEW_TEXT_JS, _MAX_SCRIPT_BODIES, _SCRIPT_BODY_BYTES, _SCRIPT_BYTES_TOTAL,
@@ -72,7 +77,7 @@ from harness.browser_driver_router import (  # noqa: E402
 from harness.browser_driver_uploads import (  # noqa: E402
     _HELD_READS, _FILE_INPUTS_JS, _SUBMIT_FILE_FORM_JS, _FILLABLE_JS, _BENIGN_FIELD_VALUES,
     _BENIGN_TEXT, _MAX_FILLED_FIELDS, _SUBMIT_CONTROL, _submit_script_form, _await_hold,
-    _upload_refusal, _upload_file_input,
+    _upload_refusal, _upload_file_input, UPLOAD_CAPABILITY, view_key,
 )
 from harness.browser_driver_clicks import (  # noqa: E402
     _CLICK_STATE_JS, _MAX_RECIPE_CLICKS, _click_control, _run_recipe_clicks, _quiet_off,
@@ -81,119 +86,12 @@ from harness.browser_driver_clicks import (  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Per-request interception policy (PR-10 / R01) -- pure, no Playwright import.
+# Per-request interception policy -- pure, no Playwright import.
 # ---------------------------------------------------------------------------
-
-# Schemes a browser-driven request may use. Fail closed: ws/wss, blob:,
-# file:, data: (and anything else) are blocked outright, as a navigation or
-# as a subresource.
-_ALLOWED_SCHEMES = frozenset({"http", "https"})
-
-# Playwright's `request.resource_type` values this driver forwards. Everything
-# else -- "websocket", "eventsource", "media", "manifest", "texttrack",
-# Playwright's "other" catch-all (what a download-style response typically
-# surfaces as through routing, since there is no distinct "download"
-# resource_type), and any resource_type this driver has never seen -- is
-# blocked by NOT being in this allow-list. Fail-closed by construction.
-_ALLOWED_RESOURCE_TYPES = frozenset({
-    "document", "script", "xhr", "fetch", "image", "stylesheet", "font",
-})
-
-
-@dataclass(frozen=True)
-class BrowserRequestDecision:
-    """The outcome for one intercepted browser request."""
-    allow: bool
-    attach_credentials: bool
-    reason: str
-
-
-def evaluate_browser_request(*, url: str, method: str, resource_type: str,
-                              is_navigation: bool, run_origin: str,
-                              scope: ScopePolicy,
-                              gate: "SafetyGate | None" = None,
-                              budget: "RequestBudget | None" = None,
-                              ) -> "BrowserRequestDecision":
-    """Decide whether one browser-driven request may proceed, and whether the
-    captured identity's credentials (Authorization) may be attached to it.
-
-    Pure and synchronous when `gate` and `budget` are both omitted (the
-    default, and the case for every caller/test that predates SC-7) -- no
-    Playwright, no I/O -- so it is exercised directly by unit tests and reused
-    unchanged by the real interception handler in `PlaywrightDriver.visit`.
-    FAIL CLOSED throughout: an unrecognised scheme, an unrecognised
-    resource_type, or an out-of-scope origin blocks the request; credentials
-    attach only when the request's origin is the exact origin the run
-    navigated to (`run_origin`) -- never forwarded cross-origin, even to
-    another in-scope host.
-
-    `gate`/`budget` (SC-7, opt-in): when a `gate` is supplied, a same-origin
-    MUTATING (non-GET) subrequest is additionally routed through it, mirroring
-    the scope -> gate -> budget order `TargetTransport.execute` enforces for
-    every other outbound send -- so browser-originated mutating traffic no
-    longer bypasses the run's single RunContext capability policy. A GET
-    request never consults the gate: the `scope` ScopePolicy above remains the
-    single scope authority for the browser plane, and the gate only adds the
-    mutation decision on top of it. When a `budget` is supplied, it is
-    reserved (1 unit) as the LAST step, only for a request that is otherwise
-    allowed -- a request blocked by scheme/resource_type/scope/method/gate
-    NEVER reserves budget. This makes the function SIDE-EFFECTFUL (it reserves
-    budget) ONLY when `budget` is passed; with `gate=None, budget=None` (every
-    call site before SC-7) it stays pure and is BYTE-FOR-BYTE
-    behavior-identical to before these two parameters existed.
-    """
-    method_u = (method or "GET").upper()
-    resource_type_l = (resource_type or "").lower()
-    scheme = (urlsplit(url).scheme or "").lower()
-    request_origin = ScopePolicy.origin_of(url)
-    same_origin_as_run = request_origin == ScopePolicy.origin_of(run_origin)
-
-    def blocked(reason: str) -> "BrowserRequestDecision":
-        return BrowserRequestDecision(allow=False, attach_credentials=False, reason=reason)
-
-    if scheme not in _ALLOWED_SCHEMES:
-        return blocked(f"scheme '{scheme or url[:32]}' is not http/https")
-
-    if resource_type_l not in _ALLOWED_RESOURCE_TYPES:
-        return blocked(
-            f"resource_type '{resource_type_l or '(unknown)'}' is not permitted "
-            "(service worker / websocket / download-like / unrecognised types "
-            "are conservatively blocked)")
-
-    if not scope.in_scope(url):
-        return blocked(f"origin '{request_origin}' is not in scope")
-
-    if is_navigation:
-        if method_u != "GET":
-            return blocked(f"navigation method '{method_u}' is not GET")
-    else:
-        if method_u != "GET" and not same_origin_as_run:
-            return blocked(
-                f"non-GET subrequest to '{request_origin}' is not same-origin as "
-                f"run origin '{run_origin}'")
-
-    # SC-7: mirror TargetTransport.execute's scope -> gate -> budget order.
-    # Everything above is a scope/method/shape check; from here on the request
-    # is otherwise allowed, so the gate (mutating methods only) and then the
-    # budget (any allowed request) get the final say -- in that order, so a
-    # gate-denied request never reserves budget.
-    if gate is not None and method_u != "GET":
-        gate_decision = gate.authorize(validator_name="browser", method=method_u, url=url)
-        if not gate_decision.allowed:
-            return blocked(f"gate denied browser {method_u}: {gate_decision.reason}")
-
-    if budget is not None and not budget.reserve(1):
-        return blocked("browser request budget exhausted")
-
-    return BrowserRequestDecision(
-        allow=True,
-        attach_credentials=same_origin_as_run,
-        reason=("in scope, same-origin -- credentials attached" if same_origin_as_run
-                else "in scope, cross-origin -- no credentials attached"))
 
 
 # ---------------------------------------------------------------------------
-# Cross-site browser PoC primitive (LB-5) -- pure route-policy half, no
+# Cross-site browser PoC primitive -- pure route-policy half, no
 # Playwright import. A SEPARATE, narrower policy from evaluate_browser_request
 # above: that one governs an entire run's approved-origin browsing (any
 # number of same-/cross-origin requests over the run's lifetime, credentials
@@ -284,22 +182,21 @@ def evaluate_cross_site_submit_request(*, url: str, method: str, resource_type: 
     return blocked(f"{method_u} {url} is not one of this call's three declared requests")
 
 
-def is_cancelled(cancel) -> bool:
-    """Normalises the two accepted cancel-signal shapes -- an `asyncio.Event`,
-    or a zero-arg callable returning truthy -- into a plain bool. `None` means
-    never cancelled. Stdlib-only, so the cancellation seam the route handler
-    checks on every request is directly unit-testable without a browser."""
-    if cancel is None:
-        return False
-    if isinstance(cancel, asyncio.Event):
-        return cancel.is_set()
-    if callable(cancel):
-        return bool(cancel())
-    # I03: run_context.CancelToken (what validators and engagement discovery
-    # pass) is neither an Event nor callable; it used to read as never cancelled.
-    if hasattr(cancel, "cancelled"):
-        return bool(cancel.cancelled)
-    return False
+class ViewRefused(Exception):
+    """A view the run refused to enter (e.g. its navigation redirected out of
+    scope): recorded as refused, not as a crawl error."""
+
+
+# Read by page.evaluate(): every link target the rendered DOM exposes, raw.
+LINK_TARGETS_JS = """() => {
+  const out = new Set();
+  const add = v => { if (typeof v === 'string' && v.trim()) out.add(v.trim()); };
+  document.querySelectorAll('a[href]').forEach(a => add(a.getAttribute('href')));
+  document.querySelectorAll('[routerlink],[ng-reflect-router-link],[data-href],[data-route],[to]')
+    .forEach(e => ['routerlink', 'ng-reflect-router-link', 'data-href', 'data-route', 'to']
+      .forEach(n => add(e.getAttribute(n))));
+  return Array.from(out).slice(0, 500);
+}"""
 
 
 @dataclass
@@ -350,7 +247,7 @@ class CrossSiteSubmitObservation:
 
 @dataclass
 class CaptureObservation:
-    """What one driver-backed request-CAPTURE visit produced (LB-2) -- distinct
+    """What one driver-backed request-CAPTURE visit produced -- distinct
     from ExecutionObservation (visit()'s dialog/console/error evidence that
     script EXECUTED). This instead records the actual XHR/fetch requests the
     page's own JS issued -- method, URL, headers, body, and response -- as
@@ -361,28 +258,6 @@ class CaptureObservation:
     load_error: str = ""
 
 
-# Playwright resource_type values that represent a request the PAGE's own JS
-# issued (fetch()/XMLHttpRequest) -- as opposed to the navigation document
-# itself or a passive subresource (image/stylesheet/font/script). These are
-# exactly the requests a passive/HTML-only crawl can never see the real shape
-# of, which is what `PlaywrightDriver.capture_requests` below exists to capture.
-_JS_ISSUED_RESOURCE_TYPES = frozenset({"xhr", "fetch"})
-
-
-def _with_identity(exchange: dict, run_origin: str, headers: dict | None) -> dict:
-    """The identity router attaches the principal's credentials OUTSIDE the browser
-    (see _IdentityRouter._send), so the request the page reports carries none. A
-    same-origin capture is recorded with the credentials it was actually sent with,
-    so engagement_builder binds it to its principal instead of to anonymous."""
-    if not headers or ScopePolicy.origin_of(exchange.get("url") or "") != run_origin:
-        return exchange
-    names = {k.lower() for k in headers}
-    request_headers = {k: v for k, v in (exchange.get("request_headers") or {}).items()
-                       if k.lower() not in names}
-    request_headers.update(headers)
-    return {**exchange, "request_headers": request_headers}
-
-
 async def _js_issued_exchange(request, note: str) -> dict | None:
     """One finished XHR/fetch request as an `HttpExchange.model_dump()` dict; None
     for any other resource type (documents, scripts, images ...)."""
@@ -391,28 +266,28 @@ async def _js_issued_exchange(request, note: str) -> dict | None:
         return None
     try:
         body = request.post_data or ""
-    except Exception:
+    except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
         body = ""
     resp_status = None
     resp_headers: dict = {}
     resp_body = ""
     try:
         response = await request.response()
-    except Exception:
+    except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
         response = None
     if response is not None:
         try:
             resp_status = response.status
             resp_headers = dict(response.headers)
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             pass
         try:
             resp_body = await response.text()
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             resp_body = ""
     try:
         req_headers = dict(request.headers)
-    except Exception:
+    except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
         req_headers = {}
     return HttpExchange(
         url=request.url, method=request.method,
@@ -425,41 +300,8 @@ async def _js_issued_exchange(request, note: str) -> dict | None:
 @runtime_checkable
 class BrowserDriver(Protocol):
     async def visit(self, url: str, *, wait_ms: int = 1500,
-                    headers: dict | None = None) -> ExecutionObservation:
+                    headers: dict | None = None, run_context=None) -> ExecutionObservation:
         ...
-
-
-def _extra_headers_and_cookies(headers: dict | None, url: str):
-    """Split an identity's request headers into its non-cookie headers (carries
-    Authorization) and its cookies, parsed into add_cookies()-shaped entries for
-    the URL host (R25), so an AUTHENTICATED XSS sink is tested as that identity,
-    not anonymously. I05-D: neither goes to the browser any more; _IdentityRouter
-    adds both to the requests it sends to the exact run origin."""
-    headers = headers or {}
-    extra: dict = {}
-    cookie_val = ""
-    for k, v in headers.items():
-        if (k or "").lower() == "cookie":
-            cookie_val = v or ""
-        elif k:
-            extra[k] = v
-    cookies: list[dict] = []
-    if cookie_val:
-        from urllib.parse import urlsplit
-        host = urlsplit(url).hostname or ""
-        for part in cookie_val.split(";"):
-            if "=" in part:
-                name, _, value = part.strip().partition("=")
-                if name and host:
-                    cookies.append({"name": name, "value": value, "domain": host, "path": "/"})
-    return (extra or None), cookies
-
-
-async def _quietly(awaitable) -> None:
-    try:
-        await awaitable
-    except Exception:
-        pass
 
 
 _ROUTE_DRAIN_SECONDS = 5.0
@@ -478,7 +320,7 @@ async def _close_context(context) -> None:
     if callable(unroute_all):
         try:
             await asyncio.wait_for(unroute_all(behavior="wait"), _ROUTE_DRAIN_SECONDS)
-        except Exception:
+        except Exception:  # boundary: cleanup
             await _quietly(unroute_all(behavior="ignoreErrors"))
     await _quietly(context.close())
 
@@ -487,7 +329,7 @@ def playwright_available() -> bool:
     try:
         import playwright.async_api  # noqa: F401
         return True
-    except Exception:
+    except ImportError:
         return False
 
 
@@ -543,23 +385,18 @@ class PlaywrightDriver:
                     budget: "RequestBudget | None" = None,
                     observe_marker: str = "",
                     clicks=(),
+                    run_context=None,
                     ) -> ExecutionObservation:
         """Navigate to `url` and report what executed.
 
-        `clicks` (a click recipe the SPA crawl recorded: selectors, in order) are
-        clicked after the load settles (_run_recipe_clicks: each element described
-        again and refused when it now looks destructive or state-changing), and
-        every write the page issues from the first click on is held, never sent
-        (obs.clicks, obs.held_writes). Empty (the default) clicks nothing.
-
-        `scope` is the run's approved-origin policy (PR-10 / R01): every
+        `scope` is the run's approved-origin policy: every
         request the browser makes -- navigation, redirects, subresources,
         fetch/XHR -- is checked against it via `evaluate_browser_request`
         through Playwright request interception, and credentials (the
         captured identity's Authorization and cookies, split out by
         `_extra_headers_and_cookies`) are attached only to requests on the
         exact origin `url` itself is on -- by `_IdentityRouter`, which sends
-        every allowed request itself (I05-D). When `scope` is omitted, the visit is
+        every allowed request itself. When `scope` is omitted, the visit is
         conservatively restricted to that same origin -- a caller that does
         not pass a scope gets "same-origin only", never "everywhere".
 
@@ -568,10 +405,20 @@ class PlaywrightDriver:
         request is dispatched (each is aborted at the interception point) and
         navigation is skipped if it hasn't started yet.
 
-        `gate`/`budget` (SC-7, opt-in, default None): threaded straight
+        `gate`/`budget` (opt-in, default None): threaded straight
         through to `evaluate_browser_request` for every intercepted request,
         unchanged otherwise. Omitting both (every caller today) keeps this
         method's behavior exactly as before they existed.
+
+        `clicks` (a click recipe the SPA crawl recorded: selectors, in order) are
+        clicked after the load settles (_run_recipe_clicks: each element described
+        again and refused when it now looks destructive or state-changing), and
+        every write the page issues from the first click on is held, never sent
+        (obs.clicks, obs.held_writes). Empty (the default) clicks nothing.
+
+        `run_context` is the run the visit drives for: the browser connects to
+        that run's pinned addresses under its TLS trust, and its route feed is
+        offered the page's own calls. None: pins of its own and no feed.
         """
         obs = ExecutionObservation(url=url)
         if is_cancelled(cancel):
@@ -582,21 +429,21 @@ class PlaywrightDriver:
             allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
-        # R25: load the page AS the supplied identity (auth headers + cookies),
+        # Load the page AS the supplied identity (auth headers + cookies),
         # not anonymously, so authenticated XSS sinks are reachable. None ->
-        # anonymous, as before. R01: credentials are never handed to the context
+        # anonymous, as before. Credentials are never handed to the context
         # wholesale (extra_http_headers projected Authorization onto every
-        # request the page went on to make, any origin). I05-D: nor are they
+        # request the page went on to make, any origin). Nor are they
         # put in its cookie jar, which scopes a cookie to the host on any port.
         # The browser holds no identity at all; _IdentityRouter adds it to the
         # requests it sends itself, only on the exact origin `url` is on.
         router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
-                                 label="browser_driver", obs=obs)
+                                 label="browser_driver", obs=obs, run_context=run_context)
         try:
             async with async_playwright() as p:
                 # Connect to a containerised browser over CDP, or launch locally.
@@ -626,7 +473,7 @@ class PlaywrightDriver:
                         obs.dialogs.append(f"{dialog.type}:{dialog.message}")
                         try:
                             await dialog.dismiss()
-                        except Exception:
+                        except Exception:  # boundary: cleanup
                             pass
 
                     page.on("dialog", lambda d: asyncio.create_task(_on_dialog(d)))
@@ -659,9 +506,9 @@ class PlaywrightDriver:
                     # container browser out from under other sessions).
                     try:
                         await browser.close()
-                    except Exception:
+                    except Exception:  # boundary: cleanup
                         pass
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         finally:
             await router.aclose()
@@ -673,8 +520,9 @@ class PlaywrightDriver:
                                cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                                gate: "SafetyGate | None" = None,
                                budget: "RequestBudget | None" = None,
-                               max_captured: int = 50) -> "CaptureObservation":
-        """LB-2: load `url` and record every XHR/fetch request the page's own
+                               max_captured: int = 50,
+                               run_context=None) -> "CaptureObservation":
+        """Load `url` and record every XHR/fetch request the page's own
         JS issues while it loads, as `HttpExchange(...).model_dump()` dicts
         (harness.models, imported lazily here to keep this module's only
         hard import at module scope limited to harness.run_context, as today).
@@ -688,7 +536,7 @@ class PlaywrightDriver:
         observation (did script EXECUTE) from this one (what requests did the
         page's JS ISSUE).
 
-        Per NC-2 (test_browser_interception_gate.py's single-context-site
+        Per test_browser_interception_gate.py's single-context-site
         guard): browser/context creation for this capture lives HERE, inside
         PlaywrightDriver, the one file that guard allows it in -- not in
         harness.driver_capture, which only calls this method and never
@@ -706,14 +554,14 @@ class PlaywrightDriver:
             allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
-        # The same identity router as visit(): one boundary for both (I05-D).
+        # The same identity router as visit(): one boundary for both.
         router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
-                                 label="browser_driver.capture_requests")
+                                 label="browser_driver.capture_requests", run_context=run_context)
         try:
             async with async_playwright() as p:
                 connected = bool(self.cdp_endpoint)
@@ -752,70 +600,41 @@ class PlaywrightDriver:
                         await _close_context(context)
                     try:
                         await browser.close()
-                    except Exception:
+                    except Exception:  # boundary: cleanup
                         pass
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         finally:
             await router.aclose()
         return obs
 
-    async def crawl_spa(self, url: str, *, wait_ms: int = 1500,
+    @contextlib.asynccontextmanager
+    async def spa_views(self, url: str, *, scope: ScopePolicy, wait_ms: int = 1500,
                         headers: dict | None = None,
-                        scope: "ScopePolicy | None" = None,
                         cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                         gate: "SafetyGate | None" = None,
                         budget: "RequestBudget | None" = None,
-                        max_views: int = 30, max_depth: int = 4,
-                        max_captured: int = 200, extra_views=(),
-                        declared_views: int = 0, route_probes: int = 0,
-                        file_uploads: bool = False, max_uploads: int = 4,
-                        clicks_per_view: int = 0, max_clicks: int = 0,
-                        click_seconds: float = 120.0, api_scripts: bool = False,
-                        deadline: float | None = None):
-        """`capture_requests` across the app's client-side views: load `url`, then
-        follow the in-app links and router targets the rendered DOM exposes
-        (harness.spa_navigation.crawl_views decides which), recording the XHR/fetch
-        requests each view fires. One browser context and the SAME identity router
-        as `capture_requests`, so every request -- each view's navigation included
-        -- gets the identical scope/credential/gate/budget decision. A view that
-        differs from the current one only by its hash route is entered by setting
-        `location.hash` (the app stays loaded, as a click would leave it); any
-        other view is a routed main-frame navigation. `declared_views` > 0 keeps
-        the run origin's script bodies so the crawl also visits, up to that many,
-        the parameter-less routes their router config declares (by GET
-        navigation, through the same router). `route_probes` > 0 also keeps them,
-        to load up to that many views once more with a marker in each parameter
-        name the scripts read (spa_navigation.crawl_views; the rendered text and
-        form values are read back). `file_uploads` also tries, up to
-        `max_uploads`, each view's file inputs (_upload_file_input: a benign file
-        attached, the upload request held and captured, never sent).
-        `clicks_per_view` and `max_clicks` (both > 0) also click, on each view, the
-        controls that are not links and do not look destructive or state-changing
-        (spa_navigation.crawl_views, _click_control), within `click_seconds` of
-        the first click; reads they fire take this same router, and every write
-        they fire is held, never sent. `api_scripts` keeps the same-origin scripts
-        as `result.scripts` [(URL, body)] for js_api_harvest. Returns a
-        `spa_navigation.SpaCrawlResult`."""
-        from harness.spa_navigation import (CLICK_CANDIDATES_JS, LINK_TARGETS_JS, SpaCrawlResult,
-                                            ViewRefused, crawl_views, describe_error)
-        effective_scope = scope if scope is not None else ScopePolicy(
-            allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
-        if is_cancelled(cancel):
-            result = SpaCrawlResult(start_url=url)
-            result.stopped_by = "cancelled"
-            return result
-        try:
-            from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
-            result = SpaCrawlResult(start_url=url)
-            result.errors.append(f"playwright import failed: {e}")
-            return result
-        router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
+                        keep_scripts: bool = False, file_uploads: bool = False,
+                        api_scripts: bool = False, run_context=None):
+        """The view adapter spa_navigation.crawl_spa walks (spa_navigation.ViewAdapter):
+        one browser context and the SAME identity router as `capture_requests`, so
+        every request -- each view's navigation included -- gets the identical
+        scope/credential/gate/budget decision. A view that differs from the current
+        one only by its hash route is entered by setting `location.hash` (the app
+        stays loaded, as a click would leave it); any other view is a routed
+        main-frame navigation. `keep_scripts` keeps the run origin's script bodies
+        (the adapter's `scripts()`); `file_uploads` adds `file_inputs()` and
+        `upload()` (_upload_file_input: a benign file attached, the upload request
+        held and captured, never sent). `api_scripts` keeps the same scripts as
+        [(URL, body)] (the adapter's `script_sources`, for js_api_harvest). The context and the browser close on exit.
+        Raises ImportError without Playwright."""
+        from playwright.async_api import async_playwright
+        router = _IdentityRouter(url=url, headers=headers, scope=scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
-                                 label="browser_driver.crawl_spa")
-        if declared_views > 0 or route_probes > 0:
+                                 label="browser_driver.crawl_spa", run_context=run_context)
+        from harness.click_candidates import CLICK_CANDIDATES_JS
+        if keep_scripts:
             router.script_bodies = []
         router.script_sources = [] if api_scripts else None
         timeout_ms = self.launch_timeout_ms
@@ -908,6 +727,10 @@ class PlaywrightDriver:
                                 router.script_bodies.clear()
                             return bodies
 
+                        @property
+                        def script_sources(self) -> list:
+                            return list(router.script_sources or [])
+
                         async def text(self) -> str:
                             found = await page.evaluate(_VIEW_TEXT_JS)
                             return found if isinstance(found, str) else ""
@@ -939,27 +762,11 @@ class PlaywrightDriver:
                                 page, router, desc, gate=gate, headers=headers,
                                 wait_ms=wait_ms)
 
-                    adapter = _UploadAdapter() if file_uploads else _Adapter()
-                    result = await crawl_views(
-                        adapter, url, in_scope=effective_scope.in_scope,
-                        max_views=max_views, max_depth=max_depth, max_captured=max_captured,
-                        extra_views=extra_views, declared_views=max(0, int(declared_views)),
-                        route_probes=max(0, int(route_probes)),
-                        uploads=max(0, int(max_uploads)) if file_uploads else 0,
-                        clicks_per_view=max(0, int(clicks_per_view)),
-                        max_clicks=max(0, int(max_clicks)),
-                        click_seconds=max(0.0, float(click_seconds)),
-                        cancel=cancel, budget=budget, deadline=deadline)
-                    result.scripts = list(router.script_sources or [])
-                    return result
+                    yield _UploadAdapter() if file_uploads else _Adapter()
                 finally:
                     if context is not None:
                         await _close_context(context)
                     await _quietly(browser.close())
-        except Exception as e:
-            result = SpaCrawlResult(start_url=url)
-            result.errors.append(describe_error(e))
-            return result
         finally:
             await router.aclose()
 
@@ -970,7 +777,7 @@ class PlaywrightDriver:
                                 same_site: str | None = None, secure: bool = False,
                                 cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                                 ) -> CrossSiteSubmitObservation:
-        """LB-5: a cross-site CSRF browser PoC, SELF-CONTAINED (NC-2: context
+        """A cross-site CSRF browser PoC, SELF-CONTAINED (context
         creation stays here -- the one place browser_driver.py allows it --
         never in a validator).
 
@@ -1012,31 +819,20 @@ class PlaywrightDriver:
         if is_cancelled(cancel):
             obs.load_error = "cancelled before navigation"
             return obs
-        plan = CrossSitePlan(attacker_url=attacker_url, victim_url=victim_url,
-                             victim_method=(victim_method or "POST").upper(),
-                             readback_url=readback_url)
+        plan = CrossSitePlan(attacker_url=attacker_url, victim_url=victim_url, readback_url=readback_url,
+                             victim_method=(victim_method or "POST").upper())
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
-
-        fields = form_fields or {}
-        inputs_html = "".join(
-            f'<input type="hidden" name="{html.escape(str(k), quote=True)}" '
-            f'value="{html.escape(str(v), quote=True)}">'
-            for k, v in fields.items())
-        attacker_html = (
-            "<!doctype html><html><body>"
-            f'<form id="csrf-poc-form" action="{html.escape(victim_url, quote=True)}" '
-            f'method="{plan.victim_method}">{inputs_html}</form>'
-            '<script>document.getElementById("csrf-poc-form").submit();</script>'
-            "</body></html>")
-
+        call = _CrossSiteSubmit(
+            plan=plan, obs=obs, cancel=cancel, timeout_ms=self.launch_timeout_ms,
+            attacker_html=_csrf_poc_html(victim_url, plan.victim_method, form_fields or {}),
+            cookie=_victim_cookie(cookie_name, cookie_value, cookie_domain, same_site, secure))
         try:
             async with async_playwright() as p:
-                connected = bool(self.cdp_endpoint)
-                if connected:
+                if self.cdp_endpoint:
                     browser = await p.chromium.connect_over_cdp(
                         self.cdp_endpoint, timeout=self.launch_timeout_ms)
                 else:
@@ -1044,115 +840,160 @@ class PlaywrightDriver:
                 context = None
                 try:
                     context = await browser.new_context()
-
-                    cookie: dict = {"name": cookie_name, "value": cookie_value,
-                                    "domain": cookie_domain, "path": "/",
-                                    "secure": bool(secure)}
-                    if same_site is not None:
-                        cookie["sameSite"] = same_site
-                    try:
-                        await context.add_cookies([cookie])
-                    except Exception as e:
-                        obs.load_error = f"failed to seed victim cookie: {e}"
-                        return obs
-
-                    responses: dict[str, int] = {}
-
-                    async def _record_response(resp) -> None:
-                        try:
-                            if resp.url in (plan.victim_url, plan.readback_url):
-                                responses[resp.url] = resp.status
-                        except Exception:
-                            pass
-
-                    async def _handle_route(route, request):
-                        if is_cancelled(cancel):
-                            try:
-                                await route.abort()
-                            except Exception:
-                                pass
-                            return
-                        decision = evaluate_cross_site_submit_request(
-                            url=request.url, method=request.method,
-                            resource_type=request.resource_type,
-                            is_navigation=request.is_navigation_request(), plan=plan)
-                        if decision.fulfill_locally:
-                            try:
-                                await route.fulfill(status=200, content_type="text/html",
-                                                    body=attacker_html)
-                            except Exception:
-                                pass
-                            return
-                        if not decision.allow:
-                            log.info("browser_driver.cross_site_submit: blocked %s %s (%s)",
-                                     request.method, request.url, decision.reason)
-                            try:
-                                await route.abort()
-                            except Exception:
-                                pass
-                            return
-                        # Allowed to the real network -- continue UNCHANGED.
-                        # No header is ever added or removed here: the
-                        # browser's own cookie jar + SameSite logic is the
-                        # entire credential-delivery mechanism this primitive
-                        # exists to observe, never to control.
-                        try:
-                            await route.continue_()
-                        except Exception:
-                            pass
-
-                    await context.route("**/*", _handle_route)
-                    page = await context.new_page()
-                    page.on("response",
-                            lambda r: asyncio.create_task(_record_response(r)))
-
-                    if is_cancelled(cancel):
-                        obs.load_error = "cancelled before navigation"
-                        return obs
-
-                    await page.goto(attacker_url, timeout=self.launch_timeout_ms,
-                                    wait_until="commit")
-                    try:
-                        await page.wait_for_url(victim_url, timeout=self.launch_timeout_ms)
-                    except Exception as e:
-                        obs.load_error = f"cross-site submission did not reach the victim: {e}"
-                        return obs
-                    await page.wait_for_load_state("load")
-                    obs.submitted = True
-                    obs.submit_status = responses.get(victim_url)
-
-                    if is_cancelled(cancel):
-                        obs.load_error = "cancelled before readback"
-                        return obs
-                    try:
-                        readback_resp = await page.goto(
-                            readback_url, timeout=self.launch_timeout_ms, wait_until="load")
-                    except Exception as e:
-                        obs.load_error = f"independent readback navigation failed: {e}"
-                        return obs
-                    if readback_resp is not None:
-                        obs.readback_status = readback_resp.status
-                        try:
-                            obs.readback_body = await readback_resp.text()
-                        except Exception:
-                            obs.readback_body = ""
+                    await call.run(context)
                 finally:
                     if context is not None:
                         await _close_context(context)
                     try:
                         await browser.close()
-                    except Exception:
+                    except Exception:  # boundary: cleanup
                         pass
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         return obs
+
+
+def _csrf_poc_html(victim_url: str, method: str, fields: dict) -> str:
+    """The attacker page: a hidden form carrying `fields` to `victim_url`, auto-submitted."""
+    inputs_html = "".join(
+        f'<input type="hidden" name="{html.escape(str(k), quote=True)}" '
+        f'value="{html.escape(str(v), quote=True)}">'
+        for k, v in fields.items())
+    return (
+        "<!doctype html><html><body>"
+        f'<form id="csrf-poc-form" action="{html.escape(victim_url, quote=True)}" '
+        f'method="{method}">{inputs_html}</form>'
+        '<script>document.getElementById("csrf-poc-form").submit();</script>'
+        "</body></html>")
+
+
+def _victim_cookie(name: str, value: str, domain: str, same_site: str | None,
+                   secure: bool) -> dict:
+    """The victim's session cookie; `sameSite` is omitted when `same_site` is None, so
+    Chromium applies its own default to the freshly set cookie."""
+    cookie: dict = {"name": name, "value": value, "domain": domain, "path": "/",
+                    "secure": bool(secure)}
+    if same_site is not None:
+        cookie["sameSite"] = same_site
+    return cookie
+
+
+@dataclass
+class _CrossSiteSubmit:
+    """One cross_site_submit call inside its browser context: the plan its route policy
+    permits, the attacker page it fulfils, the victim cookie it seeds, the observation it
+    fills, and the status of each response for the victim and readback URLs."""
+    plan: CrossSitePlan
+    obs: CrossSiteSubmitObservation
+    cancel: "asyncio.Event | Callable[[], bool] | None"
+    timeout_ms: int
+    attacker_html: str
+    cookie: dict
+    responses: dict[str, int] = field(default_factory=dict)
+
+    async def run(self, context) -> None:
+        """Seed the cookie, install the route policy, submit, then read back."""
+        try:
+            await context.add_cookies([self.cookie])
+        except Exception as e:  # boundary: error recorded on the result
+            self.obs.load_error = f"failed to seed victim cookie: {e}"
+            return
+        await context.route("**/*", self.handle_route)
+        page = await context.new_page()
+        page.on("response",
+                lambda r: __import__("asyncio").create_task(self.record_response(r)))
+        if is_cancelled(self.cancel):
+            self.obs.load_error = "cancelled before navigation"
+            return
+        if await self.submit(page):
+            await self.readback(page)
+
+    async def record_response(self, resp) -> None:
+        try:
+            if resp.url in (self.plan.victim_url, self.plan.readback_url):
+                self.responses[resp.url] = resp.status
+        except Exception:  # boundary: Playwright listener; must not raise into the browser
+            pass
+
+    async def handle_route(self, route, request):
+        """Fulfil the attacker page locally, continue a planned request unchanged, and
+        abort everything else (and everything once cancelled)."""
+        if is_cancelled(self.cancel):
+            try:
+                await route.abort()
+            except Exception:  # boundary: cleanup
+                pass
+            return
+        decision = evaluate_cross_site_submit_request(
+            url=request.url, method=request.method,
+            resource_type=request.resource_type,
+            is_navigation=request.is_navigation_request(), plan=self.plan)
+        if decision.fulfill_locally:
+            try:
+                await route.fulfill(status=200, content_type="text/html",
+                                    body=self.attacker_html)
+            except Exception:  # boundary: cleanup
+                pass
+            return
+        if not decision.allow:
+            log.info("browser_driver.cross_site_submit: blocked %s %s (%s)",
+                     request.method, request.url, decision.reason)
+            try:
+                await route.abort()
+            except Exception:  # boundary: cleanup
+                pass
+            return
+        # Allowed to the real network -- continue UNCHANGED.
+        # No header is ever added or removed here: the
+        # browser's own cookie jar + SameSite logic is the
+        # entire credential-delivery mechanism this primitive
+        # exists to observe, never to control.
+        try:
+            await route.continue_()
+        except Exception:  # boundary: cleanup
+            pass
+
+    async def submit(self, page) -> bool:
+        """Load the attacker page and wait for its form to land on the victim URL.
+        False (with load_error set) when it did not, or when cancelled after it did."""
+        obs, plan = self.obs, self.plan
+        await page.goto(plan.attacker_url, timeout=self.timeout_ms, wait_until="commit")
+        try:
+            await page.wait_for_url(plan.victim_url, timeout=self.timeout_ms)
+        except Exception as e:  # boundary: error recorded on the result
+            obs.load_error = f"cross-site submission did not reach the victim: {e}"
+            return False
+        await page.wait_for_load_state("load")
+        obs.submitted = True
+        obs.submit_status = self.responses.get(plan.victim_url)
+        if is_cancelled(self.cancel):
+            obs.load_error = "cancelled before readback"
+            return False
+        return True
+
+    async def readback(self, page) -> None:
+        """The independent GET-only readback in the same context."""
+        obs = self.obs
+        try:
+            readback_resp = await page.goto(
+                self.plan.readback_url, timeout=self.timeout_ms, wait_until="load")
+        except Exception as e:  # boundary: error recorded on the result
+            obs.load_error = f"independent readback navigation failed: {e}"
+            return
+        if readback_resp is not None:
+            obs.readback_status = readback_resp.status
+            try:
+                obs.readback_body = await readback_resp.text()
+            except Exception as e:  # boundary: an unreadable readback is an error, not "no state change"
+                obs.readback_body = ""
+                obs.load_error = f"independent readback body unreadable: {type(e).__name__}"
 
 
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):
     """One typed browser tool invocation, owned by the existing workflow engine."""
     from dataclasses import asdict
     from harness import evidence, evidence_ledger, store, security
-    from harness.workflow_engine import StepResult, StepStatus
+    from harness.workflow_steps import StepResult, StepStatus
     session = run_context.sessions.get(step.session_ref)
     if (session is None or session.health == 'expired' or
             ScopePolicy.origin_of(url) not in session.allowed_origins):
@@ -1163,7 +1004,8 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
         def in_scope(self, candidate):
             return run_context.scope.in_scope(candidate) and ScopePolicy.origin_of(candidate) == ScopePolicy.origin_of(url)
     obs = await PlaywrightDriver().visit(url, wait_ms=150, headers=session.headers,
-        scope=IdentityScope(), cancel=run_context.cancel, gate=run_context.gate, budget=run_context.budget, observe_marker=observe_marker)
+        scope=IdentityScope(), cancel=run_context.cancel, gate=run_context.gate, budget=run_context.budget, observe_marker=observe_marker,
+        run_context=run_context)
     from urllib.parse import urldefrag
     expected_navigation = obs.final_url == url if '#' in url else urldefrag(obs.final_url)[0] == urldefrag(url)[0]
     complete = bool(expected_navigation and obs.requests_sent and obs.navigation_status is not None and
@@ -1181,7 +1023,7 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
     try:
         request_blob=store.put_evidence_blob(request)
         response_blob=store.put_evidence_blob(response)
-    except Exception as exc:
+    except Exception as exc:  # boundary: error recorded on the result
         request_blob=response_blob=""
         complete=False
         outcome="incomplete"
@@ -1191,7 +1033,7 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
         data={'tool':'browser.visit','request':artifact.request_ref,'response':artifact.response_ref,
               'artifact_id':artifact.artifact_id,'outcome':outcome,
               'request_blob':request_blob,'response_blob':response_blob},
-        provenance=evidence_ledger.Provenance.capture(config=run_context.config))
+        provenance=evidence_ledger.Provenance.capture(config=run_context.config), run_id=run_context.run_id)
     return StepResult(step.id, StepStatus.PASSED if complete else StepStatus.BLOCKED,
         'browser observation complete' if complete else 'browser observation incomplete',
         obs.navigation_status, artifact.artifact_id, observation=observation, executed=bool(obs.requests_sent))

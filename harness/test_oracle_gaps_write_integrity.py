@@ -200,10 +200,15 @@ class SelfServiceOptInTests(_PairFixture):
             return await legs[0].validate(finding, ex)
 
     async def test_off_by_default_skips_and_names_the_opt_in(self):
-        for opt_in in (None, "true", 1):
+        for opt_in in (None, False):
             result = await self.anonymous(opt_in)
             self.assertEqual(result.status, "skipped", result.summary)
             self.assertIn("allow_unrestorable_self_service_creates (off by default)", result.summary)
+        # Only a real boolean opts in: a quoted or numeric value is refused, never read as on.
+        from harness.config_model import ConfigError
+        for opt_in in ("true", 1):
+            with self.subTest(opt_in=opt_in), self.assertRaises(ConfigError):
+                await self.anonymous(opt_in)
         self.assertEqual(self.writes(), [])
 
     async def test_opt_in_runs_and_names_every_account_left_in_place(self):

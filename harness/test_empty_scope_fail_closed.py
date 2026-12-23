@@ -152,23 +152,46 @@ class EmptyScopeCallerTests(_Base):
         # pre-fix passive transport is not what is under test there: the check is.
         asyncio.run(send(self.fixture.base + "/probe"))
         self.assertEqual(self.sent, 0)
-        with patch("harness.api_surface_discovery._host_in_scope", lambda url, hosts: True):
+        with patch("harness.api_surface_data._host_in_scope", lambda url, hosts: True):
             asyncio.run(send(self.fixture.base + "/probe"))
         self.assertEqual(self.sent, 0, "the transport still refuses: two fences hold")
-        with patch("harness.api_surface_discovery._host_in_scope", lambda url, hosts: True), \
+        with patch("harness.api_surface_data._host_in_scope", lambda url, hosts: True), \
                 _force_passive():
             asyncio.run(send(self.fixture.base + "/probe"))
         self.assertGreaterEqual(self.sent, 1, "control: with both fences off it sends")
 
     def test_cross_identity_probe_without_a_run(self):
+        """_probe has no standalone no-run transport (no passive-default
+        path). Without a run the leg sends nothing at all; inside a run an empty scope still sends nothing.
+        Control: the same probe in a run scoped to the fixture reaches it."""
+        from harness.testing_fixtures.fake_run import make_run
+        from harness.validators.base import NO_RUN_SKIP
         from harness.validators.cross_identity_validator import CrossIdentityValidator
+        url = self.fixture.base + "/probe/1"
+        exchange = HttpExchange(url=url, method="GET",
+                                request_headers={"Authorization": "Bearer alice"},
+                                request_body="", response_status=200, response_headers={},
+                                response_body="{}")
+        finding = Finding(vulnerability_class="idor", confidence=0.5, summary="candidate",
+                          evidence="fixture", suggested_test="verify", basis="derived")
+        result = asyncio.run(CrossIdentityValidator(allowed_hosts=[]).validate(finding, exchange))
+        self.assertEqual(result.status, "skipped")
+        self.assertTrue(result.summary.startswith(NO_RUN_SKIP), result.summary)
+        self.assertEqual(self.sent, 0, "no run: nothing is sent")
 
-        async def send(url):
-            probe = await CrossIdentityValidator(allowed_hosts=[])._probe(url, {})
-            if self.sent == 0:
-                self.assertEqual(probe.status, 0)      # reported "not reached"
-            return probe
-        self._both(send)
+        async def probe_in(hosts):
+            run = make_run(hosts)
+            try:
+                v = CrossIdentityValidator(allowed_hosts=list(hosts))
+                v.run_context = run
+                return await v._probe(url, {})
+            finally:
+                await run.aclose()
+        probe = asyncio.run(probe_in([]))
+        self.assertEqual(probe.status, 0)          # reported "not reached"
+        self.assertEqual(self.sent, 0, "an empty scope must send nothing")
+        asyncio.run(probe_in(["127.0.0.1"]))
+        self.assertGreaterEqual(self.sent, 1, "control: a run scoped to the fixture reaches it")
 
     def test_scope_discovery_without_a_run(self):
         from harness import scope_discovery

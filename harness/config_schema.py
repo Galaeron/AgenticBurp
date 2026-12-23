@@ -1,4 +1,4 @@
-"""Config schema validation + reproducibility fingerprint (W-20).
+"""Config schema validation + reproducibility fingerprint.
 
 The config is layered: config.yaml (safe committed defaults) with an optional
 git-ignored config.local.yaml deep-merged over it (local wins). Nothing
@@ -12,19 +12,19 @@ This module:
     it can be logged at startup without breaking a run; pass strict=True to raise.
   - config_fingerprint(cfg): a stable hash of the effective config, so a run's
     manifest can prove WHICH configuration produced it and a silent config change
-    is not mistaken for a target change (reproducibility, W-20 / feeds W-24).
+    is not mistaken for a target change (reproducibility).
   - redacted_effective_config(cfg): the merged config with secrets removed, for
     an effective-config dump.
 
-The pydantic model is deliberately permissive (extra keys allowed): its job is
-to validate the knobs that matter, not to reject every config with a field this
-module has not enumerated.
+The pydantic model here is deliberately permissive (extra keys allowed): its job
+is the cross-field safety rules, on any config dict a caller builds. The strict,
+typed model of the whole file (unknown keys and wrong types are errors; the
+server refuses to start on any error) is harness.config_model, which also runs
+these cross-field checks.
 """
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import logging
 from dataclasses import dataclass, field
 
@@ -33,9 +33,8 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 _log = logging.getLogger("harness.config_schema")
 
 
-_SECRET_KEYS = {"auth_token", "bearer_token", "api_key", "cloud_api_key", "token", "password"}
 _VALID_FAIL_OPEN_MODES = {"all", "curated"}
-# AR-1 (LOOP half): agent-family routing mode. "agents" (default, shipped) is
+# Agent-family routing mode. "agents" (default, shipped) is
 # today's per-agent fan-out. "families" collapses dispatched agents into
 # per-family composed calls (harness/agent_families.py) -- NOT a safety flag
 # (it only reduces model-call count; sends no live traffic, widens no
@@ -68,47 +67,23 @@ class _ConcurrencySection(BaseModel):
 
 class _ValidatorsSection(BaseModel):
     model_config = ConfigDict(extra="allow")
-    active_enabled: bool = False
-    allow_mutating_replay: bool = False
-    structured_proof_controls: bool = False
-
-
-def parse_validators_flags(cfg: dict) -> dict:
-    """R01: the ONE place a raw `validators:` config dict is turned into real
-    booleans for safety-critical flags. `validate_config` below type-checks
-    the merged config through this same pydantic model, but historically
-    only used that check to emit warnings -- callers (SafetyGateConfig.from_dict)
-    kept reading the ORIGINAL untyped dict and applying Python's `bool(value)`,
-    where `bool("false")` is True (any nonempty string is truthy). A quoted
-    `active_enabled: "false"` in config.local.yaml was therefore accepted by
-    validation and interpreted as enabled by the gate constructor -- exactly
-    backwards from the operator's intent.
-
-    Pydantic's own (non-strict) bool coercion is used here instead: real
-    bools pass through, and the same string vocabulary YAML authors actually
-    write ("true"/"false"/"yes"/"no"/"on"/"off"/"1"/"0", case-insensitive) is
-    accepted -- but anything else (e.g. "disabled", "nope") raises rather
-    than silently guessing, so a genuinely ambiguous safety flag fails
-    startup/settings-update instead of shipping a wrong default.
-    """
-    try:
-        parsed = _ValidatorsSection.model_validate(cfg or {})
-    except Exception as e:
-        raise ValueError(f"invalid validators config: {e}") from e
-    return {"active_enabled": parsed.active_enabled, "allow_mutating_replay": parsed.allow_mutating_replay,
-            "structured_proof_controls": parsed.structured_proof_controls}
+    # StrictBool: only a real YAML/JSON boolean. A quoted "false" (truthy in
+    # Python) is refused rather than coerced, as config_model refuses it.
+    active_enabled: StrictBool = False
+    allow_mutating_replay: StrictBool = False
+    structured_proof_controls: StrictBool = False
 
 
 class _PrivacySection(BaseModel):
     model_config = ConfigDict(extra="allow")
-    # StrictBool (WL-11): only a real YAML/JSON boolean is accepted. The quoted
+    # StrictBool: only a real YAML/JSON boolean is accepted. The quoted
     # string "false" (truthy in Python), "no", 0 and null are rejected rather
     # than coerced, so a typo can never silently turn third-party lookups on.
     external_lookups: StrictBool = True
 
 
 def parse_privacy_flags(section) -> dict:
-    """WL-11: the ONE place the raw `privacy:` config section is turned into
+    """The ONE place the raw `privacy:` config section is turned into
     real booleans. `privacy.external_lookups` (default true, so default
     behaviour is unchanged) gates every outbound call the "passive" analysis
     makes to third-party services about components seen in captured traffic
@@ -139,7 +114,7 @@ class _CoordinatorSection(BaseModel):
     cloud_reasoning: bool = False
     cloud_model: str | None = None
     fail_open_mode: str = "all"
-    routing_mode: str = "agents"
+    routing_mode: str = "families"
 
 
 class ConfigModel(BaseModel):
@@ -160,7 +135,7 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
 
     try:
         model = ConfigModel.model_validate(cfg or {})
-    except Exception as e:  # a type error in a known knob
+    except Exception as e:  # boundary: a type error in a known knob
         errors.append(f"config does not match schema: {e}")
         result = ConfigValidationResult(ok=False, errors=errors, warnings=warnings)
         if strict:
@@ -225,8 +200,12 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
             "live validators will fail closed (W-17), so nothing will be confirmed. "
             "Declare the target scope."
         )
-    # RV-S: a malformed protected-route entry is ignored, so it declares nothing
+    # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
+    from harness import engagement_terms
+    errors.extend(engagement_terms.config_problems(cfg))
+    from harness import unsafe_mode
+    errors.extend(unsafe_mode.config_problems(cfg))
     from harness import ownership_declarations
     warnings.extend(ownership_declarations.config_problems(cfg))
     from harness import protected_routes
@@ -239,29 +218,15 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
     return result
 
 
-def _redact(obj):
-    if isinstance(obj, dict):
-        return {k: ("***" if k.lower() in _SECRET_KEYS else _redact(val)) for k, val in obj.items()}
-    if isinstance(obj, list):
-        return [_redact(x) for x in obj]
-    return obj
-
-
-def redacted_effective_config(cfg: dict) -> dict:
-    """The merged config with secret values removed -- for an effective-config dump."""
-    return _redact(cfg or {})
-
-
-def config_fingerprint(cfg: dict) -> str:
-    """Stable sha256 over the redacted effective config -- so a run manifest can
-    record exactly which configuration produced it (W-20). Redacted first so the
-    fingerprint never depends on (or leaks) a secret value."""
-    canonical = json.dumps(redacted_effective_config(cfg), sort_keys=True, default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+# The fingerprint and redaction live in the leaf module config_fingerprint (so a
+# module that only fingerprints a config, such as evidence_ledger, imports no
+# validation code); re-exported here for existing callers.
+from harness.config_fingerprint import (  # noqa: E402,F401
+    _SECRET_KEYS, _redact, config_fingerprint, redacted_effective_config)
 
 
 # ---------------------------------------------------------------------------
-# P1-4: named operating profiles.
+# Named operating profiles.
 #
 # Presets bundle EXISTING config knobs (routing fail-open mode, concurrency,
 # active/mutating validator flags, autonomous discovery, the oracle, model
@@ -273,7 +238,7 @@ def config_fingerprint(cfg: dict) -> str:
 # SafeDefaultGuardTests-covered flags in that committed file are untouched
 # no matter which profiles exist here.
 #
-# P0-5 composition rule (supersedes the original P1-4 rule below it -- see
+# Composition rule (see
 # the module-level docstring on resolve_operating_profile for the full
 # writeup). Two guarantees now hold, in this order:
 #
@@ -294,8 +259,8 @@ def config_fingerprint(cfg: dict) -> str:
 #      knob. "Explicitly set" is now sourced from `explicit_keys` when the
 #      caller provides it -- the set of dotted paths the operator actually
 #      wrote (e.g. the keys present in the git-ignored config.local.yaml
-#      overlay; see harness/server.py's load_config()). This replaces the
-#      original "current != shipped baseline" heuristic, which could not
+#      overlay; see harness/server.py's load_config()). The
+#      "current != shipped baseline" heuristic alone cannot
 #      tell an explicit value that happens to EQUAL the baseline (e.g. an
 #      operator writing `validators.active_enabled: false` in
 #      config.local.yaml, same as the shipped default) from a knob the
@@ -303,20 +268,20 @@ def config_fingerprint(cfg: dict) -> str:
 #      an explicit safety disable back on. When `explicit_keys` is None (no
 #      provenance available to this call -- e.g. a caller that hasn't
 #      adopted the seam, or a config assembled ad hoc in a test), resolution
-#      falls back to the original "current != baseline" heuristic; this is
+#      falls back to the "current != baseline" heuristic; this is
 #      strictly a fallback and is the documented residual limitation: an
 #      explicit-but-baseline-equal disable in that no-provenance case is
 #      indistinguishable from an untouched default and CAN be turned on by
-#      an enabling profile, same as before P0-5. It never gets less safe
-#      than that pre-P0-5 behavior.
+#      an enabling profile. It is never less safe than the heuristic
+#      alone.
 # ---------------------------------------------------------------------------
 
 # Every active/mutating/discovery/engagement/cloud knob a SAFETY-AUTHORITATIVE
 # profile (passive-only) must force off. Deliberately broader than any single
 # profile's preset dict above -- it also covers engagement.* and
 # coordinator.cloud_* knobs that passive-only's preset never mentioned, which
-# is exactly the gap P0-5 closes (those could previously be left ON by
-# passive-only). Kept in lockstep with P0-4's SafeDefaultGuardTests.SAFE_CHECKS
+# a preset-only rule would leave ON under passive-only. Kept in lockstep with
+# SafeDefaultGuardTests.SAFE_CHECKS
 # (everything there except server.allowed_hosts, which is a scope declaration,
 # not an active/mutating/discovery/engagement/cloud toggle).
 _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
@@ -329,7 +294,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "engagement.driver_execute",
     "engagement.feature_crawl",
     "engagement.coverage_drive_legs",
-    # R11-10: identity-substituted replays of another identity's capture.
+    # identity-substituted replays of another identity's capture.
     "engagement.coverage_identity_substitution",
     # ffuf inside runs sends its own wordlist traffic to the target.
     "engagement.discovery_ffuf",
@@ -338,10 +303,10 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "engagement.discovery_recursion_depth",
     "coordinator.cloud_primary",
     "coordinator.cloud_reasoning",
-    # P2-1: the business-context planning pass re-ranks the worklist and proposes
+    # The business-context planning pass re-ranks the worklist and proposes
     # chains; passive-only ("just analyze captured traffic") forces it off too.
     "business_context.enabled",
-    # LB-2: driver-based request capture drives a real browser against the
+    # driver-based request capture drives a real browser against the
     # target to observe JS-issued requests -- active target traffic, same as
     # autonomous_discovery.enabled above; passive-only forces it off too.
     "driver_capture.enabled",
@@ -358,7 +323,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "engagement.crawl_per_principal",
     # Retry rounds sweep the worklist again until the deadline -- active traffic.
     "engagement.retry_rounds.enabled",
-    # R11-4: the final pass sends the legs earlier budgets set aside -- active traffic.
+    # The final pass sends the legs earlier budgets set aside -- active traffic.
     "engagement.final_pass.enabled",
     # The server-error follow-up hands database-error leads to sqlmap / the nosql
     # leg -- active traffic. Forced to False (= 0 leads); the passive ledger stays.
@@ -375,6 +340,11 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
 
 # Profiles whose entire purpose is "no active target traffic" and which
 # therefore get the unconditional force-off in guarantee (1) above.
+# The integer knobs among _PASSIVE_FORCE_OFF_KNOBS: forced to 0 rather than False.
+_PASSIVE_FORCE_ZERO_KNOBS: frozenset[str] = frozenset({
+    "engagement.discovery_recursion_depth",
+    "engagement.server_errors.max_lead_confirmations",
+})
 _SAFETY_AUTHORITATIVE_PROFILES: frozenset[str] = frozenset({"passive-only"})
 
 _MISSING = object()
@@ -390,7 +360,7 @@ def _get_dotted(d: dict, dotted_path: str):
 
 
 def flatten_explicit_keys(overlay: dict, prefix: str = "") -> set[str]:
-    """P0-5 provenance helper: turn a config overlay (e.g. the parsed
+    """Provenance helper: turn a config overlay (e.g. the parsed
     contents of the git-ignored config.local.yaml, BEFORE it's merged into
     the base config) into the set of dotted leaf paths it sets. This is the
     `explicit_keys` provenance source resolve_operating_profile accepts --
@@ -521,8 +491,7 @@ def resolve_operating_profile(
     *,
     explicit_keys: set[str] | None = None,
 ) -> dict:
-    """Apply a named operating profile (P1-4, safety contract tightened by
-    P0-5) to `config`, returning the EFFECTIVE config used to build the
+    """Apply a named operating profile to `config`, returning the EFFECTIVE config used to build the
     orchestrator and its sub-components (AgentManager, ValidatorRegistry,
     Coordinator, AnalysisPipeline all read straight from this same dict, not
     just orchestrator instance attributes, so the profile must be applied to
@@ -534,7 +503,7 @@ def resolve_operating_profile(
     selected -- this is the required default (config.yaml ships
     `operating_profile: "none"`).
 
-    `explicit_keys` (P0-5): the set of dotted config paths the OPERATOR
+    `explicit_keys`: the set of dotted config paths the OPERATOR
     explicitly set, if the caller has a clean provenance source for that
     (harness/server.py's load_config() sources this from the keys present in
     the git-ignored config.local.yaml overlay). When given, it is
@@ -563,6 +532,12 @@ def resolve_operating_profile(
         )
 
     preset = OPERATING_PROFILES[name]
+    # A profile can never turn unsafe mode on (or touch it at all): only
+    # config.local.yaml can.
+    unsafe_keys = sorted(k for k in preset if k == "unsafe_mode" or k.startswith("unsafe_mode."))
+    if unsafe_keys:
+        raise ValueError(f"operating_profile {name!r} sets {', '.join(unsafe_keys)}: an "
+                         f"operating profile can never set unsafe mode (config.local.yaml only)")
     result = copy.deepcopy(config)
     for dotted_path, preset_value in preset.items():
         if explicit_keys is not None:
@@ -574,7 +549,7 @@ def resolve_operating_profile(
             is_explicit = dotted_path in explicit_keys
         else:
             # Fallback (documented residual limitation -- see module
-            # comment): no provenance, so fall back to the original P1-4
+            # comment): no provenance, so fall back to the baseline
             # heuristic. Cannot distinguish an explicit value equal to the
             # baseline from an untouched default.
             current = _get_dotted(config, dotted_path)
@@ -588,7 +563,7 @@ def resolve_operating_profile(
         _set_dotted(result, dotted_path, preset_value)
 
     if name in _SAFETY_AUTHORITATIVE_PROFILES:
-        # P0-5 core safety guarantee: passive-only (and any future
+        # Core safety guarantee: passive-only (and any future
         # safety-authoritative profile) must NEVER leave an active/mutating/
         # discovery/engagement/cloud flag on, even if the incoming config had
         # it explicitly True and even for knobs the preset dict above never
@@ -607,6 +582,9 @@ def resolve_operating_profile(
             # the incoming config, so passive-only can never leave this knob
             # in a state where some other reader's own default would treat
             # missing-as-True.
-            _set_dotted(result, dotted_path, False)
+            # An integer knob is forced to 0 (== False, so every reader sees the
+            # same "off"), keeping the result valid for the typed config (G2).
+            _set_dotted(result, dotted_path,
+                        0 if dotted_path in _PASSIVE_FORCE_ZERO_KNOBS else False)
 
     return result

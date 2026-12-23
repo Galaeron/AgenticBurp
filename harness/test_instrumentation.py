@@ -39,35 +39,15 @@ from harness import circuit_breaker as cb
 from harness import instrumentation
 from harness import ollama_client as oc
 from harness import run_manifest
-from harness import store
+from harness import store, store_engagement, store_schema
 from harness import test_smoke_investigate as smoke
 from harness import tool_runner as tr
 from harness.agents.base_agent import BaseAgent
+from harness.testing_fixtures.fake_model import FakeModel
+from harness.testing_fixtures.fake_transport import FakeTarget
 from harness.models import HttpExchange
-from harness.ollama_client import OllamaClient, model_stage
+from harness.ollama_client import OllamaClient, staged
 from harness.orchestrator import Orchestrator
-
-_REAL_ASYNC_CLIENT = httpx.AsyncClient
-
-_COUNTED_REPLY = {
-    "message": {"content": json.dumps({"findings": []})}, "done": True,
-    "prompt_eval_count": 10, "eval_count": 4,
-    "prompt_eval_duration": 2_000_000, "eval_duration": 5_000_000, "load_duration": 1_000_000,
-}
-
-
-class _Gate:
-    """Stands in for the shared token rate limiter."""
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def record_usage(self, prompt_tokens, completion_tokens):
-        pass
-
 
 class _Agent(BaseAgent):
     name = "instrumented_agent"
@@ -77,19 +57,9 @@ class _Agent(BaseAgent):
         return "instrumentation test specialty"
 
 
-def _fake_ollama(client: OllamaClient, handler) -> contextlib.ExitStack:
-    """Point `client` at a scripted wire. The caller keeps the returned stack open."""
-    client.rate_limiter = _Gate()
-    client.audit_logger = Mock()
-    transport = httpx.MockTransport(handler)
-    stack = contextlib.ExitStack()
-    stack.enter_context(patch("harness.ollama_client.httpx.AsyncClient",
-                              side_effect=lambda **kw: _REAL_ASYNC_CLIENT(transport=transport, **kw)))
-    return stack
-
-
 def _counted_reply(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json=_COUNTED_REPLY)
+    """One scripted model reply: 10 prompt and 4 completion tokens (FakeModel's default)."""
+    return FakeModel().handle(request)
 
 
 class _ModelBase(unittest.IsolatedAsyncioTestCase):
@@ -101,11 +71,11 @@ class _ModelBase(unittest.IsolatedAsyncioTestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
 
-    def wire(self, handler=_counted_reply, **kwargs) -> OllamaClient:
-        client = OllamaClient("http://fake-ollama:11434", **kwargs)
-        stack = _fake_ollama(client, handler)
-        self.addCleanup(stack.close)
-        return client
+    def wire(self, handler=None, **kwargs) -> OllamaClient:
+        """A real OllamaClient on a scripted wire: FakeModel's counted reply, or
+        `handler(request)` for every call."""
+        model = FakeModel() if handler is None else FakeModel(default=lambda request, body: handler(request))
+        return model.client(self, **kwargs)
 
 
 # --------------------------------------------------------------------------
@@ -114,11 +84,9 @@ class _ModelBase(unittest.IsolatedAsyncioTestCase):
 class ModelStageTests(_ModelBase):
     async def _check_stage_sums(self):
         client = self.wire()
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "user one")
-            await client.chat_json("m", "sys", "user two")
-        with model_stage("xss"):
-            await client.chat_json("m", "sys", "user three")
+        await staged(client, "critique").chat_json("m", "sys", "user one")
+        await staged(client, "critique").chat_json("m", "sys", "user two")
+        await staged(client, "xss").chat_json("m", "sys", "user three")
         stages = client.metrics_snapshot()["stages"]
         self.assertEqual(set(stages), {"critique", "xss"})
         critique, xss = stages["critique"], stages["xss"]
@@ -136,7 +104,7 @@ class ModelStageTests(_ModelBase):
 
     async def test_control_without_stage_bookkeeping_the_sums_fail(self):
         # Patch the new accounting out: every call lands in a throwaway row.
-        with patch.object(OllamaClient, "_stage_row", lambda self: {
+        with patch.object(OllamaClient, "_stage_row", lambda self, label="unlabelled": {
                 **dict.fromkeys(oc._STAGE_COUNT_FIELDS, 0), **dict.fromkeys(oc._STAGE_MS_FIELDS, 0.0),
                 **dict.fromkeys(oc._STAGE_MAX_FIELDS, 0)}):
             with self.assertRaises(AssertionError):
@@ -150,9 +118,8 @@ class ModelStageTests(_ModelBase):
 
     async def test_label_does_not_leak_out_of_the_block(self):
         client = self.wire()
-        with model_stage("planner"):
-            pass
-        await client.chat_json("m", "sys", "user")
+        staged(client, "planner")                 # a labelled view of the client...
+        await client.chat_json("m", "sys", "user")  # ...does not label the client itself
         self.assertEqual(set(client.metrics_snapshot()["stages"]), {"unlabelled"})
 
     async def test_failed_and_retried_calls_are_counted_per_stage(self):
@@ -165,10 +132,9 @@ class ModelStageTests(_ModelBase):
             return httpx.Response(step, text="synthetic")
 
         client = self.wire(wire)
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "user")             # 500 then ok: one retry
-            with self.assertRaises(oc.OllamaModelNotFoundError):
-                await client.chat_json("m", "sys", "user")          # 404: a failed call
+        await staged(client, "critique").chat_json("m", "sys", "user")             # 500 then ok: one retry
+        with self.assertRaises(oc.OllamaModelNotFoundError):
+            await staged(client, "critique").chat_json("m", "sys", "user")          # 404: a failed call
         row = client.metrics_snapshot()["stages"]["critique"]
         self.assertEqual((row["calls"], row["completed"], row["failed"], row["retried"]), (2, 1, 1, 1))
 
@@ -181,8 +147,7 @@ class ModelStageTests(_ModelBase):
 
         client = self.wire(wire)
         await client.chat_json("m", "sys", "same prompt")
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "same prompt")
+        await staged(client, "critique").chat_json("m", "sys", "same prompt")
         self.assertEqual(len(bodies), 2)
         self.assertEqual(bodies[0], bodies[1])
 
@@ -199,19 +164,16 @@ class ModelStageTests(_ModelBase):
         await self._check_base_agent_names_its_stage()
 
     async def test_control_base_agent_without_the_label_lands_in_unlabelled(self):
-        with patch("harness.agents.base_agent.model_stage", lambda label: contextlib.nullcontext()):
+        with patch("harness.agents.base_agent.staged", lambda client, label: client):
             with self.assertRaises(AssertionError):
                 await self._check_base_agent_names_its_stage()
 
     async def test_snapshot_delta_reports_only_the_run_share(self):
         client = self.wire()
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "earlier run")
+        await staged(client, "critique").chat_json("m", "sys", "earlier run")
         before = client.metrics_snapshot()
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "this run")
-        with model_stage("xss"):
-            await client.chat_json("m", "sys", "this run")
+        await staged(client, "critique").chat_json("m", "sys", "this run")
+        await staged(client, "xss").chat_json("m", "sys", "this run")
         delta = instrumentation.numeric_delta(before, client.metrics_snapshot())
         self.assertEqual(delta["stages"]["critique"]["calls"], 1)
         self.assertEqual(delta["stages"]["xss"]["calls"], 1)
@@ -241,7 +203,7 @@ class StoreInitTests(unittest.TestCase):
                 os.remove(str(self.db) + suffix)
 
     def _check_second_connect_skips_initialisation(self):
-        with patch.object(store, "_initialise_connection", wraps=store._initialise_connection) as init:
+        with patch.object(store_schema, "_initialise_connection", wraps=store._initialise_connection) as init:
             first = store._connect()
             first.close()
             second = store._connect()
@@ -270,7 +232,7 @@ class StoreInitTests(unittest.TestCase):
             found = real(conn)
             return None if found is None else (found[0], (next(counter),))
 
-        with patch.object(store, "_db_identity", always_different):
+        with patch.object(store_schema, "_db_identity", always_different):
             with self.assertRaises(AssertionError):
                 self._check_second_connect_skips_initialisation()
 
@@ -298,7 +260,7 @@ class StoreInitTests(unittest.TestCase):
             found = real(conn)
             return None if found is None else (found[0], ("same file",))
 
-        with patch.object(store, "_db_identity", frozen):
+        with patch.object(store_schema, "_db_identity", frozen):
             with self.assertRaises(AssertionError):
                 self._check_recreated_file_is_reinitialised()
 
@@ -327,7 +289,7 @@ class StoreInitTests(unittest.TestCase):
             found = real(conn)
             return None if found is None else (found[0], ("file",))
 
-        with patch.object(store, "_db_identity", file_only):
+        with patch.object(store_schema, "_db_identity", file_only):
             with self.assertRaises(AssertionError):
                 self._check_dropped_table_is_healed()
 
@@ -341,13 +303,22 @@ class StoreInitTests(unittest.TestCase):
                 conn.close()
 
     def _check_save_engagement_records_bytes_and_ms(self):
+        # The bytes are what the save wrote -- each stored part's key and JSON.
+        # The first save writes every part; saving it again unchanged writes only the
+        # revision part.
         before = store.timing_snapshot()["save_engagement"]
         saved = store.save_engagement("instr.example", {"endpoints": {"GET /a": {"n": 1}}})
         after = store.timing_snapshot()["save_engagement"]
+        every_part = sum(len(part) + len(item) + len(value)
+                         for (part, item), (_, _, value) in store._engagement_rows(saved).items())
         self.assertEqual(after["calls"] - before["calls"], 1)
-        self.assertEqual(after["bytes"] - before["bytes"], len(json.dumps(saved)))
+        self.assertEqual(after["bytes"] - before["bytes"], every_part)
         self.assertGreater(after["ms"], before["ms"])
-        self.assertGreaterEqual(after["max_bytes"], len(json.dumps(saved)))
+        self.assertGreaterEqual(after["max_bytes"], every_part)
+        store.save_engagement("instr.example", saved)
+        again = store.timing_snapshot()["save_engagement"]
+        self.assertEqual(again["bytes"] - after["bytes"],
+                         len("_snapshot_revision") + len(json.dumps(saved["_snapshot_revision"] + 1)))
 
     def test_save_engagement_records_bytes_and_ms_per_call(self):
         self._check_save_engagement_records_bytes_and_ms()
@@ -360,7 +331,7 @@ class StoreInitTests(unittest.TestCase):
             store._ENGAGEMENT_WRITE.bytes = 0
             return out
 
-        with patch.object(store, "_write_engagement", forget_size):
+        with patch.object(store_engagement, "_write_engagement", forget_size):
             with self.assertRaises(AssertionError):
                 self._check_save_engagement_records_bytes_and_ms()
 
@@ -565,38 +536,39 @@ class _InvestigateBase(unittest.TestCase):
         orch = Orchestrator(smoke._test_config())
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
-        requests_seen: list[tuple[str, str]] = []
-        inner = smoke._responder(True)
-
-        async def recording_get(url, headers=None, **kw):
-            requests_seen.append(("GET", str(url)))
-            return await inner(url, headers=headers, **kw)
+        # The fake target answers (and records) every send; the model client's own
+        # scripted wire (FakeModel) is a client transport, so it is not one of them.
+        target = FakeTarget(smoke._respond(True)).install(self)
 
         async def discovery(base_url, roles, **kw):
             # One real model call, labelled by BaseAgent.run, inside the discovery phase.
-            with _fake_ollama(orch.ollama, _counted_reply):
+            with FakeModel().wire(orch.ollama):
                 await _Agent(ollama=orch.ollama, model="m").run(
                     HttpExchange(url=base_url + "/seed", method="GET"), 1000)
             return smoke._canned_engagement(base_url, roles, **kw)
 
-        async def drive():
-            try:
-                return await orch.investigate_engagement(
-                    smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0,
-                    run_context=run_context)
-            finally:
-                if run_context is not None:
-                    await run_context.aclose()
+        def investigate(ctx):
+            return orch.investigate_engagement(
+                smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0,
+                run_context=ctx)
 
-        patches = [patch("harness.engagement_builder.build_engagement", side_effect=discovery),
-                   patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=recording_get)]
+        async def drive():
+            if run_context is None:
+                # As the server's engagement job: legs send only through a run.
+                return await smoke._in_run(orch, investigate)
+            try:
+                return await investigate(run_context)
+            finally:
+                await run_context.aclose()
+
+        patches = [patch("harness.engagement_builder.build_engagement", side_effect=discovery)]
         if not instrumented:
             patches.append(patch("harness.instrumentation.RunInstrumentation", _NoInstrumentation))
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
             result = asyncio.run(drive())
-        return result, requests_seen
+        return result, [(r.method.upper(), str(r.url)) for r in target.sends]
 
 
 class _NoInstrumentation:

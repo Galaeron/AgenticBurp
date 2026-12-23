@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, StrictBool, computed_field, model_validator
 
 
 class HttpExchange(BaseModel):
@@ -19,7 +19,7 @@ class HttpExchange(BaseModel):
     # back-compat: empty for older callers, which fall back to a content
     # hash of the exchange (see cache.ExchangeCache.compute_exchange_hash).
     capture_id: str = ""
-    # I02-C / I07 shared capture contract. All optional: an absent value means
+    # Shared capture contract. All optional: an absent value means
     # unknown and is never fabricated. `captured_at` is when the exchange was
     # captured (epoch seconds), kept apart from when the harness ingested it;
     # `state_version` is a supplied application state/version label, never
@@ -42,10 +42,33 @@ class HttpExchange(BaseModel):
 PLACEHOLDER_BODY_NOTE = "request body is a harness-guessed placeholder, not the endpoint's known parameters"
 
 
+# The role crawler's body guesses (role_crawl._synthesize_body). No OpenAPI spec
+# and no HTML form means no schema to build a body from -- guess a minimal,
+# generically-plausible one from common field-name conventions in the path,
+# rather than sending an empty body that trips a uniform error across every
+# identity and gets a real POST/PUT-only endpoint misread as unreachable.
+GUESSED_BODY_HEURISTICS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("login", "signin", "sign-in", "authenticate"),
+     '{"username": "probe_user", "password": "ProbeUser123!"}'),
+    (("regist", "signup", "sign-up"),
+     '{"username": "probe_user", "password": "ProbeUser123!", "email": "probe@example.com"}'),
+    (("password", "reset"),
+     '{"password": "ProbeUser123!", "new_password": "ProbeUser123!"}'),
+    (("profile", "account", "settings", "/me"),
+     '{"name": "Probe User", "email": "probe@example.com"}'),
+)
+GENERIC_JSON_BODY = '{"name": "probe", "value": "probe"}'
+
+
+def synthesized_bodies() -> frozenset[str]:
+    """Every body the role crawler can guess: a template carrying one of these
+    holds the crawler's guess, not a captured request's parameters."""
+    return frozenset([GENERIC_JSON_BODY, *(body for _, body in GUESSED_BODY_HEURISTICS)])
+
+
 def body_is_placeholder(body: str) -> bool:
     """True when `body` is one the role crawler guesses (role_crawl._synthesize_body);
     such a body also reaches worklist templates, which carry no analyst note."""
-    from harness.role_crawl import synthesized_bodies  # (cycle: it imports us)
     return bool((body or "").strip()) and body.strip() in synthesized_bodies()
 
 
@@ -89,8 +112,9 @@ class Finding(BaseModel):
     severity: str = "info"  # "info" | "low" | "medium" | "high" | "critical"
     owasp_category: Optional[str] = None  # e.g. "A01:2021-Broken Access Control"
 
-    # Populated by the orchestrator's critique pass (§6-style adversarial
-    # review), not by the specialist agent itself. None until reviewed.
+    # Populated by the harness's own review gates (access-control cap,
+    # cross-identity reject, noise gates, validators), not by the specialist
+    # agent itself. None until reviewed.
     original_confidence: Optional[float] = None
     review_verdict: Optional[str] = None  # "survived" | "downgraded" | "rejected"
     review_note: Optional[str] = None
@@ -125,17 +149,17 @@ class Finding(BaseModel):
     # at the SAME moment as proof_id/case_id. Before this field existed, the
     # only way to recover which leg (if any) confirmed a finding was to regex
     # -parse its free-text evidence string for a "<leg> CONFIRMED" stamp
-    # (recall_benchmark.confirmation_leg_of) -- fragile, and silently empty for
+    # (attribution.confirmation_leg_of) -- fragile, and silently empty for
     # any confirmation path that phrased its evidence differently. Empty means
     # no leg is known to have proved it, structurally, not by string luck.
     confirmed_by_leg: str = ""
 
-    # Originating-case coordinates (T01).  Harness producers may supply
+    # Originating-case coordinates.  Harness producers may supply
     # authoritative values; the orchestrator derives a stable invocation-local
     # finding_id when a finding has none.  An agent's JSON never sets
     # finding_id, request_template_id or workflow_state_id, and its principal_id
-    # stands only when it names a session principal of the run (ARC-5,
-    # sanitize_agent_finding).  proof_id/case_id are populated only after the
+    # stands only when it names a session principal of the run
+    # (sanitize_agent_finding).  proof_id/case_id are populated only after the
     # exact finding's proof is durably persisted.
     finding_id: str = ""
     principal_id: str = ""
@@ -160,7 +184,7 @@ class Finding(BaseModel):
     verification_state: str = "candidate"
     oracle_capsule_id: str = ""
     oracle_reason: str = ""
-    # I04: harness-owned guidance for a candidate that needs a manual check
+    # harness-owned guidance for a candidate that needs a manual check
     # (copy-ready steps). Not confirmation; agents can never set it.
     manual_verification: str = ""
     # E2: header_fingerprint of the response-header policy a csp/cors finding was
@@ -171,13 +195,13 @@ class Finding(BaseModel):
     @computed_field
     @property
     def evidence_maturity(self) -> str:
-        from harness.confirmation_gate import finding_triage
+        from harness.finding_triage import finding_triage
         return finding_triage(self)["evidence_maturity"]
 
     @computed_field
     @property
     def triage_priority(self) -> str:
-        from harness.confirmation_gate import finding_triage
+        from harness.finding_triage import finding_triage
         return finding_triage(self)["triage_priority"]
 
     @computed_field
@@ -186,9 +210,9 @@ class Finding(BaseModel):
         return self.original_severity or self.severity
 
 
-# R02: fields this harness's own deterministic pipeline owns -- the
+# Fields this harness's own deterministic pipeline owns -- the
 # orchestrator's confirmation/proof linkage (orchestrator_confirm.py), its
-# critique pass, and attribution.py's relabeling. A specialist agent's raw
+# review gates, and attribution.py's relabeling. A specialist agent's raw
 # JSON is untrusted model output; if it echoes any of these key names (all
 # appear throughout this harness's own prompts, docs, and prior findings
 # shown back to the model), that must never become a persisted authority
@@ -206,8 +230,8 @@ AGENT_AUTHORITY_FIELDS = frozenset({
 })
 
 
-# ARC-5: the only fields an agent's JSON may set -- its hypothesis. Everything
-# else on Finding is the harness's: the R02 authority fields above, and the case
+# The only fields an agent's JSON may set -- its hypothesis. Everything
+# else on Finding is the harness's: the authority fields above, and the case
 # identity (finding_id, request_template_id, workflow_state_id) that keys case
 # refs and proofs. An allowlist, so a field added to Finding later stays the
 # harness's until it is listed here. principal_id is listed but stands only when
@@ -221,33 +245,30 @@ AGENT_SETTABLE_FIELDS = frozenset({
 assert not AGENT_SETTABLE_FIELDS & AGENT_AUTHORITY_FIELDS
 
 
-def session_principal_ids(run_context=None) -> frozenset[str]:
-    """The principals of the run's sessions (default: the run whose `async with`
-    encloses this call). Empty when there is no run: then no agent-named
-    principal stands."""
+def session_principal_ids(run_context) -> frozenset[str]:
+    """The principals of `run_context`'s sessions. Empty when there is no run:
+    then no agent-named principal stands."""
     if run_context is None:
-        from harness.run_context import current_run_context
-        run_context = current_run_context()
+        return frozenset()
     try:
         return frozenset(s.principal_id for s in run_context.sessions.all() if s.principal_id)
-    except Exception:
+    except Exception:  # boundary: no own principals: nothing is excluded as self-owned
         return frozenset()
 
 
-def sanitize_agent_finding(raw: dict, *, principals: frozenset[str] | None = None) -> dict:
-    """Keep only the fields an agent may set (AGENT_SETTABLE_FIELDS, ARC-5) of one
+def sanitize_agent_finding(raw: dict, *, principals: frozenset[str] = frozenset()) -> dict:
+    """Keep only the fields an agent may set (AGENT_SETTABLE_FIELDS) of one
     raw finding dict parsed from an agent's JSON output, before it is passed to
-    Finding(**...). Every harness-owned field is dropped: the R02 authority
+    Finding(**...). Every harness-owned field is dropped: the authority
     fields (confirmed, proof_id, ...) and the case identity (finding_id,
     request_template_id, workflow_state_id), so a model can neither mint a
     confirmation nor choose the id two findings share a case under. A
-    principal_id stands only when it is one of `principals` (default: the
-    current run's session principals); otherwise it is dropped, before the
-    finding is ever fingerprinted."""
+    principal_id stands only when it is one of `principals` (the run's session
+    principals, session_principal_ids; none by default); otherwise it is dropped,
+    before the finding is ever fingerprinted."""
     clean = {k: v for k, v in raw.items() if k in AGENT_SETTABLE_FIELDS}
     if "principal_id" in clean:
-        allowed = session_principal_ids() if principals is None else principals
-        if not (isinstance(clean["principal_id"], str) and clean["principal_id"] in allowed):
+        if not (isinstance(clean["principal_id"], str) and clean["principal_id"] in principals):
             del clean["principal_id"]
     # The parameter a finding names steers which injection point a leg tests
     # first. A model writing null or a non-string there must not fail the whole
@@ -289,7 +310,7 @@ class AgentReport(BaseModel):
 
 
 class ObservationAttribution(BaseModel):
-    """Analyst-declared labels for a supplied capture (I02-C). An unverified
+    """Analyst-declared labels for a supplied capture. An unverified
     operator assertion, never derived from credentials; an absent field stays
     unknown. Labels that look like credentials are rejected by the store."""
     principal_ref: Optional[str] = Field(default=None, max_length=64)
@@ -314,10 +335,13 @@ class AnalysisRequest(BaseModel):
     # exploitability evidence beyond the generic advisory text. This is
     # the analyst's call to make, not a default the harness assumes.
     attempt_rediscovery: bool = False
-    # I02-C: optional analyst-declared attribution for this capture (who/which
+    # Optional analyst-declared attribution for this capture (who/which
     # tenant it belongs to). Stored as revision 1 of the observation's
     # attribution; correct it later with POST /observations/{id}/attribution.
     observation_attribution: Optional[ObservationAttribution] = None
+    # Ask for an unsafe-mode run (unsafe_mode.py): 403 unless unsafe_mode.enabled
+    # is on in config.local.yaml and the engagement acknowledgement is valid now.
+    unsafe_mode: StrictBool = False
 
 
 class ObservationAttributionCorrection(ObservationAttribution):
@@ -383,7 +407,7 @@ class ValidationSubmission(BaseModel):
     context_tags: list[str] = Field(default_factory=list)
 
 
-# ARC-4: the statuses an execution plane may report over POST /validation-results.
+# The statuses an execution plane may report over POST /validation-results.
 # The in-process harness path (orchestrator_confirm) still builds the base
 # ValidationSubmission with its validators' own status words; only the HTTP
 # boundary is closed, so an unknown status from the plane is a 422, never stored.
@@ -409,10 +433,12 @@ class ValidationReport(BaseModel):
     status: str
     finding_class: str
     confidence: float = 0.0
+    # Derived from `status` (evidence.status_confirms): omitted, it is
+    # filled from the status; a contradicting value is refused.
     confirmed: bool = False
     summary: str = ""
     evidence: str = ""
-    # FR-5 (F09): case-identity coordinates for this validation attempt, so a
+    # Case-identity coordinates for this validation attempt, so a
     # controlled negative can be bound to the SAME case (parameter) it actually
     # tested rather than just its class. Optional/default-empty for backward
     # compatibility -- every pre-existing constructor call and serialized form
@@ -421,26 +447,42 @@ class ValidationReport(BaseModel):
     url: str = ""
     method: str = ""
     parameter: str = ""
-    # SC-3: the principal (identity) this validation attempt ran under, so a
+    # The principal (identity) this validation attempt ran under, so a
     # controlled negative recorded under one principal cannot refute a finding
     # discovered under a DIFFERENT principal of the same class/parameter.
     # Optional/default-empty for backward compatibility.
     principal_id: str = ""
-    # R2/RA-7/EFF-1: carried from ValidationResult.control_outcome (values in
+    # Carried from ValidationResult.control_outcome (values in
     # harness/control_outcome.py). Only "control_held" = genuine held control,
     # which the suppression gate may count as a refutation. Empty (the validator
     # did not say), "control_failed", "not_run", "inconclusive" and the
     # "named_parameter_untested" / "partial_coverage" markers
     # (validators/injection_targets.py) all leave the finding unverified.
     control_outcome: str = ""
-    # I04: manual-check guidance carried from ValidationResult (empty if none).
+    # manual-check guidance carried from ValidationResult (empty if none).
     manual_verification: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _confirmed_from_status(cls, data):
+        if not isinstance(data, dict):
+            return data
+        from harness.evidence import status_confirms
+        derived = status_confirms(data.get("status"))
+        given = data.get("confirmed")
+        if given is not None and bool(given) != derived:
+            raise ValueError(f"confirmed={given!r} contradicts status {data.get('status')!r}; "
+                             "the flag is derived from the status")
+        return {**data, "confirmed": derived}
 
 
 class StageOutcome(BaseModel):
-    """Typed health outcome for one pipeline stage (e.g. the critique pass).
+    """Typed health outcome for one model-backed pipeline stage.
 
-    R08/PR-7: before this existed, AnalysisPipeline._critique() returned a bare
+    No pipeline stage emits one; the type stays for API compatibility and any
+    future stage.
+
+    Before this existed, the critique stage returned a bare
     (0, 0) tuple on THREE different situations -- critique disabled by config,
     a genuinely healthy pass that reviewed 0 candidates (none met the
     confidence threshold), and a FAILED pass where the model call raised
@@ -480,9 +522,9 @@ class AnalysisResponse(BaseModel):
     agent_reports: list[AgentReport]
     summary: str
     highest_confidence_finding: Optional[Finding] = None
-    # How many findings were sent through the adversarial critique pass,
-    # and how many survived/were downgraded/rejected -- a reader-visible
-    # signal that review happened, distinct from just claiming it did.
+    # How many findings were reviewed, and how many were rejected -- a
+    # reader-visible signal that review happened. No stage fills these; they
+    # stay 0.
     findings_reviewed: int = 0
     findings_rejected: int = 0
     validation_reports: list[ValidationReport] = Field(default_factory=list)
@@ -510,28 +552,26 @@ class AnalysisResponse(BaseModel):
     # reason string as a structured flag on the response itself, not just in
     # `telemetry`'s process-wide counters or the logs.
     coordinator_fallback: bool = False
-    # B2-1: True when the shared ollama circuit breaker (harness.circuit_breaker
+    # True when the shared ollama circuit breaker (harness.circuit_breaker
     # .get_ollama_circuit_breaker("ollama")) was OPEN during this analysis --
-    # agent/critique calls short-circuited without hitting the model, so this
+    # agent calls short-circuited without hitting the model, so this
     # result is degraded/false-negative-shaped rather than a clean miss.
     # Observability only: does not change breaker trip/reset behavior.
     agents_circuit_open: bool = False
-    # Astra T01: case-bound structured proof records for this analysis, one per
+    # Case-bound structured proof records for this analysis, one per
     # validator attempt (evidence.ProofRecord.to_dict()). This is the API/report
     # surface for structured, verdict-honest evidence -- distinct from the
     # free-text validation_reports compatibility view above. Empty when no
     # validator ran.
     proof_records: list[dict] = Field(default_factory=list)
-    # R08/PR-7: the typed per-stage health record(s) for this analysis (currently
-    # just critique -- one StageOutcome per run_full_analysis call this exchange
-    # made, e.g. one for the first dispatch batch and one for the early-termination
-    # remainder). See StageOutcome above for what distinguishes "completed with 0
+    # The typed per-stage health record(s) for this analysis. Empty:
+    # no stage records one. See StageOutcome above for what distinguishes "completed with 0
     # reviewed", "disabled" and "failed". Additive/default-empty: a caller that
-    # predates this field simply sees an empty list, exactly as before.
+    # does not read this field sees an empty list.
     stage_outcomes: list[StageOutcome] = Field(default_factory=list)
-    # R08/PR-7: True when this result is degraded -- some stage FAILED (see
+    # True when this result is degraded -- some stage FAILED (see
     # stage_outcomes) and shipped its input unreviewed, OR the shared ollama
-    # circuit breaker was open (agents_circuit_open, B2-1). Deliberately reuses
+    # circuit breaker was open (agents_circuit_open). Deliberately reuses
     # agents_circuit_open rather than duplicating its semantics: `degraded` is
     # the single OR of every known health signal, so a reader only has to check
     # one field to know "was this run's output fully trustworthy". Findings are
@@ -553,7 +593,7 @@ class AnalysisResponse(BaseModel):
     # dispatched model agent errored, `degraded` is also True and the summary
     # leads with an explicit warning (all failed, or `partial_inference`).
     agent_errors: list[str] = Field(default_factory=list)
-    # I02-C: what earlier observations this analysis was given and whether this
+    # What earlier observations this analysis was given and whether this
     # capture was retained: {status, write, selected [{observation_id, reason,
     # order_basis}], unavailable, excluded_counts, digest}. Empty for callers
     # that do not retain observations (engagement- and discovery-driven runs).
@@ -576,7 +616,7 @@ class EstimateRequest(BaseModel):
 class PrioritizeRequestItem(BaseModel):
     """Structure only -- method, URL, and parameter names -- deliberately
     no request/response bodies. This is a triage/ranking pass over a
-    potentially large batch of endpoints (see surface_prioritizer.py),
+    potentially large set of endpoints (see surface_prioritizer.py),
     not a per-exchange vulnerability analysis; sending full bodies for
     every scanned row would defeat the point of keeping this bounded to
     a handful of LLM calls."""

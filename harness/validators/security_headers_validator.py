@@ -125,7 +125,7 @@ class SecurityHeadersValidator(Validator):
                                     summary=f"WSTG-CONF-14 held on {exchange.response_status}: {audit['reason']}",
                                     header_fingerprint=audit["fingerprint"])
         return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                confidence=0.95, confirmed=True, severity="low",
+                                confidence=0.95, severity="low",
                                 summary=f"WSTG-CONF-14 header policy fails on {target}: {audit['reason']}",
                                 evidence=f"response {exchange.response_status}: {audit['reason']}",
                                 header_fingerprint=audit["fingerprint"])

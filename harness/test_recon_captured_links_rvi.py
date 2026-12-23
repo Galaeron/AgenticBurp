@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I (I06/I07): recon follows links the captured response already showed (R21).
+"""Recon follows links the captured response already showed.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:
@@ -18,9 +18,13 @@ from harness.models import AgentReport, Finding
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange, _RecordingModel
 from harness.validators.recon_validator import ReconValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 
-class _StateBase(unittest.TestCase):
+class _StateBase(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="rvi_")
         self._saved = (store._DB_PATH, cache._cache)
@@ -40,7 +44,7 @@ def _recon_validator():
 
 
 class ReconCapturedLinkTests(_StateBase):
-    """R21: links seen in the captured response must still be fetched."""
+    """Links seen in the captured response must still be fetched."""
 
     def _crawl(self, captured_page, live_page, extra_pages=None):
         """Validate a recon finding; return the URLs the live crawl requested."""
@@ -110,9 +114,9 @@ class ReconCapturedLinkTests(_StateBase):
                            live_page='<html><a href="/account/logout">logout</a></html>')
         self.assertFalse([u for u in sent if "logout" in u], sent)
 
-    def test_standalone_crawl_without_a_run_is_scope_and_navigation_checked(self):
-        # No RunContext executor on this path, so nothing but the validator's own
-        # gates stands between a captured link and the network.
+    def test_standalone_crawl_is_scope_and_navigation_checked(self):
+        # A validator validated directly (no orchestrator) under the test's run:
+        # the validator's own gates decide which captured links reach the network.
         page = ('<html><a href="/distinct-child">child</a>'
                 '<a href="//evil.invalid/steal">off scope</a>'
                 '<a href="/account/logout">logout</a></html>')
@@ -132,7 +136,7 @@ class ReconCapturedLinkTests(_StateBase):
 
         async def go():
             async with _recon_validator() as validator:
-                return await validator.validate(finding, ex)
+                return await self.leg(validator).validate(finding, ex)
 
         with patch.object(httpx.AsyncClient, "request", fake_request):
             asyncio.run(go())

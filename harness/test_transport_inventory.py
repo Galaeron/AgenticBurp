@@ -1,7 +1,7 @@
-"""T08 verification: the transport inventory is complete, current, and enforced.
+"""The transport inventory is complete, current, and enforced.
 
 Two guards. The module registry (`TRANSPORT_SITES`) keeps every production module that
-opens an outbound channel named and owned. ARC-7 adds a FUNCTION-level guard: an AST walk
+opens an outbound channel named and owned. A FUNCTION-level guard: an AST walk
 finds every raw httpx client construction by (module, qualified function) and the paired
 tests require it to equal `RAW_CLIENT_ALLOWLIST` exactly, so a new raw client -- in any
 function, aliased or not, or a second one inside an allowed function -- fails here until
@@ -43,7 +43,7 @@ class InventoryEnforcementTests(unittest.TestCase):
                             f"inventory references a missing module: {site.module}")
 
     def test_cors_validator_no_longer_constructs_its_own_client(self):
-        """W-1: the CORS validator's raw httpx fallback was removed; it now
+        """The CORS validator's raw httpx fallback was removed; it now
         sends only through the gate/executor. Recorded in the inventory as an
         executor-routed HTTP site that does not construct its own client, and
         the source must contain no httpx.AsyncClient(...) construction."""
@@ -56,8 +56,8 @@ class InventoryEnforcementTests(unittest.TestCase):
     def test_http_sites_actually_use_httpx(self):
         """An HTTP site must actually do HTTP -- catch a module mis-classified as
         HTTP. A site that constructs its OWN client references httpx directly. A
-        fully-routed site (constructs_client=False, e.g. cors_validator after W-1 or
-        orchestrator_chain/iterative_agent after W-16) delegates client construction
+        fully-routed site (constructs_client=False, e.g. cors_validator or
+        orchestrator_chain/iterative_agent) delegates client construction
         to the run-scoped transport, so it must instead reference that transport."""
         root = ti.harness_dir()
         routed_markers = ("run_context", "transport_for", "target_transport",
@@ -78,7 +78,7 @@ class InventoryEnforcementTests(unittest.TestCase):
 
 
 class RawClientGuardTests(unittest.TestCase):
-    """ARC-7: the function-level guard and its negative controls."""
+    """The function-level guard and its negative controls."""
 
     def _assert_no_drift(self, counts=None):
         unlisted, stale, miscounted = ti.raw_client_drift(counts)
@@ -121,7 +121,7 @@ class RawClientGuardTests(unittest.TestCase):
     def test_target_clients_are_only_the_listed_legacy_and_gate_sites(self):
         """Egress and llm sites talk to non-target services; infra is the transport
         itself. Everything else that can reach a target is named as gate or
-        legacy_no_run, so the open ARC-7 list is exactly this set."""
+        legacy_no_run, so the open raw-client list is exactly this set."""
         open_items = {s.module for s in ti.RAW_CLIENT_ALLOWLIST
                       if s.category in (ti.RAW_GATE, ti.RAW_LEGACY_NO_RUN)}
         self.assertIn("safety_gate.py", open_items)
@@ -130,9 +130,40 @@ class RawClientGuardTests(unittest.TestCase):
 
     def test_converted_modules_hold_no_raw_client(self):
         scanned_modules = {m for m, _ in ti.scan_raw_client_sites()}
-        for module in ti.ARC7_CONVERTED_MODULES:
-            self.assertNotIn(module, scanned_modules, f"ARC-7 regressed in {module}")
+        for module in ti.ARC7_CONVERTED_MODULES + ti.ITEM4_CONVERTED_MODULES:
+            self.assertNotIn(module, scanned_modules, f"ARC-7 / item 4 regressed in {module}")
             self.assertTrue(os.path.isfile(os.path.join(ti.harness_dir(), module)), module)
+
+    @staticmethod
+    def _imports_testing_fixtures(text: str) -> bool:
+        import ast
+        for node in ast.walk(ast.parse(text)):
+            names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            if any(n.startswith("harness.testing_fixtures") for n in names):
+                return True
+            if (isinstance(node, ast.ImportFrom) and node.module == "harness"
+                    and any(a.name == "testing_fixtures" for a in node.names)):
+                return True
+        return False
+
+    def test_testing_fixtures_are_not_production(self):
+        """The scan skips testing_fixtures/ (its fake run builds a MockTransport
+        client). That holds only while no production module imports from it."""
+        offenders = [rel for rel, text in ti._iter_production_py(ti.harness_dir())
+                     if self._imports_testing_fixtures(text)]
+        self.assertEqual(offenders, [])
+        scanned = {rel for rel, _ in ti._iter_production_py(ti.harness_dir())}
+        self.assertFalse([r for r in scanned if r.startswith("testing_fixtures/")])
+        self.assertIn("validators/csp_validator.py", scanned)
+
+    def test_control_a_production_import_of_testing_fixtures_is_caught(self):
+        for text in ("from harness.testing_fixtures.fake_run import enclosed_case\n",
+                     "import harness.testing_fixtures.fake_transport\n",
+                     "from harness import testing_fixtures\n"):
+            self.assertTrue(self._imports_testing_fixtures(text), text)
+        self.assertFalse(self._imports_testing_fixtures(
+            '"""tests build their app (harness.testing_fixtures.server_app)."""\n'))
 
     def test_scan_sees_aliases_and_module_level_helpers(self):
         cases = {
@@ -225,6 +256,9 @@ class RoutingAuditTests(unittest.TestCase):
         self.assertEqual(by_mod["validators/websocket_validator.py"].channel, ti.CHANNEL_SOCKET)
         self.assertEqual(by_mod["validators/websocket_validator.py"].routing,
                          ti.ROUTING_CAPABILITY_ADAPTER)
+        self.assertEqual(by_mod["wire_raw.py"].channel, ti.CHANNEL_SOCKET)
+        self.assertEqual(by_mod["wire_raw.py"].scope, ti.SCOPE_TARGET)
+        self.assertFalse(by_mod["wire_raw.py"].is_routing_gap)
 
     def test_egress_and_llm_are_not_target_scoped(self):
         # public advisory/registry APIs and the model plane must NOT be counted as
@@ -264,18 +298,17 @@ class RoutingAuditTests(unittest.TestCase):
                          ti.ROUTING_EXECUTOR)
         self.assertEqual(by_mod["validators/recon_validator.py"].routing,
                          ti.ROUTING_EXECUTOR)
-        self.assertEqual(by_mod["validators/subdomain_takeover_validator.py"].routing,
-                         ti.ROUTING_EXECUTOR)
         self.assertEqual(by_mod["validators/web_cache_poisoning_validator.py"].routing,
                          ti.ROUTING_EXECUTOR)
 
-    # ARC-9 wave 6 split these registered modules into a facade plus siblings. The
+    # These registered modules are split into a facade plus siblings. The
     # registry must name each file that now holds a send, not only the facade.
     _ARC9_FAMILIES = {
         # prefix: (facade, modules expected to send, routing they must be registered with)
         "api_surface": ("api_surface_discovery.py", ["api_surface_probe.py"], ti.ROUTING_EXECUTOR),
         "browser_driver": ("browser_driver.py", ["browser_driver_router.py"], ti.ROUTING_ADAPTER),
-        "run_context": ("run_context.py", ["run_context.py", "run_context_sessions.py"],
+        "run_context": ("run_context.py", ["run_context.py", "run_context_destination.py",
+                                         "run_context_sessions.py"],
                         ti.ROUTING_ADAPTER),
     }
 
@@ -333,7 +366,7 @@ class RoutingAuditTests(unittest.TestCase):
         self.assertGreater(s["by_scope"].get(ti.SCOPE_TARGET, 0), 0)
 
     def test_w16_no_target_routing_gaps_remain(self):
-        """W-16 full closure: every target-directed send is on the single
+        """Full closure: every target-directed send is on the single
         TargetTransport, so the inventory has ZERO routing gaps. The last two
         migrated modules are executor-routed and construct no client of their own."""
         self.assertEqual(list(ti.routing_gaps()), [],

@@ -28,7 +28,7 @@ from harness import collaborator, safety_gate
 from harness.models import HttpExchange
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_proof_artifacts import _ProofCallerBase, _Target
-from harness.testing_fixtures.sent_probe import seed_gate_scope
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 from harness.validators import jndi_injection_validator as jndi
 from harness.validators.jndi_injection_validator import JndiInjectionValidator
 
@@ -261,10 +261,13 @@ class LdapListenerTests(unittest.TestCase):
                 collaborator.Settings.load({"collaborator": bad}, environ={})
 
 
-class _Standalone(unittest.TestCase):
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(["127.0.0.1"])
+
+
+class _Standalone(_RunCase, unittest.TestCase):
     def setUp(self):
-        seed_gate_scope(["127.0.0.1"])
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.listener = collaborator.Collaborator()
         self.addCleanup(self.listener.stop)
 
@@ -279,6 +282,7 @@ class _Standalone(unittest.TestCase):
         validator = JndiInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=timeout,
                                            collaborator=listener or self.listener,
                                            modes=modes, **kw)
+        self.leg(validator)
         result = asyncio.run(validator.validate(_finding("jndi_injection"),
                                                 _ex(target.origin + "/api/items?q=shoes")))
         return result, target
@@ -296,7 +300,8 @@ class LdapModeVerdictTests(_Standalone):
         self.assertIn("'User-Agent'", result.summary)
         self.assertIn("LDAP detection listener", result.evidence)
         # 5 points x 2 modes x (lookup + control); only the 4 header ldap lookups connect.
-        self.assertEqual(len(target.seen), 20)
+        # Plus the proof's baseline replay, sent only after a confirmation.
+        self.assertEqual(len(target.seen), 20 + 1)
         self.assertEqual(len(looked_up), 4)
         self.assertEqual(self.listener._ldap.connections, len(looked_up),
                          "the inert controls drew no connection")
@@ -484,7 +489,7 @@ class LdapRegistryTests(unittest.TestCase):
     def _registry(self, jndi_cfg, collab=None):
         from harness.validators.registry import ValidatorRegistry
         cfg = {"server": {"allowed_hosts": ["127.0.0.1"]},
-               "validators": {"active_enabled": True, "jndi_injection": jndi_cfg}}
+               "validators": {"active_enabled": True, "jndi_injection": {"enabled": True, **jndi_cfg}}}
         if collab:
             cfg["collaborator"] = collab
         reg = ValidatorRegistry(cfg)

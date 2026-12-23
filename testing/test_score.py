@@ -61,7 +61,7 @@ class ScoreMathTest(unittest.TestCase):
 
 
 class MetricScopeTest(unittest.TestCase):
-    """W-8/W-23: this scorer only matches labels against vulnerability_class
+    """This scorer only matches labels against vulnerability_class
     strings -- it never resolves a proof_id/case_id -- so its output must be
     unambiguously labeled raw detection, never verified-issue, and the CLI
     table/gate must say so too."""
@@ -87,15 +87,14 @@ class MetricScopeTest(unittest.TestCase):
 
 
 class ScoreProvenanceWiringTest(unittest.TestCase):
-    """R01/R05: score.py's own `_score_provenance` is the real production
-    consumer of harness.score_provenance -- not just a hermetically-tested
+    """score.py's own `_score_provenance` is the real production
+    consumer of evaluation.score_provenance -- not just a hermetically-tested
     helper with no caller. Requires the repo root importable (score.py adds
     it lazily itself via `_ensure_harness_importable`)."""
 
     def test_complete_run_with_a_real_input_file_is_historical_not_fresh(self):
-        # Tightened for R45: this used to accept ("fresh", "historical") for a
-        # refresh=False run, which is exactly the contradictory label R45 is
-        # about -- a cache rescore reads inference from an earlier run, so the
+        # Accepting ("fresh", "historical") for a refresh=False run would allow
+        # a contradictory label -- a cache rescore reads inference from an earlier run, so the
         # only truthful label for it is "historical".
         import tempfile
         from pathlib import Path
@@ -137,7 +136,7 @@ class ScoreProvenanceWiringTest(unittest.TestCase):
 
 
 class HistoricalCacheProvenanceTests(unittest.TestCase):
-    """R45: with refresh=False no inference ran in this invocation; the numbers
+    """With refresh=False no inference ran in this invocation; the numbers
     come from a cache written by an earlier run. Its provenance must bind to
     that cache, never to this rescore's own identity (a fresh uuid and the
     current revision, then compared to themselves, labelled it "fresh")."""

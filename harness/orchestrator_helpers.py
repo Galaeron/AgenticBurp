@@ -1,21 +1,28 @@
 """orchestrator_helpers.py -- shared module constants and free helper functions
-lifted out of orchestrator.py (W-15 decomposition).
+of the Orchestrator mixins.
 
 LEAF MODULE: it imports only external / sibling modules, never the mixin modules or
 the Orchestrator class, so orchestrator_detect/confirm/chain*/report and orchestrator.py
-can import from it with no import cycle. ARC-9: every consumer imports the names it uses
-explicitly (the old star-import namespace is gone); the capture-review passes now live in
-orchestrator_review.py.
+can import from it with no import cycle. Every consumer imports the names it uses
+explicitly; the capture-review passes are in orchestrator_review.py.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from harness import evidence
+from harness.exchange_shapes import (
+    _accepts_xml, _has_file_shape, _has_injectable_param, _has_redirect_param, _has_url_param,
+)
 from harness.models import ComponentCandidate, Finding, HttpExchange
 from harness.validators.base import capped_severity
+
+if TYPE_CHECKING:
+    from harness.config_settings import ValidatorsSettings
 
 
 log = logging.getLogger("harness.orchestrator")
@@ -23,23 +30,9 @@ log = logging.getLogger("harness.orchestrator")
 
 # Confidence an access-control finding is capped to when an ACTIVE cross-identity
 # probe deterministically rejected it (control held). Same value/rationale as
-# access_control_gate._CAPPED_CONFIDENCE: below the reporting/critique gate (0.5),
+# access_control_gate._CAPPED_CONFIDENCE: below the reporting gate (0.5),
 # non-zero so the observation is retained for audit.
 _CROSS_IDENTITY_REJECT_CAP = 0.15
-
-
-# NOTE: this module used to also define _CRITIQUE_SYSTEM_PROMPT,
-# _CRITIQUE_CONFIDENCE_THRESHOLD, and _MAX_FINDINGS_TO_CRITIQUE here,
-# backing an Orchestrator._critique() method -- removed as confirmed
-# dead code (grep for "self._critique(" across the whole harness/
-# directory returns zero call sites). The critique pass that actually
-# runs in the real analyze() flow is AnalysisPipeline._critique() in
-# analysis_pipeline.py, which has its own separate copy of this same
-# system prompt and thresholds. Found while fixing a live bug in the
-# critique prompt itself (see analysis_pipeline.py's _critique) --
-# editing THIS file's now-deleted copy would have had zero effect on
-# the real bug, exactly the kind of trap this note exists to prevent
-# for whoever touches critique logic next.
 
 
 _REDISCOVERY_SYSTEM_PROMPT = """
@@ -117,9 +110,6 @@ def _verify_component_observation(component: ComponentCandidate, exchange: HttpE
 _JWT_HDR_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*")
 
 
-_URL_PARAM_RE = re.compile(r"https?://|%2f%2f", re.IGNORECASE)
-
-
 def _carries_jwt(headers: dict | None) -> bool:
     return any(_JWT_HDR_RE.search(v or "") for v in (headers or {}).values())
 
@@ -131,7 +121,7 @@ def _jwt_identity(node: dict, roles):
     from harness import worklist_investigator
     from harness.engagement import principal_reached
     from harness.coverage_tracker import _principal_of
-    # Each session is matched by its own principal cell (WL-02), so a same-role
+    # Each session is matched by its own principal cell, so a same-role
     # principal that was denied is not chosen because another one reached.
     cells = node.get("access_by_principal") or {}
     reach = node.get("reachable_roles") or []
@@ -214,7 +204,7 @@ def _has_settable_body(exchange: HttpExchange) -> bool:
 
 
 def _read_body_mass_assignment(exchange: HttpExchange) -> bool:
-    """R11-6: a PUT/PATCH of one object with NO captured body (seen only through its
+    """A PUT/PATCH of one object with NO captured body (seen only through its
     route or GET). The sequence leg builds its body from the object's own read, so
     it gets a mass-assignment leg too (a guessed body already passes
     `_has_settable_body` and is routed to the same read-built path)."""
@@ -258,7 +248,7 @@ def _nosql_json_write_candidate(exchange: HttpExchange, gate=None) -> bool:
         return False
     try:
         _, _, ceiling = gate.mutating_headroom(None, "nosql")
-    except Exception:
+    except Exception:  # boundary: fails closed: unknown headroom opens no leg
         return False
     return ceiling >= _SENDS_PER_VERDICT
 
@@ -280,7 +270,7 @@ def _email_change_race_candidate(exchange: HttpExchange) -> bool:
 def _identity_signature(request_headers: dict | None) -> str:
     """A stable fingerprint of the PRINCIPAL a request authenticates as -- its
     Authorization value plus its Cookie header. Part of the confirmation cache key
-    so the same URL/body probed AS DIFFERENT identities does not collide (R03)."""
+    so the same URL/body probed AS DIFFERENT identities does not collide."""
     import hashlib
     hdrs = request_headers or {}
     auth = "".join(f"{(k or '').lower()}={v};" for k, v in hdrs.items()
@@ -291,7 +281,7 @@ def _identity_signature(request_headers: dict | None) -> str:
 def confirmation_cache_key(validator_name: str, exchange: HttpExchange,
                            finding_class: str | None = None,
                            parameter: tuple[str, str] = ("", "")) -> tuple:
-    """The within-run memoisation key for a confirmation leg (R03).
+    """The within-run memoisation key for a confirmation leg.
 
     Includes the IDENTITY (auth headers) and the finding CLASS/subtype, not just
     (validator, method, url, body): different cookies/bearer tokens, and different
@@ -313,7 +303,7 @@ def confirmation_cache_key(validator_name: str, exchange: HttpExchange,
 
 
 async def bounded_gather(coros, limit: int, *, return_exceptions: bool = True):
-    """asyncio.gather with a concurrency CAP (R29): at most `limit` coroutines run
+    """asyncio.gather with a concurrency CAP: at most `limit` coroutines run
     at once. Preserves input order in the results, like gather."""
     sem = asyncio.Semaphore(max(1, int(limit)))
 
@@ -324,7 +314,7 @@ async def bounded_gather(coros, limit: int, *, return_exceptions: bool = True):
 
 
 def second_order_identities(roles) -> tuple[dict, dict | None]:
-    """Pick the (planter, other) identities for a second-order confirmation (R13).
+    """Pick the (planter, other) identities for a second-order confirmation.
 
     The planter is the first AUTHENTICATED role -- the attacker/owner that PLANTS
     the stored value (anonymously planting is not a valid authenticated workflow);
@@ -345,16 +335,16 @@ def second_order_identities(roles) -> tuple[dict, dict | None]:
 
 def coverage_confirmation_finding(res, check, url: str, identity: str) -> dict | None:
     """Map a CONFIRMED coverage-driven ValidationResult to a finding dict for the
-    NORMAL ingestion path (R06). Returns None unless the result is a confirmation.
+    NORMAL ingestion path. Returns None unless the result is a confirmation.
 
     A coverage-driven leg that confirms must reach state/worklist/report/persistence
     like any other confirmed finding -- recording only a matrix cell left a
     matrix-confirmed vulnerability invisible to the analyst's confirmed findings."""
     if res is None or not getattr(res, "confirmed", False):
         return None
-    return {
+    leg = getattr(res, "validator", None) or check.confirmation
+    finding = {
         "vulnerability_class": getattr(res, "finding_class", None) or check.vulnerability_class,
-        "confirmed": True,
         "confidence": getattr(res, "confidence", None) or 0.9,
         "severity": capped_severity(getattr(res, "severity", "") or "high",
                                     getattr(res, "severity_cap", "")),
@@ -369,24 +359,14 @@ def coverage_confirmation_finding(res, check, url: str, identity: str) -> dict |
         # carried this leg name under confirmation_method, a key the graph
         # path never wrote, so a single provenance reader had to know which
         # path produced a given finding.
-        "confirmed_by_leg": getattr(res, "validator", None) or check.confirmation,
         "header_fingerprint": getattr(res, "header_fingerprint", "") or "",   # E2: issue grouping
         "url": url,
         "identity": identity,
         "basis": "derived",
     }
-
-
-def _accepts_xml(exchange: HttpExchange) -> bool:
-    ctype = " ".join(v for k, v in (exchange.request_headers or {}).items()
-                     if k.lower() == "content-type").lower()
-    body = (exchange.request_body or "").lstrip()[:64].lower()
-    return "xml" in ctype or body.startswith("<?xml") or body.startswith("<!doctype")
-
-
-def _has_url_param(exchange: HttpExchange) -> bool:
-    blob = (urlsplit(exchange.url).query or "") + " " + (exchange.request_body or "")
-    return bool(_URL_PARAM_RE.search(blob))
+    # Step 4: confirmed_by_leg, the SAME field the graph-driven path stamps.
+    evidence.confirm_finding(finding, leg=leg)
+    return finding
 
 
 def _has_object_id_param(exchange: HttpExchange) -> bool:
@@ -398,32 +378,12 @@ def _has_object_id_param(exchange: HttpExchange) -> bool:
     return loc is not None and loc[0] == "query"
 
 
-def _has_injectable_param(exchange: HttpExchange) -> bool:
-    """Any query/body parameter to inject a shell/template payload into."""
-    from harness.validators.injection_targets import param_targets
-    return bool(param_targets(exchange))
-
-
-def _has_file_shape(exchange: HttpExchange) -> bool:
-    """A file/path-shaped parameter, or a file-ish path segment (e.g. /uploads/<id>).
-    Reuses the path-traversal validator's own detectors so the routing decision and
-    the leg's own targeting never drift."""
-    from harness.validators.path_traversal_validator import _file_shaped, _fileish_segment
-    return bool(_file_shaped(exchange)) or _fileish_segment(exchange.url)
-
-
-def _has_redirect_param(exchange: HttpExchange) -> bool:
-    """A redirect-shaped parameter to point off-origin."""
-    from harness.validators.open_redirect_validator import _redirect_params
-    return bool(_redirect_params(exchange))
-
-
 def _has_pickle_shape(exchange: HttpExchange) -> bool:
     """A cookie/param whose value base64-decodes to pickle bytes -- a
     deserialization sink. Reuses the deser leg's own detector so routing and the
     leg never drift."""
-    from harness.validators.deserialization_oob_validator import DeserializationOobValidator
-    return bool(DeserializationOobValidator()._sink_candidates(exchange))
+    from harness.validators.deserialization_oob_validator import sink_candidates
+    return bool(sink_candidates(exchange))
 
 
 def _has_client_trust_shape(exchange: HttpExchange) -> bool:
@@ -479,14 +439,6 @@ def _is_graphql_request(exchange: HttpExchange) -> bool:
     return is_graphql_request(exchange)
 
 
-def names_request_spelling_bypass(low: str) -> bool:
-    """A finding class that names the denied-read bypass access_bypass tests."""
-    text = low.replace("_", " ").replace("-", " ")
-    return "traversal" not in text and any(term in text for term in (
-        "access control bypass", "403 bypass", "401 bypass", "path normalization",
-        "path normalisation", "url rewrite", "forced browsing"))
-
-
 def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url: str,
                             id_fill: str = "1", *, gate=None) -> list[tuple[str, HttpExchange]]:
     """The proactive confirmation legs an endpoint's shape warrants, as
@@ -502,7 +454,7 @@ def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url:
         (write-then-re-read differential, sequence validator)
       - form/JSON login, or a JSON PUT/PATCH with scalar fields whose writes
         the gate admits -> nosql operator differential (`gate` defaults to the
-        run's ambient gate)
+        process-wide fallback gate)
 
     The xxe/ssrf/mass-assignment legs need a real body/param, which route-
     discovery seeds don't carry, so they fire only on a captured exchange that
@@ -610,7 +562,7 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
     # Capture-level exposure sweep: a captured GET whose response holds an
     # unmasked allowlisted credential-secret field is tried against the exposure
     # oracle even when no agent raised a finding on it (kept only if confirmed).
-    from harness.validators.api_security_validator import exposure_evidence
+    from harness.validators.api_security_exposure import exposure_evidence
     if exposure_evidence(None, exchange):
         out.append(Finding(
             vulnerability_class="excessive data exposure", confidence=0.3, severity="high",
@@ -716,7 +668,7 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
 
 
 def _r11_detection_shapes(exchange: HttpExchange) -> list[Finding]:
-    """R11-8 (c): the three legs r11 never opened. A challenge-shaped JSON GET
+    """The three legs r11 never opened. A challenge-shaped JSON GET
     (challenge_echo reads the captured pairs; it sends nothing by default), a GET
     lookup naming an account in its query (username enumeration), and a
     reset/recovery-answer write (wrong-answer rate limit). Each leg records a
@@ -774,7 +726,7 @@ def reflected_parameter_findings(exchange: HttpExchange) -> list[Finding]:
     return out
 
 
-def per_run_gate_config(config: dict | None, registry=None) -> dict:
+def per_run_gate_config(config, registry=None) -> "ValidatorsSettings":
     """Gate POLICY for a freshly-created per-run RunContext on the standalone
     analysis path.
 
@@ -786,11 +738,19 @@ def per_run_gate_config(config: dict | None, registry=None) -> dict:
     allowed to make (the reproduced "blocked: active_enabled off" on a POST
     SQL-injection in a run configured active=true). active_enabled additionally
     reflects the live runtime toggle (ValidatorRegistry.set_active_enabled),
-    which arms the registry without rewriting `config`. Returns the
-    `validators:` subconfig with active_enabled overridden by the registry's
-    live value when a registry is supplied.
+    which arms the registry without rewriting `config`.
+
+    `config` is typed settings, a LoadedConfig or a config dict (of a dict only the
+    validators section is parsed, for unknown keys and types: a quoted "false"
+    raises ConfigError). Returns the typed validators section, with active_enabled
+    the registry's live value when a registry is supplied.
     """
-    cfg = dict((config or {}).get("validators", {}) or {})
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        validators = config_model.section_types_only("validators", (config or {}).get("validators"))
+    else:
+        validators = config_model.settings_from(config).validators
     if registry is not None:
-        cfg["active_enabled"] = getattr(registry, "active_enabled", cfg.get("active_enabled", False))
-    return cfg
+        live = getattr(registry, "active_enabled", validators.active_enabled)
+        validators = validators.model_copy(update={"active_enabled": live is True})
+    return validators

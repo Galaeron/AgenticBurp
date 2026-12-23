@@ -25,10 +25,10 @@ The result is the auditable report substrate (I2): summary counts, per-check
 rollups, and the explicit "not tested + why" list. Pure and deterministic -- no
 network, no LLM; it reconciles what the run already produced.
 
-The module is split by seam (ARC-9). This module stays the import path and owns the state
-tests patch (`time`, `REQUEST_LEVEL_INPUTS`, the logger); it re-exports every name below,
-and CoverageTracker is composed of three mixins whose code reads those names back through
-this module at call time:
+The module is split by seam. This module stays the import path: it re-exports every name
+below, and CoverageTracker is composed of three mixins. The mixins never import this module;
+they read the names tests patch on their owners (coverage_tracker_tables,
+validators.injection_targets) or as their own `time`:
 
     coverage_tracker_tables  status maps, confirmation tables, fair-share scheduling, helpers
     coverage_tracker_matrix  class resolution, build, recording, readiness
@@ -37,15 +37,12 @@ this module at call time:
 """
 from __future__ import annotations
 
-import logging
-import time
-
 from harness.categories import canonicalize
 from harness.coverage_model import CHECK_CATALOG, Check, CoverageMatrix, specific_class_token
-from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP, REQUEST_LEVEL_INPUTS
+from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP
 from harness.coverage_tracker_drive import (  # noqa: F401
     _EXCLUSIVE_LEG_CONFIRMATIONS, _GO, _READ_METHODS, _SHARED_LEG_CONFIRMATIONS, _STOP, _WAIT,
-    _DriveMixin, _drive_lane, _drive_order, _drive_workers, _run_drive_pool,
+    _DriveMixin, _ParamDrive, _drive_lane, _drive_order, _drive_workers, _run_drive_pool,
 )
 from harness.coverage_tracker_matrix import _MatrixMixin  # noqa: F401
 from harness.coverage_tracker_report import _ReportMixin, _guardrail_groups  # noqa: F401
@@ -55,12 +52,10 @@ from harness.coverage_tracker_tables import (  # noqa: F401
     _PASSIVE_LEG_CONFIRMATIONS, _PEER_ORDER, _PHASE_TURN, _TRUST, _WRITE_METHODS, _attempt_facts,
     _check_of, _check_queues, _covered_status, _drive_volume, _executed, _fair_cells,
     _denied, _listed_in_compact_ledger, _passive_first, _peer_rank, _principal_of, _reaches, _role_of,
-    _spread_cells, _time_fair_cells, _trust, leg_table_problems, new_attempt_id,
+    _spread_cells, _time_fair_cells, _trust, leg_table_problems, log, new_attempt_id,
     resume_context_key,
 )
 
-
-log = logging.getLogger("harness.coverage_tracker")
 
 
 class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
@@ -73,10 +68,10 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.queued = set()
         self.reused = set()
         self.readiness: dict[tuple, dict] = {}
-        # G1: cell key -> the guardrail a leg's own skipped result carried
+        # Cell key -> the guardrail a leg's own skipped result carried
         # (ValidationResult.guardrail); the ledger row reports it.
         self.leg_guardrails: dict[tuple, dict] = {}
-        # R11-10: cell key -> {"identity", "outcome", "peer_status"} for a cell of an
+        # Cell key -> {"identity", "outcome", "peer_status"} for a cell of an
         # identity with no capture of the endpoint, on a caller-independent check that
         # another identity holds a capture for (credit_caller_independent).
         self.credited: dict[tuple, dict] = {}
@@ -91,6 +86,9 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.stopped_by = None
         # Passive legs judged (no send, no budget); the drivers return only budgeted dispatches.
         self.passive_judged = 0
+        # Cell keys the coverage gap feed already sent to the worklist this run
+        # (coverage_tracker_gaps.select_gaps): a gap is fed once.
+        self.gap_fed: set[tuple] = set()
         # The last drive's pool: workers, the most cells in flight at once, and
         # how many dispatches ran in the exclusive lane (_run_drive_pool).
         self.drive_pool: dict = {}
@@ -100,7 +98,7 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         for c in checks:
             for token in {c.vulnerability_class, canonicalize(c.vulnerability_class) or c.vulnerability_class}:
                 self._class_to_checks.setdefault(token, []).append(c.id)
-        # WG-2 (4): snake token -> the ONE row whose specific_classes names it (the
+        # Snake token -> the ONE row whose specific_classes names it (the
         # catalog guard keeps tokens unique; on an injected clash the first row wins).
         self._specific_to_check: dict[str, str] = {}
         for c in checks:
@@ -110,8 +108,8 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
     # --- mapping a finding's class to catalog checks ---
 
     # Access-control free-text words (canonicalize misses most of these). Each one is
-    # in a row's specific_classes, so it resolves to that ONE row (WG-2: "idor" no
-    # longer also fills ATHZ-02). BFLA wording is tried first, as before.
+    # in a row's specific_classes, so it resolves to that ONE row ("idor" does not
+    # also fill ATHZ-02). BFLA wording is tried first.
     _ACCESS_CONTROL_WORDS = (
         ("bfla", "function-level", "function level", "broken function"),
         ("idor", "bola", "object-level", "object level", "insecure direct object"),
@@ -128,11 +126,11 @@ def endpoint_view(state) -> dict[str, dict]:
             "methods": (ep.method,),
             "access": ep.access,
             "reachable_roles": ep.reachable_roles,
-            # WL-02 principal cells: reachability is decided per principal.
+            # Principal cells: reachability is decided per principal.
             "access_by_principal": getattr(ep, "access_by_principal", None) or {},
             "object_scoped": ep.object_scoped,
             "findings": ep.findings,
-            # T05: the captured request template, so the case layer can derive the
+            # The captured request template, so the case layer can derive the
             # endpoint's concrete inputs (query/body/object-id) rather than invent them.
             "template": getattr(ep, "template", None),
             "capture_variants": getattr(ep, "capture_variants", []),
@@ -151,7 +149,7 @@ def _add_client_routes(out: dict[str, dict], routes) -> None:
         return
     try:
         inputs = routes.inputs()
-    except Exception as e:  # a malformed restored map must not stop coverage
+    except Exception as e:  # boundary: a malformed restored map must not stop coverage
         log.warning("client routes unreadable for coverage: %s", e)
         return
     for route in inputs:
@@ -170,7 +168,7 @@ def _add_client_routes(out: dict[str, dict], routes) -> None:
 
 
 def _identities_of(roles) -> tuple[list[str], dict[str, str]]:
-    """Durable principal identities + their role map for coverage (R02). Two
+    """Durable principal identities + their role map for coverage. Two
     same-role accounts stay distinct coverage identities via their principal id;
     role is retained (as metadata) only for reachability and trust ordering."""
     identity_roles: dict[str, str] = {}
@@ -186,7 +184,7 @@ def build_coverage(state, roles, investigated_keys: set[str] | None = None,
     engagement and return the auditable report. `roles` is the list of
     role_crawl.RoleSession; `investigated_keys` are the endpoint keys the worklist
     actually probed this run (used only to phrase the skip reason for a leg that
-    was never recorded as executed -- NOT to infer a not_detected, R01);
+    was never recorded as executed -- NOT to infer a not_detected);
     `execution_events` are real per-cell leg executions to record (see
     `record_execution_events`)."""
     tracker = CoverageTracker()
@@ -218,7 +216,7 @@ async def build_coverage_driven(state, roles, run_leg, *, driveable: set[str] | 
     tracker.record_findings_from_state(endpoints, identities, identity_roles)
     # The driver records REAL leg outcomes cell-by-cell; there is no inference to
     # add afterwards. Cells the driver did not reach stay pending and are given an
-    # honest skip reason below (R01: never fabricate a not_detected).
+    # honest skip reason below (never fabricate a not_detected).
     tracker.restore_checkpoint(checkpoint, context_key)
     tracker.on_checkpoint = on_checkpoint
     # `workers` is passed only above 1, so the default call is the former one.
@@ -245,7 +243,7 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
                                       checkpoint=None, context_key="",
                                       deadline: float | None = None, on_checkpoint=None, readiness=None,
                                       tracker_out: list | None = None, workers: int = 1) -> dict:
-    """Case-granular coverage driving (T05/R26): enumerate each applicable leg
+    """Case-granular coverage driving: enumerate each applicable leg
     cell's concrete input cases from the endpoint template, then fire a leg PER
     CASE via `run_case(identity, method, path, check, case_key)` and record the
     real per-case outcome. Confirming one input marks only that case; siblings the
@@ -285,7 +283,7 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
 
 def report_after_final_pass(tracker, previous: dict, investigated_keys: set[str] | None = None,
                             final_pass: dict | None = None) -> dict:
-    """Re-issue a driven coverage report once the final pass (R11-4) has driven more
+    """Re-issue a driven coverage report once the final pass has driven more
     cells on `tracker`. The first drive's statistics in `previous` are kept, and
     the pass's own counts go under `final_pass`."""
     tracker.finalize_pending_reasons(investigated_keys=set(investigated_keys or ()))
@@ -299,18 +297,21 @@ def report_after_final_pass(tracker, previous: dict, investigated_keys: set[str]
 
 
 def refresh_after_retry_rounds(tracker, previous: dict, state, roles,
-                               investigated_keys: set[str] | None = None) -> dict:
+                               investigated_keys: set[str] | None = None, *,
+                               recorded: int = 0) -> dict:
     """Re-issue a driven coverage report once retry rounds have run.
 
     The matrix is built and driven before the retry rounds, so findings those rounds
     produce would otherwise be missing from it. This records them into the same
     tracker (`record_findings_from_state(late=True)`: no driven verdict overturned,
     no new cells) and returns a fresh report that keeps the drive's statistics from
-    `previous`. Returns `previous` unchanged when the rounds changed no cell."""
+    `previous`. `recorded` counts cells the caller already wrote into the tracker
+    (the coverage gap feed's leg verdicts): with any, the report is re-issued even when
+    the findings changed nothing. Returns `previous` unchanged when no cell changed."""
     endpoints = endpoint_view(state)
     identities, identity_roles = _identities_of(roles)
     changed = tracker.record_findings_from_state(endpoints, identities, identity_roles, late=True)
-    if not changed:
+    if not changed and not recorded:
         return previous
     tracker.finalize_pending_reasons(investigated_keys=set(investigated_keys or ()))
     report = tracker.report()

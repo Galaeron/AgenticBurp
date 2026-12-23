@@ -1,0 +1,3 @@
+# Import-layer violations allowed because they existed when their rule was added
+# (layers: tools/import_rules_layers.txt). Never add a line for new code; delete
+# lines as they are fixed. Format: <rule>: <importer> [(layer)] -> <imported> [(layer)]

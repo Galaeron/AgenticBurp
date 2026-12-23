@@ -1,4 +1,4 @@
-"""access_matrix.py -- HU-1: the operator access matrix.
+"""access_matrix.py -- the operator access matrix.
 
 The bugs that matter most here (access control, data exposure) depend on intent,
 and intent used to come only from hand-written `engagement.access_expectations`.
@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ACTIONS = ("read", "list", "create", "update", "delete")
@@ -261,74 +262,82 @@ def _propose(role: str, action: str, obj: dict) -> tuple[str, str]:
     return "unknown", "no basis"
 
 
-def build_draft(host: str, *, engagement_id: str = "", max_questions: int = DEFAULT_MAX_QUESTIONS,
-                state=None) -> dict:
-    """The draft matrix for one engagement, with the saved answers folded in and
-    this round's questions. Deterministic for the same store contents. Sends
-    nothing. `state` (an EngagementState) overrides the persisted snapshot."""
-    state = state if state is not None else _load_state(host, engagement_id)
-    owned = _owned_objects(host)
-    objects: dict = {}
-    roles: list = []
+@dataclass
+class _Draft:
+    """One build_draft call: the object types, roles and observed (role, object, action)
+    cells gathered from the engagement state, and the ownership facts per object type."""
+    owned: dict
+    objects: dict = field(default_factory=dict)
+    roles: list = field(default_factory=list)
+    cells: dict = field(default_factory=dict)
 
-    def role_seen(role):
-        if role and role not in roles:
-            roles.append(role)
+    def role_seen(self, role) -> None:
+        if role and role not in self.roles:
+            self.roles.append(role)
 
-    for ident in (getattr(state, "identities", None) or []):
-        role_seen(str(ident.get("role") or ""))
-    cells: dict = {}
-    for ep in sorted((getattr(state, "endpoints", None) or {}).values(), key=lambda e: e.key):
-        shape = object_and_action(ep.method, ep.path)
-        if shape is None:
-            continue
-        name, action = shape
-        key = object_key(name)
-        obj = objects.setdefault(key, {"object_type": name, "key": key, "endpoints": {},
-                                       "sensitive_fields": set(), "owned": owned.get(key, 0),
-                                       "writers": set(), "readers": {}, "mechanics": {}})
-        obj["endpoints"].setdefault(action, []).append(ep.key)
-        for variant in ep.capture_variants or []:
-            obj["sensitive_fields"] |= _field_names(variant.get("response_body") or "")
-        if action == "create" and "{" not in ep.path and not obj["mechanics"].get("create"):
-            tmpl = ep.template or {}
-            spec = {"method": ep.method, "path": ep.path}
-            if tmpl.get("body"):
-                from harness import security
-                body = security.redact_secrets_in_body(tmpl["body"])
-                try:
-                    spec["body"] = json.loads(body)
-                except (TypeError, ValueError):
-                    spec["body"] = body[:_MAX_BODY]
-            pointer = next((_id_pointer(v.get("response_body")) for v in ep.capture_variants or []
-                            if _outcome(v.get("response_status")) == "allowed"
-                            and _id_pointer(v.get("response_body"))), "")
-            if pointer:
-                spec["id_pointer"] = pointer
-            obj["mechanics"]["create"] = spec
-        if action == "read" and ep.path.count("{") == 1 and not obj["mechanics"].get("read"):
-            obj["mechanics"]["read"] = {"method": "GET", "path": re.sub(r"\{[^}]*\}", "{id}", ep.path)}
-        if action == "delete" and ep.path.count("{") == 1 and not obj["mechanics"].get("delete"):
-            obj["mechanics"]["delete"] = {"method": "DELETE",
-                                          "path": re.sub(r"\{[^}]*\}", "{id}", ep.path)}
-        for pid, cell in sorted((ep.access_by_principal or {}).items()):
-            role = str(cell.get("role") or pid)
-            role_seen(role)
-            for status in _statuses(cell.get("status")):
-                outcome = _outcome(status)
-                row = cells.setdefault((role, key, action), {"statuses": [], "principals": set(),
-                                                             "endpoints": set()})
-                row["statuses"].append(status)
-                row["principals"].add(str(pid))
-                row["endpoints"].add(ep.key)
-                if outcome == "allowed" and action in ("create", "update", "delete"):
-                    obj["writers"].add(role)
-                if action in ("read", "list"):
-                    obj["readers"].setdefault(role, set()).add(outcome)
-    for obj in objects.values():
+
+def _draft_mechanics(obj: dict, ep, action: str) -> None:
+    """The first create, read and delete request seen for an object type, proposed
+    as the mechanics a check would replay (secrets in the body redacted)."""
+    if action == "create" and "{" not in ep.path and not obj["mechanics"].get("create"):
+        tmpl = ep.template or {}
+        spec = {"method": ep.method, "path": ep.path}
+        if tmpl.get("body"):
+            from harness import security
+            body = security.redact_secrets_in_body(tmpl["body"])
+            try:
+                spec["body"] = json.loads(body)
+            except (TypeError, ValueError):
+                spec["body"] = body[:_MAX_BODY]
+        pointer = next((_id_pointer(v.get("response_body")) for v in ep.capture_variants or []
+                        if _outcome(v.get("response_status")) == "allowed"
+                        and _id_pointer(v.get("response_body"))), "")
+        if pointer:
+            spec["id_pointer"] = pointer
+        obj["mechanics"]["create"] = spec
+    if action == "read" and ep.path.count("{") == 1 and not obj["mechanics"].get("read"):
+        obj["mechanics"]["read"] = {"method": "GET", "path": re.sub(r"\{[^}]*\}", "{id}", ep.path)}
+    if action == "delete" and ep.path.count("{") == 1 and not obj["mechanics"].get("delete"):
+        obj["mechanics"]["delete"] = {"method": "DELETE",
+                                      "path": re.sub(r"\{[^}]*\}", "{id}", ep.path)}
+
+
+def _draft_endpoint(d: _Draft, ep) -> None:
+    """Fold one endpoint into its object type and the cells its principals' accesses observed."""
+    shape = object_and_action(ep.method, ep.path)
+    if shape is None:
+        return
+    name, action = shape
+    key = object_key(name)
+    obj = d.objects.setdefault(key, {"object_type": name, "key": key, "endpoints": {},
+                                     "sensitive_fields": set(), "owned": d.owned.get(key, 0),
+                                     "writers": set(), "readers": {}, "mechanics": {}})
+    obj["endpoints"].setdefault(action, []).append(ep.key)
+    for variant in ep.capture_variants or []:
+        obj["sensitive_fields"] |= _field_names(variant.get("response_body") or "")
+    _draft_mechanics(obj, ep, action)
+    for pid, cell in sorted((ep.access_by_principal or {}).items()):
+        role = str(cell.get("role") or pid)
+        d.role_seen(role)
+        for status in _statuses(cell.get("status")):
+            outcome = _outcome(status)
+            row = d.cells.setdefault((role, key, action), {"statuses": [], "principals": set(),
+                                                           "endpoints": set()})
+            row["statuses"].append(status)
+            row["principals"].add(str(pid))
+            row["endpoints"].add(ep.key)
+            if outcome == "allowed" and action in ("create", "update", "delete"):
+                obj["writers"].add(role)
+            if action in ("read", "list"):
+                obj["readers"].setdefault(role, set()).add(outcome)
+
+
+def _draft_object_traits(d: _Draft) -> None:
+    """Who writes and reads each object type, and whether it is probably owned."""
+    for obj in d.objects.values():
         writers = obj["writers"]
         obj["privileged_only_writes"] = bool(writers) and all(_privileged(r) for r in writers)
-        authed = [r for r in roles if not _anonymous(r)]
+        authed = [r for r in d.roles if not _anonymous(r)]
         obj["readable_by_all"] = bool(authed) and all(
             "allowed" in obj["readers"].get(r, set()) for r in authed)
         if obj["owned"] == 0 and any(not _privileged(r) and not _anonymous(r) for r in writers) \
@@ -336,37 +345,43 @@ def build_draft(host: str, *, engagement_id: str = "", max_questions: int = DEFA
             # a non-privileged principal created one: objects of this type are probably owned
             obj["owned_basis"] = "created by a non-privileged role"
 
-    answers = {(a["role"], a["object_key"], a["action"]): a
-               for a in load_answers(host, engagement_id=engagement_id)}
+
+def _draft_row(d: _Draft, role: str, key: str, action: str, answer) -> dict:
+    """The matrix row for one (role, object type, action) cell."""
+    obj = d.objects[key]
+    seen = d.cells.get((role, key, action))
+    outcomes = sorted({_outcome(s) for s in (seen or {}).get("statuses", [])})
+    observed = ("allowed" if "allowed" in outcomes else
+                "denied" if "denied" in outcomes else "unknown")
+    proposed, basis = _propose(role, action, obj)
+    return {
+        "cell_id": f"{role}|{key}|{action}", "role": role,
+        "object_type": obj["object_type"], "object_key": key, "action": action,
+        "endpoints": sorted((seen or {}).get("endpoints") or obj["endpoints"][action]),
+        "observed": observed,
+        "observed_statuses": sorted({s for s in (seen or {}).get("statuses", [])
+                                     if isinstance(s, int)}),
+        "observed_principals": sorted((seen or {}).get("principals", set())),
+        "sensitive_fields": sorted(obj["sensitive_fields"]) if action in ("read", "list")
+        else [],
+        "proposed": proposed, "proposal_basis": basis, "proposal_is_truth": False,
+        "answer": answer["answer"] if answer else None,
+        "provenance": ({k: answer[k] for k in ("operator", "answered_at", "source", "note")}
+                       if answer else None),
+        "question": question_text(role, obj["object_type"], action),
+    }
+
+
+def _draft_rows(d: _Draft, answers: dict) -> list:
+    """One row per role for each action an object type has an endpoint for, then a row
+    for each saved answer about a cell the draft does not (yet) show."""
     rows = []
-    for key in sorted(objects):
-        obj = objects[key]
+    for key in sorted(d.objects):
         for action in ACTIONS:
-            if action not in obj["endpoints"]:
+            if action not in d.objects[key]["endpoints"]:
                 continue
-            for role in roles:
-                seen = cells.get((role, key, action))
-                outcomes = sorted({_outcome(s) for s in (seen or {}).get("statuses", [])})
-                observed = ("allowed" if "allowed" in outcomes else
-                            "denied" if "denied" in outcomes else "unknown")
-                proposed, basis = _propose(role, action, obj)
-                answer = answers.get((role, key, action))
-                rows.append({
-                    "cell_id": f"{role}|{key}|{action}", "role": role,
-                    "object_type": obj["object_type"], "object_key": key, "action": action,
-                    "endpoints": sorted((seen or {}).get("endpoints") or obj["endpoints"][action]),
-                    "observed": observed,
-                    "observed_statuses": sorted({s for s in (seen or {}).get("statuses", [])
-                                                 if isinstance(s, int)}),
-                    "observed_principals": sorted((seen or {}).get("principals", set())),
-                    "sensitive_fields": sorted(obj["sensitive_fields"]) if action in ("read", "list")
-                    else [],
-                    "proposed": proposed, "proposal_basis": basis, "proposal_is_truth": False,
-                    "answer": answer["answer"] if answer else None,
-                    "provenance": ({k: answer[k] for k in ("operator", "answered_at", "source", "note")}
-                                   if answer else None),
-                    "question": question_text(role, obj["object_type"], action),
-                })
+            for role in d.roles:
+                rows.append(_draft_row(d, role, key, action, answers.get((role, key, action))))
     for (role, key, action), answer in sorted(answers.items()):
         if not any(r["cell_id"] == f"{role}|{key}|{action}" for r in rows):
             # an answer about a cell the draft does not (yet) show is kept, not dropped
@@ -380,12 +395,30 @@ def build_draft(host: str, *, engagement_id: str = "", max_questions: int = DEFA
                          "provenance": {k: answer[k] for k in
                                         ("operator", "answered_at", "source", "note")},
                          "question": question_text(role, answer["object_type"], action)})
+    return rows
+
+
+def build_draft(host: str, *, engagement_id: str = "", max_questions: int = DEFAULT_MAX_QUESTIONS,
+                state=None) -> dict:
+    """The draft matrix for one engagement, with the saved answers folded in and
+    this round's questions. Deterministic for the same store contents. Sends
+    nothing. `state` (an EngagementState) overrides the persisted snapshot."""
+    state = state if state is not None else _load_state(host, engagement_id)
+    d = _Draft(_owned_objects(host))
+    for ident in (getattr(state, "identities", None) or []):
+        d.role_seen(str(ident.get("role") or ""))
+    for ep in sorted((getattr(state, "endpoints", None) or {}).values(), key=lambda e: e.key):
+        _draft_endpoint(d, ep)
+    _draft_object_traits(d)
+    answers = {(a["role"], a["object_key"], a["action"]): a
+               for a in load_answers(host, engagement_id=engagement_id)}
+    rows = _draft_rows(d, answers)
     object_list = [{"object_type": o["object_type"], "key": o["key"],
                     "actions": sorted(o["endpoints"], key=ACTIONS.index),
                     "owned_objects_observed": o["owned"],
                     "sensitive_fields": sorted(o["sensitive_fields"]),
-                    "proposed_mechanics": o["mechanics"]} for _, o in sorted(objects.items())]
-    return {"host": host, "engagement_id": engagement_id, "roles": roles,
+                    "proposed_mechanics": o["mechanics"]} for _, o in sorted(d.objects.items())]
+    return {"host": host, "engagement_id": engagement_id, "roles": d.roles,
             "objects": object_list, "rows": rows,
             "questions": questions(rows, max_questions=max_questions),
             "answered": sum(1 for r in rows if r["answer"]),
@@ -582,18 +615,19 @@ def _cell(text) -> str:
     return str(text if text not in (None, "") else "-").replace("|", "\\|").replace("\n", " ")
 
 
-def report_section(host: str, *, config: dict | None = None, engagement_id: str = "") -> str:
+def report_section(host: str, *, config=None, engagement_id: str = "") -> str:
     """The report's access-matrix section, or "" unless `access_matrix.report_section`
-    is on (it ships off, so a default report is unchanged)."""
-    cfg = ((config or {}).get("access_matrix") or {})
-    if not cfg.get("report_section", False):
+    is on (it ships off, so a default report is unchanged). `config` is typed
+    settings, a LoadedConfig or a config dict (parsed strictly)."""
+    from harness import config_model
+    cfg = config_model.settings_from(config).access_matrix
+    if not cfg.report_section:
         return ""
     from harness import security
     try:
         draft = build_draft(host, engagement_id=engagement_id,
-                            max_questions=int(cfg.get("max_questions_per_round",
-                                                      DEFAULT_MAX_QUESTIONS)))
-    except Exception as exc:     # a broken snapshot must never sink the report
+                            max_questions=cfg.max_questions_per_round)
+    except Exception as exc:  # boundary: report section shows 'Not available: <type>'
         return f"\n\n## Access Matrix\n\n_Not available: {type(exc).__name__}._\n"
     lines = ["", "", "## Access Matrix (operator intent)", "",
              f"_{draft['answered']} cell(s) answered, {draft['open']} open. Proposed expectations "

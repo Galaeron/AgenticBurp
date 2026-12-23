@@ -120,8 +120,8 @@ layer. This task need not block BP-2's strict-scoring integration.
 
 Depends on: BP-1a; integrate BP-1b when available. Mode: offline. Primary files:
 `testing/blind-target-2/run_blind_eval.py`, `testing/test_blind_eval_harness.py`,
-`testing/test-target/run_ablation_live.py`, `harness/ablation_harness.py`,
-`harness/score_provenance.py`; add a maintained shared CLI under `testing/`.
+`testing/test-target/run_ablation_live.py`, `evaluation/ablation_harness.py`,
+`evaluation/score_provenance.py`; add a maintained shared CLI under `testing/`.
 
 Implement a shared adapter/schema used by both drivers. Preserve legacy fields
 with explicit legacy names/scope rather than silently changing their meaning.

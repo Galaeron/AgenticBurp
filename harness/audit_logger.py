@@ -11,8 +11,10 @@ events, including:
 - Errors and warnings
 
 Design principles:
-1. Immutable: Audit logs cannot be modified or deleted
-2. Tamper-evident: Any attempt to modify logs should be detectable
+1. Append-only: rotation archives a full file, it never deletes one; retention
+   deletions (max_backups) are themselves written into the chain
+2. Tamper-evident: lines are hash-chained across every file, rotated files are
+   pinned in a manifest, and harness.events_audit_chain.verify checks it all
 3. Comprehensive: Log all security-relevant events
 4. Structured: Use structured logging for easy analysis
 5. Privacy-aware: Redact sensitive data from logs
@@ -46,6 +48,10 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from threading import Lock
+
+from harness import events
+from harness.events_audit_chain import ChainedAuditFileHandler
+from harness.events_redaction import sanitize
 
 
 class AuditEventType(Enum):
@@ -213,7 +219,7 @@ class AuditLogger:
         enable_console: bool = False,
         enable_file: bool = True,
         max_file_size: int = 10 * 1024 * 1024,  # 10MB
-        max_backups: int = 5,
+        max_backups: Optional[int] = 5,
         require_file: bool = False,
     ):
         self.name = name
@@ -241,7 +247,7 @@ class AuditLogger:
         self._logger.setLevel(self.log_level)
 
         # Replace existing handlers. Close them too: the named logger is shared,
-        # so a replaced RotatingFileHandler otherwise keeps its file open (I11).
+        # so a replaced RotatingFileHandler otherwise keeps its file open.
         self.close()
 
         # Add console handler
@@ -259,10 +265,13 @@ class AuditLogger:
         # just because audit storage happens to be unwritable.
         if self.enable_file:
             try:
-                file_handler = logging.handlers.RotatingFileHandler(
+                # A hash-chained file that archives on rotation (see
+                # harness/events_audit_chain.py); max_backups is now the number of
+                # archives kept, and each deletion beyond it is chained.
+                file_handler = ChainedAuditFileHandler(
                     self.log_file,
-                    maxBytes=self.max_file_size,
-                    backupCount=self.max_backups,
+                    max_bytes=self.max_file_size,
+                    max_archives=self.max_backups,
                 )
             except (OSError, PermissionError) as e:
                 self._disable_file_logging(f"could not open log file {self.log_file}", e)
@@ -304,82 +313,20 @@ class AuditLogger:
         )
         self.enable_file = False
     
-    # List of keys that should be redacted (exact match or substring).
-    # Module-level-equivalent constant kept as a class attribute so
-    # _sanitize_data and _sanitize_value (its recursive helper) share the
-    # exact same list at every depth.
-    _REDACTED_KEY_PATTERNS = [
-        'password', 'secret', 'api_key', 'auth_token', 'access_token',
-        'refresh_token', 'cookie', 'authorization', 'bearer',
-    ]
-
-    def _sanitize_value(self, value: Any) -> Any:
-        """Recursively apply the same key/value redaction _sanitize_data
-        applies at the top level, to nested dicts AND lists at every
-        depth. PR-9 / R09: a top-level-only sanitizer let a nested
-        credential (e.g. {"creds": {"password": "x"}}) survive into a
-        persisted audit event -- this closes that gap. Audit logs are not
-        model input (no detection-recall concern here), so this stays
-        thorough rather than narrow."""
-        if isinstance(value, dict):
-            return self._sanitize_data(value)
-        if isinstance(value, list):
-            return [self._sanitize_value(item) for item in value]
-        return value
-
-    def _sanitize_data(self, data: dict) -> dict:
-        """Sanitize sensitive data from the event, recursing into nested
-        dicts and lists (see _sanitize_value) so a secret buried at any
-        depth is redacted, not only ones at the top level."""
-        sanitized = {}
-
-        for key, value in data.items():
-            # Check if key contains sensitive information
-            # Be careful: 'token' appears in 'prompt_tokens', 'completion_tokens'
-            # So we need exact matches for those
-            key_lower = key.lower()
-            should_redact = False
-
-            # Check for exact matches first
-            if key_lower in ['token', 'tokens']:
-                # Only redact if it's not prompt_tokens or completion_tokens
-                if key_lower not in ['prompt_tokens', 'completion_tokens', 'total_tokens']:
-                    should_redact = True
-            else:
-                # Check for substrings
-                for pattern in self._REDACTED_KEY_PATTERNS:
-                    if pattern in key_lower:
-                        should_redact = True
-                        break
-
-            if should_redact:
-                sanitized[key] = "[REDACTED]"
-            # Check if value is a string that might contain sensitive info
-            elif isinstance(value, str):
-                if any(redacted in value.lower() for redacted in ['password=', 'token=', 'key=', 'secret=']):
-                    sanitized[key] = "[REDACTED]"
-                else:
-                    sanitized[key] = value
-            elif isinstance(value, (dict, list)):
-                sanitized[key] = self._sanitize_value(value)
-            else:
-                sanitized[key] = value
-
-        return sanitized
-    
     def _log_event(self, event: AuditEvent) -> None:
         """Log an audit event."""
         with self._lock:
             # Sanitize data
-            event.data = self._sanitize_data(event.data)
-            event.context = self._sanitize_data(event.context)
+            event.data = sanitize(event.data)
+            event.context = sanitize(event.context)
             
-            # Compute hash
-            event_hash = event.compute_hash()
-            event.previous_hash = self._last_hash
-            
-            # Update last hash
-            self._last_hash = event_hash
+            # The chain: with a file, the chained file sets previous_hash and
+            # chain_hash on the record it writes (events_audit_chain); without
+            # one, keep the in-memory link to the previous event's hash.
+            chain = self._chain_file()
+            if chain is None:
+                event.previous_hash = self._last_hash
+                self._last_hash = event.compute_hash()
             
             # Update statistics
             self._stats['total_events'] += 1
@@ -396,18 +343,17 @@ class AuditLogger:
             
             # Log the event
             log_message = f"[{event.timestamp}] [{event.event_type.value}] [{event.level.value}] {event.to_json()}"
-            
-            # Log based on level
-            if event.level == AuditLogLevel.DEBUG:
-                self._logger.debug(log_message)
-            elif event.level == AuditLogLevel.INFO:
-                self._logger.info(log_message)
-            elif event.level == AuditLogLevel.WARNING:
-                self._logger.warning(log_message)
-            elif event.level == AuditLogLevel.ERROR:
-                self._logger.error(log_message)
-            elif event.level == AuditLogLevel.CRITICAL:
-                self._logger.critical(log_message)
+            self._logger.log(getattr(logging, event.level.value), log_message,
+                             extra={"audit_record": event.to_dict()})
+            if chain is not None and chain.last_hash is not None:
+                event.previous_hash = self._last_hash
+                self._last_hash = chain.last_hash
+
+    def _chain_file(self):
+        for handler in self._logger.handlers:
+            if isinstance(handler, ChainedAuditFileHandler):
+                return handler.chain
+        return None
     
     def log(
         self,
@@ -423,6 +369,7 @@ class AuditLogger:
         success: bool = True,
         error_code: Optional[str] = None,
         error_message: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """
         Log an audit event.
@@ -440,6 +387,8 @@ class AuditLogger:
             success: Whether the event was successful
             error_code: Error code (if applicable)
             error_message: Error message (if applicable)
+            run_id: The run the event belongs to (on the emitted Event, not in the
+                chained file line); None/"" for an event outside any run
             
         Returns:
             The event ID
@@ -459,8 +408,10 @@ class AuditLogger:
             error_message=error_message,
         )
         
-        self._log_event(event)
-        
+        # The audit stream goes through the one emitter (harness.events);
+        # this logger's own chained file is the sink.
+        events.emit(service or "audit", f"audit.{event_type.value}", event.to_dict(),
+                    run_id=run_id, sink=lambda _ev: self._log_event(event))
         return event.event_id
     
     # Convenience methods for common event types
@@ -473,11 +424,13 @@ class AuditLogger:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log an LLM prompt submission."""
         return self.log(
             event_type=AuditEventType.LLM_PROMPT,
             level=AuditLogLevel.INFO,
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             user_id=user_id,
@@ -502,11 +455,13 @@ class AuditLogger:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log an LLM response."""
         return self.log(
             event_type=AuditEventType.LLM_RESPONSE,
             level=AuditLogLevel.INFO,
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             user_id=user_id,
@@ -533,11 +488,13 @@ class AuditLogger:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log an LLM error."""
         return self.log(
             event_type=AuditEventType.LLM_ERROR,
             level=AuditLogLevel.ERROR,
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             user_id=user_id,
@@ -650,6 +607,7 @@ class AuditLogger:
         severity: str = "warning",
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log a security-relevant event."""
         level_map = {
@@ -663,6 +621,7 @@ class AuditLogger:
         return self.log(
             event_type=AuditEventType.SECURITY_WARNING,
             level=level_map.get(severity.lower(), AuditLogLevel.WARNING),
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             service="security",
@@ -724,21 +683,6 @@ def get_audit_logger() -> AuditLogger:
     if _default_logger is None:
         _default_logger = AuditLogger()
     return _default_logger
-
-
-def set_default_audit_logger(logger: AuditLogger) -> None:
-    """Set the default audit logger."""
-    global _default_logger
-    _default_logger = logger
-
-
-def log_audit_event(
-    event_type: AuditEventType,
-    level: AuditLogLevel = AuditLogLevel.INFO,
-    **kwargs,
-) -> str:
-    """Log an audit event using the default logger."""
-    return get_audit_logger().log(event_type, level, **kwargs)
 
 
 # =============================================================================

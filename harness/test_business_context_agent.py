@@ -1,6 +1,6 @@
-"""P2-1: BusinessContextAgent + Application Semantic Model tests.
+"""BusinessContextAgent + Application Semantic Model tests.
 
-Covers every acceptance criterion in IMPROVEMENT_BACKLOG.md's P2-1:
+Covers every acceptance criterion of the business-context agent:
 
   1. ASM BUILD over a mini-shop fixture (browse -> cart -> checkout -> admin):
      expected roles + privilege order, the commerce workflow ordered correctly,
@@ -363,7 +363,7 @@ class LedgerTests(unittest.TestCase):
 
 
 class ConfigDefaultTests(unittest.TestCase):
-    """P2-1 ships OFF -- a local guard beside the shared SafeDefaultGuardTests."""
+    """The business-context agent ships OFF -- a local guard beside the shared SafeDefaultGuardTests."""
 
     def test_committed_config_has_business_context_disabled(self):
         with open(_HARNESS / "config.yaml") as f:
@@ -373,9 +373,9 @@ class ConfigDefaultTests(unittest.TestCase):
 
     def test_orchestrator_reads_the_flag(self):
         from harness.orchestrator import Orchestrator
-        init_src = inspect.getsource(Orchestrator.__init__)
+        init_src = inspect.getsource(Orchestrator._init_engagement_toggles)
         self.assertIn("self.business_context_enabled", init_src)
-        self.assertIn('config.get("business_context", {})', init_src)
+        self.assertIn("business_context_agent.enabled(self.settings)", init_src)
 
 
 if __name__ == "__main__":

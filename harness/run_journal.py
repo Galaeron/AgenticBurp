@@ -57,9 +57,14 @@ class RunJournal:
     `roles` (role_crawl.RoleSession) are the identities of the run: their credential
     header values are withheld from every payload."""
 
-    def __init__(self, path, root_job_id: str, context_key: str, *, roles=()):
+    def __init__(self, path, root_job_id: str, context_key: str, *, roles=(), run_id: str = ""):
         self.path = Path(path)
         self.root_job_id = str(root_job_id)
+        # The run that writes through this journal: its journal.unit events name it. A
+        # resumed job writes under the prior root (root_job_id, in the payload) but is its
+        # own run, so a per-run event view shows what that run journaled. "" for a
+        # read-only journal (the resume check), which never writes.
+        self.run_id = str(run_id or "")
         self.context_key = str(context_key)
         self._roles = tuple(roles or ())
         secrets = {str(value) for role in roles or ()
@@ -109,7 +114,15 @@ class RunJournal:
         return _digest(self._withhold_credentials(json.dumps(record, sort_keys=True, default=str)))
 
     def put(self, unit: str, payload: dict) -> None:
-        """Write (or replace) one unit in a single short transaction."""
+        """Write (or replace) one unit in a single short transaction.
+
+        Announced on the one event stream (harness.events) with the unit key
+        only -- never the payload -- and written by this journal as the sink."""
+        from harness import events
+        events.emit("run_journal", "journal.unit", {"root_job_id": self.root_job_id, "unit": unit},
+                    run_id=self.run_id, sink=lambda _ev: self._put(unit, payload))
+
+    def _put(self, unit: str, payload: dict) -> None:
         text = self._withhold_credentials(json.dumps(payload, sort_keys=True, default=str))
         with closing(self._connect()) as conn, conn:
             conn.execute("INSERT OR REPLACE INTO run_units VALUES (?,?,?,?,?,?)",
@@ -316,14 +329,14 @@ def resume_finding(finding: dict, root_job_id: str, *, proofs_for_case=None, res
         from harness import store
         proofs_for_case = store.proofs_for_case
     if resolves is None:
-        from harness.assessment_health import stored_proof_artifacts_resolve as resolves
+        from harness.store import stored_proof_artifacts_resolve as resolves
     try:
         proof = next((p for p in proofs_for_case(case_id) if p.get("proof_id") == proof_id), None)
         names_exchanges = proof is not None and any(
             [proof.get("baseline_artifact_id"), proof.get("attack_artifact_id"),
              *(proof.get("control_artifact_ids") or [])])
         shown = proof is not None and (not names_exchanges or resolves(proof))
-    except Exception as e:  # a lookup that fails shows nothing
+    except Exception as e:  # boundary: a lookup that fails shows nothing
         log.warning("resume: proof lookup failed for case %s: %s", case_id, e)
         shown = False
     if not shown:

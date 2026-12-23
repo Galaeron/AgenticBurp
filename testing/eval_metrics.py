@@ -1,6 +1,6 @@
 """
 eval_metrics.py -- shared scalar metric primitives and cross-run dispersion
-helper (P1-3).
+helper.
 
 Before this module, three independent codebases each computed precision/
 recall/F1 (and, for the two multi-run drivers, cross-run dispersion) with
@@ -12,7 +12,7 @@ their own private arithmetic:
     (corpus-wide) precision/recall return ``0.0`` on a zero denominator.
     F1 is the harmonic mean, with ``None`` propagated and a zero-vs-zero
     (or zero-vs-nonzero) case collapsing to ``0.0`` rather than raising.
-  * ``harness/ablation_harness.py``'s ``_precision``/``_recall`` (same
+  * ``evaluation/ablation_harness.py``'s ``_precision``/``_recall`` (same
     tp/(tp+fp), tp/(tp+fn) formulas, ``None`` on a zero denominator) and
     ``_agg`` (mean via ``statistics.fmean``, dispersion via
     ``statistics.pstdev``, both rounded to 3dp, filtering ``None`` values).

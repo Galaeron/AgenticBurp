@@ -1,14 +1,14 @@
-"""ARC-1 active-traffic admission, shared by every server router (ARC-9).
+"""Active-traffic admission, shared by every server router.
 
 This module is the single source of the admission dependency and its registry:
 the router modules (harness/server_routes_*.py) import `_ACTIVE_TRAFFIC` and
 `_admit_active_traffic` from here, never a copy. Scope admission
-(_require_active_scope, _require_target_fetch) stays in harness.server beside the
+(_require_active_scope, _require_target_fetch) stays in harness.server_app beside the
 orchestrator whose scope it reads.
 
-The dependency serves whichever server module built the app: harness.server sets
-`app.state.harness_server` to itself, and the dependency reads the auth token and
-the orchestrator through it at request time.
+The dependency serves whichever HarnessServer built the app: build_app sets
+`app.state.harness_server` to it, and the dependency reads the auth token and the
+orchestrator through it at request time.
 """
 from __future__ import annotations
 
@@ -29,9 +29,39 @@ def _admit_active_traffic(orchestrator) -> None:
                    "/ the Burp 'Active testing' toggle), on top of a configured scope.")
 
 
+def admit_unsafe_mode(settings, requested: bool) -> dict | None:
+    """The unsafe-mode gate of a run-start request: None for a safe run (the
+    request did not ask), the acknowledgement for an admitted unsafe run, and a
+    403 when the request asked but the switch is off or the acknowledgement is
+    not valid now. Called before the run starts, so a refused run sends nothing."""
+    if not requested:
+        return None
+    from harness import unsafe_mode
+    from harness.engagement_terms import EngagementTerms
+    reason = unsafe_mode.run_start_refusal(settings)
+    if reason:
+        raise HTTPException(status_code=403, detail=reason)
+    return unsafe_mode.acknowledgement(EngagementTerms.from_config(settings))
+
+
+def record_unsafe_run(srv, ack: dict | None, *, target: str, kind: str,
+                      run_id: str = "") -> None:
+    """List an admitted unsafe run (`ack` not None) in the unsafe-run index beside
+    the run manifests (runs.output_dir), so every report of its target carries the
+    UNSAFE MODE banner. A safe run (`ack` None) records nothing."""
+    if ack is None:
+        return
+    import uuid
+    from pathlib import Path
+    from harness import unsafe_mode
+    output_dir = Path(srv.settings.runs.output_dir or srv.harness_dir / "run-output")
+    unsafe_mode.record_run(output_dir, run_id=run_id or uuid.uuid4().hex[:12], target=target,
+                           ack=ack, kind=kind)
+
+
 async def require_active_traffic(request: Request,
                                  authorization: str | None = Header(default=None)) -> None:
-    """ARC-1: the ONE admission dependency for every route that sends target
+    """The ONE admission dependency for every route that sends target
     traffic. It authenticates first (401 before 403), then applies the master
     switch, before the handler parses or does anything else. Scope admission
     stays per route, because each route names its target differently."""
@@ -43,7 +73,7 @@ async def require_active_traffic(request: Request,
     _admit_active_traffic(srv.orchestrator)
 
 
-# ARC-1 admission registry: every route whose handler reaches RunContext.create,
+# Admission registry: every route whose handler reaches RunContext.create,
 # standalone_context or transport_for. test_active_traffic_admission scans
 # app.routes and requires this registry to list exactly those routes, so a new
 # traffic-sending route cannot ship without an admission decision.
@@ -59,6 +89,8 @@ ACTIVE_TRAFFIC_ROUTES = frozenset({
     ("POST", "/engagement/{host}/investigate"),
     ("POST", "/probe-missing-auth"),
     ("POST", "/active-probe"),
+    ("POST", "/unsafe-agent/runs"),
+    ("POST", "/unsafe-agent/runs/{run_id}/resume"),
 })
 ACTIVE_TRAFFIC_WHEN = {("POST", "/engagement/{host}/run"): "execute"}
 PASSIVE_RUN_ROUTES = {

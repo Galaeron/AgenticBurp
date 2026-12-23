@@ -166,7 +166,9 @@ async def _run_leg(factory, finding, exchange, gate):
     run = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=50, gate_config={**_ON, **gate})
     try:
         async with run:
-            return await factory(run).validate(finding, exchange)
+            leg = factory(run)
+            leg.run_context = run
+            return await leg.validate(finding, exchange)
     finally:
         await run.aclose()
 
@@ -277,7 +279,7 @@ class PartialRunTests(unittest.TestCase):
         self.assertTrue(res.summary.startswith("Ran two."))
         self.assertIn("Not tested: the remaining tamper variants", res.summary)
         # A confirmed result keeps its summary; a second guardrail does not replace the first.
-        ok = ValidationResult("business_flow", "confirmed", "payment_tamper", summary="Hit.", confirmed=True)
+        ok = ValidationResult("business_flow", "confirmed", "payment_tamper", summary="Hit.")
         attach_guardrail(ok, g, "x")
         attach_guardrail(ok, guardrails.make("burst_limit"), "y")
         self.assertEqual((ok.summary, ok.guardrail["code"]), ("Hit.", "ceiling_reached"))

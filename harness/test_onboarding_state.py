@@ -1,4 +1,4 @@
-"""STATE-2: one canonical session-handoff file, named identically by CLAUDE.md and AGENTS.md, and a
+"""One canonical session-handoff file, named identically by CLAUDE.md and AGENTS.md, and a
 CURRENT_STATE.md that stays within the line budget AGENTS.md sets.
 
 The audit found three documents describing contradictory "current" states, a state file over its

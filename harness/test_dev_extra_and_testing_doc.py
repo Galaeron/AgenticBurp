@@ -1,4 +1,4 @@
-"""DOC-2: the `dev` extra that makes `pip install -e ".[dev]"` cover the suite's test-only
+"""The `dev` extra that makes `pip install -e ".[dev]"` cover the suite's test-only
 imports, exact pins that agree with the CI lock, and the CI section of docs/TESTING.md.
 
 Each guard is a function over parsed data with a negative control that feeds it the broken
@@ -27,10 +27,10 @@ ROOT = Path(__file__).resolve().parent.parent
 IMPORT_PROVIDER = {
     "yaml": "pyyaml", "httpx": "httpx", "fastapi": "fastapi", "pydantic": "pydantic",
     "uvicorn": "uvicorn", "starlette": "fastapi", "h11": "uvicorn",
-    "h2": "mitmproxy",   # test_transport_burst's HTTP/2 fixture; the dev extra's mitmproxy requires h2
+    "anyio": "httpx", "httpcore": "httpx", "dns": "dnspython",
     "pytest": "pytest", "flask": "flask", "werkzeug": "flask", "jinja2": "flask",
     "cryptography": "cryptography", "brotli": "brotli", "mitmproxy": "mitmproxy",
-    "playwright": "playwright",
+    "playwright": "playwright", "h2": "mitmproxy",
 }
 _TEST_FILES = ("harness/test_*.py", "harness/testing_fixtures/*.py", "testing/test_*.py",
                "evaluation_integrity/tests/test_*.py")
@@ -39,7 +39,7 @@ _TEST_FILES = ("harness/test_*.py", "harness/testing_fixtures/*.py", "testing/te
 def third_party_roots(root: Path) -> dict[str, list[str]]:
     """Top-level third-party modules imported by the suite's test files under `root`."""
     stdlib = set(sys.stdlib_module_names)
-    local = {"harness", "testing", "evaluation_integrity"}
+    local = {"harness", "testing", "evaluation_integrity", "evaluation"}
     for folder in ("harness", "testing", "evaluation_integrity", "evaluation_integrity/tests",
                    "harness/testing_fixtures"):
         base = root / folder
@@ -156,10 +156,11 @@ def ci_doc_problems(doc: str, jobs: dict) -> list[str]:
         return ["no 'CI and live evidence' section"]
     section = match[1]
     problems = [f"job `{job}` is not described" for job in jobs if f"`{job}`" not in section]
-    for needle in ("every push and pull request", "self-hosted", "pip-audit-allowlist.toml", "./gradlew"):
+    for needle in ("every pull request and push to `main`", "self-hosted", "pip-audit-allowlist.toml", "./gradlew"):
         if needle not in section:
             problems.append(f"does not mention {needle!r}")
-    for stale in ("Fast CI runs smoke", "Nightly/manual CI runs full", "separate manual boundary"):
+    for stale in ("Fast CI runs smoke", "Nightly/manual CI runs full", "separate manual boundary",
+                  "every push and pull request"):
         if stale in section:
             problems.append(f"still says {stale!r}")
     return problems

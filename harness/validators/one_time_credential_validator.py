@@ -1,4 +1,4 @@
-"""One-time credential reuse (R3): TOTP codes and rotated refresh tokens.
+"""One-time credential reuse: TOTP codes and rotated refresh tokens.
 
 R3a  otp_reuse (AV-OTP-REUSE-01; WSTG-ATHN-11, CWE-294). One TOTP code completes the
      second factor for more than one session. Input: a run identity whose declared login
@@ -20,10 +20,10 @@ R3a  otp_reuse (AV-OTP-REUSE-01; WSTG-ATHN-11, CWE-294). One TOTP code completes
 R3b  refresh_token_reuse (AV-REFRESH-REUSE-01; WSTG-SESS-07, CWE-613). A rotated refresh
      token still mints a working access token. Input: a run identity with a declared
      login whose answer carries a refresh token, and a captured refresh request (a POST
-     carrying refresh_token, or grant_type=refresh_token). Login (R0), refresh once (the
+     carrying refresh_token, or grant_type=refresh_token). Login (the first token), refresh once (the
      positive control: the new access token reaches the authenticated read; the answer
-     must rotate, R1 != R0, else there is nothing to reuse), then present R0 again. Its
-     access token reaching the read confirms; refused is the held control, and when R1 is
+     must rotate, or there is nothing to reuse), then present the first token again. Its
+     access token reaching the read confirms; refused is the held control, and when the second token is
      then refused too the server revoked the family (named as a positive property). Also
      N concurrent refreshes of one fresh token: more than one working access token
      confirms. A family revocation may reach the run's own session for the identity: it
@@ -46,6 +46,7 @@ import re
 import secrets
 import time
 from types import SimpleNamespace
+from typing import Any
 from urllib.parse import urlsplit
 
 from harness import guardrails
@@ -53,10 +54,10 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import ValidationResult, Validator
 from .send_failures import attach_guardrail, ceiling_guardrail
-from .business_flow_support import (
-    _encode, _leaves, _MFA_PATH, _OTP_FIELD, _parse, _TOTP_SECRET_KEYS, _with, totp_code,
-)
+from harness.flow_kinds import _leaves, _MFA_PATH, _parse
+from .business_flow_support import _encode, _OTP_FIELD, _TOTP_SECRET_KEYS, _with, totp_code
 from .write_integrity_support import _flat
+from .readiness import Ready, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -165,10 +166,19 @@ class _Case:
 
 class OneTimeCredentialValidator(Validator):
     name = LEG
-    finding_classes = FINDING_CLASSES
+    finding_classes = set(FINDING_CLASSES)
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
     mechanism_version = "1"
+
+    @classmethod
+    def readiness(cls, q):
+        kind = kind_for(q.finding_class) or ""
+        status, code, reason = readiness(kind, q.exchange, q.run_context)
+        if status != "ready":
+            return Refusal(status, code, reason)
+        q.mechanism = f"one_time_credential.{kind}"
+        return Ready(reason)
 
     def __init__(self, *, allowed_hosts=None, run_context=None, burst_size: int = BURST_DEFAULT,
                  totp_step: int = 30, totp_margin: float = 5.0, read_path: str = ""):
@@ -203,7 +213,7 @@ class OneTimeCredentialValidator(Validator):
         """The authenticated read the leg judges sessions by: the identity's health probe,
         else a captured self-scoped GET (/me, /whoami ...), else the configured read_path."""
         from harness.run_context import ScopePolicy
-        from harness.self_ownership import is_self_read
+        from harness.path_keys import is_self_read
         origin = ScopePolicy.origin_of(exchange.url)
         probe = getattr(login.session, "_probe", None)
         if probe is not None and probe.method == "GET" and ScopePolicy.origin_of(probe.url) == origin:
@@ -349,7 +359,7 @@ class OneTimeCredentialValidator(Validator):
     def _submission(self, case: _Case, code: str, first) -> tuple[str, dict]:
         """(body, headers) of the captured second-factor submission for one session."""
         fields, kind = _parse(case.exchange.request_body or "")
-        answered = {}
+        answered: dict = {}
         try:
             doc = json.loads(first.body or "")
         except (TypeError, ValueError):
@@ -474,7 +484,7 @@ class OneTimeCredentialValidator(Validator):
         tail = (" One TOTP code yielded more than one authenticated session."
                 if case.kind == OTP_REUSE else "")
         return self._result("confirmed", case, f"{label}: {what}.{tail}" + self._residue(case),
-                            confirmed=True, confidence=0.9, evidence="\n".join(evidence)
+                            confidence=0.9, evidence="\n".join(evidence)
                             ).with_artifacts(baseline=baseline, attack=attack)
 
     @staticmethod
@@ -511,7 +521,7 @@ class OneTimeCredentialValidator(Validator):
         reached, read = await self._authed(case, self._session(case, {"Authorization": f"Bearer {access}"}), None)
         return out, reached, read, rotated
 
-    async def _fresh_refresh(self, case: _Case) -> tuple[str, object]:
+    async def _fresh_refresh(self, case: _Case) -> tuple[str, Any]:
         sid = self._session(case)
         out = await self._send(case, case.login.method, case.login.url, case.login.body(),
                                {"Content-Type": case.login.content_type}, sid)
@@ -626,7 +636,7 @@ class OneTimeCredentialValidator(Validator):
         if session._refresh_fn is not None:
             try:
                 fresh = await session._refresh_fn()
-            except Exception:
+            except Exception:  # boundary: a failed refresh is noted as an invalidated session
                 fresh = None
         if isinstance(fresh, dict) and fresh:
             self.run_context.sessions.replace_headers(session.session_id, fresh)

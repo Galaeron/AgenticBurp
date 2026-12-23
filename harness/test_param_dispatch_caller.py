@@ -45,6 +45,10 @@ from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
 _JINJA_MUL = re.compile(r"\{\{(\d+)\*(\d+)\}\}")
@@ -110,6 +114,9 @@ def _config() -> dict:
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True
     validators["allow_mutating_replay"] = True   # the fixture's form endpoint is a POST
+    # Inside the run each case counts its mutating sends: SSTI's probe pair on
+    # the POST form needs more than the default one per case.
+    validators["max_mutating_requests_per_finding"] = 20   # the hard ceiling
     for name in _OTHER_LEGS:
         validators.setdefault(name, {})["enabled"] = False
     for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
@@ -142,7 +149,7 @@ class _LoopbackDrive(unittest.TestCase):
         shutil.rmtree(cls._tmp, ignore_errors=True)
 
     def _run(self, path, body, case_budget=8, engagement_cfg=None, disable=(), validators_cfg=None,
-             live_context=False):
+             live_context=True):
         base = self.base
 
         def canned(base_url, roles, **kw):
@@ -331,7 +338,7 @@ class PerParameterDispatchCallerTest(_LoopbackDrive):
         self.assertEqual(cases(SSTI)["b"].status, CellStatus.NOT_DETECTED)
         self.assertEqual(self.coverage["cases_driven"], 1)
 
-    # -- the per-finding mutating ceiling (R16) counts per parameter case
+    # -- the per-finding mutating ceiling counts per parameter case
     def _ceiling_run(self, path, body, ceiling):
         return self._run(path, body, disable=("open_redirect",), live_context=True,
                          validators_cfg={"mutating_ceiling_by_check": {"ssti": ceiling}})
@@ -382,7 +389,7 @@ _NEGATIVES = (CellStatus.NOT_DETECTED, CellStatus.CONTROLLED_NEGATIVE)
 
 
 class RequestLevelCeilingCallerTest(_LoopbackDrive):
-    """The per-finding mutating ceiling (R16) on request-level coverage legs, each
+    """The per-finding mutating ceiling on request-level coverage legs, each
     keyed on its own case. Lowered per check in the test's own config only."""
 
     @staticmethod
@@ -492,7 +499,7 @@ class PathTraversalPerPointCallerTest(_LoopbackDrive):
     """Path traversal per injection point on a POST file route with a form
     parameter: 16 probes per point, 32 in all, more than the hard cap (20). Each
     parameter is dispatched alone, then the request-level attempt probes the path
-    segment alone, each point on its own R16 account. Lowered per check in the
+    segment alone, each point on its own mutating-send allowance. Lowered per check in the
     test's own config only."""
 
     _answered = staticmethod(RequestLevelCeilingCallerTest._answered)
@@ -548,13 +555,13 @@ class PathTraversalPerPointCallerTest(_LoopbackDrive):
         """Defect injection: no request-level attempt once every parameter was
         tested alone, so the path segment is never probed and the route reads
         NOT_DETECTED. The path-segment test above sees it."""
-        with patch("harness.coverage_tracker.REQUEST_LEVEL_INPUTS", {}):
+        with patch("harness.validators.injection_targets.REQUEST_LEVEL_INPUTS", {}):
             matrix, key, cases = self._point_run("/downloads/view", 20)
         self.assertEqual(cases(TRAVERSAL)[""].status, CellStatus.NOT_DETECTED)
         self.assertEqual(matrix.get(*key(TRAVERSAL)).status, CellStatus.NOT_DETECTED)
 
 
-class SqlmapParameterOnlyTest(unittest.TestCase):
+class SqlmapParameterOnlyTest(_RunCase, unittest.TestCase):
     """sqlmap's per-parameter dispatch: `-p <name>` and probes on that input only.
     The sqlmap process itself is replaced by a canned result (it runs only from
     the Docker image); the boolean preflight sends real requests."""
@@ -601,7 +608,7 @@ class SqlmapParameterOnlyTest(unittest.TestCase):
         exchange = HttpExchange(method="GET", url=self.url, request_headers={}, request_body="",
                                 response_status=200, response_headers={}, response_body="")
         with patch.object(tool_runner, "run_process", side_effect=fake_run):
-            res = asyncio.run(SqlmapValidator(allowed_hosts=["127.0.0.1"]).validate(finding, exchange))
+            res = asyncio.run(self.leg(SqlmapValidator(allowed_hosts=["127.0.0.1"])).validate(finding, exchange))
         return res, argv
 
     def test_named_parameter_only(self):

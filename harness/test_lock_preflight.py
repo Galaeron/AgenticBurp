@@ -1,4 +1,4 @@
-"""OPS-3: the installed-versus-lock preflight and the places that call it.
+"""The installed-versus-lock preflight and the places that call it.
 
 The exact environment the audit found (mitmproxy 12.2.3 and brotli 1.2.0 against a lock
 pinning 12.3.1 and 1.2.1) is the positive case; the same environment at the locked
@@ -219,15 +219,17 @@ class ServerWiringTests(unittest.TestCase):
         import harness.server as server_module
         with patch.object(lp, "check_lock", return_value=report):
             with self.assertLogs("harness.server", "INFO") as logs:
-                importlib.reload(server_module)
+                app = server_module.create_app(publish_token=lambda token: False)
         from fastapi.testclient import TestClient
 
         async def _probe(timeout=3.0):
             return {"reachable": True, "models": [], "error": None}
 
-        server_module.orchestrator.ollama.health_check = _probe
-        client = TestClient(server_module.app, base_url="http://localhost",
-                            headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        srv = app.state.harness_server
+        srv.orchestrator.ollama.health_check = _probe
+        self.app = app
+        client = TestClient(app, base_url="http://localhost",
+                            headers={"Authorization": f"Bearer {srv._mutation_token()}"})
         return client, logs.output
 
     def test_mismatch_is_logged_at_startup_and_served_by_health_details(self):
@@ -252,8 +254,7 @@ class ServerWiringTests(unittest.TestCase):
     def test_the_unauthenticated_health_route_does_not_carry_it(self):
         from fastapi.testclient import TestClient
         client, _ = self.start_server(_mismatching_report())
-        import harness.server as server_module
-        anonymous = TestClient(server_module.app, base_url="http://localhost")
+        anonymous = TestClient(self.app, base_url="http://localhost")
         self.assertEqual(anonymous.get("/health").json(), {"status": "ok"})
         self.assertEqual(anonymous.get("/health/details").status_code, 401)
 

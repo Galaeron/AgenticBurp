@@ -44,7 +44,7 @@ class SendFailures:
     def result(self, validator, finding_class, check):
         return ValidationResult(
             validator, 'blocked' if self.refused == len(self.failures) == self.attempted
-            else 'inconclusive', finding_class, confidence=0.0, confirmed=False,
+            else 'inconclusive', finding_class, confidence=0.0,
             summary=f"{check} incomplete: {len(self.failures)} of {self.attempted} send(s) "
                     f"got no response ({'; '.join(self.failures[:4])}); not a negative result",
             evidence='; '.join(self.failures), guardrail=self.guardrail)
@@ -93,8 +93,8 @@ def attach_guardrail(result, guardrail, held: str = "", *, run_context=None, met
         return result
     if getattr(result, "guardrail", None):
         if result.guardrail.get("code") != g.code or result.guardrail.get("setting") != g.setting:
-            from harness import run_handoff
-            run_handoff.note_guardrail(run_context, method=method, url=url,
+            from harness import run_changes
+            run_changes.note_guardrail(run_context, method=method, url=url,
                                        capability=capability or result.validator,
                                        guardrail=g.to_dict(), reason=held or g.reason)
         return result
@@ -103,3 +103,16 @@ def attach_guardrail(result, guardrail, held: str = "", *, run_context=None, met
         result.summary = (result.summary.rstrip() + f" Not tested: {held} (held by {g.code}"
                           + (f", {g.setting}" if g.setting else "") + ").")
     return result
+
+
+def guardrail_skip(validator: str, finding_class: str, guardrail: guardrails.Guardrail | dict, summary: str = "",
+         **fields):
+    """A `skipped` ValidationResult for a leg's own guardrail refusal. Nothing was sent;
+    `control_outcome` stays "" (an unsent case, as legs leave it) and the summary says
+    "not tested", naming the setting."""
+    g = guardrails.Guardrail.from_dict(guardrail) or guardrails.make("policy_other")
+    text = summary or f"{validator}: not tested, held by {g.code}" + (
+        f" ({g.setting})" if g.setting else "") + "; nothing was sent"
+    fields.setdefault("limitation", text[:400])
+    return ValidationResult(validator, "skipped", finding_class, summary=text,
+                            guardrail=g.to_dict(), **fields)

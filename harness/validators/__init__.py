@@ -6,11 +6,4 @@ orchestration modules they reach. `from harness.validators import ValidatorRegis
 """
 from .base import ValidationResult, Validator
 
-__all__ = ["ValidationResult", "Validator", "ValidatorRegistry"]
-
-
-def __getattr__(name):
-    if name == "ValidatorRegistry":
-        from .registry import ValidatorRegistry
-        return ValidatorRegistry
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__all__ = ["ValidationResult", "Validator"]

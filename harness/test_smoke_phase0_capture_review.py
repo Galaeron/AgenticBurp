@@ -40,7 +40,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 from harness import store
 from harness import cache
-from harness import coordinator
+from harness import coordinator, telemetry
 from harness import engagement
 from harness.orchestrator import Orchestrator, review_captured_exchanges
 from harness.models import HttpExchange
@@ -91,7 +91,6 @@ def _test_config() -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
     cfg.setdefault("github_advisories", {})["enabled"] = False
     cfg.setdefault("kev_check", {})["enabled"] = False
@@ -142,7 +141,7 @@ class SmokePhase0CaptureReviewTest(unittest.TestCase):
         shutil.rmtree(cls._tmp, ignore_errors=True)
 
     def _review(self, captured):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = _build()
         state = engagement.EngagementState(host="localhost")
         produced = asyncio.run(review_captured_exchanges(orch, state, captured))

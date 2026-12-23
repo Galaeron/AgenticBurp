@@ -25,6 +25,8 @@ from __future__ import annotations
 from harness import scope_lock
 
 import re
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit, parse_qsl
 
 import httpx
@@ -32,7 +34,8 @@ import httpx
 from harness import global_throttle, guardrails
 from harness.categories import canonicalize
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked, ActionRiskTier
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked, ActionRiskTier
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets, coverage_note,
@@ -115,8 +118,37 @@ def _mutate_last_segment(url: str, value: str) -> str | None:
     return urlunsplit((parts.scheme, parts.netloc, "/".join(segs), parts.query, parts.fragment))
 
 
+@dataclass
+class _TraversalRun:
+    """One validation's payload plan and shared request parts, and what its probes have seen."""
+    finding: Finding
+    exchange: HttpExchange
+    targets: list[tuple[str, str]]
+    coverage: str
+    method: str
+    session_ref: Any
+    request_headers: dict
+    plan: list[tuple[str, str, str, str]]
+    planned: int
+    limited: bool
+    tested: Any
+    points: str
+    baseline: dict[str, set]
+    stepped: int = 0
+    answered: int = 0
+    unsendable: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    refused: str = ""
+    held: Any = None      # the guardrail of the refusal that stopped the leg
+    ceiling: Any = None   # the write ceiling that holds every probe past the allowance
+    baseline_echoes: int = 0
+
+
 class PathTraversalValidator(Validator):
     name = "path_traversal"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("traversal", "lfi", "file inclusion"))
     finding_classes = {"path_traversal", "path traversal", "directory traversal",
                        "lfi", "local file inclusion", "file inclusion"}
     active = True
@@ -140,7 +172,7 @@ class PathTraversalValidator(Validator):
         return bool(_file_shaped(exchange)) or _fileish_segment(exchange.url)
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: applies() also routes by a file-shaped exchange; a confirmation proves
+        """applies() also routes by a file-shaped exchange; a confirmation proves
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 
@@ -175,7 +207,7 @@ class PathTraversalValidator(Validator):
         return mutate(exchange, loc, param, value)
 
     def _ceiling_spent(self, finding: Finding, method: str) -> bool:
-        """Whether the run gate's per-finding mutating ceiling (R16) has no send
+        """Whether the run gate's per-finding mutating ceiling has no send
         left for this leg's finding. Once it is spent, every remaining mutating
         payload is refused too, so the refusal ends the leg rather than marking one
         payload unsendable. Read from the gate's own accounting, never from the
@@ -190,12 +222,11 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return False
             return gate.mutating_headroom(finding_id, self.name)[0] == 0
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier counts as mutating
             return True
 
     def _write_allowance(self, finding: Finding, method: str) -> int | None:
-        """How many more mutating sends the run gate allows this leg's finding
-        (R16), or None when its sends are not counted (a safe method, no finding
+        """How many more mutating sends the run gate allows this leg's finding, or None when its sends are not counted (a safe method, no finding
         id, no run gate, or an accounting the gate cannot answer: then the ceiling
         cut below still ends the leg at the first refusal)."""
         finding_id = getattr(finding, "finding_id", "") or ""
@@ -206,7 +237,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return None
             return gate.mutating_headroom(finding_id, self.name)[0]
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier, no write sent
             return None
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -222,18 +253,38 @@ class PathTraversalValidator(Validator):
             return skipped
         if not targets:
             return self._skip("no file/path-shaped parameter or path segment to inject a traversal into")
+        run = self._pt_setup(finding, exchange, targets, coverage)
+        if isinstance(run, ValidationResult):
+            return run
+        for loc, param, prefix, target in run.plan:
+            if run.refused:
+                break
+            if run.limited and self._write_allowance(finding, run.method) == 0:
+                break
+            run.stepped += 1
+            text, stop = await self._pt_send(run, loc, param, prefix + target)
+            if stop:
+                break
+            if text is None:
+                continue
+            confirmed = self._pt_read(run, loc, param, prefix, target, text)
+            if confirmed is not None:
+                return confirmed
+        return self._pt_verdict(run)
+
+    def _pt_setup(self, finding: Finding, exchange: HttpExchange, targets: list[tuple[str, str]],
+                  coverage: str) -> _TraversalRun | ValidationResult:
+        """The session, the payload plan (strongest first when the write ceiling cannot cover it)
+        and the captured answer's file signatures; a skip when the ceiling is spent."""
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
-        # Probes that got no response (RV-P P7). A payload the scope lock or the
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        # Probes that got no response. A payload the scope lock or the
         # session's origin check cannot send (e.g. a backslash path segment) is
         # refused on its own and the rest still run; a refusal that ends the
         # run (budget, cancellation, mutating replay) stops the leg, and so does
-        # the per-finding mutating ceiling (R16) once it is spent: the gate would
+        # the per-finding mutating ceiling once it is spent: the gate would
         # refuse every remaining payload alike. A probe that never answered is
         # not part of a negative.
         plan = [(loc, param, prefix, target) for loc, param in targets
@@ -247,7 +298,7 @@ class PathTraversalValidator(Validator):
         # and says the check is partial; with nothing left it sends nothing.
         allowance = self._write_allowance(finding, method)
         limited = allowance is not None and allowance < planned
-        # G2b: the per-finding write ceiling that holds every probe past the allowance.
+        # The per-finding write ceiling that holds every probe past the allowance.
         ceiling = guardrails.make("ceiling_reached", check=self.name, required=planned,
                                   reason=f"the write ceiling left room for {allowance} of "
                                          f"{planned} probe(s)") if limited else None
@@ -258,97 +309,96 @@ class PathTraversalValidator(Validator):
             rank = {p: i for i, p in enumerate(_PREFIXES)}
             files = {t: i for i, t in enumerate(_TARGETS)}
             plan = sorted(plan, key=lambda step: (rank[step[2]], files[step[3]]))
-        stepped = 0
         # Under a per-parameter dispatch, the one input this leg was bound to.
         tested = tested_inputs(finding, targets)
         points = ", ".join("the path segment" if loc == _PATHSEG else f"{loc} parameter {param!r}"
                            for loc, param in targets)
-        answered = 0
-        unsendable: list[str] = []
-        errors: list[str] = []
-        refused, held = "", None   # held: the guardrail of the refusal that stopped the leg
-        # BM-2: the captured answer is the benign baseline for this endpoint. A
+        # The captured answer is the benign baseline for this endpoint. A
         # file signature it already carries (a default page quoting a passwd line,
         # a viewer that ignores the parameter) is not a read the payload caused, so
         # a probe confirms only with a signature match the baseline lacks.
         baseline = {t: set(m.findall(exchange.response_body or "")) for t, m in _TARGETS.items()}
-        baseline_echoes = 0
-        for loc, param, prefix, target in plan:
-            if refused:
-                break
-            if limited and self._write_allowance(finding, method) == 0:
-                break
-            stepped += 1
-            marker = _TARGETS[target]
-            url, body = self._mutated(exchange, loc, param, prefix + target)
-            label = f"{'path segment' if loc == _PATHSEG else param} <- {prefix + target}"
-            try:
-                if self.run_context is not None:
-                    from harness.run_context import TypedRequest
-                    outcome = await self.run_context.executor().execute(
-                        TypedRequest(method, url, headers=request_headers,
-                                     body=body or None),
-                        capability=self.name, session_ref=session_ref,
-                        case_ref=finding.finding_id or "", max_redirects=0)
-                    if not outcome.executed:
-                        ceiling_cut = (outcome.outcome == "blocked"
-                                       and self._ceiling_spent(finding, method))
-                        if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
-                            unsendable.append(f"{label}: {outcome.outcome}")
-                            if outcome.outcome == "blocked" and held is None:   # e.g. writes off
-                                held = guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))
-                            continue
-                        why = getattr(outcome, "error", "") or ""
-                        refused = (f"path-traversal replay declined: {outcome.outcome}"
-                                   + (f" ({why})" if why else ""))
-                        held = guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))
-                        break
-                    if not outcome.ok:
-                        art = getattr(outcome, "artifact", None)
-                        errors.append(f"{label}: "
-                                      f"{getattr(art, 'transport_outcome', '') or outcome.error}")
-                        continue
-                    text = outcome.body or ""
-                else:
-                    await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name,
-                                                timeout=self.timeout,
-                                                follow_redirects=False,
-                                                verify=False) as client:
-                        resp = await client.request(
-                            method, url, headers=headers or None,
-                            content=body or None)
-                    text = resp.text
-            except SafetyGateBlocked as blocked:
-                # One probe URL the gate refuses must not abort the whole leg
-                # and be mislabelled a mutating-replay denial. A traversal
-                # payload can produce a URL the scope lock cannot validate
-                # (e.g. backslash path segments), which fails closed as
-                # out-of-scope: skip that payload and try the rest. A genuine
-                # mutating-replay denial still terminates -- nothing more can send.
-                if blocked.decision.tier == ActionRiskTier.OUT_OF_SCOPE:
-                    unsendable.append(f"{label}: out_of_scope")
-                    continue
-                refused = (f"path-traversal replay not authorized by the safety gate "
+        return _TraversalRun(finding, exchange, targets, coverage, method, session_ref,
+                             request_headers, plan, planned, limited, tested, points, baseline,
+                             ceiling=ceiling)
+
+    async def _pt_send(self, run: _TraversalRun, loc: str, param: str,
+                       payload: str) -> tuple[str | None, bool]:
+        """(answer text, False) when answered; (None, False) to skip this payload (recorded);
+        (None, True) when a refusal stops the leg (in `run.refused`)."""
+        finding, method = run.finding, run.method
+        url, body = self._mutated(run.exchange, loc, param, payload)
+        label = f"{'path segment' if loc == _PATHSEG else param} <- {payload}"
+        try:
+            # Only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=run.request_headers,
+                             body=body or None),
+                capability=self.name, session_ref=run.session_ref,
+                case_ref=finding.finding_id or "", max_redirects=0)
+            if not outcome.executed:
+                ceiling_cut = (outcome.outcome == "blocked"
+                               and self._ceiling_spent(finding, method))
+                if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
+                    run.unsendable.append(f"{label}: {outcome.outcome}")
+                    if outcome.outcome == "blocked" and run.held is None:   # e.g. writes off
+                        run.held = guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))
+                    return None, False
+                why = getattr(outcome, "error", "") or ""
+                run.refused = (f"path-traversal replay declined: {outcome.outcome}"
+                               + (f" ({why})" if why else ""))
+                run.held = guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))
+                return None, True
+            if not outcome.ok:
+                art = getattr(outcome, "artifact", None)
+                run.errors.append(f"{label}: "
+                                  f"{getattr(art, 'transport_outcome', '') or outcome.error}")
+                return None, False
+            text = outcome.body or ""
+        except SafetyGateBlocked as blocked:
+            # One probe URL the gate refuses must not abort the whole leg
+            # and be mislabelled a mutating-replay denial. A traversal
+            # payload can produce a URL the scope lock cannot validate
+            # (e.g. backslash path segments), which fails closed as
+            # out-of-scope: skip that payload and try the rest. A genuine
+            # mutating-replay denial still terminates -- nothing more can send.
+            if blocked.decision.tier == ActionRiskTier.OUT_OF_SCOPE:
+                run.unsendable.append(f"{label}: out_of_scope")
+                return None, False
+            run.refused = (f"path-traversal replay not authorized by the safety gate "
                            f"({blocked.decision.reason})")
-                held = guardrails.from_authorization(blocked.decision)
-                break
-            except httpx.HTTPError as e:
-                errors.append(f"{label}: {e.__class__.__name__}")
-                continue
-            answered += 1
-            found = set(marker.findall(text))
-            if found and not found - baseline[target]:
-                baseline_echoes += 1
-            elif found:
-                where = "path segment" if loc == _PATHSEG else f"{loc} parameter {param!r}"
-                return ValidationResult(
-                    self.name, "confirmed", "path_traversal", confidence=0.95, confirmed=True,
-                    summary=f"Path traversal confirmed: the {where} read an arbitrary file "
-                            f"outside the intended directory.",
-                    evidence=f"Injected `{prefix + target}` into the {where}; the response contained "
-                             f"the canonical contents of {target} (matched /{marker.pattern}/).",
-                    tested_parameters=tested)
+            run.held = guardrails.from_authorization(blocked.decision)
+            return None, True
+        except httpx.HTTPError as e:
+            run.errors.append(f"{label}: {e.__class__.__name__}")
+            return None, False
+        return text, False
+
+    def _pt_read(self, run: _TraversalRun, loc: str, param: str, prefix: str, target: str,
+                 text: str) -> ValidationResult | None:
+        """Confirmed when the answer carries a file signature the captured baseline lacks."""
+        run.answered += 1
+        marker = _TARGETS[target]
+        found = set(marker.findall(text))
+        if found and not found - run.baseline[target]:
+            run.baseline_echoes += 1
+        elif found:
+            where = "path segment" if loc == _PATHSEG else f"{loc} parameter {param!r}"
+            return ValidationResult(
+                self.name, "confirmed", "path_traversal", confidence=0.95,
+                summary=f"Path traversal confirmed: the {where} read an arbitrary file "
+                        f"outside the intended directory.",
+                evidence=f"Injected `{prefix + target}` into the {where}; the response contained "
+                         f"the canonical contents of {target} (matched /{marker.pattern}/).",
+                tested_parameters=run.tested)
+        return None
+
+    def _pt_verdict(self, run: _TraversalRun) -> ValidationResult:
+        """No file read: skipped, inconclusive (unanswered or partial) or not_confirmed."""
+        answered, errors, refused, unsendable = run.answered, run.errors, run.refused, run.unsendable
+        planned, tested = run.planned, run.tested
+        held, ceiling = run.held, run.ceiling
         if not answered and not errors:
             # Nothing reached the target: a declined leg, as before.
             return self._skip(refused or f"path-traversal replay declined: every payload was "
@@ -358,7 +408,7 @@ class PathTraversalValidator(Validator):
             unanswered = planned - answered - len(unsendable)
             why = "; ".join(([refused] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "path_traversal", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "path_traversal", confidence=0.0,
                 summary=f"Path-traversal check incomplete: {unanswered} of {planned} probe(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"{answered} answered probe(s) returned no system-file contents, but a "
@@ -366,22 +416,22 @@ class PathTraversalValidator(Validator):
                 guardrail=(held or ceiling).to_dict() if (held or ceiling) else None)
         skipped = (f" {len(unsendable)} payload(s) could not be sent at all (e.g. {unsendable[0]})."
                    if unsendable else "")
-        if baseline_echoes:
-            skipped += (f" {baseline_echoes} response(s) carried only file signatures the captured "
+        if run.baseline_echoes:
+            skipped += (f" {run.baseline_echoes} response(s) carried only file signatures the captured "
                         f"baseline already shows, which is not a read the payload caused.")
-        if limited and stepped < planned:
+        if run.limited and run.stepped < planned:
             return ValidationResult(
-                self.name, "inconclusive", "path_traversal", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "path_traversal", confidence=0.0,
                 summary=f"Path-traversal check partial: this finding's mutating-request ceiling "
-                        f"(R16) left room for {stepped} of {planned} probe(s); not a negative result",
-                evidence=f"{answered} answered probe(s) across {points}, the strongest encodings "
+                        f"(R16) left room for {run.stepped} of {planned} probe(s); not a negative result",
+                evidence=f"{answered} answered probe(s) across {run.points}, the strongest encodings "
                          f"first, returned no system-file contents.{skipped}",
                 tested_parameters=tested, guardrail=ceiling.to_dict())
         return ValidationResult(
-            self.name, "not_confirmed", "path_traversal", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "path_traversal", confidence=0.0,
             summary="No system-file contents returned -- traversal appears blocked or not a file read",
-            evidence=f"Tried {len(targets)} injection point(s) ({points}) across {len(_PREFIXES)} traversal "
+            evidence=f"Tried {len(run.targets)} injection point(s) ({run.points}) across {len(_PREFIXES)} traversal "
                      f"encodings; neither /etc/passwd nor win.ini contents appeared.{skipped}"
-                     + coverage_note(coverage, finding),
-            control_outcome=coverage, tested_parameters=tested,
+                     + coverage_note(run.coverage, run.finding),
+            control_outcome=run.coverage, tested_parameters=tested,
             guardrail=held.to_dict() if held else None)

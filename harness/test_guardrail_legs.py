@@ -19,7 +19,9 @@ from pathlib import Path
 VALIDATORS = Path(__file__).resolve().parent / "validators"
 SETTINGS = frozenset({"allow_mutating_replay", "mutating_ceiling_by_check", "max_burst_size",
                       "active_enabled", "query_as_read"})
-EXEMPT = frozenset({"registry.py", "base.py"})
+# factory.py only builds the legs and readiness.py only states why one is not ready
+# (its reasons carry the setting); neither sends or skips a check itself.
+EXEMPT = frozenset({"registry.py", "base.py", "factory.py", "readiness.py"})
 
 
 def _names_blocked(node) -> bool:
@@ -77,7 +79,7 @@ class GuardrailLegsStaticTests(unittest.TestCase):
         self.assertEqual(sorted(EXEMPT - names), [])
 
     def test_the_scan_sees_the_changed_legs(self):
-        # Not vacuous: the rule applies to legs this batch changed, and they pass it.
+        # Not vacuous: the rule applies to the legs listed above, and they pass it.
         sources = _sources()
         for name in ("query_injection_validator.py", "stored_xss_validator.py",
                      "file_upload_validator.py", "csrf_validator.py", "authz_reads_validator.py",

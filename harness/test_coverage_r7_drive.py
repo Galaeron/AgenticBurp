@@ -119,8 +119,8 @@ class BudgetSharedAcrossCheckClassesTests(unittest.TestCase):
 
     def test_negative_control_the_previous_order_starves_them(self):
         from unittest.mock import patch
-        from harness import coverage_tracker
-        with patch.object(coverage_tracker, "_fair_cells", coverage_tracker._spread_cells):
+        from harness import coverage_tracker_tables
+        with patch.object(coverage_tracker_tables, "_fair_cells", coverage_tracker_tables._spread_cells):
             _, calls = self.drive(budget=6)
         driven = {(ep, cid) for _, ep, cid in calls}
         self.assertNotIn((self.WRITE, "WSTG-ATHZ-02"), driven, calls)

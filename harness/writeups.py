@@ -1,4 +1,4 @@
-"""HU-6: draft write-ups for proven issues, bound to the proof facts.
+"""Draft write-ups for proven issues, bound to the proof facts.
 
 Read-only; sends no target traffic. A write-up is drafted only for a
 PROOF-BOUND issue: one whose export evidence_state is ``confirmed`` and that
@@ -38,6 +38,80 @@ import json
 import re
 from urllib.parse import urlsplit
 
+# Generic, uncontroversial, category-keyed remediation starting points.
+# Deliberately generic -- these are NOT claims about how this specific
+# target's code is structured, just the standard first-line mitigation
+# for the category. An analyst should always adapt these to what the
+# actual root cause turns out to be.
+_REMEDIATION_HINTS: dict[str, str] = {
+    "sqli": "Use parameterized queries / prepared statements everywhere user input reaches SQL; never build queries via string concatenation.",
+    "xss": "Apply context-aware output encoding at the point of rendering, and adopt a restrictive Content-Security-Policy without 'unsafe-inline'/'unsafe-eval' as defense in depth.",
+    "idor": "Enforce object-level authorization checks server-side on every request that accepts a resource identifier -- never rely on an identifier being 'hard to guess' as an access control.",
+    "ssrf": "Validate and allowlist destination hosts server-side after DNS resolution (not just the input string), and block requests to internal/link-local address ranges.",
+    "auth": "Review session token generation (entropy, rotation on login), cookie attributes (Secure/HttpOnly/SameSite), and CSRF protection on state-changing endpoints.",
+    "business_logic": "Add server-side validation of business rules (limits, sequencing, ownership) that doesn't rely on client-side enforcement or UI flow alone.",
+    "business_logic_enhanced": "Same as business_logic: enforce workflow/state rules server-side, independent of the order the client happens to call endpoints in.",
+    "misconfig": "Review server/framework configuration against current vendor hardening guidance; remove default credentials, debug endpoints, and verbose error output in production.",
+    "rate_limit": "Add server-side rate limiting keyed on account/IP/API-key for sensitive or resource-intensive endpoints.",
+    "jwt": "Enforce a single expected signing algorithm server-side (reject 'alg: none' and algorithm-confusion attempts), and validate signatures on every request.",
+    "xxe": "Disable external entity resolution and DTD processing in the XML parser configuration.",
+    "csrf": "Require a per-session, unpredictable CSRF token on all state-changing requests, validated server-side.",
+    "file_upload": "Validate file type by content (not extension/Content-Type alone), store uploads outside the web root, and serve them without execute permissions.",
+    "nosql": "Validate and sanitize input types before passing to NoSQL query operators; reject operator-shaped input ($ne, $gt, etc.) from untrusted fields.",
+    "command_injection": "Avoid shell invocation with user-controlled input entirely; use parameterized subprocess APIs and strict allowlisting if shell use is unavoidable.",
+    "ssti": "Avoid passing user input directly into template rendering; use a logic-less template engine or sandbox template execution.",
+    "open_redirect": "Validate redirect targets against an allowlist of known-safe destinations rather than accepting arbitrary URLs.",
+    "path_traversal": "Resolve user-supplied paths against a fixed base directory and reject any that escape it (canonicalize, then verify the prefix); never pass raw filenames to filesystem APIs.",
+    "info_disclosure": "Remove verbose error messages, stack traces, and internal identifiers from responses served to end users.",
+    "cors": "Set Access-Control-Allow-Origin to a specific, validated origin allowlist -- never reflect Origin unconditionally, especially alongside Access-Control-Allow-Credentials.",
+    "recon": "Remove or restrict access to discovery-relevant files/endpoints (.git, .env, API docs) not intended for public access.",
+    "http_request_smuggling": "Ensure front-end and back-end servers agree on request framing (Content-Length vs. Transfer-Encoding); prefer HTTP/2 end-to-end where possible.",
+    "web_cache_poisoning": "Include all inputs that affect the response (headers, params) in the cache key, or strip/normalize unkeyed inputs before the origin processes them.",
+    "oauth": "Enforce exact-match redirect_uri validation, require state on every authorization request, and require PKCE for public clients.",
+    "subdomain_takeover": "Remove the dangling DNS record, or claim the resource on the third-party provider before an attacker does.",
+    "crypto": "Enforce HTTPS with HSTS, set Secure/HttpOnly/SameSite on session cookies, and disable deprecated TLS versions/ciphers.",
+    "csp": "Add a restrictive Content-Security-Policy (no unsafe-inline/unsafe-eval) and frame-ancestors/X-Frame-Options to prevent framing.",
+    "header_injection": "Strip or encode CR/LF characters from any user input before it reaches a response header or outbound email header.",
+    "api_security": "Apply an explicit allowlist of bindable fields on create/update endpoints, and cap page-size/limit parameters server-side.",
+    "websocket": "Validate the Origin header on the WebSocket handshake server-side, and apply the same per-resource authorization checks to WebSocket messages as to equivalent REST endpoints.",
+    "race_condition": "Wrap the check-then-act sequence in a database transaction or distributed lock so concurrent requests can't both pass the check before either commits.",
+    "deserialization": "Avoid deserializing untrusted data with a format that carries type information (Java serialization, pickle, etc.); use a data-only format (JSON) instead, or a strict allowlist deserializer.",
+    "session_fixation": "Issue a new session identifier immediately after successful authentication; never continue using a pre-login session ID.",
+    "session_timeout": "Invalidate the session server-side on logout (not just client-side cookie clearing), and enforce an absolute/idle session timeout.",
+    "session_after_password_change": "Revoke every session and token of an account when its password changes (keep a per-account token generation or issued-at floor and reject tokens issued before the change).",
+    "jndi_injection": "Upgrade Log4j to 2.17.1 or later (or remove the JndiLookup class) and never evaluate lookups in logged or user-supplied text; disable JNDI lookups in any expression or logging library that offers them.",
+    "saml_signature_bypass": "Verify the XML signature of every SAML Response or Assertion against the IdP's configured certificate before reading it, reject unsigned messages, and read the subject only from the element the verified signature covers.",
+    "header_identity_trust": "Never take the caller's identity, tenant or role from a client-settable request header: derive it from the verified session or token, and have the gateway strip X-User-Id, X-Forwarded-User, X-Remote-User and similar headers from every inbound request before setting its own.",
+    "account_identity_confusion": "Canonicalise an email address once, at one place (case, Unicode compatibility form, IDNA, trailing dot), store the canonical form under a unique constraint, and look up accounts for login, reset and session binding by that same canonical form; refuse a registration whose canonical form already exists instead of updating that account.",
+    "ldap_injection": "Never build LDAP filters by string concatenation: escape every user value with RFC 4515 filter escaping (\\2a, \\28, \\29, \\5c, \\00) or use the directory library's filter builder, and enforce authorization outside the filter.",
+    "xpath_injection": "Never concatenate user input into XPath expressions: use parameterised XPath (variable resolvers / precompiled expressions with bound variables) or select in code, and validate the value against an allowlist.",
+    "query_language_injection": "Never splice user values into query-language expressions (JSONPath, JMESPath, OData $filter, Lucene, Cypher): use bound parameters or a query-builder API, map user options to server-owned predicates, escape values for the grammar when no binding exists, and enforce authorization outside the search expression.",
+    "otp_reuse": "Mark a one-time code used in the same transaction that accepts it (store the last accepted TOTP step per account and refuse any code from that step or an earlier one), so a code completes the second factor once, also under concurrent submissions.",
+    "refresh_token_reuse": "Rotate refresh tokens atomically (a compare-and-swap on the stored token) and treat a rotated token presented again as theft: refuse it and revoke the whole token family, as the OAuth 2.0 Security BCP describes.",
+    "workflow_circumvention": "Enforce every workflow transition server-side from the object's stored state: check that each prerequisite step (payment, approval, verification) is complete, that a once-only step has not already run (an idempotency key or a state check inside the same transaction), and that the caller owns the object, before the transition is applied.",
+    "lost_update": "Enforce the version on every update: require If-Match (answer 428 when it is missing) or the version field, compare it with the stored version inside the same transaction as the write (UPDATE ... WHERE id = ? AND version = ?), answer 412 or 409 when it does not match, and bump the version on every successful write.",
+    "prototype_pollution": "Never merge client JSON into objects with a recursive merge that follows __proto__, constructor or prototype keys: drop those keys, merge into Object.create(null) or a Map, validate against a schema, and consider Object.freeze(Object.prototype) at startup.",
+    "session_id_in_url": "Carry the session id only in a cookie (HttpOnly, Secure, SameSite); turn off URL rewriting (e.g. ;jsessionid= or ?PHPSESSID=) and refuse a session id presented in the URL.",
+    "session_expiry": "Give every session token an expiry: set an exp claim on issued JWTs (with a short lifetime and a refresh flow), and reject tokens without one server-side.",
+    "reset_token": "Generate password-reset/session tokens from a cryptographically secure RNG with at least 128 bits of entropy; never derive them from a timestamp, user id, email, or a sequential counter, and expire them after a short single use.",
+    "dom_xss": "Never pass client-side sources (location.hash/.search, document.referrer, postMessage data) into a dangerous sink (innerHTML, document.write, eval, jQuery .html()); use textContent or a sanitizer (e.g. DOMPurify) and treat all URL/DOM input as untrusted in client JS.",
+    "toctou": "Make the authorization check and the state change atomic: perform the privilege/ownership check inside the same transaction (or under a row/advisory lock) that commits the write, so two interleaved requests cannot both pass the check before either commits.",
+    "graphql": "Disable introspection in production, and enforce field-level authorization independent of the overall query being otherwise valid.",
+    "insecure_transport": "Serve the application only over HTTPS: redirect plain HTTP, send Strict-Transport-Security, and never accept credentials or tokens over cleartext.",
+    "missing_headers": "Set the standard security response headers host-wide (Content-Security-Policy, X-Content-Type-Options, frame-ancestors/X-Frame-Options, Referrer-Policy, HSTS on HTTPS).",
+    "bfla": "Enforce function-level authorization server-side on every privileged route and method (deny by default, check the caller's role), independent of what the UI exposes.",
+    "supply_chain": "Pin dependency versions, monitor for disclosed advisories against them, and remove exposed manifests/lockfiles from public access.",
+}
+
+_DEFAULT_REMEDIATION = ("Review the specific mechanism described in the evidence above and apply the "
+                         "standard mitigation for this vulnerability class; no category-specific "
+                         "guidance is available for this one yet.")
+
+
+def _remediation_for(vulnerability_class: str) -> str:
+    return _REMEDIATION_HINTS.get(vulnerability_class, _DEFAULT_REMEDIATION)
+
+
 TEMPLATE = "template"
 MODEL = "model"
 
@@ -46,11 +120,14 @@ _MAX_BODY = 2000
 _MAX_FIELDS = 25
 
 
-def settings(config: dict | None) -> dict:
-    raw = (config or {}).get("writeups") or {}
-    return {"export_markdown": bool(raw.get("export_markdown", False)),
-            "model_phrasing": bool(raw.get("model_phrasing", False)),
-            "model": str(raw.get("model") or "")}
+def settings(config) -> dict:
+    """writeups.{export_markdown, model_phrasing, model} from typed settings, a
+    LoadedConfig or a config dict (merged over config.yaml's values and parsed
+    strictly: a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    raw = config_model.settings_from(config).writeups
+    return {"export_markdown": raw.export_markdown, "model_phrasing": raw.model_phrasing,
+            "model": raw.model}
 
 
 # --------------------------------------------------------------------------- #
@@ -92,7 +169,7 @@ def _attributed_principal(captured_id: str, engagement_id: str) -> str:
             "AND o.engagement_id = ? AND a.revision = (SELECT MAX(b.revision) FROM "
             "observation_attributions b WHERE b.observation_id = a.observation_id)",
             (captured_id, engagement_id or "")).fetchall()
-    except Exception:
+    except Exception:  # boundary: write-up is a convenience; never break the export
         return ""
     finally:
         conn.close()
@@ -304,7 +381,7 @@ def _proof_facts(export: dict, proof: dict, *, engagement_id: str = "",
         try:
             recipe = evidence_ledger.reproduction_recipe_persisted(
                 ref, engagement_id=engagement_id or None, captured_principal=captured_principal)
-        except Exception:
+        except Exception:  # boundary: write-up is a convenience; never break the export
             continue
         for i, step in enumerate(recipe.get("steps") or []):
             if step.get("request"):
@@ -496,7 +573,6 @@ def _steps_lines(facts: dict) -> list[str]:
 def render(facts: dict, *, impact: str | None = None, remediation: str | None = None) -> str:
     """The Markdown write-up. `impact`/`remediation` replace the template sentences
     (the model's rephrasing); everything else is always the template."""
-    from harness.report_generator import _remediation_for
     title = (f"{facts['vulnerability_class']} on "
              f"{_code(facts['method'] + ' ' + facts['endpoint_family'])}")
     lines = [f"# {title}", "",
@@ -644,13 +720,15 @@ def _run(coro):
         return pool.submit(asyncio.run, coro).result()
 
 
-def _model_rephrase(facts: dict, impact: str, remediation: str, config: dict) -> dict | None:
+def _model_rephrase(facts: dict, impact: str, remediation: str, config) -> dict | None:
     """{"impact", "remediation"} from the configured loopback model, or None."""
+    from harness import config_model
     from harness.ollama_client import OllamaClient, backend_options
-    base_url = ((config or {}).get("ollama") or {}).get("base_url") or "http://localhost:11434"
+    typed = config_model.settings_from(config)
+    base_url = typed.ollama.base_url
     if not _loopback(base_url):
         return None   # nothing goes off-host
-    model = settings(config)["model"] or ((config or {}).get("agent_defaults") or {}).get("model") or ""
+    model = typed.writeups.model or typed.agent_defaults.model or ""
     if not model:
         return None
     user = json.dumps({"facts": {k: facts[k] for k in (
@@ -658,9 +736,9 @@ def _model_rephrase(facts: dict, impact: str, remediation: str, config: dict) ->
         "principals", "fields", "sensitive_fields", "parameter", "attack_status")},
         "impact": impact, "remediation": remediation})
     try:
-        client = OllamaClient(base_url, **backend_options((config or {}).get("ollama")))
+        client = OllamaClient(base_url, **backend_options(typed.ollama))
         reply = _run(client.chat_json(model, _SYSTEM, user, temperature=0.1))
-    except Exception:
+    except Exception:  # boundary: write-up is a convenience; never break the export
         return None
     if not isinstance(reply, dict):
         return None
@@ -675,7 +753,6 @@ def _model_rephrase(facts: dict, impact: str, remediation: str, config: dict) ->
 def draft(facts: dict, *, config: dict | None = None) -> dict:
     """{markdown, source, rejected} -- the template, or the model's rephrasing when
     enabled and fact-bound. A template that fails the check is never emitted."""
-    from harness.report_generator import _remediation_for
     # The fixed class hint and the proof's own verdict text are not drafted prose.
     hint = (_remediation_for(facts["vulnerability_class"]), facts["observed"])
     template = render(facts)
@@ -685,7 +762,7 @@ def draft(facts: dict, *, config: dict | None = None) -> dict:
                 "note": "template failed the fact-binding check; no write-up emitted"}
     result = {"markdown": template, "source": TEMPLATE, "rejected": []}
     if settings(config)["model_phrasing"]:
-        phrased = _model_rephrase(facts, _impact(facts), _specific_remediation(facts), config or {})
+        phrased = _model_rephrase(facts, _impact(facts), _specific_remediation(facts), config)
         if phrased:
             candidate = render(facts, impact=phrased["impact"], remediation=phrased["remediation"])
             problems = fact_binding_violations(candidate, facts, allowed_text=hint)
@@ -724,7 +801,7 @@ def attach_to_exports(exports: list[dict], proofs_by_case: dict | None, *, confi
         try:
             w = writeup_for(export, proofs_by_case, config=config, engagement_id=engagement_id,
                             captured_principal=captured_principal)
-        except Exception:
+        except Exception:  # boundary: write-up is a convenience; never break the export
             w = None   # a write-up is a convenience; never break the export
         if w is not None:
             export["writeup"] = w

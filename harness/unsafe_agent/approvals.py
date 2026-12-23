@@ -1,0 +1,354 @@
+"""The operator's approvals for the unsafe agent: rules, approvers, the ledger.
+
+Rules. An approvals file (`--approvals FILE`, YAML or JSON) lists rules:
+
+    rules:
+      - tool: http_send          # required; "*" for any tool
+        method: POST             # optional; "*" or omitted for any
+        path_prefix: /api/cart   # optional; matched against the request path
+        argv_prefix: [sqlmap]    # optional; for tools that take an argv list, and
+                                 # bash (its command split on whitespace)
+        decision: confirm        # allow | confirm | deny
+
+The first rule that matches a request applies. A rule only tightens: the
+gate's state is the stricter of the rule's decision and the state the
+built-in classification gives (ToolGate.classify), so DENY refuses a call
+without asking, CONFIRM asks the operator for a call that would otherwise run,
+and ALLOW never skips a confirmation the gate requires (it lets an earlier,
+broader rule be narrowed). No rule can change the host, the scope, the phase
+or the budgets: those checks run before and after this one.
+
+Approvers. An approver answers a CONFIRM: True (yes), False (no) or None (no
+answer, a refusal). `CliApprover` asks on the terminal and treats no answer
+within its timeout as None; `QueueApprover` holds the requests for a program
+(a future server route) to answer. Each request carries the agent that made
+it, and an answer applies to that request alone. A lead proof that would
+replay writes asks once per lead (`proof_request_of`), naming the lead, the
+method, the URL and how many writing sends the proof may make.
+
+Ledger. Every decision the gate records (actor, rule, tool, agent, a request
+summary of method and path only, answer, time) can be written to the run's
+evidence ledger by `ledger_sink`, as an AUTHORIZATION_DECISION event.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any, TextIO
+from urllib.parse import urlsplit
+
+
+class ToolDecision(str, Enum):
+    ALLOW = "allow"
+    CONFIRM = "confirm"
+    DENY = "deny"
+
+
+_STRICTNESS = {ToolDecision.ALLOW: 0, ToolDecision.CONFIRM: 1, ToolDecision.DENY: 2}
+_RULE_KEYS = frozenset({"tool", "method", "path_prefix", "argv_prefix", "decision", "name"})
+
+
+class ApprovalsError(ValueError):
+    """The approvals file is not a valid rule list."""
+
+
+def stricter(a: ToolDecision, b: ToolDecision) -> ToolDecision:
+    return a if _STRICTNESS[a] >= _STRICTNESS[b] else b
+
+
+@dataclass(frozen=True)
+class ApprovalRequest:
+    """One gate question: who asks, for which tool, on which method and path.
+    `summary` is what the operator and the ledger see: no query, headers or body."""
+    agent: str
+    tool: str
+    method: str = ""
+    path: str = ""
+    argv: tuple[str, ...] = ()
+    request_id: int = 0
+    # A lead-proof replay: the lead, the first writing request's URL (no query)
+    # and how many writing sends the whole proof may make.
+    lead_id: str = ""
+    url: str = ""
+    sends: int = 0
+
+    @property
+    def summary(self) -> str:
+        if self.lead_id:
+            return (f"{self.tool} {self.method} {self.url}: proof replay of lead {self.lead_id}, "
+                    f"{self.sends} writing send{'s' if self.sends != 1 else ''}")[:300]
+        if self.tool == "bash" and self.argv:
+            return f"bash {' '.join(self.argv)}"[:300]
+        if self.argv:
+            return f"{self.tool} {' '.join(self.argv[:3])}"[:200]
+        if self.method or self.path:
+            return f"{self.tool} {self.method} {self.path}".strip()[:200]
+        return self.tool
+
+    def to_dict(self) -> dict:
+        out = {"request_id": self.request_id, "agent": self.agent, "tool": self.tool,
+               "summary": self.summary}
+        if self.lead_id:
+            out.update(lead_id=self.lead_id, method=self.method, url=self.url, sends=self.sends)
+        return out
+
+
+_IDS = itertools.count(1)
+# The agent name a lead proof's approval request carries.
+PROOF_AGENT = "harness:proof"
+
+
+def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
+               base_url: str = "") -> ApprovalRequest:
+    """The request summary for a tool call; `base_*` fill what an http_send
+    replay leaves unchanged."""
+    args = args if isinstance(args, dict) else {}
+    method = str(args.get("method") or base_method or "").upper() if tool == "http_send" else ""
+    path = ""
+    if tool == "http_send":
+        raw = args.get("path")
+        path = str(raw) if isinstance(raw, str) and raw else (urlsplit(base_url).path or "")
+        path = path.split("?", 1)[0]
+    elif tool == "browser":
+        raw = args.get("path")
+        path = str(raw).split("?", 1)[0] if isinstance(raw, str) else ""
+    argv = args.get("argv")
+    argv_t = tuple(str(a) for a in argv) if isinstance(argv, list) else ()
+    if tool == "bash" and isinstance(args.get("command"), str):
+        argv_t = tuple(args["command"].split())
+    return ApprovalRequest(agent=agent, tool=tool, method=method, path=path, argv=argv_t,
+                           request_id=next(_IDS))
+
+
+def proof_request_of(*, lead_id: str, method: str, url: str, sends: int,
+                     agent: str = PROOF_AGENT) -> ApprovalRequest:
+    """The one question a lead proof asks before it replays writes: the lead,
+    the first writing request's method and URL, and the number of writing
+    sends the proof may make (rounds x the writing proof/control requests).
+    The tool is http_send, so the operator's http_send rules apply to it."""
+    parts = urlsplit(url)
+    return ApprovalRequest(agent=agent, tool="http_send", method=method.upper(),
+                           path=parts.path or "/",
+                           url=f"{parts.scheme}://{parts.netloc}{parts.path or '/'}",
+                           lead_id=lead_id, sends=sends, request_id=next(_IDS))
+
+
+@dataclass(frozen=True)
+class Rule:
+    tool: str
+    decision: ToolDecision
+    method: str = "*"
+    path_prefix: str = ""
+    argv_prefix: tuple[str, ...] = ()
+    name: str = ""
+
+    @property
+    def label(self) -> str:
+        if self.name:
+            return self.name
+        parts = [self.tool, self.method]
+        if self.path_prefix:
+            parts.append(self.path_prefix + "*")
+        if self.argv_prefix:
+            parts.append("argv:" + " ".join(self.argv_prefix))
+        return " ".join(parts) + f" -> {self.decision.value}"
+
+    def matches(self, request: ApprovalRequest) -> bool:
+        if self.tool not in ("*", request.tool):
+            return False
+        if self.method not in ("*", request.method):
+            return False
+        if self.path_prefix and not request.path.startswith(self.path_prefix):
+            return False
+        if self.argv_prefix and tuple(request.argv[:len(self.argv_prefix)]) != self.argv_prefix:
+            return False
+        return True
+
+    @classmethod
+    def from_mapping(cls, raw: Any, index: int) -> "Rule":
+        where = f"approvals rule {index + 1}"
+        if not isinstance(raw, dict):
+            raise ApprovalsError(f"{where} is not a mapping")
+        unknown = set(raw) - _RULE_KEYS
+        if unknown:
+            raise ApprovalsError(f"{where}: unknown keys {sorted(unknown)}")
+        tool = raw.get("tool")
+        if not isinstance(tool, str) or not tool:
+            raise ApprovalsError(f"{where}: 'tool' is required")
+        try:
+            decision = ToolDecision(str(raw.get("decision") or "").lower())
+        except ValueError:
+            raise ApprovalsError(f"{where}: 'decision' is one of allow, confirm, deny") from None
+        path_prefix = raw.get("path_prefix") or ""
+        if not isinstance(path_prefix, str) or (path_prefix and not path_prefix.startswith("/")):
+            raise ApprovalsError(f"{where}: 'path_prefix' is a path starting with '/'")
+        argv = raw.get("argv_prefix") or []
+        if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+            raise ApprovalsError(f"{where}: 'argv_prefix' is a list of strings")
+        return cls(tool=tool, decision=decision, method=str(raw.get("method") or "*").upper(),
+                   path_prefix=path_prefix, argv_prefix=tuple(argv),
+                   name=str(raw.get("name") or ""))
+
+
+@dataclass(frozen=True)
+class RuleSet:
+    rules: tuple[Rule, ...] = ()
+
+    def match(self, request: ApprovalRequest) -> Rule | None:
+        return next((r for r in self.rules if r.matches(request)), None)
+
+    @classmethod
+    def from_mapping(cls, raw: Any) -> "RuleSet":
+        rows = raw.get("rules") if isinstance(raw, dict) else raw
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list):
+            raise ApprovalsError("approvals: 'rules' is a list")
+        return cls(tuple(Rule.from_mapping(r, i) for i, r in enumerate(rows)))
+
+    @classmethod
+    def load(cls, path: Path | str) -> "RuleSet":
+        import yaml
+        try:
+            raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        except yaml.YAMLError as e:
+            raise ApprovalsError(f"approvals file {path} is not YAML or JSON: {e}") from e
+        return cls.from_mapping(raw)
+
+
+# -- approvers ---------------------------------------------------------------
+
+def _yes_no(line: str | None) -> bool | None:
+    word = (line or "").strip().lower()
+    if word in ("y", "yes"):
+        return True
+    if word in ("n", "no"):
+        return False
+    return None
+
+
+class CliApprover:
+    """Asks on the terminal, one question at a time; only "y"/"yes" approves,
+    "n"/"no" declines, anything else, end of input or no answer within
+    `timeout` seconds is no answer (a refusal)."""
+    actor = "operator:cli"
+
+    def __init__(self, *, stdin: TextIO | None = None, stdout: TextIO | None = None,
+                 timeout: float = 120.0):
+        self.stdin, self.stdout = stdin or sys.stdin, stdout or sys.stderr
+        self.timeout = timeout
+        self._lock = asyncio.Lock()
+        self._lines: asyncio.Queue[str | None] | None = None
+
+    def _start_reader(self) -> asyncio.Queue[str | None]:
+        if self._lines is None:
+            loop = asyncio.get_running_loop()
+            lines: asyncio.Queue[str | None] = asyncio.Queue()
+            stdin = self.stdin
+
+            def read() -> None:
+                while True:
+                    line = stdin.readline()
+                    loop.call_soon_threadsafe(lines.put_nowait, line if line else None)
+                    if not line:
+                        return
+            # A daemon thread: a pending read never holds the process open.
+            threading.Thread(target=read, name="unsafe-agent-approver", daemon=True).start()
+            self._lines = lines
+        return self._lines
+
+    async def ask(self, request: ApprovalRequest) -> bool | None:
+        async with self._lock:
+            lines = self._start_reader()
+            while not lines.empty():        # a stale answer never answers a new question
+                if lines.get_nowait() is None:
+                    lines.put_nowait(None)
+                    break
+            self.stdout.write(f"[unsafe agent] {request.agent} asks: {request.summary}. "
+                              f"Approve? [y/N] (no answer in {self.timeout:.0f}s = refused): ")
+            self.stdout.flush()
+            try:
+                line = await asyncio.wait_for(lines.get(), self.timeout)
+            except asyncio.TimeoutError:
+                self.stdout.write("\n[unsafe agent] no answer: refused\n")
+                return None
+            if line is None:
+                lines.put_nowait(None)
+            return _yes_no(line)
+
+
+@dataclass
+class _Pending:
+    request: ApprovalRequest
+    future: asyncio.Future
+    asked_at: float
+
+
+class QueueApprover:
+    """Holds each request until a program answers it (`answer`), or `timeout`
+    seconds pass (no answer, a refusal). `pending(agent)` lists one agent's
+    open requests; an answer names the request it answers."""
+
+    def __init__(self, *, timeout: float = 300.0, actor: str = "operator:api"):
+        self.timeout, self.actor = timeout, actor
+        self._pending: dict[int, _Pending] = {}
+        self.answered_by: dict[int, str] = {}
+
+    def pending(self, agent: str | None = None) -> list[dict]:
+        return [p.request.to_dict() for p in self._pending.values()
+                if agent is None or p.request.agent == agent]
+
+    def answer(self, request_id: int, approved: bool | None, *, actor: str = "") -> bool:
+        """Answer one open request; False when there is none by that id."""
+        item = self._pending.get(request_id)
+        if item is None or item.future.done():
+            return False
+        self.answered_by[request_id] = actor or self.actor
+        item.future.set_result(approved if isinstance(approved, bool) else None)
+        return True
+
+    async def ask(self, request: ApprovalRequest) -> bool | None:
+        future = asyncio.get_running_loop().create_future()
+        self._pending[request.request_id] = _Pending(request, future, time.time())
+        try:
+            return await asyncio.wait_for(future, self.timeout)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self._pending.pop(request.request_id, None)
+
+
+# -- the ledger --------------------------------------------------------------
+
+def ledger_sink(run_id: str, entry: dict) -> None:
+    """Write one gate decision to the run's evidence ledger (AUTHORIZATION_DECISION),
+    keyed by the run so its decisions read back together."""
+    from harness import evidence_ledger
+    data = {k: entry.get(k) for k in ("agent", "tool", "state", "actor", "rule", "request",
+                                      "answer", "approved", "at")}
+    evidence_ledger.emit(
+        evidence_ledger.EventType.AUTHORIZATION_DECISION, f"unsafe-agent:{run_id}",
+        f"unsafe agent {entry.get('state')}: {entry.get('request') or entry.get('tool')} -> "
+        f"{entry.get('answer')} ({entry.get('actor')})"[:500],
+        data=data, run_id=run_id)
+
+
+@dataclass
+class DecisionSink:
+    """The gate's decision sink bound to one run: `sink(run_id, entry)` per
+    decision. A failing sink never changes the decision."""
+    sink: Any
+    run_id: str = ""
+    failures: list[str] = field(default_factory=list)
+
+    def __call__(self, entry: dict) -> None:
+        try:
+            self.sink(self.run_id, entry)
+        except Exception as e:  # boundary: ledger bookkeeping never changes a gate decision
+            self.failures.append(type(e).__name__)

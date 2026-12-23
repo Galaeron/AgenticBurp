@@ -23,7 +23,49 @@ from __future__ import annotations
 import re
 
 from harness import categories
-from harness.recall_benchmark import confirmation_leg_of
+from harness.exchange_shapes import (
+    _accepts_xml, _has_file_shape, _has_injectable_param, _has_redirect_param, _has_url_param,
+)
+
+# "|| cross-identity CONFIRMED: ..." is how a leg stamps its own confirmation into
+# a finding's evidence (orchestrator._apply). Recover the leg name from that.
+_LEG_RX = re.compile(r"\b([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\s+CONFIRMED\b")
+# hyphenated evidence names -> the underscored leg/class tokens used elsewhere.
+_LEG_ALIASES = {
+    "cross-identity": "cross_identity", "browser-xss": "browser_xss",
+    "jwt-forge": "jwt_forge", "command-injection": "command_injection",
+    "path-traversal": "path_traversal", "open-redirect": "open_redirect",
+}
+
+
+def confirmation_leg_of(f: dict) -> str:
+    """The confirmation leg that proved a finding .
+
+    Prefers the STRUCTURED `confirmed_by_leg` field (2026-09-17 coverage-
+    recovery plan, Step 4), stamped by _validate_findings/
+    coverage_confirmation_finding at the same moment as proof_id -- reliable
+    regardless of how a leg happened to phrase its evidence text. Falls back,
+    for legacy findings with no structured stamp, to the evidence stamp
+    ("... || cross-identity CONFIRMED: ..."), an explicit proactive_leg field,
+    or a validation_hints prefix. Empty when nothing names a leg. Normalised
+    to the underscored token form (cross_identity, jwt_forge)."""
+    structured = f.get("confirmed_by_leg")
+    if structured:
+        leg = str(structured).strip().lower()
+        return _LEG_ALIASES.get(leg, leg)
+    ev = f.get("evidence") or ""
+    m = _LEG_RX.search(ev)
+    if m:
+        leg = m.group(1).lower()
+        return _LEG_ALIASES.get(leg, leg)
+    pl = f.get("proactive_leg")
+    if pl:
+        return str(pl).strip().lower()
+    for h in f.get("validation_hints", []) or []:
+        if isinstance(h, str) and ":" in h:
+            return h.split(":", 1)[0].strip().lower()
+    return ""
+
 
 # The class each confirmation leg is authoritative for -- the leg proved THIS
 # class, whatever the agent had labelled the finding.
@@ -71,7 +113,7 @@ def relabel_confirmed_finding(finding) -> bool:
     Accepts a Finding object or a dict. Returns whether it relabelled."""
     if not _get(finding, "confirmed"):
         return False
-    # R33: the class comes from the leg that EXECUTED the confirmation -- the
+    # The class comes from the leg that EXECUTED the confirmation -- the
     # structured confirmed_by_leg stamp first, then a legacy evidence stamp or
     # proactive_leg. validation_hints are the model's unexecuted suggestions, so
     # they never relabel a proven finding (a sqlmap-confirmed sqli with an
@@ -116,11 +158,8 @@ def shape_consistent(finding_class, exchange) -> bool:
     no strong shape requirement return True -- this flags contradictions, it does
     not require every class to justify its shape."""
     canon = _canon(finding_class)
-    # Reuse the orchestrator's own shape predicates so routing and this sanity
-    # check never drift. Lazy import: orchestrator is already loaded at call time
-    # and importing it at module top would be circular.
-    from harness.orchestrator import (_accepts_xml, _has_url_param, _has_injectable_param,
-                              _has_file_shape, _has_redirect_param)
+    # The confirmation routing's own shape predicates, so routing and this sanity
+    # check never drift.
     if canon in ("sqli", "command_injection", "ssti", "nosql", "xss", "ldap_injection", "xpath_injection"):
         return _has_injectable_param(exchange)
     if canon == "xxe":

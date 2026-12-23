@@ -14,56 +14,62 @@ persistence path whatsoever. It is cleared on restart. The tester populates it
 (e.g. via POST /identities/session-headers); nothing here is ever logged, cached,
 or written to a DB.
 
-Ownership: a registration made outside any lease (the tester's endpoint) lives
-until `clear`. A registration made inside a lease (`leased`, which wraps
-Orchestrator.investigate_engagement) belongs to that engagement: it is visible
-only to readers running in that engagement's context, and is removed when the
-engagement ends -- returned, raised or cancelled -- so one engagement's roles
-never become another's "other identities" on the same host.
+Ownership: a registration made with no lease (the tester's endpoint) lives until
+`clear`. A registration made with a lease belongs to that engagement (`leased`, which
+wraps Orchestrator.investigate_engagement and hands it `identity_lease=`): it is
+visible only to readers that pass that lease -- `lease_of(run_context)` for the
+engagement's run, which carries it while the engagement is running -- and is removed
+when the engagement ends (returned, raised or cancelled), so one engagement's roles
+never become another's "other identities" on the same host. The lease is passed
+explicitly, never through a context variable.
 """
 from __future__ import annotations
-import contextvars
 import functools
 import threading
 
-# host -> {identity_name: [{"owner": _Lease | None, "role": str, "headers": dict}, ...]}
+# host -> {identity_name: [{"owner": Lease | None, "role": str, "headers": dict}, ...]}
 # Each name keeps one claim per owner; the last claim visible to a reader wins.
 _STORE: dict[str, dict[str, list[dict]]] = {}
 _LOCK = threading.Lock()
 
 
-class _Lease:
+class Lease:
+    """One engagement's ownership of the identities it registers. `parent` is the
+    lease of the engagement whose run this one reused (its identities stay visible)."""
     __slots__ = ("parent",)
 
-    def __init__(self, parent: "_Lease | None"):
+    def __init__(self, parent: "Lease | None"):
         self.parent = parent
 
 
-_LEASE: contextvars.ContextVar[_Lease | None] = contextvars.ContextVar(
-    "identity_headers_lease", default=None)
+def lease_of(run_context) -> "Lease | None":
+    """The identity lease a run carries (set by `leased` for its engagement), or None."""
+    lease = getattr(run_context, "identity_lease", None)
+    return lease if isinstance(lease, Lease) else None
 
 
-def _visible_owners() -> list:
-    owners, lease = [None], _LEASE.get()
+def _visible_owners(lease: "Lease | None") -> list:
+    owners: list = [None]
     while lease is not None:
         owners.append(lease)
         lease = lease.parent
     return owners
 
 
-def set_identity(host: str, name: str, headers: dict, role: str = "user") -> None:
+def set_identity(host: str, name: str, headers: dict, role: str = "user", *,
+                 lease: "Lease | None" = None) -> None:
     """Register (or replace) an identity's transient session headers for a host,
-    owned by the current lease (if any)."""
-    owner = _LEASE.get()
+    owned by `lease` (None: the operator's, kept until `clear`)."""
     with _LOCK:
         claims = _STORE.setdefault(host, {}).setdefault(name, [])
-        claims[:] = [c for c in claims if c["owner"] is not owner]
-        claims.append({"owner": owner, "role": role, "headers": dict(headers or {})})
+        claims[:] = [c for c in claims if c["owner"] is not lease]
+        claims.append({"owner": lease, "role": role, "headers": dict(headers or {})})
 
 
-def identities_for_host(host: str) -> list[dict]:
-    """Identities visible to the caller for a host, each as {name, role, headers}."""
-    owners = _visible_owners()
+def identities_for_host(host: str, *, lease: "Lease | None" = None) -> list[dict]:
+    """Identities visible under `lease` for a host, each as {name, role, headers}:
+    the operator's plus those of the lease and its parents."""
+    owners = _visible_owners(lease)
     out = []
     with _LOCK:
         for n, claims in _STORE.get(host, {}).items():
@@ -73,11 +79,11 @@ def identities_for_host(host: str) -> list[dict]:
     return out
 
 
-def has_identities(host: str) -> bool:
-    return bool(identities_for_host(host))
+def has_identities(host: str, *, lease: "Lease | None" = None) -> bool:
+    return bool(identities_for_host(host, lease=lease))
 
 
-def _release(lease: _Lease) -> None:
+def _release(lease: Lease) -> None:
     with _LOCK:
         for host in list(_STORE):
             names = _STORE[host]
@@ -90,17 +96,33 @@ def _release(lease: _Lease) -> None:
 
 
 def leased(fn):
-    """Decorate an async function so identities it registers are released when it ends."""
+    """Decorate an async engagement taking `run_context=` and `identity_lease=`: it is
+    given a fresh Lease (child of the run's current one), which its run carries
+    (`lease_of`) while it runs; identities registered under it are released when it
+    ends, however it ends."""
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
-        lease = _Lease(_LEASE.get())
-        token = _LEASE.set(lease)
+        run = kwargs.get("run_context")
+        prior = lease_of(run)
+        lease = Lease(prior)
+        kwargs["identity_lease"] = lease
+        if run is not None:
+            run.identity_lease = lease
         try:
             return await fn(*args, **kwargs)
         finally:
-            _LEASE.reset(token)
+            if run is not None:
+                run.identity_lease = prior
             _release(lease)
     return wrapper
+
+
+def all_headers() -> list[dict]:
+    """Copies of every registered identity's headers, on every host and under every
+    owner: the secrets a prompt to a cloud model must not carry (cloud_redaction)."""
+    with _LOCK:
+        return [dict(c["headers"]) for names in _STORE.values()
+                for claims in names.values() for c in claims]
 
 
 def clear(host: str | None = None) -> None:

@@ -24,7 +24,7 @@ from harness import collaborator, safety_gate
 from harness.models import HttpExchange
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_proof_artifacts import _ProofCallerBase, _Target
-from harness.testing_fixtures.sent_probe import seed_gate_scope
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 from harness.validators import jndi_injection_validator as jndi
 from harness.validators.jndi_injection_validator import JndiInjectionValidator
 
@@ -103,12 +103,15 @@ class DnsRecorderTests(unittest.TestCase):
         self.assertFalse(self.listener.health()["available"])
 
 
-class _Standalone(unittest.TestCase):
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(["127.0.0.1"])
+
+
+class _Standalone(_RunCase, unittest.TestCase):
     """The validator through GatedAsyncClient, the real listener, an owned target."""
 
     def setUp(self):
-        seed_gate_scope(["127.0.0.1"])
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.listener = collaborator.Collaborator()
         self.addCleanup(self.listener.stop)
 
@@ -118,6 +121,7 @@ class _Standalone(unittest.TestCase):
         self.addCleanup(target.close)
         validator = JndiInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=timeout,
                                            collaborator=listener or self.listener, **kw)
+        self.leg(validator)
         result = asyncio.run(validator.validate(_finding("jndi_injection"),
                                                 _ex(target.origin + url_suffix)))
         return result, target
@@ -131,8 +135,9 @@ class StandaloneVerdictTests(_Standalone):
         self.assertIn("'User-Agent'", result.summary)
         self.assertIn("CWE-917", result.summary)
         self.assertEqual(len(looked_up), 4, "one lookup per logged-header point; the query value is not logged")
-        # Every point was sent its lookup and its inert control: 4 headers + 1 param.
-        self.assertEqual(len(target.seen), 10)
+        # Every point was sent its lookup and its inert control: 4 headers + 1 param,
+        # plus the confirmed proof's baseline replay.
+        self.assertEqual(len(target.seen), 10 + 1)
 
     def test_non_evaluating_target_never_confirms(self):
         result, target = self._run(lambda *a: (200, '{"ok": true}'))
@@ -182,6 +187,7 @@ class StandaloneVerdictTests(_Standalone):
                                 request_headers={"Content-Type": "application/json"},
                                 request_body='{"username": "alice", "note": "x"}',
                                 response_status=200, response_body="{}")
+        self.leg(validator)
         result = asyncio.run(validator.validate(_finding("jndi_injection"), exchange))
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("body 'username'", result.summary)
@@ -281,7 +287,7 @@ class GateTests(unittest.TestCase):
         self.assertIsNone(reg.collaborator._listener, "no listener is bound")
 
     def test_active_enabled_routes_the_class(self):
-        reg = self._registry({"active_enabled": True})
+        reg = self._registry({"active_enabled": True, "jndi_injection": {"enabled": True}})
         names = [v.name for v in reg.for_finding(_finding("log4shell"), _ex("http://127.0.0.1/x"))]
         self.assertEqual(names, ["jndi_injection"])
 
@@ -297,16 +303,17 @@ class GateTests(unittest.TestCase):
         check = CHECKS_BY_ID["WSTG-INJT-11"]
         self.assertEqual(check.confirmation, "jndi_injection")
         self.assertIn("CWE-917", [r.ref for r in check.external_refs])
-        reg = self._registry({"active_enabled": True})
+        reg = self._registry({"active_enabled": True, "jndi_injection": {"enabled": True}})
         ready = reg.capability_for_check(check, _ex("http://127.0.0.1:3002/x"))
         self.assertEqual(ready["status"], "ready", ready)
         remote = reg.capability_for_check(check, _ex("http://shop.example/x"))
         self.assertEqual((remote["status"], remote["reason_code"]),
                          ("needs_prerequisite", "missing_callback_listener"), remote)
-        off = self._registry({"active_enabled": True, "oob_callbacks_enabled": False})
+        off = self._registry({"active_enabled": True, "oob_callbacks_enabled": False,
+                              "jndi_injection": {"enabled": True}})
         self.assertEqual(off.capability_for_check(check, _ex("http://127.0.0.1/x"))["status"],
                          "needs_prerequisite")
-        idle = self._registry({"active_enabled": False})
+        idle = self._registry({"active_enabled": False, "jndi_injection": {"enabled": True}})
         self.assertEqual(idle.capability_for_check(check, _ex("http://127.0.0.1/x"))["reason_code"],
                          "active_disabled")
         self.assertIsNone(reg.collaborator._listener, "readiness performs no I/O")

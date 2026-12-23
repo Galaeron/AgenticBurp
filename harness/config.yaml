@@ -120,7 +120,7 @@ ollama:
   transient_retries: 2
   # Thinking mode (AR-10 P2) is OFF unless `think` is set, and it is left unset
   # here. Set it only in config.local.yaml for a think-on arm: `true` for every
-  # call, or a list of model_stage labels (e.g. [iterative, critique]). The run
+  # call, or a list of model_stage labels (e.g. [iterative]). The run
   # manifest records the setting under model_versions.think; the reasoning
   # trace is never parsed or stored, only its length.
   #
@@ -144,13 +144,13 @@ ollama:
   # content in its prompts leaves this machine. With this false, such a model in
   # any slot (coordinator.model, coordinator.cloud_model while cloud_primary or
   # cloud_reasoning is on, agent_defaults.model, agents.<name>.model,
-  # critique.model, surface_prioritization.model, writeups.model) refuses the run
+  # surface_prioritization.model, writeups.model) refuses the run
   # before its first model call, and every call to one is refused unsent. Set it
   # true only in config.local.yaml, for an engagement that permits the egress;
   # the run manifest and GET /health/details record it under model_egress.
   allow_cloud_models: false
   # Model-call pacer (O11): one token bucket shared by every model call in the
-  # process (agents, critique, routing, writeups). Up to burst_calls start back
+  # process (agents, routing, writeups). Up to burst_calls start back
   # to back, then calls_per_minute. A call not admitted within max_wait_seconds
   # fails unsent (not retried, not a circuit-breaker failure). burst_calls and
   # calls_per_minute are the values the pacer always had; the wait bound is new.
@@ -184,7 +184,7 @@ ollama:
     max_call_bytes: 262144
     max_run_bytes: 67108864
 
-# Context-window budget for agent and critique prompts (harness/prompt_budget.py).
+# Context-window budget for agent prompts (harness/prompt_budget.py).
 # TOK-4: the context is the window the model's server reports before each
 # prompt (llama-server GET /props n_ctx, Ollama GET /api/ps for a loaded model,
 # POST /api/show for a cloud model), capped by `ollama.num_ctx` when set, else
@@ -211,7 +211,7 @@ prompt_budget:
 # calls, not independently per exchange. Separately constructed orchestrators
 # have separate managers; this is not a process-global/Ollama-wide ceiling.
 # Without a limit, a single exchange that
-# dispatches several agents (or the coordinator failing open to all 36 --
+# dispatches several agents (or the coordinator failing open to all 31 --
 # see orchestrator.py) fires every one of those inference requests
 # simultaneously. On a single consumer GPU this can exceed available
 # VRAM for concurrent KV-cache allocations: instead of running in
@@ -274,8 +274,8 @@ coordinator:
   cloud_primary: false
   cloud_model: "gemma4:31b-cloud"
   # Cloud-coordinator REASONING seam (Phase 4). DEFAULT OFF, and a stricter,
-  # separate opt-in from cloud_primary. When true, the reasoning-heavy passes --
-  # the iterative agent's investigation and the adversarial critique -- run on
+  # separate opt-in from cloud_primary. When true, the reasoning-heavy pass --
+  # the iterative agent's investigation -- runs on
   # cloud_model instead of the local model. UNLIKE cloud_primary (which sends only
   # an anonymized projection), this sends the REAL exchange content the reasoning
   # needs OFF-HOST, so enable it only where that data egress is acceptable. Flip
@@ -283,27 +283,28 @@ coordinator:
   cloud_reasoning: false
   # AR-1 (P2-2 collapse candidate, ablation variant G): agent-call FAN-OUT
   # mode. Does not touch agent SELECTION (_choose_agents/dispatch) -- only
-  # how many model calls the dispatched agent set produces. "agents"
-  # (default, shipped) is today's behavior: one model call per dispatched
-  # agent, unchanged. "families" collapses dispatched agents into per-family
-  # composed calls, one call per routed family, via
+  # how many model calls the dispatched agent set produces. "families"
+  # (default since refactor batch I2, owner-approved 2026-12-14) collapses
+  # dispatched agents into per-family composed calls, one call per routed
+  # family; "agents" is the older one-call-per-dispatched-agent mode, kept
+  # for comparison (the ablation's baseline variant uses it). Grouping via
   # harness/agent_families.py's DEFAULT_FAMILIES grouping:
   #   injection        -- sqli, nosql, command_injection, ssti, xss, xxe
-  #   access_control    -- idor, auth, csrf, oauth, jwt, race_condition
+  #   access_control    -- idor, csrf, oauth, jwt, race_condition
   #   server_side       -- ssrf, deserialization, http_request_smuggling,
   #                        web_cache_poisoning, open_redirect, websocket
-  #   config_headers    -- cors, csp, header_injection, misconfig,
-  #                        info_disclosure, crypto
+  #   config_headers    -- cors, csp, header_injection, info_disclosure,
+  #                        crypto
   #   api_logic         -- api_security, graphql, business_logic,
-  #                        business_logic_enhanced, rate_limit, ai_security
-  #   recon_supply      -- recon, subdomain_takeover, supply_chain, anomaly,
-  #                        ai_llm, file_upload
+  #                        business_logic_enhanced, ai_security
+  #   recon_supply      -- recon, subdomain_takeover, ai_llm, file_upload
   # A dispatched agent outside every family still runs its own solo call
   # (never dropped). NOT a safety flag (fewer model calls, no live traffic,
   # no wider scope) -- do not add to SafeDefaultGuardTests.SAFE_CHECKS.
-  # Whether "families" retains recall vs. "agents" is an owner-reported
-  # ablation (P2-2 / VARIANTS "G"), not claimed by this default.
-  routing_mode: "agents"
+  # Evidence: item-13 ablation variant G (5 repeats, 17 PixelMart exchanges,
+  # local gpt-oss-20b): TP 8.8 = per-agent, FP 18.0 vs 19.6, -23% tokens.
+  # One app and one model: re-measure on your own corpus before relying on it.
+  routing_mode: "families"
 
 # Adaptive re-spin loop (SESSION_HANDOVER.md §7). DEFAULT OFF, and further
 # a no-op unless coordinator.cloud_primary above is also on -- the loop is
@@ -641,7 +642,23 @@ engagement:
   # that profile already turns coverage_drive_legs off. An integer >= 1;
   # 1 (the default) drives one cell at a time, as before.
   coverage_drive_workers: 1
-  # Phase time-slices of investigation_seconds (harness/phase_schedule.py). A map of
+  # Run queue (harness/run_queue.py, review item 6): one prioritized queue for the run.
+  # The scheduling keys below are its parameters:
+  #   investigation_seconds      -> RunQueue deadline (the one run-wide deadline)
+  #   phase_slices               -> RunQueue phase_shares (deadline_for / rollover)
+  #   retry_rounds.*             -> the retry_rounds phase: growth = budget growth per
+  #                                 attempt, max_rounds = max_attempts, reserve_seconds =
+  #                                 the phase's time reserve, breaker_wait_seconds = cap
+  #                                 on the model-breaker backoff, max_idle_rounds = idle
+  #                                 attempts before the item is retired
+  #   final_pass.*               -> the final_pass phase: its items (worklist_nodes,
+  #                                 drive_legs, held_replays) and its time reserve
+  #   coverage_request_reserve   -> request reserve held for the coverage drive
+  #   coverage_endpoint_check_share -> per-(endpoint, check) time-share cap
+  #   coverage_drive_rollover    -> the drive takes RunQueue.rollover()
+  #   capture_review_seconds/limit, review_overlap, review_on_idle_seconds,
+  #   coverage_drive_seconds     -> phase caps applied beside the queue's deadline
+  # Phase time-slices of investigation_seconds (harness/run_queue.py). A map of
   # phase -> share for worklist, recrawl, capture_review and chain_rounds: each phase
   # gets its share of the time LEFT when it begins (time a phase leaves unused rolls
   # forward), so no phase holds the rest of the run. An explicit cap such as
@@ -652,7 +669,7 @@ engagement:
   # Example: {worklist: 4, recrawl: 1, capture_review: 2, chain_rounds: 2,
   # final_passes: 2}.
   phase_slices: {}
-  # Capture review beside the request-bound phases (harness/review_overlap.py). When
+  # Capture review beside the request-bound phases (ReviewOverlap, harness/run_queue.py). When
   # the capture_review slice ends with captures left and a model reviews them, the
   # review keeps going in the background while the chain rounds, second-order pass,
   # coverage drive and server-error pass send their requests (r9: the model sat idle
@@ -663,7 +680,7 @@ engagement:
   # inline, cut at its slice, as before.
   review_overlap: true
   # Capture review while the model sits idle before capture_review (IdleReview in
-  # harness/review_overlap.py). r9/r10: the worklist's model-driven probes were done by
+  # harness/run_queue.py). r9/r10: the worklist's model-driven probes were done by
   # about hour 3.7 of its 7.8 h slice; the rest was validator legs, and model calls
   # stayed flat while target requests grew by about 24k an hour. When > 0: once no
   # other model call has run for this many seconds during the worklist sweep and
@@ -703,7 +720,7 @@ engagement:
   # drops routes by name, not by value (r3 lost 64 of 214 operations at 150).
   # A request's discovery_max_endpoints overrides it.
   discovery_max_endpoints: 0
-  # Retry rounds (harness/retry_rounds.py). When on, with investigation_seconds set,
+  # Retry rounds (harness/run_queue.py, RetryRounds). When on, with investigation_seconds set,
   # the time left after the coverage drive is not given back: until reserve_seconds
   # before the deadline, rounds sweep the worklist and review captures again, round r
   # with max_nodes, step_budget (capped at max_step_budget), max_precondition_legs
@@ -721,7 +738,7 @@ engagement:
     max_step_budget: 1024
     breaker_wait_seconds: 120
     max_idle_rounds: 3
-  # Final pass (harness/final_pass.py, R11-4). When on, with investigation_seconds set:
+  # Final pass (harness/run_queue.py FinalPass, R11-4). When on, with investigation_seconds set:
   # after the retry rounds, while the clock is before the deadline less reserve_seconds
   # (kept for finalise), one pass in priority order over the worklist nodes a budget
   # skipped, the coverage-drive legs queued and never attempted, and the captured
@@ -752,7 +769,7 @@ engagement:
   # of a 3 h slice), up to investigation_seconds. DEFAULT OFF: the drive keeps exactly
   # coverage_drive_seconds.
   coverage_drive_rollover: false
-  # Server errors the run's own sends drew (harness/server_errors.py). The transport
+  # Server errors the run's own sends drew (harness/target_errors.py). The transport
   # scans the first bodies of each route's 5xx answers (passive: nothing is sent, only
   # parameter names are kept). A stack trace becomes a confirmed verbose_error_disclosure;
   # a database error becomes an sql_injection / nosql_injection lead, reported under
@@ -877,18 +894,10 @@ agents:
     enabled: true
   ssrf:
     enabled: true
-  auth:
-    enabled: true
   # Added: rising per 2021-2025 bug bounty/CVE data (see README).
   business_logic:
     enabled: true
-  misconfig:
-    enabled: true
   ai_llm:
-    enabled: true
-  rate_limit:
-    enabled: true
-  supply_chain:
     enabled: true
 
 # Third-party lookups made by "passive" analysis (audit E19 / WL-11).
@@ -911,8 +920,8 @@ privacy:
   external_lookups: true
 
 # Deterministic lookup against GitHub's public Security Advisory
-# Database, used to resolve component candidates the supply_chain agent
-# extracts. This is the "known" half of "prefer a known-vulnerability
+# Database, used to resolve component candidates the specialist agents
+# extract. This is the "known" half of "prefer a known-vulnerability
 # match over having an LLM try to rediscover it": if a disclosed
 # advisory exists for a package name, this reports it directly with a
 # citable GHSA/CVE ID instead of relying on model recall (which can be
@@ -954,17 +963,10 @@ kev_check:
   local_file: null  # e.g. "/path/to/known_exploited_vulnerabilities.json"
   cache_ttl_hours: 24.0
 
-# Adversarial second pass over the highest-confidence findings, modeled
-# on "attack your own conclusion before shipping it": rival explanation,
-# fragility check, survive/downgrade/reject verdict. Only findings above
-# confidence_threshold get reviewed -- low-confidence findings are already
-# labeled as guesses and don't need the extra model call.
-critique:
-  enabled: true
-  model: "qwen3:8b"
-  temperature: 0.1
-  confidence_threshold: 0.5
-  max_findings: 12
+# The adversarial `critique:` pass was removed in refactor batch I2 (item-13
+# ablation: no better TP/FP without it, -32% wall time, -8% tokens). An old
+# config.local.yaml that still has a `critique:` section starts, with one
+# warning that the section is ignored.
 
 # Operator-selected token budget for the whole assessment (cumulative
 # across every /analyze call this orchestrator process handles, not per
@@ -975,7 +977,7 @@ critique:
 #         is NOT wanted (see POST /effort/confirm-overspend). Sensible
 #         default for this project's only integrated backend today
 #         (local Ollama, config above) -- overspend costs time, not money.
-#   hard: stop dispatching new agent/critique/routing calls the moment
+#   hard: stop dispatching new agent/routing calls the moment
 #         the budget is spent. Appropriate for a metered/paid backend,
 #         where silent overspend is a real cost, not just extra wait time.
 # total_tokens: null means "track spend for visibility, never block" --
@@ -1009,18 +1011,6 @@ server:
   # Cap on request/response body bytes sent into prompts, to keep local
   # context windows sane. Bodies are truncated, not dropped, with a marker.
   max_body_chars: 6000
-  # FR-8 (F12 offline half): when true, sensitive GET reads (/report,
-  # /telemetry, /test-plans/{plan_id}, GET /settings) require the same
-  # effective bearer token already required on mutations (server.auth_token/
-  # HARNESS_BEARER_TOKEN if configured, else the ephemeral RB-1 token).
-  # /health (liveness only) stays open either way; /health/details needs the token.
-  #
-  # SAFE DEFAULT: false. Shipping true here would break the Burp extension's
-  # existing unauthenticated reads until its Java side is updated to send the
-  # token on GETs too (that's the OWNER half of F12, not done yet) -- so the
-  # default deploy stays byte-for-byte unchanged. An operator who wants this
-  # hardening today can flip it via the git-ignored config.local.yaml overlay.
-  require_read_auth: false
   # P3-1 (partial): when true, DELETE /engagement/{host}/evidence permanently
   # deletes every row this store persisted for that host (via the already-
   # landed store.wipe_engagement) -- a destructive, irreversible action. The
@@ -1392,7 +1382,7 @@ validators:
     enabled: false
     burst_size: 4
     totp_step: 30
-    totp_margin_seconds: 5
+    totp_margin_seconds: 5.0
     read_path: ""
   # Unenforced optimistic locking (AV-BUSL-LOCK-01, CWE-362): on a captured PUT/PATCH of one
   # object that carries If-Match or a version field (version, lock_version, revision, _rev,

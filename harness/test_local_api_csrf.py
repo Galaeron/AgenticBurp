@@ -1,5 +1,5 @@
 """
-RB-1: HTTP-level tests for server.py's local-API origin/CSRF defense.
+ HTTP-level tests for server.py's local-API origin/CSRF defense.
 
 Before this, a page the tester's browser visited could `fetch()` this
 loopback server directly: on the default deploy (loopback, no
@@ -21,13 +21,14 @@ Two independent, additive controls now close that gap (see
 Same isolated-DB + fresh-module-reload pattern as test_server.py, so every
 test gets its own freshly-generated ephemeral token; no operator
 auth_token/HARNESS_BEARER_TOKEN is configured in this test environment, so
-server.py always takes the ephemeral-generation branch RB-1 added.
+server.py always takes the ephemeral-token generation branch.
 """
 import tempfile
 import unittest
 from pathlib import Path
 
 from harness import store
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class LocalApiCsrfDefenseTests(unittest.TestCase):
@@ -42,10 +43,8 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         # generation) must not happen before the test DB is in place, and a
         # fresh reload per test avoids state (including the token) bleeding
         # across tests.
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
 
         # This whole test class exercises the ephemeral-generation branch,
         # not the pre-existing operator-configured-token branch (that one is
@@ -58,7 +57,7 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         self.assertTrue(self.token, "an ephemeral token must always be generated when no operator token is set")
 
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         store._DB_PATH = self._original_db_path
@@ -80,7 +79,7 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         self.assertEqual(resp.json()["status"], "ok")
 
     def test_health_open_and_sensitive_reads_require_token(self):
-        # R03 keeps liveness public and requires pairing for sensitive reads.
+        # Liveness stays public and requires pairing for sensitive reads.
         resp = self.client.get("/health")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(self.client.get("/telemetry").status_code, 401)
@@ -113,32 +112,14 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
 
     def test_no_origin_request_with_valid_token_is_not_rejected_by_origin_middleware(self):
-        # NEGATIVE CONTROL (regression guard), matching the RB-1 acceptance
-        # criteria verbatim: curl and the Burp extension send NO Origin
-        # header and NO Sec-Fetch-Site header at all today. A missing Origin
+        # NEGATIVE CONTROL (regression guard): curl and the Burp extension
+        # send NO Origin header and NO Sec-Fetch-Site header at all. A missing Origin
         # must never be treated as cross-site by the middleware -- only an
         # ACTUALLY cross-site Origin/Sec-Fetch-Site value is rejected. This
         # is what keeps every existing same-origin/no-Origin caller working.
         resp = self.client.post("/cache/clear", headers={"Authorization": f"Bearer {self.token}"})
         self.assertEqual(resp.status_code, 200)
 
-    # --- FR-8 regression guard: server.require_read_auth must not touch mutations ---
-
-    def test_mutation_gating_unaffected_by_read_auth_flag(self):
-        # FR-8 added a SEPARATE, opt-in gate (_require_read_auth /
-        # server._READ_AUTH_ENABLED) for sensitive GET reads. It must never
-        # change this class's existing mutation-auth behavior -- the
-        # token-less-401 / valid-token-200 result on a state-changing route
-        # is identical whether the read-auth flag is on or off, because
-        # _csrf_defense_middleware's mutation check (control 1) never
-        # consults it.
-        for read_auth_enabled in (False, True):
-            self.server._READ_AUTH_ENABLED = read_auth_enabled
-            with self.subTest(read_auth_enabled=read_auth_enabled):
-                resp = self.client.post("/cache/clear")
-                self.assertEqual(resp.status_code, 401)
-                resp = self.client.post("/cache/clear", headers={"Authorization": f"Bearer {self.token}"})
-                self.assertEqual(resp.status_code, 200)
 
 
 if __name__ == "__main__":

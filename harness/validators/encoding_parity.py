@@ -21,7 +21,7 @@ sets validators.encoding_parity.enabled (false by default), under the owning che
 gates, and while the check's mutating ceiling pays for the extra writes and its restore.
 The extra bodies are preflighted through the gate before any of them is sent.
 
-The checks call one function each (small call sites, ARC-9): `retry_update_tamper` and
+The checks call one function each (small call sites): `retry_update_tamper` and
 `retry_creates` (write_integrity), `retry_state` / `state_result` (client_trust) and
 `retry_read_write` (sequence). Each takes the check's own send, read, judge and restore
 callables; nothing here opens a client or decides scope.
@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field as dc_field, replace
+from typing import Any
 
 from .body_encoding import (JSON, LABELS, MULTIPART, Encoded, encode, fidelity, new_boundary, others,
                             pairs, with_content_type)
@@ -56,7 +57,7 @@ class Retry:
     captured: str
     refused: str = ""            # how the captured encoding's attack was refused
     trials: list = dc_field(default_factory=list)
-    hit: object = None           # the owning check's confirming observation
+    hit: Any = None              # the owning check's confirming observation
     hit_kind: str = ""
     wrote: bool = False          # an extra write was sent (the restore must run)
     guardrail: dict | None = None  # G2a: the ceiling that held an encoding back (first met)
@@ -65,7 +66,7 @@ class Retry:
         """G2a: an encoding not tried because the leg's mutating ceiling could not pay for it."""
         from .send_failures import ceiling_guardrail
         self.guardrail = self.guardrail or ceiling_guardrail(
-            v.run_context.gate if getattr(v, "run_context", None) is not None else _default_gate(),
+            v.run_context.gate,
             case_ref, v.name, need).to_dict()
 
     def note(self) -> str:
@@ -172,7 +173,7 @@ async def _shielded(coro_fn) -> tuple[bool, str]:
         except asyncio.CancelledError:
             cancelled = True
             await task
-    except Exception as exc:
+    except Exception as exc:  # boundary: reported as a failed restore
         failure = f"restore raised {type(exc).__name__}: {exc}"
     return cancelled, failure
 
@@ -240,7 +241,7 @@ def update_tamper_result(v, fc, retry: Retry, key, label, in_range, evidence, un
     return v._result("confirmed", fc,
                      f"Business-rule tampering: an update stored {key}={got!r} ({label}; an in-range "
                      f"value {in_range!r} was the control)." + retry.tail() + undone,
-                     evidence=evidence, confirmed=True, confidence=0.9
+                     evidence=evidence, confidence=0.9
                      ).with_artifacts(**{**artifacts, "attack": sent})
 
 
@@ -346,7 +347,7 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
         await attempt()
     except asyncio.CancelledError:
         cancelled = True
-    except Exception as exc:
+    except Exception as exc:  # boundary: reported as the retry's failure after its cleanup
         failure = f"encoding-parity retry raised {type(exc).__name__}: {exc}"
     finally:
         was_cancelled, restore_failure = await _shielded(cleanup)
@@ -375,7 +376,7 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
     alt, summary = retry.hit
     return _attach(v._result("confirmed", fc, summary + "." + retry.tail()
                      + " Every created object was deleted and its removal verified.",
-                     evidence=evidence + note, confirmed=True, confidence=0.9
+                     evidence=evidence + note, confidence=0.9
                      ).with_artifacts(baseline=alt.control.sent, attack=alt.attacks[0].sent,
                                       controls=[c for c in (alt.control.read, alt.attacks[0].read,
                                                             alt.attacks[0].check) if c is not None]),
@@ -384,21 +385,23 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
 
 # -- client_trust: a server-owned field on an update, or on a create it deletes ----------
 
-def state_retry_applies(v, cand, ctl, tries, stateful: bool, on_item: bool, errors, refresh_failures) -> bool:
+def state_retry_applies(v, run) -> bool:
     """Only for a tamper the check refused or saw not take hold, after a usable control,
     where the check's own restore exists (a write-back of the item, or a delete of the
     created object), and never for a payment source."""
-    return (getattr(v, "encoding_parity", False) and cand.family != "payment" and ctl.ok
+    ctl, tries = run.ctl, run.tries
+    return (getattr(v, "encoding_parity", False) and run.cand.family != "payment" and ctl.ok
             and bool(tries) and not any(t.strong or t.weak for t in tries)
-            and not errors and not refresh_failures
-            and (on_item or (ctl.created and ctl.removed and not stateful)))
+            and not run.errors and not run.refresh_failures
+            and (run.on_item or (ctl.created and ctl.removed and not run.stateful)))
 
 
-async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, tries, session,
-                      on_item: bool, gate, method: str, url: str) -> Retry:
+async def retry_state(v, client, run) -> Retry:
     """Per other encoding: the untampered body (parity), then each tamper, through the
-    check's own write() (which deletes what it created); the caller writes an item back."""
-    from .client_trust_validator import PARITY_RETRY_DEFAULT_WRITES, _Obs, _same, _with
+    check's own _state_write (which deletes what it created); the caller writes an item back."""
+    from .client_trust_writes import PARITY_RETRY_DEFAULT_WRITES, _Obs, _same, _with
+    cand, fields, kind, ctl, tries = run.cand, run.fields, run.kind, run.ctl, run.tries
+    on_item, method, url, gate = run.on_item, run.method, run.url, v.run_context.gate
     trees = [fields] + [_with(fields, cand.path, t) for t in cand.tampers]
 
     def authorize(enc: Encoded) -> str:
@@ -412,7 +415,7 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
     per_kind = (1 + len(cand.tampers)) * (1 if on_item else 2)
     used = sum(1 + (1 if o.created else 0) for o in [ctl] + tries) + (1 if on_item else 0)
     captured_sig = signature(fields, ctl.obj, _same)
-    # O7: no explicit ceiling entry -> the built-in retry default on top of the captured writes.
+    # No explicit ceiling entry -> the built-in retry default on top of the captured writes.
     explicit = v.name in (getattr(getattr(gate, "config", None), "mutating_ceiling_by_check", None) or {})
     default_ceiling = used + PARITY_RETRY_DEFAULT_WRITES
     for k in kinds:
@@ -429,7 +432,7 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
         used += per_kind
         alt_ctl = _Obs(f"control@{k}", cand.original)
         retry.wrote = True
-        await write(client, dict(fields), alt_ctl, k)
+        await v._state_write(run, client, dict(fields), alt_ctl, k)
         why = (f"the benign write returned {alt_ctl.status or alt_ctl.error}" if not alt_ctl.ok
                else "the benign write left an object it could not delete" if alt_ctl.created and not alt_ctl.removed
                else "the benign write did not read back" if alt_ctl.obj is None or ctl.obj is None
@@ -442,11 +445,11 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
         outcome = "parity passed; every tamper refused or not stored"
         for value in cand.tampers:
             obs = _Obs(f"tamper@{k}", value)
-            await write(client, _with(fields, cand.path, value), obs, k)
+            await v._state_write(run, client, _with(fields, cand.path, value), obs, k)
             if obs.created and not obs.removed:
                 outcome = "parity passed; a tamper left an object it could not delete"
                 break
-            obs.strong, obs.weak = v._evidence(cand, obs, alt_ctl, session, None, None)
+            obs.strong, obs.weak = v._evidence(cand, obs, alt_ctl, run.session, None, None)
             if obs.strong:
                 retry.hit, retry.hit_kind = [alt_ctl, obs], k
                 outcome = f"parity passed; attack {cand.key}={value!r} took effect (HTTP {obs.status})"
@@ -457,18 +460,18 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
     return retry
 
 
-def state_result(v, retry: Retry | None, args: list):
+def state_result(v, run):
     """The check's own verdict, with a retry's confirmation (judged by the same
     _state_verdict over the other encoding's control and tamper) when one took hold."""
+    retry = run.alt
     if retry is None or retry.hit is None:
-        result = v._state_verdict(*args)
+        result = v._state_verdict(run)
         if retry is not None:
             result.evidence = (result.evidence or "") + retry.note()
             _attach(result, retry)
         return result
-    args = list(args)
-    args[3], args[4] = retry.hit[0], list(args[4]) + [retry.hit[1]]   # the other encoding's control
-    result = v._state_verdict(*args)
+    # the other encoding's control
+    result = v._state_verdict(replace(run, ctl=retry.hit[0], tries=list(run.tries) + [retry.hit[1]]))
     if result.status == "confirmed":
         result.summary = (result.summary or "") + retry.tail()
     result.evidence = (result.evidence or "") + retry.note()
@@ -476,15 +479,10 @@ def state_result(v, retry: Retry | None, args: list):
 
 
 def _attach(result, retry: Retry):
-    """G2a: a result keeps its verdict and carries the guardrail that held an encoding
+    """A result keeps its verdict and carries the guardrail that held an encoding
     (its evidence already names the encodings not tried)."""
     from .send_failures import attach_guardrail
     return attach_guardrail(result, retry.guardrail)
-
-
-def _default_gate():
-    from harness.safety_gate import get_default_gate
-    return get_default_gate()
 
 
 # -- sequence: mass assignment on an update built from the object's read ------------------
@@ -516,7 +514,7 @@ async def retry_read_write(v, client, method: str, url: str, headers: dict, read
         benign_enc, attack_enc = encode_together([fields, attack_body], kind)
         alt_headers = with_content_type(headers, benign_enc)
         retry.wrote = True
-        await global_throttle.acquire()
+        await global_throttle.acquire(v.run_context)
         benign = await client.request(method, url, headers=alt_headers, content=benign_enc.body)
         _, doc = await v._read(client, url, read_headers)
         why = (f"the benign write returned HTTP {benign.status_code}" if not 200 <= benign.status_code < 300
@@ -524,7 +522,7 @@ async def retry_read_write(v, client, method: str, url: str, headers: dict, read
         if why:
             retry.trials.append(Trial(kind, f"parity failed ({why}); attack not retried"))
             continue
-        await global_throttle.acquire()
+        await global_throttle.acquire(v.run_context)
         sent = await client.request(method, url, headers=alt_headers, content=attack_enc.body)
         _, doc = await v._read(client, url, read_headers)
         flipped = flipped_of(doc) if 200 <= sent.status_code < 300 else []

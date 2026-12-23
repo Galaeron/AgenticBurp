@@ -1,5 +1,5 @@
 """
-Caller-level tests for testing/strict_score.py (PR-3, BP-1a).
+Caller-level tests for testing/strict_score.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via
@@ -55,7 +55,7 @@ def _manifest(records: list[LabelRecord], corpus: str = "unittest-corpus") -> Ma
 
 
 # A BALANCED synthetic manifest: 4 positives (one each of sqli/xss/ssrf/csrf,
-# the two R06 regression classes included) + 4 negatives, each negative a
+# the two classes the CSRF/SSRF split protects included) + 4 negatives, each negative a
 # documented per-class negative control for the sibling positive's class.
 def _balanced_manifest() -> Manifest:
     return _manifest([
@@ -71,7 +71,7 @@ def _balanced_manifest() -> Manifest:
 
 
 class ClassifierTest(unittest.TestCase):
-    """classify_exact() -- the R06 fix itself."""
+    """classify_exact(): exact class mapping (CSRF is never shadowed by SSRF)."""
 
     def test_every_exact_class_alias_classifies_to_itself(self):
         # Sanity/regression property the baselines below rely on: predicting
@@ -80,9 +80,9 @@ class ClassifierTest(unittest.TestCase):
             self.assertEqual(classify_exact(c), c, f"{c!r} did not classify to itself")
 
     def test_csrf_is_not_shadowed_by_ssrf(self):
-        # The R06 regression: score.py's SSRF keyword list includes the bare
-        # substring "request forgery", so "cross-site request forgery" was
-        # silently counted as SSRF. Must map to csrf here.
+        # score.py's SSRF keyword list includes the bare substring "request
+        # forgery", so "cross-site request forgery" could be counted as SSRF.
+        # Must map to csrf here.
         self.assertEqual(classify_exact("cross-site request forgery"), "csrf")
         self.assertEqual(classify_exact("Cross Site Request Forgery"), "csrf")
         self.assertEqual(classify_exact("CSRF"), "csrf")
@@ -127,7 +127,7 @@ class WrongClassIsNotATPTest(unittest.TestCase):
         self.assertEqual(report["overall"]["fn"], 1)
 
     def test_csrf_prediction_on_ssrf_exchange_is_fp_not_tp(self):
-        # The R06 regression at the scorer level, not just the classifier.
+        # The CSRF/SSRF split at the scorer level, not just the classifier.
         manifest = _manifest([_record("TP9", expected=["ssrf"])])
         predictions = {"TP9": ["cross-site request forgery"]}
         report = score_exact_class(manifest, predictions)
@@ -279,7 +279,7 @@ class BaselineNegativeControlsTest(unittest.TestCase):
 
 class SeedManifestIntegrationSmokeTest(unittest.TestCase):
     """Loads the real seed manifest and scores a trivial prediction set --
-    proves the scorer and the real PR-2 manifest actually agree on shape,
+    proves the scorer and the real seed manifest actually agree on shape,
     without pinning strong numeric assertions to corpus content."""
 
     def test_scores_seed_manifest_without_error(self):

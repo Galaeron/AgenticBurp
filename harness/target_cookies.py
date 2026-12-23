@@ -1,4 +1,4 @@
-"""Cookie handling for target traffic (FIX-COOKIE).
+"""Cookie handling for target traffic.
 
 The run's target clients (run_context._target_client: the run's default client, its
 fixture clients and every session's client) keep NO cookies between sends. A
@@ -8,43 +8,18 @@ identity itself, through the credential headers of a session (identity profile,
 session_ref, send_creds). Before this, one shared httpx jar per client carried a
 login's session cookie into every later "anonymous" control of the run.
 
-Two narrow carries keep the request flows that need a cookie the target just set,
-each explicit and bounded:
+One narrow carry here keeps a request flow that needs a cookie the target just set
+(a check's own multi-step conversation uses its GatedAsyncClient's private jar):
 - one execute() call's redirect chain: a hop's Set-Cookie goes to the later hops of
   that same call on the same origin (as a browser following the redirect would);
-- one GatedAsyncClient conversation (an `async with` block a check opens): a
-  cookie set in that conversation goes to its later sends to the same origin, as
-  the client's own private jar does when no run is entered. A check's anonymous
-  control opens its own fresh client, so it carries nothing.
-Neither ever adds a cookie to a send that already carries a Cookie header.
+It never adds a cookie to a send that already carries a Cookie header.
 """
 from __future__ import annotations
 
 import re
-from http.cookiejar import CookieJar
 from urllib.parse import urlsplit
 
 import httpx
-
-
-class _NoStoreCookieJar(CookieJar):
-    """A cookie jar that never keeps a cookie, so it never adds one to a request."""
-
-    def set_cookie(self, cookie):          # noqa: D401 -- deliberately a no-op
-        return None
-
-    def set_cookie_if_ok(self, cookie, request):
-        return None
-
-    def extract_cookies(self, response, request):
-        return None
-
-
-def no_store_cookies() -> CookieJar:
-    """The `cookies=` for a target client: a jar that stays empty. A CookieJar, not an
-    httpx.Cookies: httpx.AsyncClient copies a Cookies object into a fresh default
-    jar, but uses a CookieJar as given."""
-    return _NoStoreCookieJar()
 
 
 # A comma that starts a new cookie in a comma-joined Set-Cookie value ("a=1; Path=/,
@@ -73,7 +48,7 @@ def _origin(url: str) -> str:
 
 class CookieCarry:
     """The cookies one bounded request flow was set, per exact origin (see the module
-    docstring for the two flows that use it). A cookie set with an empty value or
+    docstring). A cookie set with an empty value or
     Max-Age=0 / a past Expires is removed."""
 
     def __init__(self):

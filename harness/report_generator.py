@@ -33,15 +33,23 @@ throughout the rest of this project:
 """
 
 from __future__ import annotations
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from harness import risk_allocator, security
+from harness import evidence as evidence_mod
+from harness import oracle_framework, risk_allocator, security
 from harness.effort import CallKind, EffortLedger
 from harness.engagement import normalize_path
 from harness.categories import canonicalize
-from harness import evidence as evidence_mod
-from harness import oracle_framework
+from harness.writeups import _remediation_for
+
+log = logging.getLogger("harness.report_generator")
+
+if TYPE_CHECKING:
+    from harness.config_settings import ReportingSettings
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
@@ -49,78 +57,6 @@ _SEVERITY_BADGE = {
     "critical": "🔴 CRITICAL", "high": "🟠 HIGH", "medium": "🟡 MEDIUM",
     "low": "🔵 LOW", "info": "⚪ INFO",
 }
-
-# Generic, uncontroversial, category-keyed remediation starting points.
-# Deliberately generic -- these are NOT claims about how this specific
-# target's code is structured, just the standard first-line mitigation
-# for the category. An analyst should always adapt these to what the
-# actual root cause turns out to be.
-_REMEDIATION_HINTS: dict[str, str] = {
-    "sqli": "Use parameterized queries / prepared statements everywhere user input reaches SQL; never build queries via string concatenation.",
-    "xss": "Apply context-aware output encoding at the point of rendering, and adopt a restrictive Content-Security-Policy without 'unsafe-inline'/'unsafe-eval' as defense in depth.",
-    "idor": "Enforce object-level authorization checks server-side on every request that accepts a resource identifier -- never rely on an identifier being 'hard to guess' as an access control.",
-    "ssrf": "Validate and allowlist destination hosts server-side after DNS resolution (not just the input string), and block requests to internal/link-local address ranges.",
-    "auth": "Review session token generation (entropy, rotation on login), cookie attributes (Secure/HttpOnly/SameSite), and CSRF protection on state-changing endpoints.",
-    "business_logic": "Add server-side validation of business rules (limits, sequencing, ownership) that doesn't rely on client-side enforcement or UI flow alone.",
-    "business_logic_enhanced": "Same as business_logic: enforce workflow/state rules server-side, independent of the order the client happens to call endpoints in.",
-    "misconfig": "Review server/framework configuration against current vendor hardening guidance; remove default credentials, debug endpoints, and verbose error output in production.",
-    "rate_limit": "Add server-side rate limiting keyed on account/IP/API-key for sensitive or resource-intensive endpoints.",
-    "jwt": "Enforce a single expected signing algorithm server-side (reject 'alg: none' and algorithm-confusion attempts), and validate signatures on every request.",
-    "xxe": "Disable external entity resolution and DTD processing in the XML parser configuration.",
-    "csrf": "Require a per-session, unpredictable CSRF token on all state-changing requests, validated server-side.",
-    "file_upload": "Validate file type by content (not extension/Content-Type alone), store uploads outside the web root, and serve them without execute permissions.",
-    "nosql": "Validate and sanitize input types before passing to NoSQL query operators; reject operator-shaped input ($ne, $gt, etc.) from untrusted fields.",
-    "ldap_injection": "Escape filter metacharacters in user input (RFC 4515: * ( ) \\ NUL) with the LDAP library's own escaping function before building a search filter, and allowlist the expected characters.",
-    "xpath_injection": "Bind user input as XPath variables (or use a precompiled query) instead of concatenating it into the expression, and allowlist the expected characters.",
-    "command_injection": "Avoid shell invocation with user-controlled input entirely; use parameterized subprocess APIs and strict allowlisting if shell use is unavoidable.",
-    "ssti": "Avoid passing user input directly into template rendering; use a logic-less template engine or sandbox template execution.",
-    "open_redirect": "Validate redirect targets against an allowlist of known-safe destinations rather than accepting arbitrary URLs.",
-    "path_traversal": "Resolve user-supplied paths against a fixed base directory and reject any that escape it (canonicalize, then verify the prefix); never pass raw filenames to filesystem APIs.",
-    "info_disclosure": "Remove verbose error messages, stack traces, and internal identifiers from responses served to end users.",
-    "cors": "Set Access-Control-Allow-Origin to a specific, validated origin allowlist -- never reflect Origin unconditionally, especially alongside Access-Control-Allow-Credentials.",
-    "recon": "Remove or restrict access to discovery-relevant files/endpoints (.git, .env, API docs) not intended for public access.",
-    "http_request_smuggling": "Ensure front-end and back-end servers agree on request framing (Content-Length vs. Transfer-Encoding); prefer HTTP/2 end-to-end where possible.",
-    "web_cache_poisoning": "Include all inputs that affect the response (headers, params) in the cache key, or strip/normalize unkeyed inputs before the origin processes them.",
-    "oauth": "Enforce exact-match redirect_uri validation, require state on every authorization request, and require PKCE for public clients.",
-    "subdomain_takeover": "Remove the dangling DNS record, or claim the resource on the third-party provider before an attacker does.",
-    "crypto": "Enforce HTTPS with HSTS, set Secure/HttpOnly/SameSite on session cookies, and disable deprecated TLS versions/ciphers.",
-    "csp": "Add a restrictive Content-Security-Policy (no unsafe-inline/unsafe-eval) and frame-ancestors/X-Frame-Options to prevent framing.",
-    "header_injection": "Strip or encode CR/LF characters from any user input before it reaches a response header or outbound email header.",
-    "api_security": "Apply an explicit allowlist of bindable fields on create/update endpoints, and cap page-size/limit parameters server-side.",
-    "websocket": "Validate the Origin header on the WebSocket handshake server-side, and apply the same per-resource authorization checks to WebSocket messages as to equivalent REST endpoints.",
-    "race_condition": "Wrap the check-then-act sequence in a database transaction or distributed lock so concurrent requests can't both pass the check before either commits.",
-    "deserialization": "Avoid deserializing untrusted data with a format that carries type information (Java serialization, pickle, etc.); use a data-only format (JSON) instead, or a strict allowlist deserializer.",
-    "session_fixation": "Issue a new session identifier immediately after successful authentication; never continue using a pre-login session ID.",
-    "session_timeout": "Invalidate the session server-side on logout (not just client-side cookie clearing), and enforce an absolute/idle session timeout.",
-    "jndi_injection": "Upgrade Log4j to 2.17.1 or later (or remove the JndiLookup class) and never evaluate lookups in logged or user-supplied text; disable JNDI lookups in any expression or logging library that offers them.",
-    "session_after_password_change": "Revoke every session and token of an account when its password changes (keep a per-account token generation or issued-at floor and reject tokens issued before the change).",
-    "saml_signature_bypass": "Verify the XML signature of every SAML Response or Assertion against the IdP's configured certificate before reading it, reject unsigned messages, and read the subject only from the element the verified signature covers.",
-    "header_identity_trust": "Never take the caller's identity, tenant or role from a client-settable request header: derive it from the verified session or token, and have the gateway strip X-User-Id, X-Forwarded-User, X-Remote-User and similar headers from every inbound request before setting its own.",
-    "account_identity_confusion": "Canonicalise an email address once, at one place (case, Unicode compatibility form, IDNA, trailing dot), store the canonical form under a unique constraint, and look up accounts for login, reset and session binding by that same canonical form; refuse a registration whose canonical form already exists instead of updating that account.",
-    "ldap_injection": "Never build LDAP filters by string concatenation: escape every user value with RFC 4515 filter escaping (\\2a, \\28, \\29, \\5c, \\00) or use the directory library's filter builder, and enforce authorization outside the filter.",
-    "xpath_injection": "Never concatenate user input into XPath expressions: use parameterised XPath (variable resolvers / precompiled expressions with bound variables) or select in code, and validate the value against an allowlist.",
-    "query_language_injection": "Never splice user values into query-language expressions (JSONPath, JMESPath, OData $filter, Lucene, Cypher): use bound parameters or a query-builder API, map user options to server-owned predicates, escape values for the grammar when no binding exists, and enforce authorization outside the search expression.",
-    "otp_reuse": "Mark a one-time code used in the same transaction that accepts it (store the last accepted TOTP step per account and refuse any code from that step or an earlier one), so a code completes the second factor once, also under concurrent submissions.",
-    "refresh_token_reuse": "Rotate refresh tokens atomically (a compare-and-swap on the stored token) and treat a rotated token presented again as theft: refuse it and revoke the whole token family, as the OAuth 2.0 Security BCP describes.",
-    "workflow_circumvention": "Enforce every workflow transition server-side from the object's stored state: check that each prerequisite step (payment, approval, verification) is complete, that a once-only step has not already run (an idempotency key or a state check inside the same transaction), and that the caller owns the object, before the transition is applied.",
-    "lost_update": "Enforce the version on every update: require If-Match (answer 428 when it is missing) or the version field, compare it with the stored version inside the same transaction as the write (UPDATE ... WHERE id = ? AND version = ?), answer 412 or 409 when it does not match, and bump the version on every successful write.",
-    "prototype_pollution": "Never merge client JSON into objects with a recursive merge that follows __proto__, constructor or prototype keys: drop those keys, merge into Object.create(null) or a Map, validate against a schema, and consider Object.freeze(Object.prototype) at startup.",
-    "session_id_in_url": "Carry the session id only in a cookie (HttpOnly, Secure, SameSite); turn off URL rewriting (e.g. ;jsessionid= or ?PHPSESSID=) and refuse a session id presented in the URL.",
-    "session_expiry": "Give every session token an expiry: set an exp claim on issued JWTs (with a short lifetime and a refresh flow), and reject tokens without one server-side.",
-    "reset_token": "Generate password-reset/session tokens from a cryptographically secure RNG with at least 128 bits of entropy; never derive them from a timestamp, user id, email, or a sequential counter, and expire them after a short single use.",
-    "dom_xss": "Never pass client-side sources (location.hash/.search, document.referrer, postMessage data) into a dangerous sink (innerHTML, document.write, eval, jQuery .html()); use textContent or a sanitizer (e.g. DOMPurify) and treat all URL/DOM input as untrusted in client JS.",
-    "toctou": "Make the authorization check and the state change atomic: perform the privilege/ownership check inside the same transaction (or under a row/advisory lock) that commits the write, so two interleaved requests cannot both pass the check before either commits.",
-    "graphql": "Disable introspection in production, and enforce field-level authorization independent of the overall query being otherwise valid.",
-    "insecure_transport": "Serve the application only over HTTPS: redirect plain HTTP, send Strict-Transport-Security, and never accept credentials or tokens over cleartext.",
-    "missing_headers": "Set the standard security response headers host-wide (Content-Security-Policy, X-Content-Type-Options, frame-ancestors/X-Frame-Options, Referrer-Policy, HSTS on HTTPS).",
-    "bfla": "Enforce function-level authorization server-side on every privileged route and method (deny by default, check the caller's role), independent of what the UI exposes.",
-    "supply_chain": "Pin dependency versions, monitor for disclosed advisories against them, and remove exposed manifests/lockfiles from public access.",
-}
-
-_DEFAULT_REMEDIATION = ("Review the specific mechanism described in the evidence above and apply the "
-                         "standard mitigation for this vulnerability class; no category-specific "
-                         "guidance is available for this one yet.")
-
 
 @dataclass
 class ReportFinding:
@@ -139,14 +75,14 @@ class ReportFinding:
     is_chain: bool = False
     fingerprint: str = ""
     duplicate_count: int = 1   # how many raw findings collapsed into this survivor
-    # T06: the concrete case coordinates + stable issue identity.
+    # The concrete case coordinates + stable issue identity.
     method: str = ""
     parameter_location: str = ""
     parameter_name: str = ""
     issue_id: str = ""
-    # W-7: explicit CONFIRMED/SUSPECTED/LEAD state (from confirmation_gate).
+    # Explicit CONFIRMED/SUSPECTED/LEAD state (from confirmation_gate).
     lifecycle_state: str = "SUSPECTED"
-    # EFF-5: why a LEAD is LEAD (confirmation_gate.LEAD_REASONS); "" otherwise.
+    # Why a LEAD is LEAD (finding_lifecycle.LEAD_REASONS); "" otherwise.
     lead_reason: str = ""
     # Oracle-verification axis (precision items #1/#2): "verified" only when the
     # oracle reproduced the finding N-of-N with a clean negative control; else
@@ -161,7 +97,7 @@ class ReportFinding:
     # kind of claim; bundling them under one "confirmed" count inflated the
     # headline number without the reader being able to tell which is which.
     is_observation: bool = False
-    # P0-1: the EvidenceLedger's finding_ref -- lets the report point the
+    # The EvidenceLedger's finding_ref -- lets the report point the
     # reader at the full request/response/why-concluded reconstruction for
     # this exact finding instead of only the summarized evidence above.
     finding_id: str = ""
@@ -170,7 +106,7 @@ class ReportFinding:
     triage_priority: str = "manual_verification"
     impact_severity: str = "info"
     captured_principal_id: str = ""
-    # AR-08b: the issue-key inputs of a route-independent mechanism (issues.py), so
+    # The issue-key inputs of a route-independent mechanism (issues.py), so
     # the Markdown collapse groups exactly as the issue export, and the locations a
     # collapsed survivor stands for.
     validator: str = ""
@@ -196,10 +132,9 @@ class ReportFinding:
 
 def _from_store_dict(d: dict) -> ReportFinding:
     from harness import issues
-    from harness.confirmation_gate import leg_tier
+    from harness.finding_triage import finding_triage, leg_tier
     vc = d.get("vulnerability_class", "")
-    from harness.confirmation_gate import (
-        STATE_LEAD, finding_lead_reason, finding_lifecycle_state, finding_triage)
+    from harness.finding_lifecycle import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
     state = d.get("lifecycle_state") or finding_lifecycle_state(d)
     return ReportFinding(
         url=d.get("url", ""),
@@ -239,7 +174,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
 
 
 def _model_score(confidence: float) -> str:
-    """EFF-4: numeric confidence as text. It is an uncalibrated model score (the
+    """Numeric confidence as text. It is an uncalibrated model score (the
     larger of the model's value and a fixed per-validator constant), so it is never
     worded as a probability or a likelihood; the evidence tier is the signal."""
     return f"{float(confidence):.2f} (uncalibrated, not a probability)"
@@ -251,10 +186,6 @@ def _basis_note(basis: str) -> str:
         "recalled": "Based on the model's training-time knowledge, not independently verified against this target -- confirm manually before relying on this.",
         "assumed": "Rests on an assumption the model made, not something directly observed -- confirm the assumption holds before relying on this.",
     }.get(basis, "")
-
-
-def _remediation_for(vulnerability_class: str) -> str:
-    return _REMEDIATION_HINTS.get(vulnerability_class, _DEFAULT_REMEDIATION)
 
 
 # Weakness #5: a finding's suggested_test sometimes carries REMEDIATION advice
@@ -329,7 +260,7 @@ def _rank_unconfirmed_by_value_density(
 
 
 def _dedup_key(f: "ReportFinding") -> tuple:
-    """The identity a duplicate shares (T06, conservative): endpoint FAMILY (object
+    """The identity a duplicate shares (conservative): endpoint FAMILY (object
     ids collapsed to {id}, so /tickets/1 and /tickets/2 are one family), method,
     canonical class, affected input, and authorization boundary. This is what makes
     the same IDOR proven on ticket 1..8 collapse to one issue about /tickets/{id},
@@ -360,7 +291,7 @@ def _rank_tuple(f: "ReportFinding") -> tuple:
     # Higher is better: confirmed first, then oracle-verified, then not a demoted LEAD
     # (so a collapse never shows a weaker verdict than a member has), then more-severe,
     # then higher confidence.
-    from harness.confirmation_gate import STATE_LEAD
+    from harness.finding_lifecycle import STATE_LEAD
     return (1 if f.confirmed else 0, 0 if f.tool_reported else 1,
             1 if f.verification_state == "verified" else 0,
             0 if f.lifecycle_state == STATE_LEAD else 1,
@@ -424,6 +355,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                               engagement_id: str | None = None,
                               captured_principal: str | None = None,
                               scanner_overlap_appendix: bool = False,
+                              tested_clean: list[dict] | None = None, gap_feedback: dict | None = None,
                               severity_options=None) -> str:
     """
     Build a submission-ready Markdown report from store.all_host_findings()
@@ -431,14 +363,9 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     (vulnerability_class starting with "potential-attack-chain:") are
     automatically separated into their own section.
 
-    `effort_ledger`: optional. When provided, UNCONFIRMED findings are
-    additionally re-ordered by risk_allocator's cost-aware value_density
-    (see `_rank_unconfirmed_by_value_density`'s docstring for exactly
-    what "cost" means here and its honest limits). When omitted (the
-    default, and the only behavior that existed before this feature),
-    unconfirmed findings keep the same plain severity/confidence sort as
-    confirmed findings -- this parameter is purely additive; no existing
-    caller's behavior changes unless it opts in.
+    `effort_ledger`: when given, UNCONFIRMED findings are re-ordered by
+    risk_allocator's cost-aware value_density (`_rank_unconfirmed_by_value_density`).
+    Omitted (the default), they keep the severity/confidence sort of confirmed ones.
 
     `quarantine_leads`: when True, assumed/recalled live-class findings with no
     oracle verification and no leg confirmation are routed to a separate
@@ -452,260 +379,62 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     confirming leg) are ALSO routed to the same leads bucket as
     `quarantine_leads` -- down-ranked out of the surfaced set rather than
     reported as findings. SHIPPED OFF (False) so a fully-confirmed run, and
-    any run that doesn't opt in, is byte-for-byte unaffected (B2-5). Never
+    any run that doesn't opt in, is byte-for-byte unaffected. Never
     routes a confirmed or oracle-verified finding, nor one at/above the floor
     -- see `is_low_confidence_generic_guess`'s own recall-guard docstring.
 
     `gate_uncorroborated_catchall`: when True, UNCONFIRMED, non-oracle-verified
     findings matching `confirmation_gate.is_uncorroborated_catchall_guess`
     (ONLY the two catch-all classes `misconfig`/`info_disclosure`, regardless
-    of confidence) are ALSO routed to the leads bucket -- the FR-4 lever:
+    of confidence) are ALSO routed to the leads bucket -- the corroboration lever:
     confidence is the wrong signal for these two classes specifically, so
     this ignores confidence and requires a confirming leg or oracle
     verification instead. SHIPPED OFF (False) so a fully-confirmed run, and
     any run that doesn't opt in, is byte-for-byte unaffected. Deliberately
     narrow -- never a global leg requirement; every other class is untouched.
 
-    `scanner_overlap_appendix` (HU-8): when True, scanner-equivalent findings
+    `scanner_overlap_appendix`: when True, scanner-equivalent findings
     (scanner_overlap.SCANNER_OVERLAP_CLASSES: headers, CSP, CORS, framing, cookie
     flags, verbose errors, banners, JWT header hygiene) leave the main sections for
     a counted appendix at the end, unless a recorded proof shows impact
     (scanner_overlap.is_proven_exception, e.g. a credentialed CORS read). Nothing
     is dropped. SHIPPED OFF (False): the report is byte-for-byte unchanged.
 
+    `tested_clean`: the precise negatives (report_negatives.tested_clean_entries).
+    When given, a "Tested Clean" section lists them, and a report with zero
+    findings states that as its result. None (the default) renders neither.
+    `gap_feedback`: the run's coverage gap feed (report_sections.gap_feedback_lines).
+
     `severity_options` (severity_calibration.Options): the CVSS vector and basis
-    (reporting.cvss) and the calibrated label or the CVSS band (reporting.severity_calibration)
-    of each finding. None (the default) renders neither.
+    (reporting.cvss) and the calibrated label or the CVSS band
+    (reporting.severity_calibration) of each finding. None (the default) renders neither.
     """
-    from harness.confirmation_gate import (
-        should_quarantine_as_lead, is_low_confidence_generic_guess,
-        is_uncorroborated_catchall_guess,
-    )
-
+    from harness import report_sections as rs
     generated_at = generated_at or datetime.now(timezone.utc)
-
-    # Parse raw dicts alongside their findings so the quarantine predicate can
-    # read all stored fields (oracle_verified, basis, confirmed, ...) from the
-    # original dict -- the ReportFinding view does not carry every field.
-    pairs = [(raw, _from_store_dict(raw)) for raw in findings]
-
-    individual_pairs = [(r, f) for r, f in pairs if not f.is_chain]
-    chains = [f for _, f in pairs if f.is_chain]
-
-    # Quarantine / gate: route assumed/recalled live-class unverified findings
-    # (quarantine_leads) and/or low-confidence generic-class guesses
-    # (gate_low_confidence_generic) into a shared leads bucket rather than the
-    # main list. Both predicates read the raw dict so they see oracle_verified
-    # / basis / confirmed / confidence exactly as stored. With both flags
-    # False (the shipped default), every finding falls through to `individual`
-    # in the same order as before either flag existed -- byte-for-byte
-    # unchanged output.
-    leads_bucket: list = []
-    individual: list = []
-    # HU-8: scanner-equivalent findings, routed before the lead gates so an item
-    # is counted in exactly one place. Empty unless the option is on.
-    appendix: list = []
-    for raw, f in individual_pairs:
-        if scanner_overlap_appendix and _routes_to_scanner_appendix(raw):
-            appendix.append(f)
-        elif quarantine_leads and should_quarantine_as_lead(raw):
-            leads_bucket.append(f)
-        elif gate_low_confidence_generic and is_low_confidence_generic_guess(raw, generic_confidence_floor):
-            leads_bucket.append(f)
-        elif gate_uncorroborated_catchall and is_uncorroborated_catchall_guess(raw):
-            leads_bucket.append(f)
-        else:
-            individual.append(f)
-
-    # Collapse per-(endpoint-family, class) duplicates, floating confirmed. A
-    # max-coverage run's 225 findings / 45 confirmed were heavy duplicates over ~4
-    # endpoint-families (HANDOVER_6 §4/§6.2); this turns that pile into a real
-    # shortlist without dropping any distinct bug.
-    individual, collapsed_count = _collapse_duplicates(individual)
-
-    individual.sort(key=lambda f: (_SEVERITY_ORDER.get(f.severity, 99), -f.confidence))
-
-    # A tool-reported row (an external tool's unreproduced detection) is its own
-    # bucket: neither confirmed nor a generic unconfirmed hypothesis.
-    tool_reported = [f for f in individual if f.confirmed and f.tool_reported]
-    confirmed = [f for f in individual if f.confirmed and not f.tool_reported]
-    unconfirmed = [f for f in individual if not f.confirmed]
-
-    if effort_ledger is not None and unconfirmed:
-        unconfirmed = _rank_unconfirmed_by_value_density(unconfirmed, effort_ledger)
-
-    # RA-4: reconstruct every rendered finding's evidence-chain summary ONCE,
-    # up front, via a single batched store read -- rather than each
-    # _render_finding call below doing its own reconstruct_persisted, which
-    # opens a fresh SQLite connection for the events query plus another per
-    # blob field it needs to resolve. Only findings that actually reach a
-    # _render_finding call need this (confirmed/unconfirmed/leads_bucket);
-    # chains render through a separate path that never calls
-    # reconstruct_persisted, so they are deliberately excluded here.
-    from harness import evidence_ledger
-    _recon_targets = confirmed + tool_reported + unconfirmed + leads_bucket
-    _recon_finding_ids = [f.finding_id for f in _recon_targets if f.finding_id]
-    try:
-        ownership = {"engagement_id": engagement_id} if engagement_id is not None else {}
-        if captured_principal is not None:
-            ownership["captured_principal"] = captured_principal
-        recon_map = evidence_ledger.reconstruct_persisted_many(_recon_finding_ids, **ownership)
-    except Exception:
-        # Best-effort, same as the per-finding lookup this replaces: a total
-        # batch failure degrades to an empty map, and _render_finding's own
-        # per-finding fallback (see below) still reconstructs each finding
-        # individually rather than losing the evidence-chain line entirely.
-        recon_map = {}
-    if engagement_id is not None:
-        # Failed/missing scoped reconstruction may never fall back to an
-        # unfiltered lookup when rendering a shared deterministic finding id.
-        for ref in _recon_finding_ids:
-            recon_map.setdefault(ref, {})
-
-    lines: list[str] = []
-    lines.append(f"# Security Findings Report -- {host}")
-    lines.append("")
-    lines.append(f"Generated: {generated_at.strftime('%Y-%m-%d %H:%M UTC')}")
-    lines.append("")
-    _leads_note = (f", **{len(leads_bucket)} quarantined test suggestion(s)**"
-                   if leads_bucket else "")
-    _tool_note = (f"**{len(tool_reported)} tool-reported finding(s) not reproduced by the harness**, "
-                  if tool_reported else "")
-    _appendix_note = (f", **{len(appendix)} scanner-equivalent item(s) in the appendix**"
-                      if appendix else "")
-    lines.append(f"**{len(confirmed)} confirmed finding(s)**, {_tool_note}"
-                 f"**{len(unconfirmed)} unconfirmed finding(s)**, "
-                 f"**{len(chains)} potential attack chain(s)**{_leads_note}{_appendix_note}.")
-    lines.append("")
-    lines.append(_lifecycle_line(confirmed + tool_reported + unconfirmed + leads_bucket))
-    lines.append("")
-    lines.append(_units_line([raw for raw, _ in individual_pairs],
-                             [raw for raw, f in individual_pairs if f.confirmed and not f.tool_reported]))
-    if collapsed_count:
-        lines.append("")
-        lines.append(f"*{collapsed_count} duplicate finding(s) were collapsed* -- the same class proven or "
-                     f"suspected on the same endpoint family (object ids normalised) is shown once, as one "
-                     f"finding, with the confirmed/highest-confidence instance kept.")
-    if suppressed_count:
-        lines.append("")
-        lines.append(f"*{suppressed_count} previously-suppressed finding(s) from earlier scans are not "
-                      f"shown below.* Suppression means an analyst already reviewed and dismissed these "
-                      f"(typically as false positives) -- not that they were re-checked and cleared this "
-                      f"run. Declared here so the count is never silently missing from the total.")
-    lines.append("")
-    lines.append("> Unconfirmed findings are hypotheses from an LLM agent's analysis of captured "
-                 "traffic, not verified vulnerabilities. Each is labeled with its `basis` -- treat "
-                 "`assumed` and `recalled` findings with extra scrutiny before acting on them. "
-                 "Confirmed findings were independently checked by a validator (an active probe, "
-                 "a byte-level format check, or equivalent) and carry stronger evidence.")
-    lines.append("")
-
-    if confirmed:
-        # Step 4 (2026-09-17 coverage-recovery plan): an exploit a deterministic
-        # leg actually confirmed (SQLi, IDOR, RCE, ...) is a different kind of
-        # claim than a passive header/content OBSERVATION (CORS, CSP,
-        # verbose-error, ...) that happens to also set confirmed=True -- split
-        # them so the reader (and anyone counting "N confirmed") can tell which
-        # is which, without changing the overall confirmed count or heading any
-        # existing caller already relies on.
-        confirmed_exploits = [f for f in confirmed if not f.is_observation]
-        confirmed_observations = [f for f in confirmed if f.is_observation]
-        lines.append("## Confirmed Findings")
-        lines.append("")
-        if confirmed_observations:
-            lines.append(f"Of these, **{len(confirmed_exploits)}** are confirmed EXPLOITS "
-                        f"(a deterministic leg actively proved the vulnerability) and "
-                        f"**{len(confirmed_observations)}** are confirmed OBSERVATIONS "
-                        f"(a passive header/content check, not a live exploit).")
-            lines.append("")
-        if confirmed_exploits:
-            if confirmed_observations:
-                lines.append("### Confirmed Exploits")
-                lines.append("")
-            for f in confirmed_exploits:
-                lines.extend(_render_finding(f, recon_map, severity_options))
-        if confirmed_observations:
-            lines.append("### Confirmed Observations")
-            lines.append("")
-            lines.append("_Passive header/content checks (CORS, CSP, verbose errors, ...) -- real "
-                        "findings, but not live-exploited the way the findings above were._")
-            lines.append("")
-            for f in confirmed_observations:
-                lines.extend(_render_finding(f, recon_map, severity_options))
-
-    if tool_reported:
-        lines.append("## Tool-Reported Findings (not reproduced)")
-        lines.append("")
-        lines.append("_An external tool (e.g. sqlmap) reported these, but the harness did not reproduce "
-                     "them with its own exchanges. They are not confirmed findings; reproduce one "
-                     "before reporting it._")
-        lines.append("")
-        for f in tool_reported:
-            lines.extend(_render_finding(f, recon_map, severity_options))
-
-    if unconfirmed:
-        lines.append("## Unconfirmed Findings")
-        lines.append("")
-        lines.append("_These have not been independently validated. Verify manually before including "
-                     "them in a submission._")
-        lines.append("")
-        for f in unconfirmed:
-            lines.extend(_render_finding(f, recon_map, severity_options))
-
-    if chains:
-        lines.append("## Potential Attack Chains")
-        lines.append("")
-        lines.append("_Rule-based hypotheses from combining two independently-flagged findings on the "
-                     "same host. These are NOT confirmed exploit paths -- individually-valid findings "
-                     "don't automatically compose. Each requires an explicit, deliberate test to confirm "
-                     "the chain actually works before it's submitted as one finding rather than two._")
-        lines.append("")
-        from harness import issues
-        for f in chains:
-            lines.append(f"### {f.vulnerability_class.replace('potential-attack-chain:', '').replace('+', ' → ')}")
-            lines.append("")
-            lines.append(f"**Severity if confirmed:** {_SEVERITY_BADGE.get(f.severity, f.severity)}")
-            lines.append("")
-            # R03/NC-4: this chains render path shared _render_finding's leak --
-            # a captured ?token=/Authorization-shaped value interpolated into a
-            # chain's evidence/suggested_test reached the report unredacted here,
-            # even though _render_finding already masks the same fields. Redact at
-            # this boundary with the same issues.redact so export parity holds.
-            lines.append(issues.redact(f.evidence))
-            lines.append("")
-            lines.append(f"**Suggested verification:** {issues.redact(f.suggested_test)}")
-            lines.append("")
-
-    if leads_bucket:
-        lines.append("## Test Suggestions (unverified leads)")
-        lines.append("")
-        lines.append("_These assumed/recalled-basis findings were quarantined from the main list because "
-                     "the class has a live-verified oracle leg that did not run on this exchange, and no "
-                     "leg independently confirmed or refuted them. They are test suggestions, not reported "
-                     "vulnerabilities -- manually trigger the appropriate validator before treating these "
-                     "as real findings._")
-        lines.append("")
-        for f in leads_bucket:
-            lines.extend(_render_finding(f, recon_map, severity_options))
-
-    if not individual and not chains and not leads_bucket and not appendix:
-        lines.append("_No findings recorded for this host._")
-        lines.append("")
-
-    if appendix:
-        lines.extend(_render_scanner_appendix(appendix))
+    opts = rs.ReportOptions(effort_ledger, quarantine_leads, gate_low_confidence_generic,
+                            generic_confidence_floor, gate_uncorroborated_catchall,
+                            scanner_overlap_appendix, severity_options)
+    routed = rs.route_findings(findings, opts)
+    recon_map = rs.reconstruct_evidence(routed, engagement_id, captured_principal)
+    lines = rs.headline_lines(host, generated_at, routed, suppressed_count)
+    lines.extend(rs.confirmed_lines(routed.confirmed, recon_map, severity_options))
+    lines.extend(rs.tool_reported_lines(routed.tool_reported, recon_map, severity_options))
+    lines.extend(rs.unconfirmed_lines(routed.unconfirmed, recon_map, severity_options))
+    lines.extend(rs.chain_lines(routed.chains))
+    lines.extend(rs.leads_lines(routed.leads_bucket, recon_map, severity_options))
+    lines.extend(rs.closing_lines(routed, tested_clean) + rs.gap_feedback_lines(gap_feedback))
 
     # Include metadata/headlines and chain sections in the shared export policy.
     return security.sanitize_text("\n".join(lines))
 
 
-# HU-8: the export tag (issue `report_section`, SARIF `reportSection`) of an item
+# The export tag (issue `report_section`, SARIF `reportSection`) of an item
 # the report moves to its scanner-equivalent appendix.
 SCANNER_APPENDIX_SECTION = "scanner_overlap_appendix"
 
 
 def _routes_to_scanner_appendix(raw: dict) -> bool:
-    """HU-8: scanner_overlap.routes_to_appendix for a store row. A confirmed CORS
+    """scanner_overlap.routes_to_appendix for a store row. A confirmed CORS
     row with a case also reads its confirmed proofs' observed_result, where the
     CORS leg records a credentialed grant when the row kept the agent's evidence."""
     from harness import scanner_overlap
@@ -718,7 +447,7 @@ def _routes_to_scanner_appendix(raw: dict) -> bool:
             from harness import store
             proof_texts = [p.get("observed_result") or "" for p in store.proofs_for_case(raw["case_id"])
                            if p.get("verdict") == "confirmed"]
-        except Exception:
+        except Exception:  # boundary: report enrichment; no proof text shown
             proof_texts = []
     return scanner_overlap.routes_to_appendix(raw, proof_texts)
 
@@ -727,7 +456,7 @@ _SCANNER_APPENDIX_LIST_CAP = 100
 
 
 def _render_scanner_appendix(appendix: list[ReportFinding]) -> list[str]:
-    """HU-8: per-class counts plus one compact line per collapsed item."""
+    """Per-class counts plus one compact line per collapsed item."""
     from harness import issues, scanner_overlap
     by_class: dict[str, list[ReportFinding]] = {}
     for f in appendix:
@@ -765,13 +494,13 @@ _STATE_BADGE = {
     "CONFIRMED": "✅ CONFIRMED",
     # SUSPECTED: a still-open hypothesis (no leg, or a not-yet-live-verified
     # leg). LEAD: a reliable check had its shot and the finding did not hold --
-    # refuted by a held control, or left untested (EFF-5 splits these). Both are
+    # refuted by a held control, or left untested (LEAD_REASONS splits these). Both are
     # unconfirmed, but they are not the same thing to an analyst deciding what to
-    # look at first (W-7).
+    # look at first.
     "SUSPECTED": "❓ SUSPECTED (unconfirmed)",
     "LEAD": "🔻 LEAD (demoted, unconfirmed)",
 }
-# EFF-5: a LEAD reads by its reason -- a refuted finding (a held negative control
+# A LEAD reads by its reason -- a refuted finding (a held negative control
 # said no) is not an untested one (no leg ran a held negative for this case).
 _LEAD_BADGE = {
     "refuted": "🔻 LEAD -- refuted (a held negative control did not reproduce it)",
@@ -786,8 +515,8 @@ _LEAD_REASON_WORDS = (("refuted", "refuted by a held negative control"),
 
 
 def _lifecycle_line(findings: "list[ReportFinding]") -> str:
-    """The headline's lifecycle totals, LEAD split by reason (EFF-5)."""
-    from harness.confirmation_gate import lifecycle_counts
+    """The headline's lifecycle totals, LEAD split by reason."""
+    from harness.finding_lifecycle import lifecycle_counts
     counts = lifecycle_counts([{"lifecycle_state": f.lifecycle_state, "lead_reason": f.lead_reason,
                                 "confirmed": f.confirmed} for f in findings])
     by_reason = counts["lead_by_reason"]
@@ -798,7 +527,7 @@ def _lifecycle_line(findings: "list[ReportFinding]") -> str:
 
 
 def _units_line(records: list[dict], confirmed: list[dict]) -> str:
-    """The headline's three counts, each with its unit (EFF-3, issues.ISSUE_UNITS):
+    """The headline's three counts, each with its unit (issues.ISSUE_UNITS):
     records, issue_key groups and root_cause_key groups, before any section routing
     or duplicate collapse, plus the root causes a confirmed record shows."""
     from harness.issues import count_units
@@ -820,11 +549,10 @@ _VERIFICATION_BADGE = {
 
 def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None,
                     severity_options=None) -> list[str]:
-    # R03: this Markdown path did not share issues.py's redaction (redact/
-    # redact_url) with the structured issue-export path -- a captured
-    # ?token=... query string or an Authorization/Cookie-shaped value quoted
-    # into evidence/summary/suggested_test survived here even though the
-    # separate JSON export already masked it. Redact at this render boundary
+    # The Markdown path applies the structured issue export's redaction
+    # (issues.redact/redact_url), so a captured ?token=... query string or an
+    # Authorization/Cookie-shaped value quoted into evidence/summary/
+    # suggested_test is masked here as it is in the JSON export. Redact at this render boundary
     # (not earlier in ReportFinding construction) so URL-based dedup/grouping
     # upstream still sees the real, unredacted URL.
     from harness import issues
@@ -833,14 +561,27 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     evidence = issues.redact(f.evidence)
     suggested_test = issues.redact(f.suggested_test)
 
-    lines = []
+    lines = _finding_status_lines(f, url)
+    lines.extend(_finding_duplicate_lines(f))
+    lines.extend(_finding_context_lines(f, severity_options))
+    lines.extend(_finding_body_lines(f, summary, evidence, suggested_test))
+    lines.extend(_finding_evidence_chain_lines(f, recon_map))
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+    return lines
+
+
+def _finding_status_lines(f: ReportFinding, url: str) -> list[str]:
+    """The heading and the status, evidence and score badges."""
+    lines: list[str] = []
     status = ("🧰 TOOL-REPORTED (not reproduced by the harness)" if f.tool_reported
               else _LEAD_BADGE.get(f.lead_reason) if f.lifecycle_state == "LEAD" and f.lead_reason
               else _STATE_BADGE.get(f.lifecycle_state, "❓ SUSPECTED (unconfirmed)"))
     verification = _VERIFICATION_BADGE.get(f.verification_state, "🧪 CANDIDATE")
     lines.append(f"### {f.vulnerability_class} -- {url}")
     lines.append("")
-    # EFF-4: the evidence tier leads; the model score trails and is never a probability.
+    # The evidence tier leads; the model score trails and is never a probability.
     lines.append(f"**Status:** {status} &nbsp;|&nbsp; **Evidence maturity:** {f.evidence_maturity}"
                  f"{' (provisional leg: fixture-verified only)' if f.confirmation_tier == 'provisional' else ''} "
                  f"&nbsp;|&nbsp; **Verification:** {verification} "
@@ -851,9 +592,16 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     if f.evidence_maturity == "unverified_no_leg":
         lines.append("_Unverified: no deterministic confirmation leg exists for this class. "
                      "Preserve the captured observation and verify manually; impact and model confidence do not prove it._")
+    return lines
+
+
+def _finding_duplicate_lines(f: ReportFinding) -> list[str]:
+    """The collapsed-duplicates line, by how the group was keyed."""
+    from harness import issues
+    lines: list[str] = []
     if f.duplicate_count > 1 and issues._route_independent_identity(
             {"validator": f.validator, "policy_fingerprint": f.policy_fingerprint}):
-        # AR-08b: one host trust policy proven on several routes.
+        # One host trust policy proven on several routes.
         lines.append(f"**Also observed on {f.duplicate_count - 1} other instance(s)** under the same "
                      f"{f.validator} policy -- collapsed into this one finding. Locations: "
                      + ", ".join(f"`{issues.redact_url(u)}`" for u in f.locations))
@@ -878,15 +626,21 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     elif f.duplicate_count > 1:
         lines.append(f"**Also observed on {f.duplicate_count - 1} other instance(s)** of this endpoint "
                      f"family (same class, different object id) -- collapsed into this one finding.")
-    # cwe-ids: the CWE of the harness's class reading of the label (issues.issue_class),
+    return lines
+
+
+def _finding_context_lines(f: ReportFinding, severity_options=None) -> list[str]:
+    """CWE, severity facts, OWASP category, captured auth contexts, member ids and the
+    basis note."""
+    from harness import cwe_ids, issues, severity_calibration
+    lines: list[str] = []
+    # The CWE of the harness's class reading of the label (issues.issue_class),
     # never a model-written CWE; an unmapped class shows none.
-    from harness import cwe_ids
     cwe = cwe_ids.cwe_for_class(issues.issue_class(f.vulnerability_class))
     if cwe is not None:
         lines.append(f"**CWE:** [{cwe.id}]({cwe.url}) {cwe.name}")
-    # cvss-calibration: harness facts only (severity_calibration); [] when off.
-    lines.extend(__import__("harness.severity_calibration", fromlist=["report_lines"]).report_lines(
-        vars(f), severity_options))
+    # Harness facts only (severity_calibration); [] when off.
+    lines.extend(severity_calibration.report_lines(vars(f), severity_options))
     if f.owasp_category:
         lines.append(f"**OWASP category:** {f.owasp_category}")
     if len(f.principals) > 1:
@@ -900,13 +654,19 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     basis_note = _basis_note(f.basis)
     if basis_note and f.basis != "derived":
         lines.append(f"> ⚠️ {basis_note}")
+    return lines
+
+
+def _finding_body_lines(f: ReportFinding, summary: str, evidence: str, suggested_test: str) -> list[str]:
+    """Description, evidence, reproduction, remediation and the reporter/issue/fingerprint lines."""
+    lines: list[str] = []
     lines.append("")
     lines.append(f"**Description:** {summary}")
     lines.append("")
     if evidence:
         lines.append("**Evidence:**")
         lines.append("```")
-        # R03: captured/model text inside a code fence must not be able to
+        # Captured/model text inside a code fence must not be able to
         # break OUT of that fence -- a literal ``` in evidence would close it
         # early and let the rest render as ordinary (attacker-influenced)
         # Markdown/HTML instead of a fenced block.
@@ -914,7 +674,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
         lines.append("```")
         lines.append("")
     # Weakness #5: keep the reproduction field ACTUAL reproduction, not remediation.
-    # HU-2 (c): the ledger's reproduction recipe when it recorded a send, else an
+    # The ledger's reproduction recipe when it recorded a send, else an
     # explicit "no reproducible request recorded" -- never a generic replay hint.
     from harness import leads
     lines.extend(leads.report_repro_lines(
@@ -933,12 +693,18 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     if f.fingerprint:
         lines.append(f"_Fingerprint: `{f.fingerprint[:16]}` -- use this to suppress if this is a "
                       f"false positive, so it doesn't resurface on a future scan of this host._")
-    # P0-1: the evidence ledger's audit-grade reconstruction of this exact
+    return lines
+
+
+def _finding_evidence_chain_lines(f: ReportFinding, recon_map: "dict[str, dict] | None") -> list[str]:
+    """The evidence-chain line, when the ledger has a chain for this finding."""
+    lines: list[str] = []
+    # The evidence ledger's audit-grade reconstruction of this exact
     # finding (what was sent, what came back, why it was concluded), when the
     # ledger actually has a chain for it. Best-effort/read-only -- a ledger
     # lookup failure never blocks the rest of the report.
     #
-    # RA-4: `recon_map` (built once, up front, in generate_markdown_report via
+    # `recon_map` (built once, up front, in generate_markdown_report via
     # evidence_ledger.reconstruct_persisted_many) replaces the per-finding
     # reconstruct_persisted call this used to make -- one fewer round of fresh
     # SQLite connections per finding. A finding_id the map doesn't have (batch
@@ -953,7 +719,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
                 recon = evidence_ledger.reconstruct_persisted(f.finding_id)
             if recon.get("event_count"):
                 verdict = "complete" if recon.get("complete") else "partial"
-                # P0-6/R10: state reproducibility honestly -- a recorded verdict is
+                # State reproducibility honestly -- a recorded verdict is
                 # not the same as an independently re-runnable request/response.
                 comp = recon.get("completeness") or {}
                 if comp.get("resolvable"):
@@ -964,17 +730,22 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
                 lines.append(f"_Evidence chain: `{f.finding_id}` ({verdict} verdict; {repro}; "
                               f"{recon['event_count']} recorded event(s)) -- reconstructable via "
                               f"the findings API without re-reading server logs._")
-        except Exception:
+        except Exception:  # boundary: report enrichment; no recon block
             pass
-    lines.append("")
-    lines.append("---")
-    lines.append("")
     return lines
+
+
+def _reporting(config: Any) -> "ReportingSettings":
+    """The typed reporting section: a dict is merged over config.yaml's values
+    and parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config).reporting
 
 
 def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None,
                              *, config: dict | None = None, engagement_id: str = "",
-                             captured_principal: str | None = None) -> str:
+                             captured_principal: str | None = None, preface: str = "",
+                             expect_evidence_digest: str | None = None) -> str:
     """
     Convenience entry point: pulls findings from store.py for the given
     host's URL. `effort_ledger`: optional, forwarded to
@@ -992,50 +763,98 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     passing one with the shipped defaults -- yields a byte-identical report.
     The gates only re-bucket a finding to "leads", never drop it, so an
     opt-in never loses recall.
+
+    The report opens with the UNSAFE MODE banner when an unsafe-mode run targeted
+    the host (unsafe_mode_banner), then `preface`, then the findings; the line
+    naming the traffic marker header its runs sent precedes the digest footer.
+
+    The report ends with the evidence digest it was written against
+    (evidence_bundle.digest_footer). `expect_evidence_digest` (e.g. read back with
+    evidence_bundle.recorded_digest from an earlier report) makes it refuse to
+    render, raising EvidenceChangedError, when the evidence has changed since.
     """
-    from harness import severity_calibration, store
+    from harness import evidence_bundle, severity_calibration, store
+    if expect_evidence_digest is not None:
+        evidence_bundle.check_evidence_unchanged(expect_evidence_digest)
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
     all_including_suppressed = store.all_host_findings(url, include_suppressed=True, engagement_id=engagement_id,
                                                      captured_principal=captured_principal, include_chains=True)
     suppressed_count = len(all_including_suppressed) - len(findings)
     host = store.host_of(url)
-    reporting = (config or {}).get("reporting") or {}
+    reporting = _reporting(config)
     report = generate_markdown_report(
         host, findings, effort_ledger=effort_ledger, suppressed_count=suppressed_count,
-        quarantine_leads=bool(reporting.get("quarantine_unverified_leads", False)),
-        gate_low_confidence_generic=bool(reporting.get("gate_low_confidence_generic", False)),
-        generic_confidence_floor=float(reporting.get("generic_confidence_floor", 0.5)),
-        gate_uncorroborated_catchall=bool(reporting.get("gate_uncorroborated_catchall", False)),
+        quarantine_leads=reporting.quarantine_unverified_leads,
+        gate_low_confidence_generic=reporting.gate_low_confidence_generic,
+        generic_confidence_floor=float(reporting.generic_confidence_floor),
+        gate_uncorroborated_catchall=reporting.gate_uncorroborated_catchall,
         engagement_id=engagement_id,
         captured_principal=captured_principal,
-        scanner_overlap_appendix=bool(reporting.get("scanner_overlap_appendix", False)),
+        scanner_overlap_appendix=reporting.scanner_overlap_appendix,
+        tested_clean=_tested_clean_for(host, findings),
+        gap_feedback=_gap_feedback_for(host, config),
         severity_options=severity_calibration.options_from_config(config),
     )
-    from harness import access_matrix, app_map, run_handoff
-    # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on. G1: the
+    from harness import access_matrix, app_map, lead_tiers, run_handoff, traffic_marker
+    # Each section is "" unless its report option is on. The UNSAFE MODE banner
+    # opens the report when any unsafe-mode run targeted this host ("" otherwise);
+    # the explored-leads section follows the findings only when leads were recorded. The
     # guardrail section is on by default (reporting.guardrail_section; text only).
-    return (report
-            + run_handoff.guardrail_report_section(host, config)
+    return (unsafe_mode_banner(host, config) + preface
+            + report
+            + lead_tiers.report_section(host, config)
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
+            + run_handoff.guardrail_report_section(host, config)
             + run_handoff.report_section(host, config)
-            + app_map.report_section(host, config=config, engagement_id=engagement_id))
+            + app_map.report_section(host, config=config, engagement_id=engagement_id)
+            + traffic_marker.report_line(config)
+            + evidence_bundle.digest_footer(evidence_bundle.current_evidence_digest()))
+
+
+def _gap_feedback_for(host: str, config: Any) -> dict | None:
+    """The newest run handoff's coverage gap feed for `host`, or None."""
+    from harness import run_handoff
+    try:
+        handoff = run_handoff.latest_for_host(host, run_handoff.output_dir_for(config)).get("handoff")
+    except Exception as exc:  # boundary: logged; the report renders without the section
+        log.warning("gap feedback for the report failed (%s)", type(exc).__name__)
+        return None
+    gap_feedback = (handoff or {}).get("coverage_gap_feedback")
+    return gap_feedback if isinstance(gap_feedback, dict) else None
+
+
+def _tested_clean_for(host: str, findings: list[dict]) -> list[dict]:
+    """The host's precise negatives from its stored proofs and coverage cells."""
+    from harness import report_negatives, store
+    cases = {f.get("case_id") for f in findings if f.get("case_id")}
+    return report_negatives.tested_clean_entries(
+        findings, {case: store.proofs_for_case(case) for case in cases}, store.coverage_report(host))
+
+
+def unsafe_mode_banner(host: str, config: Any = None) -> str:
+    """The red UNSAFE MODE banner for `host`'s report, naming each unsafe-mode
+    run's target, dates and operator; "" when no unsafe run targeted it. The
+    runs come from the unsafe-run index in runs.output_dir."""
+    from harness import config_model, unsafe_mode
+    output_dir = config_model.settings_from(config).runs.output_dir or Path(__file__).parent / "run-output"
+    return unsafe_mode.report_banner(unsafe_mode.runs_for_host(output_dir, host))
 
 
 def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
                    merges: dict[str, str] | None = None, severity_options=None) -> list[dict]:
     """Group store-shaped findings into stable issues and render each as a
-    reproducible, secret-free export (T06). This is the machine-readable
+    reproducible, secret-free export. This is the machine-readable
     counterpart to the Markdown report: it keeps EVERY affected case/instance
     (not just a winner + count) and links case/proof ids, so an issue exported
     from one run maps to the same issue id on a patched-fixture retest.
 
-    `merges` (P1.8), when given, applies operator-declared REVERSIBLE
+    `merges`, when given, applies operator-declared REVERSIBLE
     root-cause merges on top of the automatic grouping -- see
     issues.apply_merge_overrides. Omitted/empty -> unchanged automatic
     grouping, exactly as before this parameter existed.
 
-    `severity_options` (severity_calibration.Options, cvss-calibration): adds the CVSS
+    `severity_options` (severity_calibration.Options): adds the CVSS
     and calibration fields from each issue's best member. None adds nothing."""
     from harness import issues
     grouped = issues.group_findings_into_issues(findings)
@@ -1048,8 +867,8 @@ def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
     return exports
 
 
-def _demoted_by_reporting_gates(finding: dict, reporting: dict) -> bool:
-    """R07/RA-6: shared predicate factored out of generate_markdown_report's own
+def _demoted_by_reporting_gates(finding: dict, reporting) -> bool:
+    """Shared predicate factored out of generate_markdown_report's own
     leads-bucketing branch (see its `if quarantine_leads ... elif
     gate_low_confidence_generic ... elif gate_uncorroborated_catchall` chain
     above) -- True when `finding` is one the reporting.* surfacing gates would
@@ -1069,25 +888,25 @@ def _demoted_by_reporting_gates(finding: dict, reporting: dict) -> bool:
         should_quarantine_as_lead, is_low_confidence_generic_guess,
         is_uncorroborated_catchall_guess,
     )
-    if reporting.get("quarantine_unverified_leads") and should_quarantine_as_lead(finding):
+    if reporting.quarantine_unverified_leads and should_quarantine_as_lead(finding):
         return True
-    if reporting.get("gate_low_confidence_generic") and is_low_confidence_generic_guess(
-            finding, float(reporting.get("generic_confidence_floor", 0.5))):
+    if reporting.gate_low_confidence_generic and is_low_confidence_generic_guess(
+            finding, float(reporting.generic_confidence_floor)):
         return True
-    if reporting.get("gate_uncorroborated_catchall") and is_uncorroborated_catchall_guess(finding):
+    if reporting.gate_uncorroborated_catchall and is_uncorroborated_catchall_guess(finding):
         return True
     return False
 
 
 def export_issues_for_host(url: str, *, config: dict | None = None, engagement_id: str = "",
                           captured_principal: str | None = None) -> list[dict]:
-    """Convenience: pull a host's findings from store.py and return their T06 issue
+    """Convenience: pull a host's findings from store.py and return their issue
     exports, enriched with the FULL append-only proof-attempt history per case
     (store.proofs_for_case) -- so every attempt, including a patched-fixture retest,
-    is preserved with its own proof id and verdict (T06 history preservation).
-    Also applies any operator-declared merge overrides for this host (P1.8).
+    is preserved with its own proof id and verdict (proof history is preserved).
+    Also applies any operator-declared merge overrides for this host.
 
-    `config` (R07/RA-6): optional effective config. When supplied, applies the
+    `config`: optional effective config. When supplied, applies the
     SAME reporting.* surfacing gates generate_report_for_host honors on the
     Markdown report to THIS export -- a finding the operator's config would
     demote to the Markdown leads bucket is instead OMITTED from the returned
@@ -1099,13 +918,13 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     from harness import store
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
-    reporting = (config or {}).get("reporting") or {}
-    # HU-8: the Markdown report moves scanner-equivalent rows to its appendix
+    reporting = _reporting(config)
+    # The Markdown report moves scanner-equivalent rows to its appendix
     # before the lead gates; the export makes the same split. Appendix rows are
     # grouped on their own and tagged (report_section), so every issue sits
     # wholly in the section its rows sit in on the report.
     appendix_rows: list = []
-    if bool(reporting.get("scanner_overlap_appendix", False)):
+    if reporting.scanner_overlap_appendix:
         routed = [_routes_to_scanner_appendix(f) for f in findings]
         appendix_rows = [f for f, moved in zip(findings, routed) if moved]
         findings = [f for f, moved in zip(findings, routed) if not moved]
@@ -1124,8 +943,9 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
                 proofs_by_case[cid] = attempts
     # Legacy host-wide overrides have no engagement authority.
     merges = store.all_issue_merges(store.host_of(url)) if not engagement_id else {}
-    from harness import writeups   # HU-6: no-op unless writeups.export_markdown is on
-    options = __import__("harness.severity_calibration", fromlist=["x"]).options_from_config(config)
+    from harness import writeups   # no-op unless writeups.export_markdown is on
+    from harness import severity_calibration
+    options = severity_calibration.options_from_config(config)
     exports = issue_exports(findings, proofs_by_case=proofs_by_case, merges=merges, severity_options=options)
     if appendix_rows:
         from harness import scanner_overlap

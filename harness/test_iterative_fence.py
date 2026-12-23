@@ -46,7 +46,7 @@ class _Resp:
 
 
 class _NoFence:
-    """The pre-batch behaviour: nothing wrapped, nothing neutralised."""
+    """The behaviour without a fence: nothing wrapped, nothing neutralised."""
     marker = "(no fence)"
 
     def wrap(self, text):

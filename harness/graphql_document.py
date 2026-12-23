@@ -385,7 +385,7 @@ class _Parser:
     def selection_set(self) -> list:
         self.nest()
         self.take("punct", "{")
-        out = []
+        out: list = []
         while not self.peek("punct", "}"):
             if self.peek("spread"):
                 self.take("spread")

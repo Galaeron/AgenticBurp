@@ -1,0 +1,267 @@
+# The harness import layers, lowest first. tools/import_rules.py checks that a module
+# imports only modules of its own layer or a lower one (tests and test fixtures exempt).
+# Each upward import that existed when the map was written is listed in
+# tools/import_rules_allowed.txt; a new one fails.
+#
+# A line is a module name or an fnmatch pattern (`*` also matches dots). A module's layer
+# is the one of its exact-name line if it has one, else of its longest matching pattern.
+# Every harness module must land in a layer: a new module that no pattern matches fails
+# the check until it is given a line here.
+
+[foundation]
+# Pure data, rules and records: standard library and each other only.
+harness.confidential_info_detector
+harness
+harness.address_ranges
+harness.api_models
+harness.api_surface_data
+harness.api_surface_sensitive
+harness.audit_allowlist
+harness.audit_logger
+harness.cache
+harness.cloud_redaction
+harness.cancel_guard
+harness.categories
+harness.config_*
+harness.control_outcome
+harness.coverage_manifest
+harness.coverage_model*
+harness.coverage_summary
+harness.effort
+harness.engagement_terms
+harness.error_disclosure
+harness.events*
+harness.evidence
+harness.evidence_audit
+harness.evidence_redaction
+harness.proof_assessment
+harness.exchange_text
+harness.finding_lifecycle
+harness.finding_triage
+harness.flow_kinds
+harness.global_throttle
+harness.host_dep_dedup
+harness.identity*
+harness.js_endpoint_extractor
+harness.lock_preflight
+harness.model_activity
+harness.models
+harness.naming
+harness.objective_profiles
+harness.openapi_ingest
+harness.ownership_declarations
+harness.path_keys
+harness.payload_library
+harness.plane_verdict
+harness.principals
+harness.prompt_validator
+harness.prompts
+harness.protected_routes
+harness.replay_dedupe
+harness.rate_limiter
+harness.read_bodies
+harness.retry_policy
+harness.risk_allocator
+harness.route_globs
+harness.route_templates
+harness.run_observations
+harness.scope_lock
+harness.security
+harness.source_identity
+harness.task_graph
+harness.telemetry
+harness.trust_fields
+harness.unsafe_mode
+harness.upload_files
+harness.volatile_params
+harness.workflow_steps
+harness.wstg_ids
+harness.view_links
+harness.click_candidates
+harness.cvss
+harness.cvss_profiles
+harness.cwe_ids
+harness.graphql_document
+harness.guardrails
+harness.intermediary_block
+harness.js_call_parser
+harness.policy_refusal
+harness.source_maps
+harness.saml_surface
+harness.target_cookies
+
+[model_io]
+# The model clients: local and remote providers, their guards and prompt fitting.
+harness.activity_feed
+harness.anthropic_provider
+harness.circuit_breaker
+harness.llm_provider
+harness.model_egress
+harness.ollama_client*
+harness.openai_provider
+harness.prompt_budget
+harness.run_inference
+harness.llm_recorder
+
+[state]
+# Durable and run-shared state: the store, the engagement spine, the evidence ledger.
+harness.access_matrix
+harness.application_semantic_model
+# The persisted client-route map the engagement holds (it imports foundation and state only).
+harness.client_routes
+harness.confirmation_gate
+harness.data_maintenance
+harness.engagement
+harness.engagement_policy
+harness.evidence_ledger
+harness.evidence_bundle
+harness.job_status
+harness.knowledge
+harness.run_journal
+harness.self_ownership
+harness.store*
+
+[run]
+# The run's policy executor and every way it reaches the target.
+harness.tool_artifacts
+harness.adaptive_pacing
+harness.browser_driver*
+harness.egress_proxy
+harness.ffuf_runner
+harness.resource_governor
+harness.run_changes
+harness.run_context*
+harness.run_queue
+harness.run_tokens
+harness.runtime_provenance
+harness.safety_gate
+harness.safety_proxy_addon
+harness.session_freshness
+harness.target_errors
+harness.target_request_policy
+harness.tls_policy
+harness.tool_proxy
+harness.tool_runner
+harness.tool_runner_sandbox
+harness.tool_runner_tags
+harness.tool_runner_tree
+harness.traffic_marker
+harness.transport_inventory
+harness.wire_*
+harness.transport_burst
+harness.transport_politeness
+
+[discovery]
+# Finding the application's surface: crawls, probes, captures.
+harness.api_surface_*
+harness.burp_sitemap
+harness.crawler
+harness.discovery_seeds
+harness.credential_endpoint_detector
+harness.driver_capture
+harness.feature_workflow
+harness.form_capture
+harness.missing_auth_probe
+harness.role_crawl
+harness.route_feed
+harness.scope_discovery
+harness.spa_navigation
+harness.workflow_engine
+harness.js_api_harvest
+
+[detection]
+# Judging the target: validators, agents, gates and the analysis passes.
+harness.access_control_gate
+harness.active_verification
+harness.advisory_snapshot
+harness.agent_families
+harness.agent_manager
+harness.agents
+harness.agents.*
+harness.allocation_prioritizer
+harness.analysis_pipeline
+harness.business_context_agent
+harness.collaborator
+harness.coordinator
+# Shape predicates over an exchange; each reads its validator's own detector at call time.
+harness.exchange_shapes
+harness.fast_path
+harness.feature_projection
+harness.github_advisories
+harness.header_noise_gate
+harness.iterative_*
+harness.kev_check
+harness.leg_self_test
+harness.negative_controls
+harness.oracle_framework
+harness.package_registry_checks
+harness.passive_inference
+harness.planner
+harness.plane_*
+harness.scanner_overlap
+harness.second_order
+harness.secret_disclosure
+harness.sqlmap_targeting
+harness.surface_prioritizer
+harness.tool_catalog
+harness.validators
+harness.validators.*
+
+[orchestration]
+# Running an engagement end to end, and what it reports.
+harness.sarif_adapter
+harness.app_map
+harness.arrival_dedupe
+harness.assessment_health
+harness.attribution
+harness.chain_linker
+harness.chaining
+harness.coverage_tracker*
+harness.engagement_builder
+harness.execution_registry
+harness.experiment*
+harness.instrumentation
+harness.issue_retest
+harness.issues
+harness.lead_proof
+harness.lead_tiers
+harness.leads
+harness.objective_completion
+harness.orchestrator*
+harness.pattern_memory
+harness.pivot_memory
+harness.plan_dispatch
+harness.report_generator
+harness.report_negatives
+harness.report_sections
+harness.run_handoff
+harness.run_manifest
+harness.traffic_marker_check
+harness.unsafe_agent*
+harness.worklist_investigator
+harness.writeups
+harness.late_hours
+harness.severity_calibration
+
+[surface]
+# The HTTP server, its routes and its published contract.
+harness.api_contract
+harness.server*
+
+[tooling]
+# Developer and CI entry points and test support: nothing imports them.
+harness.data_maintenance_cli
+harness.chain_stage_patch
+harness.config_settings_gen
+harness.coverage_evidence_case
+harness.suite
+harness.supply_chain
+harness.verification_snapshot
+
+[named cycles]
+# Cycles kept on purpose (tools/import_rules.py leaves them out of the cycle numbers
+# while their members match exactly): members, " -- ", why a cut costs more than it gives.
+config_model config_schema engagement_terms ownership_declarations protected_routes unsafe_mode -- each sibling takes typed settings, a LoadedConfig or a config dict, and a dict is built by config_model.build_config, whose config_schema.validate_config runs these siblings' own config checks: a cut makes every caller resolve the dict first
+experiment experiment_browser experiment_cross_account experiment_loop -- the step modules read experiment's names through the module at call time (ex.X) so a test patch of harness.experiment.X reaches every step, and experiment dispatches to them; a cut moves every such patch to the step modules
+run_context run_context_requests run_context_send session_freshness transport_burst -- run_context_send holds the send steps and transport_burst the burst both of the transport's, and CaseRun (run_context_requests) builds the run's TargetTransport over its case view at call time, the one local facade import test_runtime_split_facade allows; moving CaseRun into run_context would take it to the 1200-line module ceiling
+report_generator report_sections -- the section steps read report_generator's renderer and helpers through the module at call time so a patch of harness.report_generator.X reaches every section, and generate_markdown_report drives the steps; a cut moves the driver (20 importing modules) or the renderer out of report_generator, and merged they pass the 1200-line ceiling

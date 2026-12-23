@@ -19,7 +19,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from harness import confirmation_gate, global_throttle
+from harness import confirmation_gate, finding_triage, global_throttle
 from harness import graphql_document as gql
 from harness.models import AgentReport, Finding, HttpExchange, ValidationReport
 from harness.orchestrator import Orchestrator
@@ -364,15 +364,15 @@ class ProvisionalTierTests(_OwnerBase):
     """Owner question 26."""
 
     def test_leg_tier_is_per_leg(self):
-        lt = confirmation_gate.leg_tier
+        lt = finding_triage.leg_tier
         self.assertEqual(lt("idor"), "live")
         self.assertEqual(lt("idor", leg="graphql_authz"), "provisional")
         self.assertEqual(lt("idor", leg="cross_identity"), "live")         # negative control
         self.assertEqual(lt("xss", leg="graphql_authz"), "provisional")
         self.assertEqual(lt("info", leg="graphql_authz"), "none")
-        promoted = confirmation_gate.LIVE_VERIFIED_MARKERS | {"graphql_authz"}
+        promoted = finding_triage.LIVE_VERIFIED_MARKERS | {"graphql_authz"}
         self.assertEqual(lt("idor", promoted, leg="graphql_authz"), "live")
-        triage = confirmation_gate.finding_triage
+        triage = finding_triage.finding_triage
         self.assertEqual(triage({"confirmed": True, "vulnerability_class": "idor",
                                  "confirmed_by_leg": "graphql_authz"})["confirmation_tier"],
                          "provisional")
@@ -389,7 +389,7 @@ class ProvisionalTierTests(_OwnerBase):
         self.assertTrue(f.confirmed)
         self.assertEqual(f.confirmed_by_leg, "graphql_authz")
         self.assertEqual(f.evidence_maturity, "confirmed")
-        self.assertEqual(confirmation_gate.finding_triage(f)["confirmation_tier"], "provisional")
+        self.assertEqual(finding_triage.finding_triage(f)["confirmation_tier"], "provisional")
         from harness import report_generator
         row = report_generator._from_store_dict(
             {"vulnerability_class": "idor", "confirmed": True, "validator": "graphql_authz",

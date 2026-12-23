@@ -1,19 +1,15 @@
-"""Benign HTTP caller controls for R02; no provider or target network calls.
+"""Benign HTTP caller controls for claim/proof pairing; no provider or target network calls.
 
 The endpoint boundary uses a fake passive orchestrator and real temporary
 SQLite persistence. This is not Java integration or inference validation.
 The separate Java caller tests require a real JDK/Gradle execution.
 """
-import importlib.util
-import io
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import yaml
 from fastapi.testclient import TestClient
 from harness import store
 from harness.models import AnalysisResponse, Finding
@@ -22,6 +18,9 @@ from harness.models import AnalysisResponse, Finding
 class FakePassiveOrchestrator:
     def __init__(self, config, **kwargs):
         self.calls = 0
+        from harness.config_model import build_config
+        loaded = build_config(config)
+        self.config, self.settings = loaded.data, loaded.typed
         self.coordinator_model = "synthetic-provider"
         self.agent_manager = SimpleNamespace(get_enabled_agents=lambda: ["synthetic-passive"], agents={})
         async def synthetic_health():
@@ -47,26 +46,19 @@ class PairingCallerTests(unittest.TestCase):
         db_patch = patch.object(store, "_DB_PATH", Path(self.tmp.name) / "synthetic.db")
         db_patch.start()
         self.addCleanup(db_patch.stop)
-        config = {"server": {"host": "127.0.0.1", "auth_token": "synthetic-r02-token",
-                             "require_read_auth": True}}
-        original_open = open
-
-        def synthetic_config(file, *args, **kwargs):
-            if Path(file).name in {"config.yaml", "config.local.yaml"}:
-                return io.StringIO(yaml.safe_dump(config))
-            return original_open(file, *args, **kwargs)
-
-        # Avoid constructing providers, using local overrides, or writing the
-        # live ephemeral-token lockfile when loading the real route module.
-        name = "harness._r02_test_server"
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("server.py"))
-        self.server = importlib.util.module_from_spec(spec)
-        sys.modules[name] = self.server
-        self.addCleanup(lambda: sys.modules.pop(name, None))
-        with patch("builtins.open", side_effect=synthetic_config), \
-                patch("harness.orchestrator.Orchestrator", FakePassiveOrchestrator):
-            spec.loader.exec_module(self.server)
-        self.client = TestClient(self.server.app, base_url="http://localhost")
+        # create_app() with the shipped config plus an operator token, a fake
+        # passive orchestrator and no lockfile publication: no providers, no local
+        # overrides, no live ephemeral-token lockfile.
+        from harness import config_model, server
+        config = config_model.load_config(local_path=Path(self.tmp.name) / "absent.yaml").data
+        config_model.deep_merge(config, {"server": {"host": "127.0.0.1", "auth_token": "synthetic-r02-token"}})
+        app = server.create_app(config, orchestrator=FakePassiveOrchestrator(config),
+                                publish_token=lambda token: False)
+        self.srv = app.state.harness_server
+        # The app's HarnessServer (tests reusing this fixture read and patch
+        # self.server.orchestrator, ._job_store, ._INVESTIGATE_JOBS, ...).
+        self.server = self.srv
+        self.client = TestClient(app, base_url="http://localhost")
         self.addCleanup(self.client.close)
         self.auth = {"Authorization": "Bearer synthetic-r02-token"}
         self.request = {"exchange": {"url": "https://captured.example/ordinary",
@@ -83,12 +75,12 @@ class PairingCallerTests(unittest.TestCase):
         paired = self.client.get("/pairing/check", headers=self.auth)
         self.assertEqual(paired.status_code, 200)
         self.assertEqual(paired.json(), {"status": "authenticated"})
-        self.assertEqual(self.server.orchestrator.calls, 0)
+        self.assertEqual(self.srv.orchestrator.calls, 0)
 
     def test_authenticated_analyze_persists_and_authenticated_report_reads(self):
         accepted = self.client.post("/analyze", json=self.request, headers=self.auth)
         self.assertEqual(accepted.status_code, 200)
-        self.assertEqual(self.server.orchestrator.calls, 1)
+        self.assertEqual(self.srv.orchestrator.calls, 1)
         engagement_id = accepted.json()["engagement_id"]
         self.assertEqual(engagement_id, "", "unnamed analysis uses shared site history")
         stored = store.all_host_findings(self.request["exchange"]["url"], engagement_id=engagement_id)
@@ -105,18 +97,18 @@ class PairingCallerTests(unittest.TestCase):
         for headers in ({}, {"Authorization": "Bearer synthetic-wrong-token"}):
             self.assertEqual(self.client.post("/analyze", json=self.request,
                                               headers=headers).status_code, 401)
-        self.server._BEARER_TOKEN = "synthetic-restarted-token"
+        self.srv._BEARER_TOKEN = "synthetic-restarted-token"
         self.assertEqual(self.client.get("/pairing/check", headers=self.auth).status_code, 401)
         self.assertEqual(self.client.post("/analyze", json=self.request,
                                           headers=self.auth).status_code, 401)
-        self.assertEqual(self.server.orchestrator.calls, 0)
+        self.assertEqual(self.srv.orchestrator.calls, 0)
         self.assertEqual(store.all_host_findings(self.request["exchange"]["url"]), [])
         reconnect = {"Authorization": "Bearer synthetic-restarted-token"}
         self.assertEqual(self.client.get("/pairing/check", headers=reconnect).status_code, 200)
 
     def test_ephemeral_effective_token_also_pairs(self):
-        self.server._BEARER_TOKEN = None
-        self.server._EPHEMERAL_TOKEN = "synthetic-ephemeral-token"
+        self.srv._BEARER_TOKEN = None
+        self.srv._EPHEMERAL_TOKEN = "synthetic-ephemeral-token"
         self.assertEqual(self.client.get("/pairing/check", headers=self.auth).status_code, 401)
         accepted = self.client.get("/pairing/check", headers={
             "Authorization": "Bearer synthetic-ephemeral-token"})
@@ -127,7 +119,7 @@ class PairingCallerTests(unittest.TestCase):
         self.assertEqual(self.client.get("/pairing/check", headers=headers).status_code, 403)
         self.assertEqual(self.client.post("/analyze", json=self.request,
                                           headers=headers).status_code, 403)
-        self.assertEqual(self.server.orchestrator.calls, 0)
+        self.assertEqual(self.srv.orchestrator.calls, 0)
 
 
 if __name__ == "__main__":

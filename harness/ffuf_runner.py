@@ -22,7 +22,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from harness import tool_runner
-from harness.api_surface_discovery import Route
+from harness.api_surface_data import Route
 
 logger = logging.getLogger(__name__)
 
@@ -114,8 +114,10 @@ def ffuf_available(image: str = DEFAULT_IMAGE) -> tuple[bool, str]:
 def build_args(target_url: str, *, wordlist: str = DEFAULT_WORDLIST,
                threads: int = DEFAULT_THREADS, headers: dict[str, str] | None = None,
                match_codes: str = "all", filter_codes: str = "404",
-               auto_calibrate: bool = True, filter_size: int | None = None) -> list[str]:
+               auto_calibrate: bool = True, filter_size: int | None = None,
+               marker=None) -> list[str]:
     """Build the ffuf argument list.  Pure -- no side effects, testable.
+    `marker` (traffic_marker.Marker) is sent as one more -H, after `headers`.
 
     `filter_size` is the byte length of the target's soft-404 answer as the
     harness's own calibration measured it (SurfaceDiscovery): passed as -fs so
@@ -134,7 +136,7 @@ def build_args(target_url: str, *, wordlist: str = DEFAULT_WORDLIST,
         args.append("-ac")
     if filter_size is not None:
         args.extend(["-fs", str(int(filter_size))])
-    for name, value in (headers or {}).items():
+    for name, value in (marker.apply(dict(headers or {})) if marker else headers or {}).items():
         args.extend(["-H", f"{name}: {value}"])
     return args
 
@@ -206,26 +208,31 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
              headers: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT,
              match_codes: str = "all", filter_codes: str = "404",
              auto_calibrate: bool = True, cancel=None, filter_size: int | None = None,
-             egress=None, require_digest: bool = False) -> FfufResult:
+             egress=None, require_digest: bool = False, marker=None) -> FfufResult:
     """Run ffuf in a container and return parsed routes.  Synchronous (blocks).
-    I05-C: `cancel` stops a running container (see tool_runner.run). SC-9: the run
+    `cancel` stops a running container (see tool_runner.run). The run
     goes through a ToolBroker, so an unboundable image/timeout launches nothing.
     An `egress` policy is enforced (fail closed), as for the proxied sqlmap run.
-    With `require_digest` an image not pinned by digest launches nothing."""
+    With `require_digest` an image not pinned by digest launches nothing.
+    `marker` defaults to the traffic marker of the run bound to this context."""
+    from harness import traffic_marker
+    if marker is None:
+        marker = traffic_marker.for_tool(None)
     args = build_args(target_url, wordlist=wordlist, threads=threads,
                       headers=headers, match_codes=match_codes,
                       filter_codes=filter_codes, auto_calibrate=auto_calibrate,
-                      filter_size=filter_size)
+                      filter_size=filter_size, marker=marker)
     try:
         broker = tool_runner.ToolBroker(image=image, timeout=timeout, egress=egress,
                                         enforce_egress=egress is not None,
-                                        require_digest=require_digest)
-        rc, stdout, stderr = broker.run(args, cancel=cancel)
+                                        require_digest=require_digest,
+                                        category="content_discovery", phase="scanning")
+        rc, stdout, stderr = broker.run(args, cancel=cancel, target_url=target_url)
     except tool_runner.ToolCleanupFailed:
         raise   # a container that may still run is not an ordinary ffuf error
     except subprocess.TimeoutExpired as e:
         return _timed_out_result(e, timeout)
-    except Exception as e:
+    except Exception as e:  # boundary: error returned in FfufResult.error
         return FfufResult(error=f"ffuf container failed: {e}")
 
     result = FfufResult(raw_stdout=stdout, raw_stderr=stderr, returncode=rc)
@@ -270,7 +277,7 @@ async def ffuf_discover(target_url: str, *, image: str = DEFAULT_IMAGE,
                         wordlist: str = DEFAULT_WORDLIST,
                         require_digest: bool = False) -> FfufResult:
     """Async wrapper: run ffuf in a thread so it doesn't block the event loop.
-    I05-C: if the awaiting task is cancelled, the container is stopped and removed
+    If the awaiting task is cancelled, the container is stopped and removed
     before the cancellation propagates."""
     extra = {} if filter_size is None and egress is None else {
         "filter_size": filter_size, "egress": egress}

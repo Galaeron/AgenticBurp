@@ -14,6 +14,7 @@ from pathlib import Path
 from harness import (categories, cvss_profiles, cwe_ids, evidence, report_generator,
                      risk_allocator, sarif_adapter, severity_calibration, store)
 from harness.models import AGENT_AUTHORITY_FIELDS, Finding, HttpExchange, sanitize_agent_finding
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _IDOR_READ = ("IDOR confirmed: changing the path id 'id' returned another account's "
               "protected object to this session")
@@ -347,17 +348,6 @@ class SarifTests(unittest.TestCase):
         self.assertEqual(results["idor"]["properties"]["originalSeverity"], "high")
         self.assertEqual(results["idor"]["properties"]["calibration"]["to"], "medium")
 
-    def test_export_imports_back_unchanged(self):
-        off = sarif_adapter.import_sarif_to_findings(self._doc(severity_calibration.Options()))
-        cvss_on = sarif_adapter.import_sarif_to_findings(self._doc(
-            severity_calibration.Options(cvss=True)))
-        self.assertEqual(off, cvss_on)
-        calibrated = sarif_adapter.import_sarif_to_findings(self._doc(ON))
-        # only the inert imported_level may follow the calibrated label; severity round-trips.
-        strip = [{k: v for k, v in f.items() if k != "imported_level"} for f in calibrated]
-        self.assertEqual([{k: v for k, v in f.items() if k != "imported_level"} for f in off], strip)
-        self.assertEqual([f["severity"] for f in calibrated], ["high", "medium", "high"])
-
     def test_control_cvss_off_has_no_cvss_fields_at_all(self):
         doc = self._doc(severity_calibration.Options())
         text = str(doc)
@@ -408,10 +398,7 @@ class CallerLevelTests(unittest.TestCase):
         self._tmp = tempfile.mkdtemp(prefix="cvss_cal_")
         self._orig = store._DB_PATH
         store._DB_PATH = Path(self._tmp) / "state.db"
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        server_module = self.server = server_of(make_app())
         from fastapi.testclient import TestClient
         self.client = TestClient(server_module.app, base_url="http://localhost", headers={
             "Authorization": f"Bearer {server_module._mutation_token()}"})

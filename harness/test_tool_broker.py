@@ -1,8 +1,8 @@
-"""SC-9: the per-tool bounded execution broker, driven through its callers.
+"""The per-tool bounded execution broker, driven through its callers.
 
 Every run uses the real launch path (ToolBroker.run -> tool_runner.run ->
 run_process) with the docker CLI swapped, inside subprocess.Popen, for the
-harmless I05-C worker: it logs its PID, starts one child and sleeps, and never
+harmless cancellation worker: it logs its PID, starts one child and sleeps, and never
 touches the network. A fake docker CLI records `docker rm -f <name>`. Nothing
 runs docker. Temp files stay inside the repository tree.
 
@@ -33,7 +33,7 @@ _DIGEST = "sha256:" + "ab" * 32
 
 
 class _BrokerFixture(_ToolFixture):
-    """The I05-C fixture, with its temp dir inside the repo (not %TEMP%)."""
+    """The cancellation fixture, with its temp dir inside the repo (not %TEMP%)."""
 
     def setUp(self):
         _REPO_TMP.mkdir(parents=True, exist_ok=True)
@@ -270,7 +270,7 @@ class BrokerFaultInjectionTests(_BrokerFixture, unittest.TestCase):
     """With each cleanup removed, the lifecycle checks above must fail."""
 
     def test_no_tree_cleanup_on_cancel_is_detected(self):
-        with patch.object(tool_runner, "_OwnedTree", _root_only_tree()):
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
             box = self.cancel_mid_run(tool_runner.ToolBroker(image=_IMAGE, timeout=60))
         with self.assertRaises(AssertionError):
             self.assert_cancel_cleaned(box)
@@ -283,15 +283,15 @@ class BrokerFaultInjectionTests(_BrokerFixture, unittest.TestCase):
             self.assert_cancel_cleaned(box)
 
     def test_no_tree_cleanup_on_timeout_is_detected(self):
-        with patch.object(tool_runner, "_OwnedTree", _root_only_tree()):
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
             box = self.timeout_run(tool_runner.ToolBroker(image=_IMAGE, timeout=2))
         with self.assertRaises(AssertionError):
             self.assert_timeout_cleaned(box)
 
     def test_no_output_cap_is_detected(self):
         cap = 64 * 1024
-        real_sink = tool_runner._BoundedSink
-        with patch.object(tool_runner, "_BoundedSink", lambda limit: real_sink(1 << 40)):
+        real_sink = tool_runner.BoundedSink
+        with patch.object(tool_runner, "BoundedSink", lambda limit: real_sink(1 << 40)):
             out, receipt = self.capped_run(cap)
         with self.assertRaises(AssertionError):
             self.assert_capped(out, receipt, cap)

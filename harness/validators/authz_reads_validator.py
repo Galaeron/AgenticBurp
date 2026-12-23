@@ -57,6 +57,7 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import guardrails, scope_lock
@@ -64,6 +65,7 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .authz_id_variants import account_ids, endpoint_budget, settings as _settings
 from .base import ValidationResult, Validator
+from .readiness import Refusal
 
 NAME = "authz_reads"
 HEADER_CLASS = "header_identity_trust"
@@ -96,7 +98,7 @@ def _json(text):
 
 def candidate_shape(exchange: HttpExchange) -> str:
     """"" when the capture is a read this leg can test, else why not."""
-    from harness.self_ownership import is_self_read
+    from harness.path_keys import is_self_read
     if (exchange.method or "GET").upper() != "GET":
         return "the read-only authorization checks run on a captured GET only"
     if is_self_read(exchange.url):
@@ -163,7 +165,7 @@ def _record_keys(parent: str, record: dict) -> set:
 
 
 def _exposed(body) -> set:
-    from .api_security_validator import exposure_fields
+    from .api_security_exposure import exposure_fields
     import re
     return {re.sub(r"\[\d+\]", "[]", p) for p in exposure_fields(body or "")}
 
@@ -175,6 +177,17 @@ class AuthzReadsValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
 
+    takes_ownership = True
+
+    @classmethod
+    def readiness(cls, q):
+        why = candidate_shape(q.exchange)
+        if why:
+            return Refusal("unsupported", "unsupported_boundary", why)
+        q.mechanism = "authz_reads." + {"AV-ATHZ-FILTER-01": "owner_filters",
+                                        "AV-ATHZ-EXPAND-01": "expansion"}.get(q.check_id, "header_identity")
+        return None
+
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0, config: dict | None = None,
                  ownership=None, run_context=None):
         self.allowed_hosts = list(allowed_hosts or [])
@@ -182,6 +195,7 @@ class AuthzReadsValidator(Validator):
         self.settings = dict(config or _settings({}))
         self.ownership = ownership
         self.run_context = run_context
+        self._case = ""
         # (run, origin, templated path, checks) already attempted; shared by the
         # registry's per-dispatch copies, so each endpoint is tested once per run.
         self._attempted: set = set()
@@ -193,7 +207,7 @@ class AuthzReadsValidator(Validator):
         return (Validator.applies(self, finding, exchange)
                 or access_control_gate._is_access_control_class(finding.vulnerability_class))
 
-    def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
+    def claims_class(self, finding: Finding, exchange: Any = None) -> bool:
         # Its idor and exposure proofs bind through mechanism_classes or are filed apart.
         return Validator.applies(self, finding, exchange)
 
@@ -201,8 +215,8 @@ class AuthzReadsValidator(Validator):
         cfg = self.settings
         row = ROW_CHECKS.get((finding.vulnerability_class or "").strip().lower())
         if row is not None:
-            wanted = (row,)
-        elif Validator.applies(self, finding, None) and finding.vulnerability_class.lower() != NAME:
+            wanted: tuple[str, ...] = (row,)
+        elif self.claims_class(finding) and finding.vulnerability_class.lower() != NAME:
             wanted = ("header_identity",)
         else:
             wanted = ("header_identity", "owner_filters", "expansion")
@@ -212,7 +226,7 @@ class AuthzReadsValidator(Validator):
     def _result(self, status, summary, *, cls=HEADER_CLASS, evidence="", raw=None,
                 confidence=0.0, limitation="", control="", proves=()):
         return ValidationResult(
-            self.name, status, cls, confidence=confidence, confirmed=status == "confirmed",
+            self.name, status, cls, confidence=confidence, 
             summary=summary, evidence=evidence, raw_output=json.dumps(raw or {}, sort_keys=True),
             limitation=limitation, control_outcome=control,
             mechanism_classes=tuple(proves) if status == "confirmed" else ())
@@ -298,7 +312,8 @@ class AuthzReadsValidator(Validator):
         self._base_headers = {k: v for k, v in headers.items()
                               if not is_identity_credential_header(k)}
         self._budget = endpoint_budget(run, exchange.url, self.settings["max_sends_per_endpoint"])
-        self._spent, self._ephemeral, self.sends, self._held = False, {}, 0, None
+        self._spent, self.sends, self._held = False, 0, None
+        self._ephemeral: dict = {}
         self._case = f"{self.name}:{secrets.token_hex(4)}"
         try:
             return await self._run(exchange, checks, a_creds)
@@ -306,7 +321,7 @@ class AuthzReadsValidator(Validator):
             for ref in self._ephemeral.values():
                 try:
                     await run.sessions.unregister(ref)
-                except Exception:
+                except Exception:  # boundary: an ephemeral session already gone needs no cleanup
                     pass
 
     def _identities(self, a_creds):
@@ -334,7 +349,7 @@ class AuthzReadsValidator(Validator):
         return keys
 
     async def _run(self, exchange, checks, a_creds) -> ValidationResult:
-        from harness.self_ownership import is_self_read
+        from harness.path_keys import is_self_read
         a, others = self._identities(a_creds)
         b = next(((s, ids) for s, ids in others if ids), None)
         lines: dict[str, str] = {}
@@ -379,7 +394,7 @@ class AuthzReadsValidator(Validator):
         """B's own self-scoped read on the capture's origin: the capture when it is
         one, else B's session probe, else a captured self-read; "" when none is known."""
         from harness.run_context import ScopePolicy
-        from harness.self_ownership import is_self_read
+        from harness.path_keys import is_self_read
         origin = ScopePolicy.origin_of(exchange.url)
         if is_self_read(exchange.url):
             return exchange.url
@@ -400,14 +415,15 @@ class AuthzReadsValidator(Validator):
         """((B session, [B's account ids]), "") from ONE GET as B to B's own self-read,
         or (None, why not). Remembered per identity for the run, sent at most once."""
         from harness.run_context import is_identity_credential_header
-        from harness.self_ownership import _find, is_self_read, response_account_keys
+        from harness.path_keys import is_self_read
+        from harness.self_ownership import _find, response_account_keys
         run = self.run_context
         table = getattr(run, "_authz_reads_learned", None)
         if table is None:
             table = {}
             try:
                 run._authz_reads_learned = table
-            except Exception:
+            except Exception:  # boundary: a run view that keeps no attribute learns nothing across calls
                 pass
         a_keys = set()
         if a is not None:

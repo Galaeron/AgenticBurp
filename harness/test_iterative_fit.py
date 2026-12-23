@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from harness import iterative_agent, iterative_budget, policy_refusal, prompt_budget, safety_gate
+from harness.config_model import attach_settings
 from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
 from harness.orchestrator_confirm import ConfirmMixin
@@ -34,7 +35,7 @@ def _q(value):
 
 class _Model:
     """Plays a preset list of actions and keeps each prompt it was sent. With
-    `window`, it reports that context window the way OllamaClient does (TOK-4)."""
+    `window`, it reports that context window the way OllamaClient does."""
     def __init__(self, actions, window=None):
         self._actions = list(actions)
         self.prompts: list[str] = []
@@ -246,7 +247,7 @@ class ContextFitTests(_Base):
         self.assertEqual(result.stop_reason, "exhausted_steps")
 
     async def test_the_window_the_server_reports_is_the_one_fitted_to(self):
-        # ollama.num_ctx says 65,536, the server reports 4,096: the smaller wins (TOK-4)
+        # ollama.num_ctx says 65,536, the server reports 4,096: the smaller wins
         budget = prompt_budget.for_run({"ollama": {"num_ctx": 65536}})
         result, model, _ = await self._long(prompt_budget=budget, window=4096)
         self.assertEqual(result.prompt_fit["source"], "discovered:props")
@@ -358,7 +359,7 @@ class _RecordingAgent:
 
 class _ProbeHost(ConfirmMixin):
     def __init__(self, config):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = ["localhost"]
         self.ollama = object()
         self.iterative_agent_enabled = True

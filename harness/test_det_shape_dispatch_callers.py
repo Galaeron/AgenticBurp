@@ -1,4 +1,4 @@
-"""I09: deterministic shape dispatch at the real engagement caller.
+"""Deterministic shape dispatch at the real engagement caller.
 
 DET-SQLI-POST: a captured body-only POST must reach the SQLi leg with its BODY as
 the injection target and no model label; an empty-body capture must not.
@@ -24,7 +24,7 @@ from harness import store
 from harness.models import HttpExchange
 from harness.orchestrator_chain_support import _ConfirmationCache
 from harness.role_crawl import RoleSession
-from harness.run_context import current_case_ref
+from harness.run_context import case_ref_of
 from harness.test_engagement_transport_callers import _EngagementCallerBase
 from harness.validators.base import ValidationResult
 from harness.chain_stage_patch import chain_patch
@@ -145,8 +145,8 @@ class ConfirmationCacheWiringCallerTests(_EngagementCallerBase, unittest.TestCas
                 built.append(self)
 
         async def confirmed_leg(validator, finding, exchange, *args, **kwargs):
-            legs.append((validator, finding, exchange, current_case_ref()))
-            return ValidationResult("jwt_forge", "confirmed", "jwt", confidence=0.9, confirmed=True,
+            legs.append((validator, finding, exchange, case_ref_of(validator.run_context)))
+            return ValidationResult("jwt_forge", "confirmed", "jwt", confidence=0.9,
                                     summary="stub").with_artifacts(
                 baseline="art-b", attack="art-a", controls=["art-c"])
 
@@ -188,8 +188,9 @@ class ConfirmationCacheWiringCallerTests(_EngagementCallerBase, unittest.TestCas
                           same_case.control_artifact_ids), ("art-b", "art-a", ("art-c",)))
         self.assertEqual((other_case.baseline_artifact_id, other_case.attack_artifact_id,
                           other_case.control_artifact_ids), ("", "", ()))
-        # E4: another case's copy keeps the status but is no confirmation of its own.
-        self.assertEqual(other_case.status, "confirmed")
+        # E4: another case's copy is no confirmation of its own; its
+        # confirmed status reads inconclusive with the flag (they never disagree).
+        self.assertEqual(other_case.status, "inconclusive")
         self.assertFalse(other_case.confirmed)
 
 

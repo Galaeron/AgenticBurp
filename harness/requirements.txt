@@ -4,8 +4,12 @@
 fastapi==0.141.1
 uvicorn[standard]==0.52.4
 httpx==0.28.1
+# HTTP/2 single-packet sends (harness/wire_raw.py); also in the lock via mitmproxy.
+h2==4.4.1
 pydantic==2.13.5
 pyyaml==6.0.3
+# DNS CNAME queries for the passive subdomain-takeover check (sees a CNAME whose target is NXDOMAIN).
+dnspython==2.9.2
 
 # Optional runtime -- browser XSS validator (validators/browser_xss_validator.py).
 # Lazy-imported; skips cleanly if absent. After install run:

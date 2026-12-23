@@ -338,7 +338,7 @@ class NothingSentTests(_Base):
     def test_active_enabled_off_sends_nothing(self):
         sp = self.sp("verify_if_present")
         exchange = _acs_exchange(sp.origin)
-        orch = self.orch(active=False)
+        orch = self.orch(active=False, mutating=False)
         self.assertEqual(self.dispatch(orch, exchange), [])
         self.assertEqual(sp.received, [])
         cap = self._capability(orch, exchange)

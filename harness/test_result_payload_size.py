@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from harness import coverage_tracker, engagement_builder, role_crawl, worklist_investigator
+from harness import coverage_tracker, coverage_tracker_tables, engagement_builder, role_crawl, worklist_investigator
 from harness.coverage_model import CellStatus, CoverageMatrix
 from harness.coverage_tracker import CoverageTracker, build_coverage_driven
 from harness.engagement import EngagementState
@@ -210,7 +210,7 @@ class CoveragePayloadTests(unittest.TestCase):
 
     def test_worked_cell_control_fails_when_only_shape_decides_the_rows(self):
         tracker, queued_key, attempted_key = self._tracker_with_worked_not_applicable_cells()
-        with patch.object(coverage_tracker, "_listed_in_compact_ledger",
+        with patch.object(coverage_tracker_tables, "_listed_in_compact_ledger",
                           lambda row: row["shape_applicable"]):
             report = tracker.report()
         with self.assertRaises(AssertionError):
@@ -224,7 +224,6 @@ _BIG_BODY = "<html>" + "inventory-row;" * 400 + "</html>"
 def _config() -> dict:
     cfg = yaml.safe_load((Path(__file__).resolve().parent / "config.yaml").read_text(encoding="utf-8")) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = False
     cfg.setdefault("iterative_agent", {})["enabled"] = False
     eng = cfg.setdefault("engagement", {})

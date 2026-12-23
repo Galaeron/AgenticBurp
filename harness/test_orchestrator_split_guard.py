@@ -1,4 +1,4 @@
-"""ARC-9 guard: no star imports, orchestrator modules under the size limit, a size ratchet
+"""Split guard: no star imports, orchestrator modules under the size limit, a size ratchet
 for the rest, and patch targets that name a module which really looks the name up.
 
 Why these checks exist: `orchestrator_chain.py` was 3,790 lines with `investigate_engagement`
@@ -20,27 +20,17 @@ HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 MODULE_LINE_LIMIT = 1200
 
-# Modules over the limit, at their size when ARC-9's orchestrator part landed (b7492ca8 plus the
-# orchestrator split, with ARC-13 and OPS-5 at the wave-5 merge).
+# Modules over the limit, at their recorded size.
 # A module may shrink and then drops out of the table; it may not grow.
-# Raise a ceiling only with the owner's say-so. The table lists the remaining ARC-9 splits.
-# VG-2 (owner, 2026-12-08): three ceilings raised by the effects import and declarations only.
-# ARC-9 wave 6 split twelve modules into facades over sibling modules; they left the table.
+# Raise a ceiling only with the owner's say-so. The table lists the modules still to split.
+# Modules split into facades over sibling modules have left the table.
 # The tests that prove patches still reach the moved code: server.py (test_server_router_split),
 # store.py (test_store_facade), coverage_model.py, coverage_tracker.py, api_surface_discovery.py
 # (test_coverage_split), the four validators (test_validator_split), run_context.py,
 # ollama_client.py, browser_driver.py (test_runtime_split_facade).
 OVERSIZED_CEILING = {
-    "experiment.py": 1721,
     "engagement.py": 1446,
-    # Raised by the 2026-12 reconciliation merge (both sides grew these modules).
-    "validators/cross_identity_validator.py": 1384,
-    "validators/registry.py": 1247,
-    "validators/business_flow_validator.py": 1206,
-    "validators/write_integrity_validator.py": 1213,
     "issues.py": 1226,
-    "validators/exposure_leads.py": 1205,
-    "validators/api_security_validator.py": 1206,
 }
 
 _MODULE_REF = re.compile(r"^harness\.(orchestrator\w*)\.(\w+)((?:\.\w+)*)$")
@@ -53,7 +43,7 @@ def product_modules() -> list[Path]:
 
 
 def files_with_tests() -> list[Path]:
-    roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+    roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
     return sorted(p for root in roots if root.is_dir() for p in root.rglob("test_*.py")
                   if "__pycache__" not in p.parts)
 
@@ -211,7 +201,7 @@ class DriverContractTests(unittest.TestCase):
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ChainMixin")
         fn = next(n for n in cls.body if getattr(n, "name", "") == "investigate_engagement")
         self.assertEqual({ast.unparse(d) for d in fn.decorator_list},
-                         {"identity_headers.leased", "review_overlap.reaps_review_overlaps"})
+                         {"identity_headers.leased", "run_queue.reaps_review_overlaps"})
 
 
 class PatchTargetTests(unittest.TestCase):

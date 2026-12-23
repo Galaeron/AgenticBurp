@@ -43,7 +43,8 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
 from . import body_encoding, encoding_parity
@@ -130,6 +131,9 @@ def _present_privileged(obj, field, priv) -> bool:
 
 class SequenceValidator(Validator):
     name = "sequence"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("mass", "assignment", "privilege"),
+                                  exact=frozenset({"api_security", "api security"}))
     finding_classes = {"mass_assignment", "mass assignment", "privilege_escalation",
                        "privilege escalation", "api_security", "api security",
                        "broken_access_control"}
@@ -191,14 +195,14 @@ class SequenceValidator(Validator):
         return ValidationResult(self.name, "skipped", "mass_assignment", summary=why, guardrail=guardrail)
 
     def _not_confirmed(self, why: str, control_outcome: str = "") -> ValidationResult:
-        # EFF-1: control_outcome stays "" (unknown) unless the caller observed the
+        # control_outcome stays "" (unknown) unless the caller observed the
         # defence hold against a reference read (see validate_from_read).
         return ValidationResult(self.name, "not_confirmed", "mass_assignment",
-                                confidence=0.0, confirmed=False, summary=why,
+                                confidence=0.0, summary=why,
                                 control_outcome=control_outcome)
 
     async def _get_json(self, client, url, headers):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         resp = await client.request("GET", url, headers=headers or None)
         try:
             return resp.status_code, json.loads(resp.text or "")
@@ -233,7 +237,7 @@ class SequenceValidator(Validator):
         if needs_read_body(exchange):
             return await self.validate_from_read(exchange)
         if request_body_is_placeholder(exchange):
-            # R11-6: the crawler's guessed body names no field of the endpoint; a
+            # The crawler's guessed body names no field of the endpoint; a
             # create (POST) has no object to read a body from or restore.
             return self._skip("the request body is a harness-guessed placeholder, not the "
                               "endpoint's parameters, and a create has no object to build a body "
@@ -249,7 +253,7 @@ class SequenceValidator(Validator):
         headers.setdefault("Content-Type",
                            "application/json" if kind == "json" else "application/x-www-form-urlencoded")
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 # 1. baseline read
                 b_status, baseline = await self._get_json(client, exchange.url, headers)
@@ -283,7 +287,7 @@ class SequenceValidator(Validator):
                 if not cands:
                     return self._skip("no non-privileged candidate field to flip "
                                       "(request/resource already carry the privileged fields)")
-                # O7: with encoding parity on, the snapshot restore that lets it retry.
+                # With encoding parity on, the snapshot restore that lets it retry.
                 plan = self._captured_restore(method, exchange.url, kind, baseline, cands)
                 if plan is not None:
                     return await self._captured_with_restore(client, plan, method, exchange.url, kind,
@@ -291,7 +295,7 @@ class SequenceValidator(Validator):
                 # 2. mutate (A): inject all candidate privileged fields in ONE write,
                 #    encoded in the SAME format as the captured request (json or form).
                 try:
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     wrote = await client.request(method, exchange.url, headers=headers,
                                                  content=self._encode(kind, {**base_body, **cands}))
                 except SafetyGateBlocked as e:
@@ -301,7 +305,7 @@ class SequenceValidator(Validator):
                 v_status, after = await self._get_json(client, exchange.url, headers)
                 if limited := throttled(wrote.status_code) or throttled(v_status):
                     return ValidationResult(self.name, "inconclusive", "mass_assignment", confidence=0.0,
-                                            confirmed=False, summary=f"mass-assignment write->re-read "
+                                            summary=f"mass-assignment write->re-read "
                                             f"not decided: {limited}")
                 if not isinstance(after, dict):
                     return self._not_confirmed(f"verification read returned no JSON object "
@@ -313,7 +317,7 @@ class SequenceValidator(Validator):
 
         if flipped:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
                         f"became privileged after a write and PERSISTED across an independent re-read.",
                 evidence=f"Baseline GET showed {flipped} not privileged; after a {method} with those "
@@ -323,7 +327,7 @@ class SequenceValidator(Validator):
         return self._not_confirmed(
             "no injected privileged field persisted across the write->re-read differential")
 
-    # -- O7: a snapshot restore for the captured-body path (encoding parity only) --
+    # -- a snapshot restore for the captured-body path (encoding parity only) --
 
     def _captured_restore(self, method: str, url: str, kind: str, baseline, cands: dict):
         """(snapshot fields, restorable candidates, snapshot object, restore body, ceiling) when
@@ -331,13 +335,13 @@ class SequenceValidator(Validator):
         read that yields a settable body faithful in the captured encoding, a ceiling for the
         write and its restore, and a restore body the gate preflight allows. Else None: the
         path runs as before, with no restore and no retry."""
-        from .read_body import body_from_read, read_object
+        from harness.read_bodies import body_from_read, read_object
         if not self.encoding_parity or method not in ("PUT", "PATCH"):
             return None
         fields, _ = body_from_read(baseline)
         if fields is None or body_encoding.fidelity(fields, kind):
             return None
-        gate = get_default_gate()
+        gate = self.run_context.gate
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         restore_body = self._encode(kind, fields)
         if ceiling < 2 or not gate.authorize(validator_name=self.name, method=method, url=url,
@@ -353,14 +357,14 @@ class SequenceValidator(Validator):
         in the captured encoding and verified (its settable fields equal the snapshot and no
         injected field is left privileged)."""
         import asyncio
-        from harness import run_handoff
+        from harness import run_changes
         from harness.engagement import normalize_path
         from .cross_identity_validator import _stable
-        from .read_body import read_object, settable_fields
+        from harness.read_bodies import read_object, settable_fields
         fields, rcands, original, restore_body, ceiling = plan
         path = normalize_path(url)
         read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        gate = get_default_gate()
+        gate = self.run_context.gate
         wrote = after = restored = check_doc = alt = held = v_status = None
         flipped, attempted, failure, cancelled = [], False, "", False
 
@@ -370,14 +374,14 @@ class SequenceValidator(Validator):
 
         async def restore():
             nonlocal restored, check_doc
-            with run_handoff.restore_scope(f"sequence_restore:{path}"):
-                await global_throttle.acquire()
-                restored = await client.request(method, url, headers=headers, content=restore_body)
+            await global_throttle.acquire(self.run_context)
+            restored = await client.request(method, url, headers=headers, content=restore_body,
+                                            restore_ref=f"sequence_restore:{path}")
             _, check_doc = await self._read(client, url, read_headers)
 
         try:
             attempted = True
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             wrote = await client.request(method, url, headers=headers,
                                          content=self._encode(kind, {**base_body, **cands}))
             v_status, after = await self._get_json(client, url, headers)
@@ -395,7 +399,7 @@ class SequenceValidator(Validator):
             failure, held = f"write not authorized: {e.decision.reason}", e.decision
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as e:
+        except Exception as e:  # boundary: reported as the leg's failure after the restore
             failure = f"write raised {type(e).__name__}"
         finally:
             if attempted:
@@ -406,7 +410,7 @@ class SequenceValidator(Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as e:
+                except Exception as e:  # boundary: a failed restore is reported as RESTORE FAILED
                     failure += f"; restore raised {type(e).__name__}"
         restore_ok = (not attempted) or (
             restored is not None and 200 <= restored.status_code < 300 and equal(check_doc)
@@ -418,12 +422,11 @@ class SequenceValidator(Validator):
                     f"restore_succeeded={str(restore_ok).lower()}")
         if attempted:
             try:
-                from harness.run_context import current_run_context
                 from .base import artifact_id_of
-                run_handoff.mark_restore(current_run_context(), [i for i in [artifact_id_of(wrote)] if i],
+                run_changes.mark_restore(self.run_context, [i for i in [artifact_id_of(wrote)] if i],
                                          ok=restore_ok, detail=f"sequence restore "
                                          f"{'verified' if restore_ok else 'NOT verified'} on {path}")
-            except Exception:
+            except Exception:  # boundary: handoff bookkeeping; the verdict is unchanged
                 pass
         if alt is not None:
             evidence += alt.note()
@@ -435,8 +438,7 @@ class SequenceValidator(Validator):
                        + (f" {failure}" if failure else ""))
             if cancelled:
                 raise asyncio.CancelledError(message)
-            return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0,
-                                    confirmed=False, summary=message, evidence=evidence)
+            return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0, summary=message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
@@ -448,7 +450,7 @@ class SequenceValidator(Validator):
         if flipped:
             done = alt.tail() if alt is not None and alt.hit is not None else ""
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
                         f"became privileged after a write and PERSISTED across an independent re-read."
                         + done + " Snapshot restored and verified.",
@@ -462,7 +464,7 @@ class SequenceValidator(Validator):
         result.evidence = evidence
         return encoding_parity._attach(result, alt) if alt is not None else result
 
-    # -- R11-6 (b): an update with no captured body, built from the object's read --
+    # -- An update with no captured body, built from the object's read --
 
     def _read_candidates(self, fields: dict) -> dict:
         """Authority fields the READ itself holds (top level, settable, not already
@@ -486,13 +488,13 @@ class SequenceValidator(Validator):
     @staticmethod
     def _flipped(doc, cands: dict, original: dict) -> list[str]:
         """The injected fields the read `doc` stores privileged that the snapshot did not."""
-        from .read_body import read_object
+        from harness.read_bodies import read_object
         stored = read_object(doc) or {}
         return sorted(f for f, v in cands.items()
                       if _is_priv(stored.get(f), v) and not _is_priv(original.get(f), v))
 
     async def _read(self, client, url, headers):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         resp = await client.request("GET", url, headers=headers or None)
         try:
             doc = json.loads(resp.text or "")
@@ -511,12 +513,12 @@ class SequenceValidator(Validator):
         from harness.engagement import normalize_path
         from .base import artifact_id_of
         from .cross_identity_validator import _stable
-        from .read_body import body_from_read, read_object, settable_fields
+        from harness.read_bodies import body_from_read, read_object, settable_fields
         method, url = (exchange.method or "").upper(), exchange.url
         path = normalize_path(url)
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):
             return self._skip(f"host {urlsplit(url).hostname!r} out of scope", guardrails.make("scope"))
-        gate = get_default_gate()
+        gate = self.run_context.gate
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         if ceiling < 2:
             return self._skip(f"a write built from the read and its restore need 2 mutating sends "
@@ -529,7 +531,7 @@ class SequenceValidator(Validator):
         wrote = after_resp = after_doc = restored = check_doc = alt = None
         attempted, failure, cancelled, held = False, "", False, None
         try:
-            async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 snap_resp, doc = await self._read(client, url, read_headers)
                 fields, why = body_from_read(doc) if doc is not None else (
@@ -553,16 +555,15 @@ class SequenceValidator(Validator):
 
                 async def restore():
                     nonlocal restored, check_doc
-                    from harness import run_handoff
-                    with run_handoff.restore_scope(f"sequence_restore:{path}"):
-                        await global_throttle.acquire()
-                        restored = await client.request(method, url, headers=headers,
-                                                        content=json.dumps(restore_body))
+                    await global_throttle.acquire(self.run_context)
+                    restored = await client.request(method, url, headers=headers,
+                                                    content=json.dumps(restore_body),
+                                                    restore_ref=f"sequence_restore:{path}")
                     _, check_doc = await self._read(client, url, read_headers)
 
                 try:
                     attempted = True
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     wrote = await client.request(method, url, headers=headers,
                                                  content=json.dumps(attack_body))
                     after_resp, after_doc = await self._read(client, url, read_headers)
@@ -581,7 +582,7 @@ class SequenceValidator(Validator):
                     held = refusal_guardrail(e.decision)
                 except asyncio.CancelledError:
                     cancelled = True
-                except Exception as e:
+                except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure = f"write raised {type(e).__name__}"
                 finally:
                     if attempted:
@@ -592,7 +593,7 @@ class SequenceValidator(Validator):
                             except asyncio.CancelledError:
                                 cancelled = True
                                 await task
-                        except Exception as e:
+                        except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                             failure += f"; restore raised {type(e).__name__}"
         except httpx.HTTPError as e:
             if not attempted:
@@ -610,13 +611,12 @@ class SequenceValidator(Validator):
                     f"restore_status={getattr(restored, 'status_code', None)}; "
                     f"restore_succeeded={str(restore_ok).lower()}")
         try:
-            from harness import run_handoff
-            from harness.run_context import current_run_context
+            from harness import run_changes
             ids = [i for i in [artifact_id_of(wrote)] if i]
-            run_handoff.mark_restore(current_run_context(), ids, ok=restore_ok,
+            run_changes.mark_restore(self.run_context, ids, ok=restore_ok,
                                      detail=f"sequence restore {'verified' if restore_ok else 'NOT verified'} "
                                             f"on {path}")
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             pass
         if not restore_ok:
             message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
@@ -625,14 +625,14 @@ class SequenceValidator(Validator):
             if cancelled:
                 raise asyncio.CancelledError(message)
             return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0,
-                                    confirmed=False, summary=message, evidence=evidence)
+                                    summary=message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
             return self._skip(f"mutating replay not authorized ({failure}); nothing was written", held)
         if limited := throttled(wrote.status_code) or throttled(getattr(after_resp, "status_code", None)):
             return ValidationResult(self.name, "inconclusive", "mass_assignment", confidence=0.0,
-                                    confirmed=False, summary=f"the {method} of {path}: {limited}; "
+                                    summary=f"the {method} of {path}: {limited}; "
                                     f"snapshot restored and verified")
         stored = read_object(after_doc) or {}
         flipped = self._flipped(after_doc, cands, original)
@@ -640,7 +640,7 @@ class SequenceValidator(Validator):
             evidence += alt.note()
         if alt is not None and alt.hit is not None:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9, 
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {alt.hit[1]} of "
                         f"{path} became privileged after a {method} built from the object's own read, "
                         f"and persisted across an independent re-read." + alt.tail()
@@ -648,27 +648,27 @@ class SequenceValidator(Validator):
                 evidence=evidence).with_artifacts(baseline=snap_resp, attack=alt.hit[0])
         if flipped and 200 <= wrote.status_code < 300:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} of "
                         f"{path} became privileged after a {method} built from the object's own "
                         f"read, and persisted across an independent re-read. Snapshot restored "
                         f"and verified.",
                 evidence=evidence).with_artifacts(baseline=snap_resp, attack=wrote)
-        # EFF-1: the control HELD only when the server accepted the write (2xx) and
+        # The control HELD only when the server accepted the write (2xx) and
         # the independent re-read shows every injected field -- so the read would
         # have revealed a flip, and it shows the field kept its unprivileged value.
         # A refused write or a read that omits the field compared nothing.
-        held = (200 <= wrote.status_code < 300 and bool(stored)
+        kept = (200 <= wrote.status_code < 300 and bool(stored)
                 and all(f in stored for f in cands))
         return self._not_confirmed(
             f"no injected authority field persisted after a {method} built from the read of "
             f"{path} (write HTTP {wrote.status_code}); snapshot restored and verified. "
             f"{evidence}" + (f" {failure}" if failure else ""),
-            control_outcome=CONTROL_HELD if held else "")
+            control_outcome=CONTROL_HELD if kept else "")
 
 
 def needs_read_body(exchange: HttpExchange) -> bool:
-    """R11-6: a PUT/PATCH of one object (its path ends in an id) whose request body
+    """A PUT/PATCH of one object (its path ends in an id) whose request body
     is absent or the crawler's guess: the leg builds its body from the object's read."""
     if (exchange.method or "").upper() not in ("PUT", "PATCH") or not _names_an_item(exchange.url):
         return False

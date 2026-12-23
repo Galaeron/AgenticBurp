@@ -35,12 +35,13 @@ public class LlmHarnessExtension implements BurpExtension {
             if (!token.isBlank()) client.setBearerToken(token);
             return client.connectionCheck();
         }, () -> {
-            // ARC-8: the failure reason, or after a successful check the
+            // The failure reason, or after a successful check the
             // readiness note from GET /health/details (null when ready).
             String error = client.getLastHealthCheckError();
             return error != null ? error : client.getLastReadinessNote();
         }, analysisTracker);
         panel.setTokenClearHandler(() -> client.setBearerToken(null));
+        panel.setUnsafeModeHooks(client::getUnsafeModeStatus, client::setUnsafeMode);
 
         ValidationExecutor validationExecutor = new ValidationExecutor(api, client);
 
@@ -80,9 +81,13 @@ public class LlmHarnessExtension implements BurpExtension {
         // native Target tab, not just the harness panel.
         HarnessToolsPanel toolsPanel = new HarnessToolsPanel(client,
                 (baseUrl, paths) -> SiteMapImporter.importEndpoints(api, baseUrl, paths));
+        toolsPanel.setTargetSource(() -> api.siteMap().requestResponses().stream()
+                .map(rr -> rr.request().url()).toList());
         api.userInterface().registerSuiteTab("Harness Tools", toolsPanel);
-        api.userInterface().registerContextMenuItemsProvider(
-                new HarnessContextMenu(api, runner));
+        HarnessContextMenu contextMenu = new HarnessContextMenu(api, runner);
+        contextMenu.setUnsafeAgentSink(items -> SwingUtilities.invokeLater(
+                () -> toolsPanel.unsafeAgentPanel().addCaptured(items)));
+        api.userInterface().registerContextMenuItemsProvider(contextMenu);
 
         api.logging().logToOutput(
                 "LLM Harness extension loaded. Configure the harness URL in the " +

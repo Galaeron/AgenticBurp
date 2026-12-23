@@ -61,6 +61,7 @@ import json
 import logging
 import re
 import secrets
+from typing import Any
 from urllib.parse import urlsplit
 
 from harness import guardrails, scope_lock
@@ -69,6 +70,7 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import Validator, ValidationResult
 from .send_failures import attach_guardrail, ceiling_guardrail, refusal_guardrail
+from .readiness import Refusal
 
 log = logging.getLogger(__name__)
 
@@ -187,6 +189,21 @@ class OptimisticLockValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
+    @classmethod
+    def readiness(cls, q):
+        shape, why = version_shape(q.exchange)
+        if not shape:
+            # No version token on the capture: the check does not apply (not a negative).
+            return Refusal("unsupported", "protocol_inapplicable", why)
+        if not q.writes_allowed or cls.name not in (q.gate_config.mutating_ceiling_by_check or {}) or (
+                q.run_context.gate.mutating_headroom(None, cls.name)[2] < WRITES_CORE):
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           f"the positive control, the stale write and the restore need "
+                           f"allow_mutating_replay and an explicit mutating_ceiling_by_check."
+                           f"optimistic_lock >= {WRITES_CORE}")
+        q.mechanism = "optimistic_lock.stale_" + shape
+        return None
+
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
                  token_required_paths=()):
         self.allowed_hosts = list(allowed_hosts or [])
@@ -198,7 +215,7 @@ class OptimisticLockValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(version_shape(exchange)[0])
 
-    def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
+    def claims_class(self, finding: Finding, exchange: Any = None) -> bool:
         return Validator.applies(self, finding, exchange)
 
     # -- results -------------------------------------------------------------------
@@ -207,7 +224,7 @@ class OptimisticLockValidator(Validator):
         raw = {"cwe": CWE, "check": CHECK_ID, **(raw or {})}
         res = ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
-            confirmed=status == "confirmed", summary=summary, evidence=evidence,
+            summary=summary, evidence=evidence,
             raw_output=json.dumps(raw, sort_keys=True, default=str), control_outcome=control,
             manual_verification=manual, guardrail=guardrail,
             limitation=limitation or ("" if status in ("confirmed", "not_confirmed")
@@ -306,11 +323,11 @@ class _Attempt:
         self.snap_out = None
 
     # -- sends ---------------------------------------------------------------------
-    async def _send(self, method, body=None, headers=None, *, cleanup=False):
+    async def _send(self, method, body=None, headers=None, *, cleanup=False, restore_ref=""):
         from harness.run_context import TypedRequest
         hdrs = dict(self.read_headers if method == "GET" else (headers or self.headers))
         outcome = await self.leg.run_context.executor().execute(
-            TypedRequest(method, self.url, headers=hdrs, body=body),
+            TypedRequest(method, self.url, headers=hdrs, body=body, restore_ref=restore_ref),
             capability=self.leg.name, session_ref=self.actor.session_id,
             case_ref=self.case_ref, allow_cancelled_cleanup=cleanup)
         if method != "GET" and getattr(outcome, "executed", False):
@@ -319,7 +336,7 @@ class _Attempt:
 
     async def _read(self, *, cleanup=False):
         """(outcome, object, token) of a GET of the object."""
-        from .read_body import read_object
+        from harness.read_bodies import read_object
         outcome = await self._send("GET", cleanup=cleanup)
         if not outcome.ok or outcome.status is None or not 200 <= outcome.status < 300:
             return outcome, None, None
@@ -336,7 +353,7 @@ class _Attempt:
         """The write body: the captured body's keys at their snapshot values (else the
         read's settable fields), the benign field set, and the token in field mode
         (token None: the field is left out)."""
-        from .read_body import settable_fields
+        from harness.read_bodies import settable_fields
         if self.captured_body:
             base = {k: snapshot.get(k, v) if not isinstance(snapshot.get(k), (dict, list))
                     else v for k, v in self.captured_body.items()}
@@ -357,19 +374,20 @@ class _Attempt:
             hdrs["If-Match"] = str(token)
         return hdrs
 
-    async def _write(self, snapshot, field, value, token, *, cleanup=False):
+    async def _write(self, snapshot, field, value, token, *, cleanup=False, restore_ref=""):
         body = json.dumps(self._body(snapshot, field, value, token))
-        return await self._send(self.method, body, self._write_headers(token), cleanup=cleanup)
+        return await self._send(self.method, body, self._write_headers(token), cleanup=cleanup,
+                                restore_ref=restore_ref)
 
     def _benign_field(self, snapshot: dict) -> str:
-        from .read_body import read_only_field
+        from harness.read_bodies import read_only_field
         from .sequence_validator import _AUTHORITY_RE, _HIDES_OBJECT
         pool = list(self.captured_body) if self.captured_body else list(snapshot)
         ok = [k for k in pool
               if isinstance(k, str) and isinstance(snapshot.get(k), str)
               and not read_only_field(k, snapshot.get(k)) and _norm(k) not in _VERSION_KEYS
               and not _AUTHORITY_RE.search(k) and not _HIDES_OBJECT.search(k)
-              and len(snapshot.get(k)) <= 2000]
+              and len(snapshot[k]) <= 2000]
         ok.sort(key=lambda k: (_norm(k) not in _BENIGN_PREFERRED,
                                _BENIGN_PREFERRED.index(_norm(k)) if _norm(k) in _BENIGN_PREFERRED
                                else 0, k))
@@ -390,7 +408,7 @@ class _Attempt:
     async def run(self) -> ValidationResult:
         leg = self.leg
         token_word = "ETag / If-Match" if self.mode == ETAG else f"body field {self.vkey!r}"
-        raw = {"endpoint": self.where, "mode": self.mode, "token": token_word}
+        raw: dict = {"endpoint": self.where, "mode": self.mode, "token": token_word}
         snap_out, snapshot, v1 = await self._read()
         self.snap_out = snap_out
         if snapshot is None:
@@ -495,16 +513,16 @@ class _Attempt:
     async def _restore(self, snapshot, field, original) -> bool:
         """Write the benign field back to its snapshot value with the current version
         and verify the object equals the snapshot. True when nothing needed restoring."""
-        from harness import run_handoff
+        from harness import run_changes
         from .cross_identity_validator import _stable
         if not self.writes:
             return True
         ok, detail = False, ""
         try:
-            with run_handoff.restore_scope(f"{self.leg.name}: restore {self.path}"):
-                _, _, current = await self._read(cleanup=True)
-                back = await self._write(snapshot, field, original, current, cleanup=True)
-                _, now, _ = await self._read(cleanup=True)
+            _, _, current = await self._read(cleanup=True)
+            back = await self._write(snapshot, field, original, current, cleanup=True,
+                                     restore_ref=f"{self.leg.name}: restore {self.path}")
+            _, now, _ = await self._read(cleanup=True)
             ok = (back.executed and back.status is not None and 200 <= back.status < 300
                   and now is not None and _stable(now) == _stable(snapshot))
             self.steps["restore"] = {"status": back.status, "verified": ok}
@@ -512,7 +530,7 @@ class _Attempt:
                 detail = (f"the restore write answered HTTP {back.status}" if not
                           (back.status and 200 <= back.status < 300)
                           else "the object read after the restore differs from the snapshot")
-        except Exception as e:   # the restore must never hide the verdict
+        except Exception as e:  # boundary: the restore must never hide the verdict; reported as left changed
             detail = f"the restore raised {type(e).__name__}"
             self.steps["restore"] = {"status": None, "verified": False}
         if not ok:
@@ -520,11 +538,11 @@ class _Attempt:
                          f"{self.actor.name or self.actor.session_id}) may not be back at its "
                          f"snapshot value: {detail}")
         try:
-            run_handoff.mark_restore(
+            run_changes.mark_restore(
                 self.leg.run_context, [o.artifact_id for o in self.writes], ok=ok,
                 detail=(f"optimistic_lock restored {field!r} of {self.path} to its snapshot, "
                         f"verified equal" if ok else self.left))
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             log.debug("optimistic_lock: mark_restore failed", exc_info=True)
         return ok
 

@@ -14,6 +14,7 @@ from harness.effort import BudgetMode
 from harness.models import HttpExchange
 from harness.run_context import TargetTransport
 from harness.test_smoke_phase0_capture_review import _build
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 class OverlapProvider:
@@ -52,7 +53,8 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(httpx.AsyncClient, 'request', side_effect=AssertionError('raw I/O forbidden')), \
                  patch.object(socket, 'getaddrinfo', side_effect=AssertionError('DNS forbidden')), \
                  patch.object(socket.socket, 'connect', side_effect=AssertionError('connect forbidden')), \
-                 (patch.object(run_inference, 'current', return_value=None) if drop_binding else nullcontext()):
+                 (patch.object(run_inference, 'bind', side_effect=lambda owner, ctx: run_inference.aggregate(owner))
+                  if drop_binding else nullcontext()):
                 tasks = [asyncio.create_task(orch.analyze(
                     HttpExchange(url='http://localhost/' + name, method='GET',
                                  response_status=200, response_body='ordinary'),
@@ -71,6 +73,7 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
             return orch, results, summaries
 
     async def test_same_orchestrator_overlapping_root_calls_have_distinct_usage(self):
+        stub_marker_start_check(self)  # target I/O is forbidden; the check has its own tests
         orch, results, summaries = await self.overlapping_calls()
         self.assertEqual([r.effort_spent_tokens for r in results], [11, 31])
         self.assertEqual(orch.effort_budget.spent, 42)
@@ -81,12 +84,14 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
                                 if row['event_type'] == 'run_summary'), [11, 31])
 
     async def test_dropped_binding_recreates_cross_run_contamination(self):
+        stub_marker_start_check(self)  # target I/O is forbidden; the check has its own tests
         orch, results, _ = await self.overlapping_calls(drop_binding=True)
         self.assertNotEqual([r.effort_spent_tokens for r in results], [11, 31])
         self.assertEqual([r.effort_spent_tokens for r in results], [42, 42])
         self.assertEqual(orch.effort_budget.spent, 42)
 
     async def one_orchestrator(self, action):
+        stub_marker_start_check(self)  # target I/O is forbidden; the check has its own tests
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(store, '_DB_PATH', Path(tmp) / 'state.db'), \
              patch.object(cache, '_cache', cache.ExchangeCache(db_path=str(Path(tmp) / 'cache.db'))):
@@ -147,7 +152,6 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
         await self.one_orchestrator(action)
 
     async def test_cancellation_releases_aggregate_and_restores_context(self):
-        from harness import run_inference
         async def action(orch, provider):
             aggregate = orch.effort_budget
             task = asyncio.create_task(self.call(orch, 'one'))
@@ -156,7 +160,6 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
             self.assertIs(orch.effort_budget, aggregate)
-            self.assertIsNone(run_inference.current(orch))
             self.assertEqual(aggregate._reserved, 0)
             self.assertEqual(aggregate.spent, 0)
             self.assertEqual(len(aggregate.ledger.records), 1)

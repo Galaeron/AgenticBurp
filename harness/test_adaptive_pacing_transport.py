@@ -81,17 +81,14 @@ class AdaptivePacingTransportTests(unittest.TestCase):
 
     def _send_a_then_b(self, *, unpaced: bool = False):
         ctx = _ctx()
+        ctx.pacing_exempt = unpaced
 
         async def scenario():
             ex = ctx.executor()
             outs = []
             for path in ("/a", "/b"):
                 req = TypedRequest("GET", f"{self.srv.base}{path}")
-                if unpaced:
-                    with global_throttle.unpaced():
-                        outs.append(await ex.execute(req, capability="probe"))
-                else:
-                    outs.append(await ex.execute(req, capability="probe"))
+                outs.append(await ex.execute(req, capability="probe"))
             await ctx.aclose()
             return outs
 

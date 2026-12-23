@@ -1,4 +1,4 @@
-"""Caller-level tests of the captured-analysis driver's run-validity rule (R44).
+"""Caller-level tests of the captured-analysis driver's run-validity rule.
 
 `run_captured_analysis.main` is driven end to end over a synthetic server
 boundary (`http_json` is the only stub; provenance helpers are replaced by
@@ -8,8 +8,8 @@ The rule under test: a run is valid only if every exchange came back as a
 structurally real analysis (HTTP 200, an object carrying a non-empty
 `agent_reports` list and a boolean `degraded`), no exchange was degraded or
 carried agent errors beyond the documented error-rate tolerance, and nothing
-timed out. Before R44 only `raw_error` strings were counted, so HTTP 200 `{}`
-and `degraded=True` with no reports were both reported as a valid run.
+timed out. Counting only `raw_error` strings would report HTTP 200 `{}` and
+`degraded=True` with no reports as a valid run.
 """
 from __future__ import annotations
 

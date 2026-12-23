@@ -14,7 +14,7 @@ one hand-built mass-assignment fixture. Each aspect is a separate labelled artif
                             on the patched fixture.
 
 Reproducible + hermetic: loopback only, seeded attacker host, bounded timeouts, explicit
-assertions, no model. Outcomes are recorded by the runner (EvidenceCase). Throttle and
+assertions, no model. Outcomes are recorded by the runner (_RunCase, EvidenceCase). Throttle and
 gate are saved and restored via addCleanup (survives failures).
 """
 from __future__ import annotations
@@ -32,6 +32,10 @@ from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.open_redirect import OpenRedirectFixture
 from harness.validators.open_redirect_validator import OpenRedirectValidator
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 HOST = "127.0.0.1"
 HTTP_TIMEOUT = 5.0
@@ -39,22 +43,16 @@ VALIDATE_TIMEOUT = 15.0
 _INVARIANT = "an externally-supplied redirect target must not send the user off-origin"
 
 
-class OpenRedirectSliceTest(EvidenceCase):
+class OpenRedirectSliceTest(_RunCase, EvidenceCase):
     def setUp(self):
         st = global_throttle.throttle.stats()
         prev_rate = st["rate_per_second"] if st["enabled"] else 0.0
         prev_burst = st["burst"] if st["enabled"] else None
         self.addCleanup(lambda: global_throttle.configure(prev_rate, prev_burst))
         global_throttle.configure(0)
-        self.addCleanup(safety_gate.reset_default_gate)
-        safety_gate.reset_default_gate()
-        # Seed the process-wide gate with the loopback fixture host in scope,
-        # exactly as ValidatorRegistry seeds it from server.allowed_hosts in
-        # production. Required since the gate fails closed on an empty active
-        # scope (commit 3c622c3): without this the send to 127.0.0.1 is refused
-        # and the validator reports 'skipped' instead of exercising the fixture.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": False,
-                                      "allowed_hosts": [HOST]})
+        # The run's gate: active on, its scope the loopback fixture host (the gate
+        # fails closed on an empty active scope, commit 3c622c3).
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": False})
 
     def _fixture(self, mode):
         fx = OpenRedirectFixture(mode)
@@ -106,7 +104,7 @@ class OpenRedirectSliceTest(EvidenceCase):
         finding = Finding(vulnerability_class="open_redirect", confidence=0.5,
                           summary="open-redirect hypothesis", evidence="",
                           suggested_test="", basis="derived")
-        v = OpenRedirectValidator(allowed_hosts=[HOST], timeout=HTTP_TIMEOUT)
+        v = self.leg(OpenRedirectValidator(allowed_hosts=[HOST], timeout=HTTP_TIMEOUT))
 
         async def scenario():
             return await asyncio.wait_for(v.validate(finding, exchange), VALIDATE_TIMEOUT)

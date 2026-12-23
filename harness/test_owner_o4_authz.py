@@ -1,4 +1,4 @@
-"""Owner answers 16 and 17 (2026-12-02), batch O4: read-only authorization.
+"""Read-only authorization.
 
 16. AV-ATHZ-FILTER-01 (hidden owner filter) and AV-ATHZ-EXPAND-01 (expansion) are
     catalog rows that dispatch to authz_reads, so the coverage drive reaches them:
@@ -219,7 +219,7 @@ class RoleHeaderTests(unittest.TestCase):
         self.assertEqual({h[0] for h in hits}, {"GET"})
         # Both controls were sent as the low-privilege identity and denied.
         user = [h for h in hits if h[2] == "user"]
-        self.assertIn({}, [h[3] for h in user])                        # no header
+        self.assertIn({}, [{k: v for k, v in h[3].items() if k != "x-harness-run"} for h in user])                        # no header
         self.assertTrue([h for h in user if h[3].get("x-role", "admin") != "admin"])  # unrelated
         self.assertIsNone(result.guardrail)
 

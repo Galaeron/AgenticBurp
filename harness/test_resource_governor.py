@@ -12,14 +12,14 @@ def _cand(id, vc, sev, conf=0.5, url="https://t.test/x", priority=None):
 
 class PolicyTests(unittest.TestCase):
     def test_from_dict_defaults_and_cap(self):
-        p = rg.VulnBudgetPolicy.from_dict({"max_retries": 5, "max_tokens_per_vuln": 10000})
+        p = rg.VulnBudgetPolicy.from_config({"max_retries": 5, "max_tokens_per_vuln": 10000})
         self.assertEqual(p.max_retries, 5)
         self.assertEqual(p.max_passes, 6)
         self.assertEqual(p.max_tokens_per_vuln, 10000)
 
     def test_from_dict_zero_cap_is_none(self):
         # 0 / falsy means "no per-vuln cap", not "cap of zero".
-        p = rg.VulnBudgetPolicy.from_dict({"max_tokens_per_vuln": 0})
+        p = rg.VulnBudgetPolicy.from_config({"max_tokens_per_vuln": 0})
         self.assertIsNone(p.max_tokens_per_vuln)
 
     def test_merged_with_overrides_only_provided(self):
@@ -134,9 +134,9 @@ class AllocationTests(unittest.TestCase):
     def test_estimate_round_cost_uses_ledger(self):
         ledger = EffortLedger()
         ledger.record(CallKind.AGENT_DISPATCH, "m", 1000, 1000)  # 2000 observed
-        ledger.record(CallKind.CRITIQUE, "m", 500, 500)          # 1000 observed
-        cost = rg.estimate_round_cost(ledger, avg_agents_per_round=2.0, critique_fraction=0.5)
-        self.assertEqual(cost, int(2 * 2000 + 0.5 * 1000))
+        ledger.record(CallKind.ESCALATION, "m", 500, 500)  # other kinds do not count
+        cost = rg.estimate_round_cost(ledger, avg_agents_per_round=2.0)
+        self.assertEqual(cost, int(2 * 2000))
 
 
 if __name__ == "__main__":

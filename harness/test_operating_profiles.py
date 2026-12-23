@@ -1,4 +1,4 @@
-"""P1-4: named operating profiles.
+"""Named operating profiles.
 
 Covers:
   - each named profile resolves to its documented knob values
@@ -198,12 +198,11 @@ class PassiveOnlySafetyTests(unittest.TestCase):
 
 
 class PassiveOnlySafetyAuthoritativeForceOffTests(unittest.TestCase):
-    """P0-5 core safety control: passive-only must force EVERY active/
+    """Core safety control: passive-only must force EVERY active/
     mutating/discovery/engagement/cloud knob to its safe value
     UNCONDITIONALLY, even when the incoming config has them EXPLICITLY set
-    to True. This is the exact gap P0-5 closes: pre-P0-5,
-    `current != baseline` treated an explicit True as an override and let it
-    survive passive-only (silently re-enabling active traffic under a
+    to True. `current != baseline` alone would treat an explicit True as an
+    override and let it survive passive-only (silently re-enabling active traffic under a
     profile whose entire purpose is "no active traffic")."""
 
     def _all_dangerous_flags_on_config(self) -> dict:
@@ -285,7 +284,7 @@ class PassiveOnlySafetyAuthoritativeForceOffTests(unittest.TestCase):
 
 
 class ExplicitDisableSurvivesEnablingProfileTests(unittest.TestCase):
-    """P0-5: EXPLICIT-DISABLE-SURVIVES control. The operator explicitly sets
+    """EXPLICIT-DISABLE-SURVIVES control. The operator explicitly sets
     an active knob to False (its safe value, and also the shipped baseline
     value) via what the loader identifies as the config.local.yaml overlay
     (explicit_keys). Applying an ENABLING profile (deep-assessment) must NOT
@@ -303,8 +302,8 @@ class ExplicitDisableSurvivesEnablingProfileTests(unittest.TestCase):
                 "early_termination_batch_size": 3,
             },
             # active_enabled is explicitly False here -- SAME value as the
-            # shipped baseline, which is exactly why the pre-P0-5 heuristic
-            # could not tell this apart from "operator never touched it".
+            # shipped baseline, which is exactly why the baseline heuristic
+            # cannot tell this apart from "operator never touched it".
             "validators": {"active_enabled": False, "allow_mutating_replay": False},
             "autonomous_discovery": {"enabled": False},
             "oracle": {"enabled": False},
@@ -330,7 +329,7 @@ class ExplicitDisableSurvivesEnablingProfileTests(unittest.TestCase):
         # No explicit_keys given (the documented residual limitation): an
         # explicit-but-baseline-equal disable IS indistinguishable from an
         # untouched default, so deep-assessment enables it -- same behavior
-        # as pre-P0-5, never worse. This test exists so a future change to
+        # as the heuristic alone, never worse. This test exists so a future change to
         # the fallback is a deliberate, visible decision.
         cfg = self._config_with_explicit_disable()
         result = resolve_operating_profile(cfg, "deep-assessment")
@@ -384,14 +383,12 @@ class ExplicitOverrideWinsTests(unittest.TestCase):
     """Composition rule: an operator value that already differs from the
     shipped baseline wins over the profile's value for that same knob.
 
-    P0-5 note: these two tests exercise the NO-PROVENANCE fallback path
-    (explicit_keys=None, not passed here) -- the original P1-4 heuristic
-    ("current != shipped baseline means explicit override"), which P0-5
-    keeps as the documented residual-limitation fallback for callers that
-    can't supply real provenance. They still pass unmodified because that
-    fallback's behavior for a knob that DIFFERS from baseline is unchanged
-    by P0-5; only the baseline-EQUAL case (covered above by
-    ExplicitDisableSurvivesEnablingProfileTests) changed, and only when
+    Note: these two tests exercise the NO-PROVENANCE fallback path
+    (explicit_keys=None, not passed here) -- the baseline heuristic
+    ("current != shipped baseline means explicit override"), kept as the documented residual-limitation fallback for callers that
+    can't supply real provenance. The fallback's behavior for a knob that DIFFERS from baseline
+    matches the provenance path; only the baseline-EQUAL case (covered above by
+    ExplicitDisableSurvivesEnablingProfileTests) differs, and only when
     explicit_keys is actually supplied."""
 
     def test_explicit_override_survives_profile_application(self):
@@ -432,7 +429,7 @@ class ExplicitOverrideWinsTests(unittest.TestCase):
 
 
 class FlattenExplicitKeysTests(unittest.TestCase):
-    """P0-5 provenance helper used by harness/server.py's load_config() to
+    """Provenance helper used by harness/server.py's load_config() to
     turn the parsed config.local.yaml overlay into dotted explicit_keys."""
 
     def test_flattens_nested_overlay_to_dotted_paths(self):
@@ -452,7 +449,7 @@ class FlattenExplicitKeysTests(unittest.TestCase):
 
 
 class SafeDefaultGuardStillPassesTests(unittest.TestCase):
-    """The new operating_profile key must not trip P0-4's SafeDefaultGuardTests
+    """The new operating_profile key must not trip SafeDefaultGuardTests
     against the committed config.yaml."""
 
     def test_safe_default_guard_passes_with_new_key_present(self):

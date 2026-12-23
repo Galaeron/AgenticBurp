@@ -1,14 +1,15 @@
-"""ARC-9 guard for the h1 splits: coverage_model, coverage_tracker and api_surface_discovery stay
+"""Guard for the module splits: coverage_model, coverage_tracker and api_surface_discovery stay
 the import path (a facade) over sibling modules, and a patch on the facade must reach every caller,
 exactly as when each was one module.
 
-The contract (each facade's docstring): the facade owns the names tests patch; code that moved
-reads such a name as `<alias>.<name>` (`_ct`, `_asd`) at call time, never a copy bound at import.
-A moved module that did `from harness.coverage_tracker import _fair_cells` would keep the old
-function after `patch.object(coverage_tracker, "_fair_cells", ...)`. The static checker finds that
-shape; the reach tests patch every such name and drive the moved code through its real caller; the
-negative controls feed the checker a module that binds at import, and give a moved module a stale
-snapshot of the facade, and require both to fail.
+The contract (each facade's docstring): moved modules never import their facade. They read the
+names tests patch on their owners (coverage_tracker_tables, validators.injection_targets,
+api_surface_data, api_surface_sensitive) or as their own module global (`time` in the
+coverage_tracker drive), and the tests patch those owners. A split that reads its facade
+through an alias (`<alias>.<name>` at call time, never a copy bound at import) is still checked by
+split_violations; the static controls feed it a synthetic split of that shape. The reach tests patch
+every such name on its owner and drive the moved code through its real caller; the negative controls
+patch the facade instead and require the patch not to reach.
 coverage_model moves no reader of a patched name (REUSED_LEGACY_IDS, is_current_wstg_id,
 LEGACY_CHECK_ID_ALIASES are read by the ids functions that stay in the facade), so its reach tests
 pin that placement.
@@ -25,15 +26,18 @@ import subprocess
 import symtable
 import sys
 import time
-import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 from unittest.mock import MagicMock, patch
 
-from harness import api_surface_discovery as asd
-from harness import coverage_model, coverage_tracker
+from harness import api_surface_data, api_surface_discovery as asd, api_surface_sensitive
+from harness import (
+    coverage_model, coverage_tracker, coverage_tracker_drive,
+    coverage_tracker_tables,
+)
+from harness.validators import injection_targets
 from harness.coverage_model import CellStatus
 from harness.engagement import EngagementState
 from harness.models import HttpExchange
@@ -60,20 +64,33 @@ SPLITS = {
         "coverage_tracker",
         ("coverage_tracker_tables", "coverage_tracker_matrix", "coverage_tracker_drive",
          "coverage_tracker_report"),
-        "_ct", frozenset({"time", "REQUEST_LEVEL_INPUTS", "_LEG_STATUS", "_LEG_STATUS_UNKNOWN",
-                          "_fair_cells", "_time_fair_cells", "_listed_in_compact_ledger", "log",
-                          # the coverage drive worker pool (test_coverage_drive_pool patches these)
-                          "_drive_order", "_drive_lane", "_run_drive_pool"}),
+        # The mixins read the patched names on coverage_tracker_tables / injection_targets, or
+        # as their own `time` and `log`, never through the facade.
+        None, frozenset(),
         ("_MatrixMixin", "_DriveMixin", "_ReportMixin"), "CoverageTracker"),
     "api_surface_discovery": Split(
         "api_surface_discovery",
         ("api_surface_data", "api_surface_sensitive", "api_surface_probe", "api_surface_walk",
          "api_surface_mining"),
-        "_asd", frozenset({"_host_in_scope", "sensitive_file_verdict"}),
+        # The mixins read _host_in_scope / sensitive_file_verdict on their owners
+        # (api_surface_data, api_surface_sensitive), never through the facade.
+        None, frozenset(),
         ("_ProbeMixin", "_WalkMixin", "_MiningMixin"), "SurfaceDiscovery"),
 }
 
 
+# Moved modules the layer map (tools/import_rules_layers.txt) puts in [foundation], below their
+# facade: a caller in a layer under the facade's may import one directly, since it cannot import
+# the facade. Such an import must not name a name patched through the facade (`through`).
+LOWER_LAYER_MOVED = frozenset({"api_surface_data"})
+
+
+def bypasses_facade(module: str, names) -> bool:
+    """True when `from harness.<module> import <names>` reads a moved module around its facade."""
+    split = next((s for s in SPLITS.values() if module in s.moved), None)
+    if split is None:
+        return False
+    return module not in LOWER_LAYER_MOVED or any(n in split.through for n in names)
 def _source(name: str) -> str:
     return (HARNESS / f"{name}.py").read_text(encoding="utf-8-sig")
 
@@ -163,7 +180,7 @@ def _scan_callers() -> dict:
     moved = {m: s.facade for s in SPLITS.values() for m in s.moved}
     used: dict[str, dict[str, str]] = {f: {} for f in facades}
     direct: list[str] = []
-    for root in (HARNESS, REPO / "testing", REPO / "tools", REPO / "evaluation_integrity"):
+    for root in (HARNESS, REPO / "testing", REPO / "tools", REPO / "evaluation_integrity", REPO / "evaluation"):
         for path in sorted(root.rglob("*.py")) if root.is_dir() else []:
             if "__pycache__" in path.parts or path.name == Path(__file__).name:
                 continue          # this guard names the facades and moved modules itself
@@ -186,7 +203,7 @@ def _scan_callers() -> dict:
                         if mod[8:] in facades:
                             for a in n.names:
                                 used[mod[8:]].setdefault(a.name, where)
-                        elif mod[8:] in moved:
+                        elif mod[8:] in moved and bypasses_facade(mod[8:], [a.name for a in n.names]):
                             direct.append(where)
                 elif isinstance(n, ast.Import):
                     for a in n.names:
@@ -257,6 +274,13 @@ class FacadeShapeTests(unittest.TestCase):
                                and Path(p).stem not in SPLITS))
         self.assertEqual(offenders, [])
 
+    def test_a_lower_layer_caller_may_read_unpatched_data_only(self):
+        self.assertFalse(bypasses_facade("api_surface_data", ["Route"]))
+        self.assertFalse(bypasses_facade("api_surface_data", ["_host_in_scope"]))   # read on its owner
+        # Negative control: a moved module that is not foundation data.
+        self.assertTrue(bypasses_facade("api_surface_probe", ["anything"]))
+        self.assertFalse(bypasses_facade("not_a_moved_module", ["Route"]))
+
     def test_every_name_a_caller_uses_is_still_on_the_facade(self):
         for facade_name, used in _scan_callers()["used"].items():
             facade = importlib.import_module(f"harness.{facade_name}")
@@ -264,7 +288,7 @@ class FacadeShapeTests(unittest.TestCase):
             self.assertEqual(missing, {}, facade_name)
         # the scan is not vacuous: it sees the names the patch tests use
         self.assertIn("_fair_cells", _scan_callers()["used"]["coverage_tracker"])
-        self.assertIn("_host_in_scope", _scan_callers()["used"]["api_surface_discovery"])
+        self.assertIn("sensitive_file_verdict", _scan_callers()["used"]["api_surface_discovery"])
         self.assertIn("REUSED_LEGACY_IDS", _scan_callers()["used"]["coverage_model"])
 
     def test_the_facade_class_is_composed_of_its_mixins_without_overlap(self):
@@ -300,7 +324,9 @@ class FacadeShapeTests(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------
 # Negative controls for the static checker
 # ---------------------------------------------------------------------------------------------
-TRACKER = SPLITS["coverage_tracker"]
+# A synthetic split whose moved code reads the facade through an alias: the shape the checker guards.
+TRACKER = Split("coverage_tracker", (), "_ct",
+                frozenset({"time", "_fair_cells", "_LEG_STATUS", "log"}))
 BOUND_AT_IMPORT = ("import time\nfrom harness.coverage_tracker import _fair_cells\n\n\n"
                    "def f():\n    return time.monotonic(), _fair_cells\n")
 READ_THROUGH_FACADE = ("def f():\n    return _ct.time.monotonic(), _ct._fair_cells\n\n\n"
@@ -340,7 +366,7 @@ class StaticControlTests(unittest.TestCase):
         self.assertTrue(any("no alias" in p for p in found), found)
 
     def test_a_read_of_a_name_the_facade_lacks_is_found(self):
-        self.assertEqual(missing_on_facade("x = _ct.no_such_name\n_ct.time\n", "_ct", coverage_tracker),
+        self.assertEqual(missing_on_facade("x = _ct.no_such_name\n_ct.log\n", "_ct", coverage_tracker),
                          ["no_such_name"])
 
 
@@ -385,7 +411,7 @@ def drive_cases(run_case=_stub_case, driveable=("sqlmap", "cors")):
 
 
 class _TimeSpy:
-    """A fake `time` for coverage_tracker that records which function read the clock."""
+    """A fake `time` for coverage_tracker_drive that records which function read the clock."""
 
     def __init__(self):
         self.callers: set[str] = set()
@@ -414,36 +440,10 @@ class _DictSpy(dict):
         return super().__contains__(key)
 
 
-def facade_snapshot(facade) -> types.SimpleNamespace:
-    """What a moved module would see if it had bound the facade's names at import."""
-    return types.SimpleNamespace(**{n: getattr(facade, n) for n in dir(facade)})
-
-
-class stale_alias:
-    """Give moved modules a snapshot of the facade for their alias: the defect the contract forbids."""
-
-    def __init__(self, facade, *modules):
-        self.facade, self.modules = facade, modules
-
-    def __enter__(self):
-        snap = facade_snapshot(self.facade)
-        self.patches = [patch.object(importlib.import_module(f"harness.{m}"), self.facade_alias(m), snap)
-                        for m in self.modules]
-        for p in self.patches:
-            p.start()
-
-    def facade_alias(self, module):
-        return "_ct" if module.startswith("coverage_tracker") else "_asd"
-
-    def __exit__(self, *exc):
-        for p in self.patches:
-            p.stop()
-
-
 class TrackerReachTests(unittest.TestCase):
     def test_time_reaches_the_leg_and_the_case_drives(self):
         spy = _TimeSpy()
-        with patch.object(coverage_tracker, "time", spy):
+        with patch.object(coverage_tracker_drive, "time", spy):
             # The drives claim and dispatch through a worker pool (coverage_drive_workers):
             # the clock is read by each drive's claim step and its per-cell dispatch.
             drive_legs()
@@ -454,14 +454,14 @@ class TrackerReachTests(unittest.TestCase):
 
     def test_request_level_inputs_reaches_both_case_readers(self):
         spy = _DictSpy({"sqlmap": "query"})
-        with patch.object(coverage_tracker, "REQUEST_LEVEL_INPUTS", spy):
+        with patch.object(injection_targets, "REQUEST_LEVEL_INPUTS", spy):
             drive_cases(driveable=("sqlmap",))
         self.assertTrue({"_drive_parameter_cases", "_drive_request_level"} <= spy.callers, spy.callers)
 
     def test_leg_status_and_its_unknown_default_reach_the_leg_result(self):
         spy = _DictSpy()
-        with patch.object(coverage_tracker, "_LEG_STATUS", spy), \
-                patch.object(coverage_tracker, "_LEG_STATUS_UNKNOWN", CellStatus.ERROR):
+        with patch.object(coverage_tracker_tables, "_LEG_STATUS", spy), \
+                patch.object(coverage_tracker_tables, "_LEG_STATUS_UNKNOWN", CellStatus.ERROR):
             tracker = drive_legs()
         self.assertIn("_record_leg_result", spy.callers)
         statuses = {tracker.matrix.cells()[key].status for key in tracker.attempted}
@@ -472,17 +472,17 @@ class TrackerReachTests(unittest.TestCase):
                          {CellStatus.NOT_DETECTED})
 
     def test_the_fair_share_schedulers_reach_the_drive_order(self):
-        with patch.object(coverage_tracker, "_fair_cells", return_value=[]) as fair, \
-                patch.object(coverage_tracker, "_time_fair_cells", return_value=[]) as timed:
+        with patch.object(coverage_tracker_tables, "_fair_cells", return_value=[]) as fair, \
+                patch.object(coverage_tracker_tables, "_time_fair_cells", return_value=[]) as timed:
             list(coverage_tracker._drive_order([], frozenset()))
             self.assertEqual((fair.call_count, timed.call_count), (1, 0))
             list(coverage_tracker._drive_order([], frozenset(), {}))
             self.assertEqual((fair.call_count, timed.call_count), (2, 1))
 
     def test_the_fair_share_schedulers_reach_a_drive(self):
-        with patch.object(coverage_tracker, "_fair_cells", wraps=coverage_tracker._fair_cells) as fair, \
-                patch.object(coverage_tracker, "_time_fair_cells",
-                             wraps=coverage_tracker._time_fair_cells) as timed:
+        with patch.object(coverage_tracker_tables, "_fair_cells", wraps=coverage_tracker_tables._fair_cells) as fair, \
+                patch.object(coverage_tracker_tables, "_time_fair_cells",
+                             wraps=coverage_tracker_tables._time_fair_cells) as timed:
             drive_legs()                     # under a deadline: the time-fair order
         self.assertTrue(fair.called and timed.called)
 
@@ -490,17 +490,17 @@ class TrackerReachTests(unittest.TestCase):
         tracker = drive_legs()
         everything = len(tracker.phase_ledger(compact=False)["cells"])
         self.assertGreater(everything, 0)
-        with patch.object(coverage_tracker, "_listed_in_compact_ledger", return_value=False) as listed:
+        with patch.object(coverage_tracker_tables, "_listed_in_compact_ledger", return_value=False) as listed:
             ledger = tracker.phase_ledger(compact=True)
         self.assertTrue(listed.called)
         self.assertEqual(ledger["cells"], [])
-        with patch.object(coverage_tracker, "_listed_in_compact_ledger", return_value=True):
+        with patch.object(coverage_tracker_tables, "_listed_in_compact_ledger", return_value=True):
             self.assertEqual(len(tracker.phase_ledger(compact=True)["cells"]), everything)
 
     def test_the_logger_reaches_the_drive_and_the_checkpoint(self):
         async def boom(identity, method, path, check):
             raise RuntimeError("boom")
-        with patch.object(coverage_tracker, "log") as log:
+        with patch.object(coverage_tracker_tables, "log") as log:
             drive_legs(boom)
         self.assertTrue(log.debug.called)
         tracker = coverage_tracker.CoverageTracker()
@@ -508,7 +508,7 @@ class TrackerReachTests(unittest.TestCase):
         def failing(_checkpoint):
             raise RuntimeError("callback")
         tracker.on_checkpoint = failing
-        with patch.object(coverage_tracker, "log") as log:
+        with patch.object(coverage_tracker_tables, "log") as log:
             tracker._checkpoint_after(coverage_tracker.CHECKPOINT_EVERY_LEGS)
         log.warning.assert_called_once()
 
@@ -527,42 +527,35 @@ class TrackerReachTests(unittest.TestCase):
         with patch.object(coverage_tracker, "resume_context_key", return_value="fixed"):
             self.assertEqual(coverage_tracker.resume_context_key({}), "fixed")
 
-    # --- negative controls: a moved module with a stale copy of the facade must fail the reach ---
-    def test_control_a_stale_alias_does_not_see_a_patched_time(self):
-        spy = _TimeSpy()
-        with stale_alias(coverage_tracker, "coverage_tracker_drive", "coverage_tracker_report"), \
-                patch.object(coverage_tracker, "time", spy):
-            drive_legs()
-            drive_cases()
-        self.assertEqual(spy.callers, set(), "a snapshot of the facade must not see the patch")
+    # --- negative controls: a patch on the facade must not reach the moved code ---
+    def test_control_the_facade_holds_no_clock_and_no_request_level_table(self):
+        self.assertFalse(hasattr(coverage_tracker, "time"))
+        self.assertFalse(hasattr(coverage_tracker, "REQUEST_LEVEL_INPUTS"))
 
-    def test_control_a_stale_alias_does_not_see_a_patched_leg_status(self):
-        with stale_alias(coverage_tracker, "coverage_tracker_drive"), \
-                patch.object(coverage_tracker, "_LEG_STATUS", {}), \
+    def test_control_a_facade_patch_does_not_reach_the_leg_status(self):
+        with patch.object(coverage_tracker, "_LEG_STATUS", {}), \
                 patch.object(coverage_tracker, "_LEG_STATUS_UNKNOWN", CellStatus.ERROR):
             tracker = drive_legs()
         self.assertEqual({tracker.matrix.cells()[key].status for key in tracker.attempted},
                          {CellStatus.NOT_DETECTED})
 
-    def test_control_a_stale_alias_does_not_see_a_patched_scheduler(self):
-        with stale_alias(coverage_tracker, "coverage_tracker_drive"), \
-                patch.object(coverage_tracker, "_fair_cells", return_value=[]) as fair:
+    def test_control_a_facade_patch_does_not_reach_the_scheduler(self):
+        with patch.object(coverage_tracker, "_fair_cells", return_value=[]) as fair:
             list(coverage_tracker._drive_order([], frozenset()))
         self.assertFalse(fair.called)
 
-    def test_control_a_stale_alias_does_not_see_a_patched_ledger_filter(self):
+    def test_control_a_facade_patch_does_not_reach_the_ledger_filter(self):
         tracker = drive_legs()
-        with stale_alias(coverage_tracker, "coverage_tracker_report"), \
-                patch.object(coverage_tracker, "_listed_in_compact_ledger", return_value=False) as listed:
+        with patch.object(coverage_tracker, "_listed_in_compact_ledger", return_value=False) as listed:
             tracker.phase_ledger(compact=True)
         self.assertFalse(listed.called)
 
-    def test_control_a_stale_alias_does_not_see_a_patched_request_level_table(self):
-        spy = _DictSpy({"sqlmap": "query"})
-        with stale_alias(coverage_tracker, "coverage_tracker_drive"), \
-                patch.object(coverage_tracker, "REQUEST_LEVEL_INPUTS", spy):
-            drive_cases(driveable=("sqlmap",))
-        self.assertEqual(spy.callers, set())
+    def test_control_a_facade_patch_does_not_reach_the_drive_logger(self):
+        async def boom(identity, method, path, check):
+            raise RuntimeError("boom")
+        with patch.object(coverage_tracker, "log") as log:
+            drive_legs(boom)
+        self.assertFalse(log.debug.called)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -586,7 +579,7 @@ class _Canned(asd.SurfaceDiscovery):
 class SurfaceReachTests(unittest.TestCase):
     def test_host_in_scope_reaches_the_probe(self):
         d = asd.SurfaceDiscovery("http://127.0.0.1:9", allowed_hosts=[])
-        with patch.object(asd, "_host_in_scope", return_value=False) as scope:
+        with patch.object(api_surface_data, "_host_in_scope", return_value=False) as scope:
             self.assertIsNone(asyncio.run(d._probe("GET", "/x")))
         scope.assert_called_once_with("http://127.0.0.1:9/x", [])
 
@@ -603,7 +596,7 @@ class SurfaceReachTests(unittest.TestCase):
         async def check(path, source):
             checked.append(path)
         d._check = check
-        with patch.object(asd, "_host_in_scope", return_value=True) as scope:
+        with patch.object(api_surface_data, "_host_in_scope", return_value=True) as scope:
             asyncio.run(d._mine_responses())
         self.assertTrue(scope.called)
         self.assertIn("/admin", checked)          # the patched scope let the off-host link through
@@ -614,7 +607,7 @@ class SurfaceReachTests(unittest.TestCase):
     def test_sensitive_file_verdict_reaches_the_sensitive_record(self):
         d = asd.SurfaceDiscovery("http://target.test")
         verdict = asd.SensitiveFileVerdict("dotenv", "confirmed", "patched verdict")
-        with patch.object(asd, "sensitive_file_verdict", return_value=verdict) as spy:
+        with patch.object(api_surface_sensitive, "sensitive_file_verdict", return_value=verdict) as spy:
             record = d._sensitive_record("/.env", asd.Route("/.env", 200, ("GET",), 12))
         spy.assert_called_once_with("/.env", 200, "")
         self.assertEqual((record["reason"], record["confirmed"]), ("patched verdict", True))
@@ -651,18 +644,16 @@ class SurfaceReachTests(unittest.TestCase):
             self.assertIn(name, asd.SurfaceDiscovery.discover.__code__.co_names)
 
     # --- negative controls ---
-    def test_control_a_stale_alias_does_not_see_a_patched_scope(self):
+    def test_control_a_facade_patch_does_not_reach_the_probe(self):
         d = asd.SurfaceDiscovery("http://127.0.0.1:9", allowed_hosts=[])
-        with stale_alias(asd, "api_surface_probe"), \
-                patch.object(asd, "_host_in_scope", return_value=False) as scope:
+        with patch.object(asd, "_host_in_scope", return_value=False) as scope:
             self.assertIsNone(asyncio.run(d._probe("GET", "/x")))     # the real check fails closed too
         self.assertFalse(scope.called)
 
-    def test_control_a_stale_alias_does_not_see_a_patched_verdict(self):
+    def test_control_a_facade_patch_does_not_reach_the_sensitive_record(self):
         d = asd.SurfaceDiscovery("http://target.test")
         verdict = asd.SensitiveFileVerdict("dotenv", "confirmed", "patched verdict")
-        with stale_alias(asd, "api_surface_mining"), \
-                patch.object(asd, "sensitive_file_verdict", return_value=verdict) as spy:
+        with patch.object(asd, "sensitive_file_verdict", return_value=verdict) as spy:
             record = d._sensitive_record("/.env", asd.Route("/.env", 200, ("GET",), 12))
         self.assertFalse(spy.called)
         self.assertNotEqual(record["reason"], "patched verdict")

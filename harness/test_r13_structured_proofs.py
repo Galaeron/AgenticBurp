@@ -1,4 +1,4 @@
-"""R13-1 and R13-4: browser, WebSocket and token-expiry proofs that accounting can count,
+"""Browser, WebSocket and token-expiry proofs that accounting can count,
 and path-only finding URLs resolved where a run collects its findings.
 
 Caller-level: each validator confirms through Orchestrator._validate_findings inside an
@@ -18,8 +18,7 @@ import unittest
 from urllib.parse import unquote
 
 from harness import store
-from harness.assessment_health import (confirmed_issue_accounting, is_observation_proof,
-                                       stored_proof_artifacts_resolve)
+from harness.assessment_health import confirmed_issue_accounting, is_observation_proof
 from harness.browser_driver import ExecutionObservation
 from harness.engagement import EngagementState, SurfaceEndpoint
 from harness.models import AgentReport
@@ -33,6 +32,7 @@ from harness.validators.base import ValidationResult, Validator
 from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.validators.websocket_validator import WebsocketValidator
+from harness.testing_fixtures.fake_run import bind_run
 
 _PRODUCT = re.compile(r"alert\((\d+)\*(\d+)\)")
 
@@ -68,7 +68,7 @@ class _StructuredBase(_ProofCallerBase, unittest.TestCase):
     def _account(self, run_id, rows):
         return confirmed_issue_accounting(rows, run_id, store.proofs_for_case,
                                           run_proofs=store.proofs_for_run(run_id),
-                                          artifact_resolver=stored_proof_artifacts_resolve)
+                                          artifact_resolver=store.stored_proof_artifacts_resolve)
 
     def _finding_row(self, proof, url, cls):
         return {"confirmed": True, "case_id": proof["case"]["case_id"], "proof_id": proof["proof_id"],
@@ -110,12 +110,12 @@ class BrowserXssProofTests(_StructuredBase):
 
         import yaml
 
-        from harness.config_schema import parse_validators_flags
+        from harness.config_model import section_of
         from harness.validators.registry import ValidatorRegistry
         shipped = yaml.safe_load((Path(__file__).parent / "config.yaml").read_text(encoding="utf-8"))
         self.assertIs(shipped["validators"]["structured_proof_controls"], False)
-        self.assertFalse(parse_validators_flags({})["structured_proof_controls"])
-        cfg = dict(shipped, validators=dict(shipped["validators"], structured_proof_controls="on"))
+        self.assertFalse(section_of(None, "validators").structured_proof_controls)
+        cfg = dict(shipped, validators=dict(shipped["validators"], structured_proof_controls=True))
         registry = ValidatorRegistry(cfg)
         self.assertTrue(registry.validators["browser_xss"].proof_controls)
         self.assertTrue(registry.validators["dom_xss"].proof_controls)
@@ -148,10 +148,11 @@ class BrowserXssProofTests(_StructuredBase):
         self.assertEqual(self._proofs_of(run_id), [])
 
     def test_confirmation_outside_a_case_names_no_artifact(self):
-        # Defect injection: the same execution, validated with no run and no case,
+        # Defect injection: the same execution, validated in a run with no case,
         # names nothing (no invented ids) and its proof would stay legacy.
         validator = BrowserXssValidator(allowed_hosts=list(self.HOSTS), driver=_FakeBrowser(),
                                         wait_ms=0, max_visits=3, proof_controls=True)
+        bind_run(self, validator)       # a run, but no case is entered
         result = asyncio.run(validator.validate(_finding("xss"), _exchange(self.URL)))
         self.assertEqual(result.status, "confirmed")
         self.assertEqual((result.baseline_artifact_id, result.attack_artifact_id,
@@ -290,7 +291,7 @@ class TokenExpiryProofTests(_StructuredBase):
         self.assertEqual(len(rows), 10)
         proof = next(p for p in store.proofs_for_run(run_id) if p["proof_id"] == rows[0]["proof_id"])
         self.assertTrue(is_observation_proof(proof))
-        self.assertTrue(stored_proof_artifacts_resolve(proof))
+        self.assertTrue(store.stored_proof_artifacts_resolve(proof))
         counts = self._account(run_id, rows)["counts"]
         self.assertEqual(counts["vulnerability_root_causes"], 1, counts)
         self.assertEqual(counts["vulnerabilities"], 1, counts)
@@ -330,7 +331,7 @@ class _OneArtifactSender(Validator):
     async def validate(self, finding, exchange):
         sent = await self.run_context.executor().execute(TypedRequest("GET", f"{self.origin}/a"),
                                                          capability=self.name)
-        return ValidationResult(self.name, "confirmed", "xss", confidence=0.9, confirmed=True,
+        return ValidationResult(self.name, "confirmed", "xss", confidence=0.9, 
                                 summary="sent").with_artifacts(attack=sent)
 
 
@@ -360,12 +361,12 @@ class _Sender(Validator):
                                                           capability=self.name)
                 for r in ("baseline", "attack", "control")]
         return ValidationResult(self.name, "confirmed", "security_misconfiguration", confidence=0.9,
-                                confirmed=True, summary="metrics exposed").with_artifacts(
+                                summary="metrics exposed").with_artifacts(
             baseline=sent[0], attack=sent[1], controls=[sent[2]])
 
 
 class PathOnlyFindingUrlTests(_StructuredBase):
-    """R13-4: r13's engagement result filed a metrics finding as "/Metrics"; accounting
+    """An engagement result filed a metrics finding as "/Metrics"; accounting
     built the route ":///Metrics" and a second root cause beside the full-URL one."""
 
     def _two_proofs(self):
@@ -391,7 +392,7 @@ class PathOnlyFindingUrlTests(_StructuredBase):
         run_id, proofs = asyncio.run(go())
         self.assertEqual(len(proofs), 2, proofs)
         for proof in proofs:
-            self.assertTrue(stored_proof_artifacts_resolve(proof))
+            self.assertTrue(store.stored_proof_artifacts_resolve(proof))
         return target.origin, run_id, proofs, cls
 
     def _result_rows(self, origin, base_url, proofs, cls, second_url):

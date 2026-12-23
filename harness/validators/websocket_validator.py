@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 from .base import PROOF_CONTROLS_OFF, Validator, ValidationResult
 from . import effects as fx
+from .readiness import Refusal
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -55,7 +56,7 @@ class WebsocketTestResult:
     evidence: str
     vulnerable: bool = False
     checked: bool = True
-    # R13-1: what was sent and answered, for the proof's artifact record (never in
+    # What was sent and answered, for the proof's artifact record (never in
     # raw_output). "" when the handshake was not sent.
     raw_request: str = ""
     response: str = ""
@@ -73,6 +74,20 @@ class WebsocketValidator(Validator):
     """Validator for Cross-Site WebSocket Hijacking (CSWSH) exposure."""
 
     name = "websocket_validator"
+
+    @classmethod
+    def readiness(cls, q):
+        # Cross-site hijacking rides the cookie a browser attaches on its own;
+        # a long-poll capture is not a WebSocket handshake.
+        from harness.volatile_params import is_polling_transport
+        if is_polling_transport(q.exchange.url or ""):
+            return Refusal("unsupported", "polling_transport",
+                           "the capture is a long-polling request, not a WebSocket handshake")
+        if not ambient_cookie(q.exchange):
+            return Refusal("unsupported", "no_ambient_credential",
+                           "cross-site WebSocket hijacking needs a cookie-bearing handshake")
+        q.mechanism = "websocket.cross_origin_handshake"
+        return None
     finding_classes = {"websocket", "websockets", "cswsh", "cross-site websocket hijacking",
                         "cross site websocket hijacking"}
     active = True
@@ -83,7 +98,7 @@ class WebsocketValidator(Validator):
                  run_context=None, allowed_hosts: list[str] | None = None,
                  proof_controls: bool = False):
         self.timeout = timeout
-        # R13-1: validators.structured_proof_controls (default off) -- the two proof
+        # Validators.structured_proof_controls (default off) -- the two proof
         # handshakes sent after a forged-Origin upgrade (_proof_handshakes).
         self.proof_controls = bool(proof_controls)
         self.run_context = run_context
@@ -136,7 +151,7 @@ class WebsocketValidator(Validator):
         if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts),
                 evidence="", raw_output="[]")
         try:
@@ -144,7 +159,7 @@ class WebsocketValidator(Validator):
             if ws_url is None:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="This exchange's URL scheme isn't http(s)/ws(s) -- nothing to probe",
                     evidence="", raw_output="[]",
                 )
@@ -167,7 +182,6 @@ class WebsocketValidator(Validator):
                 status="confirmed" if result.vulnerable else ("not_confirmed" if result.checked else "error"),
                 finding_class=finding.vulnerability_class,
                 confidence=0.85 if result.vulnerable else (0.2 if result.checked else 0.0),
-                confirmed=result.vulnerable,
                 summary=summary,
                 evidence=result.evidence,
                 raw_output=self._build_raw_output(tests),
@@ -175,11 +189,11 @@ class WebsocketValidator(Validator):
             if artifacts.get("limitation"):
                 verdict.limitation = artifacts.pop("limitation")
             return verdict.with_artifacts(**artifacts) if artifacts else verdict
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"WebSocket validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"WebSocket validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -194,7 +208,7 @@ class WebsocketValidator(Validator):
         return None
 
     def _proof_handshakes(self, ws_url, cookie_header, attack, tests, finding_class):
-        """R13-1: (withdrawn result or None, with_artifacts kwargs) for a forged-Origin
+        """(Withdrawn result or None, with_artifacts kwargs) for a forged-Origin
         upgrade. Two more handshakes, sent only after that upgrade and through the
         same scope, gate and budget: the same-origin handshake (baseline) and the
         same-origin handshake with an unsupported Sec-WebSocket-Version (control),
@@ -204,8 +218,8 @@ class WebsocketValidator(Validator):
         With validators.structured_proof_controls off (the default) nothing more is
         sent: only the forged-Origin handshake is named, and the proof stays a
         candidate."""
-        from harness.tool_artifacts import current_case_run
-        rc, case_ref = current_case_run(self.run_context)
+        from harness.tool_artifacts import case_run
+        rc, case_ref = case_run(self.run_context)
         if self.run_context is None or rc is None:
             return None, {}
         if not self.proof_controls:
@@ -220,7 +234,7 @@ class WebsocketValidator(Validator):
         if control.upgraded:
             return ValidationResult(
                 validator=self.get_name(), status="inconclusive", finding_class=finding_class,
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=("CSWSH candidate, not confirmed: the server also upgraded a handshake with an "
                          "unsupported Sec-WebSocket-Version, so its 101 is not a decision on Origin"),
                 evidence=f"{attack.evidence}; control {control.evidence}",
@@ -299,7 +313,7 @@ class WebsocketValidator(Validator):
             sock.sendall(raw_request)
             response = sock.recv(4096).decode(errors="replace")
             sock.close()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"WebSocket handshake attempt failed for {ws_url}: {e}")
             return WebsocketTestResult(
                 "CSWSH Handshake Probe", True, "low",
@@ -308,10 +322,10 @@ class WebsocketValidator(Validator):
 
         status_line = response.split("\r\n", 1)[0]
         upgraded = "101" in status_line and "witching" in status_line.lower()
-        sent = {"raw_request": raw_request.decode(errors="replace"), "response": response,
+        sent: dict = {"raw_request": raw_request.decode(errors="replace"), "response": response,
                 "upgraded": upgraded}
         if origin != _SPOOFED_ORIGIN or version != "13":
-            # A proof handshake (R13-1): what it drew, never a verdict of its own.
+            # A proof handshake: what it drew, never a verdict of its own.
             return WebsocketTestResult(
                 "CSWSH Proof Handshake", True, "info",
                 f"Origin {origin}, version {version}: {status_line}",
@@ -336,8 +350,8 @@ class WebsocketValidator(Validator):
 
     def _authorize_raw_handshake(self, ws_url: str, cookie_header: str | None) -> str:
         """Apply RunContext policy before the capability-specific raw socket send."""
-        if self.run_context is None:
-            return ""
+        if self.run_context is None:   # Nothing is sent outside a run
+            return "no run"
         http_url = (ws_url.replace("ws://", "http://", 1)
                     if ws_url.startswith("ws://")
                     else ws_url.replace("wss://", "https://", 1))

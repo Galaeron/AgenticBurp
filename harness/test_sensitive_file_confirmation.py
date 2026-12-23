@@ -1,4 +1,4 @@
-"""WL-05 (E39): a sensitive-file probe never confirms from a status code alone.
+"""A sensitive-file probe never confirms from a status code alone.
 
 Discovery used to keep a conventional sensitive path (/.env, /.git/HEAD, ...) when
 it answered 2xx OR 3xx, and investigate_engagement ingested every such hit as a
@@ -40,7 +40,7 @@ from unittest.mock import patch
 
 import yaml
 
-from harness import api_surface_discovery as asd
+from harness import api_surface_discovery as asd, api_surface_sensitive
 from harness import cache, engagement_builder, evidence_ledger, global_throttle, safety_gate, store
 from harness.ollama_client import OllamaResult
 from harness.orchestrator import Orchestrator
@@ -146,7 +146,6 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = False   # passive: discovery only
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -317,7 +316,7 @@ class SensitiveFileConfirmationCallerTests(unittest.TestCase):
     def test_restoring_the_status_only_rule_is_detected(self):
         """Fault injection (e): with the old rule the controls confirm again."""
         by_path, _, _ = self._investigate(catch_all=True, extra_patches=[
-            patch.object(asd, "sensitive_file_verdict", _status_only_verdict)])
+            patch.object(api_surface_sensitive, "sensitive_file_verdict", _status_only_verdict)])
         for path in ("/.env.local", "/.env.production", "/.env.dev", "/.git/HEAD"):
             self.assertTrue(by_path[path]["confirmed"],
                             f"status-only rule no longer confirms {path} -- the control is vacuous")

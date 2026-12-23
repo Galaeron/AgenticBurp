@@ -16,6 +16,12 @@ host's 127.0.0.1 directly. The host is `host.docker.internal`; `localhost_url`
 rewrites a loopback target URL to it, and `--add-host host.docker.internal:
 host-gateway` makes that name resolve on plain Linux Docker too. A container tool
 therefore tests the SAME target the host means by localhost, transparently.
+
+Run tags: every process run_process starts carries its run and launch tags and is
+registered under the run tag while it runs (tool_runner_tags: kill_run, emergency_stop).
+
+Engagement terms: run_process refuses (ToolRefusedByTerms, nothing launched) a
+tool whose category, phase, target or time the engagement terms forbid.
 """
 from __future__ import annotations
 
@@ -27,8 +33,13 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
+
+from harness import engagement_terms, tool_runner_sandbox, traffic_marker
+from harness.tool_runner_tree import BoundedSink, OwnedTree, ToolContainmentUnavailable, drain, wait_empty
+from harness.tool_runner_tags import (TOOL_TAG_ENV, child_env, current_run_tag, kill_tagged,
+                                      new_launch_tags, register, unregister)
 
 
 def _resolve_docker() -> str:
@@ -113,7 +124,7 @@ def _probe_docker(timeout: float) -> tuple[bool, str]:
         return False, f"docker CLI not found at {DOCKER!r}"
     except subprocess.TimeoutExpired:
         return False, "docker daemon did not respond (is Docker Desktop running?)"
-    except Exception as e:
+    except Exception as e:  # boundary: returns (False, reason): docker unavailable is reported
         return False, f"docker check failed: {e.__class__.__name__}"
     if r.returncode == 0 and (r.stdout or "").strip():
         return True, (r.stdout or "").strip()
@@ -126,11 +137,11 @@ def image_present(image: str, timeout: float = 10.0) -> bool:
         r = subprocess.run([DOCKER, "image", "inspect", image],
                            capture_output=True, text=True, timeout=timeout)
         return r.returncode == 0
-    except Exception:
+    except Exception:  # boundary: image absent: the caller pulls or reports it
         return False
 
 
-# P3-2: image references pinned by content digest. `name[:tag]@sha256:<64 hex>`
+# Image references pinned by content digest. `name[:tag]@sha256:<64 hex>`
 # makes docker run exactly that content (a moved tag cannot swap the tool), and a
 # bare `sha256:<64 hex>` is a local image ID -- the only way to pin a locally BUILT
 # image such as harness/sqlmap, which has no registry RepoDigest. A reference that
@@ -204,7 +215,7 @@ def local_image_digests(image: str, timeout: float = 10.0) -> tuple[str, list[st
         r = subprocess.run([DOCKER, "image", "inspect", "--format",
                             "{{json .Id}} {{json .RepoDigests}}", image],
                            capture_output=True, text=True, timeout=timeout)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
         return None
@@ -252,16 +263,15 @@ def localhost_url(url: str) -> str:
     return urlunsplit((p.scheme, netloc, p.path, p.query, p.fragment))
 
 
-# W-26: sandbox hardening applied to every container run. These constrain a
+# Sandbox hardening applied to every container run. These constrain a
 # compromised or misbehaving tool WITHOUT restricting what an HTTP-making scanner
 # (sqlmap/ffuf) actually needs: drop every Linux capability and block privilege
 # escalation (an HTTP client needs neither), cap the process count and CPU/memory
-# so a fork bomb or runaway can't exhaust the host, and -- because docker_cmd
-# mounts nothing -- keep the mount surface empty. A read-only root filesystem is
-# deliberately NOT default here: sqlmap/ffuf write session/output files whose
-# paths must be tmpfs-mapped and verified per image on a live run first, so
-# enabling it blindly would silently break confirmation (green argv test, dead
-# tool). Pass harden=False to opt a specific run out.
+# so a fork bomb or runaway can't exhaust the host. Nothing from the host is
+# mounted (docker_cmd refuses a mount, a device or the docker socket). A catalog
+# tool also gets a read-only root, a tmpfs where it writes and a non-root uid
+# (tool_runner_sandbox.PROFILES, measured per tool). Pass harden=False to opt a
+# specific run out.
 _HARDENING_FLAGS = [
     "--security-opt", "no-new-privileges",
     "--cap-drop", "ALL",
@@ -271,16 +281,17 @@ _HARDENING_FLAGS = [
 ]
 
 
-# PR-11 / R02: per-run egress control for a containerised tool. A scanner
+# per-run egress control for a containerised tool. A scanner
 # (sqlmap/ffuf) makes its OWN outbound requests; the Python-side timeout and the
 # sandbox caps above bound host resources but NOT where those requests go, so a
 # tool-followed redirect or an out-of-scope probe can leave the intended target.
 # EgressPolicy is the seam that constrains that egress at `docker run`
-# construction time and is recorded in the run receipt. The CONCRETE network/
-# proxy containment is finalized+proven on the OWNER/live half (a real container
-# against two owned origins); here the offline guarantees are: the seam exists and
-# is threaded into the argv, a run that must enforce egress but has no policy FAILS
-# CLOSED, and the run goes through the force-clean wrapper below.
+# construction time and is recorded in the run receipt. With
+# `security.tool_egress_proxy` on, `run` puts the container on an internal network
+# whose only way out is an egress_proxy allowlist (tool_runner_sandbox.ProxyNetwork)
+# and only then does the receipt say destinations_enforced. A run that must enforce
+# egress but has no policy FAILS CLOSED, and every run goes through the force-clean
+# wrapper below.
 class EgressPolicyRequired(RuntimeError):
     """Raised when a run sets ``enforce_egress`` but supplies no EgressPolicy --
     an uncontrolled-egress tool launch is refused rather than run (fail closed)."""
@@ -298,17 +309,29 @@ class EgressPolicy:
     set) forces the tool's HTTP(S) egress through a controlled proxy; and
     ``allowed_hosts`` is the set of destinations the run is meant to reach (e.g.
     the in-container host alias). ``docker_flags`` renders this to argv so a test
-    can assert the seam without running docker."""
+    can assert the seam without running docker.
+
+    ``enforced`` is not a constructor argument: only ``through_proxy`` sets it,
+    when `run` has put the container on an egress-proxy network."""
     network: str = "bridge"
     proxy_url: str | None = None
     allowed_hosts: tuple[str, ...] = ()
+    enforced: bool = field(default=False, init=False)
+
+    def through_proxy(self, network: str, proxy_url: str) -> "EgressPolicy":
+        """This policy with the container on `network`, reaching out only via `proxy_url`."""
+        policy = EgressPolicy(network=network, proxy_url=proxy_url,
+                              allowed_hosts=self.allowed_hosts)
+        object.__setattr__(policy, "enforced", True)
+        return policy
 
     def docker_flags(self) -> list[str]:
         flags: list[str] = ["--network", self.network]
         if self.proxy_url:
             for var in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
                 flags += ["-e", f"{var}={self.proxy_url}"]
-            if self.allowed_hosts:
+            # Behind the egress proxy nothing bypasses it: no NO_PROXY.
+            if self.allowed_hosts and not self.enforced:
                 no_proxy = ",".join(self.allowed_hosts)
                 for var in ("NO_PROXY", "no_proxy"):
                     flags += ["-e", f"{var}={no_proxy}"]
@@ -316,16 +339,21 @@ class EgressPolicy:
 
     def describe(self) -> dict:
         return {"network": self.network, "proxy": self.proxy_url,
-                "allowed_hosts": list(self.allowed_hosts)}
+                "allowed_hosts": list(self.allowed_hosts), "enforced": self.enforced}
 
     def confinement(self) -> dict:
-        """What this policy actually constrains, stated without overclaiming (SC-9).
+        """What this policy actually constrains, stated without overclaiming.
 
         Proxy variables are advisory: a tool may ignore HTTP(S)_PROXY or open raw
         sockets, and ``allowed_hosts`` lands in NO_PROXY -- hosts that BYPASS the
         proxy, not a firewall allowlist. Nothing here enforces a destination, and
-        even ``--network none`` is docker's claim until the OWNER/LIVE NC-O1 proof
-        runs against a real container."""
+        even ``--network none`` is docker's claim until a live proof runs against
+        a real container. The exception is an ``enforced`` policy: the container
+        sits on an internal network whose only member with a route out is the
+        egress proxy, which allows only the run's destinations."""
+        if self.enforced:
+            return {"mode": "egress_proxy", "destinations_enforced": True,
+                    "allowed_hosts_role": "proxy_allowlist", "proven": False}
         if self.network == "none":
             mode = "no_network"
         elif self.proxy_url:
@@ -356,34 +384,62 @@ def _is_cancelled(cancel) -> bool:
     ``None`` (never cancelled). Stdlib-only."""
     if cancel is None:
         return False
-    try:
-        import asyncio
-        if isinstance(cancel, asyncio.Event):
-            return cancel.is_set()
-    except Exception:
-        pass
+    import asyncio
+    if isinstance(cancel, asyncio.Event):
+        return cancel.is_set()
     flag = getattr(cancel, "cancelled", None)
     if isinstance(flag, bool):
         return flag
     if callable(cancel):
         try:
             return bool(cancel())
-        except Exception:
-            return False
+        except Exception as e:  # boundary: a cancel probe that cannot answer stops the tool (fails safe)
+            import logging
+            logging.getLogger(__name__).warning("cancel probe failed (%s: %s); stopping the tool",
+                                                type(e).__name__, e)
+            return True
     return False
+
+
+# docker options that would hand the container a host path, a device, the docker
+# socket or the host's privileges. docker_cmd refuses them in any argv it builds.
+_FORBIDDEN_DOCKER_OPTIONS = ("-v", "--volume", "--mount", "--device", "--privileged",
+                             "--volumes-from", "--pid", "--ipc", "--userns", "--cap-add")
+
+
+class ForbiddenDockerOption(ValueError):
+    """A container argv asked for a host mount, a device or the docker socket."""
+
+
+def _check_no_host_access(options: list[str]) -> None:
+    tokens = [str(t) for t in options]
+    for i, text in enumerate(tokens):
+        flag, eq, value = text.partition("=")
+        if "docker.sock" in text or flag in _FORBIDDEN_DOCKER_OPTIONS or (
+                flag.startswith("-v") and not flag.startswith("--")):
+            raise ForbiddenDockerOption(f"refusing docker option {text!r}: host access")
+        if flag in ("--user", "-u"):
+            user = value if eq else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            if user.split(":", 1)[0] in ("0", "root", ""):
+                raise ForbiddenDockerOption(f"refusing docker option {text!r}: root user")
 
 
 def docker_cmd(image: str, args: list[str], *, add_host: bool = True,
                extra: list[str] | None = None, harden: bool = True,
-               egress: "EgressPolicy | None" = None) -> list[str]:
+               egress: "EgressPolicy | None" = None, category: str = "") -> list[str]:
     """The full `docker run` argv for `image` + `args`. Always ephemeral (--rm)
-    and, by default, sandbox-hardened (W-26; see _HARDENING_FLAGS). When an
-    `egress` policy is given, its network/proxy flags are added before the image
-    (PR-11/R02). Pure/inspectable so callers (and tests) can assert on it without
-    running it."""
+    and, by default, sandbox-hardened (see _HARDENING_FLAGS) with the tool's
+    read-only profile when it has one (tool_runner_sandbox.profile_for). When an
+    `egress` policy is given, its network/proxy flags are added before the image.
+    A host mount, a device or the docker socket is refused (ForbiddenDockerOption).
+    Pure/inspectable so callers (and tests) can assert on it without running it."""
+    _check_no_host_access(list(extra or []))
     cmd = [DOCKER, "run", "--rm"]
     if harden:
         cmd += _HARDENING_FLAGS
+        profile = tool_runner_sandbox.profile_for(image, category)
+        if profile is not None:
+            cmd += profile.docker_flags()
     if add_host:
         cmd += ["--add-host", f"{_HOST_ALIAS}:host-gateway"]
     if egress is not None:
@@ -399,21 +455,21 @@ def _force_remove(name: str) -> bool:
     """Force-stop and remove a named container (#11). `docker run --rm` only cleans
     up on the container's OWN exit; if we time out and kill the docker CLI client,
     the container can keep running. `docker rm -f` verifiably terminates it.
-    I05-C: returns True only when docker then reports that exact name as absent."""
+    Returns True only when docker then reports that exact name as absent."""
     try:
         subprocess.run([DOCKER, "rm", "-f", name], capture_output=True, text=True, timeout=15)
         r = subprocess.run([DOCKER, "container", "inspect", "--format", "{{.Id}}", name],
                            capture_output=True, text=True, timeout=15)
-    except Exception:
+    except Exception:  # boundary: fails closed: removal unverified returns False
         return False
     return r.returncode != 0 and "no such" in ((r.stderr or "") + (r.stdout or "")).lower()
 
 
 # ---------------------------------------------------------------------------
-# I05-C: owned external processes
+# Owned external processes
 # ---------------------------------------------------------------------------
 # Every external tool runs through run_process: the whole process tree is
-# contained (a kill-on-close Job Object on Windows, a fresh session/process group
+# contained by tool_runner_tree (a kill-on-close Job Object on Windows, a fresh session/process group
 # on POSIX), stdout/stderr are drained concurrently into bounded buffers, and a
 # monitor polls the cancel signal and the deadline. On cancel or timeout the tree
 # is terminated and run_process returns or raises only once no member is left --
@@ -422,7 +478,6 @@ def _force_remove(name: str) -> bool:
 DEFAULT_MAX_OUTPUT = 256 * 1024     # bytes kept per stream (head + tail)
 _POLL_SECONDS = 0.05
 _KILL_WAIT_SECONDS = 5.0
-_CREATE_SUSPENDED = 0x00000004
 
 
 class ToolCleanupFailed(RuntimeError):
@@ -431,10 +486,8 @@ class ToolCleanupFailed(RuntimeError):
     stop while owned work may continue."""
 
 
-class ToolContainmentUnavailable(RuntimeError):
-    """The tool's process tree could not be contained (Windows: no Job Object), so
-    the tool was never started. A PID alone cannot find or prove gone a descendant
-    whose parent has exited (R36), so there is no unproven fallback."""
+class ToolRefusedByTerms(RuntimeError):
+    """The engagement terms forbid this tool run; nothing was launched."""
 
 
 @dataclass
@@ -457,330 +510,29 @@ class ProcessResult:
                 "elapsed_seconds": round(self.elapsed, 3)}
 
 
-class _BoundedSink:
-    """Keeps the first quarter and the last three quarters of `limit` bytes and
-    counts what was dropped in between; fed while the pipe is read."""
-
-    def __init__(self, limit: int):
-        self.head_limit = max(0, limit // 4)
-        self.tail_limit = max(0, limit - self.head_limit)
-        self.head = bytearray()
-        self.tail = bytearray()
-        self.dropped = 0
-
-    def feed(self, data: bytes) -> None:
-        if len(self.head) < self.head_limit:
-            take = self.head_limit - len(self.head)
-            self.head += data[:take]
-            data = data[take:]
-        if data:
-            self.tail += data
-            over = len(self.tail) - self.tail_limit
-            if over > 0:
-                del self.tail[:over]
-                self.dropped += over
-
-    def text(self) -> str:
-        marker = (f"\n...[{self.dropped} bytes of output dropped]...\n".encode()
-                  if self.dropped else b"")
-        return (bytes(self.head) + marker + bytes(self.tail)).decode("utf-8", errors="replace")
+def _is_docker_cli(program: str) -> bool:
+    name = os.path.basename(program).lower()
+    return program == DOCKER or name in ("docker", "docker.exe")
 
 
-def _drain(stream, sink: _BoundedSink) -> None:
-    try:
-        fd = stream.fileno()
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            sink.feed(chunk)
-    except OSError:
-        pass
-    finally:
-        try:
-            stream.close()
-        except OSError:
-            pass
-
-
-class _Win:
-    """kernel32/ntdll calls for Job Object containment (Windows only)."""
-
-    _k32 = None
-    _ntdll = None
-
-    @classmethod
-    def _load(cls):
-        if cls._k32 is None:
-            import ctypes
-            from ctypes import wintypes
-            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            k32.CreateJobObjectW.restype = wintypes.HANDLE
-            k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-            k32.SetInformationJobObject.restype = wintypes.BOOL
-            k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                                    ctypes.c_void_p, wintypes.DWORD]
-            k32.AssignProcessToJobObject.restype = wintypes.BOOL
-            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-            k32.TerminateJobObject.restype = wintypes.BOOL
-            k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
-            k32.QueryInformationJobObject.restype = wintypes.BOOL
-            k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                                      ctypes.c_void_p, wintypes.DWORD,
-                                                      ctypes.c_void_p]
-            k32.CloseHandle.restype = wintypes.BOOL
-            k32.CloseHandle.argtypes = [wintypes.HANDLE]
-            k32.OpenProcess.restype = wintypes.HANDLE
-            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-            k32.IsProcessInJob.restype = wintypes.BOOL
-            k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE,
-                                           ctypes.POINTER(wintypes.BOOL)]
-            k32.WaitForSingleObject.restype = wintypes.DWORD
-            k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-            ntdll = ctypes.WinDLL("ntdll")
-            ntdll.NtResumeProcess.restype = ctypes.c_long
-            ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
-            cls._k32, cls._ntdll = k32, ntdll
-        return cls._k32
-
-    @classmethod
-    def create_kill_on_close_job(cls):
-        import ctypes
-        from ctypes import wintypes
-        k32 = cls._load()
-
-        class _Basic(ctypes.Structure):
-            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
-                        ("PerJobUserTimeLimit", ctypes.c_int64),
-                        ("LimitFlags", wintypes.DWORD),
-                        ("MinimumWorkingSetSize", ctypes.c_size_t),
-                        ("MaximumWorkingSetSize", ctypes.c_size_t),
-                        ("ActiveProcessLimit", wintypes.DWORD),
-                        ("Affinity", ctypes.c_size_t),
-                        ("PriorityClass", wintypes.DWORD),
-                        ("SchedulingClass", wintypes.DWORD)]
-
-        class _Io(ctypes.Structure):
-            _fields_ = [(n, ctypes.c_ulonglong) for n in (
-                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
-
-        class _Extended(ctypes.Structure):
-            _fields_ = [("BasicLimitInformation", _Basic), ("IoInfo", _Io),
-                        ("ProcessMemoryLimit", ctypes.c_size_t),
-                        ("JobMemoryLimit", ctypes.c_size_t),
-                        ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
-
-        job = k32.CreateJobObjectW(None, None)
-        if not job:
-            raise ctypes.WinError(ctypes.get_last_error())
-        info = _Extended()
-        info.BasicLimitInformation.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
-            err = ctypes.get_last_error()
-            k32.CloseHandle(job)
-            raise ctypes.WinError(err)
-        return job
-
-    @classmethod
-    def assign(cls, job, proc) -> None:
-        import ctypes
-        if not cls._load().AssignProcessToJobObject(job, int(proc._handle)):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    @classmethod
-    def resume(cls, proc) -> None:
-        cls._load()
-        status = cls._ntdll.NtResumeProcess(int(proc._handle))
-        if status != 0:
-            raise OSError(f"NtResumeProcess failed (0x{status & 0xFFFFFFFF:08x})")
-
-    @classmethod
-    def terminate_job(cls, job) -> None:
-        cls._load().TerminateJobObject(job, 1)
-
-    @classmethod
-    def _accounting(cls, job):
-        import ctypes
-        from ctypes import wintypes
-
-        class _Accounting(ctypes.Structure):
-            _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
-                        ("ThisPeriodTotalUserTime", ctypes.c_int64),
-                        ("ThisPeriodTotalKernelTime", ctypes.c_int64),
-                        ("TotalPageFaultCount", wintypes.DWORD),
-                        ("TotalProcesses", wintypes.DWORD),
-                        ("ActiveProcesses", wintypes.DWORD),
-                        ("TotalTerminatedProcesses", wintypes.DWORD)]
-
-        info = _Accounting()
-        if not cls._load().QueryInformationJobObject(job, 1, ctypes.byref(info),
-                                                     ctypes.sizeof(info), None):
-            return None
-        return info
-
-    @classmethod
-    def active_processes(cls, job) -> int:
-        info = cls._accounting(job)
-        return 1 if info is None else int(info.ActiveProcesses)   # cannot query: never empty
-
-    @classmethod
-    def total_processes(cls, job) -> int | None:
-        """Processes ever associated with the job (nested jobs included)."""
-        info = cls._accounting(job)
-        return None if info is None else int(info.TotalProcesses)
-
-    @classmethod
-    def member_pids(cls, job) -> list[int] | None:
-        """PIDs of the job's active members; None when the list cannot be read."""
-        import ctypes
-        from ctypes import wintypes
-        size = 64
-        while size <= 65536:
-            class _IdList(ctypes.Structure):
-                _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD),
-                            ("NumberOfProcessIdsInList", wintypes.DWORD),
-                            ("ProcessIdList", ctypes.c_size_t * size)]
-
-            info = _IdList()
-            if cls._load().QueryInformationJobObject(job, 3, ctypes.byref(info),
-                                                     ctypes.sizeof(info), None):
-                return [int(info.ProcessIdList[i]) for i in range(info.NumberOfProcessIdsInList)]
-            if ctypes.get_last_error() != 234:    # not ERROR_MORE_DATA
-                return None
-            size *= 4
-        return None
-
-    @classmethod
-    def hold_member(cls, job, pid: int):
-        """A SYNCHRONIZE handle to `pid` while it is still this job's member; 0 when that
-        member is already gone; None when this cannot be established."""
-        import ctypes
-        from ctypes import wintypes
-        k32 = cls._load()
-        handle = k32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED
-        if not handle:
-            # ERROR_INVALID_PARAMETER: no such process, so its object is already freed.
-            return 0 if ctypes.get_last_error() == 87 else None
-        member = wintypes.BOOL()
-        if not k32.IsProcessInJob(handle, job, ctypes.byref(member)):
-            k32.CloseHandle(handle)
-            return None
-        if not member.value:    # the PID was reused: the member it named is gone
-            k32.CloseHandle(handle)
-            return 0
-        return handle
-
-    @classmethod
-    def exited(cls, handle) -> bool:
-        return cls._load().WaitForSingleObject(handle, 0) == 0    # WAIT_OBJECT_0
-
-    @classmethod
-    def close(cls, job) -> None:
-        cls._load().CloseHandle(job)
-
-
-class _OwnedTree:
-    """Every process a launched tool starts. Windows: the tool starts suspended, is
-    placed in a kill-on-close Job Object and only then resumed, so no descendant can
-    escape; the job's ActiveProcesses and the stopped members' own handles prove
-    emptiness. Without a job the tool is never resumed (ToolContainmentUnavailable).
-    POSIX: a fresh session, so the process group holds every descendant that does
-    not create its own."""
-
-    def __init__(self):
-        self._proc = None
-        self._job = None
-        self._held = []           # Windows: handles to the members a terminate stopped
-        self._unproved = False    # Windows: a stopped member could not be held
-        self.kind = ""
-
-    @staticmethod
-    def popen_kwargs() -> dict:
-        if os.name == "nt":
-            return {"creationflags": _CREATE_SUSPENDED}
-        return {"start_new_session": True}
-
-    def attach(self, proc) -> None:
-        self._proc = proc
-        if os.name != "nt":
-            self.kind = "process-group"
-            return
-        try:
-            self._job = _Win.create_kill_on_close_job()
-            _Win.assign(self._job, proc)
-        except OSError as exc:
-            self.close()
-            # Fail closed: the old PID-only fallback reported cleanup not_needed once
-            # the root exited, while a child it started kept running (R36).
-            raise ToolContainmentUnavailable(
-                f"no Job Object for pid {proc.pid}; the tool was not started: {exc}") from exc
-        self.kind = "job"
-        _Win.resume(proc)
-
-    def terminate(self) -> None:
-        if os.name == "nt":
-            # ActiveProcesses drops to 0 as soon as the job is terminated, while its
-            # members are still exiting, and the launched process may be only a
-            # launcher (a venv python.exe, a console-script shim) whose exit says
-            # nothing about the tool. Hold every member first, so emptiness is
-            # proved by the members' own exit.
-            total = _Win.total_processes(self._job)
-            pids = _Win.member_pids(self._job)
-            for pid in pids or ():
-                handle = _Win.hold_member(self._job, pid)
-                if handle is None:
-                    self._unproved = True
-                elif handle:
-                    self._held.append(handle)
-            _Win.terminate_job(self._job)
-            # A member that joined after the snapshot is stopped too, but its exit
-            # cannot be awaited: never prove such a tree empty.
-            if pids is None or total is None or _Win.total_processes(self._job) != total:
-                self._unproved = True
-            return
-        import signal
-        try:
-            os.killpg(self._proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-    def alive(self) -> int:
-        """Members still running; 0 means none is left."""
-        if os.name == "nt":
-            return (_Win.active_processes(self._job) + int(self._unproved)
-                    + sum(not _Win.exited(handle) for handle in self._held))
-        try:
-            os.killpg(self._proc.pid, 0)
-        except ProcessLookupError:
-            return 0
-        except PermissionError:
-            return 1
-        return 1
-
-    def close(self) -> None:
-        for handle in self._held:
-            _Win.close(handle)
-        self._held = []
-        if self._job is not None:
-            _Win.close(self._job)
-            self._job = None
-
-
-def _wait_empty(tree: _OwnedTree, seconds: float) -> bool:
-    end = time.monotonic() + seconds
-    while True:
-        if tree.alive() == 0:
-            return True
-        if time.monotonic() >= end:
-            return False
-        time.sleep(_POLL_SECONDS)
+def _uncontained_launch(argv: list[str]) -> str:
+    """Why `argv` would run a tool outside an egress-proxied (or network-less)
+    container, or "" when it would not. Only `docker run` starts a tool container."""
+    if not _is_docker_cli(argv[0]):
+        return "in unsafe mode no tool runs as a host process, only in a container"
+    if len(argv) < 2 or argv[1] != "run":
+        return ""
+    networks = [argv[i + 1] for i, t in enumerate(argv[:-1]) if t == "--network"]
+    networks += [t.split("=", 1)[1] for t in argv if t.startswith("--network=")]
+    if networks and all(n == "none" or n.startswith("harness_egress_") for n in networks):
+        return ""
+    return "the container is not on an egress-proxy network"
 
 
 def run_process(argv, *, timeout: float, cancel=None, env=None,
-                max_output: int = DEFAULT_MAX_OUTPUT) -> ProcessResult:
-    """Run one external tool as an owned process tree (I05-C).
+                max_output: int = DEFAULT_MAX_OUTPUT, category: str = "",
+                phase: str = "scanning", target_url: str = "") -> ProcessResult:
+    """Run one external tool as an owned process tree.
 
     Returns a ProcessResult (returncode/stdout/stderr like CompletedProcess) after a
     normal exit. Raises ToolRunCancelled when `cancel` fires (before or after launch)
@@ -788,14 +540,35 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
     the whole tree has been terminated; the exception carries `.result`. Raises
     ToolCleanupFailed when that termination cannot be proved, and
     ToolContainmentUnavailable (the tool never ran) when its tree cannot be
-    contained. FileNotFoundError from a missing executable propagates unchanged."""
+    contained. FileNotFoundError from a missing executable propagates unchanged.
+
+    `category`, `phase` and `target_url` are checked against the engagement terms first
+    (ToolRefusedByTerms, nothing launched). The process carries the run tag and a fresh
+    launch tag (tool_runner_tags.child_env); kill_run of its run tag stops it like a cancel.
+
+    When unsafe mode forces the egress proxy (tool_runner_sandbox.unsafe_mode_forced), a
+    host program or a `docker run` not on an egress-proxy network is refused before
+    anything starts (HostToolRefused)."""
     argv = [str(a) for a in argv]
     if _is_cancelled(cancel):
         raise ToolRunCancelled(f"tool run cancelled before launch: {argv[0]!r}")
-    tree = _OwnedTree()
+    if tool_runner_sandbox.unsafe_mode_forced():
+        why = _uncontained_launch(argv)
+        if why:
+            raise tool_runner_sandbox.refusal(
+                f"{tool_runner_sandbox.FORCED_PREFIX}{argv[0]!r} not launched: {why}",
+                tool_runner_sandbox.HostToolRefused)
+    refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
+                                                     target_url=target_url)
+    if refusal:
+        raise ToolRefusedByTerms(f"{argv[0]!r} not launched: {refusal}")
+    run_tag, tool_tag = new_launch_tags()
+    tree = OwnedTree()
     start = time.monotonic()
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, env=env, **tree.popen_kwargs())
+                            stderr=subprocess.PIPE,
+                            env=child_env(env, run_tag=run_tag, tool_tag=tool_tag),
+                            **tree.popen_kwargs())
     try:
         tree.attach(proc)
     except BaseException:
@@ -803,14 +576,15 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
         try:
             proc.kill()
             proc.wait(_KILL_WAIT_SECONDS)
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
         tree.close()
         for stream in (proc.stdout, proc.stderr):
             stream.close()
         raise
-    sinks = (_BoundedSink(max_output), _BoundedSink(max_output))
-    readers = [threading.Thread(target=_drain, args=(stream, sink), daemon=True)
+    register(run_tag, tree)
+    sinks = (BoundedSink(max_output), BoundedSink(max_output))
+    readers = [threading.Thread(target=drain, args=(stream, sink), daemon=True)
                for stream, sink in ((proc.stdout, sinks[0]), (proc.stderr, sinks[1]))]
     for reader in readers:
         reader.start()
@@ -825,7 +599,7 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
                 break
             except subprocess.TimeoutExpired:
                 pass
-            if _is_cancelled(cancel):
+            if _is_cancelled(cancel) or tree.kill_requested:
                 outcome = "cancelled"
                 break
             if time.monotonic() >= deadline:
@@ -842,8 +616,12 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
         except subprocess.TimeoutExpired:
             pass
         if stopped:
-            proved = _wait_empty(tree, _KILL_WAIT_SECONDS)
+            proved = wait_empty(tree, _KILL_WAIT_SECONDS)
         tree.close()
+        unregister(run_tag, tree)
+        # A descendant that left the tree (Linux: a setsid grandchild) still
+        # carries this launch's tag: it does not outlive the launch.
+        kill_tagged(TOOL_TAG_ENV, tool_tag)
         for reader in readers:
             reader.join(_KILL_WAIT_SECONDS)
     result = ProcessResult(
@@ -935,12 +713,18 @@ def lifecycle_snapshot(since: float | None = None) -> dict:
                                     "total_ms": round(sum(c["ms"] for c in checks), 3)}}
 
 
+def _marker_pair() -> tuple[str, str] | None:
+    """The (header, value) the egress proxy adds for the run this context launches for."""
+    return traffic_marker.for_tool(None).pair()
+
+
 def run(image: str, args: list[str], *, timeout: float = 120.0,
         add_host: bool = True, extra: list[str] | None = None,
         egress: "EgressPolicy | None" = None, enforce_egress: bool = False,
         cancel=None, receipt: dict | None = None,
         max_output: int = DEFAULT_MAX_OUTPUT,
-        require_digest: bool = False) -> tuple[int, str, str]:
+        require_digest: bool = False, category: str = "", phase: str = "scanning",
+        target_url: str = "") -> tuple[int, str, str]:
     """Run `image` with `args` in a throwaway container. Returns
     (returncode, stdout, stderr). Raises subprocess.TimeoutExpired on timeout so
     the caller can treat a hung tool distinctly from a clean non-zero exit.
@@ -950,29 +734,103 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     alone does not stop the container. `docker run --rm` only cleans up on the
     container's OWN clean exit, so every path that is not a clean return removes it.
 
-    PR-11/R02: `egress` threads a per-run egress policy into the argv; with
+    `egress` threads a per-run egress policy into the argv; with
     `enforce_egress=True` a run that has NO policy is refused (EgressPolicyRequired,
     fail closed). `cancel` (an asyncio.Event, CancelToken or zero-arg callable)
-    aborts before launch and, I05-C, stops a running tool: its CLI process tree is
+    aborts before launch and stops a running tool: its CLI process tree is
     terminated and the exact container removed before ToolRunCancelled is raised.
     Output is bounded to `max_output` bytes per stream while it is read. When the
     container cannot be proved removed, ToolCleanupFailed is raised. `receipt`, when
     supplied, is populated with tool/image/argv/egress/outcome/cleanup fields.
 
-    P3-2: the image reference is validated before launch. A malformed
+    The image reference is validated before launch. A malformed
     `@sha256:` digest is refused (ImageReferenceError), as is an unpinned one when
     `require_digest`; a pinned digest is passed to docker unchanged, so docker
-    runs exactly that content, and the receipt records it."""
+    runs exactly that content, and the receipt records it.
+
+    `category`, `phase`, `target_url`: the engagement-terms check (ToolRefusedByTerms before docker).
+
+    With `security.tool_egress_proxy` on (tool_runner_sandbox.configure), a run with
+    an egress policy goes through an egress-proxy network: set up before launch
+    (EgressProxyUnavailable, nothing launched, when it cannot be), removed after,
+    its decision lines written beside the run's logs and summarised in the receipt.
+    Unsafe mode forces that path whatever the setting says
+    (tool_runner_sandbox.unsafe_mode_forced): a run with no egress policy is then
+    refused, and the receipt's egress_proxy summary says `forced_by_unsafe_mode`."""
+    refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
+                                                     target_url=target_url)
+    if refusal:
+        if receipt is not None:
+            receipt.update({"tool_image": image, "outcome": "refused_by_terms",
+                            "refusal": refusal})
+        raise ToolRefusedByTerms(f"{image!r} not launched: {refusal}")
     image_ref = validate_image_ref(image, require_digest=require_digest)
     if enforce_egress and egress is None:
         raise EgressPolicyRequired(
             f"refusing to launch {image!r}: no egress policy configured for this run "
             "(PR-11/R02 fail-closed -- an uncontrolled-egress tool run is not allowed)")
     import uuid
-    started_wall, started = time.time(), time.monotonic()
     name = f"harness_{uuid.uuid4().hex[:12]}"
+    sandbox = tool_runner_sandbox.settings()
+    forced = tool_runner_sandbox.unsafe_mode_forced()
+    if forced and egress is None:
+        exc = tool_runner_sandbox.refusal(
+            f"{tool_runner_sandbox.FORCED_PREFIX}{image!r} not launched: the run has no "
+            "egress policy naming its destinations")
+        if receipt is not None:
+            receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
+                            "refusal": str(exc), "egress_proxy_forced_by_unsafe_mode": True})
+        raise exc
+    if not ((sandbox.enabled or forced) and egress is not None and egress.network != "none"
+            and not egress.enforced):
+        return _launch(image, image_ref, args, name, timeout=timeout, add_host=add_host,
+                       extra=extra, egress=egress, cancel=cancel, receipt=receipt,
+                       max_output=max_output, category=category, phase=phase,
+                       target_url=target_url)
+    net = tool_runner_sandbox.ProxyNetwork(
+        docker=DOCKER, image=sandbox.proxy_image,
+        destinations=tool_runner_sandbox.destinations_from_args(args, egress.allowed_hosts),
+        run_id=current_run_tag(), tool_tag=f"{category or image}:{name}",
+        min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS, marker=_marker_pair())
+    try:
+        net.up()
+    except tool_runner_sandbox.EgressProxyUnavailable as exc:
+        failure = (tool_runner_sandbox.refusal(f"{tool_runner_sandbox.FORCED_PREFIX}{exc}")
+                   if forced else exc)
+        if receipt is not None:
+            receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
+                            "refusal": str(failure),
+                            "egress_proxy_forced_by_unsafe_mode": forced})
+        if failure is exc:
+            raise
+        raise failure from exc
+    # The tool's own proxy option, unless another program replaces its entrypoint.
+    replaced = any(str(t).startswith("--entrypoint") for t in extra or ())
+    profile = None if replaced else tool_runner_sandbox.profile_for(image, category)
+    if profile is not None:
+        args = profile.proxy_args(net.proxy_url) + list(args)
+    try:
+        return _launch(image, image_ref, args, name, timeout=timeout, add_host=False,
+                       extra=extra, egress=egress.through_proxy(net.network, net.proxy_url),
+                       cancel=cancel, receipt=receipt, max_output=max_output,
+                       category=category, phase=phase, target_url=target_url)
+    finally:
+        net.down()
+        log_path = net.write_log(sandbox.log_dir)
+        if receipt is not None:
+            receipt["egress_proxy"] = {**net.summary(),
+                                       "decision_log": str(log_path) if log_path else None,
+                                       "forced_by_unsafe_mode": forced}
+
+
+def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,
+            add_host: bool, extra, egress: "EgressPolicy | None", cancel, receipt: dict | None,
+            max_output: int, category: str, phase: str, target_url: str) -> tuple[int, str, str]:
+    """Launch one checked container run (see `run`) and clean it up."""
+    started_wall, started = time.time(), time.monotonic()
     cmd = docker_cmd(image, args, add_host=add_host,
-                     extra=["--name", name] + list(extra or []), egress=egress)
+                     extra=["--name", name] + list(extra or []), egress=egress,
+                     category=category)
     if receipt is not None:
         receipt.update({
             "tool_image": image,
@@ -992,7 +850,8 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         _record_lifecycle(image, "cancelled_before_launch", started_wall, started, None, receipt)
         raise ToolRunCancelled(f"tool run cancelled before launch: {image!r}")
     try:
-        result = run_process(cmd, timeout=timeout, cancel=cancel, max_output=max_output)
+        result = run_process(cmd, timeout=timeout, cancel=cancel, max_output=max_output,
+                             category=category, phase=phase, target_url=target_url)
     except Exception as exc:
         outcome = ("timeout" if isinstance(exc, subprocess.TimeoutExpired)
                    else "cancelled" if isinstance(exc, ToolRunCancelled)
@@ -1031,7 +890,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
 
 
 # ---------------------------------------------------------------------------
-# SC-9: per-tool bounded execution broker
+# per-tool bounded execution broker
 # ---------------------------------------------------------------------------
 # A ToolBroker is one tool's execution contract, fixed before anything launches:
 # a validated image reference (digest when pinned), a finite timeout, an output
@@ -1075,7 +934,7 @@ def _check_broker_extra(extra) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class ToolBroker:
-    """Bounded execution contract for one containerised tool (SC-9).
+    """Bounded execution contract for one containerised tool.
 
     Construction validates every bound and raises ToolBrokerRejected (or
     ImageReferenceError for the image) before any launch. `run` returns
@@ -1089,6 +948,8 @@ class ToolBroker:
     enforce_egress: bool = False
     require_digest: bool = False
     extra: tuple = ()
+    category: str = ""          # engagement_terms.TOOL_CATEGORIES
+    phase: str = "scanning"     # engagement_terms.PHASES
 
     def __post_init__(self):
         image_ref = validate_image_ref(self.image, require_digest=self.require_digest)
@@ -1110,22 +971,29 @@ class ToolBroker:
         if self.enforce_egress and self.egress is None:
             raise EgressPolicyRequired(f"refusing to broker {self.image!r}: no egress policy")
         object.__setattr__(self, "extra", _check_broker_extra(self.extra))
+        if self.category and self.category not in engagement_terms.TOOL_CATEGORIES:
+            raise ToolBrokerRejected(f"unknown tool category {self.category!r}")
+        if self.phase not in engagement_terms.PHASES:
+            raise ToolBrokerRejected(f"unknown tool phase {self.phase!r}")
 
     def describe(self) -> dict:
         return {"image": self.image, "image_digest": self._image_ref.digest,
                 "pinned": self._image_ref.pinned, "timeout_seconds": float(self.timeout),
                 "max_output_bytes": self.max_output,
                 "network_policy": self.egress.describe() if self.egress is not None else None,
-                "confinement": _egress_confinement(self.egress), "extra": list(self.extra)}
+                "confinement": _egress_confinement(self.egress), "extra": list(self.extra),
+                "category": self.category or None, "phase": self.phase}
 
-    def run(self, args, *, cancel=None, receipt: dict | None = None) -> tuple[int, str, str]:
+    def run(self, args, *, cancel=None, receipt: dict | None = None,
+            target_url: str = "") -> tuple[int, str, str]:
         receipt = {} if receipt is None else receipt
         receipt["broker"] = self.describe()
         try:
             out = run(self.image, [str(a) for a in args], timeout=self.timeout,
                       extra=list(self.extra), egress=self.egress,
                       enforce_egress=self.enforce_egress, cancel=cancel, receipt=receipt,
-                      max_output=self.max_output, require_digest=self.require_digest)
+                      max_output=self.max_output, require_digest=self.require_digest,
+                      category=self.category, phase=self.phase, target_url=target_url)
         except BaseException as exc:
             self._stamp_owned(receipt)
             try:

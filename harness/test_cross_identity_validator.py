@@ -13,6 +13,10 @@ from harness import identity_compare
 from harness import principals
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.fake_run import enclosed_case, register_identities
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['h', 'localhost'])
 
 
 def _finding(cls="insecure_direct_object_reference"):
@@ -31,12 +35,20 @@ class _StubbedValidator(CrossIdentityValidator):
         super().__init__(**kw)
         self._responder = responder
 
-    async def _probe(self, url, headers):
+    async def _probe(self, url, headers, session_ref=None):
         status, body = self._responder(headers)
         return identity_compare.Probe(status, body)
 
+    async def validate(self, finding, exchange):
+        # The leg reads its identities from its run's sessions.
+        # Register the configured ones there as the engagement does
+        # (orchestrator_detect_steps: one session per identity, plus anonymous).
+        register_identities(self.run_context, exchange.url)
+        return await super().validate(finding, exchange)
 
-class CrossIdentityValidatorTest(unittest.TestCase):
+
+
+class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
     def setUp(self):
         identity_headers.clear()
 
@@ -51,12 +63,12 @@ class CrossIdentityValidatorTest(unittest.TestCase):
 
     def test_confirms_real_idor(self):
         # bob (another identity) reaches the owner's protected data; anon is denied;
-        # and the DECLARED owner is alice, so bob is not entitled to it (WL-04).
+        # and the DECLARED owner is alice, so bob is not entitled to it.
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
         led = principals.OwnershipLedger()
         led.declare("http://localhost/api/tickets/1", owner="alice")
 
-        v = _StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"], ownership=led)
+        v = self.leg(_StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"], ownership=led))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "confirmed")
         self.assertTrue(r.confirmed)
@@ -64,15 +76,15 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertIn("declared ownership", r.evidence.lower())
 
     def test_undeclared_ownership_is_a_supported_lead_not_a_confirmation(self):
-        """WL-04 (RETIRED similarity-only verdict): the same response match with no
+        """No similarity-only verdict: the same response match with no
         ownership declared is a lead carrying the analyst's next step -- never a
         confirmation (a resource shared with every logged-in user matches the same
         way) and never a negative (no held control)."""
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
         for ownership in (None, principals.OwnershipLedger()):   # no source / nothing declared
             with self.subTest(ownership=type(ownership).__name__):
-                v = _StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"],
-                                      ownership=ownership)
+                v = self.leg(_StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"],
+                                      ownership=ownership))
                 r = asyncio.run(v.validate(_finding(), _exchange()))
                 self.assertEqual(r.status, "supported")
                 self.assertFalse(r.confirmed)
@@ -85,7 +97,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
         led = principals.OwnershipLedger()
         led.declare("http://localhost/api/tickets/1", owner="alice", shared_with={"bob"})
-        v = _StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"], ownership=led)
+        v = self.leg(_StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"], ownership=led))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
@@ -94,7 +106,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
 
     def test_credential_alias_accessor_cannot_be_declared_unentitled(self):
         # An identity known only by a credential-derived alias -- role_crawl's
-        # "<role>#<hash>" for an unnamed account, or the R05 captured session's
+        # "<role>#<hash>" for an unnamed account, or a captured session's
         # "captured:<hmac>" -- could be the owner under another session, so a
         # declared owner cannot make it "not entitled": the result stays a lead.
         led = principals.OwnershipLedger()
@@ -103,8 +115,8 @@ class CrossIdentityValidatorTest(unittest.TestCase):
             with self.subTest(alias=alias):
                 identity_headers.clear()
                 identity_headers.set_identity("localhost", alias, {"Authorization": "Bearer bob"})
-                v = _StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"],
-                                      ownership=led)
+                v = self.leg(_StubbedValidator(self._bob_reads_owner_data, allowed_hosts=["localhost"],
+                                      ownership=led))
                 r = asyncio.run(v.validate(_finding(), _exchange()))
                 self.assertEqual(r.status, "supported")
                 self.assertFalse(r.confirmed)
@@ -116,14 +128,14 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         def responder(headers):
             return (403, "Forbidden")
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
         self.assertEqual(getattr(r, "control_outcome", ""), "control_held")  # clean denial => control held
 
     def test_errored_probe_is_inconclusive_not_restricted(self):
-        # REGRESSION (review 2026-10): one identity's probe ERRORS (network/scope
+        # REGRESSION: one identity's probe ERRORS (network/scope
         # failure); the other identity and anon are cleanly denied. An errored
         # probe is an UNKNOWN, not a denial -- so the leg must report INCONCLUSIVE,
         # never "access correctly restricted" (control_held, 0.8). The latter is
@@ -137,7 +149,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
                 raise RuntimeError("connection reset by peer")   # errored probe -> unknown
             return (403, "Forbidden")                            # carol + anon denied
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
@@ -150,19 +162,19 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertNotIn("all rejected", (r.evidence or "").lower())
 
     def test_skips_without_identities(self):
-        v = _StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "skipped")
 
     def test_skips_non_get(self):
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
-        v = _StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange(method="POST")))
         self.assertEqual(r.status, "skipped")
 
     def test_skips_out_of_scope(self):
         identity_headers.set_identity("evil.example", "bob", {"Authorization": "Bearer bob"})
-        v = _StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange(url="http://evil.example/api/tickets/1")))
         self.assertEqual(r.status, "skipped")
 
@@ -171,7 +183,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         # (the TN3 shared-self-profile false positive). Must skip even though an
         # identity is configured, it's GET, and it's in scope.
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
-        v = _StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange(url="http://localhost/api/users/me")))
         self.assertEqual(r.status, "skipped")
         self.assertIn("object identifier", r.summary)
@@ -215,13 +227,13 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         ]:
             self.assertFalse(has_object_identifier(url), url)
 
-    # --- R10: reject self-comparison; distinct same-role principals ---
+    # --- reject self-comparison; distinct same-role principals ---
 
     def test_rejects_self_comparison_but_tests_distinct_same_role_user(self):
-        """R10: the captured request was made by alice (role user). alice must be
+        """The captured request was made by alice (role user). alice must be
         EXCLUDED (self-comparison), but bob -- a DIFFERENT account with the SAME
         role -- is a distinct principal and IS tested, confirming the real IDOR
-        (with alice declared as the owner, WL-04)."""
+        (with alice declared as the owner)."""
         identity_headers.set_identity("localhost", "alice", {"Authorization": "Bearer alice"}, role="user")
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"}, role="user")
         led = principals.OwnershipLedger()
@@ -237,18 +249,20 @@ class CrossIdentityValidatorTest(unittest.TestCase):
                 return (200, "OWNER-SECRET-DATA-12345")   # alice reaching her own -> must NOT be tested
             return (403, "Forbidden")                     # anon denied
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"], ownership=led)
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"], ownership=led))
         # the captured exchange was made BY alice (source principal)
         ex = _exchange()
         ex.request_headers = {"Authorization": "Bearer alice"}
         r = asyncio.run(v.validate(_finding(), ex))
         self.assertEqual(r.status, "confirmed")
         self.assertIn("bob", r.summary)
-        # alice's own credential was NEVER replayed (self-comparison excluded)
-        self.assertNotIn("Bearer alice", probed)
+        # alice is never tested as an accessor (self-comparison excluded): in a
+        # run her credential is sent once, AFTER bob's crossing, as that crossing's
+        # baseline -- the source principal's own read replayed (Ticket 6 proof).
+        self.assertEqual(probed, [None, "Bearer bob", "Bearer alice"])
 
     def test_only_source_principal_configured_skips(self):
-        """R10 NEGATIVE CONTROL: if the ONLY configured identity is the source
+        """NEGATIVE CONTROL: if the ONLY configured identity is the source
         principal, there is no distinct principal to test -- skip, never confirm
         a self-comparison as IDOR."""
         identity_headers.set_identity("localhost", "alice", {"Authorization": "Bearer alice"}, role="user")
@@ -256,7 +270,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         def responder(headers):
             return (200, "OWNER-SECRET-DATA-12345")  # would falsely 'match' if self-compared
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange()
         ex.request_headers = {"Authorization": "Bearer alice"}
         r = asyncio.run(v.validate(_finding(), ex))
@@ -274,7 +288,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertEqual(RoleSession(role="user", headers={}, name="carol").principal_id(), "carol")
 
     def test_only_applies_to_access_control_classes(self):
-        v = _StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(lambda h: (200, "x"), allowed_hosts=["localhost"]))
         self.assertTrue(v.applies(_finding("insecure_direct_object_reference"), _exchange()))
         self.assertTrue(v.applies(_finding("Broken Access Control"), _exchange()))
         self.assertFalse(v.applies(_finding("sql_injection"), _exchange()))
@@ -292,14 +306,14 @@ class CrossIdentityValidatorTest(unittest.TestCase):
     def _bfla(self, ownership):
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
         identity_headers.set_identity("localhost", "root", {"Authorization": "Bearer root"}, role="admin")
-        v = _StubbedValidator(self._carol_sees_admin_data, allowed_hosts=["localhost"], ownership=ownership)
+        v = self.leg(_StubbedValidator(self._carol_sees_admin_data, allowed_hosts=["localhost"], ownership=ownership))
         ex = _exchange(url="http://localhost/api/admin/users", body="")
         return asyncio.run(v.validate(_finding("broken_access_control"), ex))
 
     def test_confirms_bfla_when_nonadmin_sees_the_admin_data(self):
-        # R11: BFLA confirms only via a privileged-DATA oracle -- carol (non-admin)
+        # BFLA confirms only via a privileged-DATA oracle -- carol (non-admin)
         # gets the SAME response an admin (root) sees, while anon is denied -- AND
-        # (WL-04) a declaration says only root may reach the function, so carol is
+        # a declaration says only root may reach the function, so carol is
         # not entitled. The admin namespace alone is a path-name lead.
         led = principals.OwnershipLedger()
         led.declare("http://localhost/api/admin/users", shared_with={"root"})
@@ -310,7 +324,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertIn("declared entitlement", r.evidence.lower())
 
     def test_bfla_without_declared_entitlement_is_a_supported_lead(self):
-        # WL-04: a management view shared with all staff matches the admin's
+        # A management view shared with all staff matches the admin's
         # response identically; without a declaration the match is a lead.
         r = self._bfla(None)
         self.assertEqual(r.status, "supported")
@@ -329,7 +343,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertIn("entitled", r.summary.lower())
 
     def test_bfla_reached_without_admin_baseline_is_observation(self):
-        # R11: a non-admin reaching the admin namespace with NO admin baseline to
+        # A non-admin reaching the admin namespace with NO admin baseline to
         # compare is a LEAD, not a confirmed bypass (delegated access may be legit).
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
 
@@ -338,7 +352,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
                 return (200, "ADMIN USER LIST: alice, bob, carol, dave ...")
             return (401, "Unauthorized")
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/users", body="")
         r = asyncio.run(v.validate(_finding("broken_access_control"), ex))
         self.assertEqual(r.status, "not_confirmed")
@@ -351,7 +365,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         def responder(headers):
             return (403, "Forbidden")  # everyone denied, incl. carol + anon
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/users", body="")
         r = asyncio.run(v.validate(_finding("broken_access_control"), ex))
         self.assertEqual(r.status, "not_confirmed")
@@ -359,7 +373,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertEqual(getattr(r, "control_outcome", ""), "control_held")
 
     def test_bfla_errored_probe_is_inconclusive_not_control_held(self):
-        # REGRESSION (review 2026-10): same partial-failure bug on the BFLA path.
+        # REGRESSION: the same partial failure on the BFLA path.
         # One non-privileged probe errors, the other is denied -> INCONCLUSIVE,
         # never "authorization holds" (control_held, 0.8).
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
@@ -370,7 +384,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
                 raise RuntimeError("connection reset by peer")   # errored probe -> unknown
             return (403, "Forbidden")                            # dave + anon denied
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/users", body="")
         r = asyncio.run(v.validate(_finding("broken_access_control"), ex))
         self.assertEqual(r.status, "not_confirmed")
@@ -388,7 +402,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
                 return (200, "ADMIN USER LIST: alice, bob ...")
             return (401, "Unauthorized")
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/users", body="")
         r = asyncio.run(v.validate(_finding("broken_access_control"), ex))
         self.assertEqual(r.status, "skipped")
@@ -399,7 +413,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         def responder(headers):
             return (200, "ADMIN USER LIST served to everyone including anon ...")
 
-        v = _StubbedValidator(responder, allowed_hosts=["localhost"])
+        v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/panel", body="")
         r = asyncio.run(v.validate(_finding("broken_access_control"), ex))
         self.assertEqual(r.status, "skipped")

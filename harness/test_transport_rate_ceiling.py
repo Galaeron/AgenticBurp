@@ -1,4 +1,4 @@
-"""ARC-3: the outbound rate binds the TARGET, and a default run has a finite ceiling.
+"""The outbound rate binds the TARGET, and a default run has a finite ceiling.
 
 Real sockets: an owned loopback HTTP server records the arrival time of every
 request it receives. Two concurrent jobs (separate RunContexts, as two investigate
@@ -12,7 +12,7 @@ The ceiling and the manifest are checked through the real investigate route
 config.yaml `runs` block: the run reaches runs.max_requests, its next send is
 budget_exhausted, and the manifest records stop_reason, the request_ceiling block
 and the throttle change made through /settings while the job ran. Negative
-control: without runs.max_requests the same run is unbounded and records no stop.
+control: with runs.max_requests null the same run is unbounded and records no stop.
 """
 from __future__ import annotations
 
@@ -30,9 +30,11 @@ from unittest.mock import patch
 
 import yaml
 
-from harness import global_throttle, safety_gate
+from harness import global_throttle, run_manifest, safety_gate
 from harness.global_throttle import GlobalRequestThrottle
 from harness.run_context import RunContext
+from harness.testing_fixtures.polling import await_until, wait_until
+from harness.testing_fixtures.server_app import set_section
 
 _RATE = 10.0          # requests per second
 _PER_JOB = 6          # sends per job; two jobs
@@ -195,7 +197,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
         self.client.headers.update(self.fixture.auth)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        git = patch.object(self.server._run_manifest, "_git_state", return_value=(None, None))
+        git = patch.object(run_manifest, "_git_state", return_value=(None, None))
         git.start()
         self.addCleanup(git.stop)
         self.target = _Recorder()
@@ -214,10 +216,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
         self.url = f"http://captured.example:{self.target.port}/item"
 
         async def investigate(*args, run_context, **kwargs):
-            for _ in range(500):          # the test changes the throttle mid-run
-                if self.settings_changed.is_set():
-                    break
-                await asyncio.sleep(0.01)
+            await await_until(self.settings_changed.is_set)   # the test changes the throttle mid-run
             budget = run_context.budget
             # Fast-forward to one send below the ceiling (an unbounded run: the
             # same count) instead of sending 100000 real requests.
@@ -230,7 +229,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
         orch.investigate_engagement = investigate
 
     def _run(self, runs: dict, *, change_throttle: bool) -> tuple[dict, dict]:
-        self.server.config["runs"] = {**runs, "output_dir": self.fixture.tmp.name}
+        set_section(self.server, "runs", {**runs, "output_dir": self.fixture.tmp.name})
         response = self.client.post("/engagement/captured.example/investigate",
                                     json={"base_url": "http://captured.example/item"})
         self.assertEqual(response.status_code, 200, response.text)
@@ -240,13 +239,15 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
             self.assertEqual(changed.status_code, 200, changed.text)
             self.addCleanup(global_throttle.configure, 0, source="test")
         self.settings_changed.set()
-        for _ in range(500):
+        last = {}
+
+        def finished():
             reply = self.client.get(f"/engagement/captured.example/investigate/{job_id}")
             self.assertEqual(reply.status_code, 200, reply.text)
-            job = reply.json()
-            if job["status"] not in ("queued", "running"):
-                break
-            time.sleep(0.01)
+            last.update(reply.json())
+            return last["status"] not in ("queued", "running")
+        wait_until(finished)
+        job = last
         self.assertEqual(job["status"], "done", json.dumps(job)[:2000])
         manifest = json.loads(Path(job["manifest_path"]).read_text(encoding="utf-8"))
         return job["result"], manifest
@@ -270,7 +271,8 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
                           for c in throttle["changes"]], [("settings", 40.0, 0.0)])
 
     def test_negative_control_without_a_ceiling_the_run_is_unbounded(self):
-        runs = {k: v for k, v in self.shipped_runs.items() if k != "max_requests"}
+        # An omitted key takes config.yaml's value; None states "no ceiling".
+        runs = {**self.shipped_runs, "max_requests": None}
         result, manifest = self._run(runs, change_throttle=False)
         self.assertEqual(result["outcomes"], ["ok", "ok"])
         self.assertEqual(len(self.target.arrivals), 2)

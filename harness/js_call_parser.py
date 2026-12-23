@@ -111,7 +111,8 @@ def _balanced_end(text: str, pos: int) -> int:
 
 
 def _template_parts(raw: str) -> list:
-    parts, i, start = [], 0, 0
+    parts: list = []
+    i = start = 0
     while i < len(raw):
         if raw.startswith("${", i):
             end = _balanced_end(raw, i + 1)
@@ -212,7 +213,8 @@ def object_fields(text: str, pos: int) -> tuple[str, ...]:
     end = _balanced_end(text, pos)
     # A body longer than the window still names the fields read so far.
     inner = text[pos + 1:end - 1] if end > 0 else text[pos + 1:]
-    names, i, start = [], 0, 0
+    names: list[str] = []
+    i = start = 0
 
     def take(segment: str) -> None:
         m = _FIELD_NAME.match(segment)
@@ -270,7 +272,7 @@ def _from_options(window: str, name: str) -> list[tuple[str | None, list, tuple[
     parts, _ = _expression(options, m.end())
     methods, named = _literal_methods(options)
     if not methods:
-        methods = [_VERBS.get(name) or (None if named else "GET")]
+        return [(_VERBS.get(name) or (None if named else "GET"), parts, _body_fields(options))]
     fields = _body_fields(options)
     return [(method, parts, fields) for method in methods]
 
@@ -308,8 +310,9 @@ def _parse_call(name: str, window: str) -> list[tuple[str | None, list, tuple[st
     options = window[nxt:close] if close > 0 else window[nxt:]
     methods, named = _literal_methods(options)
     fields = _body_fields(options)
-    return [(method, parts, fields)
-            for method in (methods or [None if named or "..." in options else "GET"])]
+    if not methods:
+        return [(None if named or "..." in options else "GET", parts, fields)]
+    return [(method, parts, fields) for method in methods]
 
 
 @lru_cache(maxsize=8)

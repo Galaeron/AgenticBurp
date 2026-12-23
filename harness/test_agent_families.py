@@ -1,15 +1,14 @@
-"""AR-1 (LOOP half) caller-level tests: opt-in agent-family routing mode.
+"""Caller-level tests: agent-family routing mode.
 
 Stubs ONLY the model boundary (same principle as
 harness.test_pipeline_gate._install_silent_model /
-harness.ablation_harness.install_stub_model): every agent AgentManager
+evaluation.ablation_harness.install_stub_model): every agent AgentManager
 constructs shares the SAME ollama object passed into `AgentManager(config,
 ollama)` (see AgentManager._create_agent's `ollama=ollama`), and
 FamilyRunner (harness/agent_families.py) calls out through
 `member.ollama` -- a member agent's own client -- so a single counting stub
 installed at construction time sees every model call either path makes,
-family or per-agent. This is the "STUB REACHABILITY" requirement from the
-AR-1 acceptance criteria: the counter would silently under-count if the
+family or per-agent. This is the "STUB REACHABILITY" requirement: the counter would silently under-count if the
 family path used a different client than the agents it was built from.
 
 No live model, no `*ANSWER_KEY*`, no blind target -- synthetic fixtures only.
@@ -168,27 +167,36 @@ class RevertPathTests(unittest.TestCase):
     today's behavior, ON changes the call pattern deterministically, and
     ON -> OFF returns to the original OFF behavior with no residual state."""
 
-    def test_routing_mode_absent_matches_explicit_agents(self):
-        """revert test 1: routing_mode absent AND explicitly "agents" must
-        produce an identical dispatched agent set, call count, and
-        AgentReport list for the same stubbed exchange."""
+    def test_routing_mode_absent_matches_explicit_families(self):
+        """revert test 1: routing_mode absent AND explicitly "families"
+        (the default since the 2026-12-14 trim) must produce an identical
+        call count and AgentReport list for the same stubbed exchange."""
         stub_absent = CountingStubOllama()
         manager_absent = AgentManager(_config(None), stub_absent)
         reports_absent = _run(manager_absent, DISPATCH)
 
         stub_explicit = CountingStubOllama()
-        manager_explicit = AgentManager(_config("agents"), stub_explicit)
+        manager_explicit = AgentManager(_config("families"), stub_explicit)
         reports_explicit = _run(manager_explicit, DISPATCH)
 
-        self.assertEqual(manager_absent.routing_mode, "agents")
-        self.assertEqual(manager_explicit.routing_mode, "agents")
+        self.assertEqual(manager_absent.routing_mode, "families")
+        self.assertEqual(manager_explicit.routing_mode, "families")
         self.assertEqual(stub_absent.call_count, stub_explicit.call_count)
-        self.assertEqual(stub_absent.call_count, len(DISPATCH))
+        self.assertLess(stub_absent.call_count, len(DISPATCH))
         self.assertEqual(
             sorted(r.agent for r in reports_absent),
             sorted(r.agent for r in reports_explicit),
         )
-        self.assertEqual(len(reports_absent), len(reports_explicit))
+
+    def test_explicit_agents_mode_is_one_call_per_agent(self):
+        """The per-agent revert path: explicit "agents" still fires one
+        call per dispatched agent (the ablation's variant P needs it)."""
+        stub = CountingStubOllama()
+        manager = AgentManager(_config("agents"), stub)
+        reports = _run(manager, DISPATCH)
+        self.assertEqual(manager.routing_mode, "agents")
+        self.assertEqual(stub.call_count, len(DISPATCH))
+        self.assertEqual(sorted(r.agent for r in reports), sorted(DISPATCH))
 
     def test_families_mode_changes_call_pattern_deterministically(self):
         """revert test 2: "families" call count == number of routed
@@ -303,14 +311,13 @@ class StubReachabilityTests(unittest.TestCase):
 
 
 class NegativeControlTests(unittest.TestCase):
-    """agents mode dispatch and call counts are identical to before this
-    change -- run the exact pre-AR-1 shape (no coordinator.routing_mode key
-    at all in config) and confirm it still fires one call per agent."""
+    """agents mode dispatch and call counts match the per-agent fan-out:
+    an explicit routing_mode "agents" still fires one call per agent."""
 
     def test_agents_mode_unaffected_by_ar1(self):
         config = {
             "ollama": {"base_url": "http://localhost:11434"},
-            "coordinator": {"model": "stub-model"},  # no routing_mode key
+            "coordinator": {"model": "stub-model", "routing_mode": "agents"},
             "agent_defaults": {"model": "stub-model"},
             "agents": {},
         }
@@ -322,22 +329,26 @@ class NegativeControlTests(unittest.TestCase):
 
 
 class ConfigDefaultTests(unittest.TestCase):
-    def test_config_yaml_default_routing_mode_is_agents(self):
+    def test_config_yaml_default_routing_mode_is_families(self):
         import yaml
         from pathlib import Path
         cfg_path = Path(__file__).resolve().parent / "config.yaml"
         with open(cfg_path) as f:
             cfg = yaml.safe_load(f)
-        self.assertEqual(cfg.get("coordinator", {}).get("routing_mode"), "agents")
+        self.assertEqual(cfg.get("coordinator", {}).get("routing_mode"), "families")
 
-    def test_variant_g_listed_in_ablation_variants(self):
-        from harness.ablation_harness import VARIANTS
+    def test_variant_p_listed_in_ablation_variants(self):
+        """Families are the default, so the ablation's per-agent baseline
+        is variant P (G, the old families variant, is retired)."""
+        from evaluation.ablation_harness import LIVE_VARIANTS, VARIANTS
         keys = [v.key for v in VARIANTS]
-        self.assertIn("G", keys)
-        g = next(v for v in VARIANTS if v.key == "G")
-        self.assertFalse(g.needs_implementation)
-        cfg = g.config_transform({})
-        self.assertEqual(cfg["coordinator"]["routing_mode"], "families")
+        self.assertIn("P", keys)
+        self.assertNotIn("G", keys)
+        self.assertIn("P", LIVE_VARIANTS)
+        p = next(v for v in VARIANTS if v.key == "P")
+        self.assertFalse(p.needs_implementation)
+        cfg = p.config_transform({})
+        self.assertEqual(cfg["coordinator"]["routing_mode"], "agents")
 
 
 if __name__ == "__main__":

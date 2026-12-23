@@ -200,7 +200,7 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "toctou",
         # Finding dedup (2026-11-03): host-wide hygiene classes, no chain rule.
         "insecure_transport", "missing_headers",
-        # R11-8 (b): a never-expiring session token is standalone hardening, no rule.
+        # A never-expiring session token is standalone hardening, no rule.
         "session_expiry",
         "session_after_password_change",
         # Owner answer 5 (2026-12-02): a URL-exposed session id is standalone, no rule.
@@ -223,8 +223,6 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "otp_reuse", "refresh_token_reuse",
         # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
         "lost_update",
-        # Like sqli's siblings nosql and ssti: no dedicated rule yet.
-        "ldap_injection", "xpath_injection",
         # An introspection finding has a rule through its graphql_introspection tag only.
         "graphql",
     })
@@ -321,7 +319,7 @@ class TestDiscoveryChainCandidates(unittest.TestCase):
         self.assertEqual(pairs, [])
 
     def test_kind_is_typed_by_read_content_type(self):
-        """R14: the candidate's kind must reflect the read's content-type -- an
+        """The candidate's kind must reflect the read's content-type -- an
         html read is a stored-XSS candidate, a json read a generic second-order
         one -- so the consumer can route each to the RIGHT oracle instead of
         force-routing everything to SQLi (which the previous code did)."""

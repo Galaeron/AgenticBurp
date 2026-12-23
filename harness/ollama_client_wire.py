@@ -1,6 +1,6 @@
 """Wire-format helpers: the parsed result, lenient JSON, inline-thinking
 strip, backend/think/rate-limit settings and the OpenAI-compatible
-envelope, split from ollama_client.py (ARC-9). Import these names from
+envelope, split from ollama_client.py. Import these names from
 harness.ollama_client.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from harness import ollama_client_errors
 from harness import rate_limiter
 
 
@@ -93,13 +94,13 @@ def _strip_inline_thinking(content: str) -> tuple[str, int]:
 
 
 def parse_think_setting(value) -> bool | frozenset[str]:
-    """AR-10 P2: the `ollama.think` config key, normalised.
+    """The `ollama.think` config key, normalised.
 
     Unset, null, false or an empty list => False: every call sends
     `"think": False`, exactly as before this key existed. `true` => every call
-    sends `"think": True`. A list of model_stage labels (e.g. `[iterative,
-    critique]`) => only calls made inside a `with model_stage(label)` block for
-    one of those labels send `"think": True`, so a reasoning-stage arm can run
+    sends `"think": True`. A list of stage labels (e.g. `[iterative,
+    planner]`) => only calls whose caller named one of those stages (through
+    `ollama_client.staged`) send `"think": True`, so a reasoning-stage arm can run
     with its trace while agents and routing stay fast. Strict on purpose, like
     privacy.external_lookups: a quoted "true"/"false" or any other type raises
     at startup instead of being read as truthy."""
@@ -195,19 +196,23 @@ def parse_backend_settings(api=None, max_output_tokens=None, reasoning_effort=No
     return api_value, cap, reasoning_effort
 
 
-def backend_options(ollama_config: dict | None) -> dict:
-    """The backend keyword arguments for OllamaClient(...) from a config's `ollama`
-    block, so every construction site passes the same keys (SEC-1 added
-    allow_cloud_models: every client refuses cloud models unless it is true; `record`
-    is the opt-in model-call recorder, harness/llm_recorder.py)."""
-    cfg = ollama_config or {}
-    return {"api": cfg.get("api"), "max_output_tokens": cfg.get("max_output_tokens"),
-            "reasoning_effort": cfg.get("reasoning_effort"),
-            "allow_cloud_models": cfg.get("allow_cloud_models"),
-            "rate_limit": cfg.get("rate_limit"), "record": cfg.get("record")}
+def backend_options(ollama_config) -> dict:
+    """The backend keyword arguments for OllamaClient(...) from the typed `ollama`
+    section (a dict is merged over config.yaml's values and parsed strictly, so a
+    misspelt or wrong-typed key raises ConfigError), so every construction site
+    passes the same keys (including allow_cloud_models: every client refuses
+    cloud models unless it is true)."""
+    from harness import config_model
+    cfg = config_model.section_from("ollama", ollama_config)
+    return {"api": cfg.api, "max_output_tokens": cfg.max_output_tokens,
+            "reasoning_effort": cfg.reasoning_effort,
+            "allow_cloud_models": cfg.allow_cloud_models,
+            "rate_limit": cfg.rate_limit.model_dump(),
+            # The opt-in model-call recorder (harness/llm_recorder.py).
+            "record": cfg.record.model_dump()}
 
 
-def backend_setting(ollama_config: dict | None) -> dict:
+def backend_setting(ollama_config) -> dict:
     """Plain-data description of the backend settings for run provenance:
     {"api", "max_output_tokens", "reasoning_effort"}, validated."""
     options = backend_options(ollama_config)
@@ -264,7 +269,7 @@ def _openai_envelope(data: dict) -> dict:
     choices = data.get("choices")
     choice = choices[0] if isinstance(choices, list) and choices else None
     if not isinstance(choice, dict):
-        raise _oc.OllamaInvalidJSONError("OpenAI-compatible server returned no choices")
+        raise ollama_client_errors.OllamaInvalidJSONError("OpenAI-compatible server returned no choices")
     message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
     content = message.get("content")
     out_message = {"role": "assistant", "content": content if isinstance(content, str) else ""}
@@ -291,7 +296,7 @@ def _openai_context_error(resp) -> bool:
     server's window, which llama-server refuses instead of cutting silently."""
     try:
         err = resp.json().get("error") or {}
-    except Exception:
+    except (ValueError, AttributeError):
         return False
     return isinstance(err, dict) and (
         err.get("type") == "exceed_context_size_error"
@@ -317,4 +322,3 @@ def _chat_options(temperature, num_ctx, seed, num_predict=None) -> dict:
 
 
 # Bound last (ollama_client imports this module): read only at call time.
-from harness import ollama_client as _oc  # noqa: E402

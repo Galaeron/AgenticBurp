@@ -1,6 +1,6 @@
-"""ARC-5: an agent's JSON cannot choose a finding's identity.
+"""An agent's JSON cannot choose a finding's identity.
 
-The model's finding dict became a Finding with a denylist (R02) that stripped the
+The model's finding dict became a Finding with a denylist that stripped the
 authority fields and kept everything else. So the model chose:
 - finding_id, which _case_for honours as the case's finding_ref: two findings
   given the same id shared one case ref, and so one proof's exchanges;
@@ -59,8 +59,8 @@ class _Model:
         return OllamaResult(data=self._answer(), prompt_tokens=1, completion_tokens=1)
 
 
-def _denylist_sanitizer(raw):
-    """The pre-ARC-5 sanitizer: drop the R02 authority fields, keep the rest."""
+def _denylist_sanitizer(raw, *, principals=frozenset()):
+    """A denylist sanitizer: drop the agent authority fields, keep the rest."""
     clean = {k: v for k, v in raw.items() if k not in AGENT_AUTHORITY_FIELDS}
     for key in ("parameter_location", "parameter_name"):
         if key in clean:

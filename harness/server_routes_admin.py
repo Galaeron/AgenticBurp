@@ -1,25 +1,30 @@
 """Administration routes: health, pairing, telemetry, provenance, settings, models,
 activity, effort budget and the analysis cache.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+Split out of harness/server.py. build_router(srv, router) adds these
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import secrets
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field, model_validator as _model_validator, StrictBool
 
+from harness.api_models import ActivitySnapshot, ModelsInfo, documented
 from harness import security
 from harness.models import EffortStatus
 
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
+
 
 class _ValidatorToggles(_BaseModel):
-    # RV-G R01: JSON booleans only. A plain `bool(value)` turned the string
-    # "false" into True, so a caller disabling active testing armed it. StrictBool
+    # JSON booleans only. A plain `bool(value)` would turn the string
+    # "false" into True, so a caller disabling active testing would arm it. StrictBool
     # rejects strings, numbers and null with a 422. Unknown keys are ignored.
     model_config = ConfigDict(extra="allow")
     active_enabled: StrictBool = False
@@ -33,7 +38,7 @@ class _CoordinatorToggles(_BaseModel):
 
 
 def _non_finite_marked(value):
-    """ARC-15: NaN/Infinity (which the JSON parser accepts) become a marker string,
+    """NaN/Infinity (which the JSON parser accepts) become a marker string,
     so the field fails validation with a 422 that can itself be serialized: the
     default 422 body echoes the input, and a raw NaN there was a 500."""
     if isinstance(value, float) and (value != value or abs(value) == float("inf")):
@@ -46,7 +51,7 @@ def _non_finite_marked(value):
 
 
 class _RetryBudgetSettings(_BaseModel):
-    # ARC-15: a typed, bounded schema; a malformed policy is a 422, never applied.
+    # A typed, bounded schema; a malformed policy is a 422, never applied.
     # Unknown keys are refused. Bounds are owner values (see the b1 HANDOFF).
     model_config = ConfigDict(extra="forbid")
     max_retries: int | None = Field(None, ge=0, le=10, strict=True)
@@ -58,9 +63,25 @@ class _RetryBudgetSettings(_BaseModel):
                                                     allow_inf_nan=False)
 
 
+class _UnsafeAgentLimits(_BaseModel):
+    # The unsafe agent's limits for the next run: any value above zero, no upper
+    # bound (server_routes_unsafe_agent.set_limits checks them). Unknown keys are refused.
+    model_config = ConfigDict(extra="forbid")
+    max_turns: int | None = Field(None, gt=0, strict=True)
+    max_tokens: int | None = Field(None, gt=0, strict=True)
+    max_sends: int | None = Field(None, gt=0, strict=True)
+    wall_clock_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False)
+    recon_steps: int | None = Field(None, gt=0, strict=True)
+
+
+class _UnsafeAgentSettings(_BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limits: _UnsafeAgentLimits
+
+
 class SettingsRequest(_BaseModel):
     # Global outbound throttle ceiling (requests/sec; 0 = unlimited). None -> leave as-is.
-    # ARC-15: finite and >= 0 (a negative or NaN rate used to become "unlimited").
+    # Finite and >= 0 (a negative or NaN rate used to become "unlimited").
     throttle_rps: float | None = Field(None, ge=0.0, allow_inf_nan=False)
     # Removing a throttle that is on (throttle_rps 0) must be confirmed explicitly.
     confirm_unlimited: StrictBool = False
@@ -78,6 +99,9 @@ class SettingsRequest(_BaseModel):
     # (bool). Enabling sends real exchange content to the cloud model -- see the
     # config.yaml note. Any omitted -> unchanged.
     coordinator: _CoordinatorToggles | None = None
+    # The unsafe agent's limits for the next run (`unsafe_agent.limits.*` over the
+    # config); a run's start body may still set its own.
+    unsafe_agent: _UnsafeAgentSettings | None = None
 
 
 class SelectModelRequest(_BaseModel):
@@ -89,11 +113,8 @@ class SelectModelRequest(_BaseModel):
     agent: str = ""
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The admin routes, bound to server module `srv`, added to `router`
-    (a new APIRouter when none is given)."""
-    router = APIRouter() if router is None else router
-
+def _add_liveness_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /run-provenance, /health."""
     @router.get("/run-provenance")
     async def run_provenance(authorization: str | None = Header(default=None)):
         srv._require_read_auth(authorization)
@@ -102,24 +123,28 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
     @router.get("/health")
     async def health():
-        """ARC-8: liveness only. Unauthenticated, so it makes no outbound request
+        """Liveness only. Unauthenticated, so it makes no outbound request
         (no model-server probe) and names no model or agent: {"status": "ok"}
         whenever this process serves requests. Readiness (model server reachable,
         configured local models pulled), the agent and model names and the model
         egress state are at the authenticated GET /health/details."""
         return {"status": "ok"}
 
+
+def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /health/details."""
     @router.get("/health/details")
     async def health_details(authorization: str | None = Header(default=None)):
-        """Readiness, authenticated (ARC-8). `status` is "ok" only when the LLM
+        """Readiness, authenticated. `status` is "ok" only when the LLM
         backend is usable: reachable, with every configured LOCAL model pulled
         (cloud model tags are not pulled locally and are excluded); "degraded"
         otherwise, with `ollama` carrying the detail. The backend probe is cached
         for _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is
-        SEC-1's record: which slots hold cloud models and whether
+        the cloud-egress record: which slots hold cloud models and whether
         ollama.allow_cloud_models opted in."""
         srv._require_read_auth(authorization)
-        from harness import coordinator, model_egress
+        from harness import model_egress, tool_runner_sandbox, unsafe_mode
+        import harness.telemetry as _telemetry
         from harness.ollama_client import is_cloud_model
         probe, probe_age = await srv._cached_backend_probe()
         present = set(probe.get("models") or [])
@@ -132,9 +157,6 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
         configured = {srv.orchestrator.coordinator_model}
         configured.update(a.model for a in srv.orchestrator.agent_manager.agents.values())
-        crit = (srv.config.get("critique") or {}).get("model")
-        if crit:
-            configured.add(crit)
         local_models = sorted(m for m in configured if m and not is_cloud_model(m))
         missing = [m for m in local_models if not _is_present(m)]
 
@@ -165,13 +187,23 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                              for name, a in sorted(srv.orchestrator.agent_manager.agents.items())},
             "ollama": ollama_detail,
             "probe_age_seconds": probe_age,
-            "coordinator_fail_opens": coordinator.fail_open_stats(),
+            "coordinator_fail_opens": _telemetry.fail_open_stats(),
             "model_egress": model_egress.egress_state(
-                srv.config, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
-            # OPS-3: installed-versus-lock mismatches found at startup (advisory).
+                srv.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
+            # installed-versus-lock mismatches found at startup (advisory).
             "dependency_lock": srv._dependency_lock,
+            # Whether the unsafe-mode switch is on (read-only: config.local.yaml
+            # only) and, when on, the acknowledgement and whether it is valid now.
+            # `tool_egress_proxy`: whether tool containers go through the egress
+            # proxy, and whether unsafe mode forces it (config.local.yaml's switch).
+            "unsafe_mode": {**unsafe_mode.status(srv.settings),
+                            "tool_egress_proxy": tool_runner_sandbox.egress_state(
+                                srv.settings.security.tool_egress_proxy)},
         }
 
+
+def _add_pairing_telemetry_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /pairing/check, /telemetry."""
     @router.get("/pairing/check")
     async def pairing_check(authorization: str | None = Header(default=None)):
         """Authenticate a configured client without inference or state changes.
@@ -188,9 +220,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     @router.get("/telemetry")
     async def telemetry(run_id: str | None = None, authorization: str | None = Header(default=None)):
         srv._require_read_auth(authorization)
-        from harness import coordinator
         import harness.telemetry as _telemetry
-        # W-11: the diagnostics snapshot answers "why did this target produce
+        # The diagnostics snapshot answers "why did this target produce
         # zero/few findings?" -- swallowed-exception counts (a validator crashing on
         # every exchange, a header audit that failed), scope-denial events, and the
         # coordinator fail-open counters -- without reading server logs.
@@ -199,21 +230,25 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # across every bound invocation (see telemetry.snapshot's docstring) --
         # never presented as one run's explanation.
         return {
-            "coordinator_fail_open": coordinator.fail_open_stats(),
+            "coordinator_fail_open": _telemetry.fail_open_stats(),
             "effort_budget": srv.orchestrator.effort_status().model_dump() if hasattr(srv.orchestrator, "effort_status") else {},
             "diagnostics": _telemetry.snapshot(run_id),
         }
 
+
+def _add_settings_read_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /settings."""
     @router.get("/settings")
     async def get_settings(authorization: str | None = Header(default=None)):
-        """Runtime-tunable settings the UI exposes: the global request throttle and
-        the default per-vulnerability retry budget. Reflects the live values, which
-        a request may have changed since startup."""
+        """Runtime-tunable settings the UI exposes: the global request throttle,
+        the default per-vulnerability retry budget and the unsafe agent's limits.
+        Reflects the live values, which a request may have changed since startup."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         from harness import global_throttle
         from harness.target_request_policy import TargetRequestPolicy
         from harness import llm_provider as _llm_provider
+        from harness import server_routes_unsafe_agent as _unsafe_agent
         p = srv.orchestrator.retry_budget_policy
         return {
             'target_policy': TargetRequestPolicy.from_config(srv.orchestrator.config).status(),
@@ -227,20 +262,24 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             # active-validator gate and the cross-identity arm at run time.
             "validators": srv.orchestrator.validator_registry.state(),
             # Cloud-coordinator reasoning seam (Phase 4): whether the iterative agent
-            # + critique run on the cloud model (sends real content off-host).
+            # runs on the cloud model (sends real content off-host).
             "coordinator": srv.orchestrator.cloud_reasoning_state(),
+            # The unsafe agent's limits for the next run: effective (config plus
+            # runtime changes), configured, and each change with its source.
+            "unsafe_agent": _unsafe_agent.limits_state(srv),
             # P2.2: redacted per-role provider diagnostics -- provider name, model,
             # whether a remote provider is configured, and whether its API-key env
             # var is PRESENT (never its value). Lets an operator confirm which
             # provider is actually active without exposing a secret.
             "llm_providers": {
                 "coordinator": _llm_provider.provider_diagnostics(
-                    srv.orchestrator.config.get("coordinator", {}) or {}),
-                "critique": _llm_provider.provider_diagnostics(
-                    srv.orchestrator.config.get("critique", {}) or {}),
+                    srv.orchestrator.settings.coordinator),
             },
         }
 
+
+def _add_settings_update_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /settings."""
     @router.post("/settings")
     async def update_settings(req: SettingsRequest, authorization: str | None = Header(default=None)):
         """Apply runtime settings from the UI: retune the global throttle and/or the
@@ -248,7 +287,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         from harness import global_throttle
         changed: dict = {}
-        # ARC-15: turning a live throttle OFF needs confirm_unlimited; refused before
+        # Turning a live throttle OFF needs confirm_unlimited; refused before
         # anything in the request is applied. Every change is logged (source
         # "settings") and copied into the manifest of each run live at the time.
         removing = (req.throttle_rps is not None and req.throttle_rps == 0
@@ -288,13 +327,22 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         if req.coordinator is not None and "cloud_reasoning" in req.coordinator.model_fields_set:
             # Cloud-coordinator reasoning seam (Phase 4). In-memory, not persisted.
             changed["coordinator"] = srv.orchestrator.set_cloud_reasoning(req.coordinator.cloud_reasoning)
+        limits = req.unsafe_agent.limits.model_dump(exclude_none=True) if req.unsafe_agent else {}
+        if limits:
+            # Logged with source "settings" and copied into every live unsafe agent
+            # run; applies to the next run.
+            from harness import server_routes_unsafe_agent as _unsafe_agent
+            changed["unsafe_agent"] = _unsafe_agent.set_limits(srv, limits, source="settings")
         if not changed:
             raise HTTPException(status_code=400,
                                 detail="nothing to set: provide throttle_rps, retry_budget, "
-                                       "validators, and/or coordinator")
+                                       "validators, coordinator, and/or unsafe_agent")
         return changed
 
-    @router.get("/models")
+
+def _add_models_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /models, /models/select."""
+    @router.get("/models", responses=documented(ModelsInfo))
     async def list_models(authorization: str | None = Header(default=None)):
         """Model choices for the tester's dropdowns: local Ollama tags + the cloud
         models config declares (not in /api/tags), plus the currently-selected
@@ -320,7 +368,10 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             raise HTTPException(status_code=400, detail="nothing to set: provide coordinator and/or agent_model")
         return result
 
-    @router.get("/activity")
+
+def _add_activity_effort_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /activity, /effort, /effort/confirm-overspend."""
+    @router.get("/activity", responses=documented(ActivitySnapshot))
     async def activity(since: int = 0, limit: int = 100, authorization: str | None = Header(default=None)):
         """Live agent-activity feed (V1). Poll with the last seq you saw
         (`?since=N`) to get everything after it, plus the current latest_seq and a
@@ -352,6 +403,9 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv.orchestrator.effort_budget.confirm_overspend()
         return srv.orchestrator.effort_status()
 
+
+def _add_cache_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The administration routes: /cache/stats, /cache/clear, /cache/enable, /cache/disable."""
     @router.get("/cache/stats")
     async def cache_stats(authorization: str | None = Header(default=None)):
         """Get cache statistics (hits, misses, hit rate, etc.)."""
@@ -388,4 +442,17 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         cache.get_cache().set_enabled(False)
         return {"status": "ok", "cache_enabled": False}
 
+
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
+    """The admin routes, bound to the HarnessServer `srv`, added to `router`
+    (a new APIRouter when none is given)."""
+    router = APIRouter() if router is None else router
+    _add_liveness_routes(srv, router)
+    _add_readiness_routes(srv, router)
+    _add_pairing_telemetry_routes(srv, router)
+    _add_settings_read_routes(srv, router)
+    _add_settings_update_routes(srv, router)
+    _add_models_routes(srv, router)
+    _add_activity_effort_routes(srv, router)
+    _add_cache_routes(srv, router)
     return router

@@ -1,4 +1,4 @@
-"""R13-2: the late hours go where they can still confirm something (harness/late_hours.py).
+"""The late hours go where they can still confirm something (harness/late_hours.py).
 
 Two layers, each with a negative control:
 - investigate_worklist with a real IterativeGuard and a stubbed probe: a target settled
@@ -26,8 +26,9 @@ from unittest.mock import AsyncMock, patch
 import yaml
 
 from harness import (cache, coverage_tracker, engagement_builder, evidence_ledger, late_hours,
-                     retry_rounds, safety_gate, store, worklist_investigator)
+                     run_queue, safety_gate, store, worklist_investigator)
 from harness.chain_stage_patch import chain_patch
+from harness.config_model import ConfigError
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
@@ -64,12 +65,10 @@ class ConfigTests(unittest.TestCase):
                          (True, True, 0))
         self.assertNotIn("late_hours", raw.get("validators") or {})
 
-    def test_bad_values_fall_back_and_all_off_builds_no_guard(self):
-        cfg = late_hours.LateHoursConfig.from_config(
-            {"engagement": {"late_hours": {"unconfirmed_streak": "x"}}})
-        self.assertEqual(cfg.unconfirmed_streak, 0)
-        self.assertEqual(late_hours.LateHoursConfig.from_config({"engagement": {"late_hours": 3}}),
-                         late_hours.LateHoursConfig())
+    def test_bad_values_are_refused_and_all_off_builds_no_guard(self):
+        for bad in ({"unconfirmed_streak": "x"}, 3):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                late_hours.LateHoursConfig.from_config({"engagement": {"late_hours": bad}})
         self.assertIsNone(late_hours.IterativeGuard.from_config({"engagement": {"late_hours": {
             "repeat_suppression": False, "skip_untestable_shapes": False}}}))
 
@@ -240,7 +239,7 @@ class LateHoursCallerTests(unittest.TestCase):
             kwargs["tracker_out"].append(tracker)
             return {"legs_driven": 0, "queued_not_attempted": len(tracker.queued)}
 
-        real_rounds = retry_rounds.run_retry_rounds
+        real_rounds = run_queue.run_retry_rounds
 
         async def rounds(*args, **kwargs):   # the real loop, on the fake clock
             async def no_sleep(_s):
@@ -249,7 +248,7 @@ class LateHoursCallerTests(unittest.TestCase):
 
         patches = [patch.object(engagement_builder, "build_engagement", new=_build),
                    patch.object(worklist_investigator, "investigate_worklist", new=worklist),
-                   patch.object(retry_rounds, "run_retry_rounds", new=rounds),
+                   patch.object(run_queue, "run_retry_rounds", new=rounds),
                    patch.object(worklist_investigator, "time", new=SimpleNamespace(monotonic=clock)),
                    patch.object(coverage_tracker, "build_coverage_driven", new=drive),
                    patch.object(coverage_tracker, "build_coverage_cases_driven", new=drive),
@@ -259,7 +258,7 @@ class LateHoursCallerTests(unittest.TestCase):
                    chain_patch("universal_header_audit", new=AsyncMock(return_value=0)),
                    chain_patch("time", new=SimpleNamespace(monotonic=clock, time=time.time)),
                    patch("harness.browser_driver.default_driver", return_value=None),
-                   patch.object(retry_rounds, "_breaker_retry_after", return_value=0.0)]
+                   patch.object(run_queue, "_breaker_retry_after", return_value=0.0)]
 
         async def go():
             try:

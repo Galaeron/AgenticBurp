@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from harness import scope_lock
+
 # How much an objective's action may change the target. A DESTRUCTIVE objective
 # is never attempted unless the run's caller opted in explicitly
 # (`ObjectiveTask.destructive_opt_in`), even when the safety gate itself would
@@ -67,7 +69,7 @@ SSTI_FILE_DELETE = ObjectiveProfile(
 # itself comes from the chain's confirmation preflight, where only the
 # cross_identity leg (a second identity) confirms IDOR: the single-principal
 # read differential in `validators/idor_read_validator.py` never confirms
-# (RV-D2), so it cannot open this objective. This profile only governs what
+#, so it cannot open this objective. This profile only governs what
 # happens *after* that proof already succeeded. Unlike
 # SSTI_FILE_DELETE the action is a read (GET), never a mutation, so it needs
 # no `allow_mutating_replay` opt-in -- GET is always the safety gate's SAFE
@@ -80,27 +82,11 @@ ACCESS_ADMIN_READ = ObjectiveProfile(
     mutation_level=READ_ONLY,
 )
 
-_REGISTRY: dict[str, ObjectiveProfile] = {
-    SSTI_FILE_DELETE.vulnerability_class: SSTI_FILE_DELETE,
-    ACCESS_ADMIN_READ.vulnerability_class: ACCESS_ADMIN_READ,
-}
-
-
 # Names a runner/benchmark declaration may use to pick a registered profile.
 PROFILES_BY_NAME: dict[str, ObjectiveProfile] = {
     "ssti_file_delete": SSTI_FILE_DELETE,
     "access_admin_read": ACCESS_ADMIN_READ,
 }
-
-
-def resolve_profile(vulnerability_class: str | None) -> ObjectiveProfile | None:
-    """The registered profile for a canonical vulnerability class, or None.
-    None is a valid, expected answer for every class without a completion
-    contract yet -- callers must treat that as `objective_not_attempted`,
-    never fall back to guessing an action class."""
-    if not vulnerability_class:
-        return None
-    return _REGISTRY.get(vulnerability_class.strip().lower())
 
 
 @dataclass(frozen=True)
@@ -133,7 +119,7 @@ class ObjectiveTask:
 
 @dataclass(frozen=True)
 class ObjectiveDeclaration:
-    """LB-6: the typed objective profile a benchmark/smoke runner accepts.
+    """The typed objective profile a benchmark/smoke runner accepts.
 
     Every field restates the registered profile it names, so a declaration can
     narrow a profile (a lower request ceiling) but never widen it: a different
@@ -191,6 +177,25 @@ class ObjectiveDeclaration:
                    oracle_url=str(end_state.get("oracle_url") or ""),
                    oracle_marker=str(end_state.get("oracle_marker") or ""),
                    max_completion_requests=ceiling, **declared)
+
+    def oracle_scope_refusal(self, target: str, allowed_hosts) -> str:
+        """The named reason this declaration's `oracle_url` may not be used
+        against `target`, or "" when it may. Checked when the declaration is
+        read, before the run starts: the oracle must be an absolute http(s) URL
+        on the target's own host and inside `allowed_hosts`. An empty scope
+        refuses. The send-time transport scope check still applies to the GET."""
+        if not self.oracle_url:
+            return ""
+        parsed = scope_lock.parse_scope_url(self.oracle_url)
+        if parsed is None or parsed.scheme not in ("http", "https"):
+            return f"oracle_url {self.oracle_url!r} is not an absolute http(s) URL"
+        target_host = scope_lock.host_of(target)
+        if parsed.host != target_host:
+            return (f"oracle_url host {parsed.host!r} is not the target host "
+                    f"{target_host!r}")
+        if not scope_lock.scope_matches(self.oracle_url, allowed_hosts):
+            return "oracle_url " + scope_lock.out_of_scope_reason(self.oracle_url, allowed_hosts)
+        return ""
 
     def to_task(self, *, allow_destructive: bool = False) -> ObjectiveTask:
         profile = replace(self.profile, max_completion_requests=self.max_completion_requests)

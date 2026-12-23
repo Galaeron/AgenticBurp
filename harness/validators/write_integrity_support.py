@@ -1,5 +1,5 @@
 """Write-integrity constants, field heuristics, case/plan records and login helpers: moved
-verbatim out of write_integrity_validator.py (ARC-9). Nothing here sends a request."""
+verbatim out of write_integrity_validator.py. Nothing here sends a request."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ import re
 from dataclasses import dataclass, field as dc_field
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from .cross_identity_validator import _principal_for, _stable, _unwrap_envelope
+from .base import class_key
+from .cross_identity_fields import _principal_for, _stable
+from harness.read_bodies import _unwrap_envelope
 from harness import naming
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
@@ -23,7 +25,7 @@ FORGED_AUTHORSHIP = "forged_authorship"
 BUSINESS_RULE_TAMPER = "business_rule_tamper"
 MASS_ASSIGNMENT_CREATE = "mass_assignment_create"
 CREATE_VALIDATION = "create_validation"
-# R11-5: an update of one object sent by a principal who should not be able to
+# An update of one object sent by a principal who should not be able to
 # make it (anonymous, or the capture's own non-owner session), read back as the
 # object's owner or an admin, and written back.
 UNAUTHORIZED_UPDATE = "unauthorized_update"
@@ -172,6 +174,17 @@ def route_set(routes) -> set[tuple[str, str]]:
     return known
 
 
+def foreign_ref(case: "_Case", plan: "_Plan") -> str:
+    """The other principal's object a cross_identity_write plan references (the
+    finding's foreign-object cap counts it): the swapped container path, else the
+    forged body reference."""
+    from harness.run_changes import foreign_object_id
+    attack_url = plan.attacks[0].url if plan.attacks else case.exchange.url
+    if attack_url != case.exchange.url:
+        return foreign_object_id(attack_url)
+    return f"{plan.field}={plan.forged}"
+
+
 def _item_url(collection_url: str, oid: str) -> str:
     parts = urlsplit(collection_url)
     return urlunsplit((parts.scheme, parts.netloc,
@@ -299,29 +312,6 @@ _NOT_LOGIN_PATH = re.compile(r"regist|sign[-_]?up|log[-_]?out|sign[-_]?out|reset
 _LOGIN_SENDS = 3   # before the create, after it, and the wrong-password control
 
 
-def _login_session(outcome) -> str:
-    """What a 2xx login issued -- "a token in the JSON field 'token'", "a session
-    cookie (sid)" -- or "" when it issued neither. Never the value."""
-    if not _ok2xx(outcome):
-        return ""
-    from types import SimpleNamespace
-    from .auth_sequence_validator import _SESSION_COOKIE_RE, _login_token
-    headers = {str(k).lower(): v for k, v in (getattr(outcome, "headers", None) or {}).items()}
-    minted = _login_token(SimpleNamespace(text=outcome.body or "", headers=headers))
-    if minted is not None:
-        return "a token in " + minted[0].removeprefix("the ")
-    names = re.findall(r"(?:^|,\s*|\n)([^=;,\s]+)=", str(headers.get("set-cookie") or ""))
-    session = [n for n in names if _SESSION_COOKIE_RE.search(n)]
-    return f"a session cookie ({', '.join(session)})" if session else ""
-
-
-def _login_refused(outcome) -> bool:
-    """An answered login that issued no session or token (a 5xx, a 429 or no answer
-    is not a refusal: it says nothing about the credentials)."""
-    return (outcome is not None and outcome.ok and outcome.status is not None
-            and outcome.status < 500 and not throttled(outcome.status) and not _login_session(outcome))
-
-
 _VARIANT_WORDS = {
     "dup-own-first": "a duplicate key (the writer's value first, the foreign value last)",
     "dup-foreign-first": "a duplicate key (the foreign value first, the writer's value last)",
@@ -350,8 +340,56 @@ def _pid(ident: dict | None) -> str:
     return _principal_for(ident).id if ident else "anonymous"
 
 
+def _tamper_field(obj: dict) -> tuple[str, str]:
+    """(field, kind) of the business number to tamper with, or ("", "")."""
+    for regex, label in ((_QUANTITY, "quantity"), (_RATING, "rating"), (_MONEY, "price/total")):
+        for key, value in obj.items():
+            if regex.match(_flat(key)) and (_number(value) or 0) > 0:
+                return key, label
+    return "", ""
+
+
+def _is_create(exchange: HttpExchange) -> bool:
+    return (exchange.method or "").upper() == "POST" and not _ends_with_id(exchange.url)
+
+
+def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
+    """The sub-check a vulnerability class names for this capture, or None. The
+    label is matched under class_key, as Validator.applies matches it."""
+    from harness.categories import canonicalize
+    raw = class_key(vulnerability_class)
+    for kind, aliases in _KIND_ALIASES.items():
+        if raw in aliases:
+            return kind
+    if "mass_assign" in raw and _is_create(exchange):
+        return MASS_ASSIGNMENT_CREATE   # a create is this leg's; updates stay sequence's
+    if canonicalize(vulnerability_class or "") == "business_logic" or raw == "write_integrity":
+        return BUSINESS_RULE_TAMPER
+    return None
+
+
+def chain_routes(vulnerability_class: str, exchange: HttpExchange) -> bool:
+    """The chain's routing rule: does a finding of this class on this capture go to
+    this leg rather than its keyword-matched neighbour? An explicit write-integrity
+    class always does; a mass-assignment finding on a create does (sequence could
+    not undo it); a business-logic finding does only when the capture carries a
+    quantity/rating/price/total this leg tampers with and no integer value field
+    client_trust owns."""
+    kind = kind_for(vulnerability_class, exchange)
+    if kind is None or (exchange.method or "").upper() not in ("POST", "PUT", "PATCH"):
+        return False
+    body = _json_object(exchange.request_body)
+    if body is None:
+        return False
+    raw = class_key(vulnerability_class)
+    if any(raw in aliases for aliases in _KIND_ALIASES.values()) or kind == MASS_ASSIGNMENT_CREATE:
+        return True
+    from harness.trust_fields import _value_field
+    return _value_field(body) is None and bool(_tamper_field(body)[0])
+
+
 def _restore_check(undo, check, original, key) -> tuple[bool, object, list[str]]:
-    """R13-7: (the restored field reads back as the snapshot, its read-back value, the
+    """(the restored field reads back as the snapshot, its read-back value, the
     stable top-level fields that differ from the snapshot). Only the restored field
     decides the restore; another field that differs is reported, not failed."""
     obj = _object_of(check) if _ok2xx(undo) else None
@@ -373,7 +411,7 @@ def _restore_note(undo, check, original, key) -> str:
 
 def _restore_summary(undo, check, original, key, text: str) -> str:
     """`text` for a verified restore, plus the other fields that read back differently
-    from the snapshot: named, not failed (R13-7)."""
+    from the snapshot: named, not failed."""
     others = [d for d in _restore_check(undo, check, original, key)[2] if _flat(d) != _flat(key)]
     return text + (f" Other fields read back differently from the snapshot (another writer or a "
                    f"server-side rewrite; this leg did not change them): {', '.join(others)}."

@@ -1,6 +1,7 @@
 package com.harness.llm.ui;
 
 import com.harness.llm.HarnessClient;
+import com.harness.llm.UnsafeModeStatus;
 import com.harness.llm.model.AnalysisModels.AgentReport;
 import com.harness.llm.model.AnalysisModels.AnalysisResponse;
 import com.harness.llm.model.AnalysisModels.Finding;
@@ -34,6 +35,8 @@ public class HarnessPanel extends JPanel {
     private final JCheckBox rediscoveryCheckbox = new JCheckBox("Attempt rediscovery of known vulnerabilities");
     private Consumer<TestPlan> planExecutor = plan -> {};
     private Supplier<String> lastConnectionError = () -> null;
+    private final UnsafeModeControl unsafeModeControl = new UnsafeModeControl();
+    private Supplier<UnsafeModeStatus> unsafeModeStatus = () -> UnsafeModeStatus.UNKNOWN;
 
     private final AnalysisTracker analysisTracker;
     private JButton executePlan;
@@ -80,7 +83,7 @@ public class HarnessPanel extends JPanel {
                 statusLabel.setForeground(Color.RED);
                 return;
             }
-            // ARC-8: on success the supplier carries the readiness note from
+            // On success the supplier carries the readiness note from
             // GET /health/details (null when ready); orange when it says why
             // the paired harness is not ready, so "Authenticated" is not read
             // as "the model backend works".
@@ -89,6 +92,7 @@ public class HarnessPanel extends JPanel {
             statusLabel.setText(!ok ? "Connection failed" : notReady ? "Authenticated (not ready)" : "Authenticated");
             statusLabel.setForeground(!ok ? Color.RED : notReady ? new Color(204, 102, 0) : new Color(0, 128, 0));
             statusLabel.setToolTipText(reason);
+            unsafeModeControl.update(ok ? unsafeModeStatus.get() : UnsafeModeStatus.UNKNOWN);
         });
         topBar.add(testBtn);
         topBar.add(statusLabel);
@@ -100,6 +104,7 @@ public class HarnessPanel extends JPanel {
                 + "it against this specific exchange. Off by default -- a confirmed match doesn't need "
                 + "re-deriving.");
         topBar.add(rediscoveryCheckbox);
+        topBar.add(unsafeModeControl);
 
         // BorderLayout only takes one component per region, so the connection
         // bar and the progress panel share NORTH inside their own container.
@@ -181,6 +186,13 @@ public class HarnessPanel extends JPanel {
         validationResultArea.append("[" + java.time.LocalTime.now().withNano(0) + "] ["
                 + capability + "] " + status + ": " + detail + "\n");
         validationResultArea.setCaretPosition(validationResultArea.getDocument().getLength());
+    }
+
+    /** Wires the "Unsafe mode" checkbox: `status` is read after each Test Connection,
+     * `setter` receives the operator's choice (HarnessClient.setUnsafeMode). */
+    public void setUnsafeModeHooks(Supplier<UnsafeModeStatus> status, Consumer<Boolean> setter) {
+        this.unsafeModeStatus = status == null ? () -> UnsafeModeStatus.UNKNOWN : status;
+        unsafeModeControl.setSetter(setter);
     }
 
     public void setPlanExecutor(Consumer<TestPlan> executor) {
@@ -317,7 +329,7 @@ public class HarnessPanel extends JPanel {
         sb.append("# LLM Harness Report\n\n");
         sb.append("Generated ").append(java.time.Instant.now()).append("\n\n");
 
-        // R16: severity is impact, not proof -- the headline separates the two so a critical
+        // Severity is impact, not proof -- the headline separates the two so a critical
         // unverified finding is never read as a confirmed critical.
         java.util.List<Finding> allFindings = new java.util.ArrayList<>();
         for (int i = 0; i < listModel.size(); i++) {
@@ -346,7 +358,7 @@ public class HarnessPanel extends JPanel {
                 }
                 if (ar.findings == null || ar.findings.isEmpty()) continue;
                 for (Finding f : ar.findings) {
-                    // EFF-4: the evidence tier leads; the model score trails, labelled uncalibrated.
+                    // The evidence tier leads; the model score trails, labelled uncalibrated.
                     sb.append(String.format("- **[%s] %s** -- %s (severity: %s, basis: %s%s; %s)%n",
                             ar.agent, f.vulnerability_class, FindingPresentation.stateLabel(f), f.severity, f.basis,
                             f.owasp_category != null ? ", " + f.owasp_category : "",
@@ -354,14 +366,12 @@ public class HarnessPanel extends JPanel {
                     sb.append("  - Summary: ").append(f.summary).append('\n');
                     sb.append("  - Evidence: ").append(f.evidence).append('\n');
                     sb.append("  - Next step: ").append(f.suggested_test).append('\n');
-                    // R06 (self-reviewed / UNBUILT, see AnalysisModels.Finding's own note --
-                    // no JDK here to compile or test this file): `confirmed` only means a
+                    // `confirmed` only means a
                     // deterministic leg fired once; `verification_state`/`oracle_verified`
                     // is the STRICTER oracle bar (N-of-N reproduction + a clean negative
-                    // control). Before this change the panel collapsed both axes into one
-                    // CONFIRMED/HYPOTHESIS label, so an oracle-verified finding and a
-                    // merely leg-confirmed one were shown identically.
-                    // R16: the label is derived from the same server-owned maturity as the
+                    // control). The two axes are shown apart, so an oracle-verified
+                    // finding never reads the same as a merely leg-confirmed one.
+                    // The label is derived from the same server-owned maturity as the
                     // evidence line below (FindingPresentation), so the two cannot disagree.
                     String verificationLabel = FindingPresentation.stateLabel(f);
                     sb.append("  - Verification status: ").append(verificationLabel).append('\n');
@@ -415,7 +425,7 @@ public class HarnessPanel extends JPanel {
                 continue;
             }
             for (Finding f : ar.findings) {
-                // EFF-4: the evidence tier leads; the model score trails, labelled uncalibrated.
+                // The evidence tier leads; the model score trails, labelled uncalibrated.
                 sb.append(String.format("  - [%s] %s severity=%s basis=%s%s%n",
                         f.vulnerability_class, FindingPresentation.stateLabel(f), f.severity, f.basis,
                         f.owasp_category != null ? " owasp=" + f.owasp_category : ""));
@@ -451,16 +461,18 @@ public class HarnessPanel extends JPanel {
 
                 int n = 0;
                 int unverified = 0;
+                int unsafeReproduced = 0;
                 FindingSeverity highest = FindingSeverity.UNKNOWN;
                 for (AgentReport ar : entry.response().agent_reports) {
                     if (ar.findings == null) continue;
                     for (Finding f : ar.findings) {
-                        // R16: the confidence cut-off hides low-confidence HYPOTHESES from the
+                        // The confidence cut-off hides low-confidence HYPOTHESES from the
                         // headline; a harness-confirmed finding (including a passive observation)
                         // is never hidden by the model's confidence.
                         if (f.confidence < MIN_REPORT_CONFIDENCE && !FindingPresentation.isConfirmed(f)) continue;
                         n++;
                         if (FindingPresentation.isUnverified(f)) unverified++;
+                        if (FindingPresentation.isUnsafeReproduced(f)) unsafeReproduced++;
                         FindingSeverity sev = FindingSeverity.fromString(f.severity);
                         if (sev.isAtLeast(highest)) highest = sev;
                     }
@@ -475,6 +487,10 @@ public class HarnessPanel extends JPanel {
                         ? String.format("[%d ▸%d] %s", n, runnable, entry.label())
                         : String.format("[%d] %s", n, entry.label()));
                 if (unverified > 0) label.setText(label.getText() + " (" + unverified + " unverified; manual verification)");
+                if (unsafeReproduced > 0) {
+                    label.setText(label.getText() + " (" + unsafeReproduced + " unsafe-reproduced; below confirmed)");
+                    if (!isSelected) label.setForeground(FindingPresentation.UNSAFE_RED);
+                }
                 if (n == 0) return label;
 
                 JPanel row = new JPanel(new BorderLayout(6, 0));

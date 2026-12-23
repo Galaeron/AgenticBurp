@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urljoin, urlsplit
 
+from harness.evidence import confirm_finding
+
 # Per crawl: maps fetched, and unreferenced `<script>.map` names tried.
 MAX_MAPS = 6
 MAX_GUESSES = 3
@@ -131,7 +133,8 @@ def exposure_record(map_path: str, script_path: str, smap: SourceMap, *,
                     inline: bool = False) -> dict:
     """What one map exposed, safe to persist: names, counts and redacted matches."""
     from harness.confidential_info_detector import scan_text
-    secrets, seen = [], set()
+    secrets: list[dict] = []
+    seen: set = set()
     for name, content in smap.contents:
         for match in scan_text(content, name):
             # A field-name match ("password: '...'") in source code is a form label or a
@@ -166,7 +169,8 @@ def exposure_findings(record: dict) -> list[dict]:
                      f"listed, e.g. {sample}"),
         "suggested_test": "Read the recovered sources for unlinked routes, client-side access "
                           "checks and credentials; stop publishing source maps.",
-        "confirmed": True, "confirmation_method": "source_map_probe"}]
+        "confirmation_method": "source_map_probe"}]
+    confirm_finding(out[0], leg="source_map_probe")
     secrets = list(record.get("secrets") or [])
     if secrets:
         rank = {"critical": 3, "high": 2, "medium": 1}

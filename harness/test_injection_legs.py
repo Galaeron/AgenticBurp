@@ -12,7 +12,11 @@ from harness.validators.command_injection_validator import CommandInjectionValid
 from harness.validators.ssti_validator import SstiValidator, _PRODUCT, _EXPR
 from harness.validators.injection_targets import param_targets
 from harness.run_context import RunContext
-from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
+from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f(vc):
@@ -28,26 +32,22 @@ class _FakeCollab:
 
 
 class _Resp:
-    def __init__(self, text): self.text = text; self.status_code = 200
+    def __init__(self, text): self.text = text; self.status_code = 200; self.headers = {}
 
 
 async def _noop_request(self, method, url, content=None, headers=None, **kw):
     return _Resp("ok")
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     def setUp(self):
-        # Seed the fixture host in scope: the gate fails closed on an empty active
-        # scope (3c622c3), so without this every send below is refused before the
-        # leg runs and the test "passes" having sent nothing.
-        seed_gate_scope(["t.test"])
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        # The run's gate (scope: t.test) admits active and mutating sends; the gate
+        # fails closed on an empty active scope (3c622c3), so a test that "passes"
+        # having sent nothing would be hiding a refusal.
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
-class ParamTargetsTests(unittest.TestCase):
+class ParamTargetsTests(_RunCase, unittest.TestCase):
     def test_enumerates_query_then_body(self):
         ex = HttpExchange(url="http://t.test/run?cmd=ls&x=1", method="POST",
                           request_headers={"Content-Type": "application/json"},
@@ -65,7 +65,7 @@ class CommandInjectionTests(_GateAllowsMutating):
                             request_body='{"host":"127.0.0.1"}', response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
@@ -77,7 +77,7 @@ class CommandInjectionTests(_GateAllowsMutating):
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):
-        v = CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
@@ -89,11 +89,11 @@ class CommandInjectionTests(_GateAllowsMutating):
     def test_skips_without_params(self):
         ex = HttpExchange(url="http://t.test/api/x", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="{}")
-        v = CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         self.assertFalse(v.applies(_f("command injection"), ex))
 
     def test_out_of_scope_host_skipped(self):
-        v = CommandInjectionValidator(allowed_hosts=["only.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["only.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
@@ -113,7 +113,7 @@ class CommandInjectionTests(_GateAllowsMutating):
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
-        # RV-O O2: a send the run refused is `blocked` (RV-L rule), no longer
+        # A send the run refused is `blocked`, no longer
         # `skipped`; neither is a negative.
         self.assertEqual(r.status, "blocked")
         self.assertEqual(ctx.budget.used, 0)
@@ -139,7 +139,7 @@ class SstiTests(_GateAllowsMutating):
                             request_body='{"q":"hello"}', response_status=200, response_body="")
 
     def test_confirms_on_evaluated_expression(self):
-        v = SstiValidator(allowed_hosts=["t.test"])
+        v = self.leg(SstiValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_ssti_responder(evaluate=True))
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssti"), self._exchange()))
@@ -149,7 +149,7 @@ class SstiTests(_GateAllowsMutating):
 
     def test_not_confirmed_on_literal_reflection(self):
         # Reflected but NOT evaluated (e.g. reflected-XSS sink) must not confirm SSTI.
-        v = SstiValidator(allowed_hosts=["t.test"])
+        v = self.leg(SstiValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_ssti_responder(evaluate=False))
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssti"), self._exchange()))
@@ -275,7 +275,7 @@ class SstiTests(_GateAllowsMutating):
     def test_skips_without_params(self):
         ex = HttpExchange(url="http://t.test/x", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="")
-        v = SstiValidator(allowed_hosts=["t.test"])
+        v = self.leg(SstiValidator(allowed_hosts=["t.test"]))
         self.assertFalse(v.applies(_f("ssti"), ex))
 
     def test_run_context_zero_budget_prevents_network_send(self):

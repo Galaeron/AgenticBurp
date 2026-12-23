@@ -1,48 +1,41 @@
 """
-run_context.py -- run-scoped policy executor + scoped transport (Astra T03; #3/R15/R17).
+run_context.py -- run-scoped policy executor + scoped transport.
 
-Three defects this closes, together:
+  - **Run isolation:** a `RunContext` bundles the per-run state -- its OWN gate,
+    scope, budget, cancellation, and session manager -- and is passed explicitly, so
+    nothing authoritative is shared between runs (shared *resource* limits like the
+    global throttle stay global; authorization and evidence never do).
 
-  - **#3 (run isolation):** authorization and evidence state were process-global (a
-    single default SafetyGate, hostname-indexed transient headers). Two runs could
-    contaminate each other. A `RunContext` bundles the per-run state -- its OWN gate,
-    scope, budget, cancellation, and session manager -- so nothing authoritative is
-    shared between runs (shared *resource* limits like the global throttle may stay
-    global; authorization/evidence may not).
+  - **Scope on every hop:** `ScopedGatedClient` runs with `follow_redirects=False`
+    and a MANUAL redirect loop, so scope is enforced before every hop, off-scope
+    redirects are blocked before the destination is ever contacted, credentials are
+    not forwarded across an origin boundary, and bytes/multipart bodies are
+    inspected like any other.
 
-  - **R17 (fragmented scope/transport):** the gate had no host policy, its wrapper
-    authorized only the FIRST request (httpx followed redirects internally, so a
-    redirect hop bypassed scope and credential rules), and bytes/multipart bodies
-    skipped inspection. `ScopedGatedClient` runs with `follow_redirects=False` and a
-    MANUAL redirect loop, so scope is enforced before every hop, off-scope redirects
-    are blocked before the destination is ever contacted, and credentials are not
-    forwarded across an origin boundary.
+  - **One send path:** one `TargetTransport` (alias `Executor`) routes every target
+    send through the SAME gate decision, scope check, and budget -- scripts, API, the
+    graph, the orchestrator's second-order / discovery-confirm reads and the
+    iterative agent all get identical allowed actions. Callers with no run of their
+    own reach it via `standalone_context()` / `transport_for()`.
 
-  - **R15 (settings not authoritative):** one `TargetTransport` (the class formerly
-    named `Executor`; that name is kept as an alias) routes every migrated send
-    through the SAME gate decision, scope check, and budget -- scripts, API, and the
-    graph all get identical allowed actions instead of each constructing validators
-    and clients their own way. As of W-16 the orchestrator's second-order /
-    discovery-confirm reads and the iterative agent are on it too, and callers with
-    no run of their own reach it via `standalone_context()` / `transport_for()`.
-
-Nothing here runs unless a caller builds a RunContext. An identity keeps no cookie
-between sends (harness.target_cookies); an anonymous send keeps none past its own
-call (run_context_cookies).
+Nothing here runs unless a caller builds a RunContext and uses its executor.
+Browser and container adapters live outside this module. An identity keeps no cookie
+between sends; an anonymous send keeps none past its own call (run_context_cookies).
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import contextvars
 import ipaddress
 import json
+import logging
 import socket
 import threading
 import time
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpcore
@@ -51,28 +44,44 @@ import httpx
 from harness import evidence
 from harness import global_throttle
 from harness import scope_lock
-from harness import transport_politeness
-from harness.server_errors import ServerErrorLedger
+from harness.target_errors import ServerErrorLedger
 from harness.run_observations import RunObservations
 from harness.safety_gate import SafetyGate, SafetyGateConfig
-from harness.security import is_credential_header, is_identity_credential_header
+from harness import security
+from harness.security import is_credential_header, is_identity_credential_header  # noqa: F401
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
-from harness.target_cookies import no_store_cookies
+from harness import traffic_marker
 
-# ARC-9: parts of this module live in sibling modules; every name stays importable
-# from here. The siblings read this module's names at call time (patches reach them).
+if TYPE_CHECKING:
+    from harness.config_settings import TransportSettings, ValidatorsSettings
+
+from harness import adaptive_pacing, transport_politeness  # noqa: E402
+# Parts of this module live in sibling modules; every name stays importable
+# from here. The siblings never import this module: each reads a name tests patch
+# on its owner (run_context_sessions._clock, run_context_destination._target_client
+# and its resolver/backend/jar, security.is_identity_credential_header), and so does
+# this module's own code.
+from harness import run_context_destination, run_context_sessions  # noqa: E402
+from harness.run_context_scope import HostAllowScope, ScopePolicy  # noqa: E402
 from harness.run_context_sessions import (  # noqa: E402
-    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth)
+    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth, _clock,
+)
 from harness.run_context_requests import (  # noqa: E402
-    TypedRequest, ExecutionOutcome, _ambient_case_ref, _ambient_send_counters, count_sends,
-    current_case_ref, case_scope)
+    TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
+    split_set_cookie, _CASE_BOUND, _case_bound_class,
+)
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
-    _CancelSafeBackend, _CLOSING, _close_unused, _PinnedBackend, _pinned_backend)
-from harness import run_context_cookies as _anon_cookies  # noqa: E402  anonymous jars, flows
-from harness.run_context_send import (  # noqa: E402  the per-send policy (_execute, bursts)
-    SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome)
+    _PinnedBackend, _pinned_backend, _cookieless_jar, _target_client, _address_pins_from_config,
+    _CancelSafeBackend, _CancelSafeStream, _CancelSafeTransport,
+)
+from harness.run_context_send import (  # noqa: E402
+    SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome,
+    TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
+    _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
+    _session_expired_message,
+)
 
 # Redirect status codes and the ones that rewrite the method to GET.
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
@@ -80,119 +89,15 @@ _REDIRECT_TO_GET = frozenset({301, 302, 303})
 # Credential headers are decided by security.is_credential_header (H1). This old,
 # narrower set is a deprecated alias for tests that import it; nothing here reads it.
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
-# ARC-6: request headers the HTTP client derives from the request itself. Host comes
-# from the URL; the hop-by-hop set (RFC 9110 7.6.1, plus every Proxy-* name) and the
-# framing pair are computed for the bytes actually sent. A caller-supplied copy is
-# dropped here (a replayed exchange's `Connection: keep-alive` loses nothing) and
-# refused outright when a model proposes one (iterative_agent). Names match
-# case-insensitively after surrounding whitespace is stripped.
-_HOP_BY_HOP_HEADERS = frozenset({"connection", "keep-alive", "te", "trailer", "trailers",
-                                 "upgrade"})
-_FRAMING_HEADERS = frozenset({"content-length", "transfer-encoding"})
-TRANSPORT_CONTROLLED_HEADERS = frozenset({"host"}) | _HOP_BY_HOP_HEADERS | _FRAMING_HEADERS
-
-
-def is_transport_controlled_header(name) -> bool:
-    """True for a header name only the transport may set (ARC-6)."""
-    n = str(name or "").strip().lower()
-    return n in TRANSPORT_CONTROLLED_HEADERS or n.startswith("proxy-")
-
-
-def _drop_transport_controlled(headers: dict, *, allow_framing: bool) -> dict:
-    """`headers` without the transport-controlled names. `allow_framing` (one call's
-    explicit opt-in, see TargetTransport.send) keeps the framing and connection
-    headers a desync probe must send as written; Host and Proxy-* go regardless."""
-    kept = {}
-    for k, v in headers.items():
-        n = str(k or "").strip().lower()
-        if allow_framing and n in (_HOP_BY_HOP_HEADERS | _FRAMING_HEADERS):
-            kept[k] = v
-        elif not is_transport_controlled_header(n):
-            kept[k] = v
-    return kept
 # Interval clock for session rechecks and route-circuit cooldowns (a name, so tests
 # can advance it without sleeping).
-_clock = time.monotonic
 # E5a: a session that already answered a health probe is not probed again for this long.
 _SESSION_RECHECK_SECONDS = 30.0
-_HEALTH_CAPABILITY = "session_health"
-
-
-def _response_size(resp) -> int:
-    """Body bytes of a response; a stub client's response may carry only `.text`."""
-    content = getattr(resp, "content", None)
-    return len(content if content is not None else str(getattr(resp, "text", "")).encode("utf-8"))
-
-
-def _session_expired_message(session) -> str:
-    return (f"session {session.name} is expired: its credentials were rejected by the health "
-            "probe; refresh or re-authenticate this identity to resume its tests")
 
 
 # ---------------------------------------------------------------------------
-# Scope policy -- the single origin/host authority (R17)
+# Scope policy -- the single origin/host authority
 # ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class ScopePolicy:
-    """Which origins a run may contact. FAIL CLOSED: an empty allow-list permits
-    nothing, so a misconfigured scope never silently allows the whole internet.
-
-    P1-9 CONTRACT (read before relying on this for DNS-rebinding protection):
-    `in_scope` is a HOSTNAME-STRING membership check against `allowed_hosts`. It
-    does NOT resolve the hostname and does NOT pin the address httpx ultimately
-    connects to -- DNS resolution happens later, inside httpx's own connect path,
-    entirely outside this check. Consequently: (1) an unlisted hostname is always
-    refused, regardless of what it resolves to -- that is real and tested; but
-    (2) an ALREADY-ALLOWED hostname whose resolution changes between the scope
-    check and the actual connect (classic DNS rebinding) is NOT caught here --
-    the hostname string is still in `allowed_hosts`, so `in_scope` still returns
-    True, and the request proceeds to whatever address it resolves to at connect
-    time. This policy authorizes hostnames, not resolved addresses; it is not an
-    address-level rebinding defense. See harness/test_dns_resolution_boundary.py
-    for the characterization tests. I05-B: the address defense lives at the
-    connect instead -- every client a run builds pins each name to its first
-    answer for the whole run and refuses special-purpose addresses (AddressPins)."""
-    allowed_hosts: frozenset = frozenset()
-    allowed_schemes: frozenset = frozenset({"http", "https"})
-
-    @staticmethod
-    def origin_of(url: str) -> str:
-        parsed = scope_lock.parse_scope_url(url)
-        return parsed.origin if parsed else ""
-
-    @staticmethod
-    def host_of(url: str) -> str:
-        return scope_lock.host_of(url)
-
-    def in_scope(self, url: str) -> bool:
-        return scope_lock.scope_matches(url, self.allowed_hosts,
-                                        allowed_schemes=self.allowed_schemes)
-
-    def same_origin(self, a: str, b: str) -> bool:
-        origin = self.origin_of(a)
-        return bool(origin) and origin == self.origin_of(b)
-
-
-@dataclass(frozen=True)
-class HostAllowScope(ScopePolicy):
-    """Discovery compatibility adapter using the shared strict intersection.
-
-    Bare hosts match exactly. Wildcard/CIDR/scheme/port forms grant no authority,
-    preserving strict ScopePolicy/gate denials across every adapter. Empty passive
-    admission remains compatible; active admission is closed. See SCOPE_POLICY.md.
-
-    `hosts` is the ORIGINAL list (kept as a tuple so the dataclass stays hashable);
-    the base `allowed_hosts` frozenset is left empty and unused by this subclass.
-    """
-    hosts: tuple = ()
-    active_mode: bool = False
-
-    def in_scope(self, url: str) -> bool:
-        return scope_lock.scope_matches(url, self.hosts,
-                                        allow_unset=not self.active_mode,
-                                        allowed_schemes=self.allowed_schemes)
-
 
 # ---------------------------------------------------------------------------
 # Budget + cancellation -- atomic, per run
@@ -205,7 +110,6 @@ class RequestBudget:
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
         self._used = 0
-        self._held = 0
         self._denied = 0
         self._by_label: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -215,28 +119,13 @@ class RequestBudget:
         capability), so the count can be attributed afterwards; callers that do
         not know theirs leave it blank and are counted as "unlabelled"."""
         with self._lock:
-            if self._max is not None and self._used + n > self._max - self._held:
+            if self._max is not None and self._used + n > self._max:
                 self._denied += n
                 return False
             self._used += n
             key = label or "unlabelled"
             self._by_label[key] = self._by_label.get(key, 0) + n
             return True
-
-    def hold(self, n: int) -> int:
-        """Withhold up to `n` unspent requests from every reservation until
-        `release_hold`, so a later stage keeps a share of the ceiling. Returns
-        the amount actually held (0 for an unbounded budget)."""
-        with self._lock:
-            if self._max is None or n <= 0:
-                return 0
-            self._held = min(self._held + n, self._max - self._used)
-            return self._held
-
-    def release_hold(self) -> int:
-        with self._lock:
-            released, self._held = self._held, 0
-            return released
 
     @property
     def used(self) -> int:
@@ -250,10 +139,10 @@ class RequestBudget:
 
     @property
     def remaining(self) -> int | None:
-        return None if self._max is None else max(0, self._max - self._used - self._held)
+        return None if self._max is None else max(0, self._max - self._used)
 
     def state(self) -> dict:
-        """ARC-3: the ceiling's outcome for the run manifest. `exhausted` once a
+        """The ceiling's outcome for the run manifest. `exhausted` once a
         reservation was refused (or the ceiling is fully spent): the run stopped,
         or lost sends, on `budget_exhausted`."""
         with self._lock:
@@ -263,29 +152,71 @@ class RequestBudget:
                 "denied": denied, "exhausted": exhausted}
 
 
+# Why a run was stopped: CancelToken.cancel(reason=...) records one of these (or
+# another short name) and the run's events and manifest carry it.
+CANCEL_OPERATOR = "operator_cancel"
+CANCEL_DEADLINE = "deadline"
+CANCEL_BUDGET = "budget"
+CANCEL_ESTOP = "e_stop"
+CANCEL_SHUTDOWN = "shutdown"
+CANCEL_ERROR = "error"
+CANCEL_UNSPECIFIED = "unspecified"
+
+
 class CancelToken:
     """A cooperative cancellation flag. Thread-safe so a sync caller can cancel a
-    run whose executor is awaiting."""
+    run whose executor is awaiting.
+
+    `cancel(reason=...)` records why; the first cause holds (a later cancel of a
+    cancelled run changes nothing). A token bound to a run (`bind`) emits one
+    `run.cancelled` event naming the cause into the run's health events."""
 
     def __init__(self):
         self._e = threading.Event()
+        self._lock = threading.Lock()
+        self._reason: str | None = None
+        self._at: float | None = None
+        self._on_cancel = None
 
-    def cancel(self) -> None:
-        self._e.set()
+    def bind(self, on_cancel) -> None:
+        """`on_cancel(reason, at)` is called once, by the first cancel."""
+        self._on_cancel = on_cancel
+
+    def cancel(self, reason: str = CANCEL_UNSPECIFIED) -> None:
+        with self._lock:
+            if self._reason is not None:
+                return
+            self._reason = str(reason or CANCEL_UNSPECIFIED)
+            self._at = time.time()
+            self._e.set()
+            hook, cause, at = self._on_cancel, self._reason, self._at
+        if hook is not None:
+            try:
+                hook(cause, at)
+            except Exception:  # boundary: recording the cause never blocks the stop
+                logging.getLogger(__name__).debug("cancel hook failed", exc_info=True)
 
     @property
     def cancelled(self) -> bool:
         return self._e.is_set()
 
+    @property
+    def reason(self) -> str | None:
+        """The named cause of the cancel, None while the run is not cancelled."""
+        return self._reason
+
+    def state(self) -> dict:
+        """{cancelled, reason, at}: plain data for the run's result and manifest."""
+        return {"cancelled": self.cancelled, "reason": self._reason, "at": self._at}
+
 
 # ---------------------------------------------------------------------------
-# Executor -- the single policy-bearing send path (R15/R17)
+# Executor -- the single policy-bearing send path
 # ---------------------------------------------------------------------------
 
 class TargetTransport:
-    """The single policy-bearing send path for target-directed traffic (R15/R17,
-    W-16). Every target send -- scripts, API, the graph loop, discovery, the
-    confirmation legs, and (W-16) the orchestrator's second-order/discovery-confirm
+    """The single policy-bearing send path for target-directed traffic. Every
+    target send -- scripts, API, the graph loop, discovery, the confirmation legs, and the orchestrator's second-order/discovery-confirm
     reads and the iterative agent -- goes through `execute()`/`send()` so scope, the
     safety gate, the request budget, credential-forwarding, manual redirects, and
     evidence capture are applied in ONE place. Constructed from a RunContext;
@@ -296,36 +227,30 @@ class TargetTransport:
 
     def __init__(self, ctx: "RunContext"):
         self.ctx = ctx
-        self._sent_count = contextvars.ContextVar("transport_observed_sends", default=0)
-
-    @property
-    def sent_count(self):
-        return self._sent_count.get()
-
-    @sent_count.setter
-    def sent_count(self, value):
-        self._sent_count.set(value)
+        self.sent_count = 0   # answered sends through this transport object
 
     async def send(self, method: str, url: str, *, capability: str,
                    session_ref: str | None = None, headers: dict | None = None,
                    body: str | None = None, case_ref: str = "",
                    max_redirects: int = 5,
                    allow_cancelled_cleanup: bool = False,
-                   allow_framing_headers: bool = False) -> "ExecutionOutcome":
+                   allow_framing_headers: bool = False,
+                   restore_ref: str = "") -> "ExecutionOutcome":
         """Convenience wrapper over execute() for a single (method, url) send, so a
         raw `httpx` call site can migrate to the transport in one line. Pass
         max_redirects=0 to match a raw client's follow_redirects=False.
-        `allow_framing_headers` is execute()'s per-call opt-in (ARC-6)."""
+        `allow_framing_headers` is execute()'s per-call opt-in."""
         return await self.execute(
             TypedRequest(method=(method or "GET").upper(), url=url,
-                         headers=dict(headers or {}), body=body),
+                         headers=dict(headers or {}), body=body, restore_ref=restore_ref),
             capability=capability, session_ref=session_ref, case_ref=case_ref,
             max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
             allow_framing_headers=allow_framing_headers)
 
     async def send_creds(self, method: str, url: str, *, capability: str,
                          headers: dict | None = None, body: str | None = None,
-                         case_ref: str = "", max_redirects: int = 0) -> "ExecutionOutcome":
+                         case_ref: str = "", max_redirects: int = 0,
+                         restore_ref: str = "") -> "ExecutionOutcome":
         """Send while forwarding any credential headers (Authorization/Cookie/...).
 
         The transport fails closed on a credential-bearing send with no session
@@ -337,7 +262,7 @@ class TargetTransport:
         max_redirects=0 to match a raw client's follow_redirects=False.
         """
         hdrs = dict(headers or {})
-        cred = {k: v for k, v in hdrs.items() if is_identity_credential_header(k)}
+        cred = {k: v for k, v in hdrs.items() if security.is_identity_credential_header(k)}
         session_ref = None
         if cred:
             session_ref, non_cred = self.ctx.sessions.bind_headers(hdrs)
@@ -347,11 +272,11 @@ class TargetTransport:
                                            ephemeral=True)
                 session_ref = sid
                 non_cred = {k: v for k, v in hdrs.items()
-                            if not is_identity_credential_header(k)}
+                            if not security.is_identity_credential_header(k)}
             hdrs = non_cred
         return await self.send(method, url, capability=capability, session_ref=session_ref,
                                headers=hdrs, body=body, case_ref=case_ref,
-                               max_redirects=max_redirects)
+                               max_redirects=max_redirects, restore_ref=restore_ref)
 
     def _artifact(self, url: str, outcome: str, session_ref: str | None,
                   status: int | None = None, case_ref: str = "", *,
@@ -364,7 +289,7 @@ class TargetTransport:
             request_ref=url, response_ref="" if status is None else f"HTTP {status}",
             actual_destination=ScopePolicy.origin_of(url), transport_outcome=outcome,
             session_ref=session_ref or "")
-        # P0-1: AUTHORIZATION_DECISION for every non-executed outcome (scope/gate/
+        # AUTHORIZATION_DECISION for every non-executed outcome (scope/gate/
         # budget/session denials -- nothing was sent) and EXECUTION for every
         # outcome that actually reached the network (real send or a transport
         # error), attached at the exact point the artifact is already built.
@@ -383,9 +308,9 @@ class TargetTransport:
                         "destination": artifact.actual_destination}
                 data['tls_trust'] = {**self.ctx.tls_policy.provenance(url),
                                      'client_profile_applied': executed and not outcome.startswith('error:resolve:')}
-                # FR-2 (F03): a REAL, content-addressed, hash-verified evidence
+                # A REAL, content-addressed, hash-verified evidence
                 # blob -- not just the human-readable "request"/"response"
-                # strings above -- so the P0-6 resolver can tell "we have a URL
+                # strings above -- so the evidence resolver can tell "we have a URL
                 # and a status code" from "a tester can actually replay this".
                 # `method` is only ever passed by the successful-send call site
                 # in execute(); every non-executed outcome (scope/gate/budget/
@@ -400,7 +325,7 @@ class TargetTransport:
                 # here is swallowed and recorded as a degraded marker; it must
                 # never turn a good send into a transport failure.
                 if method is not None:
-                    # R01: the EXECUTION event's own `data` dict must carry
+                    # The EXECUTION event's own `data` dict must carry
                     # `method` too, not just the redacted request blob's
                     # `req_record["method"]` below -- otherwise reproduction_
                     # recipe's `e.data.get("method")` is always None even for
@@ -433,7 +358,7 @@ class TargetTransport:
                         resp_bytes = json.dumps(resp_record, sort_keys=True).encode("utf-8")
                         data["request_blob"] = store.put_evidence_blob(req_bytes)
                         data["response_blob"] = store.put_evidence_blob(resp_bytes)
-                    except Exception:
+                    except Exception:  # boundary: evidence marked degraded (evidence_blob_degraded)
                         # Durable blob write failed: never break the send (this
                         # is a best-effort evidence enrichment). Mark the
                         # EXECUTION event degraded so evidence health -- never
@@ -444,8 +369,9 @@ class TargetTransport:
                     evidence_ledger.EventType.EXECUTION if executed
                     else evidence_ledger.EventType.AUTHORIZATION_DECISION,
                     finding_ref or case_ref, f"{outcome}: {url}"[:500], data=data,
-                    provenance=prov, case_ref=case_ref)
-            except Exception:
+                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id,
+                    attribution=_case_attribution(self.ctx, case_ref))
+            except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
         return artifact
 
@@ -456,28 +382,52 @@ class TargetTransport:
                       allow_framing_headers: bool = False) -> ExecutionOutcome:
         """Send one request through scope + gate + budget, following redirects
         MANUALLY so every hop is re-checked. Captures an artifact on every path,
-        including blocks and errors. HU-5: every outcome is then offered to the
+        including blocks and errors. Every outcome is then offered to the
         run's change log and handoff (bookkeeping only; it sends nothing).
 
-        ARC-6: Host, hop-by-hop, Proxy-* and framing headers are dropped from what
+        Host, hop-by-hop, Proxy-* and framing headers are dropped from what
         is sent. `allow_framing_headers=True` is a per-call opt-in, for a validator
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
-        the model-driven agent's path -- does not take it. transport_politeness may resend."""
+        the model-driven agent's path -- does not take it."""
+        refused = self._marker_refusal(request, session_ref, case_ref)
+        if refused is not None:
+            self.observe(request, refused, capability=capability, case_ref=case_ref)
+            return refused
         kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
                   max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
                   allow_framing_headers=allow_framing_headers)
+        # transport.backoff may resend a bodiless read (transport_politeness).
         outcome = await transport_politeness.with_retries(
             self.ctx, request, capability, lambda: self._execute(request, **kw))
-        from harness import adaptive_pacing, run_handoff
-        run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
-                                      case_ref=current_case_ref() or case_ref)
-        # VG-9 (owner decision 2026-12-08): ONE resend (no loop) of an opted-in read after a park.
-        # Never on top of transport.backoff, which has already resent what it may.
+        self.observe(request, outcome, capability=capability, case_ref=case_ref)
+        # ONE resend (no loop) of an opted-in read after a park, never on top of
+        # transport.backoff, which has already resent what it may.
         if (outcome.status in (429, 503) and adaptive_pacing.may_resend(capability, request.method)
                 and not transport_politeness.policy(self.ctx).backoff):
             outcome = await adaptive_pacing.resend_once(self, request, outcome, kw)
         return outcome
+
+    def _marker_refusal(self, request: TypedRequest, session_ref: str | None,
+                        case_ref: str) -> ExecutionOutcome | None:
+        """The blocked outcome when the run's traffic marker is unusable (nothing is
+        sent unmarked); None when it is usable or off. Resolved once per run."""
+        try:
+            traffic_marker.of(self.ctx)
+            return None
+        except traffic_marker.TrafficMarkerRefused as e:
+            return ExecutionOutcome(outcome="blocked", final_url=request.url, error=str(e),
+                                    artifact=self._artifact(request.url, "traffic_marker_refused", session_ref,
+                                                            case_ref=case_ref_of(self.ctx) or case_ref,
+                                                            finding_ref=case_ref or case_ref_of(self.ctx)))
+
+    def observe(self, request: TypedRequest, outcome: ExecutionOutcome, *, capability: str,
+                case_ref: str = "") -> None:
+        """Offer one send's outcome to the run's change log and handoff (also
+        used by wire_raw's sends). Bookkeeping only; never raises."""
+        from harness import run_changes
+        run_changes.observe_execution(self.ctx, request, outcome, capability=capability,
+                                      case_ref=case_ref_of(self.ctx) or case_ref)
 
     async def _execute(self, request: TypedRequest, *, capability: str,
                        session_ref: str | None = None, case_ref: str = "",
@@ -503,7 +453,7 @@ class TargetTransport:
                 async with transport_politeness.in_flight(self.ctx, url, capability):
                     resp = await client.request(method, url, headers=hop.send_headers or None,
                                                 content=body if isinstance(body, str) else None)
-            except Exception as e:   # DestinationBlocked: refused at connect, nothing sent
+            except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             await after_response(self, call, hop, resp)
@@ -571,49 +521,60 @@ class TargetTransport:
         if session.health in ("expired", "stale"):
             return
         evidence = monitor.evidence(session)
-        cfg = self.ctx.config.get("transport", {}) or {}
-        limit = int(cfg.get("max_session_refreshes", 2))
+        limit = self.ctx.transport_settings().max_session_refreshes
         if session._refresh_fn is not None and session._refreshes < limit:
             session._refreshes += 1
             try:
                 fresh = await session._refresh_fn()
-            except Exception:
+            except Exception:  # boundary: a failed refresh is recorded below as a session event (ok=False)
                 fresh = None
             ok = isinstance(fresh, dict) and bool(fresh)
             if ok:
                 self.ctx.sessions.replace_headers(session.session_id, fresh)
             monitor.reset_window(session)
-            monitor.record("session_refresh", session, ok=ok, attempt=session._refreshes, **evidence)
-            self.ctx.health.record_event(
-                "session_refresh",
+            self._session_event(
+                monitor, "session_refresh", session,
                 f"session {session.name} looked stale ({evidence['denials']} denials on "
                 f"{evidence['denied_routes']} route(s) it was served before); refresh "
                 + ("succeeded" if ok else "failed"),
-                session=session.name, session_id=session.session_id, ok=ok,
-                attempt=session._refreshes, **evidence)
+                ok=ok, attempt=session._refreshes, **evidence)
             if ok or session._refreshes < limit:
                 return
         session.health = "stale"
-        monitor.record("session_stale", session, **evidence)
-        self.ctx.health.record_event(
-            "session_stale",
+        self._session_event(
+            monitor, "session_stale", session,
             f"session {session.name} is stale: {evidence['denials']} denials on "
             f"{evidence['denied_routes']} route(s) it was served before, and no refresh "
             "restored it; its sends are refused so denials are not read as access control",
-            session=session.name, session_id=session.session_id, **evidence)
+            **evidence)
+
+    def _session_event(self, monitor, kind: str, session: ManagedSession, message: str,
+                       **detail) -> None:
+        """One `session.<kind>` event on the one stream (harness.events)
+        instead of two separate writes; its sink fills both readers' views, the
+        freshness log (report session_events) and the transport health events."""
+        from harness import events
+
+        def sink(_ev):
+            monitor.record(kind, session, **detail)
+            self.ctx.health.record_event(kind, message, session=session.name,
+                                         session_id=session.session_id, **detail)
+        events.emit("run_context", f"session.{kind}",
+                    {"session": session.name, "session_id": session.session_id, **detail},
+                    run_id=self.ctx.run_id, sink=sink)
 
     def _probe_for(self, session: ManagedSession, url: str) -> "HealthProbe | None":
         """The session's registered probe, else the one `transport.session_probe.path`
         names on the origin the 401 came from; None means nothing can be checked."""
         if session._probe is not None:
             return session._probe
-        cfg = (self.ctx.config.get("transport", {}) or {}).get("session_probe") or {}
-        path = cfg.get("path") if isinstance(cfg, dict) else None
+        cfg = self.ctx.transport_settings().session_probe
+        path = cfg.path if cfg is not None else None
         origin = ScopePolicy.origin_of(url)
-        if not path or not origin:
+        if cfg is None or not path or not origin:
             return None
-        expect = cfg.get("expect_status", (200,))
-        return HealthProbe(str(cfg.get("method") or "GET").upper(), origin + str(path),
+        expect = (200,) if cfg.expect_status is None else cfg.expect_status
+        return HealthProbe((cfg.method or "GET").upper(), origin + path,
                            (expect,) if isinstance(expect, int) else tuple(expect))
 
     async def _recheck_session(self, session: ManagedSession, url: str) -> None:
@@ -626,7 +587,7 @@ class TargetTransport:
                 session.health = "suspect"
             return
         async with session.health_lock():
-            now = _clock()
+            now = run_context_sessions._clock()
             if session.health == "expired" or (
                     session._checked_at is not None
                     and now - session._checked_at < _SESSION_RECHECK_SECONDS):
@@ -640,17 +601,16 @@ class TargetTransport:
             if verdict == "inconclusive":    # the probe never got an answer: do not expire on a guess
                 session.health = "suspect"
                 return
-            cfg = self.ctx.config.get("transport", {}) or {}
-            limit = int(cfg.get("max_session_refreshes", 2))
+            limit = self.ctx.transport_settings().max_session_refreshes
             if session._refresh_fn is not None and session._refreshes < limit:
                 session._refreshes += 1
                 try:
                     fresh = await session._refresh_fn()
-                except Exception:
+                except Exception:  # boundary: a failed refresh leaves the session suspect, re-checked on the next 401
                     fresh = None
                 if isinstance(fresh, dict) and fresh:
                     self.ctx.sessions.replace_headers(session.session_id, fresh)
-                    session._checked_at = _clock()
+                    session._checked_at = run_context_sessions._clock()
                     return
                 if session._refreshes < limit:   # a failed attempt: re-check on the next 401
                     session.health, session._checked_at = "suspect", None
@@ -668,50 +628,29 @@ class TargetTransport:
         """Send the probe once through `session`: "ok", "rejected" (the target answered
         with a status the probe does not expect) or "inconclusive" (unsent, a transport
         error, or a 5xx -- the target's trouble, not proof the credentials are bad)."""
-        with case_scope(""):    # a health check belongs to no case
-            out = await self.execute(TypedRequest(probe.method, probe.url),
-                                     capability=_HEALTH_CAPABILITY,
-                                     session_ref=session.session_id, max_redirects=0)
+        # A health check belongs to no case (its sends still count for the dispatch).
+        out = await TargetTransport(CaseRun(self.ctx, "")).execute(
+            TypedRequest(probe.method, probe.url), capability=_HEALTH_CAPABILITY,
+            session_ref=session.session_id, max_redirects=0)
         if not out.ok or out.status is None or out.status >= 500:
             return "inconclusive"
         return "ok" if out.status in probe.expect_status else "rejected"
 
 
-# Back-compat alias: TargetTransport was named Executor through Astra T03-T08. The
-# 37 `.executor()` call sites and the existing `Executor(...)` references keep working.
+# Alias: `Executor(...)` references and the `.executor()` call sites name the same
+# class as TargetTransport.
 Executor = TargetTransport
-
-
-def _target_client(*, verify, timeout: float, http2: bool,
-                   pins: "AddressPins | None") -> httpx.AsyncClient:
-    """An httpx client for target traffic whose connections honour the run's pins.
-
-    ARC-14: trust_env=False on the client and its transport, so no environment proxy
-    (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is applied: every
-    send connects to the pinned target address itself. FIX-COOKIE: its jar keeps nothing."""
-    transport = httpx.AsyncHTTPTransport(verify=verify, http2=http2, trust_env=False)
-    backend = _pinned_backend(pins)
-    if backend is not None:
-        transport._pool._network_backend = backend
-    return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
-                             cookies=no_store_cookies(), http2=http2, transport=transport,
-                             trust_env=False)
-
-
-def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
-    security = (config or {}).get("security", {}) or {}
-    return AddressPins() if security.get("pin_connect_address", True) is not False else None
 
 
 def standalone_context(allowed_hosts, *, config: dict | None = None, gate=None,
                        active_mode: bool = True, timeout: float = 15.0,
                        max_requests: int | None = None) -> "RunContext":
     """A minimal RunContext for a caller that has no run of its own but still wants
-    the ONE TargetTransport path instead of a raw httpx client (W-16 full closure).
+    the ONE TargetTransport path instead of a raw httpx client.
 
     Its scope is a HostAllowScope, so a send previously guarded by
     `scope_discovery.is_host_allowed(url, allowed_hosts)` uses the same strict
-    exact-host intersection as the gate. ARC-2: `active_mode` defaults to True, so
+    exact-host intersection as the gate. `active_mode` defaults to True, so
     an empty `allowed_hosts` admits no host. A caller that only replays traffic the
     operator supplied, and keeps the passive empty-scope admission, must pass
     active_mode=False explicitly (transport_for does, by its own default). Pass `gate` to
@@ -735,11 +674,9 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
     the request). It only matters when a standalone context is built. If `run_context` is provided, its TargetTransport is used and
     owned_context is None (the caller must NOT close the shared run). Otherwise a
     `standalone_context` is built and returned as owned_context, which the caller
-    must aclose() when done. I05: inside an entered run, a call site that passed no
-    run uses the enclosing one (not owned) instead of a throwaway context that
-    would escape the run's budget and cancellation."""
-    if run_context is None:
-        run_context = current_run_context()
+    must aclose() when done. An entered run is never found implicitly: a call site
+    inside a run passes that run, or its sends escape the run's budget and
+    cancellation."""
     if run_context is not None:
         return run_context.target_transport(), None
     rc = standalone_context(allowed_hosts, config=config, gate=gate,
@@ -751,23 +688,9 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
 # RunContext -- the per-run bundle
 # ---------------------------------------------------------------------------
 
-# I03: the run whose `async with` block is active, so a send site with no
-# run_context wiring of its own (safety_gate.GatedAsyncClient) still spends THIS
-# run's budget under its scope, cancellation and TLS trust instead of a private
-# client. Same plain get/set discipline as safety_gate.push_gate (a run may be
-# entered in one task and closed in another).
-_ambient_run: "contextvars.ContextVar[RunContext | None]" = contextvars.ContextVar(
-    "harness_run_context_ambient", default=None)
-
-
 def _new_change_log(run_id: str):
-    from harness.run_handoff import ChangeLog
+    from harness.run_changes import ChangeLog
     return ChangeLog(run_id)
-
-
-def current_run_context() -> "RunContext | None":
-    """The RunContext whose `async with` block encloses this call, if any."""
-    return _ambient_run.get()
 
 
 @dataclass
@@ -784,39 +707,26 @@ class RunContext:
     _default_client: httpx.AsyncClient | None = None
     _fixture_clients: dict = field(default_factory=dict, repr=False)
     tls_policy: TLSPolicy = field(default_factory=TLSPolicy.from_config, repr=False)
-    # I05-B: one connect address per name for the whole run (None = opted out).
+    # One connect address per name for the whole run (None = opted out).
     address_pins: "AddressPins | None" = field(default_factory=AddressPins, repr=False)
     target_policy: TargetRequestPolicy = field(default_factory=TargetRequestPolicy, repr=False)
     # E5a: the run's route circuits and one-time health events (see health_report).
     health: TransportHealth = field(default_factory=TransportHealth, repr=False)
     # The server errors this run's own sends drew, scanned for the follow-up
-    # (harness.server_errors; investigate_engagement turns it into findings/leads).
+    # (harness.target_errors; investigate_engagement turns it into findings/leads).
     server_errors: ServerErrorLedger = field(default_factory=ServerErrorLedger, repr=False)
     # Passive facts learned from this run's own answers (harness.run_observations):
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
-    # What safety_gate.push_gate returned when this run installed its gate as
-    # ambient -- the gate (or None) that was ambient before it, to restore on
-    # aclose(). Not a contextvars.Token: see push_gate's docstring for why.
-    _gate_restore: object = field(default=None, repr=False, compare=False)
-    _gate_pushed: bool = field(default=False, repr=False, compare=False)
-    # I03: the run that was ambient before this one entered (restored on aclose).
-    _run_restore: object = field(default=None, repr=False, compare=False)
-    _run_pushed: bool = field(default=False, repr=False, compare=False)
-    # AR-2 (LOOP half): a per-run Ollama circuit breaker + fail-open counter,
-    # pushed ambient alongside the gate in __aenter__ and popped in aclose(),
-    # so concurrent/sequential runs cannot poison each other's model-backend
-    # state. Lazily constructed ONLY inside __aenter__ (never at plain
-    # create()/field-default time) so the ~70 existing tests that build a
-    # RunContext directly and never `async with` it see no new object at all,
-    # matching the same guard the gate push already relies on.
+    # A per-run Ollama circuit breaker + fail-open counter,
+    # built in __aenter__ and named explicitly by the run's model calls (see
+    # circuit_breaker.ollama_breaker_for, telemetry.counters_for), so
+    # concurrent/sequential runs cannot poison each other's model-backend
+    # state. Only an `async with`-entered run has them; any other run's calls
+    # use the shared breaker and counters.
     _ollama_breaker: object = field(default=None, repr=False, compare=False)
-    _ollama_breaker_restore: object = field(default=None, repr=False, compare=False)
-    _ollama_breaker_pushed: bool = field(default=False, repr=False, compare=False)
     fail_open_counters: object = field(default=None, repr=False, compare=False)
-    _fail_open_restore: object = field(default=None, repr=False, compare=False)
-    _fail_open_pushed: bool = field(default=False, repr=False, compare=False)
     # E4: the run's one validator-execution registry (execution_registry.py), set
     # by the engagement that owns the run; None means every path runs its own checks.
     execution_registry: object = field(default=None, repr=False, compare=False)
@@ -831,7 +741,7 @@ class RunContext:
     # run, set by investigate_engagement, so a job cancelled before the engagement
     # returned still reports its phase_timings. None: no engagement started.
     instrumentation: object = field(default=None, repr=False, compare=False)
-    # LB-6: the run's caller-declared objective (objective_profiles.ObjectiveTask),
+    # The run's caller-declared objective (objective_profiles.ObjectiveTask),
     # or None, which means objective completion is never attempted. Set only by
     # the code that creates the run (a benchmark runner, a test), never by a model
     # or from observed content.
@@ -845,17 +755,57 @@ class RunContext:
     # once discovery is built or restored. The XSS legs read it to load the page
     # route that issued an API call (routes_for_api). None: no route is known.
     client_routes: object = field(default=None, repr=False, compare=False)
-    # R11-5: the engagement's declared protected_paths (EngagementState.protected_paths,
+    # The engagement's declared protected_paths (EngagementState.protected_paths,
     # docs/PROTECTED_ROUTES.md patterns), set with the run's ownership. The write
     # checks match them alongside config authz.protected_paths. Empty: none declared.
     protected_paths: list = field(default_factory=list, repr=False, compare=False)
-    # HU-5: the run's target change log (run_handoff.ChangeLog; every non-read send
+    # The run's target change log (run_changes.ChangeLog; every non-read send
     # that ended 2xx, in memory) and its handoff (run_handoff.RunHandoff, attached
     # by the server per job; None: no handoff is kept). Bookkeeping only.
     change_log: object = field(default=None, repr=False, compare=False)
     handoff: object = field(default=None, repr=False, compare=False)
+    # True only for the leg self-test's own run against its disposable loopback
+    # fixture: its sends skip the shared rate and per-origin pacing
+    # (global_throttle.pacing_exempt). Every other run is paced.
+    pacing_exempt: bool = field(default=False, repr=False, compare=False)
+    # identity_headers.Lease of the engagement running on this run (set and restored by
+    # identity_headers.leased), so its readers see the roles it registered. None: only
+    # the operator's identities.
+    identity_lease: object = field(default=None, repr=False, compare=False)
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
+    _transport_settings: object = field(default=None, repr=False, compare=False)
+    _traffic_marker: object = field(default=None, repr=False, compare=False)  # traffic_marker.of
+
+    def __post_init__(self) -> None:
+        # The first cancel's cause becomes a `run.cancelled` event of this run.
+        if isinstance(self.cancel, CancelToken):
+            self.cancel.bind(self._record_cancel)
+        # A burst this run's gate holds back is listed in this run's handoff.
+        if isinstance(self.gate, SafetyGate) and self.gate.burst_held is None:
+            self.gate.burst_held = self._note_burst_held
+
+    def _note_burst_held(self, **held) -> None:
+        from harness import run_changes
+        run_changes.note_guardrail(self, **held)
+
+    def _record_cancel(self, reason: str, at: float) -> None:
+        """One `run.cancelled` event naming the cause, on the one stream
+        (harness.events); its sink files it with the run's health events."""
+        from harness import events
+
+        def sink(_ev):
+            self.health.record_event("run.cancelled", f"run cancelled: {reason}", reason=reason)
+        events.emit("run_context", "run.cancelled", {"reason": reason, "at": at},
+                    run_id=self.run_id, sink=sink)
+
+    def transport_settings(self) -> "TransportSettings":
+        """The typed `transport` section of this run's config, parsed (strictly, over
+        config.yaml's values) on first use and kept: every send reads it."""
+        if self._transport_settings is None:
+            from harness import config_model
+            self._transport_settings = config_model.section_of(self.config, "transport")
+        return cast("TransportSettings", self._transport_settings)
 
     def freshness(self):
         """The run's session-freshness tracker, or None when the feature is off."""
@@ -868,31 +818,47 @@ class RunContext:
     # The run's self_ownership.SelfOwnership (authz.self_observed_ownership), or
     # None: ownership facts observed from this run's own exchanges, never a model's.
     self_ownership: object = field(default=None, repr=False, compare=False)
+    # case_ref -> evidence_ledger.LedgerAttribution of the analyze() call that made
+    # the case, registered by _validate_findings before its validators run. The
+    # transport's ledger rows for a case look their owner up here: concurrent
+    # analyze() calls share this run, and a case belongs to exactly one of them.
+    case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
-    def create(cls, *, run_id: str | None = None, allowed_hosts=None, gate_config: dict | None = None,
+    def create(cls, *, run_id: str | None = None, allowed_hosts=None,
+               gate_config: "ValidatorsSettings | dict | None" = None,
                gate: "SafetyGate | None" = None, max_requests: int | None = None,
                config: dict | None = None, timeout: float = 15.0,
                objective_task=None) -> "RunContext":
+        """A new run. Its gate policy is `gate_config`: the typed validators section
+        (orchestrator_helpers.per_run_gate_config gives the live one), or a
+        validators-section dict parsed strictly over config.yaml's values (a
+        misspelt or wrong-typed key raises ConfigError); None = config.yaml's."""
         # A FRESH gate per run (never the process-global default) -- the #3 isolation
         # fix: authorization state is per run, so two runs cannot contaminate each
         # other's mutation budgets or audit log. Pass `gate` to reuse an existing
         # gate (e.g. the caller's own) instead of building one from gate_config.
+        from harness import config_model
         resolved_run_id = run_id or uuid.uuid4().hex
         config_snapshot = deepcopy(config or {})
         target_policy = TargetRequestPolicy.from_config(config_snapshot)
         tls_policy = TLSPolicy.from_config(config_snapshot)
         config_snapshot['transport_tls_provenance'] = tls_policy.provenance()
-        configured_namespace = str(
-            ((config_snapshot.get("runs", {}) or {}).get("cache_namespace") or "")
-        )
+        configured_namespace = config_model.section_of(config_snapshot, "runs").cache_namespace or ""
         # Safety item #12: fold this run's scope into the gate config so the gate
         # itself refuses any off-scope send (central defense-in-depth), matching
         # the ScopePolicy the transport already enforces.
         entries = scope_lock.configured_entries(allowed_hosts)
-        _gate_cfg = {**(gate_config or {}), "allowed_hosts": list(entries)}
-        _gate_cfg['target_policy'] = target_policy
-        resolved_gate = gate if gate is not None else SafetyGate(SafetyGateConfig.from_dict(_gate_cfg))
+        if gate is None:
+            if gate_config is None or isinstance(gate_config, dict):
+                policy = SafetyGateConfig.from_dict({**(gate_config or {}),
+                                                     "allowed_hosts": list(entries),
+                                                     "target_policy": target_policy})
+            else:
+                policy = SafetyGateConfig.from_settings(gate_config, allowed_hosts=list(entries),
+                                                        target_policy=target_policy)
+            gate = SafetyGate(policy)
+        resolved_gate = gate
         from harness import self_ownership
         return cls(
             run_id=resolved_run_id,
@@ -912,16 +878,16 @@ class RunContext:
 
     def default_client(self, *, destination: str | None = None) -> httpx.AsyncClient:
         profile = self.tls_policy.profile_for(destination)
-        use_http2 = bool((self.config.get("transport", {}) or {}).get("http2", False))
+        use_http2 = self.transport_settings().http2 is True
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
-                self._fixture_clients[profile.pool_key] = _anon_cookies.no_store(_target_client(
+                self._fixture_clients[profile.pool_key] = run_context_destination._target_client(
                     verify=profile.context, timeout=self.timeout, http2=use_http2,
-                    pins=self.address_pins))
+                    pins=self.address_pins)
             return self._fixture_clients[profile.pool_key]
         if self._default_client is None:
-            self._default_client = _anon_cookies.no_store(_target_client(
-                verify=profile.context, timeout=self.timeout, http2=use_http2, pins=self.address_pins))
+            self._default_client = run_context_destination._target_client(verify=profile.context, timeout=self.timeout,
+                                                  http2=use_http2, pins=self.address_pins)
         return self._default_client
 
     def target_transport(self) -> "TargetTransport":
@@ -939,6 +905,7 @@ class RunContext:
             "hosts_paused": self.health.paused_hosts(),
             "events": self.health.events(),
             "budget_by_label": dict(getattr(self.budget, "by_label", {}) or {}),
+            "cancel": self.cancel.state(),
         }
 
     def executor(self) -> "TargetTransport":   # back-compat name for target_transport()
@@ -953,69 +920,20 @@ class RunContext:
         self._fixture_clients.clear()
         await self.sessions.aclose()
         self.experiment_context = None
-        if self._gate_pushed:
-            from harness.safety_gate import pop_gate
-            pop_gate(self._gate_restore)
-            self._gate_pushed = False
-            self._gate_restore = None
-        if self._run_pushed:
-            _ambient_run.set(self._run_restore)
-            self._run_pushed = False
-            self._run_restore = None
-        if self._ollama_breaker_pushed:
-            from harness.circuit_breaker import pop_ollama_breaker
-            pop_ollama_breaker(self._ollama_breaker_restore)
-            self._ollama_breaker_pushed = False
-            self._ollama_breaker_restore = None
-        if self._fail_open_pushed:
-            from harness.coordinator import pop_fail_open_counters
-            pop_fail_open_counters(self._fail_open_restore)
-            self._fail_open_pushed = False
-            self._fail_open_restore = None
-
-    def publish(self) -> "RunContext":
-        """Make this run the enclosing one for target sends (current_run_context) and
-        its gate the ambient default gate (get_default_gate), task-locally, until
-        aclose(). `async with` does this plus the per-run model-plane state; a caller
-        that owns a run but keeps the shared Ollama breaker and fail-open counters --
-        a standalone analyze (I05) -- publishes only."""
-        if not self._gate_pushed:
-            from harness.safety_gate import push_gate
-            self._gate_restore = push_gate(self.gate)
-            self._gate_pushed = True
-        if not self._run_pushed:
-            self._run_restore = _ambient_run.get()
-            _ambient_run.set(self)
-            self._run_pushed = True
-        return self
 
     async def __aenter__(self) -> "RunContext":
-        # Install this run's gate as the AMBIENT one (safety_gate.get_default_gate)
-        # for the `async with` block's lifetime, so a validator with no run_context
-        # wiring at its own send site (calls get_default_gate() bare -- CSRF's,
-        # SQLMap's fallback) still sees THIS invocation's policy, not a stale
-        # process-wide default from server startup or an unrelated earlier run
-        # (2026-09-17 coverage-recovery plan, Step 1). Deliberately scoped to
-        # `async with`, not to bare create()/aclose(): every real call site that
-        # needs this (server.py's engagement/probe endpoints) already uses
-        # `async with`, and the ~70 existing tests that construct a RunContext
-        # directly and read `.gate` themselves (never through get_default_gate())
-        # stay exactly as they were -- no eager global side effect at construction
-        # time that a test forgetting to call aclose() could leak into another.
-        self.publish()
+        # The provenance snapshot (git subprocesses) once at run start, off the loop,
+        # instead of on the run's first analysis.
+        from harness import evidence_ledger
+        await asyncio.to_thread(evidence_ledger.take_run_snapshot)
 
-        # AR-2 (LOOP half): install this run's OWN Ollama circuit breaker and
-        # fail-open counters as ambient, alongside the gate above, so model-
-        # backend state cannot leak between concurrent/sequential runs.
-        # Constructed here (not at create()/field-default time) so a
-        # RunContext that is never `async with`-entered -- the ~70 existing
-        # tests that build one directly -- never allocates these at all,
-        # matching the gate's own lazy-push guard.
-        from harness.circuit_breaker import (
-            CircuitBreakerConfig,
-            OllamaCircuitBreaker,
-            push_ollama_breaker,
-        )
+        # This run's OWN Ollama circuit breaker and fail-open
+        # counters, so model-backend state cannot leak between concurrent or
+        # sequential runs. Model calls for the run name it (staged(..., run=),
+        # RunEffortBudget.run -> ollama_client.on_run / telemetry.counters_for).
+        # Constructed here (not at create()/field-default time) so a RunContext
+        # that is never `async with`-entered keeps the shared breaker/counters.
+        from harness.circuit_breaker import CircuitBreakerConfig, OllamaCircuitBreaker
         if self._ollama_breaker is None:
             # Same config OllamaClient.__init__ uses, so a per-run breaker
             # trips/heals identically to the shared singleton, including which
@@ -1031,15 +949,10 @@ class RunContext:
                     excluded_exceptions=BREAKER_EXCLUDED_ERRORS,
                     enabled=True,
                 ),
+                run_id=self.run_id,
             )
-        self._ollama_breaker_restore = push_ollama_breaker(self._ollama_breaker)
-        self._ollama_breaker_pushed = True
-
-        from harness.coordinator import push_fail_open_counters
         if self.fail_open_counters is None:
             self.fail_open_counters = {"count": 0, "by_reason": {}}
-        self._fail_open_restore = push_fail_open_counters(self.fail_open_counters)
-        self._fail_open_pushed = True
 
         return self
 

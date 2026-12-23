@@ -1,4 +1,4 @@
-"""STATE-4: the header of the root sitecustomize.py says what the file is, and docs/TESTING.md mentions it.
+"""The header of the root sitecustomize.py says what the file is, and docs/TESTING.md mentions it.
 
 The audit found the header calling the file "untracked" when it is tracked and is loaded by the suite's
 child processes, so the test environment differs from an installed one. The header guard is a function

@@ -58,12 +58,9 @@ class MaybeAdaptiveRespinTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         pipeline = SimpleNamespace(
-            # 4-tuple (reports, n_reviewed, n_rejected, critique_outcome) since
-            # R08/PR-7 added the typed StageOutcome return -- see
-            # AnalysisPipeline.run_full_analysis.
+            # The agent reports (AnalysisPipeline.run_full_analysis).
             run_full_analysis=AsyncMock(
-                return_value=(round_reports if round_reports is not None else [], 0, 0,
-                              StageOutcome(name="critique", status="completed"))
+                return_value=(round_reports if round_reports is not None else [])
             )
         )
         s = SimpleNamespace(

@@ -27,7 +27,9 @@ import java.util.function.BiConsumer;
  * "Harness Tools" suite tab -- the UI for the Session-3 server capabilities
  * that don't belong to the per-exchange analysis flow: model selection, runtime
  * settings, endpoint discovery (crawl), missing-auth probing, the active
- * (iterative) agent, the per-vulnerability retry loop, the budget-allocation
+ * (iterative) agent, the engagement driver run ({@link EngagementRunPanel}), the unsafe-mode agent
+ * ({@link UnsafeAgentPanel}), the
+ * per-vulnerability retry loop, the budget-allocation
  * prioritizer, tool recommendations, the confidential-info scanner, and the
  * live agent-activity feed.
  *
@@ -49,6 +51,8 @@ public class HarnessToolsPanel extends JPanel {
     // Model dropdowns (populated from GET /models).
     private final JComboBox<String> coordinatorCombo = new JComboBox<>();
     private final JComboBox<String> agentCombo = new JComboBox<>();
+    private final EngagementRunPanel runPanel;
+    private final UnsafeAgentPanel unsafeAgentPanel;
 
     public HarnessToolsPanel(HarnessClient client) {
         this(client, null);
@@ -57,9 +61,19 @@ public class HarnessToolsPanel extends JPanel {
     public HarnessToolsPanel(HarnessClient client, BiConsumer<String, List<String>> siteMapImporter) {
         this.client = client;
         this.siteMapImporter = siteMapImporter;
+        // The unsafe flag is HarnessClient's, set only by the LLM Harness tab's UnsafeModeControl.
+        this.runPanel = new EngagementRunPanel(client::engagementRun, client::isUnsafeModeOn);
+        // Unsafe-mode status as the last Test Connection read it; never set from this tab.
+        this.unsafeAgentPanel = new UnsafeAgentPanel(client, client::getUnsafeModeStatus);
         setLayout(new BorderLayout());
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Engagement", buildEngagementTab());
+        tabs.addTab("Run engagement", runPanel);
+        tabs.addChangeListener(e -> {
+            if (tabs.getSelectedComponent() == runPanel) runPanel.refreshUnsafeLabel();
+            if (tabs.getSelectedComponent() == unsafeAgentPanel) unsafeAgentPanel.refreshStatus();
+        });
+        tabs.addTab("Unsafe agent", unsafeAgentPanel);
         tabs.addTab("Models & Settings", buildModelsTab());
         tabs.addTab("Discovery", buildDiscoveryTab());
         tabs.addTab("Active Testing", buildActiveTab());
@@ -69,6 +83,17 @@ public class HarnessToolsPanel extends JPanel {
         tabs.addTab("Confidential Scan", buildConfidentialTab());
         tabs.addTab("Activity", buildActivityTab());
         add(tabs, BorderLayout.CENTER);
+    }
+
+    /** The "Unsafe agent" tab (the context menu sends selected Burp items to it). */
+    public UnsafeAgentPanel unsafeAgentPanel() {
+        return unsafeAgentPanel;
+    }
+
+    /** Where "Run engagement" reads its targets: the URLs in Burp's site map. */
+    public void setTargetSource(java.util.function.Supplier<List<String>> urls) {
+        runPanel.setTargetSource(urls);
+        runPanel.refreshTargets();
     }
 
     // ------------------------------------------------------------------
@@ -304,7 +329,7 @@ public class HarnessToolsPanel extends JPanel {
             runAsync(applyModels, out, () -> client.selectModel(req));
         });
 
-        // ARC-15: the throttle is sent only when the field holds a new value. Blank,
+        // The throttle is sent only when the field holds a new value. Blank,
         // or the value last loaded/applied, leaves the harness throttle unchanged;
         // 0 (removing the throttle) is sent only with the explicit confirmation.
         JTextField throttleField = new JTextField("", 6);

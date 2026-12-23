@@ -15,6 +15,10 @@ from harness.assessment_health import assessment_health, review_frontier
 from harness.models import HttpExchange, Finding
 from harness.run_manifest import RunManifest, _git_state, source_fingerprint
 from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def exchange(url="http://127.0.0.1:3002/api/items", **kw):
@@ -22,7 +26,7 @@ def exchange(url="http://127.0.0.1:3002/api/items", **kw):
                         response_body=kw.pop("response_body", "items"), **kw)
 
 
-class PortScopeCallers(unittest.IsolatedAsyncioTestCase):
+class PortScopeCallers(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def test_discovery_sends_only_authorized_port(self):
         from harness.api_surface_discovery import SurfaceDiscovery
         sent = []
@@ -43,7 +47,7 @@ class PortScopeCallers(unittest.IsolatedAsyncioTestCase):
         async def send(client, request, **kwargs):
             sent.append(str(request.url))
             return httpx.Response(200, text="ok", request=request)
-        validator = CorsValidator(allowed_hosts=["127.0.0.1:3002"])
+        validator = self.leg(CorsValidator(allowed_hosts=["127.0.0.1:3002"]))
         finding = Finding(vulnerability_class="cors", severity="medium", confidence=.8,
                           summary="test", evidence="", suggested_test="", basis="derived")
         gate = SafetyGate(SafetyGateConfig(active_enabled=True, allowed_hosts=frozenset({"127.0.0.1:3002"})))
@@ -67,7 +71,7 @@ class PortScopeCallers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fetch.await_count, 1)
 
 
-class ReviewScheduling(unittest.IsolatedAsyncioTestCase):
+class ReviewScheduling(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def test_review_caller_deduplicates_and_gives_other_route_a_turn(self):
         from harness.orchestrator_review import review_captured_exchanges
         orch = SimpleNamespace(analyze=AsyncMock(return_value=SimpleNamespace(agent_reports=[])))
@@ -87,7 +91,7 @@ class ReviewScheduling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(list(review_frontier(observations))), 3)
 
 
-class AssessmentEvidence(unittest.TestCase):
+class AssessmentEvidence(_RunCase, unittest.TestCase):
     def test_job_caller_exports_only_resolved_current_run_cases(self):
         from harness.test_job_status_passive import DurableJobCallerTests
         from harness import store

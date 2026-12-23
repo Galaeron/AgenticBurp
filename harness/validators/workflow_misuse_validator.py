@@ -48,7 +48,7 @@ replay`, and an explicit `validators.mutating_ceiling_by_check.workflow_misuse` 
 for the writes of one case (its steps and cleanup steps; the ceiling is per case). Every
 send goes through the workflow engine and so the run's TargetTransport, as capability
 `workflow_misuse`. The workflow's own cleanup steps run after every case (the engine
-registers and runs them, and records each in the change log with run_handoff); a case
+registers and runs them, and records each in the change log with run_changes); a case
 whose objects could not be cleaned names them `LEFT IN PLACE`.
 """
 from __future__ import annotations
@@ -57,6 +57,7 @@ import json
 import logging
 import secrets
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from harness import guardrails
 from harness.models import Finding, HttpExchange
@@ -255,9 +256,9 @@ def gate_guardrail(run_context, enabled: bool) -> dict | None:
 def _note(run_context, workflow: Workflow, guardrail: dict | None, reason: str) -> None:
     """G2a: a misuse block or case a guardrail held, in the run's handoff."""
     if guardrail and run_context is not None:
-        from harness import run_handoff
+        from harness import run_changes
         first = workflow.steps[0] if workflow.steps else None
-        run_handoff.note_guardrail(run_context, method=getattr(first, "method", "POST"),
+        run_changes.note_guardrail(run_context, method=getattr(first, "method", "POST"),
                                    url=getattr(first, "url_template", ""), capability=LEG,
                                    guardrail=guardrail, reason=reason)
 
@@ -268,7 +269,7 @@ def _note(run_context, workflow: Workflow, guardrail: dict | None, reason: str) 
 class _Runner:
     def __init__(self, workflow: Workflow, run_context):
         self.wf = workflow
-        self.misuse = workflow.misuse
+        self.misuse: Any = workflow.misuse   # the leg runs only workflows that declare one
         self.ctx = run_context
         self.normal = [s for s in workflow.steps if not s.cleanup]
         self.cleanup = [s for s in workflow.steps if s.cleanup]
@@ -381,7 +382,7 @@ class _Runner:
 
     def _name_residue(self, record: CaseRecord, written: list[str]) -> None:
         result = record.result
-        if not written:
+        if not written or result is None:
             return
         objects = _objects(result.values)
         if not self.cleanup:
@@ -394,11 +395,11 @@ class _Runner:
                     f"{objects}: LEFT IN PLACE (cleanup {', '.join(missing)} did not complete)")
         if record.left_in_place and not result.cleanup_registered:
             # A cleanup the engine ran records its own restore; this names the rest.
-            from harness import run_handoff
+            from harness import run_changes
             try:
-                run_handoff.mark_restore(self.ctx, written, ok=False,
+                run_changes.mark_restore(self.ctx, written, ok=False,
                                          detail=f"{LEG} {record.label}: " + record.left_in_place[0])
-            except Exception:
+            except Exception:  # boundary: handoff bookkeeping; never decides a result
                 log.debug("workflow_misuse: mark_restore failed", exc_info=True)
 
     # verdicts ---------------------------------------------------------------------------
@@ -408,7 +409,7 @@ class _Runner:
         status = {CONFIRMED: "confirmed", HELD: "not_confirmed", LEAD: "not_confirmed",
                   INCONCLUSIVE: "not_confirmed"}.get(verdict, "skipped")
         res = ValidationResult(LEG, status, FINDING_CLASS, summary=summary,
-                               confirmed=verdict == CONFIRMED,
+                               
                                confidence=0.9 if verdict == CONFIRMED else 0.3,
                                evidence=summary)
         res.mechanism_classes = (FINDING_CLASS,)

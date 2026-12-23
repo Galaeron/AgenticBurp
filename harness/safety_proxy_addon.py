@@ -123,8 +123,6 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
-
 from harness import safety_gate
 
 if TYPE_CHECKING:
@@ -226,38 +224,65 @@ class SafetyProxyAddon:
     docstring's TLS section for why this is a deliberate choice.)
     """
 
-    def __init__(self, config_path: Path | None = None):
+    def __init__(self, config_path: Path | None = None, local_path: Path | None = None):
         self._config_path = config_path or (Path(__file__).parent / "config.yaml")
+        # None = the loader's default overlay, harness/config.local.yaml.
+        self._local_path = local_path
         self._gate = self._load_gate()
         self._combined_tracker = CombinedBurstTracker()
 
     def _load_gate(self) -> safety_gate.SafetyGate:
         """
-        Loads the SAME config.yaml the main harness process uses, so
-        this proxy's policy and the in-process gate's policy can't drift
-        out of sync from having two hand-maintained copies. This is
-        policy-source sharing, not runtime state sharing -- this proxy
-        runs in its own process with its own SafetyGate instance and its
-        own audit log, separate from the harness process's gate. State
-        (e.g. how many mutating requests have already happened this
-        session) is NOT shared via this mechanism; only the *rules* are.
-        The CombinedBurstTracker above is what actually gives this proxy
-        cross-process visibility, and it does that by being the single
-        vantage point all traffic passes through, not by sharing memory
-        with the in-process gate.
+        Loads the SAME config the main harness process uses: config.yaml
+        with config.local.yaml (when present) merged over it, through
+        config_model.load_config, the loader the server starts with. The
+        operator loosens the policy in config.local.yaml (config.yaml stays
+        at safe defaults), so a proxy that read config.yaml alone would
+        block what the harness was told to allow, and the two policies
+        would drift. This is policy-source sharing, not runtime state
+        sharing -- this proxy runs in its own process with its own
+        SafetyGate instance and its own audit log, separate from the
+        harness process's gate. State (e.g. how many mutating requests have
+        already happened this session) is NOT shared via this mechanism;
+        only the *rules* are. The CombinedBurstTracker above is what
+        actually gives this proxy cross-process visibility, and it does
+        that by being the single vantage point all traffic passes through,
+        not by sharing memory with the in-process gate.
+
+        Fail-closed: both files are parsed as strictly as the server's
+        config. A missing config.yaml, or an overlay that is not valid YAML,
+        not a mapping, or has a misspelt or wrong-typed key, raises
+        ConfigError and the proxy does not start. A missing overlay means
+        config.yaml alone. The files read and the effective
+        active_enabled / allow_mutating_replay are logged at startup, so an
+        operator can see when the overlay loosened the policy.
+
+        Scope is the harness's own, server.allowed_hosts: the gate's scope lock
+        refuses every request in active mode while that list is empty, so
+        active testing through the proxy needs the target's host listed there
+        (in config.local.yaml, like the active switches).
         """
+        from harness import config_model
         try:
-            with open(self._config_path) as f:
-                full_config = yaml.safe_load(f) or {}
-        except FileNotFoundError:
+            loaded = config_model.load_config(self._config_path, self._local_path)
+        except config_model.ConfigError:
             log.critical(
-                "safety_proxy: could not find config.yaml at %s -- refusing to "
-                "guess at a policy. Fix the path or pass config_path explicitly.",
-                self._config_path,
+                "safety_proxy: refusing to start -- the policy config (%s, overlay %s) "
+                "cannot be used; fix it rather than let the proxy guess at a policy.",
+                self._config_path, self._local_path or "config.local.yaml",
             )
             raise
-        validators_cfg = full_config.get("validators", {})
-        return safety_gate.SafetyGate(safety_gate.SafetyGateConfig.from_dict(validators_cfg))
+        validators = loaded.typed.validators
+        allowed_hosts = loaded.typed.server.allowed_hosts
+        sources = [str(self._config_path)] + ([str(loaded.local_path)] if loaded.local_path else [])
+        log.warning(
+            "safety_proxy: policy from %s: validators.active_enabled=%s, "
+            "allow_mutating_replay=%s, server.allowed_hosts=%s",
+            " + ".join(sources), validators.active_enabled, validators.allow_mutating_replay,
+            allowed_hosts,
+        )
+        return safety_gate.SafetyGate(safety_gate.SafetyGateConfig.from_settings(
+            validators, allowed_hosts=allowed_hosts))
 
     # ------------------------------------------------------------------
     # mitmproxy lifecycle hooks
@@ -318,7 +343,7 @@ class SafetyProxyAddon:
                 getattr(client, "sni", None), getattr(client, "address", None),
                 getattr(client, "error", None),
             )
-        except Exception:
+        except Exception:  # boundary: logged
             # Even the diagnostic path fails closed in spirit: an error
             # while logging must never propagate and must never be
             # treated as license to do anything except leave the
@@ -336,7 +361,7 @@ class SafetyProxyAddon:
         """
         try:
             self._handle_request(flow)
-        except Exception:
+        except Exception:  # boundary: logged
             log.critical(
                 "safety_proxy: unhandled exception while evaluating a request -- "
                 "killing the flow rather than allowing it through by default. "

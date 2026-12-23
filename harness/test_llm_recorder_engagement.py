@@ -1,4 +1,4 @@
-"""ollama.record with an OPS-5 engagement bound (owner decision 2026-11-30).
+"""ollama.record with an engagement bound (one database per engagement).
 
 Caller-level: calls go through the real OllamaClient (fake /api/chat), the
 engagement is bound with the real store.select_engagement_store against a

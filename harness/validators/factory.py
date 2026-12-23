@@ -1,0 +1,356 @@
+"""The one place a validator is built.
+
+Every production site -- the registry, the engagement legs, the coverage drive, a
+leg that runs another leg as a sub-step, the leg self-test -- gets its validator
+here, from the run's config and the run it will send under, so each leg gets the
+configured collaborator (an OOB leg's beacon uses the configured listener, not a
+shared default), its configured timeout, and the run it sends under.
+
+`ValidatorFactory(config, collaborator=..., allowed_hosts=...)` reads
+`validators.<name>` for each leg's settings; `build(name, run_context=run,
+**overrides)` builds one and binds it to `run`. `build_validator` is the
+one-call form for a site that holds only a config.
+"""
+from __future__ import annotations
+
+import importlib
+from typing import Any, Callable
+
+# name -> ("module:Class", kwargs(section, factory)). Insertion order is the
+# registry's registration order, which for_finding's result order follows.
+# `section` is the typed validators.<name> section (config_model.validator_section):
+# a section config.yaml ships is read by attribute (its keys are typed and always
+# present); a section it does not ship holds enabled/timeout plus the operator's
+# own keys, read with setting() and the leg's default.
+_Spec = tuple[str, Callable[[Any, "ValidatorFactory"], dict]]
+
+
+def setting(sec: Any, key: str, default: Any) -> Any:
+    """`sec.<key>` of a typed validator section, or `default` when it is unset
+    (None). A key the section's class does not declare is an operator key of an
+    open section (one config.yaml does not ship); on a section config.yaml ships
+    (strict) such a read is a programming error and raises AttributeError."""
+    if key in type(sec).model_fields:
+        value = getattr(sec, key)
+    elif type(sec).model_config.get("extra") == "allow":
+        value = (sec.model_extra or {}).get(key)
+    else:
+        raise AttributeError(f"{type(sec).__name__} declares no key {key!r}")
+    return default if value is None else value
+
+
+def _t(sec: Any, default: float) -> float:
+    return float(setting(sec, "timeout", default))
+
+
+def _scoped(default_timeout: float) -> Callable[[Any, "ValidatorFactory"], dict]:
+    return lambda s, f: {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, default_timeout)}
+
+
+def _oob(s: Any, f: "ValidatorFactory") -> dict:
+    flag = f.validators.oob_callbacks_enabled
+    return {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+            "collaborator": f.collaborator,
+            "oob_callbacks_enabled": True if flag is None else flag}
+
+
+def _browser(s: Any, f: "ValidatorFactory") -> dict:
+    return {"timeout": _t(s, 15.0), "allowed_hosts": f.allowed_hosts,
+            "wait_ms": int(setting(s, "wait_ms", 1200)), "max_visits": int(setting(s, "max_visits", 8)),
+            "cdp_endpoint": setting(s, "cdp_endpoint", None) or None,
+            "proof_controls": f.validators.structured_proof_controls}
+
+
+def _parity(f: "ValidatorFactory") -> bool:
+    """validators.encoding_parity.enabled (off by default): sequence, write_integrity and
+    client_trust retry a refused write in another body encoding (encoding_parity.py)."""
+    return f.section("encoding_parity").enabled is True
+
+
+def _merged(name: str) -> Callable[[Any, "ValidatorFactory"], dict]:
+    """The leg's whole section as its `config` argument, merged over the leg's own
+    defaults by its module's settings()."""
+    def kwargs(s: Any, f: "ValidatorFactory") -> dict:
+        merge = importlib.import_module(
+            ".authz_id_variants" if name == "authz_reads" else f".{name}_validator", __package__).settings
+        cfg = merge({name: {k: v for k, v in s.model_dump().items() if v is not None}})
+        return {"allowed_hosts": f.allowed_hosts, "timeout": float(cfg.get("timeout") or 10.0),
+                "config": cfg}
+    return kwargs
+
+
+def _redirects(default: int) -> Callable[[Any], int]:
+    return lambda s: int(setting(s, "max_redirects", default))
+
+
+SPECS: dict[str, _Spec] = {
+    "sqlmap": (".sqlmap:SqlmapValidator", lambda s, f: {
+        "binary": s.binary, "timeout_seconds": s.timeout_seconds,
+        "level": s.level, "risk": s.risk,
+        "create_endpoint_max_requests": s.create_endpoint_max_requests,
+        "container_image": s.container_image, "allowed_hosts": f.allowed_hosts}),
+    "cors": (".cors_validator:CorsValidator", lambda s, f: {
+        "timeout": _t(s, 10.0), "max_redirects": _redirects(5)(s),
+        "allowed_hosts": f.allowed_hosts}),
+    "recon": (".recon_validator:ReconValidator", lambda s, f: {
+        "timeout": _t(s, 15.0), "max_redirects": _redirects(10)(s),
+        "max_depth": int(setting(s, "max_depth", 5)), "allowed_hosts": f.allowed_hosts}),
+    "http_request_smuggling": (".http_request_smuggling_validator:HttpRequestSmugglingValidator",
+                               lambda s, f: {"timeout": _t(s, 30.0),
+                                             "max_redirects": _redirects(0)(s),
+                                             "allowed_hosts": f.allowed_hosts}),
+    "web_cache_poisoning": (".web_cache_poisoning_validator:WebCachePoisoningValidator",
+                            lambda s, f: {"timeout": _t(s, 15.0),
+                                          "max_redirects": _redirects(5)(s),
+                                          "allowed_hosts": f.allowed_hosts}),
+    "oauth": (".oauth_validator:OAuthValidator", lambda s, f: {
+        "timeout": _t(s, 10.0), "max_redirects": _redirects(0)(s)}),
+    "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
+                           lambda s, f: {"timeout": _t(s, 15.0),
+                                         "max_redirects": _redirects(3)(s)}),
+    "crypto": (".crypto_validator:CryptoValidator", lambda s, f: {
+        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
+    "csp": (".csp_validator:CspValidator", lambda s, f: {
+        "timeout": _t(s, 10.0), "max_redirects": _redirects(5)(s),
+        "allowed_hosts": f.allowed_hosts}),
+    "header_injection": (".header_injection_validator:HeaderInjectionValidator", lambda s, f: {
+        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
+    "api_security": (".api_security_validator:ApiSecurityValidator",
+                     lambda s, f: {"timeout": _t(s, 10.0)}),
+    "websocket": (".websocket_validator:WebsocketValidator", lambda s, f: {
+        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts,
+        "proof_controls": f.validators.structured_proof_controls}),
+    "race_condition": (".race_condition_validator:RaceConditionValidator", lambda s, f: {
+        "timeout": _t(s, 15.0), "burst_size": int(setting(s, "burst_size", 12)),
+        "target_email": setting(s, "target_email", None), "mailbox_url": setting(s, "mailbox_url", None),
+        "email_race_rounds": int(setting(s, "email_race_rounds", 6))}),
+    "deserialization": (".deserialization_validator:DeserializationValidator", lambda s, f: {}),
+    "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _scoped(10.0)),
+    "ssrf": (".ssrf_validator:SsrfValidator", _oob),
+    "xxe": (".xxe_validator:XxeValidator", _oob),
+    "command_injection": (".command_injection_validator:CommandInjectionValidator", _oob),
+    "ssti": (".ssti_validator:SstiValidator", _scoped(10.0)),
+    "idor_read": (".idor_read_validator:IdorReadValidator", _scoped(10.0)),
+    # Header identity trust, hidden owner filters and expansion parameters on a run
+    # identity's own GET reads, judged by who owns what comes back. Default off.
+    "authz_reads": (".authz_reads_validator:AuthzReadsValidator", _merged("authz_reads")),
+    # Cross-identity replay, id swap and aliased operations on captured GraphQL queries.
+    # Default off; a POSTed query also needs query_as_read or allow_mutating_replay.
+    "graphql_authz": (".graphql_authz_validator:GraphQLAuthzValidator", _merged("graphql_authz")),
+    "path_traversal": (".path_traversal_validator:PathTraversalValidator", _scoped(10.0)),
+    "open_redirect": (".open_redirect_validator:OpenRedirectValidator", _scoped(10.0)),
+    "sequence": (".sequence_validator:SequenceValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0), "encoding_parity": _parity(f)}),
+    "deserialization_oob": (".deserialization_oob_validator:DeserializationOobValidator",
+                            lambda s, f: {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+                                          "collaborator": f.collaborator}),
+    # JNDI lookup injection (Log4Shell class): needs a listener the target reaches.
+    "jndi_injection": (".jndi_injection_validator:JndiInjectionValidator", lambda s, f: {
+        **_oob(s, f), "max_headers": int(setting(s, "max_headers", 4)),
+        "max_params": int(setting(s, "max_params", 4)), "modes": setting(s, "modes", ["dns"])}),
+    "auth_sequence": (".auth_sequence_validator:AuthSequenceValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "confirm_lookup": s.confirm_lookup}),
+    "challenge_echo": (".challenge_echo_validator:ChallengeEchoValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "confirm": s.confirm, "active_submit": s.active_submit,
+        "max_submissions": s.max_submissions}),
+    "password_change_session": (".password_change_validator:PasswordChangeSessionValidator",
+                                _scoped(10.0)),
+    # The captured SAML ACS post's assertion, unsigned or altered. Writes (POSTs).
+    "saml_signature": (".saml_signature_validator:SamlSignatureValidator", _scoped(10.0)),
+    "stored_xss": (".stored_xss_validator:StoredXssValidator", _scoped(10.0)),
+    "verb_tamper": (".verb_tamper_validator:VerbTamperValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "try_mutating_methods": s.try_mutating_methods,
+        "restore_routes": f.validators.write_integrity.restore_routes or ()}),
+    "csrf": (".csrf_validator:CsrfValidator", _scoped(10.0)),
+    "nosql": (".nosql_validator:NosqlValidator", _scoped(10.0)),
+    # Query-language injection: a balanced true/false matrix judged on record
+    # identities. Default off.
+    "query_injection": (".query_injection_validator:QueryInjectionValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "max_sends_per_input": int(setting(s, "max_sends_per_input", 24)),
+        "max_inputs": int(setting(s, "max_inputs", 3))}),
+    # In-band SQL / LDAP / XPath differentials over the run transport (no sqlmap).
+    "inband_injection": (".inband_injection_validator:InbandInjectionValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "max_sends": int(setting(s, "max_sends", 140))}),
+    # A denied GET through another path spelling, a rewrite header or a claimed
+    # loopback address.
+    "access_bypass": (".access_bypass_validator:AccessBypassValidator", _scoped(10.0)),
+    # GraphQL introspection and credential fields; a POST-only server needs
+    # allow_mutating_replay.
+    "graphql": (".graphql_validator:GraphqlValidator", _scoped(10.0)),
+    "file_upload": (".file_upload_validator:FileUploadValidator", _scoped(15.0)),
+    "client_trust": (".client_trust_validator:ClientTrustValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0), "encoding_parity": _parity(f)}),
+    "rate_limit": (".rate_limit_validator:RateLimitValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "min_attempts": s.min_attempts, "confirm_reset_answer": s.confirm_reset_answer}),
+    "reset_token": (".reset_token_validator:ResetTokenValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "samples": s.samples}),
+    "toctou": (".toctou_validator:ToctouValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "burst_size": s.burst_size}),
+    "write_integrity": (".write_integrity_validator:WriteIntegrityValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "restore_routes": s.restore_routes or (),
+        "allow_writes": f.allow_mutating_replay, "encoding_parity": _parity(f)}),
+    # Server-side prototype pollution: one formatting-only property, set back in the
+    # same attempt. A write; needs mutating_ceiling_by_check.prototype_pollution >= 5.
+    "prototype_pollution": (".prototype_pollution_validator:PrototypePollutionValidator",
+                            _scoped(10.0)),
+    "business_flow": (".business_flow_validator:BusinessFlowValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "read_backs": s.read_backs or (),
+        "coupons": s.coupons or {}, "mfa_status_reads": s.mfa_status_reads or (),
+        "settlement_race": s.settlement_race,
+        "race_copies": s.race_copies or 2, "max_variants": s.max_variants or 2,
+        "allow_writes": f.allow_mutating_replay}),
+    # The next five are default off. Address variants at login and registration, on
+    # run-owned identities; registrations need the domain in mail_domains.
+    "identity_drift": (".identity_drift_validator:IdentityDriftValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "mail_domains": s.mail_domains or (),
+        "max_variants": s.max_variants or 4}),
+    # A unique create sent N times at once with one fresh value; every object is
+    # deleted and verified gone.
+    "uniqueness_race": (".uniqueness_race_validator:UniquenessRaceValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts,
+        "restore_routes": f.validators.write_integrity.restore_routes or (),
+        "allow_writes": f.allow_mutating_replay, "mail_domains": s.mail_domains or (),
+        "burst_size": s.burst_size or 5}),
+    # TOTP code reuse and rotated refresh-token reuse on a run-owned identity's login.
+    "one_time_credential": (".one_time_credential_validator:OneTimeCredentialValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "burst_size": s.burst_size or 4,
+        "totp_step": s.totp_step or 30, "totp_margin": float(s.totp_margin_seconds),
+        "read_path": s.read_path or ""}),
+    # Runs from the engagement's legs stage (run_declared_misuse), never on a captured
+    # exchange; the entry names the leg.
+    "workflow_misuse": (".workflow_misuse_validator:WorkflowMisuseValidator",
+                        lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    # A captured write carrying a version token, re-sent with a stale version, then restored.
+    "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
+    "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
+    "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
+    "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
+    "error_handling": (".error_handling_validator:ErrorHandlingValidator", lambda s, f: {}),
+    "content_exposure": (".content_exposure_validator:ContentExposureValidator", lambda s, f: {}),
+    "listing_exposure": (".exposure_leads:ListingExposureValidator", _scoped(10.0)),
+    "filter_bypass": (".exposure_leads:FilterBypassValidator", _scoped(10.0)),
+    "metrics_exposure": (".exposure_leads:MetricsExposureValidator", _scoped(10.0)),
+    "sensitive_file": (".exposure_leads:SensitiveFileValidator", _scoped(10.0)),
+    "well_known": (".exposure_leads:WellKnownValidator", _scoped(10.0)),
+    "browser_xss": (".browser_xss_validator:BrowserXssValidator", _browser),
+    "cross_identity": (".cross_identity_validator:CrossIdentityValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "max_identities": s.max_identities,
+        "delete_restore_method": s.delete_restore_method or "",
+        "allow_writes": f.allow_mutating_replay}),
+}
+
+def validators_of(config: Any) -> Any:
+    """The typed validators section of `config` (typed settings, a LoadedConfig or
+    a config dict; None = config.yaml's). Of a dict only that section is parsed,
+    for unknown keys and types (a quoted "false" for a flag raises ConfigError),
+    not for the config file's cross-field rules: a registry's active_enabled is
+    toggled at run time, so it may be off while allow_mutating_replay is on."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        return config_model.section_types_only("validators", (config or {}).get("validators"))
+    return config_model.settings_from(config).validators
+
+
+# `collaborator=CONFIGURED` (the default): a ConfiguredCollaborator from the config,
+# built on first use. `collaborator=None`: the process-wide shared listener, which
+# the leg resolves at its first probe (collaborator.resolve).
+CONFIGURED = object()
+
+# Legs that are registered only on an explicit opt-in (validators.<name>.enabled: true).
+_DEFAULT_OFF = frozenset({
+    "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
+    "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock"})
+
+
+def validator_class(name: str):
+    """The class SPECS names for `name` (imported on first use)."""
+    module, _, cls = SPECS[name][0].partition(":")
+    return getattr(importlib.import_module(module, __package__), cls)
+
+
+class ValidatorFactory:
+    """Builds validators from one config, for one scope and one collaborator.
+    `config` is typed settings, a LoadedConfig or a config dict (None = config.yaml's
+    values); of a dict only the validators and server sections are parsed, so a
+    run's config snapshot with derived keys is accepted (see validators_of)."""
+
+    def __init__(self, config: Any, *, collaborator=CONFIGURED, allowed_hosts=None):
+        from harness import config_model
+        self.config = config
+        self.validators = validators_of(config)
+        if allowed_hosts is None:
+            allowed_hosts = list(config_model.section_of(config, "server").allowed_hosts)
+        self.allowed_hosts = allowed_hosts
+        self._collaborator = collaborator
+
+    @property
+    def collaborator(self):
+        """The configured OOB listener (lazy: built on first OOB leg, bound on first probe)."""
+        if self._collaborator is CONFIGURED:
+            from harness.collaborator import ConfiguredCollaborator
+            self._collaborator = ConfiguredCollaborator(self.config or {})
+        return self._collaborator
+
+    @property
+    def allow_mutating_replay(self) -> bool:
+        return self.validators.allow_mutating_replay
+
+    def section(self, name: str) -> Any:
+        """The typed validators.<name> section (config_model.validator_section)."""
+        from harness import config_model
+        return config_model.validator_section(self.validators, name)
+
+    def option(self, name: str, key: str, default: Any) -> Any:
+        """validators.<name>.<key>, or `default` when unset (see setting)."""
+        return setting(self.section(name), key, default)
+
+    def enabled(self, name: str) -> bool:
+        flag = self.section(name).enabled
+        return name not in _DEFAULT_OFF if flag is None else flag
+
+    def build(self, name: str, *, run_context=None, **overrides: Any):
+        """Build validator `name` from its config section; `overrides` replace or add
+        constructor arguments (a site's run-specific inputs, e.g. candidate ids).
+        `run_context` binds the run it sends under (None: bound later per dispatch
+        by ValidatorRegistry.bind_run_context)."""
+        _, kwargs = SPECS[name]
+        args = kwargs(self.section(name), self)
+        args.update(overrides)
+        validator = validator_class(name)(**args)
+        if run_context is not None:
+            validator.run_context = run_context
+        self._arm(name, validator)
+        return validator
+
+    def _arm(self, name: str, validator) -> None:
+        """The access-control legs' opt-in variants: duplicated or retyped query ids
+        (validators.authz_reads.id_variants) and the role-header replay
+        (validators.cross_identity.role_header_variant)."""
+        if name in ("cross_identity", "idor_read"):
+            from .authz_id_variants import variants_settings
+            section = self.section("authz_reads").model_dump()
+            validator.authz_variants = variants_settings(
+                {"authz_reads": {k: v for k, v in section.items() if v is not None}})
+        if name == "cross_identity":
+            validator.role_header_variant = setting(
+                self.section(name), "role_header_variant", False) is True
+
+
+def build_validator(name: str, *, config: Any = None, run_context=None,
+                    allowed_hosts=None, collaborator=CONFIGURED, **overrides: Any):
+    """One-call form: a site with a config (or a run, whose config is used) builds
+    one leg. `allowed_hosts` defaults to the config's server.allowed_hosts."""
+    if config is None and run_context is not None:
+        config = getattr(run_context, "config", None)
+    factory = ValidatorFactory(config, collaborator=collaborator, allowed_hosts=allowed_hosts)
+    return factory.build(name, run_context=run_context, **overrides)

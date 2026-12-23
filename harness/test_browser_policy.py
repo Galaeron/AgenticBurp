@@ -1,11 +1,11 @@
 """
-Unit tests for the PR-10 / R01 browser interception policy.
+Unit tests for the browser interception policy.
 
 `browser_driver.evaluate_browser_request` and `browser_driver.is_cancelled` are
 pure, stdlib-only functions -- no Playwright import anywhere in the policy
 decision code path -- so these tests are deterministic whether the optional
 browser extra is installed or absent. They cover the
-OFFLINE half of PR-10: the interception-DECISION function and the cancel seam.
+offline half of the browser interception policy: the interception-DECISION function and the cancel seam.
 The LIVE half (a real two-origin browser run proving an owned off-scope
 listener gets zero requests/credentials) is OWNER/LIVE and is NOT covered here.
 
@@ -38,7 +38,7 @@ def _decide(url, *, method="GET", resource_type="document", is_navigation=True,
 
 
 class ModuleImportsWithoutPlaywrightTest(unittest.TestCase):
-    """PR-10 requires the decision function to work with Playwright ABSENT."""
+    """The decision function must to work with Playwright ABSENT."""
 
     def test_playwright_availability_probe_is_environment_neutral(self):
         # The browser extra is optional. Installing it to exercise the live XSS
@@ -214,7 +214,7 @@ class MethodTest(unittest.TestCase):
 class CancelSeamTest(unittest.TestCase):
     """The interception handler checks `is_cancelled(cancel)` before dispatching
     every request and aborts when it is set. This exercises that seam directly,
-    without launching a browser, per the PR-10 acceptance criteria."""
+    without launching a browser."""
 
     def test_none_is_never_cancelled(self):
         self.assertFalse(is_cancelled(None))

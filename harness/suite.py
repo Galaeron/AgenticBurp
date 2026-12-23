@@ -19,14 +19,14 @@ SMOKE_MODULES = (
     # (coverage_manifest._CALLER_EVIDENCE names a test class in each of these modules).
     'harness.test_leg_live_verification',
     'harness.test_auth_logout_invalidation', 'harness.test_file_upload_busl08',
-    # fixation-20261201: session adoption (cookie and URL id) on a loopback login app.
+    # Session adoption (cookie and URL id) on a loopback login app.
     'harness.test_session_fixation_probes',
-    # GAP-2: race (BUSL-05), NoSQL (INJT-05.6) and CORS (CLNT-07) loopback legs.
+    # Race (BUSL-05), NoSQL (INJT-05.6) and CORS (CLNT-07) loopback legs.
     'harness.test_oracle_gaps_race', 'harness.test_oracle_gaps_nosql',
     'harness.test_cors_transport',
     # In-band SQL/LDAP/XPath injection, GraphQL and denied-read spellings.
     'harness.test_inband_injection', 'harness.test_graphql_validator', 'harness.test_access_bypass',
-    # GAP-4: the harness safety properties (coverage_manifest._SAFETY_EVIDENCE).
+    # The harness safety properties (coverage_manifest._SAFETY_EVIDENCE).
     'harness.test_live_safety_loopback',
 )
 PYTEST_NATIVE = (

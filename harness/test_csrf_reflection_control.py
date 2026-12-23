@@ -1,4 +1,4 @@
-"""I04: a reflecting endpoint must never confirm CSRF.
+"""A reflecting endpoint must never confirm CSRF.
 
 LB-CSRF-REPLAY: the csrf leg used to replay a token-bearing form write as a
 tokenless GET and confirm (0.95) when that same response contained a submitted
@@ -85,7 +85,7 @@ class _RetiredDecisionDouble(CsrfValidator):
             headers={"Cookie": exchange.request_headers.get("Cookie", "")})
         hit = outcome.ok and any(len(v) >= 5 and v in (outcome.body or "") for _, v in fields)
         return ValidationResult(self.name, "confirmed" if hit else "not_confirmed", "csrf",
-                                confidence=0.95 if hit else 0.0, confirmed=hit)
+                                confidence=0.95 if hit else 0.0)
 
 
 class ReflectingEndpointNeverConfirmsCsrfTests(unittest.TestCase):
@@ -139,7 +139,7 @@ class ReflectingEndpointNeverConfirmsCsrfTests(unittest.TestCase):
 
 
 class CsrfManualVerificationGuidanceTests(unittest.TestCase):
-    """I04 follow-up (owner request): when CSRF cannot be confirmed, the operator
+    """Owner request: when CSRF cannot be confirmed, the operator
     gets a plain indication plus copy-ready steps and a click-to-submit form."""
 
     def _guidance(self, headers, body):

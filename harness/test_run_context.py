@@ -1,4 +1,4 @@
-"""Tests for Astra T03 -- run-scoped policy executor + scoped transport.
+"""Tests for run_context -- run-scoped policy executor + scoped transport.
 
 Uses a REAL loopback HTTP fixture (not a transport mock) so the assertions are on
 what the target actually received: cookies never cross sessions, an off-scope
@@ -14,7 +14,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from harness.run_context import RunContext, ScopePolicy, TypedRequest
-from harness.safety_gate import get_default_gate, reset_default_gate
+from harness.safety_gate import get_default_gate, reset_default_gate, run_gate
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -104,14 +104,14 @@ class ScopeAndIsolationTests(unittest.TestCase):
         self.assertEqual(c2.budget.used, 0)                      # budgets are not shared
 
     def test_configuration_and_cache_namespace_are_invocation_local(self):
-        source = {"runs": {"cache_namespace": "run-a"}, "nested": {"limit": 2}}
+        source = {"runs": {"cache_namespace": "run-a"}, "transport": {"max_session_refreshes": 2}}
         c1 = RunContext.create(run_id="a", allowed_hosts=["a.test"], config=source)
         source["runs"]["cache_namespace"] = "mutated"
-        source["nested"]["limit"] = 99
+        source["transport"]["max_session_refreshes"] = 99
         c2 = RunContext.create(run_id="b", allowed_hosts=["b.test"], config=source)
-        self.assertEqual(c1.config["nested"]["limit"], 2)
+        self.assertEqual(c1.config["transport"]["max_session_refreshes"], 2)
         self.assertEqual(c1.cache_namespace, "run-a:a")
-        self.assertEqual(c2.config["nested"]["limit"], 99)
+        self.assertEqual(c2.config["transport"]["max_session_refreshes"], 99)
         self.assertEqual(c2.cache_namespace, "mutated:b")
         self.assertIsNot(c1.config, c2.config)
 
@@ -222,13 +222,10 @@ class GateBudgetCancelTests(unittest.TestCase):
         self.assertEqual(self.srv.paths(), [])
 
 
-class AmbientGateAcrossInvocationsTests(unittest.TestCase):
-    """2026-09-17 coverage-recovery plan, Step 1, at the production seam: a
-    RunContext installs ITS gate as the ambient default (safety_gate.get_default_gate)
-    for its whole lifetime, so a validator with no run_context wiring at its own send
-    site -- CSRF's `GatedAsyncClient(get_default_gate(), ...)`, SQLMap's
-    `get_default_gate()` fallback -- still sees THIS run's policy, not a stale gate
-    left by an earlier, unrelated run (or none at all)."""
+class RunGateAcrossInvocationsTests(unittest.TestCase):
+    """A run's gate is its own: a send through the run reads that gate, and the
+    process-wide fallback (safety_gate.get_default_gate) never becomes the run's, so
+    neither a stale gate nor an unrelated run's policy reaches another caller."""
 
     def setUp(self):
         self.srv = _Fixture()
@@ -238,25 +235,21 @@ class AmbientGateAcrossInvocationsTests(unittest.TestCase):
         self.srv.close()
         reset_default_gate()
 
-    def test_active_run_makes_bare_get_default_gate_calls_see_its_policy(self):
-        # A prior, unrelated safe/default call (e.g. a standalone script) first.
+    def test_an_entered_active_run_leaves_the_fallback_gate_safe(self):
         reset_default_gate()
         get_default_gate({"active_enabled": False})
 
         async def scenario():
-            # `async with` (not bare create()+aclose()) is what installs the
-            # ambient gate -- exactly how server.py's job/probe endpoints use a
-            # RunContext for the duration of the actual work.
             async with RunContext.create(
                     allowed_hosts=["127.0.0.1"],
-                    gate_config={"active_enabled": True, "allow_mutating_replay": True}):
-                # No run_context passed to authorize() -- this is exactly CSRF/
-                # SQLMap's own fallback expression when they have no run_context.
-                return get_default_gate().authorize(
-                    validator_name="csrf", method="POST", url=f"{self.srv.base}/register")
+                    gate_config={"active_enabled": True, "allow_mutating_replay": True}) as run:
+                url = f"{self.srv.base}/register"
+                return (run_gate(run).authorize(validator_name="csrf", method="POST", url=url),
+                        get_default_gate().authorize(validator_name="csrf", method="POST", url=url))
 
-        decision = asyncio.run(scenario())
-        self.assertTrue(decision.allowed, decision.reason)
+        own, fallback = asyncio.run(scenario())
+        self.assertTrue(own.allowed, own.reason)
+        self.assertFalse(fallback.allowed)
 
     def test_later_safe_run_is_not_contaminated_by_an_earlier_active_one(self):
         async def scenario():
@@ -266,8 +259,8 @@ class AmbientGateAcrossInvocationsTests(unittest.TestCase):
                 pass  # active run does its work and closes
 
             async with RunContext.create(allowed_hosts=["127.0.0.1"],
-                                         gate_config={"active_enabled": False}):
-                return get_default_gate().authorize(
+                                         gate_config={"active_enabled": False}) as run:
+                return run_gate(run).authorize(
                     validator_name="sqlmap", method="POST", url=f"{self.srv.base}/login")
 
         decision = asyncio.run(scenario())
@@ -301,23 +294,23 @@ class AmbientGateAcrossInvocationsTests(unittest.TestCase):
         self.assertEqual(out.outcome, "out_of_scope")
         self.assertEqual(self.srv.paths(), [])
 
-    def test_closing_a_run_restores_the_ambient_gate_that_preceded_it(self):
+    def test_entering_a_run_never_replaces_the_fallback_gate(self):
         outer_default = get_default_gate({"active_enabled": False})
 
         async def scenario():
             ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True})
             async with ctx:
-                self.assertIs(get_default_gate(), ctx.gate)
+                self.assertIs(get_default_gate(), outer_default)
             return get_default_gate()
 
         after_close = asyncio.run(scenario())
         self.assertIs(after_close, outer_default)
 
     def test_bare_create_and_manual_aclose_do_not_touch_the_ambient_gate(self):
-        # No `async with` -- __aenter__ never runs, so this must be a complete
-        # no-op for the ambient scope (unchanged from before this fix), which is
-        # what keeps the ~70 existing tests that construct a RunContext directly
-        # and never close it safe from leaking a gate into unrelated tests.
+        # No `async with` -- __aenter__ never runs. Building and closing a
+        # RunContext by hand leaves the fallback gate alone, so tests that
+        # construct a RunContext directly and never close it leak no gate into
+        # unrelated tests.
         outer_default = get_default_gate({"active_enabled": False})
         ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True})
         self.assertIs(get_default_gate(), outer_default)
@@ -337,11 +330,12 @@ class CookieAndRedirectTests(unittest.TestCase):
         self.srv.close()
 
     def test_cookies_do_not_cross_sessions(self):
+        # Refactor A4 (5dfc1e78): a run client keeps no cookies, so a session's
+        # cookie is the one its registration carries; a Set-Cookie the target sends
+        # is not stored and goes out on no later send, its own session's included.
         ctx = _ctx()
-        # Identities carry a credential: a credential-less session is the anonymous
-        # principal, which keeps no cookie past a send (run_context_cookies).
-        ctx.sessions.register("s1", "alice", {"Authorization": "Bearer a"}, allowed_origins=[self.srv.base])
-        ctx.sessions.register("s2", "bob", {"Authorization": "Bearer b"}, allowed_origins=[self.srv.base])
+        ctx.sessions.register("s1", "alice", {"Cookie": "own=S1"}, allowed_origins=[self.srv.base])
+        ctx.sessions.register("s2", "bob", allowed_origins=[self.srv.base])
 
         async def scenario():
             ex = ctx.executor()
@@ -354,10 +348,9 @@ class CookieAndRedirectTests(unittest.TestCase):
         collects = [r for r in self.srv.httpd.received if r["path"] == "/collect"]
         self.assertEqual(len(collects), 2)
         s1_collect, s2_collect = collects[0], collects[1]
-        # FIX-COOKIE: no client keeps a cookie the target set; a session sends only the
-        # credentials it was registered with (s1 has none), so neither carries sess.
-        self.assertIsNone(s1_collect["cookie"])
-        self.assertIsNone(s2_collect["cookie"])                        # s2 is isolated
+        self.assertIn("own=S1", s1_collect["cookie"] or "")            # s1 carries its own cookie
+        self.assertNotIn("SERVERVAL", s1_collect["cookie"] or "")      # the server's was not stored
+        self.assertIsNone(s2_collect["cookie"])                        # s2 carries neither
 
     def test_off_scope_redirect_blocked_before_destination(self):
         # allowed host is 127.0.0.1; the redirect points at "localhost" (a different

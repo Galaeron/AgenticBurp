@@ -29,9 +29,13 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import TYPE_CHECKING, Any
 
 from harness.categories import canonicalize, legacy_canonicalize
 from harness.models import AgentReport, Finding, HttpExchange, TestPlan
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
 
 log = logging.getLogger(__name__)
 
@@ -95,9 +99,13 @@ def prioritize(plans: list[TestPlan]) -> list[TestPlan]:
     return sorted(plans, key=plan_priority)
 
 
-def dispatch_limit(config: dict | None) -> int:
-    raw = ((config or {}).get("validators", {}) or {}).get("plan_dispatch_max")
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+def dispatch_limit(config) -> int:
+    """validators.plan_dispatch_max of typed settings, a LoadedConfig or a config
+    dict (only its validators section parsed, strictly: a misspelt or wrong-typed
+    key raises ConfigError); unset or negative = DEFAULT_MAX_DISPATCH."""
+    from harness import config_model
+    raw = config_model.section_of(config, "validators").plan_dispatch_max
+    if raw is None or raw < 0:
         return DEFAULT_MAX_DISPATCH
     return raw
 
@@ -150,11 +158,15 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
     case a dispatched validator opened for it."""
     import asyncio
     from harness import store
-    out = {"bound": [], "dispatched": [], "not_dispatchable": [], "deferred": [],
-           "cases": {}}
+    out: dict[str, Any] = {"bound": [], "dispatched": [], "not_dispatchable": [], "deferred": [],
+                           "cases": {}}
     if not plans:
         return out
-    limit = dispatch_limit(getattr(orch, "config", {})) if max_dispatch is None else max_dispatch
+    if max_dispatch is None:
+        settings: Settings | None = getattr(orch, "settings", None)
+        limit = dispatch_limit(settings if settings is not None else getattr(orch, "config", None))
+    else:
+        limit = max_dispatch
     registry = getattr(orch, "validator_registry", None)
     # Every finding of a class rides one dispatch, so per-parameter follow-ups
     # of one class are each tested (the planner keeps one plan per class).
@@ -204,7 +216,7 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
                              findings=findings)]
         new_reports, proofs = await orch._validate_findings(
             exchange, batch, run_context=run_context, only_validators=frozenset(names))
-        # R11-1: a proof of another class than the plan's is filed as its own
+        # A proof of another class than the plan's is filed as its own
         # finding in a report appended to the batch; keep it with the caller's.
         reports.extend(batch[1:])
         validation_reports.extend(new_reports)

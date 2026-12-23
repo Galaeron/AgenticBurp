@@ -100,11 +100,16 @@ class RunManifest:
     def start(cls, *, run_id: str, target_identifier: str, config: dict,
               cache_namespace: str | None = None, output_dir: Path | str | None = None,
               repo_root: Path | str | None = None, model_versions: dict | None = None,
-              tool_versions: dict | None = None) -> "RunManifest":
+              tool_versions: dict | None = None, unsafe_mode: dict | None = None,
+              target_url: str = "") -> "RunManifest":
+        """Start the run's manifest. `unsafe_mode` is the acknowledgement of an
+        admitted unsafe-mode run (server_admission.admit_unsafe_mode), None for a
+        safe run; an unsafe run is also listed in the unsafe-run index beside the
+        manifests, by `target_url` (else `target_identifier`), for the report banner."""
         out = Path(output_dir or Path(__file__).parent / "run-output")
         root = Path(repo_root or Path(__file__).parent.parent)
         revision, dirty = _git_state(root)
-        # SEC-1: which slots send prompts off-host (cloud models) and whether
+        # Which slots send prompts off-host (cloud models) and whether
         # ollama.allow_cloud_models opted in, from the config and the models the
         # agents resolved. A run that would be refused records refused: true.
         from harness.model_egress import egress_state
@@ -126,31 +131,43 @@ class RunManifest:
             "measurement": {"fixture_kind": "unscored", "precision": None, "recall": None,
                             "scoring_limitation": "No independent expected-case mapping supplied"},
         }
-        # ARC-3: the outbound throttle the run started under (and who set it).
+        # The outbound throttle the run started under (and who set it).
         from harness import global_throttle
         data["throttle"] = {"at_start": global_throttle.throttle.audit_state()}
-        # ARC-11: validators.active_enabled at the start (and who set it last).
+        # validators.active_enabled at the start (and who set it last).
         from harness import safety_gate
         data["active_enabled"] = {"at_start": safety_gate.active_enabled_state()}
         # O11: the model-call pacer's values in force (ollama.rate_limit, read off
         # the live shared limiter) and its process-lifetime counters.
         from harness import rate_limiter
         data["model_rate_limit"] = {"at_start": rate_limiter.pacer_state()}
+        # Whether the run is an unsafe-mode run, and the acknowledgement it ran under.
+        from harness import unsafe_mode as _unsafe_mode
+        data["unsafe_mode"] = _unsafe_mode.manifest_block(redact(unsafe_mode) if unsafe_mode else None)
+        # The traffic marker header this run's requests carry (or that it is off).
+        from harness import traffic_marker
+        data["traffic_marker"] = traffic_marker.manifest_block(config, run_id)
         manifest = cls(data, out)
         manifest._persist(append_ledger=True)
+        if unsafe_mode is not None:
+            _unsafe_mode.record_run(out, run_id=run_id, target=target_url or target_identifier,
+                                    ack=data["unsafe_mode"]["acknowledgement"], kind="investigate")
         return manifest
 
     def finish(self, status: str, *, result: dict | None = None, error: str | None = None,
-               request_ceiling: dict | None = None) -> None:
+               request_ceiling: dict | None = None, cancel: dict | None = None) -> None:
         result = result or {}
-        # ARC-3: every throttle change made while the run was live (Burp /settings,
+        # Why the run was cancelled ({cancelled, reason, at}; RunContext.cancel.state()).
+        if cancel is not None:
+            self.data["cancel"] = dict(cancel)
+        # Every throttle change made while the run was live (Burp /settings,
         # config), the setting it ended under, and its request-ceiling outcome.
         from harness import global_throttle
         self.data["throttle"] = {**(self.data.get("throttle") or {}),
                                  "at_finish": global_throttle.throttle.audit_state(),
                                  "changes": global_throttle.throttle.changes(
                                      since=self.data.get("started_at"))}
-        # ARC-11: every active_enabled toggle made while the run was live.
+        # Every active_enabled toggle made while the run was live.
         from harness import safety_gate
         self.data["active_enabled"] = {**(self.data.get("active_enabled") or {}),
                                        "at_finish": safety_gate.active_enabled_state(),
@@ -187,10 +204,13 @@ class RunManifest:
                           "confirmed_issue_refs": redact(result.get("confirmed_issue_refs", [])),
                           "confirmed_issues_unit": "proof_bound_cases",
                           "issue_accounting": redact(result.get("issue_accounting")),
-                          # EFF-3: the per-case groups and their root causes, each beside its unit.
+                          # The per-case groups and their root causes, each beside its unit.
                           **headline_counts(result.get("issue_accounting")),
                           "worklist_summary": redact(result.get("worklist_summary")),
-                          # R01/R07: the auditable executed-vs-inferred coverage
+                          # Candidates folded into an exact duplicate before validation
+                          # (arrival_dedupe.state; None when the run reported none).
+                          "arrival_dedupe": _counters(result.get("arrival_dedupe")),
+                          # The auditable executed-vs-inferred coverage
                           # breakdown (coverage_summary.summarize_coverage's
                           # output, already additive on CoverageTracker.report()),
                           # persisted here so a LATER reader (e.g. the MCP
@@ -201,17 +221,28 @@ class RunManifest:
                           # run's own instrumentation block (None when it has none).
                           "model_metrics": _counters(instrumentation.get("model_metrics")),
                           "phase_timings": _counters(instrumentation.get("phase_timings")),
-                          # R11-4: sqlmap's held targets per endpoint family and the
+                          # sqlmap's held targets per endpoint family and the
                           # transport endpoints it skipped (None: sqlmap never asked).
                           "sqlmap_targeting": redact(instrumentation.get("sqlmap_targeting")),
                           # Whether each local model's context window held the
                           # largest prompt at run start (OllamaClient.context_preflight).
                           "context_preflight": _counters(instrumentation.get("context_preflight")),
-                          # TOK-5: routing calls, fail-opens and the fail-open rate.
+                          # Routing calls, fail-opens and the fail-open rate.
                           "coordinator_routing": _counters(instrumentation.get("coordinator_routing"))})
         self._persist(append_ledger=True)
 
     def _persist(self, *, append_ledger: bool) -> None:
+        # The manifest stream goes through the one emitter (harness.events);
+        # the snapshot file and ledger.jsonl stay its sink, byte for byte.
+        from harness import events
+        events.emit("run_manifest", "manifest.snapshot",
+                    {"run_id": self.data.get("run_id"),
+                     "completion_status": self.data.get("completion_status"),
+                     "ledger": append_ledger},
+                    run_id=self.data.get("run_id") or "",
+                    sink=lambda _ev: self._write_snapshot(append_ledger=append_ledger))
+
+    def _write_snapshot(self, *, append_ledger: bool) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self.data, sort_keys=True, indent=2) + "\n", encoding="utf-8")

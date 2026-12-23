@@ -1,12 +1,12 @@
 """transport_inventory.py -- the auditable inventory of every outbound-transport
-call-site in the harness (Astra T08, inventory + routing-gap audit).
+call-site in the harness (inventory + routing-gap audit).
 
 The run-scoped `run_context.TargetTransport` (the class formerly named `Executor`,
 fronted by `safety_gate.GatedAsyncClient`) is THE ONE policy-aware transport for
 target-directed traffic: scope enforced before every hop, per-session cookie jars,
 credential-forwarding rules, mutation ceilings, cancellation, and captured outcome
-artifacts. As of W-16 every target-directed send is on it -- `routing_gaps()` is
-empty (the migration ran T03 -> T08 -> W-16). The danger this module still guards
+artifacts. Every target-directed send is on it -- `routing_gaps()` is
+empty. The danger this module guards
 against is that a NEW direct send is added and silently bypasses the
 gate/transport -- exactly the "green tests, dead pipeline" failure mode this
 project guards against, one channel down.
@@ -17,7 +17,7 @@ This module makes the transport surface *auditable*, with two guards:
     outbound channel (HTTP, container, browser, raw socket), with its scope
     (target | egress | llm | infra), its current routing, an owner, and -- for a
     target-directed send not yet on the executor -- the specific remaining gap.
-  - ARC-7: `raw_client_site_counts()` walks every production module's AST and finds
+  - `raw_client_site_counts()` walks every production module's AST and finds
     each raw `httpx` client construction by (module, qualified function), counting
     them; `import httpx as h`, `from httpx import AsyncClient` and httpx's module-level
     helpers (`httpx.get(...)`) are seen too. `RAW_CLIENT_ALLOWLIST` names every
@@ -29,8 +29,9 @@ This module makes the transport surface *auditable*, with two guards:
 Limits of the guard (do not overstate it). It finds httpx constructions only: not
 `requests`/`aiohttp`/raw sockets (those channels are listed in `TRANSPORT_SITES`), not a
 client built through `getattr`, and not a client handed in from another module. An
-allowlisted `legacy_no_run` site is a raw client that a validator falls back to when it
-has no run context; it is listed, not fixed (see the ARC-7 HANDOFF).
+allowlisted `legacy_no_run` site would be a raw client a validator falls back to when it
+has no run context; none is left (ITEM4_CONVERTED_MODULES lists the converted ones).
+Test-only code (`test_*.py`, `testing_fixtures/`) is not production and is not scanned.
 
 The inventory began as an audit and is updated as each production route migrates.
 """
@@ -73,8 +74,8 @@ class TransportSite:
     gap: str = ""               # the specific remaining migration gap (target+direct only)
     # Whether this module constructs its OWN httpx client (matched by
     # scan_http_client_modules). Fully routed HTTP consumers that only send
-    # through GatedAsyncClient / the run executor -- e.g. cors_validator after
-    # W-1 removed its raw fallback -- set this False: they are real HTTP
+    # through GatedAsyncClient / the run executor -- e.g. cors_validator, which has
+    # no raw fallback -- set this False: they are real HTTP
     # transport sites worth auditing, but they delegate client construction to
     # the routed adapter, so the scan-vs-registry check must not expect to find
     # an httpx.AsyncClient(...) in their source.
@@ -94,8 +95,22 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     # ---- infra: the routed transport itself ----
     TransportSite("run_context.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="astra-identity (T03)",
+                  constructs_client=False,
                   note="RunContext.Executor + ManagedSession -- the run-scoped, "
-                       "scope/cookie/credential-aware transport target sends migrate onto."),
+                       "scope/cookie/credential-aware transport target sends migrate onto; "
+                       "its clients come from run_context_destination._target_client."),
+    TransportSite("run_context_destination.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="astra-identity (T03)",
+                  note="ARC-9 sibling of run_context.py: _target_client builds every run "
+                       "client on the connect-time address pins (trust_env=False, no cookie jar)."),
+    TransportSite("transport_burst.py", CHANNEL_SOCKET, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="astra-identity (T03)", constructs_client=False,
+                  note="TargetTransport.execute_burst's last_byte / single_packet modes "
+                       "write a race burst on raw asyncio sockets (TLS per the run's policy, "
+                       "connect address from the run's AddressPins). Every copy is admitted by "
+                       "run_context_send first (scope, gate, budget, pacing, credentials) and "
+                       "recorded by it after; no redirects, no retries. Default gather mode "
+                       "sends through execute() and opens no socket here."),
     TransportSite("run_context_sessions.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="astra-identity (T03)",
                   constructs_client=False,
@@ -222,26 +237,26 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     # ---- target: confirmation legs (validators) ----
     # Mutating legs pass through the SafetyGate/GatedAsyncClient; read-only legs open
     # their own client. Full migration to the run-scoped executor (per-session
-    # isolation, cancellation, artifact capture) is F01/F04/T08 follow-on.
+    # isolation, cancellation, artifact capture) is a follow-on.
     TransportSite("validators/cross_identity_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="astra-identity (F04/T03)",
                   constructs_client=False,
                   note="production graph validation binds every identity and anonymous replay "
                        "to isolated RunContext sessions; legacy registry use remains compatible."),
     TransportSite("validators/jwt_forge_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="graph forge/control replays use isolated ephemeral "
+                  owner="confirmation", constructs_client=False, note="graph forge/control replays use isolated ephemeral "
                        "sessions through the invocation executor; legacy registry path remains."),
     TransportSite("validators/rate_limit_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="session-bound replay burst uses invocation gate, "
+                  owner="confirmation", constructs_client=False, note="session-bound replay burst uses invocation gate, "
                        "budget and executor; oracle remains observation-only/provisional."),
     TransportSite("validators/toctou_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="graph authority reads and concurrent write burst use "
+                  owner="confirmation", constructs_client=False, note="graph authority reads and concurrent write burst use "
                        "the invocation gate, session binding, budget and executor; provisional oracle."),
     TransportSite("validators/race_condition_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="registry validation binds a per-dispatch run context; "
+                  owner="confirmation", constructs_client=False, note="registry validation binds a per-dispatch run context; "
                        "concurrent burst uses its gate, session, budget and executor."),
     TransportSite("validators/sqlmap.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation",
+                  owner="confirmation", constructs_client=False,
                   note="container leg remains isolated behind tool_runner; its direct HTTP "
                        "boolean-probe fallback uses the invocation executor."),
     TransportSite("validators/api_security_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_GATED,
@@ -256,38 +271,35 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "the no-run_context path now sends through GatedAsyncClient, so this "
                        "module no longer constructs its own client."),
     TransportSite("validators/csp_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="fresh CSP/framing header fetch uses per-dispatch "
+                  owner="confirmation", constructs_client=False, note="fresh CSP/framing header fetch uses per-dispatch "
                        "invocation scope, budget, cancellation and redirect policy."),
     TransportSite("validators/oauth_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="redirect_uri exact-match probe uses per-dispatch "
+                  owner="confirmation", constructs_client=False, note="redirect_uri exact-match probe uses per-dispatch "
                        "invocation scope, budget, cancellation and executor routing."),
     TransportSite("validators/header_injection_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="bounded CRLF query probes use per-dispatch invocation "
+                  owner="confirmation", constructs_client=False, note="bounded CRLF query probes use per-dispatch invocation "
                        "scope, budget, cancellation and executor routing."),
     TransportSite("validators/http_request_smuggling_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation",
+                  owner="confirmation", constructs_client=False,
                   note="ordinary-HTTP anomaly sampler uses invocation policy/executor; raw CL/TE "
                        "framing is still unsupported and therefore never qualifies confirmation."),
     TransportSite("validators/recon_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="crawl/common-file/fingerprint fetches use per-dispatch "
+                  owner="confirmation", constructs_client=False, note="crawl/common-file/fingerprint fetches use per-dispatch "
                        "invocation scope, budget, cancellation and executor routing."),
-    TransportSite("validators/subdomain_takeover_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  constructs_client=False,
-                  owner="confirmation", note="provider fingerprint fetch uses per-dispatch invocation "
-                       "scope, budget, cancellation and executor routing."),
     TransportSite("validators/web_cache_poisoning_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
-                  owner="confirmation", note="cacheability/unkeyed/deception probes use per-dispatch "
+                  owner="confirmation", constructs_client=False, note="cacheability/unkeyed/deception probes use per-dispatch "
                        "invocation scope, budget, cancellation and executor routing."),
 
     # ---- target: raw socket ----
-    TransportSite("transport_burst.py", CHANNEL_SOCKET, SCOPE_INFRA, ROUTING_ADAPTER,
-                  owner="astra-identity (T03)", constructs_client=False,
-                  note="R1: TargetTransport.execute_burst's last_byte / single_packet modes "
-                       "write a race burst on raw asyncio sockets (TLS per the run's policy, "
-                       "connect address from the run's AddressPins). Every copy is admitted by "
-                       "run_context_send first (scope, gate, budget, pacing, credentials) and "
-                       "recorded by it after; no redirects, no retries. Default gather mode "
-                       "sends through execute() and opens no socket here."),
+    TransportSite("wire_raw.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
+                  owner="confirmation", constructs_client=False,
+                  note="byte-exact HTTP/1.1 (smuggling probe) and HTTP/2 single-packet (h2; "
+                       "race/TOCTOU burst) sends on a socket of their own. Before any socket "
+                       "opens: TargetTransport's session/credential rules, scope, the target "
+                       "request policy (engagement terms, path exclusions), the gate per "
+                       "request and the run's AddressPins; then pace and budget per request, "
+                       "and the same evidence events, change log and handoff. Used only when "
+                       "the run's client is not substituted (wire_raw.real_network)."),
     TransportSite("validators/websocket_validator.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
                   owner="confirmation",
                   note="raw WebSocket Upgrade adapter applies invocation scope, cancellation, "
@@ -296,7 +308,7 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
 
 
 # --------------------------------------------------------------------------- #
-# ARC-7: every raw httpx client construction that is allowed to exist, by function.
+# Every raw httpx client construction that is allowed to exist, by function.
 # --------------------------------------------------------------------------- #
 
 RAW_EGRESS = "egress"          # public intelligence API, never the target
@@ -324,11 +336,6 @@ def _site(module, function, category, reason, count=1):
     return RawClientSite(module, function, category, reason, count)
 
 
-_NO_RUN = ("the run-context branch sends through the executor; this else-branch is the "
-           "no-run fallback and is a raw client. Left open (ARC-7): converting it means "
-           "requiring run_context on a registry validator and rewriting the tests that "
-           "patch httpx.AsyncClient.")
-
 RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
     # ---- egress: public APIs, not the target ----
     _site("github_advisories.py", "GitHubAdvisoryClient._lookup_network", RAW_EGRESS,
@@ -339,8 +346,6 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           "npm registry lookup; public egress."),
     _site("package_registry_checks.py", "PackageRegistryClient._check_pypi", RAW_EGRESS,
           "PyPI registry lookup; public egress."),
-    _site("package_registry_checks.py", "PackageRegistryClient._load_malware_feeds", RAW_EGRESS,
-          "public malware-feed download; public egress."),
     # ---- llm: the model plane ----
     _site("ollama_client.py", "OllamaClient._probe_context_windows", RAW_LLM,
           "model-server context-window probe (the configured Ollama / llama-server host)."),
@@ -359,51 +364,37 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
     _site("anthropic_provider.py", "AnthropicProvider.chat_json", RAW_LLM,
           "optional remote Anthropic Messages provider (opt-in)."),
     # ---- infra ----
-    _site("run_context.py", "_target_client", RAW_INFRA,
+    _site("run_context_destination.py", "_target_client", RAW_INFRA,
           "the TargetTransport's own client: pinned connect, trust_env=False (ARC-14)."),
     _site("safety_gate.py", "GatedAsyncClient.__init__", RAW_GATE,
           "backs the no-run path of ~40 validator send sites: SafetyGate.authorize() "
           "(scope, tier; an empty scope fails closed under active mode) runs before every "
           "send, and a bound or ambient run reroutes through the TargetTransport. It has "
           "no budget or connect pin outside a run. Left open (ARC-7)."),
-    # ---- target-capable validators with a no-run fallback (left open) ----
-    _site("validators/csp_validator.py", "CspValidator._fetch_fresh_headers",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/header_injection_validator.py", "HeaderInjectionValidator._probe_param",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/http_request_smuggling_validator.py",
-          "HttpRequestSmugglingValidator.__aenter__", RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/http_request_smuggling_validator.py",
-          "HttpRequestSmugglingValidator._perform_hrs_tests", RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/http_request_smuggling_validator.py",
-          "HttpRequestSmugglingValidator._send_raw_request", RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/jwt_forge_validator.py", "JwtForgeValidator._probe",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/oauth_validator.py", "OAuthValidator._check_redirect_uri_validation",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/race_condition_validator.py", "RaceConditionValidator.validate",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/rate_limit_validator.py", "RateLimitValidator.validate",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/recon_validator.py", "ReconValidator.__aenter__",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/recon_validator.py", "ReconValidator._send_request",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/sqlmap.py", "SqlmapValidator._boolean_probe_fallback.routed",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/toctou_validator.py", "ToctouValidator._get_json",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/toctou_validator.py", "ToctouValidator.validate.fire_one",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/web_cache_poisoning_validator.py", "WebCachePoisoningValidator._send",
-          RAW_LEGACY_NO_RUN, _NO_RUN),
 )
 
-# Modules whose raw clients ARC-7 removed. The guard test asserts none comes back.
+# Modules whose raw clients were removed. The guard test asserts none comes back.
 ARC7_CONVERTED_MODULES: tuple[str, ...] = (
     "feature_workflow.py", "engagement_builder.py", "missing_auth_probe.py",
     "api_surface_discovery.py", "role_crawl.py", "crawler.py", "scope_discovery.py",
     "validators/cross_identity_validator.py",
+)
+
+# Validators with no no-run raw-client fallback:
+# every send goes through the leg's run. The guard test asserts none comes back.
+ITEM4_CONVERTED_MODULES: tuple[str, ...] = (
+    "validators/csp_validator.py",
+    "validators/header_injection_validator.py",
+    "validators/http_request_smuggling_validator.py",
+    "validators/jwt_forge_validator.py",
+    "validators/oauth_validator.py",
+    "validators/race_condition_validator.py",
+    "validators/rate_limit_validator.py",
+    "validators/recon_validator.py",
+    "validators/sqlmap.py",
+    "validators/subdomain_takeover_validator.py",
+    "validators/toctou_validator.py",
+    "validators/web_cache_poisoning_validator.py",
 )
 
 
@@ -411,11 +402,18 @@ def harness_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+# Top-level directories of the harness dir that hold no production code:
+# testing_fixtures is test-only (its fake run builds a MockTransport client); the
+# guard test checks that no production module imports it.
+_TEST_ONLY_DIRS = frozenset({"testing_fixtures"})
+
+
 def _iter_production_py(root: str):
     """Yield (relpath, text) for every production .py under the harness dir and
-    validators/, excluding tests, __pycache__, and this module."""
+    validators/, excluding tests, testing_fixtures/, __pycache__, and this module."""
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"
+                       and not (dirpath == root and d in _TEST_ONLY_DIRS)]
         for fn in filenames:
             if not fn.endswith(".py") or fn.startswith("test_"):
                 continue
@@ -431,7 +429,7 @@ def _iter_production_py(root: str):
 
 
 # --------------------------------------------------------------------------- #
-# ARC-7: the function-level scan. A call site is (module, qualified function), found by
+# The function-level scan. A call site is (module, qualified function), found by
 # walking the AST, so a SECOND raw client added inside an already-registered module is a
 # new site, and `import httpx as h` / `from httpx import AsyncClient` are seen too.
 # --------------------------------------------------------------------------- #

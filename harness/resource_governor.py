@@ -67,15 +67,19 @@ class VulnBudgetPolicy:
     min_actionable_confidence: float = 0.4
 
     @classmethod
-    def from_dict(cls, cfg: dict | None) -> "VulnBudgetPolicy":
-        cfg = cfg or {}
-        cap = cfg.get("max_tokens_per_vuln")
+    def from_config(cls, section) -> "VulnBudgetPolicy":
+        """The policy from the typed `retry_budget` section, or a dict of it (or
+        None) merged over config.yaml's retry_budget and parsed strictly: a
+        misspelt or wrong-typed key raises ConfigError. max_tokens_per_vuln 0
+        means no per-vulnerability token cap."""
+        from harness import config_model
+        budget = config_model.section_from("retry_budget", section)
         return cls(
-            max_retries=int(cfg.get("max_retries", 2)),
-            max_agents=int(cfg.get("max_agents", 3)),
-            max_tokens_per_vuln=int(cap) if cap else None,
-            stop_on_found=bool(cfg.get("stop_on_found", True)),
-            min_actionable_confidence=float(cfg.get("min_actionable_confidence", 0.4)),
+            max_retries=budget.max_retries,
+            max_agents=budget.max_agents,
+            max_tokens_per_vuln=budget.max_tokens_per_vuln or None,
+            stop_on_found=budget.stop_on_found,
+            min_actionable_confidence=float(budget.min_actionable_confidence),
         )
 
     def merged_with(self, overrides: dict | None) -> "VulnBudgetPolicy":
@@ -220,17 +224,14 @@ class AllocationPlan:
 def estimate_round_cost(
     ledger: "EffortLedger",
     avg_agents_per_round: float = 1.0,
-    critique_fraction: float = 0.4,
 ) -> int:
-    """Estimated token cost of ONE retry round (dispatch + its share of
-    critique), calibrated from the ledger's real observed averages when
-    available (falls back to effort.py's labeled priors otherwise). One round =
-    `avg_agents_per_round` agent dispatches plus a `critique_fraction` share of a
-    critique pass."""
+    """Estimated token cost of ONE retry round (its agent dispatches),
+    calibrated from the ledger's real observed averages when available (falls
+    back to effort.py's labeled priors otherwise). One round =
+    `avg_agents_per_round` agent dispatches (there is no critique pass to add)."""
     from harness.effort import CallKind
     agent = ledger.average_tokens(CallKind.AGENT_DISPATCH)
-    critique = ledger.average_tokens(CallKind.CRITIQUE)
-    return int(avg_agents_per_round * agent + critique_fraction * critique)
+    return int(avg_agents_per_round * agent)
 
 
 def _full_cost(policy: VulnBudgetPolicy, round_cost: int) -> int:

@@ -1,10 +1,11 @@
 """VG-8: the read-only oracle re-runs only checks declared read-only."""
 import unittest
 
+from harness.config_model import attach_settings
 from harness.test_default_history_caller import _config as _shipped_config
 from harness.test_evidence_only_verdicts import _HTML, HOST, _Caller, _finding, _page, _serving
 from harness.test_oracle_wiring import (ConfirmingValidator, Harness, _exchange,
-                                        _patch_persistence, _report, run)
+                                        _patch_persistence, _report, _RunCase, run)
 from harness.validators import effects as fx
 from harness.validators.csp_validator import CspValidator
 
@@ -28,29 +29,29 @@ def _confirm(validator, oracle_cfg):
     return report.findings[0]
 
 
-class ReadOnlyOracleTests(unittest.TestCase):
+class ReadOnlyOracleTests(_RunCase, unittest.TestCase):
     _CFG = {"enabled": False, "read_only_default": True, "n_required": 2}
 
     def test_read_only_check_is_reproduced_and_verified(self):
-        v = _ReadOnlyConfirming()
+        v = self.leg(_ReadOnlyConfirming())
         finding = _confirm(v, self._CFG)
         self.assertEqual(v.calls, 3)            # 1 dispatch + n_required (2)
         self.assertEqual(finding.verification_state, "verified")
 
     def test_writing_check_is_never_re_run(self):
-        v = _WritingConfirming()
+        v = self.leg(_WritingConfirming())
         finding = _confirm(v, self._CFG)
         self.assertEqual(v.calls, 1)
         self.assertEqual(finding.verification_state, "candidate")
 
     def test_undeclared_effects_are_never_re_run(self):
-        v = ConfirmingValidator()                # effects not declared
+        v = self.leg(ConfirmingValidator())                # effects not declared
         finding = _confirm(v, self._CFG)
         self.assertEqual(v.calls, 1)
         self.assertEqual(finding.verification_state, "candidate")
 
     def test_mode_off_is_the_old_behaviour(self):
-        v = _ReadOnlyConfirming()
+        v = self.leg(_ReadOnlyConfirming())
         finding = _confirm(v, {"enabled": False, "read_only_default": False})
         self.assertEqual(v.calls, 1)
         self.assertEqual(finding.verification_state, "candidate")
@@ -78,6 +79,7 @@ class ShippedReadOnlyDefaultTests(_Caller, unittest.TestCase):
             o = orch_factory(*args, **kwargs)
             if orch_cfg_edit:
                 orch_cfg_edit(o.config)
+                attach_settings(o, o.config)
             return o
         self._orch = orch
         _reports, _proofs, target = self._dispatch(

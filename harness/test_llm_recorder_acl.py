@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from harness import llm_recorder
 from harness.test_llm_recorder import _RecorderCase
@@ -20,6 +20,22 @@ from harness.test_llm_recorder import _RecorderCase
 
 def _ok(*args, **kwargs):
     return subprocess.CompletedProcess(args[0], 0, "processed 1 file", "")
+
+
+_REAL_RUN = subprocess.run
+
+
+def _icacls(answer):
+    """`subprocess.run` with only the icacls call replaced (a run also reads git's
+    state through it). The mock's `icacls` lists the arguments of those calls."""
+    calls = []
+
+    def run(args, *a, **kw):
+        if args[0] != "icacls":
+            return _REAL_RUN(args, *a, **kw)
+        calls.append(args)
+        return answer(args, *a, **kw)
+    return Mock(side_effect=run, icacls=calls)
 
 
 class RestrictAclHelperTests(unittest.TestCase):
@@ -50,17 +66,17 @@ class RecorderAclCallerTests(_RecorderCase):
     def test_windows_branch_sets_acls_on_the_folder_and_the_new_file(self):
         client, _ = self.client(enabled=True)
         with patch.object(llm_recorder, "_is_windows", return_value=True), \
-                patch("subprocess.run", side_effect=_ok) as run:
+                patch("subprocess.run", _icacls(_ok)) as run:
             self.call(client)
             self.assertEqual(len(self.records()), 1)
-        targets = [c.args[0][1] for c in run.call_args_list]
+        targets = [args[1] for args in run.icacls]
         self.assertEqual(targets, [str(self.dir), str(self.dir / "job-abc123.jsonl")])
 
     def test_an_acl_failure_never_blocks_the_recording(self):
         client, _ = self.client(enabled=True)
         failed = subprocess.CompletedProcess(["icacls"], 1, "", "boom")
         with patch.object(llm_recorder, "_is_windows", return_value=True), \
-                patch("subprocess.run", return_value=failed), \
+                patch("subprocess.run", _icacls(lambda *a, **k: failed)), \
                 self.assertLogs("harness.llm_recorder", "WARNING"):
             result = self.call(client)
             self.assertEqual(len(self.records()), 1)
@@ -68,10 +84,10 @@ class RecorderAclCallerTests(_RecorderCase):
 
     def test_negative_control_off_windows_no_icacls_call(self):
         client, _ = self.client(enabled=True)
-        with patch("subprocess.run", side_effect=_ok) as run:
+        with patch("subprocess.run", _icacls(_ok)) as run:
             self.call(client)
             self.assertEqual(len(self.records()), 1)
-        self.assertEqual(run.call_args_list, [])
+        self.assertEqual(run.icacls, [])
         if os.name != "nt":
             self.assertEqual(self.dir.stat().st_mode & 0o777, 0o700)
 

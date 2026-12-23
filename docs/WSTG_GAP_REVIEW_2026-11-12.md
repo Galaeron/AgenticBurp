@@ -7,7 +7,8 @@ Method: a keyword map over non-test `harness/**/*.py`, then reading module docst
 each candidate site. Keyword hits in agent prompts alone count as **A**, not coverage. The Burp
 extension's executors were checked through `harness/execution_planes.py`; only the Java-only
 capabilities (logout invalidation, workflow boundary replay, reflected-XSS context) change a tier.
-Filed as WG-1..WG-6 in IMPROVEMENT_BACKLOG.md.
+Filed as WG-1..WG-6 in IMPROVEMENT_BACKLOG.md. (`execution_planes.py` was deleted as dead code
+on 2026-12-13; read it from git history at c1d0db35.)
 Status: VERIFIED against code on this date. Detection quality on live targets stays OWNER/LIVE.
 
 Tiers: **V** = a validator leg confirms it with a deterministic oracle. **D** = deterministic
@@ -79,7 +80,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | SESS-03 | Session fixation | V | auth_sequence |
 | SESS-04 | Exposed session variables | A | Tokens in URLs are redacted, never reported |
 | SESS-05 | CSRF | V | `csrf_validator` (catalog says manual; docstring says SESS-09) |
-| SESS-06 | Logout | P | Java plane only: `SessionLifecycleLogic.java` (`execution_planes.py:219`); no Python leg, so no SafetyGate |
+| SESS-06 | Logout | P | Burp plane only: the arm posts the replay, Python judges (`plane_arms.judge_logout_invalidation`); no Python leg, so no SafetyGate |
 | SESS-07 | Session timeout | A | — |
 | SESS-08 | Session puzzling | N | — |
 | SESS-09 | Session hijacking | A | Preconditions only (cookie flags, HSTS) |
@@ -114,7 +115,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CRYP-02 | Padding oracle | N | — |
 | CRYP-03 | Sensitive data over unencrypted channel | A | No mixed-content or http:// form-action check |
 | CRYP-04 | Weak cryptographic primitives | A | `crypto_agent.py:13` calls it a confirmed gap |
-| BUSL-01 | Business data validation | P | Java plane only: `WorkflowReplayLogic.java` numeric boundary differential |
+| BUSL-01 | Business data validation | P | Burp plane `workflow_replay_compare` posts a control + negative-quantity tamper; judged by `plane_arms.judge_workflow_replay` (client_trust quantity rule) |
 | BUSL-02 | Forge requests | V | `client_trust_validator` |
 | BUSL-03 | Integrity checks | A | — |
 | BUSL-04 | Process timing | A | — |

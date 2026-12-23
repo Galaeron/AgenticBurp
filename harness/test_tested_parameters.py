@@ -3,7 +3,7 @@
 The coverage case driver binds a leg's verdict to a parameter case only when the
 leg names exactly that input here. Each leg reports the one input a
 parameter_only finding bound it to, sends to that input alone, and reports
-nothing when it was not bound (the request-level R01 rule then applies).
+nothing when it was not bound (the request-level rule then applies).
 Controls: an unbound run reports nothing, and a bound input the request lacks
 is skipped as untested rather than reported.
 """
@@ -21,6 +21,10 @@ from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, teste
 from harness.validators.open_redirect_validator import OpenRedirectValidator
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.ssrf_validator import SsrfValidator
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test', 'shop.test'])
 
 
 def _finding(cls, name="", location="", only=False):
@@ -29,7 +33,7 @@ def _finding(cls, name="", location="", only=False):
                    parameter_location=location, parameter_only=only)
 
 
-class TestedInputsTests(unittest.TestCase):
+class TestedInputsTests(_RunCase, unittest.TestCase):
     def test_bound_single_target_is_reported_in_case_vocabulary(self):
         f = _finding("ssti", "note", "body_json", only=True)
         self.assertEqual(tested_inputs(f, [("body", "note")]), (("body_json", "note"),))
@@ -45,12 +49,12 @@ class _SafeDriver:
     def __init__(self):
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1500, headers=None):
+    async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
         self.visited.append(url)
         return ExecutionObservation(url=url)
 
 
-class BrowserXssParameterOnlyTests(unittest.TestCase):
+class BrowserXssParameterOnlyTests(_RunCase, unittest.TestCase):
     URL = "https://shop.test/search?q=hello&lang=en"
 
     def setUp(self):
@@ -58,7 +62,7 @@ class BrowserXssParameterOnlyTests(unittest.TestCase):
 
     def _validate(self, finding):
         driver = _SafeDriver()
-        v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
+        v = self.leg(BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver))
         ex = HttpExchange(url=self.URL, method="GET", request_headers={}, request_body="",
                           response_status=200, response_headers={}, response_body="")
         return asyncio.run(v.validate(finding, ex)), driver.visited
@@ -104,13 +108,10 @@ class _FakeCollab:
         return False
 
 
-class SsrfParameterOnlyTests(unittest.TestCase):
+class SsrfParameterOnlyTests(_RunCase, unittest.TestCase):
     def setUp(self):
         # The SSRF sends are mutating POSTs: the gate must allow mutating replay.
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _validate(self, finding):
         bodies = []
@@ -128,7 +129,7 @@ class SsrfParameterOnlyTests(unittest.TestCase):
                           request_headers={"Content-Type": "application/json"},
                           request_body='{"url":"http://example.com","note":"x"}',
                           response_status=200, response_body="{}")
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(), timeout=0.01)
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(), timeout=0.01))
         with patch("httpx.AsyncClient.request", record):
             return asyncio.run(v.validate(finding, ex)), bodies
 
@@ -153,27 +154,25 @@ class SsrfParameterOnlyTests(unittest.TestCase):
         self.assertEqual(bodies, [])
 
 
-class OpenRedirectParameterOnlyTests(unittest.TestCase):
+class OpenRedirectParameterOnlyTests(_RunCase, unittest.TestCase):
     def test_control_bound_input_the_request_lacks_is_untested(self):
         ex = HttpExchange(url="http://t.test/login?next=/home", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="")
-        res = asyncio.run(OpenRedirectValidator(allowed_hosts=["t.test"]).validate(
+        res = asyncio.run(self.leg(OpenRedirectValidator(allowed_hosts=["t.test"])).validate(
             _finding("open_redirect", "zzz", "query", only=True), ex))
         self.assertEqual(res.status, "skipped")
         self.assertEqual(res.control_outcome, NAMED_PARAMETER_UNTESTED)
         self.assertEqual(res.tested_parameters, ())
 
 
-class PathTraversalParameterOnlyTests(unittest.TestCase):
+class PathTraversalParameterOnlyTests(_RunCase, unittest.TestCase):
     """One injection point per dispatch: a bound parameter whatever its shape,
     or (on the path location) the last path segment alone."""
     URL = "http://t.test/files/view?file=report.pdf&lang=en"
 
     def setUp(self):
         global_throttle.configure(0)
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allowed_hosts": ["t.test"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True})
 
     def _validate(self, finding):
         sent = []
@@ -191,7 +190,7 @@ class PathTraversalParameterOnlyTests(unittest.TestCase):
         ex = HttpExchange(url=self.URL, method="GET", request_headers={}, request_body="",
                           response_status=200, response_body="ok")
         with patch("httpx.AsyncClient.request", record):
-            return asyncio.run(PathTraversalValidator(allowed_hosts=["t.test"]).validate(finding, ex)), sent
+            return asyncio.run(self.leg(PathTraversalValidator(allowed_hosts=["t.test"])).validate(finding, ex)), sent
 
     def test_bound_parameter_is_the_only_point_probed(self):
         # `lang` is not file-shaped: a bound dispatch tests it all the same.

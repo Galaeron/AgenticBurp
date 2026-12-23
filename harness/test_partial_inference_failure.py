@@ -55,7 +55,11 @@ class _Model:
 
 
 def _build(per_agent: dict, default=None) -> Orchestrator:
-    orch = Orchestrator(_test_config())
+    cfg = _test_config()
+    # Per-agent routing: the stub answers each specialist's own prompt and the
+    # checks read per-agent report names (families are the shipped default).
+    cfg.setdefault("coordinator", {})["routing_mode"] = "agents"
+    orch = Orchestrator(cfg)
     default = default or _Model()
     orch.ollama = default
     for name, agent in orch.agent_manager.agents.items():

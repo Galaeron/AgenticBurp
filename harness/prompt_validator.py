@@ -225,9 +225,9 @@ class ValidationConfig:
         # method, also a verb in this list) and "token" (an ordinary word
         # for describing a missing-auth-token finding) both occur in the
         # same sentence, four unrelated words apart. That finding text
-        # then feeds into the critique pass's own user prompt (see
-        # orchestrator.py's _critique), so this silently failed critique
-        # -- shipping every finding on the exchange unreviewed -- for
+        # then fed into the (since removed) critique pass's own user prompt,
+        # so this silently failed the critique -- shipping every finding on
+        # the exchange unreviewed -- for
         # exactly the finding category (missing/absent tokens) this
         # harness exists to produce. Same failure shape as the
         # shell-chaining fix above: unbounded intervening text can't
@@ -420,49 +420,9 @@ class PromptValidator:
     def _validate_prompt(self, prompt: str, prompt_type: str) -> str:
         """Internal validation method."""
         self._stats['total_checks'] += 1
-        
-        if prompt is None:
-            self._stats['failed'] += 1
-            raise ValidationError(f"{prompt_type.capitalize()} prompt cannot be None")
-        
-        # Check type
-        if not isinstance(prompt, str):
-            self._stats['failed'] += 1
-            raise ValidationError(f"{prompt_type.capitalize()} prompt must be a string, got {type(prompt).__name__}")
-        
-        # Check encoding
-        if self.config.check_encoding:
-            try:
-                prompt.encode('utf-8')
-            except UnicodeEncodeError as e:
-                self._stats['failed'] += 1
-                raise EncodingValidationError(
-                    f"{prompt_type.capitalize()} prompt contains invalid UTF-8: {e}"
-                )
-        
-        # Check length
-        if self.config.check_length:
-            max_chars = getattr(self.config, f'max_{prompt_type}_prompt_chars', self.config.max_user_prompt_chars)
-            if len(prompt) > max_chars:
-                self._stats['failed'] += 1
-                self._stats['length_violations'] += 1
-                raise LengthValidationError(
-                    f"{prompt_type.capitalize()} prompt length ({len(prompt)}) exceeds maximum ({max_chars})",
-                    len(prompt), max_chars
-                )
-        
-        # Check lines
-        if self.config.check_lines:
-            lines = prompt.split('\n')
-            max_lines = getattr(self.config, f'max_{prompt_type}_prompt_lines', self.config.max_user_prompt_lines)
-            if len(lines) > max_lines:
-                self._stats['failed'] += 1
-                self._stats['length_violations'] += 1
-                raise LengthValidationError(
-                    f"{prompt_type.capitalize()} prompt has too many lines ({len(lines)} > {max_lines})",
-                    len(lines), max_lines
-                )
-        
+        self._check_prompt_value(prompt, prompt_type)
+        self._check_prompt_size(prompt, prompt_type)
+
         # Consecutive-whitespace handling: COLLAPSE, never reject.
         #
         # Found live, and re-confirmed by the 2026-10 review (pt 4): long runs
@@ -486,94 +446,124 @@ class PromptValidator:
         # system prompt.
         if self.config.check_characters:
             prompt = self._collapse_whitespace_runs(prompt)
-        
-        # Check blocked patterns -- USER prompts only, never system prompts.
-        #
-        # Found live, against a real Juice Shop run: this check used to
-        # apply identically to both prompt types, and the shared
-        # _COMMON_RULES boilerplate every one of this project's 36
-        # specialist agents includes in its system prompt contains the
-        # literal text "; so" -- which trips the shell-command-chaining
-        # pattern (`\b(;\s*\w+|...)\b`) below. That pattern (and most of
-        # this checklist -- code execution, file access, network access,
-        # exfiltration) exists to catch an ATTACKER'S content arriving
-        # via untrusted exchange/user data and attempting to steer the
-        # model into unsafe behavior. It has no legitimate purpose
-        # against the system prompt: that text is developer-authored and
-        # trusted, not attacker-influenced, and a defensive system prompt
-        # instructing the model on what NOT to do will routinely contain
-        # exactly the words and punctuation these patterns look for
-        # (mentioning "execute", "rm -rf", or an ordinary semicolon in
-        # ordinary prose) without being any kind of injection attempt.
-        #
-        # Applying this check to the system prompt didn't add security --
-        # threat-model-wise, there is no "attacker" for a hardcoded
-        # string -- it only produced a 100%-reproducible false positive
-        # that silently failed EVERY agent dispatch in this project
-        # before any Ollama call was ever attempted. This was invisible
-        # to this project's own test suite because
-        # test_prompt_validator.py's coverage of validate_system_prompt()
-        # only used a short hand-written example ("You are a helpful
-        # assistant"), never the actual, full _COMMON_RULES text -- the
-        # gap this project's own tests couldn't see is exactly the gap a
-        # live run against a real target exists to close.
-        #
-        # The other structural checks above (length, encoding, line
-        # count, consecutive whitespace) remain applied to BOTH prompt
-        # types -- those guard against a system prompt becoming
-        # malformed or absurdly long (e.g. from a bad config value), which
-        # is a real, symmetric concern regardless of trust level.
+
+        # Blocked patterns are checked in USER prompts only (see _observe_patterns).
         if self.config.check_patterns and prompt_type == "user":
-            for compiled_pattern, original_pattern in self._compile_patterns():
-                match = compiled_pattern.search(prompt)
-                if match:
-                    matched_text = match.group(0)[:100]  # Truncate for logging
-                    self._stats['blocked_patterns'] += 1
-                    # Weakness #1: DETECT + count for observability, but do NOT skip
-                    # the analysis of captured evidence unless hard-blocking is
-                    # explicitly enabled. The captured exchange IS the thing under
-                    # test; a malicious-looking string in it is a finding to analyze,
-                    # not permission to silently drop the exchange.
-                    if self.config.block_user_patterns:
-                        self._stats['failed'] += 1
-                        log.warning(
-                            "Blocked pattern detected in %s prompt: %s (matched: %s)",
-                            prompt_type, original_pattern[:50], matched_text
-                        )
-                        raise PatternValidationError(
-                            f"Blocked pattern detected in {prompt_type} prompt",
-                            original_pattern,
-                            matched_text
-                        )
-                    log.info(
-                        "Injection-shaped pattern OBSERVED in user prompt (analyzed as evidence, "
-                        "not blocked): %s (matched: %s)", original_pattern[:50], matched_text
-                    )
-                    break  # one observation is enough; keep analyzing the evidence
+            self._observe_patterns(prompt, prompt_type)
 
         self._stats['passed'] += 1
         return prompt
-    
-    def sanitize_for_logging(self, prompt: str, max_length: int = 200) -> str:
-        """Sanitize a prompt for safe logging."""
+
+    def _check_prompt_value(self, prompt, prompt_type: str) -> None:
+        """Refuse a prompt that is None, not a string, or (when checked) not UTF-8."""
+        if prompt is None:
+            self._stats['failed'] += 1
+            raise ValidationError(f"{prompt_type.capitalize()} prompt cannot be None")
+
+        # Check type
         if not isinstance(prompt, str):
-            return f"<{type(prompt).__name__}>"
-        
-        # Truncate
-        if len(prompt) > max_length:
-            prompt = prompt[:max_length] + "..."
-        
-        # Remove potentially sensitive patterns
-        sensitive_patterns = [
-            r'\b(password|secret|token|key|credential|api_key|auth|bearer)\s*[=:]\s*[^\s]+',
-            r'[0-9]{16,}',  # Credit card-like numbers
-            r'\b(http|https)://[^\s]+',  # URLs
-        ]
-        
-        for pattern in sensitive_patterns:
-            prompt = re.sub(pattern, "[REDACTED]", prompt, flags=re.IGNORECASE)
-        
-        return prompt
+            self._stats['failed'] += 1
+            raise ValidationError(f"{prompt_type.capitalize()} prompt must be a string, got {type(prompt).__name__}")
+
+        # Check encoding
+        if self.config.check_encoding:
+            try:
+                prompt.encode('utf-8')
+            except UnicodeEncodeError as e:
+                self._stats['failed'] += 1
+                raise EncodingValidationError(
+                    f"{prompt_type.capitalize()} prompt contains invalid UTF-8: {e}"
+                )
+
+    def _check_prompt_size(self, prompt: str, prompt_type: str) -> None:
+        """Refuse a prompt over its type's character or line limit (when checked)."""
+        # Check length
+        if self.config.check_length:
+            max_chars = getattr(self.config, f'max_{prompt_type}_prompt_chars', self.config.max_user_prompt_chars)
+            if len(prompt) > max_chars:
+                self._stats['failed'] += 1
+                self._stats['length_violations'] += 1
+                raise LengthValidationError(
+                    f"{prompt_type.capitalize()} prompt length ({len(prompt)}) exceeds maximum ({max_chars})",
+                    len(prompt), max_chars
+                )
+
+        # Check lines
+        if self.config.check_lines:
+            lines = prompt.split('\n')
+            max_lines = getattr(self.config, f'max_{prompt_type}_prompt_lines', self.config.max_user_prompt_lines)
+            if len(lines) > max_lines:
+                self._stats['failed'] += 1
+                self._stats['length_violations'] += 1
+                raise LengthValidationError(
+                    f"{prompt_type.capitalize()} prompt has too many lines ({len(lines)} > {max_lines})",
+                    len(lines), max_lines
+                )
+
+    def _observe_patterns(self, prompt: str, prompt_type: str) -> None:
+        """Check the blocked patterns in a USER prompt: count and log the first match,
+        and raise only when hard-blocking is enabled.
+
+        Found live, against a real Juice Shop run: this check used to
+        apply identically to both prompt types, and the shared
+        common-rules boilerplate every one of this project's 36
+        specialist agents includes in its system prompt contains the
+        literal text "; so" -- which trips the shell-command-chaining
+        pattern (`\\b(;\\s*\\w+|...)\\b`). That pattern (and most of
+        this checklist -- code execution, file access, network access,
+        exfiltration) exists to catch an ATTACKER'S content arriving
+        via untrusted exchange/user data and attempting to steer the
+        model into unsafe behavior. It has no legitimate purpose
+        against the system prompt: that text is developer-authored and
+        trusted, not attacker-influenced, and a defensive system prompt
+        instructing the model on what NOT to do will routinely contain
+        exactly the words and punctuation these patterns look for
+        (mentioning "execute", "rm -rf", or an ordinary semicolon in
+        ordinary prose) without being any kind of injection attempt.
+
+        Applying this check to the system prompt didn't add security --
+        threat-model-wise, there is no "attacker" for a hardcoded
+        string -- it only produced a 100%-reproducible false positive
+        that silently failed EVERY agent dispatch in this project
+        before any Ollama call was ever attempted. This was invisible
+        to this project's own test suite because
+        test_prompt_validator.py's coverage of validate_system_prompt()
+        only used a short hand-written example ("You are a helpful
+        assistant"), never the actual, full common-rules text -- the
+        gap this project's own tests couldn't see is exactly the gap a
+        live run against a real target exists to close.
+
+        The other structural checks (length, encoding, line
+        count, consecutive whitespace) remain applied to BOTH prompt
+        types -- those guard against a system prompt becoming
+        malformed or absurdly long (e.g. from a bad config value), which
+        is a real, symmetric concern regardless of trust level."""
+        for compiled_pattern, original_pattern in self._compile_patterns():
+            match = compiled_pattern.search(prompt)
+            if match:
+                matched_text = match.group(0)[:100]  # Truncate for logging
+                self._stats['blocked_patterns'] += 1
+                # Weakness #1: DETECT + count for observability, but do NOT skip
+                # the analysis of captured evidence unless hard-blocking is
+                # explicitly enabled. The captured exchange IS the thing under
+                # test; a malicious-looking string in it is a finding to analyze,
+                # not permission to silently drop the exchange.
+                if self.config.block_user_patterns:
+                    self._stats['failed'] += 1
+                    log.warning(
+                        "Blocked pattern detected in %s prompt: %s (matched: %s)",
+                        prompt_type, original_pattern[:50], matched_text
+                    )
+                    raise PatternValidationError(
+                        f"Blocked pattern detected in {prompt_type} prompt",
+                        original_pattern,
+                        matched_text
+                    )
+                log.info(
+                    "Injection-shaped pattern OBSERVED in user prompt (analyzed as evidence, "
+                    "not blocked): %s (matched: %s)", original_pattern[:50], matched_text
+                )
+                break  # one observation is enough; keep analyzing the evidence
     
     def get_stats(self) -> dict:
         """Get validation statistics."""
@@ -607,12 +597,6 @@ def get_validator() -> PromptValidator:
     return _default_validator
 
 
-def set_default_validator(validator: PromptValidator) -> None:
-    """Set the default prompt validator instance."""
-    global _default_validator
-    _default_validator = validator
-
-
 # =============================================================================
 # Convenience Functions
 # =============================================================================
@@ -636,129 +620,3 @@ def validate_prompts(system_prompt: str, user_prompt: str) -> tuple[str, str]:
 # HTTP-Specific Validation
 # =============================================================================
 
-class HttpPromptValidator:
-    """
-    Specialized validator for HTTP request/response data.
-    
-    This validator handles the specific patterns found in HTTP exchanges
-    and provides additional validation for headers, URLs, and body content.
-    """
-    
-    def __init__(self, config: ValidationConfig = None):
-        self.validator = PromptValidator(config)
-        self._http_patterns = [
-            # Block dangerous HTTP methods
-            (re.compile(r'\b(TRACE|TRACK|CONNECT|DEBUG)\b', re.IGNORECASE), "dangerous_http_method"),
-            
-            # Block internal/private IPs in URLs
-            (re.compile(r'\b(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)\d+\.\d+\b'), "private_ip"),
-            (re.compile(r'\b169\.254\.\d+\.\d+\b'), "link_local"),
-            (re.compile(r'\b127\.\d+\.\d+\.\d+\b'), "loopback"),
-            (re.compile(r'\b(localhost|localhost\.localdomain|\.local|\.internal|\.private)\b', re.IGNORECASE), "localhost"),
-            
-            # Block sensitive headers
-            (re.compile(r'\b(Authorization|Cookie|Set-Cookie|Proxy-Authorization|WWW-Authenticate)\s*[::]\s*[^\s]+', re.IGNORECASE), "sensitive_header"),
-            
-            # Block sensitive header values
-            (re.compile(r'\b(Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+)\b'), "bearer_token"),
-            (re.compile(r'\b(Basic\s+[A-Za-z0-9+/=]+)\b'), "basic_auth"),
-        ]
-    
-    def validate_exchange(self, url: str, method: str, headers: dict, body: str) -> tuple[str, str, dict, str]:
-        """Validate HTTP exchange data before including in prompts."""
-        # Validate URL
-        validated_url = self._validate_url(url)
-        
-        # Validate method
-        validated_method = self._validate_method(method)
-        
-        # Validate headers
-        validated_headers = self._validate_headers(headers)
-        
-        # Validate body
-        validated_body = self._validate_body(body)
-        
-        return validated_url, validated_method, validated_headers, validated_body
-    
-    def _validate_url(self, url: str) -> str:
-        """Validate URL for inclusion in prompts."""
-        if not url:
-            return url
-        
-        for pattern, name in self._http_patterns:
-            if pattern.search(url):
-                log.warning("Blocked pattern in URL: %s", name)
-                raise PatternValidationError(
-                    f"Blocked pattern in URL: {name}",
-                    pattern.pattern,
-                    url[:100]
-                )
-        
-        return url
-    
-    def _validate_method(self, method: str) -> str:
-        """Validate HTTP method."""
-        if not method:
-            return method
-        
-        # Check for dangerous methods
-        dangerous_methods = {'TRACE', 'TRACK', 'CONNECT', 'DEBUG'}
-        if method.upper() in dangerous_methods:
-            raise PatternValidationError(
-                f"Dangerous HTTP method: {method}",
-                method,
-                method
-            )
-        
-        return method
-    
-    def _validate_headers(self, headers: dict) -> dict:
-        """Validate HTTP headers."""
-        if not headers:
-            return headers
-        
-        validated = {}
-        sensitive_headers = {
-            'authorization', 'cookie', 'set-cookie', 'proxy-authorization',
-            'www-authenticate', 'x-api-key', 'x-auth-token', 'x-access-token'
-        }
-        
-        for key, value in headers.items():
-            # Check header name
-            for pattern, name in self._http_patterns:
-                if pattern.search(key):
-                    log.warning("Blocked pattern in header name: %s", name)
-                    raise PatternValidationError(
-                        f"Blocked pattern in header name: {name}",
-                        pattern.pattern,
-                        key
-                    )
-            
-            # Redact sensitive header values
-            if key.lower() in sensitive_headers:
-                validated[key] = "[REDACTED]"
-            else:
-                validated[key] = value
-        
-        return validated
-    
-    def _validate_body(self, body: str) -> str:
-        """Validate HTTP body."""
-        if not body:
-            return body
-        
-        # Check body length
-        if len(body) > self.validator.config.max_user_prompt_chars:
-            # Truncate body for inclusion in prompts
-            body = body[:self.validator.config.max_user_prompt_chars] + "...[TRUNCATED]"
-        
-        # Check for sensitive data in body
-        sensitive_patterns = [
-            r'\b(password|secret|token|key|credential|api_key)\s*["\']?\s*[=:]\s*["\']?[^\s"\'<>]+',
-            r'\b(access_token|refresh_token|id_token|session_id|csrf_token)\s*[=:]\s*[^\s]+',
-        ]
-        
-        for pattern in sensitive_patterns:
-            body = re.sub(pattern, lambda m: f"{m.group(1)}: [REDACTED]", body, flags=re.IGNORECASE)
-        
-        return body

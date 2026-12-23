@@ -273,9 +273,13 @@ class OracleRegistry:
         n_required: int = 3,
         negative_control_builders: dict[str, NegativeControlBuilder] | None = None,
         self_controlling_validators: frozenset[str] | None = None,
+        run_context=None,
     ):
+        """`run_context`: the run the confirming check ran in. An active leg sends only
+        through a run, so without it every re-run of one is a skip."""
         from harness import negative_controls
         self._registry = validator_registry
+        self._run_context = run_context
         self.n_required = int(n_required)
         self._builders = (negative_control_builders
                           if negative_control_builders is not None
@@ -303,13 +307,15 @@ class OracleRegistry:
         sending any new requests, even when `oracle.enabled` is False.
         `read_only=True` (VG-8) restricts to validators whose declared effects are
         a non-empty subset of READ_ONLY_EFFECTS; undeclared ones are skipped."""
-        candidates = self._registry.for_finding(finding, exchange)
+        candidates = self._registry.for_finding(finding, exchange, run_context=self._run_context)
+        if self._run_context is not None:
+            candidates = self._registry.bind_run_context(candidates, self._run_context)
         for validator in candidates:
             if passive_only and getattr(validator, "active", True):
                 continue  # skip validators that send traffic when passive_only
             if read_only:
                 from harness.validators.effects import READ_ONLY_EFFECTS
-                effects = getattr(validator, "effects", frozenset())
+                effects: frozenset = getattr(validator, "effects", frozenset())
                 if not effects or not set(effects) <= READ_ONLY_EFFECTS:
                     continue  # VG-8: undeclared, or may write/burst/call back/drive a tool
             name = getattr(validator, "name", "")

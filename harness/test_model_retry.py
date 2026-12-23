@@ -17,6 +17,7 @@ IN-PROCESS and asserts the same check now FAILS.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import unittest
 from pathlib import Path
@@ -27,6 +28,7 @@ import httpx
 import yaml
 
 from harness import active_verification
+from harness import cancel_guard
 from harness import circuit_breaker as cb
 from harness import ollama_client as oc
 from harness import store
@@ -36,6 +38,7 @@ from harness.circuit_breaker import (
 from harness.ollama_client import (
     OllamaClient, OllamaError, OllamaInvalidJSONError, OllamaModelNotFoundError, OllamaTransientError,
 )
+from harness.config_model import attach_settings, build_config
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _WORKTREE = Path(__file__).resolve().parent.parent
@@ -56,7 +59,7 @@ class Wire:
         self.preflight = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        # TOK-4: the context-window preflight (GET /api/ps, POST /api/show) is not a
+        # The context-window preflight (GET /api/ps, POST /api/show) is not a
         # model call. It is answered as "not loaded, size unknown" and consumes no
         # step, so each scripted step still answers the chat call it was written for.
         if request.url.path == "/api/ps":
@@ -129,7 +132,7 @@ class RetryTestBase(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def breaker() -> OllamaCircuitBreaker:
-        return cb.current_ollama_breaker("ollama")
+        return cb.ollama_breaker_for(None, "ollama")
 
     async def call(self, client):
         return await client.chat_json("m", "system text", "user text")
@@ -442,8 +445,17 @@ class TransientRetryTests(RetryTestBase):
     async def test_a_cancel_racing_the_failure_blocks_the_retry(self):
         await self._check_pending_cancellation_blocks_the_retry()
 
-    async def test_control_retry_gate_that_ignores_cancellation_is_caught(self):
+    async def test_the_cancel_guard_alone_also_blocks_the_retry(self):
+        # A second line: the cancel that lands during the call is raised
+        # when the call returns, so even a retry gate that ignored it retries nothing.
         with patch.object(oc, "_cancellation_requested", lambda: False):
+            await self._check_pending_cancellation_blocks_the_retry()
+
+    async def test_control_retry_gate_that_ignores_cancellation_is_caught(self):
+        # cancel_guard would also raise this cancel at the end of the call;
+        # switch it off so the control checks the retry gate alone.
+        with patch.object(oc, "_cancellation_requested", lambda: False), \
+                patch.object(cancel_guard, "keep_cancel", contextlib.nullcontext):
             with self.assertRaises(AssertionError):
                 await self._check_pending_cancellation_blocks_the_retry()
 
@@ -610,54 +622,6 @@ class FailureRateThroughTheClientTests(RetryTestBase):
 
 
 # --------------------------------------------------------------------------
-# 3. Critique stage inherits the client retry (no second retry layer)
-# --------------------------------------------------------------------------
-class CritiqueUsesClientRetryTests(RetryTestBase):
-    REVIEWS = {"reviews": [{"index": 0, "verdict": "survived", "note": "n", "adjusted_confidence": 0.6}]}
-
-    async def _critique(self, wire, **client_kwargs):
-        from harness.effort import BudgetMode, EffortBudget
-        from harness.models import AgentReport, Finding, HttpExchange
-        from harness.test_remediation_inference_budget import manager_for, pipeline_for
-        client = self.client(wire, **client_kwargs)
-        pipeline = pipeline_for(manager_for(client), EffortBudget(BudgetMode.HARD), client)
-        pipeline.config.update({"critique": {"enabled": True}, "coordinator": {"model": "synthetic-model"}})
-        finding = Finding(vulnerability_class="cors", confidence=0.6, summary="ordinary header observation",
-                          evidence="header exists", suggested_test="analyst review", basis="observed")
-        report = AgentReport(agent="cors", model="synthetic-model", findings=[finding])
-        outcome, reviewed, rejected = await pipeline._critique(
-            HttpExchange(url="https://ordinary.invalid/status", method="GET"), [report])
-        return client, outcome, reviewed, finding
-
-    async def _check_one_500_does_not_ship_findings_unreviewed(self):
-        wire = Wire(500, self.REVIEWS)
-        client, outcome, reviewed, finding = await self._critique(wire)
-        self.assertEqual(outcome.status, "completed")
-        self.assertEqual(reviewed, 1)
-        self.assertEqual(finding.review_verdict, "survived")
-        self.assertEqual(wire.calls, 2, "one retry from the client; no second layer in the pipeline")
-        self.assertEqual((client.model_retry_count, client.model_retry_recovered_count), (1, 1))
-
-    async def test_critique_500_is_retried_once_and_the_findings_are_reviewed(self):
-        await self._check_one_500_does_not_ship_findings_unreviewed()
-
-    async def test_control_without_the_client_retry_the_critique_ships_unreviewed(self):
-        with patch.object(OllamaClient, "_may_retry", lambda self, done: False):
-            with self.assertRaises(AssertionError):
-                await self._check_one_500_does_not_ship_findings_unreviewed()
-        # ...and what that failure looks like at the pipeline (the measured symptom):
-        wire = Wire(500, self.REVIEWS)
-        _, outcome, reviewed, finding = await self._critique(wire, transient_retries=0)
-        self.assertEqual((outcome.status, reviewed, wire.calls), ("failed", 0, 1))
-        self.assertIsNone(getattr(finding, "review_verdict", None))
-
-    async def test_persistent_critique_failure_is_bounded_and_still_reported_failed(self):
-        wire = Wire(500)
-        client, outcome, reviewed, _ = await self._critique(wire)
-        self.assertEqual((outcome.status, reviewed, wire.calls), ("failed", 0, 3))
-
-
-# --------------------------------------------------------------------------
 # Config wiring: ollama.transient_retries reaches the clients
 # --------------------------------------------------------------------------
 class TransientRetriesConfigTests(unittest.TestCase):
@@ -697,7 +661,7 @@ class TransientRetriesConfigTests(unittest.TestCase):
             ollama = {"base_url": "http://fake-ollama:11434"}
             if value is not None:
                 ollama["transient_retries"] = value
-            pipeline = AnalysisPipeline(None, None, None, {"ollama": ollama, "critique": {"enabled": False}})
+            pipeline = AnalysisPipeline(None, None, None, {"ollama": ollama})
             self.assertEqual(pipeline.ollama_client.transient_retries, expected)
 
 
@@ -735,6 +699,8 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
         return row, submission
 
     async def _escalate(self, **kwargs):
+        if isinstance(kwargs.get("config"), dict):  # the typed settings
+            kwargs["config"] = build_config(kwargs["config"]).typed
         row, submission = await self._lineage_at_escalation()
         client = AsyncMock()
         client.chat_json.return_value = {"payload": "<svg/onload=__CANARY__>", "rationale": "r"}
@@ -771,7 +737,7 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.models_used(client), ["explicit-z"])
 
     async def _check_no_model_skips_the_escalation(self):
-        for config in (None, {}, {"coordinator": {"model": ""}}):
+        for config in (None, {"coordinator": {"model": ""}}):
             self._fresh_db()
             with self.assertLogs("harness.active_verification", level="WARNING") as logs:
                 step, client = await self._escalate(config=config)
@@ -791,8 +757,9 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
 
 
 class EscalationModelThroughTheServerTests(unittest.TestCase):
-    """/validation-results must hand decide_next_step the live config, or the
-    escalation would now be skipped in production."""
+    """The plane result routes (/validation-results and, for a capability judged
+    from observations, /test-plans/{id}/observations) must hand decide_next_step
+    the live config, or the escalation would now be skipped in production."""
 
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -804,7 +771,7 @@ class EscalationModelThroughTheServerTests(unittest.TestCase):
         self.client.headers.update(fixture.auth)
         self.chat = AsyncMock(return_value={"payload": "<svg/onload=__CANARY__>", "rationale": "r"})
         self.server.orchestrator.ollama = SimpleNamespace(chat_json=self.chat)
-        self.server.orchestrator.config = {"coordinator": {"model": "qwen-selected:7b"}}
+        attach_settings(self.server.orchestrator, {"coordinator": {"model": "qwen-selected:7b"}})
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=False)
 
     def _walk_a_lineage_to_escalation(self):
@@ -813,15 +780,18 @@ class EscalationModelThroughTheServerTests(unittest.TestCase):
         store.persist_retry_plan(plan)
         plan_id, body = plan.id, None
         for _ in range(3):  # 2 curated retries, then the escalation
-            # ARC-4: each run of a plan (the retries are new plans) is dispatched first.
+            # Each run of a plan (the retries are new plans) is dispatched first.
             dispatch = self.client.post(f"/test-plans/{plan_id}/dispatch",
                                         json={"source_exchange_hash": "hash-abc"})
             self.assertEqual(dispatch.status_code, 200, dispatch.text)
-            reply = self.client.post("/validation-results", json={
-                "plan_id": plan_id, "status": "not_confirmed", "confirmed": False,
+            # An XSS verdict is judged from observations (no reflection: rejected);
+            # both plane routes record through the same path that decides the next step.
+            reply = self.client.post(f"/test-plans/{plan_id}/observations", json={
                 "executor": "burp:reflection_context_validation",
-                "source_exchange_hash": "hash-abc", "context_tags": [],
-                "dispatch_nonce": dispatch.json()["dispatch_nonce"]})
+                "source_exchange_hash": "hash-abc",
+                "dispatch_nonce": dispatch.json()["dispatch_nonce"],
+                "xss": {"probes": [{"parameter": "q", "template": "<b>__C__</b>", "canary": "zq81ab7c",
+                                    "response_received": True}]}})
             self.assertEqual(reply.status_code, 200, reply.text)
             body = reply.json()
             self.assertIn("next_plan", body, body)

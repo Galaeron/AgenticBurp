@@ -1,4 +1,4 @@
-"""T05/R26 regressions: concrete per-input/per-state coverage CASE keys.
+"""Regressions: concrete per-input/per-state coverage CASE keys.
 
 These exercise the child-case layer added to `coverage_model`:
 
@@ -10,7 +10,7 @@ These exercise the child-case layer added to `coverage_model`:
   * the new blocked/inconclusive/controlled-negative semantics, and that an old
     `not_detected` is never re-read as a controlled negative;
   * additive serialization (an old matrix with no `cases` key still loads);
-  * 1:1 alignment with evidence.TestCaseRef so a case id flows to a T01 proof.
+  * 1:1 alignment with evidence.TestCaseRef so a case id flows to a proof.
 
 The handoff's explicit test list is annotated inline.
 """
@@ -43,7 +43,7 @@ class CaseKeyTests(unittest.TestCase):
         self.assertEqual(CaseKey("query", "id", 1).case_parameter_name(), "id[occ:1]")
 
     def test_occurrence_encoding_does_not_collide_with_literal_bracket_name(self):
-        # R07: occurrence 1 of `id` must not equal occurrence 0 of a literal `id[1]`.
+        # Occurrence 1 of `id` must not equal occurrence 0 of a literal `id[1]`.
         self.assertNotEqual(CaseKey("query", "id", 1).case_parameter_name(),
                             CaseKey("query", "id[1]", 0).case_parameter_name())
 
@@ -177,7 +177,7 @@ class AggregationTests(unittest.TestCase):
         self.assertEqual(m.get(*self.KEY).status, CellStatus.PENDING)
 
     def test_negative_plus_error_child_is_not_completion(self):
-        # R06: a controlled-negative sibling next to an errored one must NOT read as
+        # A controlled-negative sibling next to an errored one must NOT read as
         # "all tested" -- the unresolved error forbids a completion claim.
         m, by_name = self._matrix_with_two_query_cases()
         m.record_case(*self.KEY, by_name["search"], status=CellStatus.CONTROLLED_NEGATIVE, reason="held")
@@ -233,7 +233,7 @@ class BudgetTests(unittest.TestCase):
     KEY = ("user", "POST /api/x", "WSTG-INJT-05")
 
     def test_budget_exhausted_cases_visible_not_tested(self):
-        # handoff: "skipped-required cases"; T05: budget-exhausted stays visible
+        # handoff: "skipped-required cases"; budget-exhausted stays visible
         m = CoverageMatrix()
         cases = derive_input_cases(query="a=1&b=2&c=3")
         res = m.expand_cases(*self.KEY, cases, budget_remaining=1)
@@ -322,7 +322,7 @@ class SerializationTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
-# Alignment with evidence.TestCaseRef (the T01 proof identity)
+# Alignment with evidence.TestCaseRef (the proof identity)
 # --------------------------------------------------------------------------- #
 
 class TestCaseRefAlignmentTests(unittest.TestCase):

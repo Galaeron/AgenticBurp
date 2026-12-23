@@ -109,10 +109,8 @@ class AdaptiveResendTests(unittest.TestCase):
                                if method == "POST" else {})
             transport = ctx.executor()
             if unpaced:
-                with global_throttle.unpaced():
-                    out = await transport.execute(req, capability=capability)
-            else:
-                out = await transport.execute(req, capability=capability)
+                ctx.pacing_exempt = True
+            out = await transport.execute(req, capability=capability)
             sent = transport.sent_count
             await ctx.aclose()
             return out, sent

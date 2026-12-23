@@ -3,7 +3,7 @@ runner. The pure form-parsing/credential-mapping step is tested directly so the
 authenticated-surface wiring (login-gated labs: IDOR, JWT, 2FA, uploads) has a
 caller-independent regression, including CSRF-token preservation.
 
-Also covers LB-3: a bounded cold-login retry/warmup in ``_authenticate`` (a
+Also covers a bounded cold-login retry/warmup in ``_authenticate`` (a
 freshly-launched instance can intermittently drop the very first request), and
 the ``_auth_info`` degraded marker that stops a dropped authenticated role
 from silently passing a run off as anonymous."""
@@ -116,7 +116,7 @@ def _mock_transport(get_fail_count: int, post_fail_count: int = 0,
 
 
 class AuthenticateRetryTests(unittest.IsolatedAsyncioTestCase):
-    """LB-3: a transport that fails the first GET then succeeds proves
+    """A transport that fails the first GET then succeeds proves
     _authenticate retries and ultimately returns ok=True."""
 
     async def test_retries_cold_first_get_then_succeeds(self):
@@ -174,7 +174,7 @@ class AuthenticateRetryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AuthInfoDegradedTests(unittest.TestCase):
-    """LB-3: auth REQUESTED but never established must be marked degraded
+    """Auth REQUESTED but never established must be marked degraded
     (fail-loud) in the artifact's auth block, with negative controls proving
     an established or a never-requested run is NOT marked degraded."""
 

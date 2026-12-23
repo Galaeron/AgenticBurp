@@ -19,6 +19,11 @@ from harness.principals import AuthzDecision, OwnershipFact, Principal
 from harness.self_ownership import SelfOwnership, enabled
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.validators.idor_read_validator import IdorReadValidator
+from harness.testing_fixtures.fake_run import enclosed_case, register_identities, use_policy
+from harness.config_model import attach_settings
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 APP = "http://t.test"
 ALICE, BOB = "captured:" + "aa" * 32, "captured:" + "bb" * 32   # credential aliases
@@ -54,7 +59,7 @@ def _alias(pid):
     return Principal(id=pid, provisional=True)
 
 
-class SelfOwnershipStoreTests(unittest.TestCase):
+class SelfOwnershipStoreTests(_RunCase, unittest.TestCase):
     def test_other_account_reading_alice_objects_is_unauthorized(self):
         so = _observed()
         for path in ("/rest/basket/6", "/api/tickets/7", "/api/Users/21"):
@@ -102,11 +107,14 @@ class SelfOwnershipStoreTests(unittest.TestCase):
 
     def test_config_key_absent_is_off(self):
         self.assertFalse(enabled({}))
-        self.assertFalse(enabled({"authz": {"self_observed_ownership": "yes"}}))
+        # A quoted value used to read as off silently; the typed config refuses it.
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            enabled({"authz": {"self_observed_ownership": "yes"}})
         self.assertTrue(enabled({"authz": {"self_observed_ownership": True}}))
 
 
-class AgentRouteClassificationTests(unittest.TestCase):
+class AgentRouteClassificationTests(_RunCase, unittest.TestCase):
     """GET /api/cards/mine is unknown to the deterministic rules. The agent may say
     which pointer names the caller's own object; the harness checks it against what
     alice and bob were actually served."""
@@ -174,7 +182,7 @@ class AgentRouteClassificationTests(unittest.TestCase):
         self.assertEqual((recorded, seen), ([], []))
 
 
-class AnalyzeHookTests(unittest.TestCase):
+class AnalyzeHookTests(_RunCase, unittest.TestCase):
     """The analyse path records captures and asks the local agent model, through the
     run's Ollama client, once two principals were served an unknown route."""
 
@@ -193,7 +201,7 @@ class AnalyzeHookTests(unittest.TestCase):
         ctx.self_ownership.persist = False
         ctx.sessions.register("a", ALICE, {"Authorization": "Bearer a"}, allowed_origins=[APP])
         ctx.sessions.register("b", BOB, {"Authorization": "Bearer b"}, allowed_origins=[APP])
-        me = SimpleNamespace(config=config, ollama=Ollama())
+        me = attach_settings(SimpleNamespace(ollama=Ollama()), config)
         for token, card in (("a", 101), ("b", 102)):
             ex = HttpExchange(url=f"{APP}/api/cards/mine", method="GET",
                               request_headers={"Authorization": f"Bearer {token}"}, response_status=200,
@@ -207,12 +215,12 @@ class AnalyzeHookTests(unittest.TestCase):
         self.assertIsNotNone(so.fact_for(APP + "/api/cards/101"))
 
     def test_no_local_model_means_no_agent_call(self):
-        so, calls = self._run({})
+        so, calls = self._run({"agent_defaults": {"model": ""}})  # unset = config.yaml's model
         self.assertEqual(calls, [])
         self.assertIsNone(so.fact_for(APP + "/api/cards/101"))
 
 
-class LedgerPriorityTests(unittest.TestCase):
+class LedgerPriorityTests(_RunCase, unittest.TestCase):
     def test_self_observed_answers_only_when_nothing_is_declared(self):
         led = _ledger(_observed())
         self.assertEqual(led.authorization_source(_alias(BOB), _ref("/api/tickets/7"))[:2],
@@ -242,15 +250,11 @@ class _R:
         self.status_code, self.text, self.headers = status, text, headers or {}
 
 
-class IdorReadConsumesSelfOwnershipTests(unittest.TestCase):
+class IdorReadConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
     """bob's capture reads his basket 7; the neighbour 6 is alice's (self-observed)."""
 
     def setUp(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True})
 
     def _run(self, ledger, *, anon_served=False):
         bodies = {"6": "basket of alice: apple juice x2 " + "a" * 40,
@@ -264,7 +268,11 @@ class IdorReadConsumesSelfOwnershipTests(unittest.TestCase):
 
         ex = HttpExchange(url=f"{APP}/rest/basket/7", method="GET",
                           request_headers={"Authorization": "Bearer bob"}, response_status=200)
-        v = IdorReadValidator(allowed_hosts=["t.test"], ownership=ledger)
+        v = self.leg(IdorReadValidator(allowed_hosts=["t.test"], ownership=ledger))
+        # The capture's credentials travel only under a run
+        # session; the engagement registers it as "captured" (_bind_captured_session).
+        v.run_context.sessions.register("captured", BOB, {"Authorization": "Bearer bob"},
+                                        allowed_origins=[APP], name="captured")
         with patch("httpx.AsyncClient.request", app), \
                 patch("harness.store.captured_principal_id", return_value=BOB):
             return asyncio.run(v.validate(_finding(), ex))
@@ -292,7 +300,7 @@ class IdorReadConsumesSelfOwnershipTests(unittest.TestCase):
         self.assertNotEqual(r.status, "confirmed")
 
 
-class CrossIdentityConsumesSelfOwnershipTests(unittest.TestCase):
+class CrossIdentityConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
     """alice's capture reads her ticket 7; bob (a registered identity known only by
     a credential alias) replays it."""
 
@@ -305,14 +313,15 @@ class CrossIdentityConsumesSelfOwnershipTests(unittest.TestCase):
 
     def _run(self, ledger, *, anon_served=False):
         class V(CrossIdentityValidator):
-            async def _probe(self, url, headers):
+            async def _probe(self, url, headers, session_ref=None):
                 if headers.get("Authorization") == "Bearer bob" or anon_served:
                     return identity_compare.Probe(200, "ALICE-TICKET-7-PRIVATE-NOTES-12345")
                 return identity_compare.Probe(403, "Forbidden")
         ex = HttpExchange(url=f"{APP}/api/tickets/7", method="GET", request_headers={},
                           response_status=200, response_body="ALICE-TICKET-7-PRIVATE-NOTES-12345")
-        return asyncio.run(V(allowed_hosts=["t.test"], ownership=ledger).validate(
-            _finding("insecure_direct_object_reference"), ex))
+        v = self.leg(V(allowed_hosts=["t.test"], ownership=ledger))
+        register_identities(v.run_context, ex.url)   # as the engagement does
+        return asyncio.run(v.validate(_finding("insecure_direct_object_reference"), ex))
 
     def test_bob_reading_alices_self_observed_object_confirms(self):
         r = self._run(_ledger(_observed()))
@@ -335,8 +344,8 @@ class CrossIdentityConsumesSelfOwnershipTests(unittest.TestCase):
 
 
 
-class ClassifierPayloadFitTests(unittest.TestCase):
-    """TOK-7: the route classifier's input is cut structurally to its cap, so the
+class ClassifierPayloadFitTests(_RunCase, unittest.TestCase):
+    """The route classifier's input is cut structurally to its cap, so the
     model always receives a complete JSON document."""
 
     @staticmethod

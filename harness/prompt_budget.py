@@ -1,4 +1,4 @@
-"""Fit specialist-agent and critique prompts to the model's context window.
+"""Fit specialist-agent prompts to the model's context window.
 
 Measured motivation (r3, job 0574e29a0799, gemma4:latest at `ollama.num_ctx` 4096):
 capture review sent 2,391 prompts whose system part was 6-10.6k characters and
@@ -9,7 +9,7 @@ prompt that only just fits leaves no room for the answer.
 
 `from_config` derives a budget from the configured context: `ollama.num_ctx` when
 set, else `prompt_budget.model_context_tokens`, minus `prompt_budget.answer_tokens`
-for the answer. TOK-4: agents and the critique use `for_run`, a DiscoveredBudget
+for the answer. Agents use `for_run`, a DiscoveredBudget
 resolved before each prompt against the window the model's server reports
 (llama-server GET /props n_ctx, Ollama GET /api/ps, POST /api/show for a cloud
 model). A smaller reported window overrides the configured one; with neither, the
@@ -42,14 +42,32 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol
+
+from harness import prompts
 
 if TYPE_CHECKING:
-    from harness.agents.base_agent import BaseAgent
     from harness.models import HttpExchange
+    from harness.config_model import Settings
 
 log = logging.getLogger("harness.prompt_budget")
+
+
+class PromptAgent(Protocol):
+    """What fit_agent_prompts reads from an agent: a specialist agent
+    (agents.base_agent.BaseAgent) or one family call (agent_families)."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def specialty_prompt(self) -> str: ...
+    @property
+    def input_body_chars(self) -> int | None: ...
+    def _prompt_view(self, exchange: Any) -> Any: ...
+    def _system_prompt(self) -> str: ...
+    def _compose_system_prompt(self, rules: str, specialty: str) -> str: ...
+    _user_prompt: Any
 
 _TOKEN_RE = re.compile(r"[A-Z]?[a-z]{2,6}|[A-Za-z]|\d|[^\sA-Za-z\d]")
 # Chat-template tokens around the two messages (measured: 16 for gemma4).
@@ -98,26 +116,33 @@ class PromptBudget:
                 "budget_tokens": self.prompt_tokens, "original_tokens": original_tokens}
 
 
-def from_config(config: dict | None) -> PromptBudget | None:
-    """The prompt budget the config implies, or None when no context is configured."""
-    config = config or {}
-    pb = config.get("prompt_budget") or {}
-    num_ctx = (config.get("ollama") or {}).get("num_ctx")
+def _settings(config: Any) -> "Settings":
+    """The typed settings: a dict is merged over config.yaml's values and parsed
+    strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config)
+
+
+def from_config(config) -> PromptBudget | None:
+    """The prompt budget the config implies, or None when no context is configured.
+    `config` is typed settings, a LoadedConfig or a config dict."""
+    settings = _settings(config)
+    pb = settings.prompt_budget
+    num_ctx = settings.ollama.num_ctx
     if num_ctx:
         context, source = int(num_ctx), "ollama.num_ctx"
-    elif pb.get("model_context_tokens"):
-        context, source = int(pb["model_context_tokens"]), "prompt_budget.model_context_tokens"
+    elif pb.model_context_tokens:
+        context, source = int(pb.model_context_tokens), "prompt_budget.model_context_tokens"
     else:
         return None
     return PromptBudget(context_tokens=context, answer_tokens=_answer_tokens(pb), source=source)
 
 
-def _answer_tokens(pb: dict) -> int:
-    answer = pb.get("answer_tokens")
-    return DEFAULT_ANSWER_TOKENS if answer is None else max(0, int(answer))
+def _answer_tokens(pb) -> int:
+    return max(0, int(pb.answer_tokens))
 
 
-# TOK-4: the window a prompt is fitted to when none is configured and none is
+# The window a prompt is fitted to when none is configured and none is
 # discovered: Ollama's default context on 0.40.13 (a model not yet loaded loads
 # at it unless OLLAMA_CONTEXT_LENGTH is set). Owner value:
 # prompt_budget.unknown_context_tokens.
@@ -129,12 +154,10 @@ def _positive_int(value) -> int | None:
     return value if type(value) is int and value > 0 else None
 
 
-def unknown_context_tokens(config: dict | None) -> int:
-    """`prompt_budget.unknown_context_tokens` (default UNKNOWN_CONTEXT_TOKENS);
-    anything but a positive integer is a config fault."""
-    value = ((config or {}).get("prompt_budget") or {}).get("unknown_context_tokens")
-    if value is None:
-        return UNKNOWN_CONTEXT_TOKENS
+def unknown_context_tokens(config) -> int:
+    """`prompt_budget.unknown_context_tokens`; anything but a positive integer
+    is a config fault."""
+    value = _settings(config).prompt_budget.unknown_context_tokens
     if _positive_int(value) is None:
         raise ValueError("invalid prompt_budget config: unknown_context_tokens must be a "
                          f"positive integer, got {value!r}")
@@ -143,7 +166,7 @@ def unknown_context_tokens(config: dict | None) -> int:
 
 @dataclass(frozen=True)
 class DiscoveredBudget:
-    """TOK-4: a prompt budget seeded per call from the context window the
+    """A prompt budget seeded per call from the context window the
     model's server reports (OllamaClient.discovered_context_window), so no
     prompt is sent unfitted. `configured` (ollama.num_ctx or
     prompt_budget.model_context_tokens) is an operator-declared ceiling: a
@@ -160,7 +183,7 @@ class DiscoveredBudget:
         if probe is not None:
             try:
                 info = await probe(model)
-            except Exception as e:  # discovery is advisory: fall back, never send unfitted
+            except Exception as e:  # boundary: discovery is advisory: fall back, never send unfitted
                 log.debug("context window discovery failed: %s", type(e).__name__)
         info = info if isinstance(info, dict) else {}
         window = _positive_int(info.get("window"))
@@ -185,12 +208,12 @@ class DiscoveredBudget:
                             "fallback:prompt_budget.unknown_context_tokens")
 
 
-def for_run(config: dict | None) -> DiscoveredBudget:
-    """The budget spec agents and the critique resolve before each prompt."""
-    config = config or {}
-    return DiscoveredBudget(answer_tokens=_answer_tokens(config.get("prompt_budget") or {}),
-                            fallback_tokens=unknown_context_tokens(config),
-                            configured=from_config(config))
+def for_run(config) -> DiscoveredBudget:
+    """The budget spec agents resolve before each prompt."""
+    settings = _settings(config)
+    return DiscoveredBudget(answer_tokens=_answer_tokens(settings.prompt_budget),
+                            fallback_tokens=unknown_context_tokens(settings),
+                            configured=from_config(settings))
 
 
 async def resolve(budget, client, model: str) -> "PromptBudget | None":
@@ -222,11 +245,11 @@ possible finding findings report evidence confidence
 # "Express 4.17"): the shared CVE/components rule applies to such an exchange.
 _VERSION_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_.+-]*[/@ ]v?\d+\.\d+")
 # Agents whose specialty is reporting components keep that rule regardless.
-_COMPONENT_AGENTS = frozenset({"supply_chain", "recon", "info_disclosure", "misconfig"})
+_COMPONENT_AGENTS = frozenset({"recon", "info_disclosure"})
 _RELEVANCE_BODY_CHARS = 20000
 
 # Shared-rule bullets that only apply to some agents/exchanges, by their opening
-# words in base_agent._COMMON_RULES. A bullet not listed here is always kept, so
+# words in prompts.common_rules(). A bullet not listed here is always kept, so
 # a rule added later is never dropped by this module.
 _RULE_COMPONENTS = "- Do NOT claim that a specific software version"
 _RULE_PARAMETER = "- parameter_name is the exact name"
@@ -261,7 +284,7 @@ def _shows_version(exchange: "HttpExchange") -> bool:
     return bool(_VERSION_RE.search(text))
 
 
-def relevant_rules(rules: str, agent: "BaseAgent", exchange: "HttpExchange") -> tuple[str, list[str]]:
+def relevant_rules(rules: str, agent: PromptAgent, exchange: "HttpExchange") -> tuple[str, list[str]]:
     """`rules` without the bullets that do not apply here, and the dropped bullets' keys.
 
     - the CVE/components rule needs a version banner in the response, unless the
@@ -274,7 +297,10 @@ def relevant_rules(rules: str, agent: "BaseAgent", exchange: "HttpExchange") -> 
     bullets = re.split(r"\n(?=- )", body)
     kept, dropped = [], []
     for bullet in bullets:
-        if bullet.startswith(_RULE_COMPONENTS) and agent.name not in _COMPONENT_AGENTS \
+        # A family call (agent_families) names its members: the components rule
+        # stays when any member reports components.
+        members = getattr(agent, "member_names", (agent.name,))
+        if bullet.startswith(_RULE_COMPONENTS) and _COMPONENT_AGENTS.isdisjoint(members) \
                 and not _shows_version(exchange):
             dropped.append("components_cve")
         elif bullet.startswith(_RULE_PARAMETER) and (
@@ -357,168 +383,178 @@ def _prompt_body_lengths(view) -> dict[str, int]:
             "response_body": len(view.response_body or "")}
 
 
-def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: int,
-                      prior_context: str, budget: PromptBudget) -> tuple[str, str, dict | None]:
+def fit_agent_prompts(agent: PromptAgent, exchange: "HttpExchange", body_chars: int,
+                      prior_context: str, budget: PromptBudget, *,
+                      retrieved: str | None = None) -> tuple[str, str, dict | None]:
     """(system_prompt, user_prompt, record) for `agent` on `exchange`, within
-    `budget`. `record` is None when the full prompts already fit."""
-    from harness.agents.base_agent import _COMMON_RULES
-
+    `budget`. `record` is None when the full prompts already fit. `retrieved` is the
+    methodology-notes text an async caller fetched once (BaseAgent.fetch_knowledge);
+    every rebuild below reuses it instead of reading the store again."""
     # One sanitized view for every rebuild below: sanitizing a large body is
     # most of the cost of building a user prompt.
     view = agent._prompt_view(exchange)
     system = agent._system_prompt()
-    user = agent._user_prompt(view, body_chars, prior_context)
+    user = agent._user_prompt(view, body_chars, prior_context, retrieved=retrieved)
     original = _sent_tokens(system, user)
     if original <= budget.prompt_tokens:
         return system, user, None
+    fit = _PromptFit(agent=agent, view=view, body_chars=body_chars, budget=budget,
+                     retrieved=retrieved, original=original, system=system, user=user,
+                     rules=prompts.common_rules(), specialty=agent.specialty_prompt,
+                     prior=prior_context, body=body_chars)
+    if _drop_unneeded_parts(fit, exchange, prior_context):
+        return fit.done()
+    return _cut_lengths(fit)
 
-    elided: list[dict] = []
-    state = {"rules": _COMMON_RULES, "specialty": agent.specialty_prompt,
-             "sections": [], "knowledge": True, "prior": prior_context, "body": body_chars,
-             "omitted": []}
 
-    def build() -> tuple[str, str, int]:
-        s = agent._compose_system_prompt(
-            state["rules"], state["specialty"] + omitted_sections_note(state["sections"]))
-        u = agent._user_prompt(view, state["body"], state["prior"],
-                               include_knowledge=state["knowledge"], context_fit=state["body"] < body_chars,
-                               omitted=state["omitted"])
+@dataclass
+class _PromptFit:
+    """One fit_agent_prompts call: what is being cut, the prompts last built and the
+    record of what was elided."""
+    agent: Any
+    view: Any
+    body_chars: int
+    budget: PromptBudget
+    retrieved: str | None
+    original: int
+    system: str
+    user: str
+    rules: str
+    specialty: str
+    prior: str
+    body: int
+    sections: list = field(default_factory=list)
+    knowledge: bool = True
+    omitted: list = field(default_factory=list)
+    elided: list[dict] = field(default_factory=list)
+    bodies: dict = field(default_factory=dict)
+    longest: int = 0
+
+    def build(self) -> tuple[str, str, int]:
+        s = self.agent._compose_system_prompt(
+            self.rules, self.specialty + omitted_sections_note(self.sections))
+        u = self.agent._user_prompt(self.view, self.body, self.prior,
+                                    include_knowledge=self.knowledge,
+                                    context_fit=self.body < self.body_chars,
+                                    omitted=self.omitted, retrieved=self.retrieved)
         return s, u, _sent_tokens(s, u)
 
-    def fits() -> bool:
-        nonlocal system, user
-        system, user, total = build()
-        return total <= budget.prompt_tokens
+    def fits(self) -> bool:
+        self.system, self.user, total = self.build()
+        return total <= self.budget.prompt_tokens
 
-    def done() -> tuple[str, str, dict]:
-        total = _sent_tokens(system, user)
-        record = budget.record(original)
-        record.update(fitted_tokens=total, fits=total <= budget.prompt_tokens, elided=elided,
-                      system_prompt_version=hashlib.sha256(system.encode()).hexdigest()[:12])
+    def done(self) -> tuple[str, str, dict]:
+        budget = self.budget
+        total = _sent_tokens(self.system, self.user)
+        record = budget.record(self.original)
+        record.update(fitted_tokens=total, fits=total <= budget.prompt_tokens, elided=self.elided,
+                      system_prompt_version=hashlib.sha256(self.system.encode()).hexdigest()[:12])
         if not record["fits"]:
             log.warning("%s prompt is still %d estimated tokens over the %d-token budget "
-                        "after fitting; sending it anyway", agent.name,
+                        "after fitting; sending it anyway", self.agent.name,
                         total - budget.prompt_tokens, budget.prompt_tokens)
-        return system, user, record
+        return self.system, self.user, record
 
+    def cut_bodies(self, floor: int) -> bool:
+        """Largest body budget in [floor, longest) that fits; True when found."""
+        if self.longest <= floor:
+            return False
+        self.body = floor
+        if not self.fits():
+            return False
+
+        def fits_at(n: int) -> bool:
+            self.body = n
+            return self.fits()
+        self.body = _largest_fitting(floor, self.longest - 1, fits_at)
+        self.fits()
+        return True
+
+    def body_record(self) -> None:
+        self.elided[:] = [e for e in self.elided if e["part"] not in self.bodies]
+        self.elided.extend({"part": part, "original_chars": n, "kept_chars": self.body}
+                           for part, n in self.bodies.items() if n > self.body)
+
+
+def _drop_unneeded_parts(fit: _PromptFit, exchange, prior_context: str) -> bool:
+    """Drop, in order, the parts that can go whole; True once the prompts fit."""
+    agent = fit.agent
     # 1. methodology notes
-    knowledge_tokens = estimate_tokens(user) - estimate_tokens(
-        agent._user_prompt(view, body_chars, prior_context, include_knowledge=False))
+    knowledge_tokens = estimate_tokens(fit.user) - estimate_tokens(
+        agent._user_prompt(fit.view, fit.body_chars, prior_context, include_knowledge=False))
     if knowledge_tokens > 0:
-        state["knowledge"] = False
-        state["omitted"] = ["methodology notes"]
-        elided.append({"part": "methodology_notes", "tokens": knowledge_tokens})
-        if fits():
-            return done()
+        fit.knowledge = False
+        fit.omitted = ["methodology notes"]
+        fit.elided.append({"part": "methodology_notes", "tokens": knowledge_tokens})
+        if fit.fits():
+            return True
 
     # 2. shared rules that do not apply
-    rules, dropped = relevant_rules(_COMMON_RULES, agent, exchange)
+    rules, dropped = relevant_rules(prompts.common_rules(), agent, exchange)
     if dropped:
-        state["rules"] = rules
-        elided.append({"part": "shared_rules", "omitted": dropped})
-        if fits():
-            return done()
+        fit.rules = rules
+        fit.elided.append({"part": "shared_rules", "omitted": dropped})
+        if fit.fits():
+            return True
 
     # 3. specialty sections nothing in the exchange matches
     specialty, omitted = relevant_specialty(agent.specialty_prompt, exchange)
     if omitted:
-        state["specialty"], state["sections"] = specialty, omitted
-        elided.append({"part": "specialty_sections", "omitted": omitted})
-        if fits():
-            return done()
+        fit.specialty, fit.sections = specialty, omitted
+        fit.elided.append({"part": "specialty_sections", "omitted": omitted})
+        if fit.fits():
+            return True
 
     # 4. prior findings
     if prior_context:
-        state["prior"] = ""
-        state["omitted"] = state["omitted"] + ["prior findings on this host"]
-        elided.append({"part": "prior_findings",
-                       "lines": len([l for l in prior_context.splitlines() if l.strip()])})
-        if fits():
-            return done()
+        fit.prior = ""
+        fit.omitted = fit.omitted + ["prior findings on this host"]
+        fit.elided.append({"part": "prior_findings",
+                           "lines": len([l for l in prior_context.splitlines() if l.strip()])})
+        if fit.fits():
+            return True
+    return False
 
-    bodies = _prompt_body_lengths(view)
-    longest = min(body_chars, max(bodies.values()))
 
-    def cut_bodies(floor: int) -> bool:
-        """Largest body budget in [floor, longest) that fits; True when found."""
-        if longest <= floor:
-            return False
-        state["body"] = floor
-        if not fits():
-            return False
-        def fits_at(n: int) -> bool:
-            state["body"] = n
-            return fits()
-        state["body"] = _largest_fitting(floor, longest - 1, fits_at)
-        fits()
-        return True
-
-    def body_record() -> None:
-        elided[:] = [e for e in elided if e["part"] not in bodies]
-        elided.extend({"part": part, "original_chars": n, "kept_chars": state["body"]}
-                      for part, n in bodies.items() if n > state["body"])
+def _cut_lengths(fit: _PromptFit) -> tuple[str, str, dict]:
+    """Shorten the bodies and the specialty text until the prompts fit, or as far as
+    they go."""
+    fit.bodies = _prompt_body_lengths(fit.view)
+    fit.longest = min(fit.body_chars, max(fit.bodies.values()))
 
     # 5. bodies, down to _MIN_BODY_CHARS
-    floor = min(_MIN_BODY_CHARS, longest)
-    if cut_bodies(floor):
-        body_record()
-        return done()
-    if longest > floor:
-        state["body"] = floor
-        body_record()
+    floor = min(_MIN_BODY_CHARS, fit.longest)
+    if fit.cut_bodies(floor):
+        fit.body_record()
+        return fit.done()
+    if fit.longest > floor:
+        fit.body = floor
+        fit.body_record()
 
     # 6. specialty text
-    if len(state["specialty"]) > _MIN_SPECIALTY_CHARS:
-        full = state["specialty"]
-
-        def fits_at(n: int) -> bool:
-            state["specialty"] = _shorten(full, n)
-            return fits()
-        lo = _MIN_SPECIALTY_CHARS
-        if fits_at(lo):
-            lo = _largest_fitting(lo, len(full) - 1, fits_at)
-        state["specialty"] = _shorten(full, lo)
-        elided.append({"part": "specialty_text", "original_chars": len(full), "kept_chars": lo})
-        if fits():
-            return done()
+    if len(fit.specialty) > _MIN_SPECIALTY_CHARS and _cut_specialty_text(fit):
+        return fit.done()
 
     # 7. bodies, down to nothing
-    if state["body"] > 0 and any(n > 0 for n in bodies.values()):
-        cut_bodies(0) or fits()
-        body_record()
+    if fit.body > 0 and any(n > 0 for n in fit.bodies.values()):
+        fit.cut_bodies(0) or fit.fits()
+        fit.body_record()
     else:
-        fits()
-    return done()
+        fit.fits()
+    return fit.done()
 
 
-# --- critique prompt -------------------------------------------------------
+def _cut_specialty_text(fit: _PromptFit) -> bool:
+    """Shorten the specialty text to the most that fits, down to
+    _MIN_SPECIALTY_CHARS; True when the prompts then fit."""
+    full = fit.specialty
 
-def fit_critique_prompt(system_prompt: str, render, evidence_lengths: list[int],
-                        budget: PromptBudget) -> tuple[str, dict | None]:
-    """The critique user prompt within `budget`.
-
-    `render(cap)` builds the user prompt with each finding's evidence cut to `cap`
-    characters (None = uncut) and marked when cut. The largest cap that fits is
-    used; None record when the uncut prompt fits."""
-    user = render(None)
-    original = _sent_tokens(system_prompt, user)
-    if original <= budget.prompt_tokens:
-        return user, None
-    longest = max(evidence_lengths or [0])
-
-    def fits_at(cap: int) -> bool:
-        return _sent_tokens(system_prompt, render(cap)) <= budget.prompt_tokens
-    lo = 0
-    if fits_at(0):
-        lo = _largest_fitting(0, max(0, longest - 1), fits_at)
-    user = render(lo)
-    total = _sent_tokens(system_prompt, user)
-    record = budget.record(original)
-    record.update(fitted_tokens=total, fits=total <= budget.prompt_tokens, elided=[{
-        "part": "finding_evidence", "kept_chars": lo,
-        "findings": sum(1 for n in evidence_lengths if n > lo)}])
-    if not record["fits"]:
-        log.warning("critique prompt is still %d estimated tokens over the %d-token budget "
-                    "after fitting; sending it anyway", total - budget.prompt_tokens,
-                    budget.prompt_tokens)
-    return user, record
+    def fits_at(n: int) -> bool:
+        fit.specialty = _shorten(full, n)
+        return fit.fits()
+    lo = _MIN_SPECIALTY_CHARS
+    if fits_at(lo):
+        lo = _largest_fitting(lo, len(full) - 1, fits_at)
+    fit.specialty = _shorten(full, lo)
+    fit.elided.append({"part": "specialty_text", "original_chars": len(full), "kept_chars": lo})
+    return fit.fits()

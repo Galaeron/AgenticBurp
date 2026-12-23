@@ -1,4 +1,4 @@
-"""HU-8: reporting.scanner_overlap_appendix -- scanner-equivalent classes leave the
+"""reporting.scanner_overlap_appendix -- scanner-equivalent classes leave the
 tester's main view (report) and the agent budget (worklist sweep).
 
 Caller-level through the real store path (store.persist_findings /
@@ -10,6 +10,8 @@ off the report is byte-identical and the sweep is unchanged.
 Seeded generic findings on an .invalid host; no network, no model.
 """
 from __future__ import annotations
+
+import re
 
 import asyncio
 import shutil
@@ -30,6 +32,9 @@ _OFF = {"reporting": {"scanner_overlap_appendix": False}}
 
 
 def _undated(report: str) -> str:
+    """The report without its date line and its evidence-digest footer."""
+    from harness.evidence_bundle import DIGEST_MARKER
+    report = report.split(DIGEST_MARKER, 1)[0].rstrip()
     return "\n".join(line for line in report.splitlines() if not line.startswith("Generated:"))
 
 
@@ -114,15 +119,16 @@ class ReportAppendixTests(_Store):
         # The default output equals generate_markdown_report without the new kwarg
         # (cvss-calibration: given the shipped CVSS options the host report applies).
         findings = store.all_host_findings(_URL, include_chains=True)
-        from harness import severity_calibration
+        from harness import run_handoff, severity_calibration
         direct = report_generator.generate_markdown_report(
             store.host_of(_URL), findings,
             severity_options=severity_calibration.options_from_config(None))
-        # G1: the guardrail section is on by default (reporting.guardrail_section) and
-        # is the only addition to the direct render.
-        from harness import run_handoff
+        # The guardrail section is on by default (reporting.guardrail_section).
         direct += run_handoff.guardrail_report_section(store.host_of(_URL), None)
-        self.assertEqual(_undated(default), _undated(direct))
+        # The traffic marker line (OH-28) is always on; the rest is byte-identical.
+        marker_line = re.compile(r"\n\*\*Traffic marker:\*\*[^\n]*\n")
+        self.assertEqual(len(marker_line.findall(default)), 1)
+        self.assertEqual(_undated(marker_line.sub("", default)), _undated(direct))
         self.assertNotIn(_APPENDIX, default)
         for marker in ("HDR-2", "HDR-3", "CSP-1", "CORS-1", "ERR-1", "SQLI-1"):
             self.assertIn(marker, default, marker)
@@ -130,7 +136,7 @@ class ReportAppendixTests(_Store):
 
 
 class ExportSplitTests(_Store):
-    """HU-8 (r7): the issue/SARIF export ignored the appendix. With the option on,
+    """The issue/SARIF export honours the appendix. With the option on,
     the issues the report moves carry report_section (SARIF: reportSection) and
     no issue mixes main and appendix rows; off, the export is unchanged."""
 
@@ -279,6 +285,48 @@ def _scanner_prompted_probes(node):
 _REAL_DERIVE = wi._derive_probe
 
 
+def _engagement_sweep_option(reporting: dict, *, give_run: bool):
+    """The scanner_overlap_appendix investigate_engagement hands the worklist sweep
+    when its run's config carries `reporting`."""
+    from unittest.mock import AsyncMock, patch
+    from harness import engagement_builder, role_crawl
+    from harness.chain_stage_patch import chain_patch
+    from harness.orchestrator import Orchestrator
+    from harness.run_context import RunContext
+    from harness.test_deterministic_first import BASE, _config
+    seen: list = []
+
+    async def build(base_url, roles, **kwargs):
+        state = engagement.EngagementState(host="shop.test")
+        state._ep("GET", "/filter")
+        return state, role_crawl.RoleCrawlResult(base_url=base_url)
+
+    async def sweep(*args, **kwargs):
+        seen.append(kwargs.get("scanner_overlap_appendix"))
+        return []
+    orch = Orchestrator(_config())
+    orch.allowed_hosts = ["shop.test"]
+    run = RunContext.create(allowed_hosts=["shop.test"], config={**_config(), **reporting})
+
+    async def go():
+        async with run:
+            await orch.investigate_engagement(
+                BASE, [RoleSession("anonymous", {})], max_nodes=1, max_chain_rounds=0,
+                discovery_max_probes=1, run_context=run if give_run else None)
+    patches = [patch.object(engagement_builder, "build_engagement", new=build),
+               patch.object(wi, "investigate_worklist", new=sweep),
+               chain_patch("universal_header_audit", new=AsyncMock(return_value=0))]
+    for p in patches:
+        p.start()
+    try:
+        asyncio.run(go())
+    finally:
+        for p in reversed(patches):
+            p.stop()
+    assert seen, "the worklist sweep never ran"
+    return seen[0]
+
+
 class WorklistBudgetTests(unittest.TestCase):
     def test_ranking_puts_noise_first(self):
         order = [n["path"] for n in _state().worklist()]
@@ -326,23 +374,13 @@ class WorklistBudgetTests(unittest.TestCase):
         self.assertEqual(summary["skipped_by_reason"], {wi.SKIP_BUDGET_EXHAUSTED: 2})
         self.assertEqual(_sweep(_state(), scanner_overlap_appendix=False), (probed, summary))
 
-    def test_option_is_read_from_the_enclosing_run_config(self):
-        from unittest.mock import patch
-        from harness.run_context import RunContext
-
-        async def go(cfg):
-            probed: list = []
-
-            async def probe(exchange, hypothesis, specialty, step_budget):
-                probed.append(specialty)
-                return {"findings": []}
-            async with RunContext.create(allowed_hosts=["overlap.invalid"], config=cfg):
-                await wi.investigate_worklist(probe, _state(), "http://overlap.invalid",
-                                              _ROLES, max_nodes=1)
-            return probed
-        with patch.object(wi, "_derive_probe", _scanner_prompted_probes):
-            self.assertEqual(asyncio.run(go(_ON)), ["injection"])
-            self.assertEqual(asyncio.run(go(_OFF)), ["misconfig"])
+    def test_option_is_read_from_the_given_run_config(self):
+        """investigate_engagement passes its run's reporting.scanner_overlap_appendix
+        to the worklist sweep; a run entered around the call but not given to it
+        does not decide (the orchestrator's own config, off, does)."""
+        self.assertIs(_engagement_sweep_option(_ON, give_run=True), True)
+        self.assertIs(_engagement_sweep_option(_OFF, give_run=True), False)
+        self.assertIs(_engagement_sweep_option(_ON, give_run=False), False)
 
     def test_a_structural_signal_keeps_a_noisy_node_in_the_budget(self):
         from unittest.mock import patch

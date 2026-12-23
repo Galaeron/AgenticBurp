@@ -507,10 +507,10 @@ class TestCacheOperations(unittest.TestCase):
         self.assertEqual(self.cache.size(), 0)
 
     def test_clear_and_size_span_the_hypothesis_cache_table(self):
-        """R5 (FR-7 lifecycle): clear() and size() must span BOTH the exchange
-        cache and the hypothesis cache. Pre-R5, clear() only issued DELETE FROM
-        cache_entries and size() only counted that table, so an operator's
-        /cache/clear left a cached hypothesis behind and size() under-reported.
+        """clear() and size() must span BOTH the exchange cache and the
+        hypothesis cache: a clear() that only issued DELETE FROM cache_entries
+        and a size() that only counted that table would leave a cached
+        hypothesis behind an operator's /cache/clear and under-report.
         Write one entry into each table, prove both are present and the
         hypothesis is retrievable, clear(), then prove BOTH tables miss and all
         three size accessors read 0."""
@@ -523,8 +523,7 @@ class TestCacheOperations(unittest.TestCase):
         ex_hyp = HttpExchange(url="https://example.com/hyp", method="GET",
                               request_body="", response_status=200, response_body="ok")
         self.cache.put_hypothesis(ex_hyp, dispatch=[], reason="", reports=[],
-                                  stage_outcomes=[], findings_reviewed=0,
-                                  findings_rejected=0, model="test-model",
+                                  stage_outcomes=[], model="test-model",
                                   prompt_versions={}, config_fingerprint="fp")
 
         # Both tables populated; size() spans both; the hypothesis is retrievable.

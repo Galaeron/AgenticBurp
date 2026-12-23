@@ -1,4 +1,4 @@
-"""I02 batch C (C2): retained observations through the real callers.
+"""Retained observations through the real callers.
 
 Acceptance cases C01, C03, C04, C08 and C09 from
 reviews/2026-10-17-dual-mode-audit-01/ACCEPTANCE_SPEC.md, driven through
@@ -11,7 +11,7 @@ supplied state is "shipped" AND the current response shows "placed" -- a
 regression that neither capture shows alone -- and it cites the earlier
 observation's id. It compares against the LAST earlier observation in prompt
 order, so ordering matters. This establishes the retrieval/transport contract
-only; real-model usefulness is I14. Every case also asserts that nothing was
+only; real-model usefulness needs a live model. Every case also asserts that nothing was
 sent to the target.
 """
 from __future__ import annotations
@@ -31,9 +31,10 @@ from unittest.mock import patch
 import httpx
 import yaml
 
-from harness import cache, safety_gate, store
+from harness import cache, safety_gate, store, store_observations, store_rows
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
+from harness.testing_fixtures.server_app import make_app, server_of
 from harness.orchestrator import Orchestrator
 
 _HARNESS = Path(__file__).resolve().parent
@@ -74,7 +75,7 @@ def _config(*, hypothesis_cache: bool = False) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
+    cfg["coordinator"]["routing_mode"] = "agents"  # stub keyed on per-agent prompts
     cfg.setdefault("validators", {})["active_enabled"] = False   # passive: nothing sent
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -203,27 +204,6 @@ class PairOnlyConclusionTests(_CallerBase):
         self.assertEqual(asyncio.run(borrowed()).observation_context, {})
         self.assertEqual(self._observation_count(), 0)
 
-    def _inside_enclosing_run(self):
-        """analyze() with no run argument while another run is published around
-        it -- engagement-style work that owns a run of its own since I05-A2."""
-        from harness.run_context import RunContext
-        orch, _ = _orchestrator()
-
-        async def nested():
-            async with RunContext.create(allowed_hosts=[], config=_config(), max_requests=0):
-                return await orch.analyze(_exchange(_SHIPPED), force_agents=["business_logic"])
-        return asyncio.run(nested())
-
-    def test_analysis_inside_an_enclosing_run_is_not_retained(self):
-        self.assertEqual(self._inside_enclosing_run().observation_context, {})
-        self.assertEqual(self._observation_count(), 0)
-
-    def test_fault_ignoring_the_enclosing_run_is_detected(self):
-        with patch("harness.run_context.current_run_context", return_value=None):
-            response = self._inside_enclosing_run()
-        self.assertEqual(response.observation_context["write"]["status"], "stored")
-        self.assertEqual(self._observation_count(), 1)
-
     def _observation_count(self) -> int:
         conn = store._connect()
         try:
@@ -262,7 +242,7 @@ class TimeOrderTests(_CallerBase):
     def test_fault_arrival_order_replacing_capture_time_is_detected(self):
         original = store._supplied_capture_fields
         without_time = lambda e: {k: v for k, v in original(e).items() if k != "captured_at"}
-        with patch.object(store, "_supplied_capture_fields", without_time):
+        with patch.object(store_rows, "_supplied_capture_fields", without_time):
             response, _ = self._late_arrival(_PLACED)
         self.assertEqual(_cited(response), set(), "arrival order makes the late 'placed' look latest")
 
@@ -302,7 +282,7 @@ class CollisionIsolationTests(_CallerBase):
         self.assertEqual([s["reason"] for s in b.observation_context["selected"]], ["declared-same-tenant"])
 
     def test_fault_without_tenant_predicate_is_detected(self):
-        with patch.object(store, "_attribution_join", lambda *a: (True, "fault")):
+        with patch.object(store_observations, "_attribution_join", lambda *a: (True, "fault")):
             _, b, _ = self._two_identities(a_tenant="tenant-one", b_tenant="tenant-two")
         self.assertNotEqual(_cited(b), set())
 
@@ -310,14 +290,12 @@ class CollisionIsolationTests(_CallerBase):
 class _ApiBase(_CallerBase):
     def setUp(self):
         super().setUp()
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
-        self._orig_orchestrator = server_module.orchestrator
-        self.token = server_module._mutation_token()
+        srv = server_of(make_app())
+        self.server = srv
+        self._orig_orchestrator = srv.orchestrator
+        self.token = srv._mutation_token()
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         self.server.orchestrator = self._orig_orchestrator

@@ -1,5 +1,5 @@
 """Live strict benchmark: replay a captured corpus through the REAL model and
-score it with the exact-class strict scorer (NC-1/PR-3/PR-5), not the coarse
+score it with the exact-class strict scorer, not the coarse
 any-alert scorecard.
 
 This is the bridge finding N01 said was missing: the live runner
@@ -88,7 +88,7 @@ def _hosts(exchanges: list[dict]) -> list[str]:
 
 async def _one_run(exchanges, config, *, force_agents=None):
     """Run `exchanges` through one fresh orchestrator and RETURN the per-
-    exchange outcomes (FR-1 / F04) -- the caller (`run_corpus_strict`) needs
+    exchange outcomes -- the caller (`run_corpus_strict`) needs
     them to certify whether this run is healthy, so a discarded return value
     here would silently hide any analyze() failure again. Closes/cleans up
     the orchestrator afterward if it exposes a close/aclose/cleanup method
@@ -112,7 +112,7 @@ async def _one_run(exchanges, config, *, force_agents=None):
 
 
 def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
-    """PURE run-health certification (FR-1 / F04): no IO, no model, no store
+    """PURE run-health certification: no IO, no model, no store
     access of its own -- takes exactly what the caller already has (the
     per-exchange `ExchangeOutcome`s `run_exchanges` returned, and the
     findings actually persisted for this run) and decides whether the run
@@ -128,8 +128,7 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
         analyze -- a run that persisted NOTHING is not distinguishable
         offline from a silently-inoperative detector, so it is never
         certified healthy even if every individual exchange reported no
-        error (this is deliberately conservative: see FR-1 in
-        IMPROVEMENT_BACKLOG.md).
+        error (this is deliberately conservative).
 
     Partial/failed-run metrics stay VISIBLE to the caller regardless --
     this function only decides the `eligible`/`complete` label, never
@@ -187,7 +186,7 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
 
 def _inputs_identity(corpus_path, manifest, config, *, git_revision: str,
                       model_digest: str | None = None) -> dict:
-    """Deterministic run-inputs identity (FR-1 / F04), computed entirely
+    """Deterministic run-inputs identity, computed entirely
     OFFLINE: corpus bytes + the resolved config dict + the manifest's own
     content hash + git revision (+ a dirty-worktree flag) + a model digest
     WHEN one is actually supplied -- never fabricated; recorded as the
@@ -220,15 +219,15 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
     {corpus, host, runs:[artifact,...], baseline_controls, aggregate,
     inputs_identity, certified, all_runs_eligible}.
 
-    FR-1 / F04: each run is health-certified from its OWN outcomes + what it
+    Each run is health-certified from its OWN outcomes + what it
     actually persisted (see `assess_run_health`) -- a run where any exchange
     failed, where fewer exchanges ran than expected, or that persisted
     nothing at all, is passed to `build_eval_artifact` as `complete=False`
     (never stamped "complete" from an empty/partial store) and carries a
     `run_health` block explaining why, while its (partial) metrics stay
     fully visible on the artifact -- nothing is hidden, only mislabeled
-    honestly. A genuinely healthy run is unaffected: it still certifies
-    `complete=True`/`run_health.eligible=True` exactly as before this fix.
+    honestly. A genuinely healthy run certifies
+    `complete=True`/`run_health.eligible=True`.
     """
     config = config or _load_config()
     git_revision = git_revision or _git_rev()

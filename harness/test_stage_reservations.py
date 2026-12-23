@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from harness import (cache, coverage_tracker, engagement_builder, evidence_ledger, role_crawl,
+from harness import (cache, coverage_tracker, coverage_tracker_drive, engagement_builder, evidence_ledger, role_crawl,
                      safety_gate, store, worklist_investigator)
 from harness import worklist_investigator as wi
 from harness.coverage_model import CellStatus, CoverageMatrix
@@ -26,7 +26,7 @@ from harness.engagement import EngagementState
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
-from harness.run_context import RequestBudget, RunContext
+from harness.run_context import RunContext
 from harness.test_coverage_tracker import _state_with as _coverage_state
 from harness.test_deterministic_first import BASE, _config
 from harness.test_worklist_investigator import ADMIN, OBJ, ROLES, _nothing
@@ -42,35 +42,6 @@ class _Clock:
 
     def monotonic(self):
         return self.now
-
-
-# ------------------------------------------------------------------ RequestBudget
-class RequestBudgetHoldTests(unittest.TestCase):
-    def test_hold_withholds_from_every_reservation_until_released(self):
-        budget = RequestBudget(10)
-        self.assertEqual(budget.hold(4), 4)
-        self.assertEqual(budget.remaining, 6)
-        self.assertEqual(sum(budget.reserve() for _ in range(10)), 6)
-        self.assertEqual(budget.used, 6)
-        self.assertEqual(budget.release_hold(), 4)
-        self.assertEqual(budget.remaining, 4)
-        self.assertEqual(sum(budget.reserve() for _ in range(10)), 4)
-        self.assertEqual(budget.used, 10)
-
-    def test_hold_is_capped_at_the_unspent_ceiling(self):
-        budget = RequestBudget(10)
-        for _ in range(7):
-            budget.reserve()
-        self.assertEqual(budget.hold(50), 3)
-        self.assertFalse(budget.reserve())
-        self.assertEqual(budget.remaining, 0)
-
-    def test_unbounded_or_empty_hold_reserves_nothing(self):
-        self.assertEqual(RequestBudget(None).hold(5), 0)
-        budget = RequestBudget(10)
-        self.assertEqual(budget.hold(0), 0)
-        self.assertEqual(budget.remaining, 10)
-        self.assertEqual(budget.release_hold(), 0)
 
 
 # ------------------------------------------------------------------ worklist deadline
@@ -157,7 +128,7 @@ class CoverageDeadlineTests(unittest.TestCase):
                 clock.now += advance
             return _Negative()
 
-        with patch.object(coverage_tracker, "time", clock or time):
+        with patch.object(coverage_tracker_drive, "time", clock or time):
             report = asyncio.run(build_coverage_driven(
                 _coverage_endpoints(), ["user"], run_leg, budget=budget, deadline=deadline))
         return sent, report
@@ -173,7 +144,7 @@ class CoverageDeadlineTests(unittest.TestCase):
             return _Negative()
 
         self.case_names = []
-        with patch.object(coverage_tracker, "time", clock or time):
+        with patch.object(coverage_tracker_drive, "time", clock or time):
             report = asyncio.run(coverage_tracker.build_coverage_cases_driven(
                 state or _coverage_endpoints(), [SimpleNamespace(role="user")], run_case,
                 budget=100, deadline=deadline, driveable=driveable))
@@ -449,16 +420,19 @@ class StageReservationCaller(unittest.TestCase):
         self.assertFalse([e for e in result["errors"] if e.get("phase") == "chain_rounds"])
 
     def test_control_without_the_hold_earlier_stages_starve_coverage(self):
-        """Defect injection: the former budget had no hold; the reserve test sees it."""
+        """Defect injection: no request reserve on the run queue; the reserve test sees it."""
+        from harness import run_queue
         _, seen = self._investigate(
-            reserve=30, extra_patches=(patch.object(RequestBudget, "hold", return_value=0),))
+            reserve=30, extra_patches=(patch.object(run_queue, "reserve_requests",
+                                                    lambda q, run, phase, n: (0, run.budget)),))
         self.assertEqual(seen["used_by_worklist"], 100)
         self.assertEqual(seen["remaining_at_drive"], 0)
 
     def test_control_a_hold_never_released_leaves_coverage_nothing(self):
         """Defect injection: a reserve that is not released before the drive is lost."""
+        from harness import run_queue
         _, seen = self._investigate(
-            reserve=30, extra_patches=(patch.object(RequestBudget, "release_hold",
+            reserve=30, extra_patches=(patch.object(run_queue.RunQueue, "release_requests",
                                                     return_value=0),))
         self.assertEqual(seen["used_by_worklist"], 70)
         self.assertEqual(seen["remaining_at_drive"], 0)

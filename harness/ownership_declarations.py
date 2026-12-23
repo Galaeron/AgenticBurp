@@ -1,9 +1,10 @@
-"""Operator declarations of concrete ownership and route entitlements (RV-T)."""
+"""Operator declarations of concrete ownership and route entitlements."""
 from __future__ import annotations
 import logging
 from urllib.parse import urlsplit
 from harness.principals import OwnershipLedger, OwnershipFact
-from harness.protected_routes import parse_pattern, _parse_host_key, _target_of, _key_matches
+from harness.protected_routes import parse_pattern, _parse_host_key, _key_matches
+from harness.route_globs import _target_of
 
 log = logging.getLogger(__name__)
 
@@ -14,7 +15,7 @@ def _entry(entry, known_names=None):
     if set(entry) - {'path', 'owner', 'shared_with', 'public', 'authenticated'}:
         raise ValueError('unknown ownership field')
     method, _ = parse_pattern(entry.get('path'))
-    # Reuse RV-S syntax/matcher, but ownership must preserve concrete object IDs.
+    # Reuse the protected-routes pattern syntax/matcher, but ownership must preserve concrete object IDs.
     path = entry['path'].split()[-1]
     owner = entry.get('owner', '')
     shares = entry.get('shared_with', [])
@@ -32,45 +33,75 @@ def _entry(entry, known_names=None):
     return method, tuple("*" if segment == "{id}" else segment for segment in path.split('/')[1:])
 
 
+def _config_owners(config) -> dict:
+    """authz.owners ({} when unset) of typed settings, a LoadedConfig or a config
+    dict. Of a dict only the authz section is parsed, for unknown keys and types
+    (merged over config.yaml's, which ships no owners), so a misspelt authz key or
+    owners that do not map host strings to lists raise ConfigError. Not
+    section_of: config_schema.validate_config calls config_problems, and
+    section_of's parse would run validate_config again."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        authz = config_model.section_types_only('authz', (config or {}).get('authz'))
+    else:
+        authz = config_model.settings_from(config).authz
+    return dict(authz.owners or {})
+
+
 def config_problems(config):
-    section = (config or {}).get('authz', {})
-    if not isinstance(section, dict):
-        return ['authz must be a mapping']
-    mapping = section.get('owners', {})
-    if not isinstance(mapping, dict):
-        return ['authz.owners must map target hosts to lists']
+    """Every malformed authz.owners entry, for every host, as warning text. A
+    section the typed config refuses (see _config_owners) is reported as its
+    ConfigError's problems rather than raised: config_schema.validate_config
+    reports, and loading such a config raises the same error."""
+    from harness.config_model import ConfigError
+    try:
+        mapping = _config_owners(config)
+    except ConfigError as exc:
+        return [f'authz: {problem}; ignored' for problem in exc.problems]
     problems = []
     for host, entries in mapping.items():
         try:
             _parse_host_key(host)
-            if not isinstance(entries, list):
-                raise ValueError('owners must be a list')
-            for index, entry in enumerate(entries):
-                try:
-                    _entry(entry)
-                except ValueError as exc:
-                    problems.append(f'authz.owners[{host!r}][{index}]: {exc}')
         except ValueError as exc:
             problems.append(f'authz.owners[{host!r}]: {exc}')
+            continue
+        for index, entry in enumerate(entries):
+            try:
+                _entry(entry)
+            except ValueError as exc:
+                problems.append(f'authz.owners[{host!r}][{index}]: {exc}')
     return problems
 
 
+def configured_owners(config):
+    """authz.owners (None when unset) of typed settings, a LoadedConfig or a
+    config dict. Only the authz section of a dict is parsed (strictly: a misspelt
+    authz key, or owners that do not map hosts to lists, raise ConfigError), so a
+    run's config snapshot with derived keys is accepted."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        return config_model.section_from('authz', (config or {}).get('authz')).owners
+    return config_model.settings_from(config).authz.owners
+
+
 def load_ownership(config, target_url, identities, *, engagement_owners=None):
+    """The ownership ledger for `target_url` from the config's authz.owners
+    (typed settings, a LoadedConfig or a config dict: see configured_owners) and
+    an engagement's own declared owners. An entry that does not parse is logged
+    and ignored; the section's shape is checked strictly."""
     ledger = OwnershipLedger()
     known = {i.get('name') for i in identities}
     target = _target_of(target_url)
     scheme = urlsplit(target_url).scheme.lower()
-    problems = config_problems(config)
-    authz = (config or {}).get('authz', {})
-    mapping = authz.get('owners', {}) if isinstance(authz, dict) else {}
+    mapping = configured_owners(config) or {}
+    problems = config_problems({'authz': {'owners': mapping}})
     lists = []
-    if isinstance(mapping, dict):
-        for host, entries in mapping.items():
-            try:
-                if target and _key_matches(_parse_host_key(host), target, scheme):
-                    lists.append((f'config authz.owners[{host!r}]', entries))
-            except ValueError:
-                pass
+    for host, entries in mapping.items():
+        try:
+            if target and _key_matches(_parse_host_key(host), target, scheme):
+                lists.append((f'config authz.owners[{host!r}]', entries))
+        except ValueError:
+            pass
     if engagement_owners is not None:
         lists.append(('engagement owners', engagement_owners))
     for source, entries in lists:

@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I (I06/I07): the worklist replays every captured path id, not just the leaf (R22).
+"""The worklist replays every captured path id, not just the leaf.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:
@@ -14,7 +14,7 @@ from harness.worklist_investigator import _seed_exchange, investigate_worklist
 
 
 class WorklistNestedIdTests(unittest.TestCase):
-    """R22: each captured path parameter is preserved independently."""
+    """Each captured path parameter is preserved independently."""
 
     def _probed_urls(self, captured_path):
         ex = _exchange("http://shop.invalid" + captured_path)

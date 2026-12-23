@@ -71,7 +71,11 @@ class _RecordingModel:
 
 
 def _build(model) -> Orchestrator:
-    orch = Orchestrator(_test_config())
+    cfg = _test_config()
+    # Per-agent routing: the stub answers each specialist's own prompt and the
+    # checks read per-agent report names (families are the shipped default).
+    cfg.setdefault("coordinator", {})["routing_mode"] = "agents"
+    orch = Orchestrator(cfg)
     orch.ollama = model
     for agent in orch.agent_manager.agents.values():
         agent.ollama = model
@@ -220,7 +224,7 @@ class StandalonePriorContextFaultInjectionTests(_IsolatedStateCase):
         original = store.persist_findings
 
         def persist_blank(*args, **kwargs):
-            with patch("harness.store.captured_principal_id", lambda exchange: ""):
+            with patch("harness.store_layout.captured_principal_id", lambda exchange: ""):
                 return original(*args, **kwargs)
 
         checker = StandalonePriorContextTests("test_standalone_same_principal_sees_prior_finding")

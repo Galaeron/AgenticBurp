@@ -42,7 +42,7 @@ def _exchange():
 
 
 def _confirmed():
-    return ValidationResult("ssti", "confirmed", "ssti", confidence=0.95, confirmed=True,
+    return ValidationResult("ssti", "confirmed", "ssti", confidence=0.95,
                             summary="arithmetic canary confirmed")
 
 
@@ -124,7 +124,7 @@ def _access_task():
 
 
 def _access_confirmed():
-    return ValidationResult("idor_read", "confirmed", "idor", confidence=0.9, confirmed=True,
+    return ValidationResult("idor_read", "confirmed", "idor", confidence=0.9,
                             summary="idor read differential confirmed")
 
 
@@ -149,7 +149,7 @@ class ObjectiveNotAttemptedTests(unittest.TestCase):
         self.assertEqual(r.status, NOT_ATTEMPTED)
 
     def test_not_attempted_unless_already_confirmed(self):
-        unconfirmed = ValidationResult("ssti", "not_confirmed", "ssti", confirmed=False)
+        unconfirmed = ValidationResult("ssti", "not_confirmed", "ssti")
         task = ObjectiveTask(profile=SSTI_FILE_DELETE, destructive_opt_in=True, target_path="/tmp/disposable.txt",
                              oracle_url="http://t.test/status?file=/tmp/disposable.txt")
         r = asyncio.run(attempt_completion(task, _finding(), _exchange(), unconfirmed,
@@ -308,7 +308,7 @@ class DestructiveObjectiveNotAttemptedTests(unittest.TestCase):
 
 
 class ObjectiveAccessReadPositiveTests(unittest.TestCase):
-    """LB-6: the one declared NON-destructive objective (ACCESS_ADMIN_READ).
+    """The one declared NON-destructive objective (ACCESS_ADMIN_READ).
     Read-only (GET), so it needs no `allow_mutating_replay` opt-in -- GET is
     always the safety gate's SAFE risk tier."""
 
@@ -323,6 +323,25 @@ class ObjectiveAccessReadPositiveTests(unittest.TestCase):
         # response.
         self.assertEqual(ctx.budget.used, 2)
         self.assertEqual(fixture.calls, 2)
+
+    def test_an_out_of_scope_oracle_is_still_refused_when_sent(self):
+        """The task here skips the read-time check; the send-time scope check
+        still keeps the oracle GET off the other host."""
+        fixture = _FakeAccessFixture(vulnerable=True)
+        seen: list[str] = []
+
+        async def _recording(method, url, **kw):
+            seen.append(url)
+            return await fixture(method, url, **kw)
+
+        task = ObjectiveTask(profile=ACCESS_ADMIN_READ, target_path="http://t.test/admin/secret",
+                             oracle_url="http://evil.test/admin/secret",
+                             oracle_marker=_FakeAccessFixture.MARKER)
+        with patch("httpx.AsyncClient.request", _recording):
+            r = asyncio.run(attempt_completion(task, _access_finding(), _exchange(),
+                                               _access_confirmed(), run_context=_ctx()))
+        self.assertNotEqual(r.status, COMPLETED)
+        self.assertFalse(any("evil.test" in u for u in seen), seen)
 
     def test_action_is_a_plain_get_never_a_mutation(self):
         # A callable INSTANCE, not a plain function: `httpx.AsyncClient.request`

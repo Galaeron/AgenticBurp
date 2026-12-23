@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import httpx
-from harness.assessment_health import confirmed_issue_accounting, stored_proof_artifacts_resolve
+from harness.assessment_health import confirmed_issue_accounting
+from harness.store import stored_proof_artifacts_resolve
 from harness.run_manifest import RunManifest
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding
 from harness.test_default_history_caller import _exchange
@@ -69,13 +70,13 @@ class IssueAccountingTests(unittest.TestCase):
         events=[{'case_ref':'c','event_type':'execution','data':{'artifact_id':ref,
                  'outcome':'ok','request':'req','response':'resp','request_blob':'r','response_blob':'s'}}
                 for ref in ['b-p','a-p','control-p']]
-        with patch('harness.store.ledger_events_for',return_value=events), \
-             patch('harness.store.evidence_blob_resolves',return_value=True):
+        with patch('harness.store_ledger.ledger_events_for',return_value=events), \
+             patch('harness.store_proofs.evidence_blob_resolves',return_value=True):
             self.assertTrue(stored_proof_artifacts_resolve(p))
             events[-1]['case_ref']='other'
             self.assertFalse(stored_proof_artifacts_resolve(p))
             events[-1]['case_ref']='c'
-            with patch('harness.store.evidence_blob_resolves',return_value=False):
+            with patch('harness.store_proofs.evidence_blob_resolves',return_value=False):
                 self.assertFalse(stored_proof_artifacts_resolve(p))
 
     def test_reused_artifact_is_not_an_independent_control_and_negative_is_not_candidate(self):
@@ -128,7 +129,7 @@ class SqlErrorOnlyCallerTests(_CallerBase, unittest.TestCase):
         self.assertFalse(reports[0].confirmed)
 
     def test_true_false_differential_still_confirms(self):
-        # BM-2: the differential is repeated in reverse order before it confirms.
+        # The differential is repeated in reverse order before it confirms.
         reports=self.run_probe([(200,'matching rows '*80),(200,'no matching rows'),
                                 (200,'no matching rows'),(200,'matching rows '*80)])
         self.assertEqual(reports[0].status,'confirmed')

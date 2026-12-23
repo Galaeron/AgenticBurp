@@ -89,7 +89,7 @@ def attach_to_proven_issues(held: list[Finding], exchange: HttpExchange, rows: l
 
     A finding that names no input attaches only when the route holds exactly one
     proven issue of its class -- never a choice among several (an unknown input is
-    not a wildcard, R04). The proven row must be confirmed, carry a resolved proof
+    not a wildcard). The proven row must be confirmed, carry a resolved proof
     of this run (`run_id`, when known), and not be tool-reported. The binding is
     the harness's own proof, never the model's claim: the finding takes that row's
     proof/case pointers, input coordinates and class label, so the store records it
@@ -128,9 +128,9 @@ def attach_to_proven_issues(held: list[Finding], exchange: HttpExchange, rows: l
         f.parameter_location = f.parameter_location or e.get("parameter_location") or ""
         f.parameter_name = f.parameter_name or e.get("parameter_name") or ""
         f.vulnerability_class = e.get("vulnerability_class") or f.vulnerability_class
-        f.proof_id, f.case_id = e["proof_id"], e["case_id"]
-        f.confirmed = True
-        f.confirmed_by_leg = e.get("validator") or f.confirmed_by_leg
+        from harness.confirmation_gate import confirm_finding
+        confirm_finding(f, {"proof_id": e["proof_id"], "case_id": e["case_id"]},
+                        leg=e.get("validator") or f.confirmed_by_leg)
         f.review_verdict = "validator-confirmed"
         target = e.get("finding_id") or e.get("fingerprint") or ""
         f.review_note = ((f.review_note + " ") if f.review_note else "") + (
@@ -161,6 +161,7 @@ async def integrate(
     persist: bool = True,
     model: str = "",
     review=None,
+    run_id: str = "",
 ) -> IntegrationOutcome:
     """Consume an iterative agent's result: hold its findings, build validation
     plans, remember them, then combine + pivot over the host's history.
@@ -188,7 +189,8 @@ async def integrate(
             f = f.model_copy(update={"confirmed": False})
         held.append(f)
     outcome.held_findings = held
-    outcome.grounding = _grounding(result, exchange)
+    # knowledge.retrieve reads stored notes from SQLite: off the event loop.
+    outcome.grounding = await asyncio.to_thread(_grounding, result, exchange)
 
     if not held:
         # Nothing to validate/remember, but a pivot hint may still be worth
@@ -215,19 +217,17 @@ async def integrate(
         if review is not None:
             try:
                 await review(held, own_plans)
-            except Exception as e:  # review is additive -- never lose the findings
+            except Exception as e:  # boundary: review is additive -- never lose the findings
                 log.warning("pivot_memory: review of %s failed: %s", outcome.agent, e)
         # A held finding the review left unbound, on an issue this run already
         # proved, joins that issue rather than standing beside it as a duplicate.
         try:
-            from harness import telemetry
             rows = await asyncio.to_thread(store.all_host_findings, exchange.url)
-            outcome.attached = attach_to_proven_issues(
-                held, exchange, rows, run_id=telemetry.current_run_id() or "")
-        except Exception as e:  # binding is additive -- never lose the findings
+            outcome.attached = attach_to_proven_issues(held, exchange, rows, run_id=run_id)
+        except Exception as e:  # boundary: binding is additive -- never lose the findings
             log.warning("pivot_memory: attaching %s to proven issues failed: %s", outcome.agent, e)
         await asyncio.to_thread(
-            store.persist_findings, exchange, outcome.agent, held, model, "",
+            store.persist_findings, exchange, outcome.agent, held, model, "", run_id=run_id,
         )
         outcome.remembered = True
 
@@ -246,7 +246,8 @@ async def integrate(
             await asyncio.to_thread(store.mark_chain_detected, exchange.url, signature)
         chains.append(f)
     if chains and persist:
-        await asyncio.to_thread(store.persist_findings, exchange, "chain_detector", chains)
+        await asyncio.to_thread(store.persist_findings, exchange, "chain_detector", chains,
+                                run_id=run_id)
     outcome.chains = chains
 
     # Forward pivots: what this finding is now "half of". Computed against the

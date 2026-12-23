@@ -1,5 +1,5 @@
-"""WG-2 open item (1): the file_upload leg gets its WSTG-BUSL-08 row, and the reused
-legacy id "WSTG-BUSL-08" (pre-WG-1 TOCTOU, now ATHZ-03) reads by id scheme.
+"""The file_upload leg gets its WSTG-BUSL-08 row, and the reused legacy id
+"WSTG-BUSL-08" (the old TOCTOU id, now ATHZ-03) reads by id scheme.
 
 Caller level: each leg test drives ``Orchestrator._validate_findings`` against an
 owned loopback upload app that records every request it receives.

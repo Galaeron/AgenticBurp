@@ -1,4 +1,4 @@
-"""ARC-9 guard for the validator splits (write_integrity, sqlmap, business_flow, auth_sequence).
+"""Guard for the validator splits (write_integrity, sqlmap, business_flow, auth_sequence).
 
 Each of the four validators keeps its module, class, name and registration; their pure helpers and
 (for write_integrity) the planning and judging methods live in sibling modules and were moved
@@ -29,13 +29,21 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from harness import flow_kinds
 from harness.models import Finding, HttpExchange
 from harness.validators import (auth_fixation_probes, auth_sequence_support, auth_sequence_validator as asv,
                                 business_flow_support,
                                 business_flow_validator as bf, registry, sqlmap, sqlmap_params, sqlmap_policy,
                                 sqlmap_report, sqlmap_signals, write_integrity_judges, write_integrity_plans,
-                                write_integrity_support, write_integrity_validator as wi)
+                                write_integrity_support, write_integrity_updates, write_integrity_validator as wi)
 from harness.validators.base import Validator
+import httpx
+
+from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
+from harness.testing_fixtures.fake_run import bind_run, enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
@@ -44,7 +52,7 @@ VALIDATORS = HARNESS / "validators"
 # original module -> (validator class, the siblings its moved code lives in)
 SPLITS = {
     "write_integrity_validator": ("WriteIntegrityValidator", ("write_integrity_support", "write_integrity_plans",
-                                                              "write_integrity_judges")),
+                                                              "write_integrity_judges", "write_integrity_updates")),
     "sqlmap": ("SqlmapValidator", ("sqlmap_policy", "sqlmap_params", "sqlmap_signals", "sqlmap_report")),
     "business_flow_validator": ("BusinessFlowValidator", ("business_flow_support",)),
     # fixation-20261201: auth_fixation_probes is new code, not moved code. It holds the fixation
@@ -55,7 +63,7 @@ MIXINS = {wi: (write_integrity_plans._PlanningMixin, write_integrity_judges._Jud
           asv: (auth_fixation_probes._FixationProbesMixin,)}
 
 # Names tests patch on a validator module, and the module whose code must read them.
-PATCHED = {"sqlmap": ("parse_injection_points", "TOOL_REPORTED"), "auth_sequence_validator": ("get_default_gate",)}
+PATCHED = {"sqlmap": ("parse_injection_points", "TOOL_REPORTED")}
 PATCHED_NAMES = {n for names in PATCHED.values() for n in names}
 
 # What may never be in a sibling: the gate, scope checks, the run executor, the sqlmap launch and any
@@ -105,7 +113,7 @@ def machinery_in(source: str) -> list[str]:
 def used_names() -> dict[str, set[str]]:
     """Every name the repo imports from, or reads off an alias of, one of the four modules."""
     found = {m: set() for m in SPLITS}
-    for root in (HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "tools"):
+    for root in (HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation", REPO / "tools"):
         if not root.is_dir():
             continue
         for path in root.rglob("*.py"):
@@ -137,7 +145,7 @@ def used_names() -> dict[str, set[str]]:
     return found
 
 
-class ExportSurfaceTests(unittest.TestCase):
+class ExportSurfaceTests(_RunCase, unittest.TestCase):
     def test_every_name_the_repo_uses_still_resolves_on_the_original_module(self):
         for modname, names in used_names().items():
             module = importlib.import_module(f"harness.validators.{modname}")
@@ -160,8 +168,8 @@ class ExportSurfaceTests(unittest.TestCase):
     def test_the_exports_the_registry_and_orchestrator_use_come_from_the_siblings(self):
         self.assertIs(asv._PASS_KEYS, auth_sequence_support._PASS_KEYS)
         self.assertIs(asv._session_jwts, auth_sequence_support._session_jwts)
-        self.assertIs(bf.flow_kind, business_flow_support.flow_kind)
-        self.assertIs(bf._Tamper, business_flow_support._Tamper)
+        self.assertIs(bf.flow_kind, flow_kinds.flow_kind)
+        self.assertIs(bf._Tamper, flow_kinds._Tamper)
         self.assertIs(sqlmap.parse_injection_points, sqlmap_report.parse_injection_points)
         self.assertIs(sqlmap._mutate_json_param, sqlmap_params._mutate_json_param)
         self.assertIs(sqlmap.create_endpoint_reason, sqlmap_policy.create_endpoint_reason)
@@ -170,7 +178,7 @@ class ExportSurfaceTests(unittest.TestCase):
         self.assertIs(wi.MASS_ASSIGNMENT_CREATE, write_integrity_support.MASS_ASSIGNMENT_CREATE)
 
 
-class ClassStaysPutTests(unittest.TestCase):
+class ClassStaysPutTests(_RunCase, unittest.TestCase):
     def test_each_validator_class_lives_in_its_original_module_and_the_registry_uses_that_class(self):
         for modname, (cls, _siblings) in SPLITS.items():
             module = importlib.import_module(f"harness.validators.{modname}")
@@ -220,7 +228,7 @@ class ClassStaysPutTests(unittest.TestCase):
         self.assertEqual(asv.AuthSequenceValidator.name, "auth_sequence")
 
 
-class SiblingsReadNoPatchableNameTests(unittest.TestCase):
+class SiblingsReadNoPatchableNameTests(_RunCase, unittest.TestCase):
     """The only module-level names tests patch are read by code that stayed in the original module."""
 
     def test_no_sibling_reads_a_patched_name(self):
@@ -235,9 +243,10 @@ class SiblingsReadNoPatchableNameTests(unittest.TestCase):
                 self.assertTrue(bare_reads(source, {name}), f"{modname} no longer reads {name}")
 
     def test_control_a_sibling_that_binds_a_patched_name_at_import_is_flagged(self):
-        synthetic = "from harness.safety_gate import get_default_gate\n\ndef f():\n    return get_default_gate().config\n"
+        synthetic = ("from harness.validators.sqlmap_report import parse_injection_points\n\n"
+                     "def f(out):\n    return parse_injection_points(out)\n")
         self.assertEqual(len(bare_reads(synthetic, PATCHED_NAMES)), 1)
-        clean = "def f(gate):\n    return gate.config\n"
+        clean = "def f(parse, out):\n    return parse(out)\n"
         self.assertEqual(bare_reads(clean, PATCHED_NAMES), [])
 
 
@@ -246,7 +255,7 @@ def _finding(cls: str) -> Finding:
                    suggested_test="verify", basis="derived")
 
 
-class PatchedNameReachTests(unittest.TestCase):
+class PatchedNameReachTests(_RunCase, unittest.TestCase):
     """A patch on the original module reaches the caller; the control patches where it would not."""
 
     def _confirm(self, output: str = "no injection points here"):
@@ -279,31 +288,31 @@ class PatchedNameReachTests(unittest.TestCase):
             result = self._confirm()
         self.assertEqual(result.evidence_source, "tool_reported")
 
-    def _validate_fixation(self):
+    def _validate_fixation(self, gate_config):
         validator = asv.AuthSequenceValidator()
+        bind_run(self, validator, ["shop.invalid"], gate_config=gate_config,
+                 handler=lambda request: httpx.Response(404))
         exchange = HttpExchange(url="http://shop.invalid/api/login", method="POST",
                                 request_body='{"email": "a@b.c", "password": "x"}')
         return asyncio.run(validator.validate(_finding("session_fixation"), exchange))
 
-    def test_patching_auth_sequence_get_default_gate_reaches_validate(self):
-        calls = []
-        gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=False))
-        with patch.object(asv, "get_default_gate", side_effect=lambda *a, **k: calls.append(1) or gate):
-            result = self._validate_fixation()
-        self.assertTrue(calls, "validate did not read asv.get_default_gate")
+    def test_auth_sequence_reads_its_runs_gate(self):
+        # The run's gate (no mutating replay) decides, though the process
+        # fallback gate would allow it.
+        allowing = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
+        with gate_scope(allowing):
+            result = self._validate_fixation({"active_enabled": True, "allow_mutating_replay": False})
         self.assertEqual(result.status, "skipped")
         self.assertIn("allow_mutating_replay", result.summary)
 
-    def test_control_patching_the_gates_source_module_does_not_reach_validate(self):
-        calls = []
-        gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=False))
-        with patch("harness.safety_gate.get_default_gate", side_effect=lambda *a, **k: calls.append(1) or gate), \
-                patch.object(asv, "get_default_gate", side_effect=lambda *a, **k: gate):
-            self._validate_fixation()
-        self.assertEqual(calls, [], "a patch on safety_gate leaked into the validator's own binding")
+    def test_control_a_run_gate_allowing_replay_is_not_refused(self):
+        refusing = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=False))
+        with gate_scope(refusing):
+            result = self._validate_fixation({"active_enabled": True, "allow_mutating_replay": True})
+        self.assertNotIn("allow_mutating_replay", result.summary)
 
 
-class SafetyMachineryStaysTests(unittest.TestCase):
+class SafetyMachineryStaysTests(_RunCase, unittest.TestCase):
     def test_no_sibling_holds_gate_scope_executor_launch_or_client_code(self):
         for _modname, (_cls, siblings) in SPLITS.items():
             for stem in siblings:
@@ -313,7 +322,7 @@ class SafetyMachineryStaysTests(unittest.TestCase):
         # test_safety_gate pins this for write_integrity_validator.py and business_flow_validator.py; the
         # moved code must not reintroduce a client through a sibling.
         for stem in ("write_integrity_support", "write_integrity_plans", "write_integrity_judges",
-                     "business_flow_support"):
+                     "write_integrity_updates", "business_flow_support"):
             self.assertNotIn("httpx", _source(stem), f"{stem} must not hold a raw client")
         self.assertNotIn("httpx", _source("write_integrity_validator"))
         self.assertNotIn("httpx", _source("business_flow_validator"))
@@ -333,13 +342,14 @@ class SafetyMachineryStaysTests(unittest.TestCase):
         self.assertEqual(machinery_in("# gate.authorize( in a comment\ndef f(r: httpx.Response):\n    return r\n"), [])
 
 
-class MovedCodeLogsUnderTheOriginalLoggerTests(unittest.TestCase):
+class MovedCodeLogsUnderTheOriginalLoggerTests(_RunCase, unittest.TestCase):
     NAME = "harness.validators.write_integrity_validator"
 
     def test_siblings_log_under_the_original_module_logger(self):
         self.assertEqual(write_integrity_support.log.name, self.NAME)
         self.assertIs(write_integrity_support.log, wi.log)
         self.assertIs(write_integrity_judges.log, wi.log)
+        self.assertIs(write_integrity_updates.log, wi.log)
 
     def test_a_record_from_a_moved_method_is_seen_by_a_listener_on_the_original_logger(self):
         with self.assertLogs(self.NAME, "DEBUG") as logs:

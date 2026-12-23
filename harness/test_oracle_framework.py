@@ -15,6 +15,10 @@ from harness.oracle_framework import (
     Oracle, OracleRegistry, ProofCapsule, derive_verification_state, stamp_finding,
     STATE_VERIFIED, STATE_CANDIDATE,
 )
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _finding(cls="ssrf"):
@@ -27,12 +31,12 @@ def _exchange(url="http://127.0.0.1/x?url=http://evil"):
 
 
 def _confirmed(cls="ssrf"):
-    return ValidationResult("fake", "confirmed", cls, confidence=0.95, confirmed=True,
+    return ValidationResult("fake", "confirmed", cls, confidence=0.95,
                             summary="hit", evidence="callback")
 
 
 def _clean(cls="ssrf"):
-    return ValidationResult("fake", "not_confirmed", cls, confidence=0.0, confirmed=False,
+    return ValidationResult("fake", "not_confirmed", cls, confidence=0.0,
                             summary="no hit")
 
 
@@ -59,16 +63,16 @@ def run(coro):
     return asyncio.run(coro)
 
 
-class TestReproduction(unittest.TestCase):
+class TestReproduction(_RunCase, unittest.TestCase):
     def test_n_of_n_all_confirmed_reproduces(self):
-        v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed(), _confirmed()]))
         oracle = Oracle(v, n_required=3, require_negative_control=False)
         ok, reps = run(oracle.reproduce(_finding(), _exchange()))
         self.assertTrue(ok)
         self.assertEqual(len(reps), 3)
 
     def test_one_miss_breaks_reproduction_and_stops_early(self):
-        v = ScriptedValidator([_confirmed(), _clean(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _clean(), _confirmed()]))
         oracle = Oracle(v, n_required=3, require_negative_control=False)
         ok, reps = run(oracle.reproduce(_finding(), _exchange()))
         self.assertFalse(ok)
@@ -77,20 +81,20 @@ class TestReproduction(unittest.TestCase):
 
     def test_n_required_must_be_positive(self):
         with self.assertRaises(ValueError):
-            Oracle(ScriptedValidator([]), n_required=0)
+            Oracle(self.leg(ScriptedValidator([])), n_required=0)
 
 
-class TestCleanNegative(unittest.TestCase):
+class TestCleanNegative(_RunCase, unittest.TestCase):
     def test_executed_not_confirmed_is_clean_negative(self):
-        v = ScriptedValidator([_clean(), _clean()])
+        v = self.leg(ScriptedValidator([_clean(), _clean()]))
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
         self.assertFalse(cap.reproduced)
         self.assertTrue(cap.reproduction_clean_negative)
 
     def test_skipped_probe_is_not_clean_negative(self):
-        skipped = ValidationResult("fake", "skipped", "ssrf", confirmed=False, summary="out of scope")
-        v = ScriptedValidator([skipped])
+        skipped = ValidationResult("fake", "skipped", "ssrf", summary="out of scope")
+        v = self.leg(ScriptedValidator([skipped]))
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
         self.assertFalse(cap.reproduced)
@@ -98,16 +102,16 @@ class TestCleanNegative(unittest.TestCase):
         self.assertIn("INCONCLUSIVE", cap.reason)
 
     def test_error_probe_is_not_clean_negative(self):
-        err = ValidationResult("fake", "error", "ssrf", confirmed=False, summary="boom")
-        v = ScriptedValidator([err])
+        err = ValidationResult("fake", "error", "ssrf", summary="boom")
+        v = self.leg(ScriptedValidator([err]))
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
         self.assertFalse(cap.reproduction_clean_negative)
 
 
-class TestSelfControlling(unittest.TestCase):
+class TestSelfControlling(_RunCase, unittest.TestCase):
     def test_self_controlling_verified_on_reproduction_alone(self):
-        v = ScriptedValidator([_confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed()]))
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
         self.assertTrue(cap.reproduced)
@@ -115,7 +119,7 @@ class TestSelfControlling(unittest.TestCase):
         self.assertFalse(cap.negative_control_available)
 
     def test_self_controlling_not_verified_when_reproduction_fails(self):
-        v = ScriptedValidator([_confirmed(), _clean()])
+        v = self.leg(ScriptedValidator([_confirmed(), _clean()]))
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
         self.assertFalse(cap.reproduced)
@@ -123,7 +127,7 @@ class TestSelfControlling(unittest.TestCase):
         self.assertIn("did not reproduce", cap.reason)
 
 
-class TestNegativeControl(unittest.TestCase):
+class TestNegativeControl(_RunCase, unittest.TestCase):
     def _builder(self):
         # Rewrites the URL to a benign marker the ScriptedValidator recognises.
         def build(exchange):
@@ -133,8 +137,8 @@ class TestNegativeControl(unittest.TestCase):
         return build
 
     def test_verified_requires_clean_negative_control(self):
-        v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
-                              benign_marker="BENIGN", benign_result=_clean())
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
+                              benign_marker="BENIGN", benign_result=_clean()))
         oracle = Oracle(v, n_required=3, negative_control=self._builder(),
                         require_negative_control=True)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -145,8 +149,8 @@ class TestNegativeControl(unittest.TestCase):
 
     def test_not_verified_when_negative_control_also_confirms(self):
         # The probe confirms on a benign input too -> not discriminating.
-        v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
-                              benign_marker="BENIGN", benign_result=_confirmed())
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
+                              benign_marker="BENIGN", benign_result=_confirmed()))
         oracle = Oracle(v, n_required=3, negative_control=self._builder(),
                         require_negative_control=True)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -157,7 +161,7 @@ class TestNegativeControl(unittest.TestCase):
         self.assertIn("negative control ALSO confirmed", cap.reason)
 
     def test_not_verified_when_control_unavailable_and_required(self):
-        v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed(), _confirmed()]))
         oracle = Oracle(v, n_required=3, negative_control=None,
                         require_negative_control=True)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -167,7 +171,7 @@ class TestNegativeControl(unittest.TestCase):
         self.assertIn("NO negative control", cap.reason)
 
     def test_builder_returning_none_is_unavailable(self):
-        v = ScriptedValidator([_confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed()]))
         oracle = Oracle(v, n_required=2, negative_control=lambda e: None,
                         require_negative_control=True)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -176,11 +180,11 @@ class TestNegativeControl(unittest.TestCase):
 
     def _assert_inconclusive_control(self, status):
         # A control probe that did not execute to a not_confirmed verdict (skipped/
-        # error/blocked) must be INCONCLUSIVE, never a clean negative -- SC-1.
-        benign_result = ValidationResult("fake", status, "ssrf", confirmed=False,
+        # error/blocked) must be INCONCLUSIVE, never a clean negative
+        benign_result = ValidationResult("fake", status, "ssrf",
                                          summary=f"control {status}")
-        v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
-                              benign_marker="BENIGN", benign_result=benign_result)
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
+                              benign_marker="BENIGN", benign_result=benign_result))
         oracle = Oracle(v, n_required=3, negative_control=self._builder(),
                         require_negative_control=True)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -200,7 +204,7 @@ class TestNegativeControl(unittest.TestCase):
         self._assert_inconclusive_control("blocked")
 
 
-class TestProofCapsule(unittest.TestCase):
+class TestProofCapsule(_RunCase, unittest.TestCase):
     def test_capsule_id_stable_over_decisive_facts(self):
         a = ProofCapsule("v", "ssrf", 3, 3, True, True, True, True, "r")
         b = ProofCapsule("v", "ssrf", 3, 3, True, True, True, True, "different reason")
@@ -217,7 +221,7 @@ class TestProofCapsule(unittest.TestCase):
         self.assertIn("capsule_id", d)
 
 
-class TestStateDerivation(unittest.TestCase):
+class TestStateDerivation(_RunCase, unittest.TestCase):
     def test_verified_state_requires_oracle_flag(self):
         f = _finding()
         self.assertEqual(derive_verification_state(f), STATE_CANDIDATE)
@@ -253,13 +257,13 @@ class FakeRegistry:
     def __init__(self, validators):
         self._validators = validators
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         return list(self._validators)
 
 
-class TestOracleRegistry(unittest.TestCase):
+class TestOracleRegistry(_RunCase, unittest.TestCase):
     def test_oracle_for_picks_validator_and_builder(self):
-        v = ScriptedValidator([_confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed()]))
         v.name = "ssrf"  # self-controlling in the default set
         reg = OracleRegistry(FakeRegistry([v]), n_required=2)
         oracle = reg.oracle_for(_finding(), _exchange())
@@ -272,7 +276,7 @@ class TestOracleRegistry(unittest.TestCase):
         self.assertIsNone(reg.oracle_for(_finding(), _exchange()))
 
     def test_verify_end_to_end(self):
-        v = ScriptedValidator([_confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed()]))
         v.name = "ssrf"
         reg = OracleRegistry(FakeRegistry([v]), n_required=2)
         cap = run(reg.verify(_finding(), _exchange()))
@@ -280,7 +284,7 @@ class TestOracleRegistry(unittest.TestCase):
         self.assertTrue(cap.verified)
 
     def test_non_self_controlling_without_builder_stays_candidate(self):
-        v = ScriptedValidator([_confirmed(), _confirmed()])
+        v = self.leg(ScriptedValidator([_confirmed(), _confirmed()]))
         v.name = "totally_unknown_leg"  # no builder, not self-controlling
         reg = OracleRegistry(FakeRegistry([v]), n_required=2)
         cap = run(reg.verify(_finding(), _exchange()))
@@ -303,7 +307,7 @@ class PassiveValidator(Validator):
         return self._result
 
 
-class TestOracleForPassiveOnly(unittest.TestCase):
+class TestOracleForPassiveOnly(_RunCase, unittest.TestCase):
     """safe_passive_default / passive_only gate: zero live sends for passive validators."""
 
     def test_passive_only_returns_oracle_for_passive_validator(self):
@@ -366,7 +370,7 @@ class TestOracleForPassiveOnly(unittest.TestCase):
         passive_v.finding_classes = {"ssrf"}
 
         class BothRegistry:
-            def for_finding(self, finding, exchange, agent=None):
+            def for_finding(self, finding, exchange, agent=None, *, run_context=None):
                 return [active_v, passive_v]  # active first
 
         reg = OracleRegistry(BothRegistry(), n_required=1)

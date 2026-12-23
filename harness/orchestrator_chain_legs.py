@@ -1,842 +1,784 @@
 """orchestrator_chain_legs.py -- Stage 2 of investigate_engagement: the header audit and the confirmation legs.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. A local that more than one stage touches is an attribute of the shared
-`EngagementRun` (`ns`, built by the driver in orchestrator_chain.py); a stage that finishes
-the run early returns the result, otherwise None."""
+One stage of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+(orchestrator_chain_stages.py). The stage is a short driver over `_legs_step_*` steps;
+`_EngagementLegs` holds the leg callables the later stages drive."""
 from __future__ import annotations
 
 import asyncio
 from urllib.parse import urlsplit
 import uuid
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
+# Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
+from harness.orchestrator_chain_stages import (
+    DiscoveryOut, EngagementArgs, EngagementValidators, LegsOut, carry,
+)
 from harness import run_context as _run_context_mod
-from harness import evidence, global_throttle, scope_discovery, store
+from harness import confirmation_gate, evidence, global_throttle, scope_discovery, store
 from harness.orchestrator_chain_support import (
     _ConfirmationCache,
-    _USER_ENUMERATION,
     _access_control_shape_gap,
     _auth_sequence_shape_gap,
-    _authentication_only_class,
     _harvest_object_ids,
-    _missing_auth_class,
     _record_no_applicable_leg,
     _ssti_readback_urls,
 )
-from harness.orchestrator_helpers import (
-    log, names_request_spelling_bypass, shape_precondition_legs)
+from harness.models import Finding
+from harness.orchestrator_helpers import log, shape_precondition_legs
 from harness.orchestrator_review import universal_header_audit
-# W-16: the single TargetTransport. Imported by name (not as the module) because
+# The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
 from harness.run_context import transport_for
+from harness.safety_gate import SafetyGateBlocked, run_gate
+from harness.telemetry import record_error as _record_error
+from harness.telemetry import record_swallowed_exception as _record_swallowed
+
+
+def _run_id(run) -> str:
+    """The run's id for its telemetry bucket ("" when the engagement has no run)."""
+    return getattr(run, "run_id", "") or ""
+
+
+def _leg_failed(error: Exception, exchange, run=None, finding=None) -> None:
+    """A confirmation leg raised: count and log it for `run`. The finding stays
+    unconfirmed and no verdict changes. A shape leg's finding (one carrying
+    `_leg_runs`, see `_EngagementLegs.confirm_leg`) also gets the failure: "blocked"
+    when the safety gate refused the send, otherwise "error"."""
+    _record_error("chain_leg", error, detail=exchange.url, run_id=_run_id(run))
+    runs = finding.get("_leg_runs") if isinstance(finding, dict) else None
+    if runs is not None:
+        runs.append({"leg": None, "status": "blocked" if isinstance(error, SafetyGateBlocked) else "error",
+                     "confirmed": False, "reason": f"{type(error).__name__}: {error}"[:180]})
+
+
+# The engagement legs a declared label routes to (validators/routing.py), by factory
+# name: (EngagementValidators field, class the finding is validated as, leg label
+# stamped on confirmed_by_leg, confidence floor). auth_sequence is dispatched apart
+# (it has a shape gap and validates the label itself), and so is inband_injection
+# (its class is the query language the label names).
+ENGAGEMENT_LEGS: dict[str, tuple[str, str, str, float]] = {
+    "dom_xss": ("_domxss", "dom_xss", "dom-xss", 0.95),
+    "browser_xss": ("_bxss", "xss", "browser-xss", 0.95),
+    "jwt_forge": ("_jwt", "jwt", "jwt-forge", 0.9),
+    "ssrf": ("_ssrf", "ssrf", "ssrf", 0.95),
+    "xxe": ("_xxe", "xxe", "xxe", 0.95),
+    "sqlmap": ("_sqlmap", "sqli", "sqlmap", 0.95),
+    "access_bypass": ("_abypass", "access_bypass", "access-bypass", 0.95),
+    "graphql": ("_graphql", "graphql", "graphql", 0.95),
+    "nosql": ("_nosql", "nosql", "nosql", 0.95),
+    "race_condition": ("_race", "race_condition", "race-condition", 0.95),
+    "command_injection": ("_cmdi", "command_injection", "command-injection", 0.95),
+    "ssti": ("_ssti", "ssti", "ssti", 0.95),
+    "path_traversal": ("_path", "path_traversal", "path-traversal", 0.95),
+    "open_redirect": ("_redir", "open_redirect", "open-redirect", 0.9),
+    "toctou": ("_toctou", "toctou", "toctou", 0.85),
+    "sequence": ("_seq", "mass_assignment", "sequence", 0.9),
+    "deserialization_oob": ("_deser", "deserialization", "deserialization", 0.95),
+    "client_trust": ("_ct", "business_logic", "client-trust", 0.9),
+    "rate_limit": ("_rate", "rate_limit", "rate-limit", 0.85),
+    "csrf": ("_csrf", "csrf", "csrf", 0.95),
+    "reset_token": ("_reset", "reset_token", "reset-token", 0.9),
+}
+
+
+def engagement_factory(orch):
+    """The validator factory for an engagement: the orchestrator's config and scope,
+    and the registry's collaborator (one OOB listener per orchestrator)."""
+    from harness.validators.factory import CONFIGURED, ValidatorFactory
+    collaborator = getattr(getattr(orch, "validator_registry", None), "collaborator", None)
+    return ValidatorFactory(orch.config, allowed_hosts=orch.allowed_hosts,
+                            collaborator=collaborator if collaborator is not None else CONFIGURED)
+
+
+def build_engagement_validators(orch, *, run_context, ownership, roles, all_captured, state,
+                                stop_on_confirm, objective_class) -> EngagementValidators:
+    """Every engagement leg, bound to `run_context`, from the one validator factory."""
+    factory = engagement_factory(orch)
+    run = run_context
+    legs = EngagementValidators()
+
+    def build(name, **overrides):
+        return factory.build(name, run_context=run, **overrides)
+
+    # The declared-ownership source (D1 seam); None means a cross-identity
+    # match is a `supported` lead, never a confirmation.
+    legs._xval = build("cross_identity", ownership=ownership)
+    # Single-principal IDOR read-differential, seeded with foreign ids observed in the
+    # run and any target ids the operator declared. Alone it never confirms.
+    legs._idor_read = build("idor_read", ownership=ownership, candidate_ids=(
+        list(factory.option("idor_read", "candidate_ids", []) or [])
+        + _harvest_object_ids(all_captured, {r.principal_id() for r in roles})))
+    legs._bxss = build("browser_xss")
+    legs._jwt = build("jwt_forge")
+    legs._ssrf = build("ssrf")
+    legs._xxe = build("xxe")
+    legs._cmdi = build("command_injection")
+    # Stored SSTI often evaluates on a separate public render: only GET pages already
+    # observed in this engagement; the validator keeps the set bounded and same-origin.
+    readbacks = _ssti_readback_urls(all_captured)
+    readbacks.sort(key=lambda u: ("/post" not in urlsplit(u).path.lower(), u))
+    legs._ssti = build("ssti", readback_urls=readbacks)
+    legs._path = build("path_traversal")
+    legs._redir = build("open_redirect")
+    legs._seq = build("sequence")
+    legs._deser = build("deserialization_oob")
+    legs._auth = build("auth_sequence")
+    legs._ct = build("client_trust")
+    # Write integrity: restore routes are the operator's declarations plus every
+    # route this engagement observed; nothing is written for a create with no DELETE.
+    legs._wi_cfg = factory.section("write_integrity")
+    legs._wi = build("write_integrity", route_inventory=lambda: list(state.endpoints))
+    legs._wi.ownership = ownership
+    legs._sxss = build("stored_xss")
+    legs._rate = build("rate_limit")
+    legs._reset = build("reset_token")
+    legs._domxss = build("dom_xss")
+    legs._toctou = build("toctou")
+    legs._csrf = build("csrf")
+    legs._nosql = build("nosql")
+    legs._inband = build("inband_injection")
+    legs._abypass = build("access_bypass")
+    legs._graphql = build("graphql")
+    # The record-set matrix, off by default: None unless it is switched on.
+    legs._query_matrix = build("query_injection") if factory.enabled("query_injection") else None
+    # auto_arm false holds this finding-driven run of the cross-user check too,
+    # unless validators.cross_identity.enabled names it on.
+    xid = factory.section("cross_identity")
+    legs._xid_held = xid.auto_arm is False and xid.enabled is not True
+    legs._race = build("race_condition")
+    legs._sqlmap = build("sqlmap", quick_only=bool(stop_on_confirm and objective_class == "sqli"))
+    return legs
+
+
+def _as_finding(finding, default_class):
+    """A Finding for a validator, from an engagement finding dict."""
+    return Finding(vulnerability_class=finding.get("vulnerability_class") or default_class,
+                   confidence=float(finding.get("confidence", 0.5) or 0.5),
+                   severity=finding.get("severity") or "medium",
+                   summary=finding.get("summary") or default_class,
+                   evidence=finding.get("evidence") or "",
+                   suggested_test=finding.get("suggested_test") or "", basis="derived",
+                   parameter_location=str(finding.get("parameter_location") or ""),
+                   parameter_name=str(finding.get("parameter_name") or ""))
+
+
+def _proven_parameter(finding, res) -> tuple[str, str]:
+    """(location, name) of the input the leg proved: the finding's own
+    parameter, else the one the leg reports (tested_parameters for a
+    per-parameter leg, sqlmap's single injection point), else ("", "")."""
+    name = str(finding.get("parameter_name") or "")
+    if name:
+        return str(finding.get("parameter_location") or ""), name
+    tested = tuple(getattr(res, "tested_parameters", ()) or ())
+    if len(tested) == 1:
+        return str(tested[0][0] or ""), str(tested[0][1] or "")
+    points = {(p.get("place", ""), p.get("parameter", ""))
+              for p in (getattr(res, "injection_points", ()) or ())
+              if isinstance(p, dict) and p.get("parameter")}
+    if len(points) == 1:
+        return next(iter(points))
+    return "", ""
+
+
+def _put_guidance(finding, res) -> None:
+    """An unconfirmed check that leaves a human-verifiable candidate
+    puts its copy-ready steps in the finding's next step."""
+    guide = getattr(res, "manual_verification", "") if res is not None else ""
+    if guide and not res.confirmed:
+        previous = (finding.get("suggested_test") or "").strip()
+        finding["manual_verification"] = guide
+        finding["suggested_test"] = guide + (
+            f"\n\nAgent suggestion: {previous}"
+            if previous and guide not in previous else "")
 
 
 class ChainLegsMixin:
-    async def _engagement_stage_legs(self, ns):
+    async def _engagement_stage_legs(self, args: EngagementArgs, disc: DiscoveryOut) -> LegsOut:
         """Header audit and the confirmation legs: the run's execution registry, the validators the
-        worklist confirms with, and the `_probe`/`_confirm`/`_apply`/`_precondition` closures
-        the later stages drive."""
-        from harness import engagement_builder
-        from harness import role_crawl
-        ns._instr.phases.begin("header_audit")
-        # Universal header audit: run CORS, CSP, verbose-error validators
-        # against EVERY captured exchange from discovery + feature_crawl.
-        # This catches header-level issues the LLM agents never labelled.
-        ns._all_captured = list(getattr(ns.rc, "captured", None) or [])
-        try:
-            ns._all_captured.extend(ns.feature_caps)  # noqa: F821 -- set in the feature_crawl block above
-        except NameError:
-            pass
-        if not (ns.stop_on_confirm and ns.objective_class):
-            try:
-                await universal_header_audit(self, ns.state, ns._all_captured, run_context=ns.run_context)
-            except Exception as e:
-                log.warning("investigate_engagement: universal header audit failed: %s", e)
-                ns._errors.append({"phase": "universal_header_audit", "error": f"{type(e).__name__}: {e}"})
-                from harness import telemetry
-                telemetry.record_swallowed_exception("universal_header_audit", e)
-
-        async def _probe(exchange, hypothesis, specialty, sb):
-            # ARCH-1: forward THIS engagement's run_context so the iterative
-            # probe's sends spend the run's budget/transport, not a throwaway one.
-            return await self.run_active_probe(exchange, hypothesis, specialty,
-                                               step_budget=sb, run_context=ns.run_context,
-                                               deadline=ns._investigation_deadline)
-        ns._probe = _probe
-
-        # Cross-identity confirmation for the investigation path: register the
-        # roles as replay identities and confirm access-control findings the
-        # iterative agent reaches -- turning its unconfirmed guesses into
-        # deterministically CONFIRMED findings (via the Autorize-style replay), so
-        # a proven bug lands as `validated` and outranks the model's claims.
-        from harness import identity_headers
-        from harness import access_control_gate
-        from harness.validators.cross_identity_validator import CrossIdentityValidator
-        from harness.validators.idor_read_validator import IdorReadValidator
-        from harness.validators.browser_xss_validator import BrowserXssValidator
-        from harness.validators.jwt_forge_validator import JwtForgeValidator
-        from harness.validators.ssrf_validator import SsrfValidator
-        from harness.validators.xxe_validator import XxeValidator
-        from harness.validators.command_injection_validator import CommandInjectionValidator
-        from harness.validators.ssti_validator import SstiValidator
-        from harness.validators.path_traversal_validator import PathTraversalValidator
-        from harness.validators.open_redirect_validator import OpenRedirectValidator
-        from harness.validators.sequence_validator import SequenceValidator
-        from harness.validators.deserialization_oob_validator import DeserializationOobValidator
-        from harness.validators.auth_sequence_validator import AuthSequenceValidator, _is_logout_class
-        from harness.validators.stored_xss_validator import StoredXssValidator
-        from harness.validators.rate_limit_validator import RateLimitValidator
-        from harness.validators.reset_token_validator import ResetTokenValidator
-        from harness.validators.dom_xss_validator import DomXssValidator
-        from harness.validators.toctou_validator import ToctouValidator
-        from harness.validators.csrf_validator import CsrfValidator
-        from harness.validators.nosql_validator import NosqlValidator
-        from harness.validators.inband_injection_validator import InbandInjectionValidator
-        from harness.validators.access_bypass_validator import AccessBypassValidator
-        from harness.validators.graphql_validator import GraphqlValidator, names_graphql
-        from harness.validators.race_condition_validator import RaceConditionValidator
-        from harness.validators.sqlmap import SqlmapValidator
-        from harness.validators.client_trust_validator import ClientTrustValidator
-        from harness.validators.base import ValidationResult
-        from harness import missing_auth_probe
-        from harness.models import Finding
-        host = urlsplit(ns.base_url).hostname or ""
-        if ns.run_context is not None:
-            declarations = ((self.config.get("engagement", {}) or {})
-                            .get("declared_workflows", []))
-            if declarations:
-                try:
-                    executed = await engagement_builder.execute_declared_workflows(
-                        declarations, ns.run_context)
-                    ns.workflow_results = [r.to_dict() for r in executed]
-                except Exception as e:
-                    ns._errors.append({"phase": "declared_workflows",
-                                       "error": f"{type(e).__name__}: {e}"})
-        for r in ns.roles:
-            if r.headers:
-                # Register under a DISTINCT principal id (R10): two same-role users
-                # with different credentials must not overwrite each other under a
-                # shared `role` key. Role is still carried for privilege checks.
-                identity_headers.set_identity(host, r.principal_id(), dict(r.headers), r.role)
-        ns.ownership = self._configure_ownership(ns.base_url, engagement_owners=getattr(ns.state, "owners", None),
-                                                 run_context=ns.run_context, install=False)
-        if ns.run_context is not None:
-            # R11-5: the engagement's protected routes, for the write checks.
-            ns.run_context.protected_paths = list(getattr(ns.state, "protected_paths", None) or [])
-        if (ns.ownership is None and ns.run_context is not None
-                and self._experiments_config().get("enabled", False)):
-            # Ticket G: share ONE ledger between the experiment cycle and the
-            # cross-identity validator, so an ownership fact an experiment
-            # establishes is what that validator consults.
-            ns.ownership = self._experiment_ownership(ns.state, ns.run_context, ns.base_url)
-        _xid_cfg = (self.config.get("validators", {}) or {}).get("cross_identity", {}) or {}
-        from harness.config_schema import parse_validators_flags
-        ns._xval = CrossIdentityValidator(
-            allowed_hosts=self.allowed_hosts,
-            timeout=float(_xid_cfg.get("timeout", 10.0)),
-            max_identities=int(_xid_cfg.get("max_identities", 3)),
-            run_context=ns.run_context,
-            # WL-04: the registry's declared-ownership source (D1 seam); None means
-            # a cross-identity match is a `supported` lead, never a confirmation.
-            ownership=ns.ownership,
-            # B1-T2: the same write policy the registry builds with, so what
-            # applies()/write_admitted() admit is what this path executes.
-            delete_restore_method=str(_xid_cfg.get("delete_restore_method", "")),
-            allow_writes=parse_validators_flags(
-                self.config.get("validators", {}) or {})["allow_mutating_replay"])
-        # Single-principal IDOR read-differential: swap the object id (no second
-        # account needed). Seed it with foreign ids observed elsewhere in the run
-        # (other users mentioned in public content, ids seen in links) so a
-        # username-keyed IDOR is reachable, not just numeric neighbours. Alone it
-        # never confirms (RV-D2): one principal cannot show the object is
-        # unauthorised. It confirms only when the shared ownership ledger
-        # (declared, else self-observed) places the object with another account.
-        _idor_cfg = (self.config.get("validators", {}) or {}).get("idor_read", {}) or {}
-        ns._idor_read = IdorReadValidator(
-            allowed_hosts=self.allowed_hosts,
-            # Observed ids (mined from content) plus any target object ids the
-            # operator declared for this engagement (e.g. a known victim account,
-            # like a tester who was told which record to reach).
-            candidate_ids=(list(_idor_cfg.get("candidate_ids", []) or [])
-                           + _harvest_object_ids(ns._all_captured, {r.principal_id() for r in ns.roles})),
-            ownership=ns.ownership, run_context=ns.run_context)
-        # authz-reads check 3: duplicated / retyped query ids (validators.authz_reads).
-        from harness.validators.authz_id_variants import variants_settings
-        ns._xval.authz_variants = ns._idor_read.authz_variants = variants_settings(
-            self.config.get("validators", {}) or {})
-        ns._xval.role_header_variant = _xid_cfg.get("role_header_variant", False) is True
-        # Owner answer 5 (2026-12-02): auto_arm false holds this finding-driven run of the
-        # cross-user check too, unless validators.cross_identity.enabled names it on.
-        ns._xid_held = (_xid_cfg.get("auto_arm", True) is False
-                        and _xid_cfg.get("enabled", False) is not True)
-        ns._bxss = BrowserXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
-        ns._jwt = JwtForgeValidator(allowed_hosts=self.allowed_hosts,
-                                    run_context=ns.run_context)
-        from harness.collaborator import ConfiguredCollaborator
-        _callbacks = getattr(getattr(self, "validator_registry", None), "collaborator", None) or ConfiguredCollaborator(self.config)
-        ns._ssrf = SsrfValidator(allowed_hosts=self.allowed_hosts, collaborator=_callbacks, oob_callbacks_enabled=bool((self.config.get("validators") or {}).get("oob_callbacks_enabled", True)))
-        ns._xxe = XxeValidator(allowed_hosts=self.allowed_hosts, collaborator=_callbacks, oob_callbacks_enabled=bool((self.config.get("validators") or {}).get("oob_callbacks_enabled", True)))
-        ns._cmdi = CommandInjectionValidator(allowed_hosts=self.allowed_hosts,
-                                             run_context=ns.run_context, collaborator=_callbacks, oob_callbacks_enabled=bool((self.config.get("validators") or {}).get("oob_callbacks_enabled", True)))
-        # Stored SSTI often writes a preference/editor value and evaluates it on
-        # a separate public render.  Supply only GET pages already observed in
-        # this engagement; the validator keeps the set bounded and same-origin.
-        _ssti_readbacks = _ssti_readback_urls(ns._all_captured)
-        _ssti_readbacks.sort(key=lambda u: ("/post" not in urlsplit(u).path.lower(), u))
-        ns._ssti = SstiValidator(allowed_hosts=self.allowed_hosts,
-                                 run_context=ns.run_context,
-                                 readback_urls=_ssti_readbacks)
-        ns._path = PathTraversalValidator(allowed_hosts=self.allowed_hosts,
-                                          run_context=ns.run_context)
-        ns._redir = OpenRedirectValidator(allowed_hosts=self.allowed_hosts)
-        ns._seq = SequenceValidator(allowed_hosts=self.allowed_hosts)
-        ns._deser = DeserializationOobValidator(allowed_hosts=self.allowed_hosts)
-        ns._auth = AuthSequenceValidator(allowed_hosts=self.allowed_hosts)
-        _ct = ClientTrustValidator(allowed_hosts=self.allowed_hosts)
-        # Write integrity: creates (or updates) that are read back and undone. Its
-        # restore routes are the operator's declarations plus every route this
-        # engagement observed; nothing is written for a create with no DELETE route.
-        from harness.validators.write_integrity_validator import (
-            WriteIntegrityValidator, chain_routes as _wi_routes)
-        ns._wi_cfg = ((self.config.get("validators", {}) or {}).get("write_integrity", {}) or {})
-        ns._wi = WriteIntegrityValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context,
-                                         restore_routes=ns._wi_cfg.get("restore_routes") or (),
-                                         route_inventory=lambda: list(ns.state.endpoints),
-                                         allow_writes=parse_validators_flags(
-                                          self.config.get("validators", {}) or {})["allow_mutating_replay"])
-        ns._wi.ownership = ns.ownership
-        ns._sxss = StoredXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
-        ns._rate = RateLimitValidator(allowed_hosts=self.allowed_hosts,
-                                      run_context=ns.run_context)
-        ns._reset = ResetTokenValidator(allowed_hosts=self.allowed_hosts)
-        ns._domxss = DomXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
-        ns._toctou = ToctouValidator(allowed_hosts=self.allowed_hosts,
-                                     run_context=ns.run_context)
-        _csrf = CsrfValidator(allowed_hosts=self.allowed_hosts,
-                              run_context=ns.run_context)
-        ns._nosql = NosqlValidator(allowed_hosts=self.allowed_hosts,
-                                   run_context=ns.run_context)
-        _inband_cfg = ((self.config.get("validators", {}) or {}).get("inband_injection", {}) or {})
-        ns._inband = InbandInjectionValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context,
-                                           max_sends=int(_inband_cfg.get("max_sends", 140)))
-        ns._abypass = AccessBypassValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
-        ns._graphql = GraphqlValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
-
-        def _leg_on(name: str) -> bool:
-            return ((self.config.get("validators", {}) or {}).get(name) or {}).get("enabled", True) is not False
-        _race_cfg = ((self.config.get("validators", {}) or {}).get("race_condition", {}) or {})
-        _race = RaceConditionValidator(
-            timeout=float(_race_cfg.get("timeout", 15.0)),
-            burst_size=int(_race_cfg.get("burst_size", 12)),
-            run_context=ns.run_context,
-            target_email=_race_cfg.get("target_email"),
-            mailbox_url=_race_cfg.get("mailbox_url"),
-            email_race_rounds=int(_race_cfg.get("email_race_rounds", 6)))
-        _sql_cfg = ((self.config.get("validators", {}) or {}).get("sqlmap", {}) or {})
-        _sqlmap = SqlmapValidator(
-            binary=_sql_cfg.get("binary", "sqlmap"),
-            timeout_seconds=int(_sql_cfg.get("timeout_seconds", 90)),
-            level=int(_sql_cfg.get("level", 1)),
-            risk=int(_sql_cfg.get("risk", 1)),
-            create_endpoint_max_requests=int(_sql_cfg.get("create_endpoint_max_requests", 200)),
-            container_image=_sql_cfg.get("container_image"),
-            run_context=ns.run_context,
-            allowed_hosts=self.allowed_hosts,
-            quick_only=bool(ns.stop_on_confirm and ns.objective_class == "sqli"),
-        )
-
+        worklist confirms with, and the `_probe`/`_confirm`/`_apply`/`_precondition` callables
+        the later stages drive (`_EngagementLegs`)."""
+        legs = LegsOut()
+        legs.workflow_results = carry(disc, 'workflow_results')
+        legs._all_captured = await self._legs_step_header_audit(args, disc)
+        workflows = await self._legs_step_declared_workflows(args, disc)
+        if workflows is not None:
+            legs.workflow_results = workflows
+        legs.ownership = self._legs_step_identities(args, disc)
+        # Every leg comes from the one validator factory, from this
+        # run's config and bound to this run (build_engagement_validators).
+        legs.validators = build_engagement_validators(
+            self, run_context=args.run_context, ownership=legs.ownership, roles=args.roles,
+            all_captured=legs._all_captured, state=disc.state,
+            stop_on_confirm=args.stop_on_confirm, objective_class=args.objective_class)
+        bound = _EngagementLegs(self, args, disc, legs)
+        legs._probe = bound.probe
         # Memoisation cache: avoid re-running the same validator on the same
         # endpoint during one investigate_engagement() call (see _ConfirmationCache).
-        from harness.validators.base import (
-            ValidationResult as _VR, observed_result_of, proof_artifact_kwargs)
-        # E4: `_exec_registry` (made before the header audit) is also read by the
+        # `_exec_registry` (made before the header audit) is also read by the
         # model-review path (orchestrator_confirm._validate_findings) through
         # run_context, so a check that ran for the worklist is not run again for the
         # review or the drive.
-        _validator_registry = getattr(self, "validator_registry", None)
-        ns._cached_validate = _ConfirmationCache(
-            ns.run_context, lambda cls, exchange: _rb4_case(cls, exchange).case_id,
-            registry=ns._exec_registry,
-            disabled=getattr(_validator_registry, "config_disabled", None)).confirm
-
-        # RB-4/INV-2: this path (worklist_investigator's confirm_fn for agent
-        # findings, and its precondition_fn for every shape-driven leg dispatch
-        # through _confirm/_apply below) used to stamp `confirmed`/
-        # `confirmed_by_leg` with NO persisted ProofRecord and NO evidence_ledger
-        # VALIDATION_DECISION behind it -- the exact GT04/05/06 gap INV-2 traced
-        # (docs/investigations/INV-2-proof-gap.md). One run-scoped id (not
-        # per-call) so every case _apply builds this run shares a stable
-        # run_id, matching how PASS1's RunContext-derived run_id is stable across
-        # one analyze() call.
-        _rb4_run_id = ns.run_context.run_id if ns.run_context is not None else uuid.uuid4().hex
-        from harness.categories import canonicalize as _rb4_canon
-        from harness import evidence_ledger
-
-        def _rb4_principal_for(exchange) -> str:
-            """Best-effort identity label for the case: the role whose headers
-            match this exchange's request headers, else "" (anonymous/unlabelled).
-            Only affects case-identity bookkeeping, never the confirmation verdict."""
-            hdrs = dict(exchange.request_headers or {})
-            if not hdrs:
-                return "anonymous"
-            for r in ns.roles:
-                if dict(r.headers or {}) == hdrs:
-                    pid = getattr(r, "principal_id", None)
-                    return str(pid()) if callable(pid) else (getattr(r, "role", None) or "")
-            return ""
-
-        def _rb4_case(vulnerability_class, exchange):
-            """The case _apply binds a graph-loop confirmation to."""
-            check_id = _rb4_canon(vulnerability_class or "") or (vulnerability_class or "")
-            template_id = evidence._short(
-                (exchange.method or "").upper(), exchange.url or "", exchange.request_body or "")
-            return evidence.TestCaseRef.make(
-                run_id=_rb4_run_id, request_template_id=template_id,
-                check_id=check_id, principal_id=_rb4_principal_for(exchange))
-
-        def _proven_parameter(finding, res) -> tuple[str, str]:
-            """(location, name) of the input the leg proved: the finding's own
-            parameter, else the one the leg reports (tested_parameters for a
-            per-parameter leg, sqlmap's single injection point), else ("", "")."""
-            name = str(finding.get("parameter_name") or "")
-            if name:
-                return str(finding.get("parameter_location") or ""), name
-            tested = tuple(getattr(res, "tested_parameters", ()) or ())
-            if len(tested) == 1:
-                return str(tested[0][0] or ""), str(tested[0][1] or "")
-            points = {(p.get("place", ""), p.get("parameter", ""))
-                      for p in (getattr(res, "injection_points", ()) or ())
-                      if isinstance(p, dict) and p.get("parameter")}
-            if len(points) == 1:
-                return next(iter(points))
-            return "", ""
-
-        async def _bind_stored(finding, res, validator_name, exchange, **binding):
-            # `binding`: store.bind_confirmation_proof's narrowing keywords; the
-            # coverage drive passes them (its proofs prove no particular row).
-            try:
-                location, name = _proven_parameter(finding, res)
-                proven = Finding(
-                    vulnerability_class=finding.get("vulnerability_class") or validator_name,
-                    confidence=float(finding.get("confidence", 0.9) or 0.9),
-                    severity=finding.get("severity") or "high",
-                    summary=finding.get("summary") or f"{validator_name} confirmed on {exchange.url}",
-                    evidence=finding.get("evidence") or "",
-                    suggested_test=finding.get("suggested_test") or "", basis="derived",
-                    review_verdict="validator-confirmed", confirmed=True,
-                    proof_id=finding["proof_id"], case_id=finding["case_id"],
-                    confirmed_by_leg=validator_name,
-                    parameter_location=location, parameter_name=name)
-                await asyncio.to_thread(store.bind_confirmation_proof, exchange, proven,
-                                        validator_name, **binding)
-            except Exception as e:  # bookkeeping never sinks the graph loop
-                log.debug("r5: binding %s proof to stored findings failed on %s: %s",
-                          validator_name, exchange.url, e)
-        ns._bind_stored = _bind_stored
-
-        async def _apply(finding, res, leg, floor, exchange):
-            # I04: an unconfirmed check that leaves a human-verifiable candidate
-            # puts its copy-ready steps in the finding's next step.
-            _guide = getattr(res, "manual_verification", "") if res is not None else ""
-            if _guide and not res.confirmed:
-                _previous = (finding.get("suggested_test") or "").strip()
-                finding["manual_verification"] = _guide
-                finding["suggested_test"] = _guide + (
-                    f"\n\nAgent suggestion: {_previous}"
-                    if _previous and _guide not in _previous else "")
-            if res is not None and res.status == "confirmed" and res.confirmed:
-                finding["confirmed"] = True
-                finding["confidence"] = max(float(finding.get("confidence", 0) or 0), float(res.confidence or floor))
-                finding["evidence"] = ((finding.get("evidence") or "") + f" || {leg} CONFIRMED: "
-                                       + (res.summary or "")).strip(" |")
-                # Step 4 (2026-09-17 coverage-recovery plan): the STRUCTURED leg
-                # name, set at the SAME moment as the evidence stamp above -- this
-                # is the dominant confirmation path in the graph loop (both
-                # worklist_investigator's confirm_fn for agent findings and its
-                # precondition_fn for every shape-driven leg dispatch through
-                # here), and until now it stamped confirmation ONLY into the
-                # free-text evidence string, recoverable only by regex.
-                finding["confirmed_by_leg"] = leg.replace("-", "_")
-                if getattr(res, "header_fingerprint", ""):
-                    finding["header_fingerprint"] = res.header_fingerprint   # E2: issue grouping
-                # RB-4/INV-2: route this GENUINE confirmation through the SAME
-                # proof persistence + evidence_ledger emission PASS1's
-                # _validate_findings uses (ConfirmMixin._persist_confirmation_proof)
-                # -- reused, not reimplemented. Only reached when res.confirmed is
-                # True (this whole block is inside that check), so a suppressed/
-                # not-confirmed leg NEVER builds a case or persists a proof here --
-                # no orphan proofs. Best-effort: any failure is logged and
-                # swallowed, exactly like the coverage-driven leg's _coverage_proof
-                # -- a proof/ledger hiccup must never sink the graph loop or alter
-                # the confirmation this function already decided above.
-                try:
-                    case = _rb4_case(finding.get("vulnerability_class") or "", exchange)
-                    validator_name = leg.replace("-", "_")
-                    ok, proof_dict, reason = await self._persist_confirmation_proof(
-                        case=case, validator_name=validator_name,
-                        status=res.status, confirmed=res.confirmed,
-                        observed_result=observed_result_of(res),
-                        proof_artifacts=proof_artifact_kwargs(res),
-                        finding_ref=case.case_id,
-                        ledger_summary=(f"{validator_name}: {res.status} (confirmed)"
-                                        + (f" -- {res.summary}" if res.summary else "")),
-                        ledger_data={"validator": validator_name, "status": res.status,
-                                     "confirmed": True, "confidence": res.confidence,
-                                     "evidence": (res.evidence or "")[:1000]})
-                    if ok:
-                        finding["proof_id"] = proof_dict["proof_id"]
-                        finding["case_id"] = case.case_id
-                        # r5: bind the proof to the stored finding of its own
-                        # class (and proven parameter) on this route, so the
-                        # findings table carries the confirmation too.
-                        await _bind_stored(finding, res, validator_name, exchange)
-                        # The shape-driven legs' own probes (e.g.
-                        # CrossIdentityValidator) don't thread case_ref through the
-                        # shared TargetTransport, so a real reconstruct_persisted()
-                        # read would otherwise see no EXECUTION event at all for
-                        # this case (what_sent/what_came_back would stay empty even
-                        # though `complete` is already True from VALIDATION_DECISION
-                        # above). Stamp one summary EXECUTION event from data
-                        # already in hand here -- instrumentation only, via the
-                        # SAME evidence_ledger.emit API, never a second ledger.
-                        evidence_ledger.emit(
-                            evidence_ledger.EventType.EXECUTION, case.case_id,
-                            f"{validator_name} probe against {exchange.url}"[:500],
-                            data={"request": f"{(exchange.method or 'GET').upper()} {exchange.url}",
-                                  "response": (res.evidence or res.summary or "")[:1000]},
-                            provenance=evidence_ledger.Provenance.capture(
-                                config=getattr(self, "config", {})),
-                            case_ref=case.case_id)
-                    else:
-                        log.debug("RB-4: engagement-path proof persistence failed for "
-                                 "%s leg on %s: %s", validator_name, exchange.url, reason)
-                except Exception as e:
-                    log.debug("RB-4: engagement-path proof bookkeeping failed for "
-                             "%s leg on %s: %s", leg, exchange.url, e)
-
-        def _as_finding(finding, default_class):
-            return Finding(vulnerability_class=finding.get("vulnerability_class") or default_class,
-                           confidence=float(finding.get("confidence", 0.5) or 0.5),
-                           severity=finding.get("severity") or "medium",
-                           summary=finding.get("summary") or default_class,
-                           evidence=finding.get("evidence") or "",
-                           suggested_test=finding.get("suggested_test") or "", basis="derived",
-                           parameter_location=str(finding.get("parameter_location") or ""),
-                           parameter_name=str(finding.get("parameter_name") or ""))
-        ns._as_finding = _as_finding
-
-        _protected: list = []   # RV-S: this target's declared routes, built on first use
-
-        async def _confirm(finding, exchange):
-            """Dispatch a finding to the deterministic confirmation leg for its class:
-            access-control -> cross-identity replay; xss -> headless-browser execution.
-            A confirmed finding is upgraded in place; anything else is left untouched."""
-            vc = (finding.get("vulnerability_class") or "")
-            low = vc.lower()
-            _method = (exchange.method or "GET").upper()
-            _spelling = names_request_spelling_bypass(low)
-            if _spelling or names_graphql(vc):
-                # Before the access-control and authentication branches: "access control
-                # bypass" replays the denied read itself, not another user's object.
-                leg, name = ((ns._abypass, "access_bypass") if _spelling else (ns._graphql, "graphql"))
-                try:
-                    if _leg_on(name):
-                        await _apply(finding, await ns._cached_validate(
-                            leg, _as_finding(finding, name), exchange, routed_class=name),
-                            name.replace("_", "-"), 0.95, exchange)
-                except Exception:
-                    return
-            elif _missing_auth_class(vc, _method):
-                # Replay the captured read with every credential stripped. This is
-                # not an IDOR/BFLA comparison and needs no second user. An anonymous
-                # payload confirms only for a route declared protected (RV-G R15).
-                # A model label or a privileged-looking path is a hypothesis, not
-                # that declaration (RV-M M1); the operator's list of protected path
-                # patterns is (RV-S: authz.protected_paths in config, plus the
-                # engagement's protected_paths). A listed route must also return
-                # the authenticated baseline's payload to the anonymous replay; an
-                # unlisted route stays an unconfirmed `unauthenticated_access`
-                # candidate.
-                try:
-                    from harness import protected_routes
-                    parts = urlsplit(exchange.url)
-                    path = parts.path or "/"
-                    if parts.query:
-                        path += "?" + parts.query
-                    method = (exchange.method or "GET").upper()
-                    if not _protected:
-                        _protected.append(protected_routes.ProtectedRoutes.for_target(
-                            self.config, ns.base_url,
-                            engagement_paths=getattr(ns.state, "protected_paths", None)))
-                    declared = _protected[0].match(method, exchange.url)
-                    baseline = exchange.request_headers
-                    # The anonymous replay keeps only public headers, so a supplied
-                    # identity's custom header (X-Tenant) never rides along on it;
-                    # the same names count as the baseline's credentials, so an app
-                    # that authenticates only through one can confirm (RV-S
-                    # residuals 2 and 3).
-                    supplied = {k.lower() for r in ns.roles for k in (r.headers or {})}
-
-                    def _credential(name):
-                        return missing_auth_probe.credential_header(name, supplied)
-
-                    if declared is not None and not any(_credential(k) for k in (baseline or {})):
-                        # The probe identity of an anonymously reached node is
-                        # anonymous, so the baseline borrows the highest-trust
-                        # supplied identity's credential headers.
-                        authed = [r for r in ns.roles if any(_credential(k) for k in (r.headers or {}))]
-                        if authed:
-                            top = max(authed, key=lambda r: role_crawl._trust(r.role))
-                            baseline = {**(baseline or {}), **{
-                                k: v for k, v in top.headers.items() if _credential(k)}}
-                    # ARC-7: the probe sends only through a run. This analysis's run
-                    # (or the enclosing one) when there is one, else a standalone one
-                    # that is closed here.
-                    _probe_run = ns.run_context or _run_context_mod.current_run_context()
-                    _probe_owned = None
-                    if _probe_run is None:
-                        _probe_owned = _probe_run = _run_context_mod.standalone_context(
-                            self.allowed_hosts, config=self.config, active_mode=True)
-                    try:
-                        outcome = await missing_auth_probe.probe(
-                            ns.base_url, (method, path),
-                            allowed_hosts=self.allowed_hosts,
-                            baseline_headers=baseline,
-                            send_garbage_token=False,
-                            expected_protected=declared is not None,
-                            protected_baseline=True,
-                            run_context=_probe_run,
-                            identity_headers=supplied)
-                    finally:
-                        if _probe_owned is not None:
-                            await _probe_owned.aclose()
-                    if outcome.finding is not None:
-                        proof = outcome.finding
-                        why = (f" Route declared protected by {declared.describe()}."
-                               if declared is not None else "")
-                        await _apply(
-                            finding,
-                            ValidationResult(
-                                validator="missing_auth_probe",
-                                status="confirmed" if proof.confirmed else "inconclusive",
-                                finding_class="missing_authentication",
-                                confidence=proof.confidence, confirmed=bool(proof.confirmed),
-                                summary=proof.summary + why, evidence=proof.evidence + why),
-                            "missing-auth", 0.85, exchange)
-                        if proof.confirmed and declared is not None:
-                            finding["protected_route"] = declared.to_dict()
-                        elif declared is None and not finding.get("confirmed"):
-                            # The route served data anonymously but is not declared:
-                            # say how to declare it (I16), in the next step only, so
-                            # the summary and evidence stay as they were.
-                            _hint = _protected[0].declaration_hint(method, exchange.url)
-                            _previous = (finding.get("suggested_test") or "").strip()
-                            if _hint and _hint not in _previous:
-                                finding["suggested_test"] = (
-                                    f"{_hint}\n\n{_previous}" if _previous else _hint)
-                except Exception:
-                    return
-            elif _wi_routes(vc, exchange) and (self.config.get("validators", {}) or {}).get(
-                    "write_integrity", {}).get("enabled", True) is not False:
-                # Before access control: "cross_identity_write" and friends are
-                # creates this leg reads back and deletes, not object reads.
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._wi, _as_finding(finding, "write_integrity"), exchange, routed_class="write_integrity"),
-                           "write-integrity", 0.9, exchange)
-                except Exception:
-                    return
-            elif (access_control_gate._is_access_control_class(vc)
-                  and not _authentication_only_class(vc)):
-                _gap = _access_control_shape_gap(exchange, ns._xval)
-                if _gap:
-                    # No baseline GET to a POST route, no replay of a list read.
-                    _record_no_applicable_leg(finding, "cross-identity", _gap)
-                    return
-                # populate the candidate baseline: the probe role's own response.
-                # A write takes its own owner baseline inside the write leg.
-                if (_method == "GET" and exchange.response_status is None
-                        and scope_discovery.is_host_allowed(exchange.url, self.allowed_hosts)):
-                    # W-16: baseline read through the single TargetTransport (this run's
-                    # when present, else a standalone one). send_creds forwards the probe
-                    # role's own credentials; max_redirects=0 == follow_redirects=False.
-                    _tt, _owned = transport_for(ns.run_context, allowed_hosts=self.allowed_hosts,
-                                                config=self.config, active_mode=True)
-                    try:
-                        await global_throttle.acquire()
-                        out = await _tt.send_creds("GET", exchange.url,
-                                                   capability="access_control_baseline",
-                                                   headers=exchange.request_headers, max_redirects=0)
-                        if not out.ok:
-                            return
-                        exchange.response_status, exchange.response_body = out.status, (out.body or "")
-                    except Exception:
-                        return
-                    finally:
-                        if _owned is not None:
-                            await _owned.aclose()
-                try:
-                    if ns._xid_held:   # not tested, never a negative; the handoff names the switch
-                        from harness import guardrails, run_handoff
-                        run_handoff.note_guardrail(
-                            ns.run_context, method=_method, url=exchange.url, capability="cross_identity",
-                            guardrail=guardrails.make(
-                                "check_disabled", setting="validators.cross_identity.auto_arm",
-                                reason="auto_arm is false and cross_identity.enabled is not true").to_dict())
-                    else:
-                        await _apply(finding, await ns._cached_validate(ns._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
-                    # Single-principal follow-up: if no second identity confirmed a
-                    # cross-identity breach, run the object-id read differential
-                    # (own vs foreign vs absent) as the captured principal. It never
-                    # confirms (RV-D2), so `_apply` leaves the finding unconfirmed
-                    # and keeps only any manual-verification guidance it carries.
-                    if not finding.get("confirmed"):
-                        await _apply(finding, await ns._cached_validate(ns._idor_read, _as_finding(finding, "idor"), exchange, routed_class="idor"), "idor-read", 0.75, exchange)
-                except Exception:
-                    return
-            elif ("dom" in low and "xss" in low) or "dom_xss" in low or "dom-based" in low or "client-side xss" in low:
-                # DOM-based XSS: fragment-payload browser execution (client-side
-                # source->sink), distinct from server-reflected browser_xss.
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._domxss, _as_finding(finding, "dom_xss"), exchange, routed_class="dom_xss"),
-                           "dom-xss", 0.95, exchange)
-                except Exception:
-                    return
-            elif "xss" in low or "cross-site scripting" in low or "cross_site" in low:
-                # browser_xss executes payloads in a real browser; it CONFIRMS reflected
-                # XSS and (crucially for a JSON API) declines what never reaches an HTML
-                # sink. Skips gracefully if no browser engine is installed.
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._bxss, _as_finding(finding, "xss"), exchange, routed_class="xss"), "browser-xss", 0.95, exchange)
-                    # reflected browser_xss handles GET reflections; a write-shaped
-                    # exchange may instead be a STORED-XSS plant point -- try that leg too.
-                    if not finding.get("confirmed") and (exchange.method or "GET").upper() in ("POST", "PUT", "PATCH"):
-                        await _apply(finding, await ns._cached_validate(ns._sxss, _as_finding(finding, "xss"), exchange, routed_class="xss"), "stored-xss", 0.9, exchange)
-                except Exception:
-                    return
-            elif "jwt" in low or "algorithm confusion" in low or "algorithm_confusion" in low or "weak_token" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._jwt, _as_finding(finding, "jwt"), exchange, routed_class="jwt"), "jwt-forge", 0.9, exchange)
-                except Exception:
-                    return
-            elif "ssrf" in low or "server-side request" in low or "server_side_request" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._ssrf, _as_finding(finding, "ssrf"), exchange, routed_class="ssrf"), "ssrf", 0.95, exchange)
-                except Exception:
-                    return
-            elif "xxe" in low or "xml external" in low or "xml_external" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._xxe, _as_finding(finding, "xxe"), exchange, routed_class="xxe"), "xxe", 0.95, exchange)
-                except Exception:
-                    return
-            elif ("sqli" in low or "sql injection" in low
-                  or "sql_injection" in low) and "nosql" not in low:
-                # ("nosql injection" contains "sql injection": a NoSQL finding is the
-                # nosql leg's, below, never sqlmap's.)
-                try:
-                    await _apply(
-                        finding,
-                        await ns._cached_validate(_sqlmap, _as_finding(finding, "sqli"), exchange, routed_class="sqli"),
-                        "sqlmap", 0.95, exchange)
-                except Exception:
-                    log.debug("sqlmap leg failed on %s", exchange.url, exc_info=True)
-                try:
-                    # sqlmap absent, cut short or negative: the harness's own in-band
-                    # differentials test the same inputs over the run transport.
-                    if not finding.get("confirmed") and _leg_on("inband_injection"):
-                        await _apply(finding, await ns._cached_validate(
-                            ns._inband, _as_finding(finding, "sqli"), exchange, routed_class="sqli"),
-                            "inband-injection", 0.95, exchange)
-                except Exception:
-                    return
-            elif "ldap" in low or "xpath" in low:
-                try:
-                    _qcls = "ldap_injection" if "ldap" in low else "xpath_injection"
-                    if _leg_on("inband_injection"):
-                        await _apply(finding, await ns._cached_validate(
-                            ns._inband, _as_finding(finding, _qcls), exchange, routed_class=_qcls),
-                            "inband-injection", 0.95, exchange)
-                    # The record-set matrix (off by default, so usually not registered).
-                    _qmatrix = self.validator_registry.validators.get("query_injection")
-                    if _qmatrix is not None and not finding.get("confirmed"):
-                        _qmatrix = self.validator_registry.bind_run_context(
-                            [_qmatrix], ns.run_context)[0]
-                        await _apply(finding, await ns._cached_validate(
-                            _qmatrix, _as_finding(finding, _qcls), exchange, routed_class=_qcls),
-                            "query-injection", 0.95, exchange)
-                except Exception:
-                    return
-            elif "nosql" in low or "mongodb injection" in low or "mongo injection" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(
-                        ns._nosql, _as_finding(finding, "nosql"), exchange,
-                        routed_class="nosql"),
-                        "nosql", 0.95, exchange)
-                except Exception:
-                    return
-            elif "race_condition" in low or "race condition" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(
-                        _race, _as_finding(finding, "race_condition"), exchange,
-                        routed_class="race_condition"),
-                        "race-condition", 0.95, exchange)
-                except Exception:
-                    return
-            elif "command" in low or low in ("rce", "remote code execution", "code injection", "shell injection"):
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._cmdi, _as_finding(finding, "command_injection"), exchange, routed_class="command_injection"),
-                           "command-injection", 0.95, exchange)
-                except Exception:
-                    return
-            elif "ssti" in low or "template injection" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._ssti, _as_finding(finding, "ssti"), exchange, routed_class="ssti"), "ssti", 0.95, exchange)
-                except Exception:
-                    return
-            elif "traversal" in low or "lfi" in low or "file inclusion" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._path, _as_finding(finding, "path_traversal"), exchange, routed_class="path_traversal"),
-                           "path-traversal", 0.95, exchange)
-                except Exception:
-                    return
-            elif "redirect" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._redir, _as_finding(finding, "open_redirect"), exchange, routed_class="open_redirect"),
-                           "open-redirect", 0.9, exchange)
-                except Exception:
-                    return
-            elif ("toctou" in low or "time-of-check" in low or "time of check" in low
-                  or "check-then-act" in low or "check then act" in low
-                  or ("privilege" in low and "race" in low) or ("race" in low and "escalat" in low)):
-                # TOCTOU privilege-escalation race: concurrent check-then-write.
-                # Must precede the mass/privilege->sequence branch below.
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._toctou, _as_finding(finding, "toctou"), exchange, routed_class="toctou"),
-                           "toctou", 0.85, exchange)
-                except Exception:
-                    return
-            elif "mass" in low or "assignment" in low or "privilege" in low or low in ("api_security", "api security"):
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._seq, _as_finding(finding, "mass_assignment"), exchange, routed_class="mass_assignment"),
-                           "sequence", 0.9, exchange)
-                except Exception:
-                    return
-            elif "deserial" in low or "pickle" in low or "object injection" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._deser, _as_finding(finding, "deserialization"), exchange, routed_class="deserialization"),
-                           "deserialization", 0.95, exchange)
-                except Exception:
-                    return
-            elif ("session fixation" in low or "session_fixation" in low or "weak password" in low
-                  or "weak_password" in low or _USER_ENUMERATION.search(low)
-                  or "broken authentication" in low
-                  or "broken_authentication" in low or "2fa" in low or "mfa" in low
-                  or "two_factor" in low or "two-factor" in low or "multi_factor" in low
-                  or "second factor" in low or _is_logout_class(low)):
-                # Only an ACCOUNT enumeration is this leg's ("Broken Object/Resource
-                # Enumeration" is not), and only on a captured credential write.
-                _gap = _auth_sequence_shape_gap(exchange)
-                if _gap:
-                    _record_no_applicable_leg(finding, "auth-sequence", _gap)
-                    return
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._auth, _as_finding(finding, low or "broken_authentication"), exchange, routed_class=low or "broken_authentication"),
-                           "auth-sequence", 0.85, exchange)
-                except Exception:
-                    return
-            elif ("client_trust" in low or "business" in low or "client-side" in low or "price" in low
-                  or "excessive trust" in low or "logic_flaw" in low):
-                try:
-                    await _apply(finding, await ns._cached_validate(_ct, _as_finding(finding, "business_logic"), exchange, routed_class="business_logic"),
-                           "client-trust", 0.9, exchange)
-                except Exception:
-                    return
-            elif "rate limit" in low or "rate_limit" in low or "lockout" in low or "brute" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._rate, _as_finding(finding, "rate_limit"), exchange, routed_class="rate_limit"),
-                           "rate-limit", 0.85, exchange)
-                except Exception:
-                    return
-            elif "csrf" in low or "cross-site request forgery" in low or "cross site request forgery" in low:
-                try:
-                    await _apply(finding, await ns._cached_validate(
-                        _csrf, _as_finding(finding, "csrf"), exchange,
-                        routed_class="csrf"),
-                        "csrf", 0.95, exchange)
-                except Exception:
-                    return
-            elif ("reset_token" in low or "reset token" in low or "predictable token" in low
-                  or "weak token" in low or "token entropy" in low):
-                try:
-                    await _apply(finding, await ns._cached_validate(ns._reset, _as_finding(finding, "reset_token"), exchange, routed_class="reset_token"),
-                           "reset-token", 0.9, exchange)
-                except Exception:
-                    return
-            else:
-                # r5: "Information Disclosure", "Exposed ... Data" on a non-admin
-                # read: no engagement leg tests the class. Say so; never a negative.
-                _record_no_applicable_leg(
-                    finding, "", f"no engagement confirmation leg tests class {vc!r}")
-        ns._confirm = _confirm
-
-        # --- proactive, precondition-driven leg routing (HANDOVER_6 §4) ---------
-        # Run a confirmation leg wherever the ENDPOINT'S SHAPE warrants it, not only
-        # where an agent already produced a matching finding. Shape routing is the
-        # module-level `shape_precondition_legs` (pure, unit-tested); the legs
-        # themselves are the same deterministic validators `_confirm` dispatches to,
-        # so we reuse `_confirm` here and keep only what it CONFIRMS.
-        async def _confirm_leg(vclass, exchange, path):
-            """Synthesise a low-confidence hypothesis of `vclass`, run it through the
-            shared `_confirm` dispatcher, and return it only if a leg CONFIRMED it.
-            Runs on an isolated copy so a leg that populates a baseline response
-            (cross-identity) can't mutate the exchange the agent probe later uses."""
-            f = {"vulnerability_class": vclass, "confidence": 0.3, "severity": "high",
-                 "summary": f"{vclass} precondition on {path}", "evidence": "",
-                 "suggested_test": "", "basis": "derived", "proactive_leg": vclass}
-            await _confirm(f, exchange.model_copy())
-            return f if f.get("confirmed") else None
-        ns._confirm_leg = _confirm_leg
+        legs._cached_validate = _ConfirmationCache(
+            args.run_context, lambda cls, exchange: bound.case(cls, exchange).case_id,
+            registry=disc._exec_registry,
+            disabled=getattr(getattr(self, "validator_registry", None), "config_disabled", None)).confirm
+        legs._bind_stored = bound.bind_stored
+        legs._as_finding = _as_finding
+        legs._confirm = bound.confirm
+        legs._confirm_leg = bound.confirm_leg
 
         async def _precondition(node, exchange):
-            """Legs the node's shape warrants, run regardless of agent labels.
-            Returns only CONFIRMED findings."""
-            path = node.get("path", "/")
-            confirmed = []
-            for vclass, ex in shape_precondition_legs(node, exchange, ns.roles, ns.base_url):
-                if ns.objective_class and vclass != ns.objective_class:
-                    continue
-                r = await _confirm_leg(vclass, ex, path)
-                if r:
-                    confirmed.append(r)
-            return confirmed
-        ns._precondition = _precondition
-
+            return await bound.precondition(node, exchange)
         # Lets the worklist spend its precondition budget only on nodes that
         # warrant a leg (pure: shape routing sends nothing).
-        _precondition.warranted = lambda node, exchange: any(
-            not ns.objective_class or vclass == ns.objective_class
-            for vclass, _ in shape_precondition_legs(node, exchange, ns.roles, ns.base_url))
+        _precondition.warranted = bound.warranted
+        _precondition.leg_log = bound.leg_log
+        legs._precondition = _precondition
+        await self._legs_step_workflow_misuse(args, disc, legs, bound)
+        return legs
 
-        # workflow-misuse-20261201: the declared workflows' misuse blocks (skip, repeat,
-        # switch principal), after the declared workflows ran. Off by default and gated in
-        # the leg; a confirmation is filed like any leg's (_apply), class set by the harness.
-        _misuse_decls = (self.config.get("engagement", {}) or {}).get("declared_workflows", [])
-        if ns.run_context is not None and any(isinstance(d, dict) and d.get("misuse")
-                                              for d in _misuse_decls or []):
-            from harness.validators import workflow_misuse_validator as _wm
+    async def _legs_step_workflow_misuse(self, args, disc, legs, bound) -> None:
+        """The declared workflows' misuse blocks (skip, repeat, switch principal), after
+        the declared workflows ran. Off by default and gated in the leg; a confirmation is
+        filed like any leg's (`_EngagementLegs.apply`), its class set by the harness."""
+        declarations = self.settings.engagement.declared_workflows or []
+        if args.run_context is None or not any(
+                isinstance(d, dict) and d.get("misuse") for d in declarations):
+            return
+        from harness.engagement import normalize_path
+        from harness.validators import workflow_misuse_validator
+        try:
+            for report in await workflow_misuse_validator.run_declared_misuse(
+                    declarations, args.run_context, self.config):
+                entry = next((w for w in legs.workflow_results
+                              if w.get("workflow_id") == report.workflow_id), None)
+                if entry is None:
+                    legs.workflow_results.append(entry := {"workflow_id": report.workflow_id})
+                entry["misuse"] = report.to_dict()
+                for finding, res, exchange in workflow_misuse_validator.finding_records(report):
+                    await bound.apply(finding, res, workflow_misuse_validator.LEG, 0.9, exchange)
+                    disc.state._ep(exchange.method, normalize_path(exchange.url)).add_finding(finding)
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "workflow_misuse", "error": f"{type(e).__name__}: {e}"})
+
+    async def _legs_step_header_audit(self, args: EngagementArgs, disc: DiscoveryOut) -> list:
+        """Every captured exchange of discovery and the feature crawl, after the universal
+        header audit (CORS, CSP, verbose-error validators) ran over them: it catches
+        header-level issues the LLM agents never labelled."""
+        disc._instr.phases.begin("header_audit")
+        captured = list(getattr(disc.rc, "captured", None) or [])
+        try:
+            captured.extend(disc.feature_caps)  # set only when the feature crawl ran
+        except NameError:
+            pass
+        if not (args.stop_on_confirm and args.objective_class):
             try:
-                for report in await _wm.run_declared_misuse(_misuse_decls, ns.run_context, self.config):
-                    entry = next((w for w in ns.workflow_results
-                                  if w.get("workflow_id") == report.workflow_id), None)
-                    if entry is None:
-                        ns.workflow_results.append(entry := {"workflow_id": report.workflow_id})
-                    entry["misuse"] = report.to_dict()
-                    for finding, res, exchange in _wm.finding_records(report):
-                        await _apply(finding, res, _wm.LEG, 0.9, exchange)
-                        from harness.engagement import normalize_path as _norm_path
-                        ns.state._ep(exchange.method, _norm_path(exchange.url)).add_finding(finding)
-            except Exception as e:
-                ns._errors.append({"phase": "workflow_misuse", "error": f"{type(e).__name__}: {e}"})
+                await universal_header_audit(self, disc.state, captured, run_context=args.run_context)
+            except Exception as e:  # boundary: error recorded in the result's errors
+                log.warning("investigate_engagement: universal header audit failed: %s", e)
+                disc._errors.append({"phase": "universal_header_audit", "error": f"{type(e).__name__}: {e}"})
+                _record_swallowed("universal_header_audit", e, run_id=_run_id(args.run_context))
+        return captured
+
+    async def _legs_step_declared_workflows(self, args: EngagementArgs, disc: DiscoveryOut) -> list | None:
+        """The operator's declared workflows, executed in this run; None when none ran."""
+        from harness import engagement_builder
+        if args.run_context is None:
+            return None
+        declarations = self.settings.engagement.declared_workflows or []
+        if not declarations:
+            return None
+        try:
+            executed = await engagement_builder.execute_declared_workflows(
+                declarations, args.run_context)
+            return [r.to_dict() for r in executed]
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "declared_workflows",
+                                 "error": f"{type(e).__name__}: {e}"})
+            return None
+
+    def _legs_step_identities(self, args: EngagementArgs, disc: DiscoveryOut):
+        """Register the roles as replay identities and return the ownership source the
+        access-control legs consult. The cross-identity replay turns the iterative
+        agent's unconfirmed access-control guesses into deterministically CONFIRMED
+        findings, so a proven bug lands as `validated` and outranks the model's claims."""
+        from harness import identity_headers
+        host = urlsplit(args.base_url).hostname or ""
+        for r in args.roles:
+            if r.headers:
+                # Register under a DISTINCT principal id: two same-role users
+                # with different credentials must not overwrite each other under a
+                # shared `role` key. Role is still carried for privilege checks.
+                identity_headers.set_identity(host, r.principal_id(), dict(r.headers), r.role,
+                                              lease=args.identity_lease)
+        ownership = self._configure_ownership(args.base_url, engagement_owners=getattr(disc.state, "owners", None),
+                                              run_context=args.run_context, install=False)
+        if args.run_context is not None:
+            # The engagement's protected routes, for the write checks.
+            args.run_context.protected_paths = list(getattr(disc.state, "protected_paths", None) or [])
+        if (ownership is None and args.run_context is not None
+                and self._experiments_config().enabled):
+            # Share ONE ledger between the experiment cycle and the
+            # cross-identity validator, so an ownership fact an experiment
+            # establishes is what that validator consults.
+            ownership = self._experiment_ownership(disc.state, args.run_context, args.base_url)
+        return ownership
+
+
+class _EngagementLegs:
+    """The engagement's confirmation legs over the typed stage outputs they read: the
+    `_confirm` dispatcher, its proof binding (`_apply`) and the shape-driven
+    precondition legs."""
+
+    def __init__(self, orch, args: EngagementArgs, disc: DiscoveryOut, legs: LegsOut):
+        self.orch, self.args, self.disc, self.legs = orch, args, disc, legs
+        self.val = legs.validators
+        # Agent findings (worklist_investigator's confirm_fn) and every shape-driven
+        # leg dispatch (its precondition_fn) confirm through `apply`, which persists a
+        # ProofRecord and an evidence_ledger VALIDATION_DECISION behind each
+        # confirmation. One run-scoped id (not per-call) so every case `apply` builds
+        # this run shares a stable run_id, matching how the analyze() path's
+        # RunContext-derived run_id is stable across one call.
+        self.run_id = args.run_context.run_id if args.run_context is not None else uuid.uuid4().hex
+        self._protected: list = []   # This target's declared routes, built on first use
+        self.leg_log: list[dict] = []   # every shape-leg dispatch (`precondition`)
+
+    async def probe(self, exchange, hypothesis, specialty, sb):
+        # Forward THIS engagement's run_context so the iterative
+        # probe's sends spend the run's budget/transport, not a throwaway one.
+        return await self.orch.run_active_probe(exchange, hypothesis, specialty,
+                                                step_budget=sb, run_context=self.args.run_context,
+                                                deadline=self.disc._investigation_deadline)
+
+    def principal_for(self, exchange) -> str:
+        """Best-effort identity label for the case: the role whose headers
+        match this exchange's request headers, else "" (anonymous/unlabelled).
+        Only affects case-identity bookkeeping, never the confirmation verdict."""
+        hdrs = dict(exchange.request_headers or {})
+        if not hdrs:
+            return "anonymous"
+        for r in self.args.roles:
+            if dict(r.headers or {}) == hdrs:
+                pid = getattr(r, "principal_id", None)
+                return str(pid()) if callable(pid) else (getattr(r, "role", None) or "")
+        return ""
+
+    def case(self, vulnerability_class, exchange):
+        """The case `apply` binds a graph-loop confirmation to."""
+        from harness.categories import canonicalize
+        check_id = canonicalize(vulnerability_class or "") or (vulnerability_class or "")
+        template_id = evidence._short(
+            (exchange.method or "").upper(), exchange.url or "", exchange.request_body or "")
+        return evidence.TestCaseRef.make(
+            run_id=self.run_id, request_template_id=template_id,
+            check_id=check_id, principal_id=self.principal_for(exchange))
+
+    async def bind_stored(self, finding, res, validator_name, exchange, **binding):
+        # `binding`: store.bind_confirmation_proof's narrowing keywords; the
+        # coverage drive passes them (its proofs prove no particular row).
+        try:
+            location, name = _proven_parameter(finding, res)
+            proven = Finding(
+                vulnerability_class=finding.get("vulnerability_class") or validator_name,
+                confidence=float(finding.get("confidence", 0.9) or 0.9),
+                severity=finding.get("severity") or "high",
+                summary=finding.get("summary") or f"{validator_name} confirmed on {exchange.url}",
+                evidence=finding.get("evidence") or "",
+                suggested_test=finding.get("suggested_test") or "", basis="derived",
+                review_verdict="validator-confirmed",
+                parameter_location=location, parameter_name=name)
+            confirmation_gate.confirm_finding(
+                proven, {"proof_id": finding["proof_id"], "case_id": finding["case_id"]},
+                leg=validator_name)
+            await asyncio.to_thread(store.bind_confirmation_proof, exchange, proven, validator_name,
+                                    run_id=_run_id(self.args.run_context), **binding)
+        except Exception as e:  # boundary: bookkeeping never sinks the graph loop
+            log.debug("r5: binding %s proof to stored findings failed on %s: %s",
+                      validator_name, exchange.url, e)
+
+    async def apply(self, finding, res, leg, floor, exchange):
+        _put_guidance(finding, res)
+        runs = finding.get("_leg_runs")
+        if runs is not None:   # a shape leg's own verdict, read by the coverage gap feed
+            runs.append({"leg": leg.replace("-", "_"), "status": getattr(res, "status", None),
+                         "confirmed": bool(res is not None and res.confirmed),
+                         "reason": (getattr(res, "summary", "") or "")[:180]})
+        if res is None or not (evidence.status_confirms(res.status) and res.confirmed):
+            return
+        # The STRUCTURED leg name, set with the flag by the one
+        # writer; the proof is bound below once persisted.
+        confirmation_gate.confirm_finding(finding, None, leg=leg.replace("-", "_"))
+        finding["confidence"] = max(float(finding.get("confidence", 0) or 0), float(res.confidence or floor))
+        finding["evidence"] = ((finding.get("evidence") or "") + f" || {leg} CONFIRMED: "
+                               + (res.summary or "")).strip(" |")
+        if getattr(res, "header_fingerprint", ""):
+            finding["header_fingerprint"] = res.header_fingerprint   # issue grouping
+        await self._persist_proof(finding, res, leg, exchange)
+
+    async def _persist_proof(self, finding, res, leg, exchange):
+        """Route a GENUINE confirmation through the SAME proof persistence +
+        evidence_ledger emission the analyze() path's _validate_findings uses
+        (ConfirmMixin._persist_confirmation_proof) -- reused, not reimplemented. Only
+        reached for a confirmed result, so a suppressed/not-confirmed leg NEVER builds a
+        case or persists a proof here -- no orphan proofs. Best-effort: any failure is
+        logged and swallowed, exactly like the coverage-driven leg's _coverage_proof --
+        a proof/ledger hiccup must never sink the graph loop or alter the confirmation
+        `apply` already decided."""
+        from harness import evidence_ledger
+        from harness.validators.base import observed_result_of, proof_artifact_kwargs
+        run_id = _run_id(self.args.run_context)
+        try:
+            case = self.case(finding.get("vulnerability_class") or "", exchange)
+            validator_name = leg.replace("-", "_")
+            ok, proof_dict, reason = await self.orch._persist_confirmation_proof(
+                case=case, validator_name=validator_name,
+                status=res.status, confirmed=res.confirmed,
+                observed_result=observed_result_of(res),
+                proof_artifacts=proof_artifact_kwargs(res, getattr(exchange, "url", "") or ""),
+                finding_ref=case.case_id,
+                ledger_summary=(f"{validator_name}: {res.status} (confirmed)"
+                                + (f" -- {res.summary}" if res.summary else "")),
+                ledger_data={"validator": validator_name, "status": res.status,
+                             "confirmed": True, "confidence": res.confidence,
+                             "evidence": (res.evidence or "")[:1000]},
+                run_id=run_id)
+            if not ok:
+                log.debug("RB-4: engagement-path proof persistence failed for "
+                          "%s leg on %s: %s", validator_name, exchange.url, reason)
+                return
+            confirmation_gate.confirm_finding(
+                finding, {**proof_dict, "case_id": case.case_id}, leg=validator_name)
+            # Bind the proof to the stored finding of its own
+            # class (and proven parameter) on this route, so the
+            # findings table carries the confirmation too.
+            await self.bind_stored(finding, res, validator_name, exchange)
+            # The shape-driven legs' own probes (e.g. CrossIdentityValidator) don't
+            # thread case_ref through the shared TargetTransport, so a real
+            # reconstruct_persisted() read would otherwise see no EXECUTION event at
+            # all for this case. Stamp one summary EXECUTION event from data already
+            # in hand here -- instrumentation only, via the SAME evidence_ledger.emit
+            # API, never a second ledger.
+            evidence_ledger.emit(
+                evidence_ledger.EventType.EXECUTION, case.case_id,
+                f"{validator_name} probe against {exchange.url}"[:500],
+                data={"request": f"{(exchange.method or 'GET').upper()} {exchange.url}",
+                      "response": (res.evidence or res.summary or "")[:1000]},
+                provenance=evidence_ledger.Provenance.capture(
+                    config=getattr(self.orch, "config", {})),
+                case_ref=case.case_id, run_id=run_id)
+        except Exception as e:  # boundary: logged at debug
+            log.debug("RB-4: engagement-path proof bookkeeping failed for "
+                      "%s leg on %s: %s", leg, exchange.url, e)
+
+    async def _validate(self, validator, finding, routed, exchange):
+        return await self.legs._cached_validate(validator, _as_finding(finding, routed), exchange,
+                                                routed_class=routed)
+
+    async def confirm(self, finding, exchange):
+        """Dispatch a finding to the deterministic confirmation leg for its class:
+        access-control -> cross-identity replay; xss -> headless-browser execution.
+        A confirmed finding is upgraded in place; anything else is left untouched."""
+        from harness.validators.routing import (ACCESS_CONTROL, MISSING_AUTH, NO_LEG,
+                                                WRITE_INTEGRITY, engagement_leg)
+        vc = (finding.get("vulnerability_class") or "")
+        method = (exchange.method or "GET").upper()
+        # The leg is decided by validators/routing.py -- the
+        # shape rules first, then each leg class's `engagement_labels`.
+        leg = engagement_leg(vc, method, exchange, write_integrity_enabled=(
+            self.orch.settings.validators.write_integrity.enabled is not False))
+        if leg == MISSING_AUTH:
+            return await self._missing_auth(finding, exchange)
+        if leg == WRITE_INTEGRITY:
+            # Before access control: "cross_identity_write" and friends are
+            # creates this leg reads back and deletes, not object reads.
+            try:
+                await self.apply(finding, await self._validate(self.val._wi, finding, "write_integrity", exchange),
+                                 "write-integrity", 0.9, exchange)
+            except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+            return None
+        if leg == ACCESS_CONTROL:
+            return await self._access_control(finding, exchange, method)
+        if leg == "auth_sequence":
+            return await self._auth_sequence(finding, exchange, vc.lower())
+        if leg == "inband_injection":
+            return await self._query_language(finding, exchange, vc.lower())
+        if leg != NO_LEG:
+            return await self._registered(finding, exchange, leg, method)
+        # "Information Disclosure", "Exposed ... Data" on a non-admin
+        # read: no engagement leg tests the class. Say so; never a negative.
+        _record_no_applicable_leg(
+            finding, "", f"no engagement confirmation leg tests class {vc!r}")
+        return None
+
+    async def _missing_auth(self, finding, exchange):
+        """Replay the captured read with every credential stripped. This is not an
+        IDOR/BFLA comparison and needs no second user. An anonymous payload confirms
+        only for a route declared protected. A model label or a privileged-looking path
+        is a hypothesis, not that declaration; the operator's list of protected path
+        patterns is (authz.protected_paths in config, plus the engagement's
+        protected_paths). A listed route must also return the authenticated baseline's
+        payload to the anonymous replay; an unlisted route stays an unconfirmed
+        `unauthenticated_access` candidate."""
+        try:
+            from harness import protected_routes
+            parts = urlsplit(exchange.url)
+            path = parts.path or "/"
+            if parts.query:
+                path += "?" + parts.query
+            method = (exchange.method or "GET").upper()
+            if not self._protected:
+                self._protected.append(protected_routes.ProtectedRoutes.for_target(
+                    self.orch.config, self.args.base_url,
+                    engagement_paths=getattr(self.disc.state, "protected_paths", None)))
+            declared = self._protected[0].match(method, exchange.url)
+            # The anonymous replay keeps only public headers, so a supplied
+            # identity's custom header (X-Tenant) never rides along on it;
+            # the same names count as the baseline's credentials, so an app
+            # that authenticates only through one can confirm.
+            supplied = {k.lower() for r in self.args.roles for k in (r.headers or {})}
+            baseline = self._missing_auth_baseline(exchange, declared, supplied)
+            outcome = await self._missing_auth_probe(method, path, baseline, declared, supplied)
+            if outcome.finding is not None:
+                await self._missing_auth_result(finding, exchange, outcome.finding, declared, method)
+        except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+        return None
+
+    def _missing_auth_baseline(self, exchange, declared, supplied):
+        from harness import missing_auth_probe, role_crawl
+        baseline = exchange.request_headers
+
+        def _credential(name):
+            return missing_auth_probe.credential_header(name, supplied)
+
+        if declared is not None and not any(_credential(k) for k in (baseline or {})):
+            # The probe identity of an anonymously reached node is
+            # anonymous, so the baseline borrows the highest-trust
+            # supplied identity's credential headers.
+            authed = [r for r in self.args.roles if any(_credential(k) for k in (r.headers or {}))]
+            if authed:
+                top = max(authed, key=lambda r: role_crawl._trust(r.role))
+                baseline = {**(baseline or {}), **{
+                    k: v for k, v in top.headers.items() if _credential(k)}}
+        return baseline
+
+    async def _missing_auth_probe(self, method, path, baseline, declared, supplied):
+        """The probe sends only through a run: this analysis's run when there is one,
+        else a standalone one that is closed here."""
+        from harness import missing_auth_probe
+        orch = self.orch
+        probe_run = self.args.run_context
+        probe_owned = None
+        if probe_run is None:
+            probe_owned = probe_run = _run_context_mod.standalone_context(
+                orch.allowed_hosts, config=orch.config, active_mode=True)
+        try:
+            return await missing_auth_probe.probe(
+                self.args.base_url, (method, path),
+                allowed_hosts=orch.allowed_hosts,
+                baseline_headers=baseline,
+                send_garbage_token=False,
+                expected_protected=declared is not None,
+                protected_baseline=True,
+                run_context=probe_run,
+                identity_headers=supplied)
+        finally:
+            if probe_owned is not None:
+                await probe_owned.aclose()
+
+    async def _missing_auth_result(self, finding, exchange, proof, declared, method):
+        from harness.validators.base import ValidationResult
+        why = (f" Route declared protected by {declared.describe()}."
+               if declared is not None else "")
+        await self.apply(
+            finding,
+            ValidationResult(
+                validator="missing_auth_probe",
+                status="confirmed" if proof.confirmed else "inconclusive",
+                finding_class="missing_authentication",
+                confidence=proof.confidence,
+                summary=proof.summary + why, evidence=proof.evidence + why),
+            "missing-auth", 0.85, exchange)
+        if proof.confirmed and declared is not None:
+            finding["protected_route"] = declared.to_dict()
+        elif declared is None and not finding.get("confirmed"):
+            # The route served data anonymously but is not declared:
+            # say how to declare it, in the next step only, so
+            # the summary and evidence stay as they were.
+            hint = self._protected[0].declaration_hint(method, exchange.url)
+            previous = (finding.get("suggested_test") or "").strip()
+            if hint and hint not in previous:
+                finding["suggested_test"] = (
+                    f"{hint}\n\n{previous}" if previous else hint)
+
+    async def _access_control(self, finding, exchange, method):
+        gap = _access_control_shape_gap(exchange, self.val._xval)
+        if gap:
+            # No baseline GET to a POST route, no replay of a list read.
+            _record_no_applicable_leg(finding, "cross-identity", gap)
+            return None
+        # Populate the candidate baseline: the probe role's own response.
+        # A write takes its own owner baseline inside the write leg.
+        if (method == "GET" and exchange.response_status is None
+                and scope_discovery.is_host_allowed(exchange.url, self.orch.allowed_hosts)):
+            if not await self._baseline_read(exchange):
+                return None
+        try:
+            if self.val._xid_held:   # not tested, never a negative; the handoff names the switch
+                from harness import guardrails, run_changes
+                run_changes.note_guardrail(
+                    self.args.run_context, method=method, url=exchange.url, capability="cross_identity",
+                    guardrail=guardrails.make(
+                        "check_disabled", setting="validators.cross_identity.auto_arm",
+                        reason="auto_arm is false and cross_identity.enabled is not true").to_dict())
+            else:
+                await self.apply(finding, await self._validate(self.val._xval, finding, "idor", exchange),
+                                 "cross-identity", 0.9, exchange)
+            # Single-principal follow-up: if no second identity confirmed a
+            # cross-identity breach, run the object-id read differential
+            # (own vs foreign vs absent) as the captured principal. It never
+            # confirms, so `apply` leaves the finding unconfirmed
+            # and keeps only any manual-verification guidance it carries.
+            if not finding.get("confirmed"):
+                await self.apply(finding, await self._validate(self.val._idor_read, finding, "idor", exchange),
+                                 "idor-read", 0.75, exchange)
+        except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+        return None
+
+    async def _baseline_read(self, exchange) -> bool:
+        """Baseline read through the single TargetTransport (this run's when present,
+        else a standalone one). send_creds forwards the probe role's own credentials;
+        max_redirects=0 == follow_redirects=False. False when the leg stops here."""
+        orch = self.orch
+        tt, owned = transport_for(self.args.run_context, allowed_hosts=orch.allowed_hosts,
+                                  config=orch.config, active_mode=True)
+        try:
+            await global_throttle.acquire()
+            out = await tt.send_creds("GET", exchange.url,
+                                      capability="access_control_baseline",
+                                      headers=exchange.request_headers, max_redirects=0)
+            if not out.ok:
+                return False
+            exchange.response_status, exchange.response_body = out.status, (out.body or "")
+        except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+            _leg_failed(_leg_error, exchange, self.args.run_context)
+            return False
+        finally:
+            if owned is not None:
+                await owned.aclose()
+        return True
+
+    async def _auth_sequence(self, finding, exchange, low):
+        # Only an ACCOUNT enumeration is this leg's ("Broken Object/Resource
+        # Enumeration" is not), and only on a captured credential write.
+        gap = _auth_sequence_shape_gap(exchange)
+        if gap:
+            _record_no_applicable_leg(finding, "auth-sequence", gap)
+            return None
+        try:
+            await self.apply(finding, await self._validate(
+                self.val._auth, finding, low or "broken_authentication", exchange),
+                "auth-sequence", 0.85, exchange)
+        except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+        return None
+
+    async def _query_language(self, finding, exchange, low):
+        """LDAP and XPath: the in-band differentials, then the record-set matrix
+        (validators.query_injection, off by default) when nothing confirmed."""
+        routed = "ldap_injection" if "ldap" in low else "xpath_injection"
+        try:
+            await self.apply(finding, await self._validate(self.val._inband, finding, routed, exchange),
+                             "inband-injection", 0.95, exchange)
+            if self.val._query_matrix is not None and not finding.get("confirmed"):
+                await self.apply(finding, await self._validate(
+                    self.val._query_matrix, finding, routed, exchange), "query-injection", 0.95, exchange)
+        except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+            return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+        return None
+
+    async def _registered(self, finding, exchange, leg, method):
+        attr, routed, leg_label, floor = ENGAGEMENT_LEGS[leg]
+        try:
+            await self.apply(finding, await self._validate(getattr(self.val, attr), finding, routed, exchange),
+                             leg_label, floor, exchange)
+            # reflected browser_xss handles GET reflections; a write-shaped
+            # exchange may instead be a STORED-XSS plant point -- try that leg too.
+            if (leg == "browser_xss" and not finding.get("confirmed")
+                    and method in ("POST", "PUT", "PATCH")):
+                await self.apply(finding, await self._validate(self.val._sxss, finding, "xss", exchange),
+                                 "stored-xss", 0.9, exchange)
+        except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+            if leg != "sqlmap":
+                return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+            _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+        if leg == "sqlmap" and not finding.get("confirmed"):
+            # sqlmap absent, cut short or negative: the harness's own in-band
+            # differentials test the same inputs over the run transport.
+            try:
+                await self.apply(finding, await self._validate(self.val._inband, finding, "sqli", exchange),
+                                 "inband-injection", 0.95, exchange)
+            except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+        return None
+
+    # --- proactive, precondition-driven leg routing ---------------------------
+    # Run a confirmation leg wherever the ENDPOINT'S SHAPE warrants it, not only
+    # where an agent already produced a matching finding. Shape routing is the
+    # module-level `shape_precondition_legs` (pure, unit-tested); the legs
+    # themselves are the same deterministic validators `confirm` dispatches to,
+    # so `confirm` is reused here and only what it CONFIRMS is kept.
+    async def confirm_leg(self, vclass, exchange, path, runs=None):
+        """Synthesise a low-confidence hypothesis of `vclass`, run it through the
+        shared `confirm` dispatcher, and return it only if a leg CONFIRMED it.
+        Runs on an isolated copy so a leg that populates a baseline response
+        (cross-identity) can't mutate the exchange the agent probe later uses.
+        `runs`, when given, gets each leg verdict `apply` saw and each failure
+        `_leg_failed` recorded ({"leg", "status", "confirmed", "reason"})."""
+        f = {"vulnerability_class": vclass, "confidence": 0.3, "severity": "high",
+             "summary": f"{vclass} precondition on {path}", "evidence": "",
+             "suggested_test": "", "basis": "derived", "proactive_leg": vclass,
+             "_leg_runs": runs if runs is not None else []}
+        try:
+            await self.confirm(f, exchange.model_copy())
+        finally:
+            f.pop("_leg_runs", None)
+        return f if f.get("confirmed") else None
+
+    async def precondition(self, node, exchange):
+        """Legs the node's shape warrants, run regardless of agent labels.
+        Returns only CONFIRMED findings. Each dispatch is appended to `leg_log`
+        ({"endpoint": "METHOD path", "vulnerability_class", "principal", "runs"}) so
+        the coverage gap feed can read a clean sweep as an executed leg."""
+        args = self.args
+        path = node.get("path", "/")
+        endpoint = f"{(node.get('method') or 'GET').upper()} {path}"
+        confirmed = []
+        for vclass, ex in shape_precondition_legs(node, exchange, args.roles, args.base_url,
+                                                  gate=run_gate(args.run_context)):
+            if args.objective_class and vclass != args.objective_class:
+                continue
+            entry: dict = {"endpoint": endpoint, "vulnerability_class": vclass,
+                           "principal": self.principal_for(ex), "runs": []}
+            self.leg_log.append(entry)
+            try:
+                r = await self.confirm_leg(vclass, ex, path, runs=entry["runs"])
+            except SafetyGateBlocked as e:
+                entry["runs"].append({"leg": None, "status": "blocked", "confirmed": False,
+                                      "reason": f"{type(e).__name__}: {e}"[:180]})
+                raise
+            if r:
+                confirmed.append(r)
+        return confirmed
+
+    def warranted(self, node, exchange):
+        args = self.args
+        return any(
+            not args.objective_class or vclass == args.objective_class
+            for vclass, _ in shape_precondition_legs(node, exchange, args.roles, args.base_url,
+                                                     gate=run_gate(args.run_context)))

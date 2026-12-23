@@ -1,4 +1,4 @@
-"""I02 batch B: default-history continuity through the real analyze() caller.
+"""Default-history continuity through the real analyze() caller.
 
 Owner decision 2026-10-17: by default every analysis of a site shares ONE pile
 (the host-wide partition); an explicit engagement_id is an optional named pile
@@ -61,7 +61,6 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = False   # passive: nothing sent
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False

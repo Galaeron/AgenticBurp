@@ -21,13 +21,13 @@ return the same page for every id (no real object behind the parameter), the mai
 false positive. The other object's contents are never dumped into the finding.
 
 A different object alone is not an IDOR: public records at sequential ids differ
-too (R14). So the foreign read is replayed once more with every credential header
+too. So the foreign read is replayed once more with every credential header
 removed (R_anon). The object counts as protected only when R_anon is a healthy,
 interpretable denial (`_denial`): 401/403, a redirect to a login page, or a login
 page. A 5xx, a transport failure or any other answer proves nothing about
-authorization (RV-D2 V1), and neither does an absent-id control that failed.
+authorization, and neither does an absent-id control that failed.
 
-On its own this validator never confirms (RV-D2 V2). One principal reading a
+On its own this validator never confirms. One principal reading a
 protected object at another id cannot show the object belongs to someone else:
 alice may own orders 1 and 2. Its best result is an "inconclusive" candidate that
 names the missing evidence -- a second identity's session, so cross_identity can
@@ -47,25 +47,23 @@ from __future__ import annotations
 from harness import scope_lock
 
 import re
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import httpx
 
-from harness import access_control_gate, global_throttle, guardrails
+from harness import access_control_gate, global_throttle, guardrails, run_changes
 from harness.intermediary_block import intermediary_block, throttled
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from . import effects as fx
+from .impact_count import ImpactCount, counting_enabled
+from .object_id_location import _locate_id
 from .send_failures import SendFailures
 
-# Query keys that carry an object reference an IDOR would swap.
-_ID_QUERY_KEYS = {"id", "user", "user_id", "userid", "uid", "order", "order_id",
-                  "account", "account_id", "oid", "object", "resource", "doc",
-                  "file", "customer", "customer_id", "profile", "pid", "num"}
-# A path segment that looks like an object identifier (numeric / hex / uuid).
-_ID_SEGMENT = re.compile(r"^(\d+|[0-9a-fA-F]{8,}|[0-9a-fA-F]{8}-[0-9a-fA-F-]{4,})$")
 _DENIAL = ("not found", "no such", "forbidden", "unauthor", "access denied",
            "sign in", "log in", "login", "please authenticate", "error")
 # What an unauthenticated control must look like to count as an authorization
@@ -75,34 +73,10 @@ _LOGIN_WALL = ("sign in", "log in", "login", "please authenticate", "unauthor",
 _LOGIN_SEGMENT = re.compile(r"^(log[-_]?[io]n|sign[-_]?(in|on)|o?auth2?|authenticate|authorize"
                             r"|sso|sessions?|cas)(\.\w+)?$", re.IGNORECASE)
 _REDIRECT = (301, 302, 303, 307, 308)
+# The measured impact of a confirmation: of the foreign ids read, those that
+# returned another account's protected object the same way the confirming one did.
+IMPACT_UNIT = "foreign ids returned another account's protected object"
 
-
-def _locate_id(exchange: HttpExchange):
-    """Return (kind, key, value) for the object id in the request, or None.
-    kind is 'query' (key is the param name) or 'path' (key is the segment index).
-
-    In order: a query key from the conventional `_ID_QUERY_KEYS`, then a path
-    segment that looks like an id, then any other query key NAMED as an identifier
-    (`basketId`, `invoice_id`, `uuid`: volatile_params' identifier rule) whose
-    value looks like an id (numeric, hex or UUID). The last step finds ids a fixed
-    key list misses without moving the id an earlier step already found. Engine.IO
-    framing on a polling request (`sid`) is transport state, never an object id."""
-    from harness.volatile_params import _is_identifier_name, is_polling_transport
-    parts = urlsplit(exchange.url)
-    pairs = parse_qsl(parts.query, keep_blank_values=True)
-    for key, val in pairs:
-        if key.lower() in _ID_QUERY_KEYS and val:
-            return ("query", key, val)
-    segs = [s for s in (parts.path or "").split("/")]
-    for i, seg in enumerate(segs):
-        if seg and _ID_SEGMENT.match(seg):
-            return ("path", i, seg)
-    polling = is_polling_transport(exchange.url)
-    for key, val in pairs:
-        if (val and _is_identifier_name(key) and _ID_SEGMENT.match(val.strip())
-                and not (polling and key == "sid")):
-            return ("query", key, val)
-    return None
 
 
 def _with_id(exchange: HttpExchange, kind, key, new_value: str) -> str:
@@ -159,7 +133,7 @@ def _object_markers(b_foreign: str, b_own: str, b_missing: str) -> set[str]:
 
 def _exposes_object(markers: set[str], status, body: str) -> bool:
     """Whether a response shows the foreign object. With no markers to look for,
-    a 2xx is assumed to show it, so an unbound read can never confirm (R14)."""
+    a 2xx is assumed to show it, so an unbound read can never confirm."""
     if status is None or not (200 <= status < 300):
         return False
     if not markers:
@@ -267,9 +241,19 @@ def _session_accounts(session, self_owned) -> dict[str, set[str]]:
     if self_owned is not None:
         try:
             keys["id"] |= {str(i).lower() for i in self_owned.account_ids(session.principal_id)}
-        except Exception:
+        except Exception:  # boundary: own ids unknown: nothing excluded as self-owned
             pass
     return keys
+
+
+def _under_cap(objects, url: str) -> bool:
+    """Whether reading `url` fits this finding's foreign-object cap, without claiming it."""
+    tracker = getattr(objects, "tracker", None)
+    if tracker is None:
+        return True
+    object_id = run_changes.foreign_object_id(url)
+    touched = tracker.touched(objects.key)
+    return not object_id or object_id in touched or len(touched) < tracker.cap
 
 
 def _distinct(sa, ba: str, sb, bb: str) -> bool:
@@ -283,8 +267,43 @@ def _distinct(sa, ba: str, sb, bb: str) -> bool:
     return ba.strip() != bb.strip()
 
 
+@dataclass
+class _IdorRead:
+    """One IDOR read probe (IdorReadValidator._validate): the capture, its own
+    object and the absent-id control, the foreign ids, and what the foreign
+    reads found so far. One per call, never shared."""
+    exchange: HttpExchange
+    kind: str
+    key: str
+    value: str
+    headers: dict
+    objects: "run_changes.FindingObjects"
+    s_own: Any
+    b_own: str
+    missing: Any
+    s_miss: Any
+    b_miss: str
+    missing_failed: str
+    foreigns: list
+    anon_headers: dict
+    has_session: bool
+    unready: str
+    candidate: str = ""     # a distinct foreign object we could not show is protected
+    protected: str = ""     # a protected foreign object this one principal could read
+    protected_at: tuple = (None, "")
+    two_why: str = ""
+    limited: str = ""       # a foreign read the rate limiter answered decides nothing
+    variant: str = ""       # the id variant the current attempt sent ("" = the plain swap)
+    distinct: dict = field(default_factory=dict)  # foreign ids whose plain swap returned a distinct object
+    failures: SendFailures = field(default_factory=SendFailures)
+    # The control reads (unauthenticated, second identity): never part of the
+    # verdict's failure accounting, only of whether the measured impact is whole.
+    control_failures: SendFailures = field(default_factory=SendFailures)
+
+
 class IdorReadValidator(Validator):
     name = "idor_read"
+    takes_ownership = True
     finding_classes = {"idor", "bola", "broken_object_level_authorization",
                        "insecure_direct_object_reference"}
     active = True
@@ -332,8 +351,8 @@ class IdorReadValidator(Validator):
         if failures is not None:
             failures.attempted += 1
         try:
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            await global_throttle.acquire(self.run_context)
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request("GET", url, headers=headers or None)
             location = (getattr(resp, "headers", None) or {}).get("location", "") or ""
@@ -352,8 +371,7 @@ class IdorReadValidator(Validator):
         session that owns them, else the capture's credential alias (provisional)."""
         import asyncio
         from harness import principals, store
-        from harness.run_context import current_run_context
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         if ctx is not None:
             ref, _ = ctx.sessions.bind_headers(exchange.request_headers or {})
             session = ctx.sessions.get(ref)
@@ -362,21 +380,20 @@ class IdorReadValidator(Validator):
                     id=session.principal_id, role=session.role or "user", provisional=True)
         try:
             pid = await asyncio.to_thread(store.captured_principal_id, exchange)
-        except Exception:
+        except Exception:  # boundary: captured principal unknown
             return None
         return principals.Principal(id=pid, provisional=True)
 
     async def _ownership_of(self, exchange: HttpExchange, url: str):
         """(decision, source, provenance) for the captured principal reading `url`."""
         from harness import principals
-        from harness.run_context import current_run_context
         unknown = (principals.AuthzDecision.UNKNOWN, "none", "")
         if self.ownership is None or not hasattr(self.ownership, "authorization_source"):
             return unknown
         reader = await self._reader(exchange)
         if reader is None or reader.is_anonymous:
             return unknown
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         ref = principals.object_reference(url, run_id=getattr(ctx, "run_id", "") or "")
         decision, source, provenance = self.ownership.authorization_source(reader, ref, "GET")
         if decision == principals.AuthzDecision.UNAUTHORIZED and reader.provisional \
@@ -389,8 +406,7 @@ class IdorReadValidator(Validator):
         """"" when a two-principal ownership check can run, else why not. It needs
         the run's self-observed ownership opt-in (authz.self_observed_ownership,
         the owner decision of 2026-11-03) and a second run identity."""
-        from harness.run_context import current_run_context
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         if ctx is None or getattr(ctx, "self_ownership", None) is None:
             return ("authz.self_observed_ownership is off, so ownership the harness observes for "
                     "its own identities is not used")
@@ -399,7 +415,8 @@ class IdorReadValidator(Validator):
             return "the run has no second identity"
         return ""
 
-    async def _two_principal(self, exchange, foreign_url, b_own, b_f, markers, anon_headers):
+    async def _two_principal(self, exchange, foreign_url, b_own, b_f, markers, anon_headers,
+                             failures=None):
         """Show the protected foreign object belongs to ANOTHER run identity:
         (a) an owner-naming field in it (userId, ownerId, customerId, email, ...)
         holds one of identity B's own account keys (from B's token claims or B's
@@ -408,9 +425,8 @@ class IdorReadValidator(Validator):
         accounts of the same kind; (c) B's own session reads the same object.
         Returns ({"b": principal, "field": path, "kind": kind, "status": s}, "")
         or (None, the missing evidence). Values are compared, never reported."""
-        from harness.run_context import current_run_context
         from harness.security import is_identity_credential_header
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         so = getattr(ctx, "self_ownership", None)
         ref, _ = ctx.sessions.bind_headers(exchange.request_headers or {})
         reader = ctx.sessions.get(ref)
@@ -438,7 +454,7 @@ class IdorReadValidator(Validator):
                               f"(value redacted)")
                 continue
             creds = {k: v for k, v in (owner.headers or {}).items() if is_identity_credential_header(k)}
-            read = await self._get(foreign_url, dict(anon_headers, **creds))
+            read = await self._get(foreign_url, dict(anon_headers, **creds), failures)
             if read is None:
                 return None, f"the second identity {owner.principal_id}'s read failed or was blocked"
             s_b, b_b, _ = read
@@ -451,18 +467,17 @@ class IdorReadValidator(Validator):
                     "status": s_b}, ""
         return None, why
 
-    def _attempts(self, exchange, kind, key, value, foreigns, seen):
+    def _attempts(self, exchange, kind, key, value, foreigns):
         """(foreign id, its plain URL, the URL sent, variant) per attempt: the plain
         swap of each foreign id, then -- with authz_reads id variants on, for a query
         id -- its duplicated/retyped variants (authz_id_variants), variant being
-        (label, the endpoint's send budget, `seen`). Ownership and the second
+        (label, the endpoint's send budget). Ownership and the second
         identity's read always use the plain URL: the object is the same."""
         cfg = self.authz_variants
         budget = None
         if cfg and kind == "query":
-            from harness.run_context import current_run_context
             from .authz_id_variants import endpoint_budget
-            budget = endpoint_budget(self.run_context or current_run_context(), exchange.url,
+            budget = endpoint_budget(self.run_context, exchange.url,
                                      cfg["max_sends_per_endpoint"])
         for cand in foreigns:
             plain = _with_id(exchange, kind, key, cand)
@@ -470,9 +485,20 @@ class IdorReadValidator(Validator):
             if budget is not None:
                 from .authz_id_variants import variant_urls
                 for label, url in variant_urls(exchange.url, key, value, cand):
-                    yield cand, plain, url, (label, budget, seen)
+                    yield cand, plain, url, (label, budget)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        # Each foreign id is one object another identity may own: the finding's
+        # checks touch at most run_changes.FOREIGN_OBJECT_CAP of them.
+        objects = run_changes.finding_objects(self.run_context, finding, exchange.url, exchange.method)
+        return objects.stamp(await self._validate(finding, exchange, objects))
+
+    async def _validate(self, finding: Finding, exchange: HttpExchange,
+                        objects: "run_changes.FindingObjects") -> ValidationResult:
+        """Baseline, absent-id control, then each admitted foreign id until one
+        confirms (or, with no two-principal check, the first protected one): a
+        driver over _idor_open, _idor_try and _idor_verdict. A confirmation then
+        counts the remaining foreign ids (_idor_count_rest, active mode only)."""
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope",
@@ -482,10 +508,84 @@ class IdorReadValidator(Validator):
         loc = _locate_id(exchange)
         if loc is None:
             return self._skip("no object-id reference (path segment or id query param) to swap")
+        probe = await self._idor_open(exchange, loc, objects)
+        if isinstance(probe, ValidationResult):
+            return probe
+        attempts = list(self._attempts(exchange, probe.kind, probe.key, probe.value, probe.foreigns))
+        for i, attempt in enumerate(attempts):
+            owned = await self._idor_try(probe, attempt)
+            if isinstance(owned, ValidationResult):
+                # Counted per foreign id: the id variants of one object are not further objects.
+                rest = [a for a in attempts[i + 1:] if a[3] is None]
+                return await self._idor_count_rest(probe, rest, owned)
+            if owned and probe.unready:
+                break   # without a two-principal check the first protected object ends it
+        return self._idor_verdict(probe)
+
+    async def _idor_try(self, p: "_IdorRead", attempt) -> "ValidationResult | bool | None":
+        """One attempt (`_attempts`): a confirmation, True/False from _idor_owned, or None when
+        it gave no protected foreign object."""
+        cand, foreign_url, send_url, variant = attempt
+        p.variant = variant[0] if variant else ""
+        foreign = await self._idor_foreign_object(p, cand, foreign_url, send_url, variant)
+        if foreign is None:
+            return None
+        s_f, b_f = foreign
+        denied = await self._idor_protected(p, send_url, s_f, b_f)
+        if denied is None:
+            return None
+        return await self._idor_owned(p, foreign_url, s_f, b_f, denied)
+
+    async def _idor_count_rest(self, p: "_IdorRead", rest: list,
+                               confirmed: ValidationResult) -> ValidationResult:
+        """The measured impact of `confirmed`: the remaining foreign ids are read
+        the same way and those that also confirm are counted (active mode only;
+        otherwise nothing more is sent and the result is returned as it is).
+        Trials are foreign reads that were answered. The foreign-object cap, a
+        refused or failed read, or a refused control read ends the count; the
+        verdict is `confirmed` whatever the count finds."""
+        if not counting_enabled(self.run_context):
+            return confirmed
+        count = ImpactCount(IMPACT_UNIT, hits=1,
+                            trials=p.failures.attempted - len(p.failures.failures))
+        self._idor_count_stop(p, count, (0, 0, 0))
+        for attempt in rest:
+            if not count.stopped and not _under_cap(p.objects, attempt[1]):
+                # Checked before admitting, so the count never adds a refusal to the verdict's evidence.
+                count.stop(f"the foreign-object cap ({run_changes.FOREIGN_OBJECT_CAP_REASON})")
+            if count.stopped:
+                break
+            before = (len(p.objects.refused), len(p.failures.failures),
+                      len(p.control_failures.failures))
+            sent = p.failures.attempted
+            try:
+                owned = await self._idor_try(p, attempt)
+            except Exception as exc:  # boundary: a counting read never changes the verdict
+                count.stop(f"a read failed ({type(exc).__name__})")
+                break
+            if self._idor_count_stop(p, count, before) or p.failures.attempted == sent:
+                continue
+            count.add(isinstance(owned, ValidationResult))
+        return count.stamp(confirmed)
+
+    @staticmethod
+    def _idor_count_stop(p: "_IdorRead", count: ImpactCount, before: tuple) -> bool:
+        """Stop `count` when the cap, a foreign read or a control read refused or
+        failed since `before` (refused objects, failures, control failures)."""
+        if len(p.objects.refused) > before[0]:
+            count.stop(f"the foreign-object cap ({run_changes.FOREIGN_OBJECT_CAP_REASON})")
+        elif len(p.failures.failures) > before[1]:
+            count.stop(p.failures.failures[-1])
+        elif len(p.control_failures.failures) > before[2]:
+            count.stop(p.control_failures.failures[-1])
+        return bool(count.stopped)
+
+    async def _idor_open(self, exchange: HttpExchange, loc, objects) -> "ValidationResult | _IdorRead":
+        """The own-object baseline and the absent-id control; the probe's state,
+        or the result that ends it before any foreign read."""
         kind, key, value = loc
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("host", "content-length")}
-
         baseline = SendFailures()
         own = await self._get(exchange.url, headers, baseline)
         if own is None:
@@ -496,207 +596,236 @@ class IdorReadValidator(Validator):
         s_own, b_own, _ = own
         if not _is_object(s_own, b_own):
             return self._skip("baseline id did not return a substantive object as this principal")
-
         missing = await self._get(_with_id(exchange, kind, key, _missing_id(value)), headers)
         s_miss, b_miss, _ = missing if missing else (None, "", "")
         # The absent-id control must itself be a healthy answer: without it the
         # endpoint was never shown to tell a real object from an absent one.
         missing_failed = ("failed or was blocked" if missing is None
                           else f"answered HTTP {s_miss}" if s_miss >= 500 else throttled(s_miss))
-
         foreigns = _foreign_ids(value, self.candidate_ids)
         if not foreigns:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.0,
                 summary="object-scoped endpoint, but no foreign id available to test",
                 evidence=(f"{exchange.method} {exchange.url} is object-scoped on the {kind} id "
                           f"{key!r}, but no numeric neighbour or supplied candidate id was available "
                           f"to attempt a cross-object read."))
         anon_headers = {k: v for k, v in headers.items() if k.lower() not in _AUTH_HEADERS}
-        has_session = len(anon_headers) < len(headers)
-        candidate = ""  # a distinct foreign object we could not show is protected
-        protected = ""  # a protected foreign object this one principal could read
-        protected_at = (None, "")
         # Why a two-principal ownership check cannot run ("" when it can). When it
         # can, every foreign id is tried for one a second identity owns; otherwise
         # the first protected object ends the probe, as before.
-        unready = self._two_principal_ready()
-        two_why = ""
-        limited = ""  # FIX-429: a foreign read the rate limiter answered decides nothing
-        failures = SendFailures()
-        seen: dict = {}   # foreign id -> its plain swap already returned a distinct object
-        for cand, foreign_url, send_url, variant in self._attempts(exchange, kind, key, value,
-                                                                   foreigns, seen):
-            if variant and (variant[2].get(cand) or not variant[1].take(2 if has_session else 1)):
-                # The plain id already returned a distinct object for cand, or the
-                # endpoint's max_sends_per_endpoint is spent: this variant is not sent.
-                continue
-            fr = await self._get(send_url, headers, failures)
-            if fr is None:
-                continue
-            s_f, b_f, _ = fr
-            if throttled(s_f):
-                limited = limited or throttled(s_f)
-                continue
-            if not _is_object(s_f, b_f):
-                continue
-            if not _distinct(s_own, b_own, s_f, b_f):
-                continue  # same as our own object -> not a foreign object
-            if variant is None:
-                seen[cand] = True
-            # The foreign id must also differ from a KNOWN-absent id, else the
-            # endpoint just returns the same page for everything (no real object).
-            if missing is not None and not _distinct(s_miss, b_miss, s_f, b_f):
-                continue
-            # R14: a different object is only an IDOR when it is protected and this
-            # principal's session is what unlocks it. Replay the same foreign read
-            # with every credential header removed (the unauthorized principal).
-            if not has_session:
-                candidate = candidate or (
-                    f"the capture carries no session or credential header, so the foreign "
-                    f"object (HTTP {s_f}) is readable without one: a public record or missing "
-                    f"authentication, not a proven cross-principal read")
-                continue
-            if missing_failed:
-                candidate = candidate or (
-                    f"the absent-id control {missing_failed}, so the endpoint was not shown to "
-                    f"tell a real object from an absent one")
-                continue
-            anon = await self._get(send_url, anon_headers)
-            if anon is None:
-                candidate = candidate or (
-                    "the unauthenticated control read of the foreign object was blocked or failed")
-                continue
-            s_a, b_a, loc_a = anon
-            if _exposes_object(_object_markers(b_f, b_own, b_miss), s_a, b_a):
-                candidate = candidate or (
-                    f"the foreign object is also served without credentials (HTTP {s_a}), so it is "
-                    f"public to everyone, not protected from this principal")
-                continue
-            blocker = intermediary_block(b_a)
-            if throttled(s_a):
-                candidate = candidate or (
-                    f"the unauthenticated control read of the foreign object answered HTTP {s_a}, "
-                    f"which is not an authorization denial ({throttled(s_a)}), so the object was "
-                    f"not shown to be protected")
-                continue
-            if blocker:
-                candidate = candidate or (
-                    f"the unauthenticated control read of the foreign object answered HTTP {s_a} "
-                    f"with an intermediary's block page ({blocker}), not the "
-                    f"application's answer, so the object was not shown to be protected")
-                continue
-            denied = _denial(s_a, b_a, loc_a)
-            if not denied:
-                # V1: a 5xx (or any answer that is not a login wall) is a failed
-                # control, not proof that access is refused.
-                candidate = candidate or (
-                    f"the unauthenticated control read of the foreign object answered HTTP {s_a}, "
-                    f"which is not an authorization denial (only 401/403, a redirect to a login "
-                    f"page or a login page is), so the object was not shown to be protected")
-                continue
-            # The ledger may know whose object this is (declared first, then
-            # self-observed); only then can one principal's read be a crossing.
-            from harness.principals import AuthzDecision
-            decision, source, provenance = await self._ownership_of(exchange, foreign_url)
-            if decision == AuthzDecision.UNAUTHORIZED:
-                kind_label = "Self-observed" if source == "self_observed" else "Declared"
-                return ValidationResult(
-                    self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
-                    summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
-                             f"account's protected object to this session"
-                             + (f" (id variant: {variant[0]}; the plain id was refused)"
-                                if variant else "")),
-                    evidence=(f"As the captured principal, {exchange.method} with the {kind} id "
-                              f"{key!r} set to a foreign value returned a substantive object "
-                              f"(HTTP {s_f}) that differs from this principal's own object and a "
-                              f"known-absent id (HTTP {s_miss}); the same read without credentials "
-                              f"was refused ({denied}). {kind_label} ownership places that object "
-                              f"with a different account than this principal's ({provenance}). The "
-                              f"other object's contents are redacted; the probe was read-only."))
-            if decision == AuthzDecision.AUTHORIZED:
-                candidate = candidate or (
-                    f"the foreign object belongs to this principal's own account by "
-                    f"{source.replace('_', '-')} ownership, so reading it is not a crossing")
-                continue
-            # V2: the object is protected and this session reads it, but one
-            # principal cannot show it belongs to someone else -- unless the run's
-            # self-observed ownership (opt-in) and a second identity can.
-            if not unready:
-                shown, why = await self._two_principal(
-                    exchange, foreign_url, b_own, b_f, _object_markers(b_f, b_own, b_miss),
-                    anon_headers)
-                if shown:
-                    return ValidationResult(
-                        self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
-                        summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
-                                 f"account's protected object to this session (two principals"
-                                 + (f"; id variant: {variant[0]}" if variant else "") + ")"),
-                        evidence=(f"As the captured principal ({shown['a']}), {exchange.method} with the "
-                                  f"{kind} id {key!r} set to a foreign value returned a substantive "
-                                  f"object (HTTP {s_f}) that differs from this principal's own object "
-                                  f"and a known-absent id (HTTP {s_miss}); the same read without "
-                                  f"credentials was refused ({denied}). Self-observed ownership, two "
-                                  f"principals: the object's owner field {shown['field']} holds the "
-                                  f"{shown['kind']} of run identity {shown['b']}'s own account (from "
-                                  f"its credentials), whose own session reads the same object (HTTP "
-                                  f"{shown['status']}), while this principal's own object carries this "
-                                  f"principal's different {shown['kind']} at that field. The other "
-                                  f"object's contents and the account values are redacted; the probe "
-                                  f"was read-only."))
-                two_why = two_why or why
-            if not protected:
-                protected_at = (s_f, denied)
-            protected = protected or "protected"
-            if unready:
-                break
-        if protected:
-            s_f, denied = protected_at
-            if unready:
-                detail = (f"{unready}; an operator declaration of the object's owner "
-                          f"(authz.owners) or authz.self_observed_ownership with a second "
-                          f"registered identity whose credentials name the owning account would "
-                          f"let this leg confirm")
-            else:
-                detail = (f"the two-principal check found no other run identity owning a protected "
-                          f"foreign object: {two_why or 'no owner evidence'}; an operator "
-                          f"declaration of the owner (authz.owners) would let this leg confirm")
-            protected = (
-                f"As the captured principal, {exchange.method} with the {kind} id {key!r} set to a "
-                f"foreign value returned a substantive object (HTTP {s_f}) that differs from both "
-                f"this principal's own object and a known-absent id (HTTP {s_miss}). The same read "
-                f"without credentials was refused ({denied}), so the object is protected. That "
-                f"does not show it belongs to another user: this principal may own both objects. "
-                f"Missing evidence: a second identity shown to own the object ({detail}), so the "
-                f"cross-identity check can show the object's owner and that this principal should "
-                f"be denied it (register its session via POST /identities/session-headers), or a "
-                f"manual check that the object belongs to another user. The other object's "
-                f"contents are redacted; the probe was read-only (no write or delete).")
-        if protected:
+        return _IdorRead(exchange, kind, key, value, headers, objects, s_own, b_own, missing, s_miss, b_miss,
+                         missing_failed, foreigns, anon_headers, len(anon_headers) < len(headers),
+                         self._two_principal_ready())
+
+    async def _idor_foreign_object(self, p: "_IdorRead", cand, foreign_url, send_url, variant):
+        """(status, body) of a distinct foreign object read at `cand` as the
+        captured principal, or None (over the cap, unsent, no object, the
+        principal's own object, or the absent-id page)."""
+        if variant and (p.distinct.get(cand) or not variant[1].take(2 if p.has_session else 1)):
+            # The plain id already returned a distinct object for cand, or the
+            # endpoint's max_sends_per_endpoint is spent: this variant is not sent.
+            return None
+        if not p.objects.admit(run_changes.foreign_object_id(foreign_url)):
+            return None
+        fr = await self._get(send_url, p.headers, p.failures)
+        if fr is None:
+            return None
+        s_f, b_f, _ = fr
+        if throttled(s_f):
+            p.limited = p.limited or throttled(s_f)
+            return None
+        if not _is_object(s_f, b_f):
+            return None
+        if not _distinct(p.s_own, p.b_own, s_f, b_f):
+            return None  # same as our own object -> not a foreign object
+        if variant is None:
+            p.distinct[cand] = True
+        # The foreign id must also differ from a KNOWN-absent id, else the
+        # endpoint just returns the same page for everything (no real object).
+        if p.missing is not None and not _distinct(p.s_miss, p.b_miss, s_f, b_f):
+            return None
+        return s_f, b_f
+
+    async def _idor_protected(self, p: "_IdorRead", send_url: str, s_f, b_f) -> str | None:
+        """The denial an unauthenticated read of the foreign object got, or None
+        (noting on `p.candidate` why the object was not shown to be protected)."""
+        # A different object is only an IDOR when it is protected and this
+        # principal's session is what unlocks it. Replay the same foreign read
+        # with every credential header removed (the unauthorized principal).
+        if not p.has_session:
+            p.candidate = p.candidate or (
+                f"the capture carries no session or credential header, so the foreign "
+                f"object (HTTP {s_f}) is readable without one: a public record or missing "
+                f"authentication, not a proven cross-principal read")
+            return None
+        if p.missing_failed:
+            p.candidate = p.candidate or (
+                f"the absent-id control {p.missing_failed}, so the endpoint was not shown to "
+                f"tell a real object from an absent one")
+            return None
+        anon = await self._get(send_url, p.anon_headers, p.control_failures)
+        if anon is None:
+            p.candidate = p.candidate or (
+                "the unauthenticated control read of the foreign object was blocked or failed")
+            return None
+        s_a, b_a, loc_a = anon
+        if _exposes_object(_object_markers(b_f, p.b_own, p.b_miss), s_a, b_a):
+            p.candidate = p.candidate or (
+                f"the foreign object is also served without credentials (HTTP {s_a}), so it is "
+                f"public to everyone, not protected from this principal")
+            return None
+        blocker = intermediary_block(b_a)
+        if throttled(s_a):
+            p.candidate = p.candidate or (
+                f"the unauthenticated control read of the foreign object answered HTTP {s_a}, "
+                f"which is not an authorization denial ({throttled(s_a)}), so the object was "
+                f"not shown to be protected")
+            return None
+        if blocker:
+            p.candidate = p.candidate or (
+                f"the unauthenticated control read of the foreign object answered HTTP {s_a} "
+                f"with an intermediary's block page ({blocker}), not the "
+                f"application's answer, so the object was not shown to be protected")
+            return None
+        denied = _denial(s_a, b_a, loc_a)
+        if not denied:
+            # V1: a 5xx (or any answer that is not a login wall) is a failed
+            # control, not proof that access is refused.
+            p.candidate = p.candidate or (
+                f"the unauthenticated control read of the foreign object answered HTTP {s_a}, "
+                f"which is not an authorization denial (only 401/403, a redirect to a login "
+                f"page or a login page is), so the object was not shown to be protected")
+            return None
+        return denied
+
+    async def _idor_owned(self, p: "_IdorRead", foreign_url: str, s_f, b_f,
+                          denied: str) -> ValidationResult | bool:
+        """A confirmation when ownership places the protected foreign object with
+        another account; else True when it was recorded as protected, False when
+        it is the principal's own (noted on `p.candidate`)."""
+        exchange, kind, key = p.exchange, p.kind, p.key
+        # The ledger may know whose object this is (declared first, then
+        # self-observed); only then can one principal's read be a crossing.
+        from harness.principals import AuthzDecision
+        decision, source, provenance = await self._ownership_of(exchange, foreign_url)
+        if decision == AuthzDecision.UNAUTHORIZED:
+            kind_label = "Self-observed" if source == "self_observed" else "Declared"
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.5, confirmed=False,
+                self.name, "confirmed", "idor", confidence=0.9,
+                summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
+                         f"account's protected object to this session"
+                         + (f" (id variant: {p.variant}; the plain id was refused)"
+                            if p.variant else "")),
+                evidence=(f"As the captured principal, {exchange.method} with the {kind} id "
+                          f"{key!r} set to a foreign value returned a substantive object "
+                          f"(HTTP {s_f}) that differs from this principal's own object and a "
+                          f"known-absent id (HTTP {p.s_miss}); the same read without credentials "
+                          f"was refused ({denied}). {kind_label} ownership places that object "
+                          f"with a different account than this principal's ({provenance}). The "
+                          f"other object's contents are redacted; the probe was read-only."))
+        if decision == AuthzDecision.AUTHORIZED:
+            p.candidate = p.candidate or (
+                f"the foreign object belongs to this principal's own account by "
+                f"{source.replace('_', '-')} ownership, so reading it is not a crossing")
+            return False
+        # V2: the object is protected and this session reads it, but one
+        # principal cannot show it belongs to someone else -- unless the run's
+        # self-observed ownership (opt-in) and a second identity can.
+        if not p.unready:
+            shown, why = await self._two_principal(
+                exchange, foreign_url, p.b_own, b_f, _object_markers(b_f, p.b_own, p.b_miss),
+                p.anon_headers, p.control_failures)
+            if shown:
+                return self._idor_two_principal(p, s_f, denied, shown)
+            p.two_why = p.two_why or why
+        if not p.protected:
+            p.protected_at = (s_f, denied)
+        p.protected = p.protected or "protected"
+        return True
+
+    def _idor_two_principal(self, p: "_IdorRead", s_f, denied: str, shown: dict) -> ValidationResult:
+        kind, key = p.kind, p.key
+        return ValidationResult(
+            self.name, "confirmed", "idor", confidence=0.9,
+            summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
+                     f"account's protected object to this session (two principals"
+                     + (f"; id variant: {p.variant}" if p.variant else "") + ")"),
+            evidence=(f"As the captured principal ({shown['a']}), {p.exchange.method} with the "
+                      f"{kind} id {key!r} set to a foreign value returned a substantive "
+                      f"object (HTTP {s_f}) that differs from this principal's own object "
+                      f"and a known-absent id (HTTP {p.s_miss}); the same read without "
+                      f"credentials was refused ({denied}). Self-observed ownership, two "
+                      f"principals: the object's owner field {shown['field']} holds the "
+                      f"{shown['kind']} of run identity {shown['b']}'s own account (from "
+                      f"its credentials), whose own session reads the same object (HTTP "
+                      f"{shown['status']}), while this principal's own object carries this "
+                      f"principal's different {shown['kind']} at that field. The other "
+                      f"object's contents and the account values are redacted; the probe "
+                      f"was read-only."))
+
+    def _idor_verdict(self, p: "_IdorRead") -> ValidationResult:
+        """The result when no foreign read confirmed."""
+        kind, key, objects = p.kind, p.key, p.objects
+        if p.protected:
+            return ValidationResult(
+                self.name, "inconclusive", "idor", confidence=0.5,
                 summary=(f"IDOR candidate (unconfirmed): changing the {kind} id {key!r} returned "
                          f"another protected object to this session, but a single principal cannot "
                          f"show it belongs to someone else; a second identity is needed to confirm"),
-                evidence=protected)
-        if candidate:
+                evidence=self._idor_protected_evidence(p))
+        if p.candidate:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.3, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.3,
                 summary="IDOR candidate (unconfirmed): another object was readable, but it was not "
                         "shown to be protected from this principal",
                 evidence=(f"On the {kind} id {key!r}, a foreign id returned a different object, but "
-                          f"{candidate}. Different objects at neighbouring ids are not proof of "
+                          f"{p.candidate}. Different objects at neighbouring ids are not proof of "
                           f"broken object-level authorization."))
-        if failures.failures:
-            return self._held(failures.result(self.name, "idor", "IDOR foreign reads"), failures)
-        if limited:
+        if p.failures.failures:
+            return self._held(p.failures.result(self.name, "idor", "IDOR foreign reads"), p.failures)
+        if p.limited:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.0,
                 summary=f"IDOR check incomplete: a foreign read was not answered by the application "
-                        f"({limited}); not a negative result",
-                evidence=f"On the {kind} id {key!r}, {limited} on a foreign id, so access control "
+                        f"({p.limited}); not a negative result",
+                evidence=f"On the {kind} id {key!r}, {p.limited} on a foreign id, so access control "
                          f"was not shown to hold.")
+        if objects.refused and not objects.ids:
+            return ValidationResult(
+                self.name, "inconclusive", "idor", confidence=0.0,
+                summary=("IDOR read NOT tested: this finding's checks already touched the cap of "
+                         f"{run_changes.FOREIGN_OBJECT_CAP} objects owned by another identity "
+                         f"({run_changes.FOREIGN_OBJECT_CAP_REASON})"),
+                evidence=f"No foreign id on the {kind} id {key!r} was read; this is not a negative result.")
+        tried = len(p.foreigns) - len(objects.refused)
         return ValidationResult(
-            self.name, "not_confirmed", "idor", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "idor", confidence=0.0,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",
-            evidence=f"Tried {len(foreigns)} foreign id(s) on the {kind} id {key!r}; access control held.")
+            evidence=f"Tried {tried} foreign id(s) on the {kind} id {key!r}; access control held.")
+
+    @staticmethod
+    def _idor_protected_evidence(p: "_IdorRead") -> str:
+        """What a protected foreign object this one principal read shows, and the
+        evidence still missing to confirm it."""
+        s_f, denied = p.protected_at
+        if p.unready:
+            detail = (f"{p.unready}; an operator declaration of the object's owner "
+                      f"(authz.owners) or authz.self_observed_ownership with a second "
+                      f"registered identity whose credentials name the owning account would "
+                      f"let this leg confirm")
+        else:
+            detail = (f"the two-principal check found no other run identity owning a protected "
+                      f"foreign object: {p.two_why or 'no owner evidence'}; an operator "
+                      f"declaration of the owner (authz.owners) would let this leg confirm")
+        return (
+            f"As the captured principal, {p.exchange.method} with the {p.kind} id {p.key!r} set to a "
+            f"foreign value returned a substantive object (HTTP {s_f}) that differs from both "
+            f"this principal's own object and a known-absent id (HTTP {p.s_miss}). The same read "
+            f"without credentials was refused ({denied}), so the object is protected. That "
+            f"does not show it belongs to another user: this principal may own both objects. "
+            f"Missing evidence: a second identity shown to own the object ({detail}), so the "
+            f"cross-identity check can show the object's owner and that this principal should "
+            f"be denied it (register its session via POST /identities/session-headers), or a "
+            f"manual check that the object belongs to another user. The other object's "
+            f"contents are redacted; the probe was read-only (no write or delete).")

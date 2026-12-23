@@ -1,5 +1,5 @@
 """
-evidence.py -- case-bound structured proof (Astra T01).
+evidence.py -- case-bound structured proof.
 
 The confirmation layer already produces a per-validator `ValidationResult`
 (status + boolean + confidence + mostly free-text evidence) and a
@@ -7,7 +7,7 @@ The confirmation layer already produces a per-validator `ValidationResult`
 *which concrete test scenario* was run and *what was proved*, so:
 
   - two same-class hypotheses on the same endpoint both inherit one class-keyed
-    confirmation (the remaining R28 gap), and
+    confirmation, and
   - "confirmed" mixes a leg that actually executed a controlled comparison with a
     leg that merely errored, skipped, or was gate-blocked.
 
@@ -36,7 +36,7 @@ case," append-only: a later INCONCLUSIVE attempt never erases an earlier CONFIRM
 one. Persistence (store.py) mirrors these semantics in SQLite.
 
 Issue identity is deliberately OUT of scope here: proof ids identify attempts, case
-ids identify scenarios, and issue ids (Astra T06) are separate so retesting a case
+ids identify scenarios, and issue ids (issues.py) are separate so retesting a case
 never spawns a new issue. Pure/deterministic; no network, no model call.
 """
 from __future__ import annotations
@@ -52,6 +52,35 @@ def _short(*parts: object) -> str:
     """A stable 16-hex-char id from the given parts (order-significant)."""
     joined = "\x1f".join("" if p is None else str(p) for p in parts)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
+
+
+# --------------------------------------------------------------------------- #
+# The one rule for "confirmed".
+#
+# The source of truth for an attempt is its `Verdict` (below), built from the
+# validator's `status` word. Every other "confirmed" is derived from these two,
+# read-only, never set on its own:
+#   - ValidationResult.confirmed / ValidationReport.confirmed: status_confirms(status)
+#     (validators/base.py, models.py refuse a contradicting flag);
+#   - ProofRecord.confirmed: verdict.confirms;
+#   - identity_compare.Evidence.confirmed (the Burp plane's verdict vocabulary):
+#     verdict_of_plane(verdict).confirms;
+#   - a plane submission's confirmed flag must agree with its status
+#     (store_plans refuses either contradiction);
+#   - Finding.confirmed is set only when a confirming proof is persisted
+#     (orchestrator_confirm), and the lifecycle state, triage maturity, SARIF level
+#     and coverage cell status are computed from it (confirmation_gate,
+#     sarif_adapter, coverage_tracker_*).
+# --------------------------------------------------------------------------- #
+CONFIRMED_STATUS = "confirmed"
+
+
+def status_confirms(status: str | None) -> bool:
+    """True only for the validator status word "confirmed" (any case/spacing).
+
+    "supported", "observed", "not_confirmed", "safe", "skipped", "error",
+    "inconclusive" and "blocked" never confirm."""
+    return (status or "").strip().lower() == CONFIRMED_STATUS
 
 
 class Verdict(str, Enum):
@@ -76,8 +105,8 @@ class Verdict(str, Enum):
         negative -- a failed leg is not evidence that the boundary held."""
         if blocked:
             return cls.BLOCKED
-        s = (status or "").lower()
-        if confirmed and s == "confirmed":
+        s = (status or "").strip().lower()
+        if confirmed and status_confirms(s):
             return cls.CONFIRMED
         if s == "error":
             return cls.ERROR
@@ -85,6 +114,11 @@ class Verdict(str, Enum):
             return cls.CONTROLLED_NEGATIVE if controlled and executed else cls.INCONCLUSIVE
         # "skipped", "", or anything else without a real verdict.
         return cls.INCONCLUSIVE
+
+    @property
+    def confirms(self) -> bool:
+        """The derived `confirmed` flag of this verdict."""
+        return self is Verdict.CONFIRMED
 
     def rank(self) -> int:
         """Strength ordering for best-proof selection (higher = stronger)."""
@@ -95,6 +129,16 @@ class Verdict(str, Enum):
             Verdict.BLOCKED: 1,
             Verdict.ERROR: 0,
         }[self]
+
+
+def verdict_of_plane(plane_verdict: str | None) -> Verdict:
+    """The proof Verdict of a Burp-plane / identity_compare verdict word
+    (CONFIRMED / SUPPORTED / REJECTED / INCONCLUSIVE / INVALID, any case).
+
+    Only CONFIRMED confirms. A plane REJECTED is not a controlled negative by
+    itself: that needs the executed control artifacts a ProofRecord checks, so
+    every non-confirming plane word is INCONCLUSIVE here."""
+    return (Verdict.CONFIRMED if status_confirms(plane_verdict) else Verdict.INCONCLUSIVE)
 
 
 # Verdicts that assert a leg actually executed its comparison. Constructing one of
@@ -108,8 +152,8 @@ class TestCaseRef:
 
     `case_id` is derived from the identity-bearing fields, so it is stable across
     re-tests of the same scenario and distinct across parameters/principals. Empty
-    optional fields collapse to the endpoint/parameter-agnostic case (R26 fills the
-    input location/name later; T07 fills workflow_state_id)."""
+    optional fields collapse to the endpoint/parameter-agnostic case (the input
+    location/name and workflow_state_id are filled when known)."""
     run_id: str
     request_template_id: str
     check_id: str
@@ -240,7 +284,7 @@ class ProofRecord:
     executed: bool = False
     legacy: bool = False
     created_at: float = 0.0
-    # AR-08a: the verification/header policy the validator judged this attempt under
+    # The verification/header policy the validator judged this attempt under
     # (ValidationResult.header_fingerprint). Persisted beside the record (store's
     # proof_identity table) so proofs read back from the store group like in-run
     # ones; "" means unknown, which never merges routes.
@@ -250,10 +294,27 @@ class ProofRecord:
     # record (store's proof_evidence_source table); such a proof is never counted as
     # confirmed or proof-bound (assessment_health). "" = the validator's own exchanges.
     evidence_source: str = ""
+    # The harness's own assessment (harness.proof_assessment), derived from the
+    # structured facts above and never from model text. Persisted beside the record
+    # (store's proof_assessment table); a record written before these fields reads
+    # back with the defaults, which to_dict leaves out, so it reads unchanged.
+    counterevidence: tuple[str, ...] = ()
+    confidence_rationale: str = ""
+    impact_hits: int = 0
+    impact_trials: int = 0
+    impact_unit: str = ""
+    proven_by: str = ""
+    # The objects owned by another identity the leg read or wrote (at most
+    # run_changes.FOREIGN_OBJECT_CAP per finding); () when it touched none.
+    foreign_object_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if isinstance(self.verdict, str) and not isinstance(self.verdict, Verdict):
             object.__setattr__(self, "verdict", Verdict(self.verdict))
+        object.__setattr__(self, "counterevidence", tuple(self.counterevidence))
+        object.__setattr__(self, "foreign_object_ids", tuple(self.foreign_object_ids))
+        if self.proven_by or self.impact_hits or self.impact_trials:
+            self._check_assessment()
         if self.verdict in _EXECUTED_VERDICTS and not self.executed:
             raise ValueError(
                 f"verdict {self.verdict.value!r} asserts an executed comparison but "
@@ -267,9 +328,40 @@ class ProofRecord:
         if not self.created_at:
             object.__setattr__(self, "created_at", time.time())
 
+    def _check_assessment(self) -> None:
+        from harness.proof_assessment import PROVEN_BY_VALUES, PROVEN_LAB, PROVEN_LIVE, check_impact
+        if self.proven_by and self.proven_by not in PROVEN_BY_VALUES:
+            raise ValueError(f"proven_by must be one of {sorted(PROVEN_BY_VALUES)}, "
+                             f"got {self.proven_by!r}")
+        if self.proven_by in (PROVEN_LIVE, PROVEN_LAB) and not self.executed:
+            raise ValueError(f"proven_by {self.proven_by!r} asserts an execution but executed=False")
+        check_impact(self.impact_hits, self.impact_trials)
+
     @property
     def confirmed(self) -> bool:
-        return self.verdict == Verdict.CONFIRMED
+        return self.verdict.confirms
+
+    @property
+    def measured_impact(self) -> str:
+        """'3 of 20 payloads returned rows', or '' when nothing was measured."""
+        from harness.proof_assessment import measured_impact_text
+        return measured_impact_text(self.impact_hits, self.impact_trials, self.impact_unit)
+
+    def assessment(self) -> dict:
+        """The assessment fields that are set (to_dict and the store's side table)."""
+        out: dict = {}
+        if self.counterevidence:
+            out["counterevidence"] = list(self.counterevidence)
+        if self.confidence_rationale:
+            out["confidence_rationale"] = self.confidence_rationale
+        if self.impact_trials:
+            out.update(impact_hits=self.impact_hits, impact_trials=self.impact_trials,
+                       impact_unit=self.impact_unit, measured_impact=self.measured_impact)
+        if self.proven_by:
+            out["proven_by"] = self.proven_by
+        if self.foreign_object_ids:
+            out["foreign_object_ids"] = list(self.foreign_object_ids)
+        return out
 
     @classmethod
     def from_validation_result(cls, *, case: TestCaseRef, validator: str, status: str,
@@ -280,7 +372,11 @@ class ProofRecord:
                                baseline_artifact_id: str = "", attack_artifact_id: str = "",
                                control_artifact_ids: tuple[str, ...] = (),
                                policy_fingerprint: str = "",
-                               evidence_source: str = "") -> "ProofRecord":
+                               evidence_source: str = "", control_outcome: str = "",
+                               confidence: float | None = None, impact_hits: int = 0,
+                               impact_trials: int = 0, impact_unit: str = "",
+                               target_url: str = "",
+                               foreign_object_ids: tuple[str, ...] = ()) -> "ProofRecord":
         """Build a proof from a validator compatibility result.
 
         Legacy validators did not report whether the comparison and its controls
@@ -289,6 +385,11 @@ class ProofRecord:
         contract *and* at least one control artifact.  Artifact-free results remain
         readable, but are labelled legacy/unstructured instead of being presented as
         migrated structured proof.
+
+        The assessment fields (counterevidence, confidence_rationale, proven_by)
+        are derived here from the same structured inputs plus the validator's
+        `control_outcome` / numeric `confidence`, the measured `impact_*` counts
+        and the `target_url` the leg sent to (a lab address proves "lab").
         """
         control_artifact_ids = tuple(control_artifact_ids)
         has_artifacts = bool(baseline_artifact_id or attack_artifact_id or control_artifact_ids)
@@ -301,19 +402,36 @@ class ProofRecord:
         # Confirmed legacy results are retained rather than downgraded merely because
         # the old validator could not emit the new execution/artifact contract.
         record_executed = explicit_execution or (
-            not blocked and confirmed and (status or "").lower() == "confirmed"
+            not blocked and confirmed and status_confirms(status)
         )
         legacy = not has_artifacts
         if legacy:
             legacy_note = "legacy/unstructured result: no resolvable exchange artifacts were captured"
             limitation = f"{limitation}; {legacy_note}" if limitation else legacy_note
+        from harness.proof_assessment import (
+            confidence_rationale_of, counterevidence_of, proven_by_of)
+        proven_by = proven_by_of(executed=record_executed, evidence_source=evidence_source,
+                                 legacy=legacy, target_url=target_url)
+        counterevidence = counterevidence_of(
+            confirms=verdict.confirms, executed=record_executed, controls=len(control_artifact_ids),
+            control_outcome=control_outcome, evidence_source=evidence_source,
+            impact_hits=impact_hits, impact_trials=impact_trials)
+        rationale = confidence_rationale_of(
+            verdict=verdict.value, executed=record_executed, legacy=legacy,
+            baseline=bool(baseline_artifact_id), attack=bool(attack_artifact_id),
+            controls=len(control_artifact_ids), control_outcome=control_outcome,
+            evidence_source=evidence_source, confidence=confidence,
+            impact_hits=impact_hits, impact_trials=impact_trials, proven_by=proven_by)
         return cls(proof_id="", case=case, validator=validator, verdict=verdict,
                    validator_version=validator_version, observed_result=observed_result,
                    expected_invariant=expected_invariant, limitation=limitation,
                    baseline_artifact_id=baseline_artifact_id, attack_artifact_id=attack_artifact_id,
                    control_artifact_ids=control_artifact_ids, executed=record_executed,
                    legacy=legacy, policy_fingerprint=policy_fingerprint,
-                   evidence_source=evidence_source)
+                   evidence_source=evidence_source, counterevidence=counterevidence,
+                   confidence_rationale=rationale, impact_hits=impact_hits,
+                   impact_trials=impact_trials, impact_unit=impact_unit, proven_by=proven_by,
+                   foreign_object_ids=tuple(foreign_object_ids))
 
     @classmethod
     def legacy_confirmed(cls, *, case: TestCaseRef, validator: str, observed_result: str = "",
@@ -336,7 +454,8 @@ class ProofRecord:
                 "expected_invariant": self.expected_invariant, "observed_result": self.observed_result,
                 "limitation": self.limitation, "executed": self.executed, "legacy": self.legacy,
                 "created_at": self.created_at, "policy_fingerprint": self.policy_fingerprint,
-                **({"evidence_source": self.evidence_source} if self.evidence_source else {})}
+                **({"evidence_source": self.evidence_source} if self.evidence_source else {}),
+                **self.assessment()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "ProofRecord":
@@ -351,7 +470,26 @@ class ProofRecord:
                    executed=bool(d.get("executed", False)), legacy=bool(d.get("legacy", False)),
                    created_at=d.get("created_at", 0.0),
                    policy_fingerprint=d.get("policy_fingerprint", "") or "",
-                   evidence_source=d.get("evidence_source", "") or "")
+                   evidence_source=d.get("evidence_source", "") or "",
+                   counterevidence=tuple(d.get("counterevidence", ()) or ()),
+                   confidence_rationale=d.get("confidence_rationale", "") or "",
+                   impact_hits=int(d.get("impact_hits", 0) or 0),
+                   impact_trials=int(d.get("impact_trials", 0) or 0),
+                   impact_unit=d.get("impact_unit", "") or "",
+                   proven_by=d.get("proven_by", "") or "",
+                   foreign_object_ids=tuple(d.get("foreign_object_ids", ()) or ()))
+
+
+def proven_by_of_dict(proof: dict | None) -> str:
+    """How a proof (to_dict/store shape) was proven: its recorded `proven_by`, or,
+    for a record written before the field, the same rule applied to what it did
+    record (a lab target cannot be told apart then, so an executed one reads "live")."""
+    if not proof:
+        return ""
+    from harness.proof_assessment import proven_by_of
+    return proof.get("proven_by") or proven_by_of(
+        executed=bool(proof.get("executed")), evidence_source=proof.get("evidence_source", "") or "",
+        legacy=bool(proof.get("legacy")))
 
 
 class ProofLedger:
@@ -388,7 +526,7 @@ class ProofLedger:
 
 
 def absolute_finding_url(url: str, target_origin: str) -> str:
-    """R13-4: a finding URL as an absolute URL. A path-only URL ("/Metrics", as an
+    """A finding URL as an absolute URL. A path-only URL ("/Metrics", as an
     engagement endpoint keys its routes) is resolved against the run's target
     origin (scheme://host:port of `target_origin`); any URL that names a host, and
     anything that is not a path, is returned unchanged. Called once, where a run
@@ -408,3 +546,33 @@ def is_tool_reported(proof: dict | None) -> bool:
     """True for a proof (to_dict/store shape) whose verdict is an external tool's
     detection the harness did not reproduce (ProofRecord.evidence_source)."""
     return bool(proof) and (proof.get("evidence_source") or "") == "tool_reported"
+
+
+def confirm_finding(finding, proof=None, *, leg: str) -> None:
+    """The one writer of a finding's confirmation: sets `confirmed`,
+    `confirmed_by_leg` and, from `proof`, `proof_id`/`case_id` together.
+
+    `finding` is a Finding or a finding dict. `proof` is a ProofRecord, its
+    to_dict() shape, or a proven finding row carrying proof_id/case_id; a proof
+    whose verdict is given and does not confirm is refused. `proof=None` records a
+    leg's confirmation whose proof is bound later (the graph loop's legs persist
+    it after deciding). Review verdicts and notes stay with the caller."""
+    if proof is not None and not isinstance(proof, dict):
+        proof = proof.to_dict()
+    proof = proof or {}
+    verdict = proof.get("verdict")
+    if verdict and not Verdict(verdict).confirms:
+        raise ValueError(f"proof {proof.get('proof_id', '')!r} has verdict {verdict!r}; "
+                         "only a confirming proof confirms a finding")
+    updates: dict[str, object] = {"confirmed": True}
+    if leg:
+        updates["confirmed_by_leg"] = leg
+    if proof.get("proof_id"):
+        updates["proof_id"] = proof["proof_id"]
+        updates["case_id"] = (proof.get("case_id")
+                              or (proof.get("case") or {}).get("case_id", "") or "")
+    for key, value in updates.items():
+        if isinstance(finding, dict):
+            finding[key] = value
+        else:
+            setattr(finding, key, value)

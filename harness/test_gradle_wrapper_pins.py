@@ -1,4 +1,4 @@
-"""OPS-2: the Gradle wrapper (distribution pinned by checksum), the Java 17 toolchain, and the CI
+"""The Gradle wrapper (distribution pinned by checksum), the Java 17 toolchain, and the CI
 job that builds through them.
 
 Each guard is a small function over text or parsed data, so every one has a negative control
@@ -24,7 +24,7 @@ GRADLE_8_7_BIN_SHA256 = "544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da
 HAS_GIT = (ROOT / ".git").exists()
 
 
-# --------------------------------------------------------------------------- OPS-2 guards
+# --------------------------------------------------------------------------- pin guards
 
 def wrapper_problems(properties: str) -> list[str]:
     props = dict(line.split("=", 1) for line in properties.splitlines()

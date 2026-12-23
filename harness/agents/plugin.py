@@ -9,6 +9,11 @@ Plugin Discovery Methods:
 2. File scanning: Automatically discover agent modules in the agents directory
 3. Manual registration: Explicitly register agent classes
 
+A plugin cannot replace a built-in agent (one this package's file scan finds):
+a plugin from any source that names a built-in but points at other code is
+refused with a logged reason, listed by `refused_plugins()`, and the built-in
+is kept.
+
 Usage:
     # For plugin authors - register your agent via entry points in setup.py:
     entry_points={
@@ -88,6 +93,8 @@ class AgentPluginSystem:
         self._sources: list[PluginSource] = []
         self._registry: dict[str, AgentMetadata] = {}
         self._loaded: dict[str, Type[BaseAgent]] = {}
+        self._refused: list[dict] = []
+        self._builtins: dict[str, AgentMetadata] = {}
         self._initialized = False
         
         # Register default sources
@@ -132,6 +139,10 @@ class AgentPluginSystem:
             tags=tags or [],
             enabled_by_default=enabled_by_default
         )
+        builtin = self._builtins.get(name)
+        if builtin is not None and not _same_class(metadata, builtin):
+            self._refuse(metadata, "manual registration", builtin)
+            return
         self._registry[name] = metadata
         log.debug(f"Manually registered agent: {name}")
     
@@ -144,22 +155,56 @@ class AgentPluginSystem:
         """
         if self._initialized:
             return self._registry
-        
-        # Load from all sources
+
+        found: list[tuple[str, list[AgentMetadata]]] = []
         for source in self._sources:
             try:
-                agents = source.loader()
-                for metadata in agents:
-                    if metadata.name not in self._registry:
-                        self._registry[metadata.name] = metadata
-                        log.debug(f"Discovered agent {metadata.name} from {source.name}")
-                    else:
-                        log.debug(f"Agent {metadata.name} already registered, skipping")
-            except Exception as e:
+                found.append((source.name, source.loader()))
+            except Exception as e:  # boundary: logged
                 log.warning(f"Failed to load agents from {source.name}: {e}")
-        
+        # A built-in agent is one the file scan finds in this package. Its name
+        # is never taken over: a plugin (an entry point, another source or a
+        # manual registration) that names a built-in but points at other code
+        # is refused, and the built-in is kept.
+        builtins = self._builtins
+        for source_name, agents in found:
+            if source_name == "file_scan":
+                for metadata in agents:
+                    if metadata.module_path.startswith(f"{__package__}."):
+                        builtins.setdefault(metadata.name, metadata)
+        for name, metadata in list(self._registry.items()):
+            if name in builtins and not _same_class(metadata, builtins[name]):
+                self._refuse(metadata, "manual registration", builtins[name])
+                del self._registry[name]
+        for source_name, agents in found:
+            for metadata in agents:
+                builtin = builtins.get(metadata.name)
+                if (builtin is not None and source_name != "file_scan"
+                        and not _same_class(metadata, builtin)):
+                    self._refuse(metadata, source_name, builtin)
+                elif metadata.name not in self._registry:
+                    self._registry[metadata.name] = metadata
+                    log.debug(f"Discovered agent {metadata.name} from {source_name}")
+                else:
+                    log.debug(f"Agent {metadata.name} already registered, skipping")
+
         self._initialized = True
         return self._registry
+
+    def _refuse(self, metadata: AgentMetadata, source_name: str,
+                builtin: AgentMetadata) -> None:
+        reason = (f"agent plugin {metadata.full_class_path} ({source_name}) names the "
+                  f"built-in agent {metadata.name!r} ({builtin.full_class_path}); "
+                  "a plugin cannot replace a built-in agent, the built-in is kept")
+        self._refused.append({"name": metadata.name, "plugin": metadata.full_class_path,
+                              "source": source_name, "builtin": builtin.full_class_path,
+                              "reason": reason})
+        log.warning("Refused %s", reason)
+
+    def refused_plugins(self) -> list[dict]:
+        """The plugins discovery refused, each with its named reason."""
+        self.discover_agents()
+        return [dict(r) for r in self._refused]
     
     def _load_from_entry_points(self) -> list[AgentMetadata]:
         """Read the structured entry-point API supported by Python >=3.11."""
@@ -214,7 +259,7 @@ class AgentPluginSystem:
                                 module_path=f"{__package__}.{name}",  # harness.agents.<name>
                                 class_name=attr_name
                             ))
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 log.debug(f"Failed to scan agent module {name}: {e}")
         
         return agents
@@ -266,7 +311,7 @@ class AgentPluginSystem:
         except AttributeError as e:
             log.warning(f"Failed to get agent class {metadata.class_name} from module {metadata.module_path}: {e}")
             return None
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Unexpected error loading agent {name}: {e}")
             return None
     
@@ -284,6 +329,10 @@ class AgentPluginSystem:
         """Get metadata for all discovered agents."""
         self.discover_agents()
         return self._registry.copy()
+
+
+def _same_class(a: AgentMetadata, b: AgentMetadata) -> bool:
+    return a.full_class_path == b.full_class_path
 
 
 # Global plugin system instance

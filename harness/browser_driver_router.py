@@ -1,22 +1,27 @@
-"""I05-D identity router: every request the browser makes is checked and sent
-through the run, split from browser_driver.py (ARC-9). Import these names
-from harness.browser_driver; this module reads browser_driver's names at
-call time, so the scope and egress policy stays single-sourced there.
+"""Identity router: every request the browser makes is checked and sent
+through the run, split from browser_driver.py. Import these names
+from harness.browser_driver. This module never imports that facade: the
+scope and egress policy it applies is single-sourced in browser_driver_policy,
+and a test patches this module's own budgets and cookie-host check here.
 """
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+import logging
 from urllib.parse import urljoin, urlsplit
 
-from harness.run_context import ScopePolicy
+from harness.browser_driver_policy import (
+    _JS_ISSUED_RESOURCE_TYPES, BrowserRequestDecision, _extra_headers_and_cookies, _quietly,
+    evaluate_browser_request, is_cancelled,
+)
+from harness.browser_driver_uploads import _HELD_READS
+from harness.run_context_scope import ScopePolicy
 
-if TYPE_CHECKING:  # pragma: no cover - annotations only
-    from harness.browser_driver import BrowserRequestDecision
+log = logging.getLogger("harness.browser_driver")
 
 
 # ---------------------------------------------------------------------------
-# I05-D: the captured identity never enters the browser.
+# The captured identity never enters the browser.
 #
 # Playwright's route is not a complete boundary. It never sees a redirect hop
 # (Playwright continues each hop itself and re-applies the route's header
@@ -114,13 +119,16 @@ def _same_cookie_host(url: str, other: str) -> bool:
 
 class _IdentityRouter:
     """The route handler, browser launch flags and main-frame navigation shared
-    by `visit` and `capture_requests` (I05-D; see the block comment above)."""
+    by `visit` and `capture_requests` (see the block comment above)."""
 
     def __init__(self, *, url: str, headers: dict | None, scope: ScopePolicy,
-                 cancel, gate, budget, timeout_s: float, label: str, obs=None):
-        from harness.run_context import AddressPins, current_run_context
+                 cancel, gate, budget, timeout_s: float, label: str, obs=None,
+                 run_context=None):
+        from harness.run_context import AddressPins
         from harness.tls_policy import TLSPolicy
         self.run_origin = ScopePolicy.origin_of(url)
+        # The run this browser drives for (its pins, TLS trust and route feed), or None.
+        self.run_context = run_context
         self.scope, self.cancel, self.gate, self.budget = scope, cancel, gate, budget
         self.timeout_s = timeout_s
         self.label = label
@@ -149,12 +157,12 @@ class _IdentityRouter:
         # HELD -- dropped, never sent -- whatever the gate says; reads take the
         # normal route, and each request the policy refuses is listed.
         self.click_hold: dict | None = None
-        extra, cookies = _bd._extra_headers_and_cookies(headers, url)
+        extra, cookies = _extra_headers_and_cookies(headers, url)
         self.identity_headers = {k.lower(): v for k, v in (extra or {}).items()}
         self.identity_cookies = {c["name"]: c["value"] for c in cookies}
-        # Inside a run: the run's pins (None when the run opted out) and trust.
+        # With a run: the run's pins (None when the run opted out) and trust.
         # Standalone: pins of its own, so special-purpose answers are refused.
-        rc = current_run_context()
+        rc = run_context
         self.pins = rc.address_pins if rc is not None else AddressPins()
         self.tls = rc.tls_policy if rc is not None else TLSPolicy.from_config()
         self._clients: dict = {}
@@ -173,8 +181,8 @@ class _IdentityRouter:
                 continue
             try:
                 ip = await self.pins.address_for(host)
-            except Exception as e:   # unresolvable or refused: unreachable here too
-                _bd.log.info("%s: %s not mapped for the browser (%s)", self.label, host, e)
+            except Exception as e:  # boundary: unresolvable or refused: unreachable here too
+                log.info("%s: %s not mapped for the browser (%s)", self.label, host, e)
                 continue
             maps.append(f"MAP {host} {f'[{ip}]' if ':' in ip else ip}")
         rules = maps + ["MAP * ~NOTFOUND"] + [f"EXCLUDE {h}" for h in excluded]
@@ -204,12 +212,12 @@ class _IdentityRouter:
 
     async def aclose(self) -> None:
         for client in self._clients.values():
-            await _bd._quietly(client.aclose())
+            await _quietly(client.aclose())
         self._clients.clear()
 
     def _decide(self, url: str, method: str, resource_type: str, is_navigation: bool,
                 *, account: bool) -> BrowserRequestDecision:
-        return _bd.evaluate_browser_request(
+        return evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
             run_origin=self.run_origin, scope=self.scope,
             gate=self.gate if account else None, budget=self.budget if account else None)
@@ -219,39 +227,39 @@ class _IdentityRouter:
             self.obs.blocked_requests.append(reason)
 
     async def handle(self, route, request) -> None:
-        if _bd.is_cancelled(self.cancel):
+        if is_cancelled(self.cancel):
             if self.obs is not None:
                 self.obs.cancelled = True
-            await _bd._quietly(route.abort())
+            await _quietly(route.abort())
             return
-        if self.hold is not None and (request.method or "GET").upper() not in _bd._HELD_READS:
+        if self.hold is not None and (request.method or "GET").upper() not in _HELD_READS:
             await self._hold_write(route, request, self.hold)
             return
         if (self.click_hold is not None
-                and (request.method or "GET").upper() not in _bd._HELD_READS):
+                and (request.method or "GET").upper() not in _HELD_READS):
             await self._hold_click_write(route, request, self.click_hold)
             return
         is_navigation = request.is_navigation_request()
         decision = self._decide(request.url, request.method, request.resource_type,
                                 is_navigation, account=True)
         if not decision.allow:
-            _bd.log.info("%s: blocked %s %s (%s)", self.label, request.method, request.url,
+            log.info("%s: blocked %s %s (%s)", self.label, request.method, request.url,
                      decision.reason)
             self._blocked(decision.reason)
             if self.click_hold is not None and len(self.click_hold["blocked"]) < 50:
                 self.click_hold["blocked"].append(
                     f"{(request.method or 'GET').upper()} {ScopePolicy.origin_of(request.url)}"
                     f"{urlsplit(request.url).path or '/'} ({decision.reason})")
-            await _bd._quietly(route.abort())
+            await _quietly(route.abort())
             return
         if self.obs is not None:
             self.obs.requests_sent += 1
         try:
             await self._send_and_fulfill(route, request, is_navigation)
-        except Exception as e:
-            _bd.log.info("%s: %s %s not sent (%s: %s)", self.label, request.method, request.url,
+        except Exception as e:  # boundary: logged
+            log.info("%s: %s %s not sent (%s: %s)", self.label, request.method, request.url,
                      e.__class__.__name__, e)
-            await _bd._quietly(route.abort())
+            await _quietly(route.abort())
 
     async def _send_and_fulfill(self, route, request, is_navigation: bool) -> None:
         url, method = request.url, request.method.upper()
@@ -270,11 +278,11 @@ class _IdentityRouter:
             location = response.headers.get("location")
             if response.status_code not in _REDIRECT_STATUSES or not location:
                 final = fulfilled.pop("set-cookie", "")
-                if not _bd._same_cookie_host(url, request.url):
+                if not _same_cookie_host(url, request.url):
                     final = ""
                 if hop_set_cookies or final:
                     fulfilled["set-cookie"] = "\n".join(hop_set_cookies + ([final] if final else []))
-                if (resource_type or "").lower() in _bd._JS_ISSUED_RESOURCE_TYPES:
+                if (resource_type or "").lower() in _JS_ISSUED_RESOURCE_TYPES:
                     self._offer_route(url, method, body, response)
                 if (is_navigation and self.obs is not None
                         and len(self.obs.navigation_bodies) < _MAX_NAVIGATION_BODIES):
@@ -283,11 +291,11 @@ class _IdentityRouter:
                 if ((self.script_bodies is not None or self.script_sources is not None)
                         and (resource_type or "").lower() == "script"
                         and 200 <= response.status_code < 300
-                        and self._scripts_kept < _bd._MAX_SCRIPT_BODIES
+                        and self._scripts_kept < _MAX_SCRIPT_BODIES
                         and url not in self._script_urls
                         and ScopePolicy.origin_of(url) == self.run_origin):
                     kept = bytes(response.content[:_SCRIPT_BODY_BYTES])
-                    if self._script_bytes_kept + len(kept) <= _bd._SCRIPT_BYTES_TOTAL:
+                    if self._script_bytes_kept + len(kept) <= _SCRIPT_BYTES_TOTAL:
                         self._script_urls.add(url)
                         self._scripts_kept += 1
                         self._script_bytes_kept += len(kept)
@@ -304,7 +312,7 @@ class _IdentityRouter:
                 # Checked here; accounted when the browser re-issues it as a navigation.
                 hop = self._decide(next_url, next_method, resource_type, True, account=False)
                 if not hop.allow:
-                    _bd.log.info("%s: blocked redirect %s -> %s (%s)", self.label, url, next_url,
+                    log.info("%s: blocked redirect %s -> %s (%s)", self.label, url, next_url,
                              hop.reason)
                     self._blocked(hop.reason)
                     self.refused_redirects.append(
@@ -314,8 +322,8 @@ class _IdentityRouter:
                 await self._fulfill_navigation_hop(route, request, fulfilled, next_url)
                 return
             hop = self._decide(next_url, next_method, resource_type, False, account=True)
-            if _bd.is_cancelled(self.cancel) or not hop.allow:
-                _bd.log.info("%s: blocked redirect %s -> %s (%s)", self.label, url, next_url,
+            if is_cancelled(self.cancel) or not hop.allow:
+                log.info("%s: blocked redirect %s -> %s (%s)", self.label, url, next_url,
                          hop.reason)
                 if not hop.allow:
                     self._blocked(hop.reason)
@@ -330,7 +338,7 @@ class _IdentityRouter:
                 name, cookie_value, deletes = _cookie_pair(value)
                 jar = hop_cookies.setdefault(host, {})
                 jar.pop(name, None) if deletes else jar.__setitem__(name, cookie_value)
-                if _bd._same_cookie_host(url, request.url):
+                if _same_cookie_host(url, request.url):
                     hop_set_cookies.append(value)
             if next_method != method:
                 body = None
@@ -350,15 +358,15 @@ class _IdentityRouter:
         method, url = (request.method or "POST").upper(), request.url
         try:
             body = request.post_data_buffer or b""
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             body = b""
         if hold.get("exchange") is not None or not any(m and m in body for m in hold["markers"]):
             hold["aborted"].append(f"{method} {urlsplit(url).path or '/'}")
-            _bd.log.info("%s: held write %s %s aborted (not the upload)", self.label, method,
+            log.info("%s: held write %s %s aborted (not the upload)", self.label, method,
                      urlsplit(url).path or "/")
             await self._drop_held(route, request)
             return
-        decision = _bd.evaluate_browser_request(
+        decision = evaluate_browser_request(
             url=url, method=method, resource_type="fetch", is_navigation=False,
             run_origin=self.run_origin, scope=self.scope)
         if not decision.allow:
@@ -373,7 +381,7 @@ class _IdentityRouter:
             else:
                 try:
                     headers = dict(request.headers)
-                except Exception:
+                except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
                     headers = {}
                 hold["exchange"] = HttpExchange(
                     url=url, method=method, request_headers=headers,
@@ -391,7 +399,7 @@ class _IdentityRouter:
         where = f"{method} {ScopePolicy.origin_of(url)}{urlsplit(url).path or '/'}"
         try:
             navigation = request.is_navigation_request()
-        except Exception:
+        except Exception:  # boundary: a detached request is treated as no navigation, then decided as usual
             navigation = False
         decision = self._decide(url, method, request.resource_type, navigation, account=False)
         if not decision.allow:
@@ -406,7 +414,7 @@ class _IdentityRouter:
                       if verdict.allowed else f"held: gate denied ({verdict.reason})")
         if len(hold["held"]) < 50:
             hold["held"].append(f"{where} ({reason})")
-        _bd.log.info("%s: click write %s %s not sent (%s)", self.label, method,
+        log.info("%s: click write %s %s not sent (%s)", self.label, method,
                      urlsplit(url).path or "/", reason)
         await self._drop_held(route, request)
 
@@ -417,23 +425,21 @@ class _IdentityRouter:
         instead of committing an error page; anything else is aborted."""
         try:
             navigation = request.is_navigation_request()
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             navigation = False
         if navigation:
             try:
                 await route.fulfill(status=204, headers={"cache-control": "no-store"}, body="")
                 return
-            except Exception:
+            except Exception:  # boundary: cleanup
                 pass
-        await _bd._quietly(route.abort())
+        await _quietly(route.abort())
 
     def _offer_route(self, url: str, method: str, body, response) -> None:
         """route_feed (engagement.recrawl): an XHR/fetch call a page fired is offered
         back to the engagement, so a route a later browser visit reveals reaches
         the worklist. No feed installed: nothing happens."""
-        from harness.run_context import current_run_context
-        rc = current_run_context()
-        feed = getattr(rc, "route_feed", None) if rc is not None else None
+        feed = getattr(self.run_context, "route_feed", None)
         if feed is None:
             return
         try:
@@ -444,13 +450,13 @@ class _IdentityRouter:
                 status=response.status_code, request_headers={}, request_body=body,
                 response_headers=dict(response.headers),
                 response_body=lambda: response.text)
-        except Exception:   # feedback is additive; never break the page
+        except Exception:  # boundary: feedback is additive; never break the page
             pass
 
     async def _send(self, url: str, method: str, request_headers: dict, body, hop_cookies: dict):
         """One request the browser asked for, sent through the run's pinned
         client. The identity's headers and cookies go only to the exact run origin."""
-        from harness.run_context import _target_client
+        from harness import run_context_destination
         exact = ScopePolicy.origin_of(url) == self.run_origin
         headers = {k: v for k, v in request_headers.items()
                    if k.lower() not in _UNFORWARDED_REQUEST_HEADERS and not k.startswith(":")}
@@ -458,7 +464,7 @@ class _IdentityRouter:
         cookies = dict(self.identity_cookies) if exact else {}
         try:
             jar = await self.context.cookies([url])
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             jar = []
         cookies.update({c["name"]: c["value"] for c in jar})
         cookies.update(hop_cookies.get(ScopePolicy.host_of(url), {}))
@@ -469,7 +475,7 @@ class _IdentityRouter:
         profile = self.tls.profile_for(url)
         client = self._clients.get(profile.pool_key)
         if client is None:
-            client = self._clients[profile.pool_key] = _target_client(
+            client = self._clients[profile.pool_key] = run_context_destination._target_client(
                 verify=profile.context, timeout=self.timeout_s, http2=False, pins=self.pins)
         client.cookies.clear()   # the browser's jar is the only cookie store
         return await client.send(client.build_request(method, url, headers=headers,
@@ -506,7 +512,7 @@ class _IdentityRouter:
         try:
             main_frame = (self._driving and self.page is not None
                           and request.frame == self.page.main_frame)
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             pass
         if main_frame:
             self._main_hop = next_url
@@ -518,4 +524,3 @@ class _IdentityRouter:
 
 
 # Bound last (browser_driver imports this module): read only at call time.
-from harness import browser_driver as _bd  # noqa: E402

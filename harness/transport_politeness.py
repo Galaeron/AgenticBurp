@@ -23,15 +23,15 @@ run that sets none of them sends exactly what it sent before:
   optional public reference. An origin not listed keeps whatever it sent before.
 
 The pause, the backoff step and the in-flight count live in global_throttle's
-per-origin state (the ARC-3 bucket's owner), so there is one per-origin record,
+per-origin state (the pacing bucket owner), so there is one per-origin record,
 shared by every run and job in the process, not a second throttle. What one run
 paused, waited and was refused is kept on its TransportHealth (`hosts_paused` in
 RunContext.health_report).
 
 Oracle legs whose verdict IS the 429 (RAW_ORACLE_CAPABILITIES: the rate-limit leg
-and the burst legs ARC-3 already exempts from pacing) are never retried, never
+and the burst legs already exempt from pacing) are never retried, never
 held by a pause and never held by the in-flight cap (they are counted in flight,
-like ARC-3 charges their burst). Their 429s still pause the origin for every other
+like the pacer charges their burst). Their 429s still pause the origin for every other
 sender, without raising the backoff step: a limiter the burst tripped is limiting
 everyone, and the other legs' 429s would otherwise read as the application's answer.
 """
@@ -124,11 +124,12 @@ class Policy:
     @classmethod
     def from_transport(cls, cfg: dict | None) -> "Policy":
         cfg = cfg if isinstance(cfg, dict) else {}
-        back = cfg.get("backoff") if isinstance(cfg.get("backoff"), dict) else {}
-        ident = cfg.get("identification") if isinstance(cfg.get("identification"), dict) else {}
+        back, ident = ({**v} if isinstance(v := cfg.get(k), dict) else {}
+                       for k in ("backoff", "identification"))
         statuses = frozenset(int(s) for s in (back.get("statuses") or (429, 503))
                              if str(s).isdigit() and 400 <= int(s) <= 599)
-        user_agent, origins = "", frozenset()
+        user_agent = ""
+        origins: frozenset = frozenset()
         if ident.get("enabled") is True:
             label = str(ident.get("label") or DEFAULT_LABEL).strip()
             if not label.isascii() or not _LABEL_RE.match(label):
@@ -218,7 +219,7 @@ async def before_send(ctx, url: str, capability: str, *,
     """Wait out `url`'s origin pause when it fits the wait bound. None: send.
     Otherwise (outcome, reason) for a send refused unsent."""
     pol = policy(ctx)
-    if not pol.backoff or capability in RAW_ORACLE_CAPABILITIES or global_throttle._UNPACED.get():
+    if not pol.backoff or capability in RAW_ORACLE_CAPABILITIES or global_throttle.pacing_exempt(ctx):
         return None
     origin = _origin(url)
     if not origin:
@@ -253,7 +254,7 @@ async def in_flight(ctx, url: str, capability: str, *, burst: bool = False):
     synchronised burst (`burst`, transport_burst): a copy held back would wait on
     its own siblings, which wait for it to be primed before any is released."""
     cap = policy(ctx).max_in_flight
-    origin = _origin(url) if cap > 0 and not global_throttle._UNPACED.get() else ""
+    origin = _origin(url) if cap > 0 and not global_throttle.pacing_exempt(ctx) else ""
     if not origin:
         yield
         return
@@ -280,7 +281,7 @@ def identify(ctx, url: str, headers: dict) -> dict:
 def observe(ctx, url: str, capability: str, status: int, headers) -> None:
     """Feed one response into its origin's backoff (no-op while backoff is off)."""
     pol = policy(ctx)
-    origin = _origin(url) if pol.backoff and not global_throttle._UNPACED.get() else ""
+    origin = _origin(url) if pol.backoff and not global_throttle.pacing_exempt(ctx) else ""
     if not origin:
         return
     throttle = global_throttle.throttle

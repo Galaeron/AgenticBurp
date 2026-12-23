@@ -1,4 +1,4 @@
-"""I05: an external tool's own requests spend the owning run, through a counting proxy.
+"""An external tool's own requests spend the owning run, through a counting proxy.
 
 sqlmap is launched through the real validator, but the launched program is an
 owned stand-in "tool": it makes I05D_REQUESTS GET requests to the -u URL it was
@@ -12,9 +12,9 @@ leaves no process behind; credentials reach only the target origin; an
 off-origin redirect is refused at the proxy. Handing the tool the real target URL
 (forwarding loss) must be detected by the same accounting assertion.
 
-Code review 02: a same-origin redirect stays reachable from a container (R34), and
+Code review 02: a same-origin redirect stays reachable from a container, and
 a stalled or half-open client can neither hold the validator in the proxy's
-close() nor a handler open forever (R35). Both fixes have a fault injection.
+close() nor a handler open forever. Both fixes have a fault injection.
 """
 from __future__ import annotations
 
@@ -191,7 +191,7 @@ class ToolTrafficAccountingTests(_AccountingFixture, unittest.TestCase):
                            "bypassing the proxy is no longer visible -- the control is vacuous")
 
 
-# --- R34: a redirect is followed on the address the tool can reach -----------------------
+# --- A redirect is followed on the address the tool can reach -----------------------
 _REDIRECT_TOOL = r'''
 import http.client, json, os, sys
 from urllib.parse import urljoin, urlsplit
@@ -307,9 +307,9 @@ class ToolProxyRedirectCallerTests(_AccountingFixture, unittest.TestCase):
         self.assertFalse([r for r in self.target.requests if r[1].startswith("/landed")])
 
 
-# --- R35: a stalled client cannot hold the proxy or its caller --------------------------
+# --- A stalled client cannot hold the proxy or its caller --------------------------
 async def _pre_r35_close(proxy):
-    """The close() before R35: stop listening, then wait for every client to finish."""
+    """A naive close(): stop listening, then wait for every client to finish."""
     server, proxy._server = proxy._server, None
     if server is not None:
         server.close()
@@ -391,7 +391,7 @@ class ToolProxyBoundaryTests(unittest.TestCase):
         proxy.port = 4242
         self.assertEqual(proxy._rewrite_location("http://127.0.0.1:1/a", "/next"), "/next")
         self.assertEqual(proxy._rewrite_location("http://127.0.0.1:1/a/b", "c"), "/a/c")
-        # Same origin: origin-relative, so the tool keeps the proxy address it used (R34).
+        # Same origin: origin-relative, so the tool keeps the proxy address it used.
         self.assertEqual(proxy._rewrite_location("http://127.0.0.1:1/a", "http://127.0.0.1:1/b?c=1"),
                          "/b?c=1")
         for off in ("http://evil.test/x", "//evil.test/x", "http://127.0.0.1:1//evil.test/x"):

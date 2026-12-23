@@ -2,16 +2,22 @@
 cell status, which legs confirm which rows, fair-share scheduling of the drive queue,
 attempt facts and the resume-context key.
 
-Part of the ARC-9 split of harness.coverage_tracker. Import these names from
+Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 """
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from collections import deque
+from typing import Any
 
 from harness.coverage_model import CHECKS_BY_ID, CellStatus, Check
+from harness.coverage_model_cells import RESULT_CELL_STATUS
+
+# The tracker's one logger: the facade and the drive and report mixins log through it.
+log = logging.getLogger("harness.coverage_tracker")
 
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -174,42 +180,39 @@ def _attempt_facts(result, status):
     return True, ({"id": attempt_id or new_attempt_id(), "sent": sent},), ()
 
 
-def resume_context_key(config):
+def resume_context_key(config: Any) -> str:
+    """The source and configuration a resumed run must match. `config` is a
+    LoadedConfig, typed settings or a config dict; a dict is merged over
+    config.yaml's values and parsed strictly (a misspelt or wrong-typed key raises
+    ConfigError), so a partial dict and the full config it stands for give the
+    same key."""
     from pathlib import Path
+    from harness import config_model
     from harness.run_manifest import config_fingerprint, source_fingerprint
+    if isinstance(config, config_model.LoadedConfig):
+        values = config.data
+    elif config is None or isinstance(config, dict):
+        values = config_model.build_config(config).data
+    else:
+        values = config_model.settings_from(config).model_dump(exclude_unset=True)
     source = source_fingerprint(Path(__file__).resolve().parents[1])
-    return hashlib.sha256((source['sha256'] + config_fingerprint(config)).encode()).hexdigest()
+    return hashlib.sha256((source['sha256'] + config_fingerprint(values)).encode()).hexdigest()
 
-# A driven leg's result status -> its matrix cell status (R11). Only an EXECUTED
+# A driven leg's result status -> its matrix cell status. Only an EXECUTED
 # negative ("not_confirmed", or a validator's "safe") becomes NOT_DETECTED, i.e. tested
 # coverage. A leg that was blocked (budget, safety gate, scope), skipped, or gave no
 # verdict is untested. A status nobody mapped fails conservatively to INCONCLUSIVE,
-# never to an optimistic negative -- the same rule drive_coverage_cases applies (R06).
-_LEG_STATUS = {
-    "confirmed": CellStatus.CONFIRMED,
-    "not_confirmed": CellStatus.NOT_DETECTED,
-    "safe": CellStatus.NOT_DETECTED,
-    "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
-    "blocked": CellStatus.BLOCKED,
-    "inconclusive": CellStatus.INCONCLUSIVE,
-    "skipped": CellStatus.SKIPPED,
-    "error": CellStatus.ERROR,
-}
+# never to an optimistic negative -- the same rule drive_coverage_cases applies.
+_LEG_STATUS = RESULT_CELL_STATUS  # One map (coverage_model_cells)
 _LEG_STATUS_UNKNOWN = CellStatus.INCONCLUSIVE
-# The case driver's mapping: it keeps a validator's controlled_negative distinct.
-# A validator's "safe" is its executed negative here too, as in _LEG_STATUS (r3:
-# 208 CORS cases that sent their probes and passed stayed inconclusive without it).
-_CASE_STATUS = {"confirmed": CellStatus.CONFIRMED, "not_confirmed": CellStatus.NOT_DETECTED,
-                "safe": CellStatus.NOT_DETECTED,
-                "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
-                "blocked": CellStatus.BLOCKED, "inconclusive": CellStatus.INCONCLUSIVE,
-                "skipped": CellStatus.SKIPPED, "error": CellStatus.ERROR}
+# The case driver's mapping: the same one map (it keeps controlled_negative distinct).
+_CASE_STATUS = RESULT_CELL_STATUS
 # Cell statuses that mean the leg actually dispatched its comparison (an errored
 # attempt was dispatched; a blocked/skipped/no-verdict one was not).
 _LEG_EXECUTED = frozenset({CellStatus.CONFIRMED, CellStatus.NOT_DETECTED,
                            CellStatus.CONTROLLED_NEGATIVE, CellStatus.ERROR})
 
-# R11-10: the readiness codes (and restored cell-reason prefixes) that mean the
+# The readiness codes (and restored cell-reason prefixes) that mean the
 # cell's identity holds no capture of the endpoint.
 _NO_CAPTURE_CODES = ("missing_principal", "covered_by_identity")
 _CONCLUSIVE = frozenset({CellStatus.CONFIRMED, CellStatus.DETECTED, CellStatus.NOT_DETECTED,
@@ -235,7 +238,7 @@ def _trust(role: str) -> int:
 
 
 def _principal_of(r) -> str:
-    """The durable principal id for a role session (R02): the identity track's
+    """The durable principal id for a role session: the identity track's
     RoleSession.principal_id() when available, so two same-role accounts (Alice and
     Bob, both `user`) stay DISTINCT coverage identities. Falls back to role/str for
     plain stubs."""
@@ -245,7 +248,7 @@ def _principal_of(r) -> str:
             got = pid()
             if got:
                 return str(got)
-        except Exception:
+        except Exception:  # boundary: principal lookup for display only
             pass
     return getattr(r, "role", None) or (r if isinstance(r, str) else str(r))
 
@@ -268,12 +271,12 @@ _LEG_CONFIRMATIONS = {
     "csp", "cors", "nosql", "header_injection", "http_request_smuggling",
     "security_headers", "error_handling", "content_exposure", "write_integrity",
     "listing_exposure", "filter_bypass", "metrics_exposure", "sensitive_file", "well_known",
-    # WG-2 item 5. Each keeps its own gate: client_trust tampers are writes (readiness
+    # Each keeps its own gate: client_trust tampers are writes (readiness
     # needs active_enabled and allow_mutating_replay); websocket and oauth are active.
     "client_trust", "websocket", "oauth",
-    # R11-7: multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.
+    # multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.
     "business_flow",
-    # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
+    # A write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
     # WSTG-ATHN-12: ACS posts (POST); readiness needs allow_mutating_replay and

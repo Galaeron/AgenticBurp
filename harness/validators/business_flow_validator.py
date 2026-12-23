@@ -1,5 +1,5 @@
 """
-Multi-step business flows (R11-7, HU-4 scope): checkout/payment tamper at the
+Multi-step business flows: checkout/payment tamper at the
 settlement step, coupon/voucher misuse, and disabling 2FA without the step-up
 secret.
 
@@ -68,25 +68,29 @@ import secrets
 import string
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from harness import guardrails, run_changes
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
-from harness import guardrails
-from .base import Validator, ValidationResult
 from . import effects as fx
 from .send_failures import attach_guardrail, ceiling_guardrail
+from .base import class_key, Validator, ValidationResult
+from .readiness import Refusal, needs_writes
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
-# ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
+# These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
-from .business_flow_support import (
-    _amount_tampers, _AUTH_PATH, _CART_PATH, _Case, _claimed_kind, _CLASS_TOKENS, coupon_location,
-    COUPON_MISUSE, _COUPON_PATH, _doc, _Effect, _effect, _encode, endpoint_flow_kind,
-    FINDING_CLASSES, flow_kind, _GENERIC_CLASSES, _get, _leaves, _like, _MAX_AMOUNT_VARIANTS,
-    _MAX_CAPTURED, _MAX_PREREQS, _MAX_RACE_COPIES, _MAX_READS, _MAX_VARIANTS_HARD, MFA_DISABLE,
-    _MFA_OFF_PATH, _MFA_ON_PATH, _MFA_PATH, _norm, _number, _ok, _origin, _OTP_FIELD, _parse,
-    _path, _payment_fields, PAYMENT_TAMPER, _read_state, _record_amount, _refused, _SETTLE_PATH,
-    _STEP_UP, _Tamper, _top, totp_code, _TOTP_SECRET_KEYS, _with, _WRITE_METHODS,
-)
+from .business_flow_support import (_CART_PATH, _Case, _claimed_kind, _CLASS_KEYS, _doc, _Effect,
+                                    _effect, _encode, FINDING_CLASSES, _GENERIC_KEYS, _get,
+                                    _KIND_KEYS,
+                                    _MAX_AMOUNT_VARIANTS, _MAX_CAPTURED, _MAX_PREREQS,
+                                    _MAX_RACE_COPIES, _MAX_READS, _MAX_VARIANTS_HARD, _MFA_ON_PATH,
+                                    _norm, _ok, _origin, _OTP_FIELD, _path, _race_evidence,
+                                    _race_excess, _RaceRun, _read_state, _record_amount, _refused,
+                                    _top, totp_code, _TOTP_SECRET_KEYS, _with)
+from harness.flow_kinds import (_amount_tampers, _AUTH_PATH, coupon_location, COUPON_MISUSE,
+                                _COUPON_PATH, flow_kind, _leaves, _like, MFA_DISABLE, _MFA_OFF_PATH,
+                                _MFA_PATH, _number, _parse, _payment_fields, _SETTLE_PATH, _STEP_UP,
+                                _Tamper, _WRITE_METHODS)
 
 log = logging.getLogger(__name__)
 
@@ -99,12 +103,12 @@ log = logging.getLogger(__name__)
 
 def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
     """The kind this leg runs for a finding class on a capture, or None."""
-    cls = (vulnerability_class or "").strip().lower()
+    cls = class_key(vulnerability_class)
     shape = flow_kind(exchange.method, exchange.url, exchange.request_body or "")
-    for kind, tokens in _CLASS_TOKENS.items():
-        if cls in tokens:
+    for kind, keys in _KIND_KEYS.items():
+        if cls in keys:
             return kind if shape == kind else None
-    if cls in _GENERIC_CLASSES:
+    if cls in _GENERIC_KEYS:
         # client_trust owns a plain cart tamper; this leg takes the multi-step shapes.
         return shape
     return None
@@ -118,6 +122,24 @@ def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
 
 class BusinessFlowValidator(Validator):
     name = "business_flow"
+
+    @classmethod
+    def readiness(cls, q):
+        if q.method not in {"POST", "PUT", "PATCH"}:
+            return Refusal("unsupported", "unsupported_method",
+                           "a business flow replays a captured POST/PUT/PATCH write")
+        kind = kind_for(q.finding_class, q.exchange)
+        if kind is None:
+            return Refusal("unsupported", "no_flow_shape",
+                           "the capture has no checkout, coupon or 2FA-disable shape for this check")
+        refusal = needs_writes(q, "business flows require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        if "business_flow" not in (q.gate_config.mutating_ceiling_by_check or {}):
+            return Refusal("policy_denied", "mutating_ceiling_missing",
+                           "business flows need an explicit mutating_ceiling_by_check.business_flow")
+        q.mechanism = "business_flow." + kind
+        return None
     finding_classes = FINDING_CLASSES
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
@@ -146,8 +168,7 @@ class BusinessFlowValidator(Validator):
         return self.allow_writes and kind_for(finding.vulnerability_class, exchange) is not None
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        cls = (finding.vulnerability_class or "").strip().lower()
-        return cls in FINDING_CLASSES
+        return class_key(finding.vulnerability_class) in _CLASS_KEYS
 
     def _result(self, status: str, case_or_fc, summary: str, **kw) -> ValidationResult:
         if isinstance(case_or_fc, _Case):
@@ -165,7 +186,7 @@ class BusinessFlowValidator(Validator):
         elif limited and status == "inconclusive":
             summary += f" (a write was not answered by the application: {limited})"
         res = ValidationResult(self.name, status, fc, summary=summary,
-                               confirmed=status == "confirmed", **kw)
+                               **kw)
         if kind:
             res.mechanism_classes = (kind,)
         if status not in ("confirmed", "not_confirmed"):
@@ -176,7 +197,7 @@ class BusinessFlowValidator(Validator):
         return self._result("skipped", fc, f"business_flow: {why}; nothing was sent",
                             guardrail=guardrail.to_dict() if guardrail else None)
 
-    def _ceiling(self, case: _Case, need: int, held: str = ""):
+    def _ceiling(self, case: _Case, need: int, held: str | None = ""):
         """G2a: the ceiling guardrail behind a headroom refusal; `held` records a partial run's part."""
         g = ceiling_guardrail(self.run_context.gate, case.case_ref, self.name, need)
         if held is not None:
@@ -230,13 +251,18 @@ class BusinessFlowValidator(Validator):
         fields, body_kind = _parse(exchange.request_body or "")
         case_ref = finding.finding_id or finding.case_id or "business-flow-" + secrets.token_hex(8)
         case = _Case(finding, exchange, kind, case_ref, actor, headers, fields, body_kind)
+        case.objects = run_changes.finding_objects(self.run_context, finding, exchange.url, exchange.method)
         # One flow at a time per run-owned account: two flows on one basket or one
         # 2FA setting would read each other's effects.
         async with _object_lock(_origin(exchange.url) + "/__business_flow__/" + actor.session_id):
             try:
-                result = await (self._mfa(case) if kind == MFA_DISABLE else
-                                self._coupon(case) if kind == COUPON_MISUSE else self._settlement(case))
-                for g, held in case.held:   # G2a: the part a guardrail held back
+                if kind == MFA_DISABLE:
+                    result = await self._mfa(case)
+                elif kind == COUPON_MISUSE:
+                    result = case.objects.stamp(await self._coupon(case))
+                else:
+                    result = await self._settlement(case)
+                for g, held in case.held:   # the part a guardrail held back
                     attach_guardrail(result, g, held, run_context=self.run_context,
                                      method=exchange.method, url=exchange.url, capability=self.name)
                 return result
@@ -246,7 +272,7 @@ class BusinessFlowValidator(Validator):
     # -- sending ------------------------------------------------------------------------
 
     async def _send(self, case: _Case, method: str, url: str, body: str | None = None,
-                    headers: dict | None = None, *, cleanup: bool = False):
+                    headers: dict | None = None, *, cleanup: bool = False, restore_ref: str = ""):
         from harness.run_context import TypedRequest
         method = (method or "GET").upper()
         if method == "DELETE":
@@ -255,7 +281,7 @@ class BusinessFlowValidator(Validator):
         if method == "GET":
             hdrs = {k: v for k, v in hdrs.items() if k.lower() != "content-type"}
         outcome = await self.run_context.executor().execute(
-            TypedRequest(method, url, headers=hdrs, body=body),
+            TypedRequest(method, url, headers=hdrs, body=body, restore_ref=restore_ref),
             capability=self.name, session_ref=case.actor.session_id, case_ref=case.case_ref,
             allow_cancelled_cleanup=cleanup)
         if method != "GET" and getattr(outcome, "executed", False):
@@ -270,20 +296,20 @@ class BusinessFlowValidator(Validator):
         """Name every write the leg could not undo in the run's change log."""
         if not case.left:
             return
-        from harness import run_handoff
+        from harness import run_changes
         ids = [getattr(o, "artifact_id", "") for o in case.sent]
         try:
-            run_handoff.mark_restore(self.run_context, ids, ok=False,
+            run_changes.mark_restore(self.run_context, ids, ok=False,
                                      detail="business_flow LEFT IN PLACE: " + " | ".join(case.left))
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("business_flow: mark_restore failed", exc_info=True)
 
     def _restored(self, outcomes, detail: str) -> None:
-        from harness import run_handoff
+        from harness import run_changes
         try:
-            run_handoff.mark_restore(self.run_context, [getattr(o, "artifact_id", "") for o in outcomes],
+            run_changes.mark_restore(self.run_context, [getattr(o, "artifact_id", "") for o in outcomes],
                                      ok=True, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("business_flow: mark_restore failed", exc_info=True)
 
     # -- the run's captured flow ----------------------------------------------------------
@@ -482,6 +508,17 @@ class BusinessFlowValidator(Validator):
         once more and settled by N concurrent copies. Confirmed only on the read-back:
         more new entries on a read that gained exactly one in the sequential control,
         or more balance spent than the one sequential settlement spent."""
+        run, why = self._race_plan(case)
+        if run is None:
+            return None, why
+        why = await self._race_control(case, run) or await self._race_refill(case, run)
+        if why:
+            return None, why
+        accepted, statuses = await self._race_burst(case, run)
+        return self._race_verdict(case, run, accepted, statuses)
+
+    def _race_plan(self, case: _Case):
+        """(the race's request and burst size, "") or (None, why it cannot run)."""
         if not case.prereqs:
             return None, ("not run: the flow has no captured cart step, so one filled basket "
                           "cannot be told apart from repeated purchases (a race on one balance or "
@@ -501,78 +538,83 @@ class BusinessFlowValidator(Validator):
         copies = int(decision.allowed_burst_size)
         if copies < 2:
             return None, "not run: the burst ceiling (validators.max_burst_size) is below 2"
-        prereqs = len(case.prereqs)
-        need = 2 * prereqs + 2 + copies
+        need = 2 * len(case.prereqs) + 2 + copies
         if self._headroom(case) < need:
             self._ceiling(case, need)
             return None, (f"not run: the business_flow ceiling does not pay for the sequential control "
                           f"and a race of {copies} ({need} writes)")
+        return _RaceRun(method, url, body, copies), ""
+
+    async def _race_control(self, case: _Case, run: _RaceRun) -> str:
+        """The sequential control: settle the filled basket, then repeat the settlement.
+        "" when it shows what one settlement adds or spends, else why the race cannot run."""
         before = await self._snapshot(case, case.reads)
         if all(v is None for v in before.values()):
-            return None, "not run: no read-back answered"
+            return "not run: no read-back answered"
         first, why = await self._flow(case, None)
         if first is None or not _ok(first):
             if first is not None:
                 self._left_basket(case, "the race's refused sequential control")
-            return None, (f"not run: the sequential control did not settle "
-                          f"({why or 'HTTP ' + str(getattr(first, 'status', None))})")
-        second = await self._send(case, method, url, body)
-        seq = await self._snapshot(case, case.reads)
-        seq_eff = _effect(before, seq)
+            return (f"not run: the sequential control did not settle "
+                    f"({why or 'HTTP ' + str(getattr(first, 'status', None))})")
+        run.first = first
+        run.second = second = await self._send(case, run.method, run.url, run.body)
+        run.seq = await self._snapshot(case, case.reads)
+        seq_eff = _effect(before, run.seq)
         self._left_orders(case, "the race's sequential control", seq_eff)
         seq_counts = self._entries(seq_eff)
         if _ok(second) and any(n >= 2 for n in seq_counts.values()):
-            return None, ("not run: a second settlement in sequence settled again from one filled "
-                          "basket, so the basket is not consumed and a concurrent repeat proves nothing")
-        ledgers = [u for u, n in seq_counts.items() if n == 1]
-        debits = {} if _ok(second) else {k: v for k, v in seq_eff.deltas.items() if v < 0}
-        if not ledgers and not debits:
-            return None, "not run: no read-back showed what one settlement of the filled basket added or spent"
+            return ("not run: a second settlement in sequence settled again from one filled "
+                    "basket, so the basket is not consumed and a concurrent repeat proves nothing")
+        run.ledgers = [u for u, n in seq_counts.items() if n == 1]
+        run.debits = {} if _ok(second) else {k: v for k, v in seq_eff.deltas.items() if v < 0}
+        if not run.ledgers and not run.debits:
+            return "not run: no read-back showed what one settlement of the filled basket added or spent"
+        return ""
+
+    async def _race_refill(self, case: _Case, run: _RaceRun) -> str:
+        """The cart steps once more, so one filled basket waits for the burst."""
         for m, u, hdrs, fields, kind in case.prereqs:
             refill = await self._send(case, m, u, _encode(fields, kind), hdrs)
             if not getattr(refill, "executed", False):
-                return None, f"not run: a cart step of the refill was not sent ({refill.outcome})"
-        outs, sync_note = await self._race_burst(case, method, url, body, copies)
+                return f"not run: a cart step of the refill was not sent ({refill.outcome})"
+        return ""
+
+    async def _race_burst(self, case: _Case, run: _RaceRun):
+        """`copies` concurrent settlements released together, then the read-back.
+        (the accepted answers, their statuses as text)."""
+        run.outs, run.sync_note = await self._race_sends(case, run.method, run.url, run.body, run.copies)
         after = await self._snapshot(case, case.reads)
-        race_eff = _effect(seq, after)
-        accepted = [o for o in outs if _ok(o)]
-        statuses = ", ".join(str(getattr(o, "status", None) if o is not None else "error") for o in outs)
+        run.race_eff = _effect(run.seq, after)
+        accepted = [o for o in run.outs if _ok(o)]
+        statuses = ", ".join(str(getattr(o, "status", None) if o is not None else "error") for o in run.outs)
         if accepted:
-            self._left_orders(case, f"the race's {len(accepted)} concurrent", race_eff)
+            self._left_orders(case, f"the race's {len(accepted)} concurrent", run.race_eff)
         else:
             self._left_basket(case, "the refused race")
-        race_counts = self._entries(race_eff)
-        excess = ""
-        for u in ledgers:
-            if race_counts.get(u, 0) >= 2:
-                excess = (f"{_path(u)} shows {race_counts[u]} new entries from one filled basket, where "
-                          f"the sequential control added 1 and refused the repeat")
-                break
-        for key, v in race_eff.deltas.items():
-            c = debits.get(key)
-            if not excess and c is not None and v < c - 1e-6:
-                u, where = key.split(" ", 1)
-                excess = (f"{_path(u)} {where} moved by {v:+} where one settlement of the same basket "
-                          f"moved it by {c:+}")
-        evidence = (f"{method} {_path(url)} after {prereqs} captured cart step(s); read back from "
-                    f"{', '.join(_path(u) for u in case.reads)}: sequential control HTTP "
-                    f"{first.status} then HTTP {getattr(second, 'status', None)}; refilled once, then "
-                    f"{copies} concurrent settlements (burst authorized by the safety gate) answered "
-                    f"{statuses}.{sync_note}")
+        return accepted, statuses
+
+    def _race_verdict(self, case: _Case, run: _RaceRun, accepted: list, statuses: str):
+        """Confirmed when an accepted burst settled more than the sequential control allowed."""
+        excess = _race_excess(run, self._entries(run.race_eff))
+        evidence = _race_evidence(run, case.reads, len(case.prereqs), statuses) + run.sync_note
         if excess and accepted:
+            copies = run.copies
             res = self._result(
                 "confirmed", case,
                 f"Settlement race confirmed: {copies} concurrent settlements of one filled basket were "
                 f"accepted {len(accepted)} time(s) and the read-back shows more settled than one "
                 f"basket allows: {excess}." + self._residue_text(case),
-                confidence=0.85, evidence=evidence)
-            return res.with_artifacts(attack=accepted[0], baseline=first,
-                                      controls=[o for o in (second, *outs[1:]) if o is not None][:3]), ""
-        return None, (f"held: {copies} concurrent settlements of one filled basket ({statuses}) "
+                confidence=0.85, evidence=evidence,
+                impact_hits=len(accepted), impact_trials=copies,
+                impact_unit="concurrent settlements accepted")
+            return res.with_artifacts(attack=accepted[0], baseline=run.first,
+                                      controls=[o for o in (run.second, *run.outs[1:]) if o is not None][:3]), ""
+        return None, (f"held: {run.copies} concurrent settlements of one filled basket ({statuses}) "
                       f"settled no more than the sequential control allowed"
-                      + (f" ({sync_note.strip().rstrip('.')})" if sync_note else ""))
+                      + (f" ({run.sync_note.strip().rstrip('.')})" if run.sync_note else ""))
 
-    async def _race_burst(self, case: _Case, method: str, url: str, body, copies: int):
+    async def _race_sends(self, case: _Case, method: str, url: str, body, copies: int):
         """(outcomes, evidence note) of the race's concurrent settlements. Under
         transport.burst_sync gather (the default) each copy is one execute(),
         released together on an Event; last_byte / single_packet send them as one
@@ -831,9 +873,11 @@ class BusinessFlowValidator(Validator):
 
     # -- 2. coupon / voucher misuse -----------------------------------------------------------
 
-    def _codes(self, case: _Case, original: str) -> list[tuple[str, str, bool]]:
+    def _codes(self, case: _Case, original: str, *,
+               confirming_only: bool = False) -> list[tuple[str, str, bool]]:
         """(label, code, may confirm) to try: a forged code of the captured code's
-        shape, then an expired code and another identity's code when the run knows one."""
+        shape, then an expired code and another identity's code when the run knows one
+        (`confirming_only`: only codes that may confirm, the ones a settlement sends)."""
         alphabet = (string.digits if original.isdigit() else
                     string.ascii_uppercase + string.digits if original.isupper() or not original else
                     string.ascii_letters + string.digits)
@@ -865,7 +909,10 @@ class BusinessFlowValidator(Validator):
             if code != original:
                 out.append(("an expired code", code, True))
         for code, declared_own in list(others.items())[:1]:
-            if code != original:
+            # Another identity's code is an object it owns: not sent past the cap.
+            if code == original or (confirming_only and not declared_own):
+                continue
+            if case.objects is None or case.objects.admit(f"coupon:{code}"):
                 out.append(("another identity's code", code, declared_own))
         return out
 
@@ -994,10 +1041,9 @@ class BusinessFlowValidator(Validator):
             return
         undo_code = prior if loc[0] == "path" else (prior or "")
         method, url, body = self._apply(case, loc, undo_code)
-        from harness import run_handoff
-        with run_handoff.restore_scope(f"{case.case_ref}:business_flow_coupon"):
-            undo = await self._send(case, method, url, body, cleanup=True)
-            check = await self._snapshot(case, case.reads)
+        undo = await self._send(case, method, url, body, cleanup=True,
+                                restore_ref=f"{case.case_ref}:business_flow_coupon")
+        check = await self._snapshot(case, case.reads)
         still = [u for u, s in check.items() if s is not None and (
             any(str(v) == str(code) for v in s.codes.values())
             or any(v > ((base.get(u).discounts.get(p, 0)) if base.get(u) else 0) for p, v in s.discounts.items()))]
@@ -1017,7 +1063,7 @@ class BusinessFlowValidator(Validator):
         if not case.reads:
             return self._skip(case.finding.vulnerability_class,
                               "no read-back of the settled state was captured or declared")
-        codes = self._codes(case, loc[2])
+        codes = self._codes(case, loc[2], confirming_only=True)
         tampers = [_Tamper(-1, loc[1], "coupon", loc[2], code) for _l, code, ok in codes if ok]
         cleared = _with(case.fields, loc[1], "")
         flow_writes = len(case.prereqs) + 1
@@ -1149,7 +1195,6 @@ class BusinessFlowValidator(Validator):
             case.left.append(f"2FA LEFT DISABLED on {who}: the ceiling left no write for the re-enable")
             return ""
         method, url, body, hdrs = enable
-        from harness import run_handoff
         from harness.security import is_identity_credential_header
         headers = {k: v for k, v in hdrs.items()
                    if not is_identity_credential_header(k) and k.lower() not in {"host", "content-length"}}
@@ -1172,9 +1217,9 @@ class BusinessFlowValidator(Validator):
                 fresh = False
                 case.notes.append("the declared TOTP secret is not valid base32, so no fresh code "
                                   "was computed")
-        with run_handoff.restore_scope(f"{case.case_ref}:business_flow_mfa"):
-            outcome = await self._send(case, method, url, body, headers, cleanup=True)
-            now, _u = await self._mfa_status(case)
+        outcome = await self._send(case, method, url, body, headers, cleanup=True,
+                                   restore_ref=f"{case.case_ref}:business_flow_mfa")
+        now, _u = await self._mfa_status(case)
         how = ("replaying the run's captured enable request with a fresh one-time code from the "
                "identity's declared TOTP secret" if fresh else "replaying the run's captured enable request")
         if now is True:

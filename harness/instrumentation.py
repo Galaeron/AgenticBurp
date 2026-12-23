@@ -13,6 +13,10 @@ import contextlib
 import itertools
 import logging
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
 
 log = logging.getLogger("harness.instrumentation")
 
@@ -23,7 +27,7 @@ def _count(source) -> int | None:
         return None
     try:
         value = source()
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         return None
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
@@ -49,15 +53,17 @@ class PhaseRecorder:
     elapsed_s, budget_s, unused_s, requests_used_delta, model_calls_delta}; a delta
     is None when its counter is unavailable. `budget_s` is the wall time the phase
     was allowed (`set_budget`, or `begin(name, budget_s=...)`), None when nothing
-    bounded it; `unused_s` is what it left of that budget (R11-4: r11's records
-    had no budget, so time a phase left could not be read from the manifest).
+    bounded it; `unused_s` is what it left of that budget, so the time a phase
+    left can be read from the manifest.
     Each finished phase is announced on the activity feed ("phase X finished in Ns")."""
 
     def __init__(self, *, requests=None, model_calls=None, announce=True, clock=time.monotonic,
-                 on_event=None):
-        # HU-5: on_event(event, name) with event "begin", "end" or "abort" (the
+                 on_event=None, run_id=""):
+        # on_event(event, name) with event "begin", "end" or "abort" (the
         # phase was left by an exception, e.g. a cancellation). Observation only.
+        # run_id: the run whose phases these are; every phase event names it.
         self._on_event = on_event
+        self._run_id = run_id
         self._requests = requests
         self._model_calls = model_calls
         self._announce = announce
@@ -87,7 +93,6 @@ class PhaseRecorder:
             aborted = True
             raise
         finally:
-            self._notify("abort" if aborted else "end", name)
             ended = self._clock()
             elapsed = max(0.0, ended - started)
             budget = self._budgets.pop(entry, None)
@@ -104,21 +109,36 @@ class PhaseRecorder:
             if aborted:
                 record["interrupted"] = True
             self._records.append((entry, record))
-            if self._announce:
-                try:
-                    from harness import activity_feed
-                    activity_feed.publish("note", f"phase {name} finished in {elapsed:.1f}s",
-                                          phase=name, elapsed_s=round(elapsed, 3))
-                except Exception:   # the feed is observability; it never sinks the run
-                    log.debug("phase announcement failed", exc_info=True)
+            self._notify("abort" if aborted else "end", name, elapsed=elapsed)
 
-    def _notify(self, event: str, name: str, *extra) -> None:
-        if self._on_event is None:
-            return
+    def _notify(self, event: str, name: str, *extra, elapsed: float | None = None) -> None:
+        """One `phase.<event>` event per boundary on the one stream
+        (harness.events). Its sink feeds the two readers that used to be written
+        separately: the on_event hook (the run handoff) and, for a finished phase,
+        the activity feed's "phase X finished" note."""
+        payload = {"phase": name, "extra": list(extra)}
+        if elapsed is not None:
+            payload["elapsed_s"] = round(elapsed, 3)
         try:
-            self._on_event(event, name, *extra)
-        except Exception:   # bookkeeping never sinks the run
-            log.debug("phase event hook failed", exc_info=True)
+            from harness import events
+            events.emit("instrumentation", f"phase.{event}", payload, run_id=self._run_id,
+                        sink=lambda _ev: self._deliver(event, name, extra, elapsed))
+        except Exception:  # boundary: bookkeeping never sinks the run
+            log.debug("phase event failed", exc_info=True)
+
+    def _deliver(self, event: str, name: str, extra: tuple, elapsed: float | None) -> None:
+        if self._on_event is not None:
+            try:
+                self._on_event(event, name, *extra)
+            except Exception:  # boundary: bookkeeping never sinks the run
+                log.debug("phase event hook failed", exc_info=True)
+        if self._announce and elapsed is not None:
+            try:
+                from harness import activity_feed
+                activity_feed.publish("note", f"phase {name} finished in {elapsed:.1f}s",
+                                      phase=name, elapsed_s=round(elapsed, 3), run_id=self._run_id)
+            except Exception:  # boundary: the feed is observability; it never sinks the run
+                log.debug("phase announcement failed", exc_info=True)
 
     def begin(self, name: str, budget_s: float | None = None) -> None:
         """End the open phase (if any) and start `name`."""
@@ -195,7 +215,7 @@ def numeric_delta(before, after):
 
 
 def run_costs(instrumentation: dict | None, wall_seconds) -> dict:
-    """The job result's top-level `costs` block (AR-10 P3, spec 3.4/4.4), read from
+    """The job result's top-level `costs` block (spec 3.4/4.4), read from
     this run's model-client counters in its `instrumentation` block. model_calls is
     every call started (failed ones included; a transient retry is not a new call,
     it is counted in retries). A counter the client did not report is None, never 0."""
@@ -210,18 +230,16 @@ def run_costs(instrumentation: dict | None, wall_seconds) -> dict:
 
 
 def ollama_models(orchestrator) -> list[str]:
-    """The models an engagement sends to Ollama: the coordinator, reasoning and
-    critique models (a role a config moves to another provider is left out) and
-    every agent's model."""
-    config = getattr(orchestrator, "config", None) or {}
-    coord = config.get("coordinator") or {}
-    critique = config.get("critique") or {}
+    """The models an engagement sends to Ollama: the coordinator and reasoning
+    models (a role a config moves to another provider is left out) and every
+    agent's model."""
+    settings: Settings | None = getattr(orchestrator, "settings", None)
+    coord = settings.coordinator if settings is not None else None
     models = set()
-    if coord.get("provider", "ollama") == "ollama":
-        models.add(getattr(orchestrator, "coordinator_model", None) or coord.get("model"))
-    if critique.get("provider", "ollama") == "ollama":
+    if coord is not None and coord.provider == "ollama":
         from harness.coordinator import reasoning_model
-        models.update((reasoning_model(config), critique.get("model")))
+        models.add(getattr(orchestrator, "coordinator_model", None) or coord.model)
+        models.add(reasoning_model(coord))
     agents = getattr(getattr(orchestrator, "agent_manager", None), "agents", None) or {}
     models.update(getattr(agent, "model", None) for agent in agents.values())
     return sorted(m for m in models if isinstance(m, str) and m.strip())
@@ -252,10 +270,10 @@ class RunInstrumentation:
         self.phases = PhaseRecorder(
             requests=(lambda: budget.used) if budget is not None else None,
             model_calls=(lambda: self._client.model_completed_count) if self._client is not None else None,
-            on_event=self._phase_event)
+            on_event=self._phase_event, run_id=getattr(run_context, "run_id", "") or "")
 
     def _phase_event(self, event: str, name: str, reason: str | None = None) -> None:
-        """HU-5: forward a phase boundary to the run's handoff, when it has one."""
+        """Forward a phase boundary to the run's handoff, when it has one."""
         from harness import run_handoff
         handoff = run_handoff.for_run(self._run_context)
         if handoff is not None:
@@ -265,18 +283,18 @@ class RunInstrumentation:
         snapshot = getattr(self._client, "metrics_snapshot", None)
         try:
             return snapshot() if callable(snapshot) else None
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def _routing_stats(self) -> dict | None:
         """The coordinator's fail-open counters: this run's own dict when its run
-        context has one, else the ambient or process-wide counters (TOK-5)."""
+        context has one, else the process-wide counters."""
         try:
-            from harness import coordinator
+            from harness import telemetry
             counters = getattr(self._run_context, "fail_open_counters", None)
-            return (coordinator.stats_of(counters) if isinstance(counters, dict)
-                    else coordinator.fail_open_stats())
-        except Exception:
+            return (telemetry.stats_of(counters) if isinstance(counters, dict)
+                    else telemetry.fail_open_stats())
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def _routing_report(self) -> dict | None:
@@ -301,7 +319,7 @@ class RunInstrumentation:
         try:
             from harness import store
             return store.timing_snapshot()
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def snapshot(self) -> dict:
@@ -312,12 +330,12 @@ class RunInstrumentation:
             model["stages"] = {label: row for label, row in model.get("stages", {}).items()
                                if row.get("calls") or row.get("completed")}
         out["model_metrics"] = model
-        # TOK-5: how often routing failed open to a wider agent set on this run.
+        # How often routing failed open to a wider agent set on this run.
         out["coordinator_routing"] = self._routing_report()
         try:
             from harness import tool_runner
             out["tool_lifecycle"] = tool_runner.lifecycle_snapshot(since=self._started_wall)
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             out["tool_lifecycle"] = None
         store_now = self._store_snapshot()
         out["store_timing"] = (numeric_delta(self._store_baseline, store_now)
@@ -326,16 +344,16 @@ class RunInstrumentation:
         if callable(health):
             try:
                 out["health"] = health()
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("health_report failed", exc_info=True)
         if self.context_preflight is not None:
             out["context_preflight"] = self.context_preflight
-        # R11-3/R11-4: sqlmap's held targets per endpoint family and the transport
+        # sqlmap's held targets per endpoint family and the transport
         # endpoints it skipped, beside the phase walls (None: sqlmap never asked).
         try:
             from harness import sqlmap_targeting
             out["sqlmap_targeting"] = sqlmap_targeting.run_report(self._run_context)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("sqlmap targeting report failed", exc_info=True)
             out["sqlmap_targeting"] = None
         return out

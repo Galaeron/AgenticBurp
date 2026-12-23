@@ -53,7 +53,8 @@ def ldap(text):
         if not m:
             raise ValueError("Bad search filter (-7)")
         pattern = "".join(".*" if c == "*" else re.escape(c) for c in m[2])
-        return (lambda e, a=m[1].lower(), p=pattern: a in e and bool(re.fullmatch(p, e[a]))), m.end()
+        attribute = m[1].lower()
+        return (lambda e: attribute in e and bool(re.fullmatch(pattern, e[attribute]))), m.end()
     test, end = node(0)
     if end != len(text):
         raise ValueError("Bad search filter (-7)")
