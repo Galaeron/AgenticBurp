@@ -118,6 +118,9 @@ class ManagedSession:
 class SessionManager:
     def __init__(self):
         self._by_id: dict[str, ManagedSession] = {}
+        # Its sessions' credentials are stripped from prompts to a cloud model.
+        from harness import cloud_redaction
+        cloud_redaction.track(self)
 
     def register(self, session_id: str, principal_id: str, headers: dict | None = None, *,
                  allowed_origins=None, role: str = "user", name: str = "",

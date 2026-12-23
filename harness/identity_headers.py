@@ -117,6 +117,14 @@ def leased(fn):
     return wrapper
 
 
+def all_headers() -> list[dict]:
+    """Copies of every registered identity's headers, on every host and under every
+    owner: the secrets a prompt to a cloud model must not carry (cloud_redaction)."""
+    with _LOCK:
+        return [dict(c["headers"]) for names in _STORE.values()
+                for claims in names.values() for c in claims]
+
+
 def clear(host: str | None = None) -> None:
     """Forget transient credentials -- for one host, or all of them."""
     with _LOCK:

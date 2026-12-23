@@ -308,7 +308,12 @@ ollama:
   that still overflows is discarded and the run is marked `degraded`.
 - `ollama.allow_cloud_models` is `false`: a model named `*-cloud` or `*:cloud`
   runs on Ollama's cloud and sends exchange content off this machine, so a run
-  that would use one is refused before its first model call (HTTP 409).
+  that would use one is refused before its first model call (HTTP 409). The unsafe
+  agent honours the same switch. With it on, every prompt to a cloud model or a remote
+  provider has its cookies, credential headers, bearer tokens, JWTs, API-key-shaped
+  strings and the run's session and identity secrets replaced by numbered placeholders
+  (`harness/cloud_redaction.py`); the run manifest and `/health/details` record the
+  cloud models under `model_egress` with `cloud_redaction: true`.
 - `ollama.rate_limit` paces model calls (shipped: `enabled: true`, `burst_calls: 10`,
   `calls_per_minute: 10`, `max_wait_seconds: 300`). Raising or disabling it
   loosens a safeguard, so do that in `config.local.yaml` only. The run manifest

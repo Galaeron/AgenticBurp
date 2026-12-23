@@ -16,7 +16,7 @@ import httpx
 from harness.ollama_client import OllamaResult
 from harness.openai_provider import ProviderCallError
 from harness import cancel_guard
-from harness import security
+from harness import cloud_redaction, security
 
 log = logging.getLogger("harness.anthropic_provider")
 
@@ -48,6 +48,8 @@ class AnthropicProvider:
         temperature: float = 0.1, **kw,
     ) -> OllamaResult:
         system_prompt, user_prompt = security.sanitize_for_inference(system_prompt, user_prompt)
+        # A remote provider is a cloud model: cookies and tokens never leave the host.
+        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
         started = time.monotonic()
         payload = {
             "model": model,

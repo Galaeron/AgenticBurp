@@ -15,8 +15,13 @@ leaves the host. That is refused unless `ollama.allow_cloud_models: true`
 base_url that is, or resolves to, a link-local or cloud metadata address: the
 Ollama base_url, and a remote provider's base_url when the coordinator uses one.
 
+Every prompt sent to a cloud model (an allowed `-cloud` Ollama model or a remote
+provider) first passes `cloud_redaction.redact_pair`, on the send path itself
+(`OllamaClient._chat`, the remote providers' `chat_json`), so no slot can skip it.
+
 `egress_state` is the plain-data record of the same check, for the run manifest
-and the authenticated `/health/details`.
+and the authenticated `/health/details`: the cloud models a run uses and that
+their prompts are redacted.
 """
 from __future__ import annotations
 
@@ -99,21 +104,25 @@ def model_slots(config, agent_models: dict | None = None) -> list[dict]:
 
 
 def egress_state(config, agent_models: dict | None = None) -> dict:
-    """{allow_cloud_models, cloud_slots: [{slot, model}], egress, refused}.
+    """{allow_cloud_models, cloud_slots: [{slot, model}], cloud_models, egress,
+    refused, remote_providers, cloud_redaction}.
 
     `egress` is true when a run with this config sends prompts off-host (a
     cloud slot and the opt-in set); `refused` when such a run is refused (a
     cloud slot without the opt-in). The typed config holds the opt-in as a
     strict boolean, so a quoted "true" never gets this far: building the
     settings raises ConfigError. Remote providers (a role with `provider` other
-    than ollama) are listed under `remote_providers`."""
+    than ollama) are listed under `remote_providers`. `cloud_redaction` is true:
+    every prompt to a cloud model or remote provider is redacted on the send
+    path (cloud_redaction), whichever slot sends it."""
     settings = _settings(config)
     allowed = allow_cloud_models(settings)
     cloud = [row for row in model_slots(settings, agent_models) if is_cloud_model(row["model"])]
     remote = [] if _routed_to_ollama("coordinator", settings.coordinator) else ["coordinator"]
     return {"allow_cloud_models": allowed, "cloud_slots": cloud,
+            "cloud_models": sorted({row["model"] for row in cloud}),
             "egress": bool(cloud) and allowed, "refused": bool(cloud) and not allowed,
-            "remote_providers": remote}
+            "remote_providers": remote, "cloud_redaction": True}
 
 
 def agent_models_of(agent_manager) -> dict:
