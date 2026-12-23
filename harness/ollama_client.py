@@ -167,6 +167,10 @@ class OllamaClient(_ContextWindowGuard):
     Minimal wrapper around Ollama's /api/chat endpoint.
     Docs: https://github.com/ollama/ollama/blob/main/docs/api.md
     """
+    # Calls sent to a cloud model, and the secrets redacted from their prompts
+    # (class defaults; _redact_for_cloud counts per instance).
+    model_cloud_call_count = 0
+    model_cloud_redacted_count = 0
 
     def __init__(self, base_url: str, timeout_seconds: float = 120.0,
                  num_ctx: int | None = None, seed: int | None = None,
@@ -193,9 +197,6 @@ class OllamaClient(_ContextWindowGuard):
         # agent override, writeups) or live /settings toggle chose it.
         self.allow_cloud_models = parse_allow_cloud_models(allow_cloud_models)
         self.model_cloud_refused_count = 0
-        # Calls sent to a cloud model, and the secrets redacted from their prompts.
-        self.model_cloud_call_count = 0
-        self.model_cloud_redacted_count = 0
         self._cloud_refusal_warned: set[str] = set()
         # Opt-in thinking mode (`ollama.think`, see
         # parse_think_setting). Default off, so every payload keeps
@@ -490,9 +491,8 @@ class OllamaClient(_ContextWindowGuard):
         replaced (cloud_redaction); counted for the run's metrics."""
         from harness import cloud_redaction
         system_prompt, user_prompt, counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
-        self.model_cloud_call_count = getattr(self, "model_cloud_call_count", 0) + 1
-        self.model_cloud_redacted_count = (getattr(self, "model_cloud_redacted_count", 0)
-                                           + sum(counts.values()))
+        self.model_cloud_call_count += 1
+        self.model_cloud_redacted_count += sum(counts.values())
         return system_prompt, user_prompt
 
     async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None,

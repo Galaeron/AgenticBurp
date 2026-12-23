@@ -88,8 +88,6 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     (stored-exchange keys) the agent may replay; `model` a local model
     (loop.LocalModel or any object with `name` and `complete`). Without
     `run_context` a run is built for the pinned host alone and closed after.
-    `limits`: a gates.Limits, or a mapping of budgets over the configured
-    `unsafe_agent.limits` (gates.Limits.from_settings; None = those settings).
     `mode`: single (one loop), wave (the top agent may start bounded waves,
     their agents one at a time), parallel (the same, agents concurrent). `approver(tool, args)` answers the
     dangerous-tool confirmations (or `approver.ask(request)`); without one they are refused. With
@@ -108,13 +106,13 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     store.put_evidence_blob). `handle` (operations.RunHandle) is attached to the
     run's executor and run context before the first turn: its holder reads the
     run's progress, pauses it (operator_paused) or cancels its run context."""
-    from harness import lead_tiers, model_egress, unsafe_mode
+    from harness import lead_tiers, unsafe_mode
     from harness.engagement_terms import EngagementTerms
     from harness.run_context import RunContext
     from harness.unsafe_agent import operations, precondition
     from harness.unsafe_agent.approvals import DecisionSink
     from harness.unsafe_agent.executor import TOOLS, Executor
-    from harness.unsafe_agent.gates import ACTIVE, Budgets, Limits, PhaseGate, ToolGate
+    from harness.unsafe_agent.gates import ACTIVE, Budgets, PhaseGate, ToolGate
     from harness.unsafe_agent.loop import AgentLoop, WaveRunner
 
     from harness import config_model
@@ -132,9 +130,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     loaded = config_model.build_config(config)
     config = loaded.data
     target = precondition.admit(loaded, target_url, getattr(model, "name", ""), now=now)
-    if not isinstance(limits, Limits):
-        limits = (Limits.from_mapping(limits) if resume is not None
-                  else Limits.from_settings(loaded, limits))
+    limits = _limits_for(limits, loaded, resume)
     notes: list[str] = []
     if resume is not None:
         traffic = operations.restore_traffic(target, resume.exchanges)
@@ -223,10 +219,24 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
                       "overclaims": executor.productivity.overclaims,
                       "steps": list(executor.productivity.steps)},
         budgets=budgets.snapshot(), agents=agents, paused=pause_row,
-        steer=list(executor.steer.delivered), evidence=evidence,
-        model_egress=model_egress.egress_state(
-            loaded, {"unsafe_agent": str(getattr(model, "name", ""))}))
+        steer=list(executor.steer.delivered), evidence=evidence, model_egress=_egress_of(loaded, model))
 
+
+
+def _limits_for(limits: Any, loaded: Any, resume: Any) -> Any:
+    """`limits` as a gates.Limits: kept when it is one; a mapping of budgets over the configured
+    `unsafe_agent.limits` (gates.Limits.from_settings; None = those settings); a resumed run's
+    saved mapping as it was."""
+    from harness.unsafe_agent.gates import Limits
+    if isinstance(limits, Limits):
+        return limits
+    return Limits.from_mapping(limits) if resume is not None else Limits.from_settings(loaded, limits)
+
+
+def _egress_of(loaded: Any, model: Any) -> dict:
+    """model_egress.egress_state for the run's model: the cloud model, redaction on."""
+    from harness import model_egress
+    return model_egress.egress_state(loaded, {"unsafe_agent": str(getattr(model, "name", ""))})
 
 def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -> None:
     """A paused run's progress onto a new executor: spent budget, recon steps,
