@@ -438,3 +438,66 @@ also runs on 3.11–3.13. On **3.12**, installing the optional proxy extra
 (`harness/requirements-proxy.txt`, `mitmproxy`) can hit a `typing-extensions`
 conflict — the core install (no proxy extra) is unaffected; skip the proxy extra
 or use a different interpreter for it. See [TESTING.md](TESTING.md).
+
+## 9. The web UI (`/ui`)
+
+The server also serves a browser UI for autonomous runs at
+`http://127.0.0.1:8787/ui` (same host and port as the API, loopback by default).
+Open it, paste `$HARNESS_TOKEN` on the **Connection** tab (kept in that browser
+tab only), and use:
+
+- **Run manager**: every run, refreshed every 2 s: this server's jobs (running
+  and finished) plus past runs read from their run manifests in
+  `runs.output_dir` (the newest 300 files, including runs of earlier server
+  processes), with status, target, profile, start and end time, duration,
+  requests and counts (finding records, unproven records, confirmed issues as
+  the run recorded them). Filter by text and status. Open one for its summary
+  and phases, **Findings** (each record's CONFIRMED / SUSPECTED / LEAD state
+  and proof status exactly as the findings API gives them, with counts),
+  **Coverage**, **Reports**, **Events** (the run's full event log, redacted;
+  this server process only), **Agents** and raw **Result**; **Stop** sends
+  `POST /engagement/{host}/investigate/{job}/cancel`.
+- **Reports** (per run): View or Download each existing output, fetched with
+  your token from the route that already serves it: the Markdown assessment
+  report (`GET /report`), SARIF 2.1.0 (`GET /report/sarif`), unproven leads,
+  write-ups, the run's findings and result JSON, and the run's own manifest,
+  handoff and target change log. The report, SARIF, leads and write-ups cover
+  every stored finding on the host, not only that run. There is no HTML report.
+- **New run**: an in-scope host (`server.allowed_hosts`), budget (nodes, steps,
+  chain rounds, discovery caps), roles with their credential headers (sent with
+  that request only), declarations, resume and seed exchanges. Active discovery
+  starts **off** here (the API's own default is on). **Operating profile**:
+  the server's own profile, or another profile for this run only; a profile
+  that turns something on needs a confirmation tick. A per-run profile is built
+  from `config.yaml` + `config.local.yaml` (your local keys still win) and still
+  needs the server's active master switch; Settings-tab toggles and model
+  choices apply to the server's own profile only.
+- **Agents**: every agent with its model and what it is doing (dispatched,
+  reported, iterative step), for the whole server or for one run.
+- **Settings**: the active master switch, cross-identity, cloud reasoning,
+  throttle, retry budget, models, cache, effort budget and diagnostics. These
+  are in-memory, like `POST /settings`; a restart returns to the config files.
+  Turning anything on asks for confirmation.
+- **Tools**: every API route with a form built from its schema. Routes that send
+  live traffic carry a red badge and need an explicit tick; flags that default
+  on start off there.
+- **Unsafe agent**: the unsafe-mode agent on the `/unsafe-agent/runs` routes.
+  While unsafe mode is off, or its acknowledgement is not valid now, the page
+  shows only the reason and nothing to start; it can never turn unsafe mode on
+  (that is `config.local.yaml` only). Otherwise: a start form with the
+  acknowledged target (read-only), a capture source (an earlier unsafe agent run
+  of this server, or exchanges pasted as a JSON list), mode, model, and limits
+  that can only lower the server's caps (empty = the cap); a start asks for
+  confirmation and shows a refusal verbatim. The live view (every 2 s) shows
+  status, phase, budgets used / cap, the pause cause and leads by tier
+  (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
+  Each pending approval is shown in full with its own **Approve** (asks first)
+  and **Deny**; there is no "approve all", and the server records your token,
+  not anything the page sends, as the answering actor. **Send note** steers the
+  next turn; **Pause**, **Resume** and **Cancel run** (asks first) control the
+  run. Runs are held in server memory and are gone after a restart.
+
+A run sends live traffic, so it is refused (403) until the master switch is on
+and the target is in scope. The page holds no data and loads without a token;
+every `/ui/api/*` read and every change needs the token and passes the same
+cross-site and Origin checks as any other client.

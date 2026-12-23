@@ -1,0 +1,92 @@
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2430; --muted: #5d6878; --line: #d9dee6;
+  --accent: #2f5fd0; --accent-text: #ffffff; --ok: #1f7a4d; --warn: #a46100; --bad: #b42318;
+  --ok-bg: #e5f4ec; --warn-bg: #fdf1dc; --bad-bg: #fde8e6; --info-bg: #e8eefc;
+  --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161d; --panel: #1a2029; --text: #e3e8ef; --muted: #98a3b3; --line: #2d3542;
+    --accent: #6d95f2; --accent-text: #0b1020; --ok: #5ccf94; --warn: #f0b45a; --bad: #ff8a80;
+    --ok-bg: #173226; --warn-bg: #3a2c12; --bad-bg: #3d1a18; --info-bg: #1d2a47;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+       background: var(--bg); color: var(--text); }
+.top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px;
+       padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.brand { font-weight: 700; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tab, .subtab { border: 1px solid transparent; background: none; color: var(--muted); padding: 6px 10px;
+                border-radius: 6px; cursor: pointer; font: inherit; }
+.tab:hover, .subtab:hover { color: var(--text); background: var(--bg); }
+.tab.on, .subtab.on { color: var(--text); border-color: var(--line); background: var(--bg); font-weight: 600; }
+.status { margin-left: auto; color: var(--muted); font-size: 13px; }
+.status.bad { color: var(--bad); }
+main { padding: 16px; max-width: 1400px; margin: 0 auto; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+h3 { font-size: 15px; margin: 16px 0 8px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 16px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+label { display: block; font-size: 13px; color: var(--muted); }
+label.inline { display: flex; gap: 6px; align-items: center; color: var(--text); }
+input[type=text], input[type=number], input[type=password], select, textarea {
+  width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--text); font: inherit; margin-top: 3px; }
+textarea { font-family: var(--mono); font-size: 12px; min-height: 64px; }
+button.btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 6px 12px;
+             border-radius: 6px; cursor: pointer; font: inherit; }
+button.btn:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.danger { color: var(--bad); border-color: var(--bad); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+tr.click { cursor: pointer; }
+tr.click:hover, tr.sel { background: var(--info-bg); }
+.mono, pre { font-family: var(--mono); font-size: 12px; }
+pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--line);
+      border-radius: 6px; padding: 8px; max-height: 480px; overflow: auto; margin: 6px 0; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; font-weight: 600;
+         background: var(--info-bg); color: var(--accent); white-space: nowrap; }
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.badge.bad { background: var(--bad-bg); color: var(--bad); }
+.badge.muted { background: var(--bg); color: var(--muted); }
+.note { color: var(--muted); font-size: 13px; margin: 4px 0; }
+.alert { border-left: 3px solid var(--warn); background: var(--warn-bg); padding: 8px 10px; border-radius: 4px; margin: 8px 0; }
+.alert.bad { border-color: var(--bad); background: var(--bad-bg); }
+.bar { height: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; min-width: 80px; }
+.bar > span { display: block; height: 100%; background: var(--accent); }
+.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.agent { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; cursor: pointer; }
+.agent.busy { border-color: var(--ok); }
+.agent.sel { outline: 2px solid var(--accent); }
+.agent .name { font-weight: 600; }
+.agent .msg { margin-top: 6px; font-size: 13px; }
+.op { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: var(--panel); }
+.op > summary { padding: 8px 10px; cursor: pointer; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.op > .body { padding: 0 10px 10px; }
+.method { font-family: var(--mono); font-weight: 700; min-width: 56px; }
+.role { border: 1px dashed var(--line); border-radius: 6px; padding: 8px; margin: 6px 0; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+.modal-backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .45);
+                  display: flex; align-items: center; justify-content: center; }
+.modal { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px;
+         max-width: 520px; box-shadow: 0 8px 30px rgba(0, 0, 0, .3); }
+/* Run manager */
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.filters input[type=text], .filters select { width: auto; min-width: 160px; margin-top: 0; }
+.filters input[type=text] { min-width: 260px; }
+pre.report { max-height: 70vh; }
+td .note { margin: 2px 0 0; }
+/* Unsafe mode: a persistent red page banner, a run badge and the armed toggle's notice */
+.unsafe-banner { flex-basis: 100%; background: #b42318; color: #ffffff; font-weight: 700; letter-spacing: .02em;
+                 padding: 6px 12px; border-radius: 6px; }
+.unsafe-banner[hidden] { display: none; }
+.badge.unsafe { background: #b42318; color: #ffffff; text-transform: uppercase; }
+.alert.unsafe { border-color: #b42318; background: var(--bad-bg); color: var(--bad); font-weight: 600; }
