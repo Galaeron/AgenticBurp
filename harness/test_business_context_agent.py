@@ -36,6 +36,10 @@ from harness.application_semantic_model import (
     ApplicationSemanticModel, ChainingHypothesis, endpoint_key,
 )
 from harness.models import HttpExchange
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 _HARNESS = Path(__file__).resolve().parent
 

@@ -31,6 +31,10 @@ from harness import issues, sarif_adapter
 from harness import test_principal_access_matrix as matrix_fixture
 from harness import test_protected_routes_rvs as rvs
 from harness.orchestrator import Orchestrator
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _declaring(**declarations):

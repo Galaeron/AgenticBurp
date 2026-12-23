@@ -41,11 +41,16 @@ from harness.test_workflow_engine import _Context, _out
 from harness.workflow_engine import Workflow, WorkflowResult, WorkflowStep, execute_workflow
 from harness.workflow_steps import StepResult, StepStatus
 from harness.config_model import refresh_settings
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"
 _GATE = {"active_enabled": True, "allow_mutating_replay": True}
 _TOKENS = {"tok-alice": "alice", "tok-bob": "bob"}
 _NOTE_ID_BASE, _COMMENT_ID_BASE = 41, 900
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _NotesApp:

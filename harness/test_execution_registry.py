@@ -31,12 +31,17 @@ from harness.test_confirmation_soundness_rve import _CallerBase, _finding
 from harness.test_engagement_transport_callers import _EngagementCallerBase, _config
 from harness.validators.base import ValidationResult, Validator
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'fixture.invalid', 'shop.test', 'localhost'])
 
 _ALICE = {"Authorization": "Bearer alice-token"}
 _BOB = {"Authorization": "Bearer bob-token"}
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _ex(url, method="GET", headers=None, body="", response_body='{"id": 1}') -> HttpExchange:

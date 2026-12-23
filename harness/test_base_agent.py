@@ -6,6 +6,11 @@ from unittest.mock import AsyncMock
 from harness.models import HttpExchange
 from harness import security
 from harness.agents.base_agent import BaseAgent
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class RedactHeadersTests(unittest.TestCase):

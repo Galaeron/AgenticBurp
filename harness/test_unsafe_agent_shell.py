@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from harness import config_model, egress_proxy as ep, tool_runner, tool_runner_sandbox as sb
+from harness.testing_fixtures.process_state import sandbox_log_dir
 from harness.unsafe_agent import approvals, precondition, shell
 from harness.unsafe_agent.executor import TOOLS, Executor, StepContext
 from harness.unsafe_agent.gates import ACTIVE, Budgets, Limits, PhaseGate, ToolGate
@@ -310,6 +311,12 @@ def _executor_for(tools):
 # -- the sandbox launch, with fake docker ------------------------------------
 
 class LaunchTests(unittest.TestCase):
+    def setUp(self):
+        # The launch writes the proxy's decision lines to the sandbox log folder, a
+        # process-wide setting an earlier Orchestrator may have pointed at
+        # harness/run-output: these tests write to a folder of their own.
+        self.log_dir = sandbox_log_dir(self)
+
     def _launch(self, ready: dict, rc=0):
         argvs: list[list[str]] = []
 
@@ -351,6 +358,8 @@ class LaunchTests(unittest.TestCase):
         self.assertFalse(any(t in ("-v", "--volume", "--mount", "--privileged") for t in cmd))
         self.assertNotIn("docker.sock", joined)
         self.assertEqual(cmd[cmd.index(shell.AGENT_IMAGE) + 1:], ["bash", "-c", "id"])
+        (log,) = self.log_dir.glob("*.egress.jsonl")
+        self.assertEqual(log.name, "run-1.egress.jsonl")
 
     def test_a_proxy_that_does_not_pin_the_host_refuses(self):
         for ready in ({}, {"pins": {}, "pin_refusals": {"shop.test": "link-local"}}):

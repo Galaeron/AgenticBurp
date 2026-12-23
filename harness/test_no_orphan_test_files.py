@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -208,6 +209,77 @@ class NoOrphanTestFilesTest(unittest.TestCase):
             run.reset_mock()
             self.assertEqual(suite.main(['full', '--list']), 0)
             run.assert_not_called()
+
+
+class RealStateGuardTests(unittest.TestCase):
+    """harness.suite fails a command that creates, changes or removes a file only a real run
+    writes (harness/run-output, the harness databases, engagement stores), and CI checks none
+    exists after its unit run."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'harness').mkdir()
+        self.out = self.root / suite.RUN_OUTPUT
+        self.db = self.root / 'harness' / 'harness_state.db'
+        for patcher in (patch.object(suite, 'ROOT', self.root), patch('builtins.print'),
+                        patch('harness.verification_snapshot.preflight')):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _command(self, effect):
+        def run(*args, **kwargs):
+            effect()
+            return SimpleNamespace(returncode=0)
+        return run
+
+    def _write(self, path, text='{}'):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def _fails(self, effect, tier=('modules', 'harness.test_x')):
+        with patch.object(suite.subprocess, 'run', side_effect=self._command(effect)):
+            return suite.main(list(tier)) == 1
+
+    def test_a_file_left_in_run_output_fails(self):
+        self.assertTrue(self._fails(lambda: self._write(self.out / 'run-1.egress.jsonl')))
+        self.assertIn('created harness/run-output/run-1.egress.jsonl',
+                      suite.real_state_problem({}, suite.real_state(), 'cmd'))
+
+    def test_creating_the_real_store_fails(self):
+        self.assertTrue(self._fails(lambda: self._write(self.db)))
+
+    def test_changing_the_real_store_fails(self):
+        self._write(self.db, 'before')
+        self.assertTrue(self._fails(lambda: self._write(self.db, 'after, longer')))
+        self._write(self.root / 'harness' / 'harness_state.db-wal', 'x')
+        self.assertTrue(self._fails(
+            lambda: (self.root / 'harness' / 'harness_state.db-wal').unlink()))
+
+    def test_an_engagement_store_fails(self):
+        self.assertTrue(self._fails(
+            lambda: self._write(self.root / 'harness' / 'engagements' / 'k' / 'harness_state.db')))
+
+    def test_files_already_there_and_untouched_are_not_blamed(self):
+        self._write(self.db, 'kept')
+        self._write(self.out / 'old-run.json')
+        self.assertFalse(self._fails(lambda: self._write(self.root / 'harness' / 'other.json'),
+                                     tier=('native',)))
+
+    def test_real_state_empty_check(self):
+        self.assertEqual(suite.main(['--real-state-empty']), 0)
+        self._write(self.db)
+        self.assertEqual(suite.main(['--real-state-empty']), 1)
+
+    def test_modules_tier_runs_the_named_modules(self):
+        self.assertEqual(suite.commands('modules', ('harness.test_a', 'harness.test_b')),
+                         [['-m', 'unittest', 'harness.test_a', 'harness.test_b']])
+
+    def test_ci_checks_after_the_unit_suite(self):
+        ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        unit = ci.index('python -m unittest discover -t . -s harness')
+        self.assertGreater(ci.find('python -m harness.suite --real-state-empty', unit), unit)
 
 
 if __name__ == '__main__':

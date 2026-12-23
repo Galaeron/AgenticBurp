@@ -22,6 +22,10 @@ from harness.role_crawl import RoleSession
 from harness.test_attempt_facts import ITEMS, _cell, _Run, _state, _Target
 from harness.test_stage_reservations import _build
 from harness.test_worklist_investigator import BENIGN, ROLES, _nothing, _state_with
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class ResolvePreconditionLegsTests(unittest.TestCase):

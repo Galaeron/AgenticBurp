@@ -13,6 +13,11 @@ from harness.effort import BudgetMode, CallKind, EffortBudget
 from harness.ollama_client import OllamaClient, OllamaError
 from harness.passive_inference import metered_passive_call
 from harness.test_remediation_inference_budget import manager_for, pipeline_for
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class Gate:

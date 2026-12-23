@@ -16,6 +16,7 @@ from harness.role_crawl import RoleSession
 from harness.validators.base import ValidationResult
 from harness.validators.sqlmap import SqlmapValidator
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_store import module_temp_store
 
 
 _HARNESS = Path(__file__).resolve().parent
@@ -28,6 +29,10 @@ CAPTURE = HttpExchange(
     response_headers={"Content-Type": "text/html"},
     response_body="pets",
 )
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _config() -> dict:

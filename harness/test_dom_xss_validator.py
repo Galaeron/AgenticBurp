@@ -13,6 +13,7 @@ from harness.browser_driver import ExecutionObservation
 from harness.models import Finding, HttpExchange
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.test', '127.0.0.1'])
@@ -20,6 +21,10 @@ _RunCase = enclosed_case(['shop.test', '127.0.0.1'])
 # A payload that runs logs the product a*b; that product, never the
 # payload text, is what a computing double puts in the console.
 _LOGGED = re.compile(r"console\.log\((\d+)\*(\d+)\)")
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _executed(text: str) -> list[str]:

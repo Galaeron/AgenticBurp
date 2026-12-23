@@ -25,9 +25,14 @@ from harness.role_crawl import RoleSession
 from harness.run_context import RunContext, TypedRequest
 from harness.validators.base import ValidationResult
 from harness.validators.injection_targets import case_target, tested_inputs
+from harness.testing_fixtures.fake_store import module_temp_store
 
 ROLES = [RoleSession("anonymous", {})]
 CHECK = "WSTG-INJT-05"          # SQL injection, a parameter (case-driven) check
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Target:

@@ -10,32 +10,32 @@ that's a sign the ledger grew a backdoor around its own evidence gate.
 import os
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-# Point store.py at a throwaway DB file before importing it, so these
-# tests never touch the real harness_state.db.
-_tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-_tmp_db.close()
-os.environ["HARNESS_TEST_DB_PATH"] = _tmp_db.name
-
-from harness import store  # noqa: E402
-store._DB_PATH = __import__("pathlib").Path(_tmp_db.name)
-
-from harness.models import HttpExchange, Finding, TestPlan, ValidationSubmission  # noqa: E402
+from harness import store
+from harness.models import HttpExchange, Finding, TestPlan, ValidationSubmission
 
 
 def _exchange(url="https://target.test/basket/1"):
     return HttpExchange(url=url, method="GET", response_status=200)
 
 
+def _own_store(test: unittest.TestCase) -> None:
+    """A fresh throwaway DB file for `test`, so it never touches the real
+    harness_state.db. The store path is put back when the test ends: set at import, it
+    would repoint every module loaded after this one in the same process."""
+    db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    db.close()
+    test.addCleanup(os.unlink, db.name)
+    patcher = mock.patch.object(store, "_DB_PATH", Path(db.name))
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class CoverageLedgerTests(unittest.TestCase):
     def setUp(self):
-        # Fresh DB file per test to avoid cross-test bleed.
-        self.db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.db.close()
-        store._DB_PATH = __import__("pathlib").Path(self.db.name)
-
-    def tearDown(self):
-        os.unlink(self.db.name)
+        _own_store(self)
 
     def test_category_never_dispatched_reads_not_dispatched(self):
         report = store.coverage_report("target.test")
@@ -175,6 +175,9 @@ class ReproducibilityMetadataTests(unittest.TestCase):
     """persist_findings should record which model/prompt produced a
     finding (spec P8: reproducibility) -- without this, a stored finding
     can't be traced back to what generated it once a prompt changes."""
+
+    def setUp(self):
+        _own_store(self)
 
     def test_model_and_prompt_version_persisted(self):
         exchange = _exchange("https://repro.test/x")

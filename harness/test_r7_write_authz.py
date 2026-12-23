@@ -21,6 +21,11 @@ from harness.test_b1_write_authz import _Fixture, _Handler
 from harness.validators.cross_identity_validator import _choose_write_field, _protected_field
 from harness.read_bodies import _unwrap_envelope
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _EnvelopeHandler(_Handler):

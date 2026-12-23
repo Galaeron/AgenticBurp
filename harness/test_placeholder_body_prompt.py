@@ -22,6 +22,10 @@ from harness.models import Finding, HttpExchange, request_body_is_placeholder
 from harness.role_crawl import RoleSession
 from harness.validators.injection_targets import (
     NAMED_PARAMETER_UNTESTED, param_targets, select_targets)
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _crawl(cr):

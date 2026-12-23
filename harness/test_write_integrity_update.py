@@ -26,8 +26,13 @@ from harness.run_context import RunContext
 from harness.validators.base import proves_finding_class
 from harness.validators.registry import ValidatorRegistry
 from harness.validators.write_integrity_validator import UNAUTHORIZED_UPDATE, WriteIntegrityValidator
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _OWNERS = {"Bearer a": "alice", "Bearer b": "bob", "Bearer admin": "admin"}
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _seed():

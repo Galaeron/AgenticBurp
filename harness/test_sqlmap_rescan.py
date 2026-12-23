@@ -32,9 +32,14 @@ from harness.test_execution_registry import _Counting, _ex, _finding_of, _Target
 from harness.validators.base import ValidationResult, Validator
 from harness.validators.sqlmap import SqlmapValidator
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _drive_config(*, mutating):

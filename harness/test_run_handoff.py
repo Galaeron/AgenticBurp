@@ -27,8 +27,13 @@ from unittest.mock import patch
 
 from harness import run_changes, run_handoff
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _HARNESS = Path(__file__).resolve().parent
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class PhaseListTest(unittest.TestCase):

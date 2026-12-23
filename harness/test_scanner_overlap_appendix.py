@@ -24,11 +24,16 @@ from harness import worklist_investigator as wi
 from harness.models import Finding, HttpExchange
 from harness.role_crawl import RoleSession
 from harness.validators import cors_validator
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _URL = "http://overlap.invalid/api/items"
 _APPENDIX = "## Appendix: Scanner-Equivalent Findings"
 _ON = {"reporting": {"scanner_overlap_appendix": True}}
 _OFF = {"reporting": {"scanner_overlap_appendix": False}}
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _undated(report: str) -> str:

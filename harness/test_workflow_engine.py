@@ -11,6 +11,11 @@ from harness.workflow_engine import (
     extract_all, json_pointer, workflow_from_dict,
 )
 from harness.workflow_steps import StepStatus
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Executor:

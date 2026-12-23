@@ -33,8 +33,13 @@ from harness.orchestrator_review import review_captured_exchanges
 from harness.run_context import RunContext
 from harness.test_smoke_phase0_capture_review import _test_config
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _SHELL = "<html><body><app-root></app-root><script src='main.js'></script></body></html>"
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def cap(path, *, method="GET", body=None, status=200, ctype="text/html", auth=None, query="",
