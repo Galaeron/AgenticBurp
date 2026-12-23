@@ -701,8 +701,10 @@ class TargetTransport:
                 source="transport", method=hop.method, url=hop.url, status=resp.status_code,
                 principal_id=session.principal_id if session and cred_dest else "",
                 response_body=resp.text, request_body=body)
+        content = getattr(resp, "content", None)
         return ExecutionOutcome(outcome="ok", status=resp.status_code, body=resp.text,
                                 headers=dict(resp.headers), final_url=hop.url,
+                                body_bytes=content if isinstance(content, bytes) else None,
                                 artifact=self._artifact(
                                     hop.url, "ok", hop.session_ref, status=resp.status_code,
                                     case_ref=hop.case_ref, finding_ref=hop.finding_ref,

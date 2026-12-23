@@ -227,7 +227,7 @@ async def crawl(
 
 
 def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
-          item: tuple[str, int, bool], fetched: tuple[str, str] | None, queue: list,
+          item: tuple[str, int, bool], fetched: tuple[str, str, bytes | None] | None, queue: list,
           seen: set) -> None:
     """One fetched URL (`fetched` None: the fetch failed): its body mined and what
     it seeds queued, by kind -- sitemap document, script, robots.txt or page."""
@@ -236,10 +236,10 @@ def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
         if norm_url == seeds.robots_url:
             _queue_sitemaps(scope, seeds, [], queue, seen)
         return
-    body, final_url = fetched
+    body, final_url, raw = fetched
     if norm_url in seeds.sitemaps:
         result.discovery_files_fetched += 1
-        _seed_sitemap(result, scope, seeds, norm_url, body, queue, seen)
+        _seed_sitemap(result, scope, seeds, norm_url, body, queue, seen, raw)
         return
     _mine_body(result, body, norm_url, final_url, is_script)
     if is_script:
@@ -281,8 +281,9 @@ def _crawl_refusal(base_url: str, allowed_hosts: list[str] | None) -> str:
 
 
 async def _fetch(result: CrawlResult, norm_url: str, headers: dict, run_context,
-                 session_ref: str | None, tt) -> tuple[str, str] | None:
-    """GET `norm_url`: (body, final URL), or None with the failure in result.errors."""
+                 session_ref: str | None, tt) -> tuple[str, str, bytes | None] | None:
+    """GET `norm_url`: (body, final URL, body bytes or None), or None with the
+    failure in result.errors."""
     try:
         if run_context is not None:
             from harness.run_context import TypedRequest
@@ -315,7 +316,7 @@ async def _fetch(result: CrawlResult, norm_url: str, headers: dict, run_context,
     except httpx.HTTPError as e:
         result.errors.append(f"{norm_url}: {e.__class__.__name__}")
         return None
-    return body, final_url
+    return body, final_url, getattr(outcome, "body_bytes", None)
 
 
 def _mine_body(result: CrawlResult, body: str, norm_url: str, final_url: str,
@@ -446,12 +447,12 @@ def _queue_sitemap(scope: _CrawlScope, seeds: _Seeds, url: str, level: int, queu
 
 
 def _seed_sitemap(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds, url: str,
-                  body: str, queue: list, seen: set) -> None:
+                  body: str, queue: list, seen: set, raw: bytes | None = None) -> None:
     """One fetched sitemap document: its page URLs seeded (up to the crawl's
     sitemap cap), its child sitemaps queued while the index depth allows. A
     document that does not parse is skipped with the reason."""
     level = seeds.sitemaps[url]
-    parsed = discovery_seeds.parse_sitemap(body)
+    parsed = discovery_seeds.parse_sitemap(body, raw)
     if parsed.skipped:
         if parsed.skipped != "empty":
             result.discovery_skipped.append(f"{url}: {parsed.skipped}")
