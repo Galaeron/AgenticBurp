@@ -12,6 +12,7 @@ import re
 import asyncio
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -243,130 +244,169 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
     its own `WorkflowStep.case_ref`; a step's own ref wins, and with neither set the
     per-step "<workflow>:<version>:<step>" string is used, as before.
     """
-    from harness.run_context import TypedRequest
-
     if resume and (resume.workflow_id != workflow.id or resume.version != workflow.version):
         raise ValueError("resume record belongs to a different workflow/version")
     result = WorkflowResult(workflow.id, workflow.version,
                             values=dict((resume.values if resume else {}) or {}))
     result.values.update(initial_values or {})
-    by_id = {s.id: s for s in workflow.steps}
     cleanup_steps = [s for s in workflow.steps if s.cleanup]
-    normal_steps = [s for s in workflow.steps if not s.cleanup]
     statuses: dict[str, StepStatus] = {
         s.step_id: s.status for s in (resume.steps if resume else [])
         if s.status in (StepStatus.PASSED, StepStatus.CLEANED)}
     already_passed = {sid for sid, status in statuses.items() if status == StepStatus.PASSED}
-    executor = run_context.executor()
-
-    async def run_step(step: WorkflowStep, *, is_cleanup=False, restore_ref="") -> StepResult:
-        if run_context.cancel.cancelled and not is_cleanup:
-            return StepResult(step.id, StepStatus.CANCELLED, "run cancelled")
-        failed_prereqs = [p for p in step.prerequisites
-                          if statuses.get(p) not in (StepStatus.PASSED, StepStatus.CLEANED)]
-        if failed_prereqs:
-            return StepResult(step.id, StepStatus.BLOCKED,
-                              f"unsatisfied prerequisites: {', '.join(failed_prereqs)}")
-        url, missing_url = bind_template(step.url_template, result.values)
-        body, missing_body = bind_template(step.body_template, result.values)
-        missing = tuple(dict.fromkeys(missing_url + missing_body))
-        if missing:
-            return StepResult(step.id, StepStatus.BLOCKED,
-                              f"missing extracted values: {', '.join(missing)}")
-        attempts = 0
-        send_case = step.case_ref or case_ref or f"{workflow.id}:{workflow.version}:{step.id}"
-        if step.action == "browser_visit":
-            from harness.browser_driver import execute_browser_step
-            marker, missing_marker = bind_template(step.observation_marker, result.values)
-            if missing_marker:
-                return StepResult(step.id, StepStatus.BLOCKED, "missing browser observation marker")
-            return await execute_browser_step(step, url, run_context, send_case, observe_marker=marker)
-        executed = False
-        while True:
-            outcome = await executor.execute(
-                TypedRequest(step.method, url, body=body or None, restore_ref=restore_ref,
-                             **({"headers": {"Content-Type": step.content_type}}
-                                if step.content_type else {})),
-                capability=capability, session_ref=step.session_ref,
-                case_ref=send_case, allow_cancelled_cleanup=is_cleanup)
-            executed = executed or outcome.executed
-            if (step.observe or outcome.status != 401 or refresh_fn is None
-                    or attempts >= max_refresh_attempts):
-                break
-            attempts += 1
-            refreshed = await refresh_fn(step.session_ref, run_context)
-            if not refreshed:
-                break
-        artifact_id = getattr(outcome.artifact, "artifact_id", "") if outcome.artifact else ""
-        if not outcome.ok:
-            status = StepStatus.CANCELLED if outcome.outcome == "cancelled" else StepStatus.BLOCKED
-            return StepResult(step.id, status, outcome.error or outcome.outcome,
-                              outcome.status, artifact_id, executed=executed)
-        if step.require_success and not (outcome.status is not None and 200 <= outcome.status < 300):
-            return StepResult(step.id, StepStatus.FAILED, "required write did not return 2xx", outcome.status, artifact_id, executed=executed)
-        if step.observe:
-            # The response is data for the caller's verdict. Extractors are
-            # best-effort here: a missing value is information, not a block.
-            values, _ = extract_all(
-                step.extractors, body=outcome.body, headers=outcome.headers,
-                response_url=outcome.final_url or url)
-            result.values.update(values)
-            return StepResult(step.id, StepStatus.CLEANED if is_cleanup else StepStatus.PASSED,
-                              f"observed HTTP {outcome.status}", outcome.status,
-                              artifact_id, values, executed=executed)
-        if outcome.status == 401:
-            return StepResult(step.id, StepStatus.FAILED, "session expired", 401, artifact_id, executed=executed)
-        if outcome.status == 403:
-            return StepResult(step.id, StepStatus.FAILED, "access denied", 403, artifact_id, executed=executed)
-        values, missing_extract = extract_all(
-            step.extractors, body=outcome.body, headers=outcome.headers,
-            response_url=outcome.final_url or url)
-        if missing_extract:
-            return StepResult(step.id, StepStatus.BLOCKED,
-                              f"required extraction missing: {', '.join(missing_extract)}",
-                              outcome.status, artifact_id, values, executed=executed)
-        holds, reason = _assertions_hold(step.assertions, status=outcome.status, body=outcome.body)
-        if not holds:
-            return StepResult(step.id, StepStatus.FAILED, reason, outcome.status,
-                              artifact_id, values, executed=executed)
-        result.values.update(values)
-        return StepResult(step.id, StepStatus.CLEANED if is_cleanup else StepStatus.PASSED,
-                          step.transition, outcome.status, artifact_id, values, executed=executed)
-
+    run = _WorkflowRun(workflow=workflow, run_context=run_context, capability=capability,
+                       refresh_fn=refresh_fn, max_refresh_attempts=max_refresh_attempts,
+                       case_ref=case_ref, result=result, statuses=statuses,
+                       executor=run_context.executor())
     try:
-        for step in normal_steps:
-            if step.id in already_passed:
+        for step in workflow.steps:
+            if step.cleanup or step.id in already_passed:
                 continue
-            sr = await run_step(step)
+            sr = await _run_step(run, step)
             result.steps.append(sr)
             statuses[step.id] = sr.status
             if sr.status == StepStatus.PASSED:
                 for cleanup in cleanup_steps:
                     if cleanup.id not in result.cleanup_registered and step.id in cleanup.prerequisites:
                         result.cleanup_registered.append(cleanup.id)
-            if sr.status in (StepStatus.BLOCKED, StepStatus.FAILED, StepStatus.CANCELLED):
-                # Preserve dependency records: later normal steps are emitted as blocked.
-                continue
+            # A blocked, failed or cancelled step does not stop the loop: later normal
+            # steps are still emitted (as blocked), preserving the dependency records.
     finally:
-        from harness import run_changes
-        for cleanup_id in reversed(result.cleanup_registered):
-            cleanup = by_id[cleanup_id]
-            sr = await run_step(cleanup, is_cleanup=True, restore_ref=f"{workflow.id}:{cleanup.id}")
-            result.steps.append(sr)
-            statuses[cleanup.id] = sr.status
-            if sr.status == StepStatus.CLEANED:
-                result.cleanup_completed.append(cleanup.id)
-            # The writes this cleanup undoes are restored, or loudly not.
-            undone = [s.artifact_id for s in result.steps
-                      if s.step_id in cleanup.prerequisites and s.status == StepStatus.PASSED]
-            run_changes.mark_restore(
-                run_context, undone,
-                ok=(sr.status == StepStatus.CLEANED
-                    and (sr.status_code is None or 200 <= sr.status_code < 300)),
-                detail=(f"cleanup {cleanup.id}: {sr.status.value}"
-                        + (f" ({sr.reason})" if sr.reason else "")
-                        + (f" HTTP {sr.status_code}" if sr.status_code is not None else "")))
+        await _run_cleanups(run)
     return result
+
+
+@dataclass
+class _WorkflowRun:
+    """One execute_workflow call: its options, the result so far and each step's status."""
+    workflow: Workflow
+    run_context: Any
+    capability: str
+    refresh_fn: Any
+    max_refresh_attempts: int
+    case_ref: str
+    result: WorkflowResult
+    statuses: dict[str, StepStatus]
+    executor: Any
+
+
+async def _run_step(run: _WorkflowRun, step: WorkflowStep, *, is_cleanup=False,
+                    restore_ref="") -> StepResult:
+    """Run one step: check it can run, send it, and judge the response."""
+    if run.run_context.cancel.cancelled and not is_cleanup:
+        return StepResult(step.id, StepStatus.CANCELLED, "run cancelled")
+    failed_prereqs = [p for p in step.prerequisites
+                      if run.statuses.get(p) not in (StepStatus.PASSED, StepStatus.CLEANED)]
+    if failed_prereqs:
+        return StepResult(step.id, StepStatus.BLOCKED,
+                          f"unsatisfied prerequisites: {', '.join(failed_prereqs)}")
+    url, missing_url = bind_template(step.url_template, run.result.values)
+    body, missing_body = bind_template(step.body_template, run.result.values)
+    missing = tuple(dict.fromkeys(missing_url + missing_body))
+    if missing:
+        return StepResult(step.id, StepStatus.BLOCKED,
+                          f"missing extracted values: {', '.join(missing)}")
+    workflow = run.workflow
+    send_case = step.case_ref or run.case_ref or f"{workflow.id}:{workflow.version}:{step.id}"
+    if step.action == "browser_visit":
+        from harness.browser_driver import execute_browser_step
+        marker, missing_marker = bind_template(step.observation_marker, run.result.values)
+        if missing_marker:
+            return StepResult(step.id, StepStatus.BLOCKED, "missing browser observation marker")
+        return await execute_browser_step(step, url, run.run_context, send_case, observe_marker=marker)
+    outcome, executed = await _send_step(run, step, url, body, send_case,
+                                         is_cleanup=is_cleanup, restore_ref=restore_ref)
+    return _judge_step(run, step, outcome, executed, url, is_cleanup=is_cleanup)
+
+
+async def _send_step(run: _WorkflowRun, step: WorkflowStep, url: str, body: str,
+                     send_case: str, *, is_cleanup: bool, restore_ref: str):
+    """Send one HTTP step, refreshing the session after a 401 within the bound;
+    (the last outcome, whether any attempt executed)."""
+    from harness.run_context import TypedRequest
+    attempts = 0
+    executed = False
+    while True:
+        outcome = await run.executor.execute(
+            TypedRequest(step.method, url, body=body or None, restore_ref=restore_ref,
+                         **({"headers": {"Content-Type": step.content_type}}
+                            if step.content_type else {})),
+            capability=run.capability, session_ref=step.session_ref,
+            case_ref=send_case, allow_cancelled_cleanup=is_cleanup)
+        executed = executed or outcome.executed
+        if (step.observe or outcome.status != 401 or run.refresh_fn is None
+                or attempts >= run.max_refresh_attempts):
+            break
+        attempts += 1
+        refreshed = await run.refresh_fn(step.session_ref, run.run_context)
+        if not refreshed:
+            break
+    return outcome, executed
+
+
+def _judge_step(run: _WorkflowRun, step: WorkflowStep, outcome, executed: bool, url: str,
+                *, is_cleanup: bool) -> StepResult:
+    """The StepResult of one sent HTTP step, from its outcome."""
+    artifact_id = getattr(outcome.artifact, "artifact_id", "") if outcome.artifact else ""
+    done = StepStatus.CLEANED if is_cleanup else StepStatus.PASSED
+    if not outcome.ok:
+        status = StepStatus.CANCELLED if outcome.outcome == "cancelled" else StepStatus.BLOCKED
+        return StepResult(step.id, status, outcome.error or outcome.outcome,
+                          outcome.status, artifact_id, executed=executed)
+    if step.require_success and not (outcome.status is not None and 200 <= outcome.status < 300):
+        return StepResult(step.id, StepStatus.FAILED, "required write did not return 2xx", outcome.status, artifact_id, executed=executed)
+    if step.observe:
+        # The response is data for the caller's verdict. Extractors are
+        # best-effort here: a missing value is information, not a block.
+        values, _ = extract_all(
+            step.extractors, body=outcome.body, headers=outcome.headers,
+            response_url=outcome.final_url or url)
+        run.result.values.update(values)
+        return StepResult(step.id, done, f"observed HTTP {outcome.status}", outcome.status,
+                          artifact_id, values, executed=executed)
+    if outcome.status == 401:
+        return StepResult(step.id, StepStatus.FAILED, "session expired", 401, artifact_id, executed=executed)
+    if outcome.status == 403:
+        return StepResult(step.id, StepStatus.FAILED, "access denied", 403, artifact_id, executed=executed)
+    values, missing_extract = extract_all(
+        step.extractors, body=outcome.body, headers=outcome.headers,
+        response_url=outcome.final_url or url)
+    if missing_extract:
+        return StepResult(step.id, StepStatus.BLOCKED,
+                          f"required extraction missing: {', '.join(missing_extract)}",
+                          outcome.status, artifact_id, values, executed=executed)
+    holds, reason = _assertions_hold(step.assertions, status=outcome.status, body=outcome.body)
+    if not holds:
+        return StepResult(step.id, StepStatus.FAILED, reason, outcome.status,
+                          artifact_id, values, executed=executed)
+    run.result.values.update(values)
+    return StepResult(step.id, done, step.transition, outcome.status, artifact_id, values,
+                      executed=executed)
+
+
+async def _run_cleanups(run: _WorkflowRun) -> None:
+    """Run the registered cleanups in reverse order and mark the writes each one
+    undoes as restored, or loudly not."""
+    from harness import run_changes
+    result = run.result
+    by_id = {s.id: s for s in run.workflow.steps}
+    for cleanup_id in reversed(result.cleanup_registered):
+        cleanup = by_id[cleanup_id]
+        sr = await _run_step(run, cleanup, is_cleanup=True,
+                             restore_ref=f"{run.workflow.id}:{cleanup.id}")
+        result.steps.append(sr)
+        run.statuses[cleanup.id] = sr.status
+        if sr.status == StepStatus.CLEANED:
+            result.cleanup_completed.append(cleanup.id)
+        undone = [s.artifact_id for s in result.steps
+                  if s.step_id in cleanup.prerequisites and s.status == StepStatus.PASSED]
+        run_changes.mark_restore(
+            run.run_context, undone,
+            ok=(sr.status == StepStatus.CLEANED
+                and (sr.status_code is None or 200 <= sr.status_code < 300)),
+            detail=(f"cleanup {cleanup.id}: {sr.status.value}"
+                    + (f" ({sr.reason})" if sr.reason else "")
+                    + (f" HTTP {sr.status_code}" if sr.status_code is not None else "")))
 
 
 def _load_assertion(a: dict) -> Assertion:
