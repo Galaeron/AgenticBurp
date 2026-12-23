@@ -45,6 +45,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, field as dc_field
+from typing import Any
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit, urlencode
 
 import httpx
@@ -323,6 +324,28 @@ class _Obs:
         return self.status is not None and self.status >= 400
 
 
+@dataclass
+class _ValueCase:
+    """One price/amount tamper: the captured write, its value field and the
+    sentinel amount (set by _value_case), then the write's answer, the pages read
+    back and the reads that got no response. One per call."""
+    exchange: HttpExchange
+    fields: dict
+    kind: str
+    vkey: str
+    original: str
+    sentinel: int
+    method: str
+    origin: str
+    refresh_failures: list[str] = dc_field(default_factory=list)
+    resp: Any = None
+    wanted: list[str] = dc_field(default_factory=list)
+    pages: list[str] = dc_field(default_factory=list)
+    targets: list[str] = dc_field(default_factory=list)
+    refused: str = ""
+    errors: list[str] = dc_field(default_factory=list)
+
+
 class ClientTrustValidator(Validator):
     name = "client_trust"
 
@@ -397,7 +420,32 @@ class ClientTrustValidator(Validator):
         return await self._validate_state(exchange, fields, kind, found[0])
 
     async def _validate_value(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
-        """The price/amount path: a sentinel amount reflected on a summary read."""
+        """The price/amount path: a sentinel amount reflected on a summary read.
+        A driver over _value_case, _value_write, _value_reads and _value_verdict."""
+        case = self._value_case(exchange)
+        if isinstance(case, ValidationResult):
+            return case
+        try:
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+                                        follow_redirects=True, verify=False) as client:
+                rejected = await self._value_write(case, client)
+                if rejected is not None:
+                    return rejected
+                await self._value_reads(case, client)
+        except SafetyGateBlocked as e:
+            return ValidationResult(
+                self.name, "blocked", "business_logic", confidence=0.0,
+                summary=f"Client-trust check incomplete: the tampered write was refused by the "
+                        f"safety gate ({e.decision.reason}); not a negative result",
+                evidence=f"No tampered {case.vkey} write reached {exchange.url}.")
+        except httpx.HTTPError as e:
+            return ValidationResult(self.name, "error", "business_logic",
+                                    summary=f"request failed: {e.__class__.__name__}")
+        return self._value_verdict(case)
+
+    def _value_case(self, exchange: HttpExchange) -> "ValidationResult | _ValueCase":
+        """Scope, permission, the value field and the sentinel amount; a skip when
+        the write cannot be tampered."""
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
@@ -417,71 +465,70 @@ class ClientTrustValidator(Validator):
             sentinel += 7
         method = (exchange.method or "POST").upper()
         p = urlsplit(exchange.url)
-        origin = f"{p.scheme}://{p.netloc}"
+        return _ValueCase(exchange, fields, kind, vkey, original, sentinel, method, f"{p.scheme}://{p.netloc}")
 
-        # A read-back or token refresh that got no response is not a negative
-        # The confirming page may be the one that never answered.
-        refresh_failures: list[str] = []
-        refused, errors = "", []
-        try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
-                                        follow_redirects=True, verify=False) as client:
-                tampered = dict(fields)
-                tampered[vkey] = str(sentinel)
-                # Refresh an in-session CSRF token if the write is token-bound.
-                ckey = next((k for k in fields if _CSRF_KEYS.search(str(k))), None)
-                if ckey is not None:
-                    tampered = await self._refresh_csrf(client, exchange, tampered, ckey, kind,
-                                                        refresh_failures)
-                resp = await self._send(client, method, exchange.url,
-                                        self._headers(exchange), _encode(tampered, kind))
-                if resp.status_code >= 400 and refresh_failures:
-                    return ValidationResult(
-                        self.name, "inconclusive", "business_logic", confidence=0.0,
-                        summary=f"Client-trust check incomplete: the in-session CSRF token could not be "
-                                f"refreshed ({'; '.join(refresh_failures[:3])}), so the rejected write "
-                                f"(HTTP {resp.status_code}) may be the stale token; not a negative result",
-                        evidence=f"POST {exchange.url} with {vkey}={sentinel} and the captured {ckey} "
-                                 f"→ {resp.status_code}; the source page that mints a fresh {ckey} "
-                                 f"never answered.")
-                if resp.status_code >= 400:
-                    return ValidationResult(
-                        self.name, "not_confirmed", "business_logic", confidence=0.0,
-                        summary=f"Tampered {vkey} write rejected (HTTP {resp.status_code}).",
-                        evidence=f"POST {exchange.url} with {vkey}={sentinel} → {resp.status_code}.")
-
-                wanted = _formats(sentinel)
-                read_headers = {k: v for k, v in self._headers(exchange).items()
-                                if k.lower() != "content-type"}
-                pages = [resp.text or ""]
-                targets = list(dict.fromkeys([str(resp.url)] + [origin + sp for sp in _SUMMARY_PATHS]))
-                for t in targets:
-                    try:
-                        rr = await self._send(client, "GET", t, read_headers, None)
-                        pages.append(rr.text or "")
-                    except SafetyGateBlocked as e:
-                        # Nothing more can send once the gate refuses (budget, scope).
-                        refused = e.decision.reason
-                        break
-                    except httpx.HTTPError as e:
-                        errors.append(f"GET {t}: {e.__class__.__name__}")
-                        continue
-        except SafetyGateBlocked as e:
+    async def _value_write(self, case: "_ValueCase", client) -> ValidationResult | None:
+        """The write with the sentinel amount (on a refreshed CSRF token when the
+        write is token-bound); a result when it was rejected, else None."""
+        exchange, fields, kind, vkey, sentinel = case.exchange, case.fields, case.kind, case.vkey, case.sentinel
+        refresh_failures = case.refresh_failures
+        tampered = dict(fields)
+        tampered[vkey] = str(sentinel)
+        # Refresh an in-session CSRF token if the write is token-bound.
+        ckey = next((k for k in fields if _CSRF_KEYS.search(str(k))), None)
+        if ckey is not None:
+            tampered = await self._refresh_csrf(client, exchange, tampered, ckey, kind,
+                                                refresh_failures)
+        resp = case.resp = await self._send(client, case.method, exchange.url,
+                                            self._headers(exchange), _encode(tampered, kind))
+        if resp.status_code >= 400 and refresh_failures:
             return ValidationResult(
-                self.name, "blocked", "business_logic", confidence=0.0,
-                summary=f"Client-trust check incomplete: the tampered write was refused by the "
-                        f"safety gate ({e.decision.reason}); not a negative result",
-                evidence=f"No tampered {vkey} write reached {exchange.url}.")
-        except httpx.HTTPError as e:
-            return ValidationResult(self.name, "error", "business_logic",
-                                    summary=f"request failed: {e.__class__.__name__}")
+                self.name, "inconclusive", "business_logic", confidence=0.0,
+                summary=f"Client-trust check incomplete: the in-session CSRF token could not be "
+                        f"refreshed ({'; '.join(refresh_failures[:3])}), so the rejected write "
+                        f"(HTTP {resp.status_code}) may be the stale token; not a negative result",
+                evidence=f"POST {exchange.url} with {vkey}={sentinel} and the captured {ckey} "
+                         f"→ {resp.status_code}; the source page that mints a fresh {ckey} "
+                         f"never answered.")
+        if resp.status_code >= 400:
+            return ValidationResult(
+                self.name, "not_confirmed", "business_logic", confidence=0.0,
+                summary=f"Tampered {vkey} write rejected (HTTP {resp.status_code}).",
+                evidence=f"POST {exchange.url} with {vkey}={sentinel} → {resp.status_code}.")
+        return None
+
+    async def _value_reads(self, case: "_ValueCase", client) -> None:
+        """Read the write's own answer page and each summary page; a read that got no
+        response is recorded (a gate refusal ends the reads)."""
+        resp = case.resp
+        case.wanted = _formats(case.sentinel)
+        read_headers = {k: v for k, v in self._headers(case.exchange).items()
+                        if k.lower() != "content-type"}
+        case.pages = [resp.text or ""]
+        case.targets = list(dict.fromkeys([str(resp.url)] + [case.origin + sp for sp in _SUMMARY_PATHS]))
+        for t in case.targets:
+            try:
+                rr = await self._send(client, "GET", t, read_headers, None)
+                case.pages.append(rr.text or "")
+            except SafetyGateBlocked as e:
+                # Nothing more can send once the gate refuses (budget, scope).
+                case.refused = e.decision.reason
+                break
+            except httpx.HTTPError as e:
+                case.errors.append(f"GET {t}: {e.__class__.__name__}")
+                continue
+
+    def _value_verdict(self, case: "_ValueCase") -> ValidationResult:
+        """Confirmed when a read shows the sentinel amount."""
+        vkey, sentinel, wanted, pages, refused, errors = (
+            case.vkey, case.sentinel, case.wanted, case.pages, case.refused, case.errors)
         for body in pages:
             if wanted[0] in body:  # the $DDD.CC rendering of the sentinel
                 return ValidationResult(
                     self.name, "confirmed", "business_logic", confidence=0.9,
                     summary=(f"Excessive trust in client-side controls confirmed: the server accepted a "
                              f"client-supplied {vkey} and reflected it back on an independent read."),
-                    evidence=(f"The captured request set {vkey}={original}; replaying it with "
+                    evidence=(f"The captured request set {vkey}={case.original}; replaying it with "
                               f"{vkey}={sentinel} caused the summary to show the attacker-chosen amount "
                               f"(${wanted[0]}). The server trusts the client value instead of its own "
                               f"authoritative price. No checkout/purchase was performed."))
@@ -490,9 +537,9 @@ class ClientTrustValidator(Validator):
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
                 self.name, "inconclusive", "business_logic", confidence=0.0,
-                summary=f"Client-trust check incomplete: {len(targets) - answered} of {len(targets)} "
+                summary=f"Client-trust check incomplete: {len(case.targets) - answered} of {len(case.targets)} "
                         f"read-back(s) got no response ({why}); not a negative result",
-                evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {resp.status_code}); "
+                evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {case.resp.status_code}); "
                          f"{answered} answered read-back(s) did not show ${wanted[0]}, but a page "
                          f"that never answered cannot show it.")
         return ValidationResult(
