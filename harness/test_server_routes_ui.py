@@ -18,6 +18,7 @@ from harness import activity_feed, events, run_manifest, server_app, server_rout
 from harness.instrumentation import RunInstrumentation
 from harness.models import Finding, HttpExchange
 from harness.test_pairing_contract import PairingCallerTests
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 from harness.testing_fixtures.server_app import set_section
 
 HOST = "captured.example"
@@ -40,6 +41,7 @@ class WebUiRouteTests(unittest.TestCase):
         set_section(self.server, "runs", {"output_dir": self.fixture.tmp.name})
         self.client = self.fixture.client
         self.auth = dict(self.fixture.auth)
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
         for target in ("httpx.HTTPTransport.handle_request", "httpx.AsyncHTTPTransport.handle_async_request",
@@ -653,22 +655,60 @@ class WebUiRouteTests(unittest.TestCase):
         unsafe_mode.record_run(out, run_id="r2", target=HOST, ack={}, kind="analyze")
         self.assertEqual(set(index.runs(out)), {"r1", "r2"})
 
-    def test_overview_gives_the_agent_caps_and_lists_its_runs_only_while_available(self):
+    def test_overview_lists_the_agent_runs_only_while_available_and_no_limits(self):
         from harness import server_routes_unsafe_agent as agent_routes
-        from harness.unsafe_agent.gates import Limits
         held = agent_routes.AgentRun(run_id="agentrun1", target_url=f"https://{HOST}/", mode="single", model="m",
                                      limits=None, approver=None, steer=None, handle=None, status="paused")
         agent_routes.runs_of(self.server)["agentrun1"] = held
         self.addCleanup(agent_routes.runs_of(self.server).clear)
         view = self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]
-        self.assertEqual(view["limits"], {n: getattr(Limits(), n) for n in agent_routes.LIMIT_NAMES})
-        self.assertNotIn("wrap_up_turns", view["limits"])
+        # The limits come from GET /settings only (effective, configured, changes): no second copy here.
+        self.assertNotIn("limits", view)
         self.assertEqual(view["runs"], [])   # off: a held run is not listed (every agent route refuses)
         self._unsafe_on()
         view = self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]
         self.assertEqual([(r["run_id"], r["status"], r["target"]) for r in view["runs"]],
                          [("agentrun1", "paused", f"https://{HOST}/")])
         self.assertEqual(set(view["runs"][0]), {"run_id", "status", "target", "mode", "started_at", "finished_at"})
+
+    def test_overview_shell_tools_say_on_or_the_first_unmet_condition(self):
+        from unittest import mock
+
+        from harness.unsafe_agent import shell
+        overview = lambda: self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]  # noqa: E731
+        self.assertIsNone(overview()["shell_tools"])   # unsafe mode off: nothing checked
+        self._unsafe_on()
+        # The setting is off by default: that is the first unmet condition, and no sandbox check runs.
+        with mock.patch.object(shell, "environment_problem", side_effect=AssertionError("checked")):
+            view = overview()["shell_tools"]
+        self.assertEqual(view, {"on": False, "setting": False, "target": f"http://{HOST}/", "reason": shell.SETTING_OFF})
+        # Setting on: the run's own environment check decides, for the acknowledged host as plain http.
+        seen = []
+        missing = "refused: no sandbox: the image harness/agent-shell:1 is not built"
+        with mock.patch.object(shell, "setting_on", return_value=True), \
+                mock.patch.object(shell, "environment_problem", side_effect=lambda t: seen.append(t) or missing):
+            view = overview()["shell_tools"]
+        self.assertEqual(view, {"on": False, "setting": True, "target": f"http://{HOST}/", "reason": missing})
+        self.assertEqual((seen[0].scheme, seen[0].host), ("http", HOST.lower()))
+        with mock.patch.object(shell, "setting_on", return_value=True), \
+                mock.patch.object(shell, "environment_problem", return_value=""):
+            self.assertEqual(overview()["shell_tools"]["on"], True)
+
+    def test_shell_status_reuses_the_runs_checks_and_turns_nothing_on(self):
+        from unittest import mock
+
+        from harness.unsafe_agent import shell
+        cfg = self.server.loaded_config
+        with mock.patch.object(shell, "setting_on", return_value=True):
+            # The real environment check: an https target is refused before any Docker call.
+            https = shell.status(cfg, f"https://{HOST}/")
+            self.assertFalse(https["on"])
+            self.assertIn("need a plain http target", https["reason"])
+            self.assertIn("not an absolute http(s) URL", shell.status(cfg, HOST)["reason"])
+            proof = shell.status(cfg, f"http://{HOST}/", environment=lambda t: shell.environment_problem(
+                t, proof_problem=lambda: "no live egress proof is recorded"))
+        self.assertIn("The owner runs `python tools/egress_proxy_live_proof.py --build`", proof["reason"])
+        self.assertFalse(shell.setting_on(cfg))   # reading the status changed no setting
 
     def test_no_ui_route_can_change_unsafe_mode(self):
         writes = [(m, r.path) for r in self.server.app.routes

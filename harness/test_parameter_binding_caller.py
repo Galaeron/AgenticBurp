@@ -28,8 +28,13 @@ from harness.validators.injection_targets import (
 from harness.validators.base import ValidationResult
 from harness.validators.registry import ValidatorRegistry
 from harness.config_model import attach_settings
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _JINJA_MUL = re.compile(r"\{\{(\d+)\*(\d+)\}\}")
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -22,6 +22,10 @@ import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 _TESTING_DIR = Path(__file__).resolve().parent
 _ROOT = _TESTING_DIR.parent

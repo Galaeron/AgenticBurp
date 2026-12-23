@@ -31,8 +31,8 @@ from unittest.mock import patch
 
 from harness import flow_kinds
 from harness.models import Finding, HttpExchange
-from harness.validators import (auth_fixation_probes, auth_sequence_support, auth_sequence_validator as asv,
-                                business_flow_support,
+from harness.validators import (auth_fixation_probes, auth_sequence_checks, auth_sequence_support, auth_sequence_validator as asv,
+                                business_flow_mfa, business_flow_support,
                                 business_flow_validator as bf, registry, sqlmap, sqlmap_params, sqlmap_policy,
                                 sqlmap_report, sqlmap_signals, write_integrity_judges, write_integrity_plans,
                                 write_integrity_support, write_integrity_updates, write_integrity_validator as wi)
@@ -54,13 +54,15 @@ SPLITS = {
     "write_integrity_validator": ("WriteIntegrityValidator", ("write_integrity_support", "write_integrity_plans",
                                                               "write_integrity_judges", "write_integrity_updates")),
     "sqlmap": ("SqlmapValidator", ("sqlmap_policy", "sqlmap_params", "sqlmap_signals", "sqlmap_report")),
-    "business_flow_validator": ("BusinessFlowValidator", ("business_flow_support",)),
+    "business_flow_validator": ("BusinessFlowValidator", ("business_flow_support", "business_flow_mfa")),
     # fixation-20261201: auth_fixation_probes is new code, not moved code. It holds the fixation
     # probes as a mixin; their sends and held controls stay in auth_sequence_validator.
-    "auth_sequence_validator": ("AuthSequenceValidator", ("auth_sequence_support", "auth_fixation_probes")),
+    "auth_sequence_validator": ("AuthSequenceValidator", ("auth_sequence_support", "auth_fixation_probes",
+                                                          "auth_sequence_checks")),
 }
 MIXINS = {wi: (write_integrity_plans._PlanningMixin, write_integrity_judges._JudgingMixin),
-          asv: (auth_fixation_probes._FixationProbesMixin,)}
+          asv: (auth_fixation_probes._FixationProbesMixin, auth_sequence_checks._CheckPlanMixin),
+          bf: (business_flow_mfa._MfaDisableMixin,)}
 
 # Names tests patch on a validator module, and the module whose code must read them.
 PATCHED = {"sqlmap": ("parse_injection_points", "TOOL_REPORTED")}
@@ -201,16 +203,20 @@ class ClassStaysPutTests(_RunCase, unittest.TestCase):
         self.assertEqual(sorted(members[0] & members[1]), [], "two mixins define the same method")
         self.assertEqual(sorted(set(vars(klass)) & (members[0] | members[1])), [], "the class redefines a moved method")
 
-    def test_the_fixation_mixin_sits_before_validator_and_shadows_nothing(self):
-        klass = asv.AuthSequenceValidator
-        (mixin,) = MIXINS[asv]
-        self.assertLess(klass.__mro__.index(mixin), klass.__mro__.index(Validator))
-        mine = {n for n in vars(mixin) if not n.startswith("__")}
-        self.assertTrue(mine)
-        self.assertEqual(sorted(mine & set(vars(Validator))), [], "the mixin shadows a Validator member")
-        self.assertEqual(sorted(mine & set(vars(klass))), [], "the class redefines a mixin method")
-        for name in mine:
-            self.assertIs(getattr(klass, name), getattr(mixin, name), name)
+    def test_the_flow_and_auth_mixins_sit_before_validator_and_shadow_nothing(self):
+        for klass, mixins in ((asv.AuthSequenceValidator, MIXINS[asv]),
+                              (bf.BusinessFlowValidator, MIXINS[bf])):
+            seen: set[str] = set()
+            for mixin in mixins:
+                self.assertLess(klass.__mro__.index(mixin), klass.__mro__.index(Validator))
+                mine = {n for n in vars(mixin) if not n.startswith("__")}
+                self.assertTrue(mine)
+                self.assertEqual(sorted(mine & set(vars(Validator))), [], f"{mixin.__name__} shadows a Validator member")
+                self.assertEqual(sorted(mine & set(vars(klass))), [], f"the class redefines a {mixin.__name__} method")
+                self.assertEqual(sorted(mine & seen), [], "two mixins define the same method")
+                seen |= mine
+                for name in mine:
+                    self.assertIs(getattr(klass, name), getattr(mixin, name), name)
 
     def test_only_the_validator_marks_a_fixation_control_held(self):
         # The probes build every verdict through the validator's _fixation_outcome; the

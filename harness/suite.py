@@ -33,9 +33,50 @@ PYTEST_NATIVE = (
     'harness/test_plugin_system.py', 'harness/test_execution_protocol.py',
     'harness/test_hardening.py',
 )
+# Real runs write these; a test never should (a test gives its artifacts a temporary folder
+# and its store a temporary database: testing_fixtures.fake_store.temp_store). Every command
+# this module runs fails if it creates, changes or removes any of them.
+RUN_OUTPUT = Path('harness') / 'run-output'
+REAL_FOLDERS = (RUN_OUTPUT, Path('harness') / 'engagements', Path('harness') / 'engagement_exports')
+REAL_DATABASES = ('*.db', '*.db-wal', '*.db-shm', '*.db-journal')   # harness/harness_state.db & co.
 
 
-def commands(tier: str) -> list[list[str]]:
+def real_state(root: Path | None = None) -> dict[str, tuple[int, int]]:
+    """posix path (from `root`, default ROOT) -> (size, mtime_ns) of every file a real run
+    writes: under REAL_FOLDERS, and the databases directly in harness/."""
+    base = root or ROOT
+    files = [f for pattern in REAL_DATABASES for f in (base / 'harness').glob(pattern)]
+    files += [f for folder in REAL_FOLDERS if (base / folder).is_dir()
+              for f in (base / folder).rglob('*')]
+    state = {}
+    for f in files:
+        try:
+            if f.is_file():
+                st = f.stat()
+                state[f.relative_to(base).as_posix()] = (st.st_size, st.st_mtime_ns)
+        except OSError:   # removed while listed
+            continue
+    return state
+
+
+def real_state_problem(before: dict, after: dict, what: str) -> str:
+    """The message for real-run files `what` created, changed or removed, else ''."""
+    parts = []
+    for label, names in (('created', sorted(after.keys() - before.keys())),
+                         ('changed', sorted(n for n in after.keys() & before.keys()
+                                            if after[n] != before[n])),
+                         ('removed', sorted(before.keys() - after.keys()))):
+        if names:
+            shown = ', '.join(names[:10]) + (f' (+{len(names) - 10} more)' if len(names) > 10 else '')
+            parts.append(f'{label} {shown}')
+    if not parts:
+        return ''
+    return (f'{what} touched files only a real run writes: {"; ".join(parts)}. A test used the real '
+            'store or run folder (a process-wide setting left by an earlier test, or no temporary '
+            'store); give it temp_store() / a temporary folder.')
+
+
+def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
     native = ['-m', 'pytest', '-q', *PYTEST_NATIVE]
     coverage_gate = ['-m', 'harness.coverage_manifest', '--check']
     evaluation = [
@@ -48,6 +89,8 @@ def commands(tier: str) -> list[list[str]]:
         return evaluation
     if tier == 'smoke':
         return [['-m', 'unittest', *SMOKE_MODULES], coverage_gate]
+    if tier == 'modules':
+        return [['-m', 'unittest', *modules]]
     if tier == 'full':
         return [['-m', 'unittest', 'discover', '-t', '.', '-s', 'harness', '-p', 'test_*.py'], coverage_gate, native, *evaluation]
     raise ValueError(f'Unknown test tier: {tier}')
@@ -55,9 +98,22 @@ def commands(tier: str) -> list[list[str]]:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tier', choices=('smoke', 'native', 'evaluation', 'full'))
+    parser.add_argument('tier', nargs='?', choices=('smoke', 'native', 'evaluation', 'full', 'modules'))
+    parser.add_argument('modules', nargs='*', help="Test modules for the 'modules' tier")
     parser.add_argument('--list', action='store_true', help='Print commands without running tests')
+    parser.add_argument('--real-state-empty', action='store_true',
+                        help='Only check that no file a real run writes exists (harness/run-output, '
+                             'the harness databases, engagement stores): a fresh CI checkout after '
+                             'its unit run')
     args = parser.parse_args(argv)
+    if args.real_state_empty:
+        problem = real_state_problem({}, real_state(), 'The test run')
+        print(problem or 'no real-run files', file=sys.stderr if problem else sys.stdout)
+        return int(bool(problem))
+    if args.tier is None:
+        parser.error('a tier is required')
+    if (args.tier == 'modules') != bool(args.modules):
+        parser.error("name test modules with the 'modules' tier, and only with it")
     if not args.list:
         from harness.verification_snapshot import preflight, SnapshotError, INVENTORY, isolate_imports
         try:
@@ -73,11 +129,17 @@ def main(argv=None) -> int:
     # Local runs must not reuse evidence merely because Git HEAD is unchanged.
     env.setdefault('COVERAGE_RUN_ID', 'local-' + uuid.uuid4().hex)
     env['PYTHONPATH'] = os.pathsep.join(str(Path(p or '.').resolve()) for p in sys.path)
-    for command in commands(args.tier):
-        print(subprocess.list2cmdline([sys.executable, *command]), flush=True)
+    for command in commands(args.tier, tuple(args.modules)):
+        line = subprocess.list2cmdline([sys.executable, *command])
+        print(line, flush=True)
         if not args.list:
+            before = real_state()
             result = subprocess.run([sys.executable, *command], cwd=ROOT, env=env)
             failed |= result.returncode != 0
+            problem = real_state_problem(before, real_state(), line)
+            if problem:
+                print(problem, file=sys.stderr)
+                failed = True
     return int(failed)
 
 

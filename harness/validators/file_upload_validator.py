@@ -34,6 +34,8 @@ from harness import scope_lock
 
 import re
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -166,6 +168,56 @@ def _padded(mime: str, data: bytes, size: int) -> bytes:
     if mime.startswith("text/") or mime.endswith(("json", "xml", "csv")):
         return data + b"\n" * pad
     return data + b"\0" * pad
+
+
+@dataclass
+class _FetchBack:
+    """The fetch-back walk over candidate serving URLs."""
+    retrieve: Any = None
+    upload_url: str | None = None
+    refused: str = ""
+    held: Any = None   # the guardrail the gate's refusal named
+    errors: list[str] = field(default_factory=list)
+    answered: int = 0
+
+
+def _serving_candidates(resp, url: str, filename: str) -> list[str]:
+    """Where the stored upload may be served, in order and without repeats: a URL
+    the answer names (in its body or JSON), then the common upload paths."""
+    p = urlsplit(url)
+    origin = f"{p.scheme}://{p.netloc}"
+
+    def _abs(val: str):
+        val = (val or "").strip('"\'')
+        if val.startswith("/"):
+            return f"{origin}{val}"
+        if val.startswith("http"):
+            return val
+        return None
+
+    candidates: list[str] = []
+    body = resp.text or ""
+    if filename in body:
+        m = re.search(r'(?:href|src|url)["\s:=]+([^\s"<>]+' + re.escape(filename) + r')', body)
+        if m:
+            u = _abs(m.group(1))
+            if u:
+                candidates.append(u)
+    try:
+        resp_json = resp.json()
+        for key in ("url", "path", "file_url", "download_url", "location"):
+            if isinstance(resp_json.get(key), str):
+                u = _abs(resp_json[key])
+                if u:
+                    candidates.append(u)
+    except Exception:  # boundary: non-JSON upload response: no URL to follow
+        pass
+    # Heuristic serving paths: many apps store an upload under a predictable
+    # collection (e.g. /files/avatars/<name>) without echoing its URL in the
+    # response, so probe the common ones by the exact filename.
+    for base_path in ("/files/avatars/", "/files/", "/avatars/", "/uploads/"):
+        candidates.append(f"{origin}{base_path}{filename}")
+    return list(dict.fromkeys(candidates))
 
 
 class FileUploadValidator(Validator):
@@ -355,9 +407,39 @@ class FileUploadValidator(Validator):
     async def _after_upload(self, client, resp, url, headers, marker, filename,
                             source_failures: list[str] | None = None, *,
                             policy_ctx: dict | None = None):
-        # A send that got no response is not part of a negative: a
-        # rejection may be the token the unread source page would have minted,
-        # and a stored copy may sit behind a fetch-back that never answered.
+        rejected = self._upload_rejected(resp, url, filename, source_failures)
+        if rejected is not None:
+            return rejected
+        ordered = _serving_candidates(resp, url, filename)
+        fetch = await self._fetch_back(client, ordered, headers, marker)
+        if fetch.retrieve is None and (fetch.refused or fetch.errors):
+            why = "; ".join(([f"refused by the safety gate ({fetch.refused})"] if fetch.refused else [])
+                            + fetch.errors[:3])
+            return ValidationResult(
+                self.name, "inconclusive", "file_upload", confidence=0.0,
+                summary=f"File-upload check incomplete: {len(ordered) - fetch.answered} of {len(ordered)} "
+                        f"fetch-back(s) got no response ({why}); not a negative result",
+                evidence=f"Upload succeeded ({resp.status_code}); {fetch.answered} answered candidate "
+                         f"serving URL(s) did not return the marker, but a URL that never answered "
+                         f"cannot show it.", guardrail=fetch.held.to_dict() if fetch.held else None)
+
+        if fetch.retrieve is None:
+            if policy_ctx is not None:
+                lead = await self._policy_lead(client, policy_ctx, resp, url, headers,
+                                               filename, len(ordered))
+                if lead is not None:
+                    return lead
+            return ValidationResult(
+                self.name, "not_confirmed", "file_upload", confidence=0.3,
+                summary="File accepted but the stored copy was not retrievable with our marker.",
+                evidence=f"Upload succeeded ({resp.status_code}) but none of {len(ordered)} candidate "
+                         f"serving URL(s) returned the uploaded marker.")
+        return self._served_verdict(fetch, marker, filename)
+
+    def _upload_rejected(self, resp, url, filename, source_failures: list[str] | None):
+        """The result for an upload answered >= 400, else None. A send that got no
+        response is not part of a negative: a rejection may be the token the unread
+        source page would have minted."""
         if resp.status_code >= 400 and source_failures:
             return ValidationResult(
                 self.name, "inconclusive", "file_upload", confidence=0.0,
@@ -376,90 +458,35 @@ class FileUploadValidator(Validator):
                 self.name, "not_confirmed", "file_upload", confidence=0.0,
                 summary=f"Upload rejected with status {resp.status_code}.",
                 evidence=f"POST {url} with {filename} (text/html) → {resp.status_code}.")
+        return None
 
-        import re
-        p = urlsplit(url)
-        origin = f"{p.scheme}://{p.netloc}"
-
-        def _abs(val: str):
-            val = (val or "").strip('"\'')
-            if val.startswith("/"):
-                return f"{origin}{val}"
-            if val.startswith("http"):
-                return val
-            return None
-
-        candidates: list[str] = []
-        body = resp.text or ""
-        if filename in body:
-            m = re.search(r'(?:href|src|url)["\s:=]+([^\s"<>]+' + re.escape(filename) + r')', body)
-            if m:
-                u = _abs(m.group(1))
-                if u:
-                    candidates.append(u)
-        try:
-            resp_json = resp.json()
-            for key in ("url", "path", "file_url", "download_url", "location"):
-                if isinstance(resp_json.get(key), str):
-                    u = _abs(resp_json[key])
-                    if u:
-                        candidates.append(u)
-        except Exception:  # boundary: non-JSON upload response: no URL to follow
-            pass
-        # Heuristic serving paths: many apps store an upload under a predictable
-        # collection (e.g. /files/avatars/<name>) without echoing its URL in the
-        # response, so probe the common ones by the exact filename.
-        for base_path in ("/files/avatars/", "/files/", "/avatars/", "/uploads/"):
-            candidates.append(f"{origin}{base_path}{filename}")
-
-        seen, ordered = set(), []
-        for u in candidates:
-            if u not in seen:
-                seen.add(u); ordered.append(u)
-
-        retrieve, upload_url = None, None
-        refused, errors, answered, held = "", [], 0, None
+    async def _fetch_back(self, client, ordered: list[str], headers, marker: str) -> _FetchBack:
+        """GET each candidate serving URL in turn until one returns the marker; a
+        gate refusal stops the walk (nothing more can send)."""
+        fetch = _FetchBack()
         for cand in ordered:
             try:
                 await global_throttle.acquire(self.run_context)
                 r = await client.request("GET", cand, headers=headers or None)
             except SafetyGateBlocked as e:
                 # Nothing more can send once the gate refuses (budget, scope).
-                refused, held = e.decision.reason, guardrails.from_authorization(e.decision)
+                fetch.refused, fetch.held = e.decision.reason, guardrails.from_authorization(e.decision)
                 break
             except httpx.HTTPError as e:
-                errors.append(f"GET {cand}: {e.__class__.__name__}")
+                fetch.errors.append(f"GET {cand}: {e.__class__.__name__}")
                 continue
             if throttled(r.status_code):
-                errors.append(f"GET {cand}: {throttled(r.status_code)}")
+                fetch.errors.append(f"GET {cand}: {throttled(r.status_code)}")
                 continue
-            answered += 1
+            fetch.answered += 1
             if r.status_code < 400 and marker in (r.text or ""):
-                retrieve, upload_url = r, cand
+                fetch.retrieve, fetch.upload_url = r, cand
                 break
+        return fetch
 
-        if retrieve is None and (refused or errors):
-            why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
-            return ValidationResult(
-                self.name, "inconclusive", "file_upload", confidence=0.0,
-                summary=f"File-upload check incomplete: {len(ordered) - answered} of {len(ordered)} "
-                        f"fetch-back(s) got no response ({why}); not a negative result",
-                evidence=f"Upload succeeded ({resp.status_code}); {answered} answered candidate "
-                         f"serving URL(s) did not return the marker, but a URL that never answered "
-                         f"cannot show it.", guardrail=held.to_dict() if held else None)
-
-        if retrieve is None:
-            if policy_ctx is not None:
-                lead = await self._policy_lead(client, policy_ctx, resp, url, headers,
-                                               filename, len(ordered))
-                if lead is not None:
-                    return lead
-            return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.3,
-                summary="File accepted but the stored copy was not retrievable with our marker.",
-                evidence=f"Upload succeeded ({resp.status_code}) but none of {len(ordered)} candidate "
-                         f"serving URL(s) returned the uploaded marker.")
-
+    def _served_verdict(self, fetch: _FetchBack, marker: str, filename: str) -> ValidationResult:
+        """The verdict on a stored copy that was fetched back."""
+        retrieve, upload_url = fetch.retrieve, fetch.upload_url
         if marker in (retrieve.text or ""):
             content_type = retrieve.headers.get("content-type", "") or ""
             disposition = (retrieve.headers.get("content-disposition", "") or "").lower()

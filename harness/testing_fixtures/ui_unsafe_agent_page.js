@@ -1,4 +1,4 @@
-// Drives the web UI's Unsafe agent page (harness/ui/app.js + unsafe_agent.js) under node,
+// Drives the web UI's Unsafe agent page (harness/ui/app.js, unsafe_limits.js, unsafe_agent.js) under node,
 // with a minimal DOM (no HTML parser: text can only ever be text) and a fake server behind
 // fetch. Usage: node ui_unsafe_agent_page.js <ui_dir> <scenario>; prints one JSON report.
 "use strict";
@@ -61,26 +61,53 @@ const requests = [];
 const srv = {
   available: scenario !== "refused" && scenario !== "ack-invalid", startRefusal: "", run: null, pending: [],
 };
-const caps = { max_turns: 40, max_tokens: 400000, max_sends: 60, wall_clock_seconds: 1800, recon_steps: 12 };
+// GET /settings' unsafe agent block: effective limits (sends changed at run time), configured, changes.
+const configured = { max_turns: 40, max_tokens: 400000, max_sends: 500, wall_clock_seconds: 1800, recon_steps: 12 };
+const limitsBlock = { limits: { ...configured, max_sends: 60 }, configured: { ...configured },
+  changes: [{ at: 1, source: "settings " + HOSTILE, limits: { max_sends: 60 }, previous: { max_sends: 500 } }] };
+function settingsRoute(method, data) {
+  if (scenario === "offline") throw new TypeError("Failed to fetch");
+  if (scenario === "no-block") return [200, { throttle: {} }];
+  if (method === "GET") return [200, { throttle: {}, unsafe_agent: limitsBlock }];
+  const want = data.unsafe_agent.limits;
+  if (want.max_turns === 7) return [422, { detail: [{ loc: ["body", "unsafe_agent", "limits", "max_turns"], msg: "refused " + HOSTILE }] }];
+  const previous = {};
+  for (const k of Object.keys(want)) previous[k] = limitsBlock.limits[k];
+  Object.assign(limitsBlock.limits, want);
+  limitsBlock.changes.push({ at: 2, source: "settings", limits: want, previous });
+  return [200, { unsafe_agent: limitsBlock }];
+}
 function overviewBody() {
-  if (scenario === "refused") return { unsafe_mode: { enabled: false, available: false, reason: "off: set it in config.local.yaml " + HOSTILE }, unsafe_agent: { limits: caps, runs: [] } };
+  if (scenario === "refused") return { unsafe_mode: { enabled: false, available: false, reason: "off: set it in config.local.yaml " + HOSTILE }, unsafe_agent: { runs: [] } };
   if (scenario === "ack-invalid") return { unsafe_mode: { enabled: true, available: false, acknowledgement_valid: false,
     reason: "refused: unsafe mode acknowledgement is not valid now " + HOSTILE, problems: ["acknowledgement has expired " + HOSTILE],
-    acknowledgement: { target: "captured.example", operator: "Op " + HOSTILE, start: "2026-01-01", end: "2026-01-02" } }, unsafe_agent: { limits: caps, runs: [] } };
+    acknowledgement: { target: "captured.example", operator: "Op " + HOSTILE, start: "2026-01-01", end: "2026-01-02" } }, unsafe_agent: { runs: [] } };
   return { unsafe_mode: { enabled: true, available: true, acknowledgement_valid: true, reason: "", problems: [],
     acknowledgement: { target: "captured.example", operator: "Op " + HOSTILE, start: "2026-12-01", end: "2026-12-31" } },
-  unsafe_agent: { limits: caps, modes: ["single", "wave", "parallel"], runs: srv.run ? [{ run_id: srv.run.run_id, status: srv.run.status, started_at: 1 }] : [] } };
+  unsafe_agent: { modes: ["single", "wave", "parallel"], runs: srv.run ? [{ run_id: srv.run.run_id, status: srv.run.status, started_at: 1 }] : [], shell_tools: shellTools() } };
+}
+// The overview's shell-tools status: off with the gate's reason in the flow, on for limits, absent otherwise.
+const PROOF_REASON = "refused: no live egress proof is recorded on this machine " + HOSTILE
+  + ". The owner runs `python tools/egress_proxy_live_proof.py --build` on this machine before these tools can run";
+function shellTools() {
+  if (scenario === "flow") return { on: false, setting: true, target: "http://captured.example/", reason: PROOF_REASON };
+  if (scenario === "limits") return { on: true, setting: true, target: "http://captured.example/", reason: "" };
+  return null;
 }
 function view() { return { ...srv.run, pending_approvals: srv.pending.length }; }
 function route(method, url, data) {
   if (method === "GET" && url === "/ui/api/overview") return [200, overviewBody()];
+  if (url === "/settings") return settingsRoute(method, data);
   if (method === "POST" && url === "/unsafe-agent/runs") {
     if (srv.startRefusal) return [403, { detail: srv.startRefusal }];
     srv.run = { run_id: "run" + HOSTILE.length, status: "running", target: data.target_url + HOSTILE, mode: data.mode, model: "local-model",
       phase: "recon " + HOSTILE, budgets: { turns: [3, 40], sends: [1, 60], wrap_up: false }, pause: null,
-      leads_by_tier: { lead: 2, "unsafe-reproduced": 1, confirmed: 1, [HOSTILE]: 1 }, agent_run_ids: ["a1"], stop_reason: null, error: "" };
+      leads_by_tier: { lead: 2, "unsafe-reproduced": 1, confirmed: 1, [HOSTILE]: 1 }, agent_run_ids: ["a1"], stop_reason: null, error: "",
+      limit_changes: [{ at: 3, source: "settings", limits: { max_sends: 900 }, previous: { max_sends: 60 } }] };
     srv.pending = [{ request_id: 7, agent: "agent-1", tool: "http_send", summary: "http_send POST /api/" + HOSTILE },
-      { request_id: 8, agent: "agent-2", tool: "http_send", summary: "http_send DELETE /api/x" }];
+      { request_id: 8, agent: "agent-2", tool: "http_send", summary: "http_send DELETE /api/x" },
+      { request_id: 9, agent: "harness:proof", tool: "http_send", summary: "lead L-3 proof POST /api/basket " + HOSTILE,
+        lead_id: "L-3 " + HOSTILE, method: "POST", url: "https://captured.example/api/basket", sends: 6 }];
     return [200, view()];
   }
   const m = url.match(/^\/unsafe-agent\/runs\/([^/]+)(?:\/(.*))?$/);
@@ -105,12 +132,12 @@ function route(method, url, data) {
 global.fetch = async (url, init) => {
   const data = init.body === undefined ? undefined : JSON.parse(init.body);
   requests.push({ method: init.method, path: url, headers: init.headers, body: data === undefined ? null : data });
-  const [status, out] = route(init.method, url, data);
+  const [status, out] = route(init.method, url, data);   // a throw here is fetch failing (offline)
   return { ok: status < 400, status, text: async () => JSON.stringify(out) };
 };
 
 // --- driving the page -------------------------------------------------------------
-for (const name of ["app.js", "unsafe_agent.js"]) vm.runInThisContext(fs.readFileSync(path.join(uiDir, name), "utf8"), { filename: name });
+for (const name of ["app.js", "unsafe_limits.js", "unsafe_agent.js"]) vm.runInThisContext(fs.readFileSync(path.join(uiDir, name), "utf8"), { filename: name });
 const UI = global.HarnessUI;
 const page = views["view-unsafe"];
 const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
@@ -121,6 +148,9 @@ const modal = () => all(body).find((e) => e.className === "modal-backdrop");
 async function click(text) { const b = button(text); if (!b) throw new Error("no button " + text); if (b.disabled) throw new Error("disabled " + text); b.fire("click"); await tick(); }
 async function answerModal(yes) { const m = modal(); if (!m) throw new Error("no modal"); const shown = m.textContent; buttons(m).find((b) => b.textContent === (yes ? "Confirm" : "Cancel")).fire("click"); await tick(); return shown; }
 const report = { scenario, steps: {} };
+const values = (texts) => Object.fromEntries(texts.map((t) => [t, labelled(t) ? labelled(t).value : null]));
+const RUN_FIELDS = ["max_turns", "max_tokens", "max_sends", "wall_clock_seconds", "recon_steps"];
+const SERVER_FIELDS = ["Turns (max_turns)", "Sends (max_sends)"];
 const snap = (name) => { report.steps[name] = { text: page.textContent, buttons: buttons(page).map((b) => [b.textContent, b.disabled]), requests: requests.length }; };
 
 (async () => {
@@ -131,12 +161,13 @@ const snap = (name) => { report.steps[name] = { text: page.textContent, buttons:
   if (scenario === "flow") {
     const target = labelled("Target (the acknowledged target, read-only)");
     report.target = { value: target.value, readonly: "readonly" in target.attrs };
-    report.limitMax = labelled("max_turns").attrs.max;
-    labelled("max_turns").value = "41";
+    report.limitMax = labelled("max_turns").attrs.max ?? null;
+    report.runFields = values(RUN_FIELDS);
+    labelled("max_turns").value = "0";
     labelled("Pasted exchanges (JSON list)").value = JSON.stringify([{ method: "GET", url: "https://captured.example/a" }]);
     await click("Start unsafe agent run");
-    snap("over-cap");
-    labelled("max_turns").value = "5";
+    snap("not-positive");
+    labelled("max_turns").value = "5000";
     srv.startRefusal = "refused: target host 'x' is not the acknowledged target " + HOSTILE;
     await click("Start unsafe agent run"); report.startModal = await answerModal(true);
     snap("start-refused");
@@ -150,6 +181,11 @@ const snap = (name) => { report.steps[name] = { text: page.textContent, buttons:
     buttons(page).find((b) => b.textContent === "Deny").fire("click"); await tick();
     report.denyOpenedModal = !!modal();
     snap("denied");
+    const proofApprove = () => buttons(page).find((b) => b.textContent === "Approve");
+    proofApprove().fire("click"); await tick(); report.proofDeclineModal = await answerModal(false);
+    report.requestsAfterProofDecline = requests.filter((r) => r.method === "POST").length;
+    proofApprove().fire("click"); await tick(); report.proofModal = await answerModal(true);
+    snap("proof-approved");
     labelled("Steer note").value = "focus on /api/orders";
     await click("Send note");
     await click("Pause"); snap("paused");
@@ -158,6 +194,32 @@ const snap = (name) => { report.steps[name] = { text: page.textContent, buttons:
     report.requestsAfterDecline = requests.length;
     await click("Cancel run"); await answerModal(true);
     snap("cancelled");
+  }
+  if (scenario === "limits") {
+    report.serverFields = values(SERVER_FIELDS);
+    labelled("Sends (max_sends)").value = "2.5";
+    await click("Apply server limits"); snap("fraction");
+    labelled("Sends (max_sends)").value = "60";
+    await click("Apply server limits"); snap("unchanged");
+    labelled("Turns (max_turns)").value = "9";
+    await click("Apply server limits"); report.declineModal = await answerModal(false); snap("declined");
+    labelled("Turns (max_turns)").value = "7";
+    await click("Apply server limits"); await answerModal(true); snap("server-422");
+    labelled("Turns (max_turns)").value = "40";
+    labelled("Sends (max_sends)").value = "1000000000000";
+    await click("Apply server limits"); report.applyModal = await answerModal(true); snap("applied");
+    report.runFieldsAfter = values(RUN_FIELDS);
+    report.serverFieldsAfter = values(SERVER_FIELDS);
+    labelled("Pasted exchanges (JSON list)").value = JSON.stringify([{ method: "GET", url: "https://captured.example/a" }]);
+    await click("Start unsafe agent run"); await answerModal(true);
+    snap("started");
+  }
+  if (scenario === "offline" || scenario === "no-block") {
+    report.runFields = values(RUN_FIELDS);
+    report.serverFields = values(SERVER_FIELDS);
+    labelled("Pasted exchanges (JSON list)").value = JSON.stringify([{ method: "GET", url: "https://captured.example/a" }]);
+    await click("Start unsafe agent run"); await answerModal(true);
+    snap("started");
   }
   report.requests = requests;
   report.created = [...new Set(created)];

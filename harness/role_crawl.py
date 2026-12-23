@@ -43,6 +43,7 @@ import harness.missing_auth_probe as map_
 from harness.models import (
     GENERIC_JSON_BODY, GUESSED_BODY_HEURISTICS, PLACEHOLDER_BODY_NOTE, Finding, HttpExchange,
 )
+from harness.role_crawl_candidates import _derive_candidates, _principal_label, _trust
 
 log = logging.getLogger("harness.role_crawl")
 
@@ -211,17 +212,6 @@ def _resolve_probe_methods(methods: set[str] | None) -> tuple[str, ...]:
     # DELETE and unusual protocol verbs are never chosen for speculative
     # access-matrix probing. They require a purpose-built confirmation leg.
     return ()
-
-
-# Trust ordering for the built-in identity roles (identity.IdentityRole). A role
-# reaching something a STRICTLY higher-trust role also reaches is normal; a
-# lower-trust role reaching something a higher one can't is the interesting
-# (privilege) direction. Unknown/custom role labels sort as mid-trust.
-_TRUST = {"anonymous": 0, "user": 1, "service": 2, "admin": 3}
-
-
-def _trust(role: str) -> int:
-    return _TRUST.get((role or "").lower(), 1)
 
 
 # Role "feature" words used to de-duplicate discovery sweeps by the feature-set a
@@ -714,6 +704,7 @@ class _RoleCrawlArgs:
 class _SurfaceSeen:
     """The surface the crawl and discovery steps found, which the probe steps read."""
     discovered: set = field(default_factory=set)
+    route_templates: set = field(default_factory=set)  # declared `/x/:id` routes, for discovery
     observed_queries: dict = field(default_factory=dict)
     # path -> real accepted HTTP verbs, from active discovery's Allow-header
     # introspection. A path with no entry here came from the passive JS/HTML
@@ -852,6 +843,7 @@ def _fold_role_crawl(result: RoleCrawlResult, seen: _SurfaceSeen, cr, role_index
     known_maps = {m.get("path") for m in result.source_maps}
     result.source_maps.extend(m for m in getattr(cr, "source_maps", None) or []
                               if m.get("path") not in known_maps)
+    seen.route_templates |= set(getattr(cr, "route_templates", None) or ())
     for endpoint in sorted(cr.endpoints):
         discovered_path, observed_query = _split_discovered_endpoint(endpoint)
         seen.remember_observed_ids(urlsplit(endpoint).path or "/", discovered_path)
@@ -928,6 +920,7 @@ async def _discovery_sweep(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: 
                             seed_paths=sorted(seen.discovered | set(args.seed_paths or [])
                                               | set(args.harvest_seeds)),
                             prior_responses=args.harvest_responses,
+                            route_templates=sorted(seen.route_templates),
                             run_context=args.run_context,
                             ffuf_in_runs=args.discovery_ffuf,
                             ffuf_wordlist=args.discovery_ffuf_wordlist,
@@ -1192,78 +1185,3 @@ def _compare_identities(result: RoleCrawlResult, roles: list[RoleSession], id_fi
             finding["principals"] = distinct
             finding["principal_roles"] = principal_roles
             result.idor_findings.append(finding)
-
-
-def _principal_label(principal_id: str, role: str) -> str:
-    """A principal as shown in a lead: its id, plus the role when the id does
-    not already carry it (alice [user]; user#1a2b3c4d stays as is)."""
-    if not role or principal_id == role or principal_id.startswith(f"{role}#"):
-        return principal_id
-    return f"{principal_id} [{role}]"
-
-
-def _principal_summary(e: EndpointAccess, principal_ids) -> dict:
-    """principal_id -> {role, status} for a candidate row."""
-    return {pid: {"role": (e.by_principal.get(pid) or {}).get("role"),
-                  "status": (e.by_principal.get(pid) or {}).get("status")}
-            for pid in principal_ids}
-
-
-def _derive_candidates(result: RoleCrawlResult, roles: list[RoleSession]) -> None:
-    """Auth-bypass, function-level and IDOR candidates from the matrix. Roles
-    decide the privilege direction (that is a role-level question); every
-    candidate also names the PRINCIPALS behind it (`reached_by_principals`,
-    `by_principal`) next to the existing role keys."""
-    anon_roles = {r.role for r in roles if _trust(r.role) == 0}
-    for e in result.endpoints:
-        reachable = set(e.reachable_roles)
-        if not reachable:
-            continue
-        reached_principals = list(e.reachable_principals)
-
-        # Auth bypass: reachable anonymously at all -> served without credentials.
-        anon_reach = reachable & anon_roles
-        if anon_reach:
-            result.auth_bypass_candidates.append({
-                "path": e.path, "method": e.method, "reached_by": sorted(reachable),
-                "reason": "reachable with no authentication (anonymous role got substantive 2xx)",
-                "severity": "high", "class": "missing_authentication",
-                "by_role": e.by_role,
-                "reached_by_principals": sorted(reached_principals),
-                "by_principal": _principal_summary(e, e.by_principal),
-            })
-        else:
-            # Function-level authz gap: a lower-trust role reaches something a
-            # strictly higher-trust role in this run does NOT -- the privilege
-            # direction is inverted from what RBAC would produce.
-            reached_trust = min(_trust(x) for x in reachable)
-            higher_absent = sorted({r.role for r in roles
-                                    if r.role not in reachable and _trust(r.role) > reached_trust})
-            if higher_absent and reached_trust > 0:
-                result.auth_bypass_candidates.append({
-                    "path": e.path, "method": e.method, "reached_by": sorted(reachable),
-                    "reason": f"reachable by lower-trust role(s) but not higher-trust role(s) "
-                              f"{higher_absent} -- inverted privilege direction, a broken "
-                              f"function-level authorization candidate",
-                    "severity": "medium", "class": "authz",
-                    "by_role": e.by_role,
-                    "reached_by_principals": sorted(reached_principals),
-                    "by_principal": _principal_summary(e, e.by_principal),
-                })
-
-        # IDOR/BOLA: an object-scoped endpoint reachable by >=1 authenticated
-        # identity -- the target for a same-object cross-identity comparison.
-        authed_reach = sorted(x for x in reachable if _trust(x) > 0)
-        if e.object_scoped and authed_reach:
-            authed_principals = sorted(
-                pid for pid in reached_principals
-                if _trust((e.by_principal.get(pid) or {}).get("role") or "") > 0)
-            result.idor_candidates.append({
-                "path": e.path, "method": e.method, "reached_by": authed_reach,
-                "reason": "object-scoped endpoint ({id} in path) reachable by an authenticated "
-                          "identity -- test same object id across identities for IDOR/BOLA",
-                "severity": "high", "class": "idor",
-                "by_role": e.by_role,
-                "reached_by_principals": authed_principals,
-                "by_principal": _principal_summary(e, e.by_principal),
-            })

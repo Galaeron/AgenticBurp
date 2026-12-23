@@ -1,7 +1,8 @@
 """The traffic marker header: every send path carries it, on by default.
 
 TargetTransport and the raw/h2 wire send (fake transport), the ffuf and sqlmap argv,
-the egress proxy's plaintext rewrite (a real in-process proxy), the Burp dispatch
+the egress proxy's plaintext rewrite (a real in-process proxy), the sends made
+without a run (GatedAsyncClient, ffuf, sqlmap), the Burp dispatch
 payload, the run manifest and the report row; off -> absent and logged; an unusable
 marker refuses the run (start check and server 409); the start self-check names a
 path that drops it; the exceptions table is exact."""
@@ -163,6 +164,64 @@ class EgressProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"\r\nX-Harness-Run: r2\r\n", received[0])
 
 
+class OutsideRunTests(unittest.IsolatedAsyncioTestCase):
+    """Sends made without a run carry outside_run()'s marker: run id = the bound run
+    tag, else this process's `harness-<pid>`."""
+
+    async def _gated_send(self, headers=None, seen=None):
+        from harness import safety_gate
+        seen = [] if seen is None else seen
+
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, text="ok")
+        gate = safety_gate.SafetyGate(safety_gate.SafetyGateConfig(allowed_hosts={HOST}))
+        async with safety_gate.GatedAsyncClient(gate, "t", transport=httpx.MockTransport(handler),
+                                                headers={"X-HARNESS-RUN": "client-default"}) as client:
+            await client.request("GET", URL, headers=headers)
+        return seen
+
+    async def test_gated_client_without_a_run_carries_the_process_tag(self):
+        from harness import tool_runner_tags
+        seen = await self._gated_send({"x-harness-run": "spoofed"})
+        self.assertEqual(seen[-1].headers.get_list("X-Harness-Run"),
+                         [tool_runner_tags.current_run_tag()])
+        self.assertTrue(tool_runner_tags.current_run_tag().startswith("harness-"))
+        token = tool_runner_tags.bind_run_tag("job-42")
+        try:
+            seen = await self._gated_send()
+        finally:
+            tool_runner_tags.unbind_run_tag(token)
+        self.assertEqual(seen[-1].headers.get_list("X-Harness-Run"), ["job-42"])
+        with traffic_marker.bound(traffic_marker.build({}, "run-5")):
+            seen = await self._gated_send()
+        self.assertEqual(seen[-1].headers.get_list("X-Harness-Run"), ["run-5"])
+
+    async def test_gated_client_off_and_unusable(self):
+        from harness import safety_gate
+        with traffic_marker.bound(traffic_marker.build(OFF, "run-5")):
+            seen = await self._gated_send()
+        # Off: the request is sent as the caller built it (the client's own default header).
+        self.assertEqual(seen[-1].headers.get_list("X-Harness-Run"), ["client-default"])
+        refused = mock.patch.object(traffic_marker, "outside_run",
+                                    side_effect=traffic_marker.TrafficMarkerRefused("bad header"))
+        sent: list = []
+        with refused, self.assertRaisesRegex(safety_gate.SafetyGateBlocked, "traffic marker unusable"):
+            await self._gated_send(seen=sent)
+        self.assertEqual(sent, [])
+
+    def test_host_tools_without_a_run(self):
+        from harness import tool_runner_tags
+        from harness.validators import sqlmap
+        expected = f"X-Harness-Run: {tool_runner_tags.current_run_tag()}"
+        self.assertIn(expected, ffuf_runner.launch_args("http://t.test"))
+        cmd, _ = sqlmap.SqlmapValidator()._request_step_command(
+            HttpExchange(url=URL, method="GET", request_headers={"X-Harness-Run": "old"}), None,
+            sqlmap._LaunchLimits(False, "", 0, ""))
+        self.assertIn(expected, cmd)
+        self.assertNotIn("X-Harness-Run: old", cmd)
+
+
 class StartCheckTests(unittest.TestCase):
     def setUp(self):
         traffic_marker_check._CHECKED.clear()
@@ -202,12 +261,22 @@ class StartCheckTests(unittest.TestCase):
         traffic_marker_check._CHECKED.clear()
         with mock.patch.object(traffic_marker.Marker, "apply", lambda self, headers: headers), \
                 self.assertRaisesRegex(traffic_marker.TrafficMarkerRefused,
-                                       "target_transport, ffuf_argv, sqlmap_argv"):
+                                       "target_transport, ffuf_argv, sqlmap_argv, "
+                                       "gated_client_no_run, ffuf_no_run, sqlmap_no_run$"):
             traffic_marker_check.check_run_start({})
         traffic_marker_check._CHECKED.clear()
         with mock.patch.object(egress_proxy, "parse_request_head",
                                lambda head, marker=None: ("GET", "h", 80, b"GET / HTTP/1.1\r\n\r\n")):
             self.assertEqual(traffic_marker_check.self_check({}), ["egress_proxy"])
+
+    def test_self_check_names_a_no_run_path_that_drops_it(self):
+        from harness import safety_gate
+        with mock.patch.object(safety_gate, "_with_outside_run_marker", lambda method, headers: headers):
+            self.assertEqual(traffic_marker_check.self_check({}), ["gated_client_no_run"])
+        traffic_marker_check._CHECKED.clear()
+        with mock.patch.object(ffuf_runner, "launch_args",
+                               lambda url, **kw: ffuf_runner.build_args(url, **kw)):
+            self.assertEqual(traffic_marker_check.self_check({}), ["ffuf_no_run"])
 
     def test_exceptions_table_is_exact(self):
         self.assertEqual(sorted(traffic_marker.EXCEPTIONS), ["browser_driver"])

@@ -25,8 +25,13 @@ from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.config_model import attach_settings
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _ROWS = [{"id": 1, "city": "Springfield", "owner": "a"}, {"id": 2, "city": "Shelbyville", "owner": "b"}]
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Api(BaseHTTPRequestHandler):

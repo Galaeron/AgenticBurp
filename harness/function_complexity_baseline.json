@@ -27,17 +27,9 @@
   "complexity": 35,
   "lines": 73
  },
- "evidence_ledger:_assess_completeness": {
-  "complexity": 34,
-  "lines": 72
- },
  "feature_workflow:_FormParser.handle_starttag": {
   "complexity": 39,
   "lines": 46
- },
- "feature_workflow:crawl_features": {
-  "complexity": 46,
-  "lines": 96
  },
  "graphql_document:_tokens": {
   "complexity": 35,
@@ -67,10 +59,6 @@
   "complexity": 36,
   "lines": 39
  },
- "planner:plans_for_findings": {
-  "complexity": 31,
-  "lines": 70
- },
  "run_handoff:render_markdown": {
   "complexity": 34,
   "lines": 68
@@ -84,8 +72,8 @@
   "lines": 52
  },
  "spa_navigation:_explore_clicks": {
-  "complexity": 44,
-  "lines": 82
+  "complexity": 35,
+  "lines": 74
  },
  "store_migrations:_m1_baseline": {
   "complexity": 49,
@@ -103,10 +91,6 @@
   "complexity": 36,
   "lines": 57
  },
- "unsafe_agent.run:run_unsafe_agent": {
-  "complexity": 33,
-  "lines": 127
- },
  "validators.access_bypass_validator:AccessBypassValidator.validate": {
   "complexity": 56,
   "lines": 96
@@ -118,14 +102,6 @@
  "validators.api_security_exposure:_exposure_hits.walk": {
   "complexity": 35,
   "lines": 38
- },
- "validators.api_security_validator:ApiSecurityValidator._probe_exposure": {
-  "complexity": 63,
-  "lines": 119
- },
- "validators.api_security_validator:ApiSecurityValidator._probe_mass_assignment": {
-  "complexity": 33,
-  "lines": 115
  },
  "validators.api_security_validator:ApiSecurityValidator.validate": {
   "complexity": 36,
@@ -142,10 +118,6 @@
  "validators.authz_reads_validator:AuthzReadsValidator._owner_filters": {
   "complexity": 45,
   "lines": 89
- },
- "validators.browser_xss_validator:BrowserXssValidator.validate": {
-  "complexity": 38,
-  "lines": 107
  },
  "validators.business_flow_validator:BusinessFlowValidator._amount_flows": {
   "complexity": 34,
@@ -167,10 +139,6 @@
   "complexity": 56,
   "lines": 68
  },
- "validators.dom_xss_validator:DomXssValidator.validate": {
-  "complexity": 51,
-  "lines": 129
- },
  "validators.encoding_parity:retry_creates": {
   "complexity": 52,
   "lines": 116
@@ -186,10 +154,6 @@
  "validators.exposure_leads:_log_sensitivity": {
   "complexity": 40,
   "lines": 43
- },
- "validators.file_upload_validator:FileUploadValidator._after_upload": {
-  "complexity": 41,
-  "lines": 115
  },
  "validators.file_upload_validator:FileUploadValidator._declared_policy": {
   "complexity": 40,
@@ -210,10 +174,6 @@
  "validators.jndi_injection_validator:JndiInjectionValidator.validate": {
   "complexity": 53,
   "lines": 152
- },
- "validators.open_redirect_validator:OpenRedirectValidator.validate": {
-  "complexity": 38,
-  "lines": 107
  },
  "validators.optimistic_lock_validator:_Attempt._steps": {
   "complexity": 35,
@@ -239,14 +199,6 @@
   "complexity": 43,
   "lines": 106
  },
- "validators.sequence_validator:SequenceValidator.validate_from_read": {
-  "complexity": 51,
-  "lines": 150
- },
- "validators.toctou_validator:ToctouValidator.validate": {
-  "complexity": 45,
-  "lines": 138
- },
  "validators.uniqueness_race_validator:UniquenessRaceValidator._run": {
   "complexity": 37,
   "lines": 111
@@ -260,7 +212,7 @@
   "lines": 69
  },
  "writeups:_proof_facts": {
-  "complexity": 69,
-  "lines": 103
+  "complexity": 34,
+  "lines": 58
  }
 }

@@ -17,6 +17,10 @@ import unittest
 from harness.models import HttpExchange
 from harness.test_write_integrity import _EMAIL, _Fixture, _Store, _seed
 from harness.validators.write_integrity_validator import _polluted
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _PairStore(_Store):

@@ -338,9 +338,14 @@ from harness.validators.cross_identity_validator import (  # noqa: E402
 from harness.validators.idor_read_validator import IMPACT_UNIT, IdorReadValidator  # noqa: E402
 from harness.validators.sqlmap import SqlmapValidator  # noqa: E402
 from harness.validators.sqlmap_probes import IMPACT_PARAMS  # noqa: E402
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _CountCase = enclosed_case(["t.test", "localhost"])
 _PASSIVE = {"active_enabled": False, "allow_mutating_replay": False}
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _verdict(result):

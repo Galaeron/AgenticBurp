@@ -60,6 +60,7 @@ SurfaceDiscovery is composed of three mixins, which never import this module: th
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -93,6 +94,28 @@ from harness.api_surface_sensitive import (  # noqa: F401
 from harness.api_surface_walk import _WalkMixin  # noqa: F401
 
 
+_MAX_ROUTE_TEMPLATES = 200
+# A route parameter that names an object id (`id`, `postId`, `post_id`, `uuid`).
+_ID_PARAM = re.compile(r"(?:^|[_-])(?:id|uuid)$|Id$", re.IGNORECASE)
+
+
+def template_probe_paths(template: str) -> list[str]:
+    """The paths discovery probes for a declared route template: its static
+    collection (the path before the first `:name` segment), then the template
+    itself with each id parameter filled by the wordlist's object id ("1", as for a
+    `{id}` seed). A template with a non-id parameter (`:slug`) is probed at its
+    collection only; response mining finds real values there."""
+    segments = [s for s in template.split("/") if s]
+    names = [s[1:] for s in segments if s.startswith(":")]
+    if not names:
+        return []
+    first = next(i for i, s in enumerate(segments) if s.startswith(":"))
+    out = ["/" + "/".join(segments[:first])] if first else []
+    if all(_ID_PARAM.search(name) for name in names):
+        out.append("/" + "/".join("1" if s.startswith(":") else s for s in segments))
+    return out
+
+
 @dataclass(frozen=True)
 class _DiscoverBudget:
     """One discover() call's probe-budget shares: the mining share held back to the
@@ -111,7 +134,8 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                  run_context=None, session_ref: str | None = None,
                  soft404_prune_after: int = 16, ffuf_in_runs: bool = False,
                  ffuf_wordlist: str = "harness", recursion_depth: int = 0,
-                 recursion_max_requests: int = 0, prior_responses=None):
+                 recursion_max_requests: int = 0, prior_responses=None,
+                 route_templates=None):
         self.base_url = base_url.rstrip("/")
         self.headers = headers or {}
         self.allowed_hosts = allowed_hosts or []
@@ -126,6 +150,10 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # _derive_prefixes -- so a server-rendered surface under a non-default
         # prefix is reached, not only the built-in /api|/admin guesses.
         self.seed_paths = [s for s in (seed_paths or []) if isinstance(s, str) and s.startswith("/")]
+        # Route patterns an app's build data declares (`/api/posts/:id`): probed
+        # through template_probe_paths, never with a value guessed for a name.
+        self.route_templates = [t for t in (route_templates or [])
+                                if isinstance(t, str) and t.startswith("/")][:_MAX_ROUTE_TEMPLATES]
         self.timeout = timeout
         self.max_probes = max_probes
         self.use_ffuf = use_ffuf
@@ -161,30 +189,13 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # The run transport follows redirects; the sensitive-file phase turns this
         # off so it sees each file's own status, as the raw-client path always did.
         self._follow_redirects = True
-        # Soft-404 signature (Phase 5): (status, normalized-body-hash) that a
-        # KNOWN-BOGUS path returns, so a catch-all that answers non-404 for
-        # everything (404->500, a 200 "not found" page, an SPA index) is
-        # recognised as "not found" by SHAPE, not mistaken for a real route.
-        # None until calibrated, or when the app returns honest 404s.
-        # (status, content type, normalized-body hash, normalized length, hash
-        # stable?) -- see _calibrate_not_found and _soft404_match.
-        self._soft404: tuple[int, str, str, int, bool] | None = None
-        # The soft-404 answer's raw byte length when both calibration controls had
-        # the same one: handed to ffuf as -fs so both filters drop one baseline.
-        self._soft404_bytes: int | None = None
-        self._soft404_matches = 0
+        self._init_soft404(soft404_prune_after)
         # Paths a proxied ffuf run already sent through the run: the Python sweep
         # does not guess them again.
         self._ffuf_covered: set[str] = set()
         self._ffuf_covered_skips = 0
         # Probes whose send raised: their paths are unknown, not absent.
         self._send_errors = 0
-        # Soft-404 branch pruning: once `soft404_prune_after` guessed paths under
-        # one namespace match the soft-404 signature and none of its paths is a
-        # live route, the rest of that wordlist branch is not sent. A juice-shop
-        # SPA run spent ~19k probes enumerating /admin/, /v1/, /internal/ ...
-        # descendants that all answered the index page.
-        self.soft404_prune_after = max(1, int(soft404_prune_after))
         self._soft404_counts: dict[str, int] = {}
         self._live_prefixes: set[str] = set()
         self._soft404_dead: set[str] = set()
@@ -204,6 +215,27 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # The in-run ffuf launch that worked (pinned image, its pin note): reused to
         # scan each directory the recursion expands. None: the Python sweep does it.
         self._ffuf_in_run_image: tuple[str, str] | None = None
+
+    def _init_soft404(self, soft404_prune_after: int) -> None:
+        """The soft-404 baseline and branch-pruning state, empty until calibrated."""
+        # Soft-404 signature (Phase 5): (status, normalized-body-hash) that a
+        # KNOWN-BOGUS path returns, so a catch-all that answers non-404 for
+        # everything (404->500, a 200 "not found" page, an SPA index) is
+        # recognised as "not found" by SHAPE, not mistaken for a real route.
+        # None until calibrated, or when the app returns honest 404s.
+        # (status, content type, normalized-body hash, normalized length, hash
+        # stable?) -- see _calibrate_not_found and _soft404_match.
+        self._soft404: tuple[int, str, str, int, bool] | None = None
+        # The soft-404 answer's raw byte length when both calibration controls had
+        # the same one: handed to ffuf as -fs so both filters drop one baseline.
+        self._soft404_bytes: int | None = None
+        self._soft404_matches = 0
+        # Soft-404 branch pruning: once `soft404_prune_after` guessed paths under
+        # one namespace match the soft-404 signature and none of its paths is a
+        # live route, the rest of that wordlist branch is not sent. A juice-shop
+        # SPA run spent ~19k probes enumerating /admin/, /v1/, /internal/ ...
+        # descendants that all answered the index page.
+        self.soft404_prune_after = max(1, int(soft404_prune_after))
 
     def _note_dir_redirect(self, path: str, location_url: str) -> None:
         """A GET of /x answered with a redirect to /x/ on this origin names a
@@ -377,6 +409,9 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # Spend on observed app references before speculative combinations.
         for path in self.seed_paths:
             await self._check(path.replace("{id}", "1"), "seed")
+        for template in self.route_templates:
+            for path in template_probe_paths(template):
+                await self._check(path, "template")
         for pre in self.prefixes:
             for n in self.nouns:
                 for suffix in ("", "/1"):

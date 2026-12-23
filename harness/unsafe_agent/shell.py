@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from harness.unsafe_agent.operations import SANDBOX_UNAVAILABLE, EnvironmentPause
-from harness.unsafe_agent.precondition import PinnedTarget
+from harness.unsafe_agent.precondition import PinnedTarget, UnsafeAgentRefused
 
 SETTING = "unsafe_agent.shell_tools"
 SHELL_TOOLS = frozenset({"bash", "browser"})
@@ -134,6 +134,25 @@ def environment_problem(target: PinnedTarget, *, proof_problem: Callable[[], str
         if not present(image):
             return f"refused: no sandbox: the image {image} is not built"
     return ""
+
+
+SETTING_OFF = f"off: the setting {SETTING} is false (the default; set it in config.local.yaml)"
+
+
+def status(config: Any, target_url: str, *, environment: Callable[[PinnedTarget], str] | None = None) -> dict:
+    """Whether a run against `target_url` would get the bash and browser tools now:
+    {"on", "setting", "target", "reason"}, `reason` being the first unmet condition in
+    the order a run checks them (setting_on, then environment_problem), "" when on.
+    Read-only: it starts and changes nothing."""
+    view = {"on": False, "setting": setting_on(config), "target": target_url, "reason": SETTING_OFF}
+    if not view["setting"]:
+        return view
+    try:
+        target = PinnedTarget.from_url(target_url)
+    except UnsafeAgentRefused as exc:
+        return {**view, "reason": str(exc)}
+    problem = (environment or environment_problem)(target)
+    return {**view, "on": not problem, "reason": problem}
 
 
 def browser_argv(url: str, proxy_url: str) -> list[str]:

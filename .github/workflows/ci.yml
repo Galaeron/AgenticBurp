@@ -66,6 +66,9 @@ jobs:
         run: python -c "import shutil; shutil.rmtree('harness/.coverage_runs', ignore_errors=True)"
       - name: Full unit suite (writes this run's coverage evidence)
         run: python -m unittest discover -t . -s harness -p "test_*.py"
+      - name: No test wrote the real store or run folder (real runs only)
+        if: ${{ !cancelled() }}
+        run: python -m harness.suite --real-state-empty
       - name: pytest-native tests (not collected by unittest discover)
         run: python -m harness.suite native
       - name: Requirement-coverage gate

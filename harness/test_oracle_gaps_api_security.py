@@ -28,6 +28,7 @@ from harness.test_default_history_caller import _config, _RecordingModel
 from harness.test_write_integrity import _Store, _seed
 from harness.validators.api_security_exposure import _credential_material, _jwt_claims, exposure_fields
 from harness.validators.api_security_validator import ApiSecurityValidator
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _MD5 = hashlib.md5(b"oracle-gap").hexdigest()
 _SHA1 = hashlib.sha1(b"oracle-gap").hexdigest()
@@ -39,6 +40,10 @@ _ARGON2 = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFza
 _PBKDF2_DJANGO = "pbkdf2_sha256$600000$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaGhhc2g="
 _PBKDF2_PHC = "$pbkdf2-sha256$29000$N2bsXSuFkPI$Zl7BQ7c2r4m8nT0pYcV1aW3eF5gH6jK8"
 _TOTP = "JBSWY3DPEHPK3PXPJBSWY3DP"
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _jwt(claims: dict) -> str:

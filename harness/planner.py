@@ -73,6 +73,31 @@ POLLING_EXCLUDED_CAPABILITIES = frozenset({
 })
 
 
+# Capabilities a category earns directly, beside its _CAPABILITIES entry.
+_CATEGORY_DIRECT_CAPABILITY = {
+    "jwt": "jwt_validation",
+    "xxe": "xxe_validation",
+    "csrf": "csrf_validation",
+    "file_upload": "file_upload_validation",
+    "nosql": "nosql_validation",
+    "command_injection": "command_injection_validation",
+    "ssti": "ssti_validation",
+    "open_redirect": "open_redirect_validation",
+    "business_logic_enhanced": "workflow_replay_compare",
+}
+
+# Literal capability hints that run on the Burp plane. These all have (or, for
+# nosql_validation, are deliberately missing -- see HANDOVER.md 5f) a Burp executor, not a
+# local_tool one -- they must match the plane the category-based branch already assigns for
+# the same capabilities (_CAPABILITIES), or a plan reached via the literal-hint path instead
+# gets an execution_plane Burp can never run, producing "Plan is not assigned to Burp." on click.
+_BURP_LITERAL_HINTS = (
+    "jwt_validation", "xxe_validation", "csrf_validation", "file_upload_validation",
+    "nosql_validation", "command_injection_validation", "ssti_validation",
+    "open_redirect_validation",
+)
+
+
 def plans_for_findings(exchange: HttpExchange, findings: list[Finding]) -> list[TestPlan]:
     """Translate hypotheses into safe capabilities without asking each agent
     to know implementation details. Explicit hints remain supported for
@@ -91,108 +116,100 @@ def plans_for_findings(exchange: HttpExchange, findings: list[Finding]) -> list[
     plans: list[TestPlan] = []
     seen: set[tuple[str, str]] = set()
     for finding in findings:
-        candidates = list(finding.validation_hints or [])
         category = canonicalize(finding.vulnerability_class)
-        # "sqlmap" is a tool name, not a category name, and is the ONLY
-        # hint value with its own direct dispatch further down (`if hint
-        # == "sqlmap"`) -- unlike other hint values, which only do
-        # anything if they happen to match a real category key in
-        # _CAPABILITIES. Filtering it out of `candidates` itself here,
-        # rather than only guarding the separate append below, closes
-        # BOTH the places this value gets trusted: the append two lines
-        # down, and the "if hint == sqlmap" branch inside the dispatch
-        # loop later in this function, which would otherwise still fire
-        # on the raw, unfiltered hint regardless of that guard.
-        if "sqlmap" in candidates and not (category == "sqli" or not category):
-            candidates = [h for h in candidates if h != "sqlmap"]
-        if category and category in _CAPABILITIES:
-            candidates.append(category)
-        # NOTE: "sqlmap" in candidates is trusted here ONLY as a fallback
-        # when the finding's own vulnerability_class didn't canonicalize
-        # to anything (category is None) -- never when it already
-        # resolved to something else. validation_hints is free-text the
-        # LLM writes, just like vulnerability_class, and just as prone to
-        # copying the worked example in the prompt (which always shows
-        # "validation_hints": ["sqlmap"] regardless of context) rather
-        # than genuinely reasoning about it. Found live: an idor finding,
-        # a business_logic finding, an xss finding, and several graphql
-        # findings all carried "sqlmap" in validation_hints despite none
-        # of them being SQL injection, flooding the analyst's plan picker
-        # with 7 near-identical "sql_injection_validation" buttons for a
-        # single exchange. Trusting the hint only when category is
-        # unresolved preserves the intended fallback (a finding the
-        # canonicalizer doesn't recognize, where the model's own hint is
-        # the best information available) without letting it override an
-        # already-successful, more authoritative categorization.
-        if category == "sqli" or (not category and "sqlmap" in candidates):
-            candidates.append("sql_injection_validation")
-        if category == "jwt":
-            candidates.append("jwt_validation")
-        if category == "xxe":
-            candidates.append("xxe_validation")
-        if category == "csrf":
-            candidates.append("csrf_validation")
-        if category == "file_upload":
-            candidates.append("file_upload_validation")
-        if category == "nosql":
-            candidates.append("nosql_validation")
-        if category == "command_injection":
-            candidates.append("command_injection_validation")
-        if category == "ssti":
-            candidates.append("ssti_validation")
-        if category == "open_redirect":
-            candidates.append("open_redirect_validation")
-        if category == "business_logic_enhanced":
-            candidates.append("workflow_replay_compare")
-        # Route by response evidence, not only by label: a captured GET whose
-        # response (or the finding's evidence body) holds an unmasked allowlisted
-        # credential-secret field also gets the exposure oracle, in addition to
-        # the plan its own class earns (r7: BOLA/BFLA-labelled findings on
-        # responses carrying other accounts' secrets reached cross_identity only).
-        if "api_security" not in candidates:
-            from harness.validators.api_security_exposure import exposure_evidence
-            if exposure_evidence(finding, exchange):
-                candidates.append("api_security")
-        for hint in candidates:
-            if hint == "sqlmap":
-                cap, requires, plane = "sql_injection_validation", True, "local_tool"
-            elif hint in _CAPABILITIES:
-                cap, requires = _CAPABILITIES[hint]
-                plane = "burp"
-            elif hint == "sql_injection_validation":
-                # The only genuine local_tool capability in this group --
-                # sqlmap is a real external binary, not a Burp executor.
-                cap, requires, plane = hint, True, "local_tool"
-            elif hint in ("jwt_validation", "xxe_validation", "csrf_validation", "file_upload_validation", "nosql_validation", "command_injection_validation", "ssti_validation", "open_redirect_validation"):
-                # These all have (or, for nosql_validation, are deliberately
-                # missing -- see HANDOVER.md 5f) a Burp executor, not a
-                # local_tool one -- must match the plane the category-based
-                # branch above already assigns for the same capabilities
-                # (_CAPABILITIES), or a plan reached via this literal-hint
-                # path instead gets an execution_plane Burp can never run,
-                # producing "Plan is not assigned to Burp." on click.
-                cap, requires, plane = hint, True, "burp"
-            else:
+        for hint in _plan_candidates(finding, category, exchange):
+            resolved = _hint_capability(hint)
+            if resolved is None:
                 continue
+            cap, requires, plane = resolved
             if polling and cap in POLLING_EXCLUDED_CAPABILITIES:
                 continue
             key = (finding.vulnerability_class, cap)
             if key in seen:
                 continue
             seen.add(key)
-            plans.append(TestPlan(
-                id=_plan_id(cap, finding, exchange),
-                capability=cap,
-                finding_class=finding.vulnerability_class,
-                category=category,
-                source_exchange_url=exchange.url,
-                mutation={"strategy": "validator-defined", "source": "captured-exchange"},
-                success_signals=["independent evidence supports the hypothesis"],
-                requires_approval=requires,
-                execution_plane=plane,
-                rationale=finding.suggested_test,
-                source_exchange_hash=exchange_fingerprint(exchange),
-                severity=finding.severity,
-                confidence=finding.confidence,
-            ))
+            plans.append(_test_plan(exchange, finding, category, cap, requires, plane))
     return plans
+
+
+def _plan_candidates(finding: Finding, category: str | None, exchange: HttpExchange) -> list[str]:
+    """The capability hints one finding earns, in dispatch order."""
+    candidates = list(finding.validation_hints or [])
+    # "sqlmap" is a tool name, not a category name, and is the ONLY hint value with its own
+    # direct dispatch (_hint_capability) -- unlike other hint values, which only do anything
+    # if they happen to match a real category key in _CAPABILITIES. Filtering it out of
+    # `candidates` itself here, rather than only guarding the separate append below, closes
+    # BOTH the places this value gets trusted: the append below, and the "sqlmap" branch of
+    # _hint_capability, which would otherwise still fire on the raw, unfiltered hint
+    # regardless of that guard.
+    if "sqlmap" in candidates and not (category == "sqli" or not category):
+        candidates = [h for h in candidates if h != "sqlmap"]
+    if category and category in _CAPABILITIES:
+        candidates.append(category)
+    # NOTE: "sqlmap" in candidates is trusted here ONLY as a fallback
+    # when the finding's own vulnerability_class didn't canonicalize
+    # to anything (category is None) -- never when it already
+    # resolved to something else. validation_hints is free-text the
+    # LLM writes, just like vulnerability_class, and just as prone to
+    # copying the worked example in the prompt (which always shows
+    # "validation_hints": ["sqlmap"] regardless of context) rather
+    # than genuinely reasoning about it. Found live: an idor finding,
+    # a business_logic finding, an xss finding, and several graphql
+    # findings all carried "sqlmap" in validation_hints despite none
+    # of them being SQL injection, flooding the analyst's plan picker
+    # with 7 near-identical "sql_injection_validation" buttons for a
+    # single exchange. Trusting the hint only when category is
+    # unresolved preserves the intended fallback (a finding the
+    # canonicalizer doesn't recognize, where the model's own hint is
+    # the best information available) without letting it override an
+    # already-successful, more authoritative categorization.
+    if category == "sqli" or (not category and "sqlmap" in candidates):
+        candidates.append("sql_injection_validation")
+    direct = _CATEGORY_DIRECT_CAPABILITY.get(category or "")
+    if direct:
+        candidates.append(direct)
+    # Route by response evidence, not only by label: a captured GET whose
+    # response (or the finding's evidence body) holds an unmasked allowlisted
+    # credential-secret field also gets the exposure oracle, in addition to
+    # the plan its own class earns (r7: BOLA/BFLA-labelled findings on
+    # responses carrying other accounts' secrets reached cross_identity only).
+    if "api_security" not in candidates:
+        from harness.validators.api_security_exposure import exposure_evidence
+        if exposure_evidence(finding, exchange):
+            candidates.append("api_security")
+    return candidates
+
+
+def _hint_capability(hint: str) -> tuple[str, bool, str] | None:
+    """(capability, requires_approval, execution_plane) for a hint, or None when it names none."""
+    if hint == "sqlmap":
+        return "sql_injection_validation", True, "local_tool"
+    if hint in _CAPABILITIES:
+        cap, requires = _CAPABILITIES[hint]
+        return cap, requires, "burp"
+    if hint == "sql_injection_validation":
+        # The only genuine local_tool capability in this group --
+        # sqlmap is a real external binary, not a Burp executor.
+        return hint, True, "local_tool"
+    if hint in _BURP_LITERAL_HINTS:
+        return hint, True, "burp"
+    return None
+
+
+def _test_plan(exchange: HttpExchange, finding: Finding, category: str | None,
+               cap: str, requires: bool, plane: str) -> TestPlan:
+    return TestPlan(
+        id=_plan_id(cap, finding, exchange),
+        capability=cap,
+        finding_class=finding.vulnerability_class,
+        category=category,
+        source_exchange_url=exchange.url,
+        mutation={"strategy": "validator-defined", "source": "captured-exchange"},
+        success_signals=["independent evidence supports the hypothesis"],
+        requires_approval=requires,
+        execution_plane=plane,
+        rationale=finding.suggested_test,
+        source_exchange_hash=exchange_fingerprint(exchange),
+        severity=finding.severity,
+        confidence=finding.confidence,
+    )

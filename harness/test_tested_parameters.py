@@ -22,6 +22,10 @@ from harness.validators.open_redirect_validator import OpenRedirectValidator
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test', 'shop.test'])

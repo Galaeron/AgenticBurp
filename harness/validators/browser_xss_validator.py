@@ -32,6 +32,8 @@ from __future__ import annotations
 from harness import scope_lock
 import logging
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from harness import global_throttle, guardrails
@@ -96,6 +98,21 @@ def _unmatched_signal(obs) -> tuple[str, str]:
         return ("a page error was raised, but no computed value was shown; check manually",
                 f"error {str(obs.page_errors[0])[:120]!r}")
     return "", ""
+
+
+@dataclass
+class _XssSweep:
+    """One validation's candidate sweep: the browser, the challenge, and what the
+    visits saw short of a confirmation."""
+    driver: Any
+    exchange: HttpExchange
+    a: int
+    b: int
+    expected: str
+    tested: Any
+    visit_kw: dict
+    errors: list[str] = field(default_factory=list)
+    signal: tuple[str, str, str] | None = None  # (url, note, detail) of the first candidate
 
 
 class BrowserXssValidator(Validator):
@@ -267,27 +284,9 @@ class BrowserXssValidator(Validator):
             # bound to it; any other input is not tested at all.
             only = (finding.parameter_name or "").strip()
             location = (finding.parameter_location or "").strip().lower()
-            if location == route_candidates.QUERY:
-                present = [k for k, _v in parse_qsl(urlsplit(exchange.url).query,
-                                                    keep_blank_values=True)]
-                reachable, why = only in present, "is not a query parameter of the replayed URL"
-            elif location == ROUTE:
-                # A route parameter lives in the replayed URL's fragment route.
-                reachable = bool(only) and fragment_route(urlsplit(exchange.url).fragment) is not None
-                why = "has no fragment route in the replayed URL"
-            elif location == SEGMENT:
-                reachable = bool(only) and only in route_candidates.segment_names(exchange.url)
-                why = "is not a path segment of the replayed URL's route"
-            elif location == PAGE:
-                reachable, why = bool(only), "is unnamed"
-            else:
-                reachable, why = False, "is not a query parameter of the replayed URL"
-            if not reachable:
-                return ValidationResult(
-                    validator=self.name, status="skipped", finding_class="xss",
-                    summary=(f"the {finding.parameter_location or 'unnamed'} parameter {only!r} "
-                             f"{why}, so it was not tested"),
-                    control_outcome=NAMED_PARAMETER_UNTESTED)
+            unreachable = self._xss_unreachable(finding, exchange, only, location)
+            if unreachable is not None:
+                return unreachable
         tested = tested_inputs(finding, [only] if only is not None else [])
 
         a, b, expected = _challenge()
@@ -304,55 +303,92 @@ class BrowserXssValidator(Validator):
                 validator=self.name, status="skipped", finding_class="xss",
                 summary=f"no candidate URL places a payload in {location or 'an'} input {only!r}",
                 control_outcome=NAMED_PARAMETER_UNTESTED)
-        errors: list[str] = []
-        signal: tuple[str, str, str] | None = None  # (url, note, detail) of the first candidate
         visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel,
                          run_context=rc)
                     if rc is not None else {})
+        sweep = _XssSweep(driver, exchange, a, b, expected, tested, visit_kw)
         for c in candidates:
-            url = c.url
-            if not self._host_allowed(route_candidates.origin_of(url)):
-                # Every candidate keeps the captured URL's origin; a mapped route's
-                # page is checked again all the same.
-                errors.append(f"{url[:120]}: out of scope")
-                continue
-            await global_throttle.acquire(self.run_context)
-            try:
-                # Drive the browser AS the captured identity (auth headers +
-                # cookies), so an AUTHENTICATED reflected-XSS sink is reachable.
-                obs = await driver.visit(url, wait_ms=self.wait_ms,
-                                         headers=exchange.request_headers, **visit_kw)
-            except Exception as e:  # boundary: a driver blowing up must not kill the whole pass
-                errors.append(f"{url[:120]}: {e.__class__.__name__}")
-                continue
-            if obs.load_error:
-                errors.append(f"{url[:120]}: {obs.load_error}")
-                continue
-            # An exact console message, or dialog message,
-            # equal to the computed product. A page that shows the payload's own
-            # text carries a*b, never the product, so it cannot match.
-            how = ("console" if any(str(m).strip() == expected for m in obs.console) else
-                   "dialog" if expected in _dialog_messages(obs) else "")
-            if how:
-                summary, evidence = self._executed(c, obs, how, expected, a, b)
-                confirmed = ValidationResult(
-                    validator=self.name, status="confirmed", finding_class="xss",
-                    confidence=0.95, summary=summary, evidence=evidence,
-                    raw_output=obs.all_text()[:800], tested_parameters=tested)
-                # Name the attack load, the captured URL's load and a
-                # benign-value control (two more loads, after execution only).
-                return await name_browser_proof(
-                    confirmed, validator=self, driver=driver, run_context=rc, attack_url=url,
-                    attack_obs=obs, captured_url=exchange.url, payload=c.payload,
-                    expected=expected, headers=exchange.request_headers, visit_kw=visit_kw,
-                    dialog_messages=_dialog_messages)
-            note, detail = _unmatched_signal(obs)
-            if note and signal is None:
-                signal = (url, note, detail)
+            confirmed = await self._xss_visit(sweep, c)
+            if confirmed is not None:
+                return confirmed
+        return self._xss_unconfirmed(sweep, candidates)
 
+    def _xss_unreachable(self, finding: Finding, exchange: HttpExchange, only: str,
+                         location: str) -> ValidationResult | None:
+        """The skipped result when the named input is not in the replayed URL, else None."""
+        if location == route_candidates.QUERY:
+            present = [k for k, _v in parse_qsl(urlsplit(exchange.url).query,
+                                                keep_blank_values=True)]
+            reachable, why = only in present, "is not a query parameter of the replayed URL"
+        elif location == ROUTE:
+            # A route parameter lives in the replayed URL's fragment route.
+            reachable = bool(only) and fragment_route(urlsplit(exchange.url).fragment) is not None
+            why = "has no fragment route in the replayed URL"
+        elif location == SEGMENT:
+            reachable = bool(only) and only in route_candidates.segment_names(exchange.url)
+            why = "is not a path segment of the replayed URL's route"
+        elif location == PAGE:
+            reachable, why = bool(only), "is unnamed"
+        else:
+            reachable, why = False, "is not a query parameter of the replayed URL"
+        if reachable:
+            return None
+        return ValidationResult(
+            validator=self.name, status="skipped", finding_class="xss",
+            summary=(f"the {finding.parameter_location or 'unnamed'} parameter {only!r} "
+                     f"{why}, so it was not tested"),
+            control_outcome=NAMED_PARAMETER_UNTESTED)
+
+    async def _xss_visit(self, sweep: _XssSweep, c: Candidate) -> ValidationResult | None:
+        """Load one candidate URL: the confirmed result when the payload executed,
+        else None (errors and the first signal kept on sweep)."""
+        url, expected = c.url, sweep.expected
+        if not self._host_allowed(route_candidates.origin_of(url)):
+            # Every candidate keeps the captured URL's origin; a mapped route's
+            # page is checked again all the same.
+            sweep.errors.append(f"{url[:120]}: out of scope")
+            return None
+        await global_throttle.acquire(self.run_context)
+        try:
+            # Drive the browser AS the captured identity (auth headers +
+            # cookies), so an AUTHENTICATED reflected-XSS sink is reachable.
+            obs = await sweep.driver.visit(url, wait_ms=self.wait_ms,
+                                           headers=sweep.exchange.request_headers, **sweep.visit_kw)
+        except Exception as e:  # boundary: a driver blowing up must not kill the whole pass
+            sweep.errors.append(f"{url[:120]}: {e.__class__.__name__}")
+            return None
+        if obs.load_error:
+            sweep.errors.append(f"{url[:120]}: {obs.load_error}")
+            return None
+        # An exact console message, or dialog message,
+        # equal to the computed product. A page that shows the payload's own
+        # text carries a*b, never the product, so it cannot match.
+        how = ("console" if any(str(m).strip() == expected for m in obs.console) else
+               "dialog" if expected in _dialog_messages(obs) else "")
+        if how:
+            summary, evidence = self._executed(c, obs, how, expected, sweep.a, sweep.b)
+            confirmed = ValidationResult(
+                validator=self.name, status="confirmed", finding_class="xss",
+                confidence=0.95, summary=summary, evidence=evidence,
+                raw_output=obs.all_text()[:800], tested_parameters=sweep.tested)
+            # Name the attack load, the captured URL's load and a
+            # benign-value control (two more loads, after execution only).
+            return await name_browser_proof(
+                confirmed, validator=self, driver=sweep.driver, run_context=self.run_context,
+                attack_url=url, attack_obs=obs, captured_url=sweep.exchange.url, payload=c.payload,
+                expected=expected, headers=sweep.exchange.request_headers, visit_kw=sweep.visit_kw,
+                dialog_messages=_dialog_messages)
+        note, detail = _unmatched_signal(obs)
+        if note and sweep.signal is None:
+            sweep.signal = (url, note, detail)
+        return None
+
+    def _xss_unconfirmed(self, sweep: _XssSweep, candidates: list[Candidate]) -> ValidationResult:
+        """No candidate confirmed: inconclusive on a signal, else not_confirmed (or error)."""
+        errors, expected = sweep.errors, sweep.expected
         n = len(candidates)
-        if signal is not None:
-            url, note, detail = signal
+        if sweep.signal is not None:
+            url, note, detail = sweep.signal
             return ValidationResult(
                 validator=self.name, status="inconclusive", finding_class="xss",
                 confidence=0.0,
@@ -369,4 +405,4 @@ class BrowserXssValidator(Validator):
             evidence=(f"Tried {n} candidate URL(s){route_candidates.kinds(candidates)}; neither "
                       f"the console nor a dialog showed the computed product {expected}."
                       + (f" Errors: {'; '.join(errors[:3])}" if errors else "")),
-            raw_output="", tested_parameters=tested if status == "not_confirmed" else ())
+            raw_output="", tested_parameters=sweep.tested if status == "not_confirmed" else ())

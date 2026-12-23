@@ -18,6 +18,10 @@ from harness.orchestrator_confirm import ConfirmMixin
 from harness.validators.base import Validator, ValidationResult
 from harness.testing_fixtures.fake_run import enclosed_case
 from harness.config_model import attach_settings
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])

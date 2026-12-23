@@ -36,8 +36,13 @@ from harness.validators.verbose_error_validator import VerboseErrorValidator
 from harness.chain_stage_patch import chain_patch
 from harness import orchestrator_chain_support as ocs
 from harness.validators import routing
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _O = "http://127.0.0.1:3000"
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _f(vc: str, agent: str = "", summary: str = "") -> Finding:

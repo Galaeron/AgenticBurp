@@ -769,89 +769,86 @@ def select_fast_path_agents(exchange: HttpExchange, available_agents: set[str]) 
         exchange: The HTTP exchange to analyze
         available_agents: Set of agent names that are available
     """
-    selected = set()
-    reasons = []
-    has_strong_signal = False
-    
-    # Strong signals (URL, query params, response body) - these are specific indicators
-    
-    # 1. Check URL patterns (strong signal)
-    url_agents = select_agents_by_url(exchange.url)
-    if url_agents:
-        selected.update(url_agents & available_agents)
-        reasons.append(f"URL pattern: {exchange.url}")
-        has_strong_signal = True
-    
-    # 2. Check query parameters (strong signal)
-    if exchange.url and '?' in exchange.url:
-        query_string = exchange.url.split('?', 1)[1].split('#', 1)[0]
-        query_agents = select_agents_by_query_params(query_string)
-        if query_agents:
-            selected.update(query_agents & available_agents)
-            reasons.append(f"Query params: {query_string[:50]}...")
-            has_strong_signal = True
-    
-    # 3. Check request headers (medium signal)
-    req_header_agents = select_agents_by_request_headers(exchange.request_headers)
-    if req_header_agents:
-        selected.update(req_header_agents & available_agents)
-        reasons.append(f"Request headers: {list(exchange.request_headers.keys())[:3]}...")
-        has_strong_signal = True  # Headers can be strong indicators (e.g., Content-Type)
-    
-    # 4. Check response headers (medium signal)
-    resp_header_agents = select_agents_by_response_headers(exchange.response_headers)
-    if resp_header_agents:
-        selected.update(resp_header_agents & available_agents)
-        reasons.append(f"Response headers: {list(exchange.response_headers.keys())[:3]}...")
-        has_strong_signal = True
-    
-    # 5. Check response body (strong signal - only if small)
-    if exchange.response_body and len(exchange.response_body) < 10000:
-        body_agents = select_agents_by_response_body(exchange.response_body)
-        if body_agents:
-            selected.update(body_agents & available_agents)
-            reasons.append("Response body patterns")
-            has_strong_signal = True
+    selected: set[str] = set()
+    reasons: list[str] = []
+    strong = _strong_signals(exchange)
+    has_strong_signal = bool(strong)
+    signals = strong + (_weak_signals(exchange) if has_strong_signal else [])
+    for agents, reason in signals:
+        selected.update(agents & available_agents)
+        reasons.append(reason)
 
-    # 6. Check for structural body anomalies -- negative money/quantity
-    # values in either body. Independent of the text-pattern checks
-    # above and of body size (a manipulated total is a strong signal
-    # regardless of how large the surrounding response is).
-    anomaly_agents = select_agents_by_body_anomalies(exchange.request_body, exchange.response_body)
-    if anomaly_agents:
-        selected.update(anomaly_agents & available_agents)
-        reasons.append("Body anomaly: negative money/quantity field")
-        has_strong_signal = True
-
-    # 7. Check for CSRF precondition -- state-changing method + cookie auth
-    csrf_agents = select_agents_by_csrf_signal(exchange.method, exchange.request_headers)
-    if csrf_agents:
-        selected.update(csrf_agents & available_agents)
-        reasons.append("State-changing request with cookie auth")
-        has_strong_signal = True
-
-    # If we have a strong signal, add method and status agents (weak signals)
-    # These expand the selection but don't provide confidence on their own
-    if has_strong_signal:
-        method_agents = select_agents_by_method(exchange.method)
-        if method_agents:
-            selected.update(method_agents & available_agents)
-            reasons.append(f"Method: {exchange.method}")
-        
-        status_agents = select_agents_by_status(exchange.response_status)
-        if status_agents:
-            selected.update(status_agents & available_agents)
-            reasons.append(f"Status: {exchange.response_status}")
-    
     # Return selected agents if we have a strong signal, otherwise use coordinator
     if selected and has_strong_signal:
         # Sort for deterministic output
         sorted_agents = sorted(selected)
         reason_str = f"Fast-path: {'; '.join(reasons[:3])}"
         return sorted_agents, reason_str
-    
+
     # Otherwise, fall back to coordinator
     return None, ""
+
+
+def _strong_signals(exchange: HttpExchange) -> list[tuple[set[str], str]]:
+    """(agents, reason) for each strong signal the exchange carries, in check order:
+    URL, query params, request and response headers, response body, body anomalies, CSRF."""
+    signals: list[tuple[set[str], str]] = []
+    # 1. URL patterns
+    url_agents = select_agents_by_url(exchange.url)
+    if url_agents:
+        signals.append((url_agents, f"URL pattern: {exchange.url}"))
+
+    # 2. Query parameters
+    if exchange.url and '?' in exchange.url:
+        query_string = exchange.url.split('?', 1)[1].split('#', 1)[0]
+        query_agents = select_agents_by_query_params(query_string)
+        if query_agents:
+            signals.append((query_agents, f"Query params: {query_string[:50]}..."))
+
+    # 3. Request headers (headers can be strong indicators, e.g. Content-Type)
+    req_header_agents = select_agents_by_request_headers(exchange.request_headers)
+    if req_header_agents:
+        signals.append((req_header_agents,
+                        f"Request headers: {list(exchange.request_headers.keys())[:3]}..."))
+
+    # 4. Response headers
+    resp_header_agents = select_agents_by_response_headers(exchange.response_headers)
+    if resp_header_agents:
+        signals.append((resp_header_agents,
+                        f"Response headers: {list(exchange.response_headers.keys())[:3]}..."))
+
+    # 5. Response body (only if small)
+    if exchange.response_body and len(exchange.response_body) < 10000:
+        body_agents = select_agents_by_response_body(exchange.response_body)
+        if body_agents:
+            signals.append((body_agents, "Response body patterns"))
+
+    # 6. Structural body anomalies -- negative money/quantity
+    # values in either body. Independent of the text-pattern checks
+    # above and of body size (a manipulated total is a strong signal
+    # regardless of how large the surrounding response is).
+    anomaly_agents = select_agents_by_body_anomalies(exchange.request_body, exchange.response_body)
+    if anomaly_agents:
+        signals.append((anomaly_agents, "Body anomaly: negative money/quantity field"))
+
+    # 7. CSRF precondition -- state-changing method + cookie auth
+    csrf_agents = select_agents_by_csrf_signal(exchange.method, exchange.request_headers)
+    if csrf_agents:
+        signals.append((csrf_agents, "State-changing request with cookie auth"))
+    return signals
+
+
+def _weak_signals(exchange: HttpExchange) -> list[tuple[set[str], str]]:
+    """Method and status agents: they expand a strong selection but give no
+    confidence on their own."""
+    signals: list[tuple[set[str], str]] = []
+    method_agents = select_agents_by_method(exchange.method)
+    if method_agents:
+        signals.append((method_agents, f"Method: {exchange.method}"))
+    status_agents = select_agents_by_status(exchange.response_status)
+    if status_agents:
+        signals.append((status_agents, f"Status: {exchange.response_status}"))
+    return signals
 # Confidence-Based Early Termination
 # =============================================================================
 

@@ -7,6 +7,7 @@
   const UI = window.HarnessUI;
   const { S, RENDER, h, $, kids, fmtTime, badge, statusBadge, kv, setStatus, ask, field, api, overview,
     ackTable, refusal, TIER, tierKey, tierBadge } = UI;
+  const UL = UI.unsafeLimits;
   const BASE = "/unsafe-agent/runs";
   const LIVE = new Set(["running", "cancelling"]);
   const U = S.unsafeAgent = { runId: "", run: null, pending: [], pendingKey: "", error: "", box: null };
@@ -28,19 +29,6 @@
   }
 
   // --- start form ------------------------------------------------------------
-  // Limits may only lower the caps the server reports: empty = the cap, above the cap or <= 0 is refused here
-  // and again by the server.
-  function limitsOf(inputs, caps) {
-    const out = {};
-    for (const [name, input] of Object.entries(inputs)) {
-      const raw = input.value.trim();
-      if (!raw) continue;
-      const v = Number(raw);
-      if (!Number.isFinite(v) || v <= 0 || v > caps[name]) throw new Error("limit " + name + " must be above 0 and at most " + caps[name]);
-      out[name] = v;
-    }
-    return out;
-  }
   function exchangesOf(text) {
     let data;
     try { data = JSON.parse(text); } catch (e) { throw new Error("pasted exchanges are not JSON: " + e.message); }
@@ -48,9 +36,10 @@
     if (!Array.isArray(data) || !data.length) throw new Error("paste a JSON list of captured exchanges");
     return data;
   }
-  function startCard(st, agent) {
+  // The run's limits start as the server's (`limits`, load()'s result); a value changed here
+  // overrides the server's for this run only, blank keeps the server's. No upper bound.
+  function startCard(st, agent, limits) {
     const ack = st.acknowledgement || {};
-    const caps = agent.limits || {};
     const scheme = h("select", {}, h("option", { value: "https", text: "https" }), h("option", { value: "http", text: "http" }));
     const target = h("input", { type: "text", value: targetUrl(ack.target, "https"), readonly: true, spellcheck: "false" });
     scheme.addEventListener("change", () => { target.value = targetUrl(ack.target, scheme.value); });
@@ -60,14 +49,21 @@
     const pasted = h("textarea", { placeholder: '[{"method": "GET", "url": "https://target/path", ...}]', spellcheck: "false" });
     const mode = h("select", {}, (agent.modes || ["single"]).map((m) => h("option", { value: m, text: m })));
     const model = h("input", { type: "text", placeholder: "server default (local models only)", spellcheck: "false" });
-    const inputs = {};
-    for (const [name, cap] of Object.entries(caps)) inputs[name] = h("input", { type: "number", min: 0, max: cap, placeholder: "cap " + cap });
+    let base = limits.block ? limits.block.limits : null;
+    const inputs = UL.inputsFor(base);
+    // New server limits (after Apply or Reload): the fields show them, or nothing without them.
+    const setLimits = (next) => {
+      base = next.block ? next.block.limits : null;
+      const fresh = UL.inputsFor(base);
+      for (const n of UL.NAMES) { inputs[n].value = fresh[n].value; inputs[n].setAttribute("placeholder", fresh[n].getAttribute("placeholder") || ""); }
+    };
     const msg = h("div");
     const start = h("button", { class: "btn primary", type: "button", text: "Start unsafe agent run", onclick: async () => {
       msg.replaceChildren();
       const body = { target_url: target.value, mode: mode.value };
       try {
-        body.limits = limitsOf(inputs, caps);
+        const own = UL.changedOf(inputs, base);
+        if (Object.keys(own).length) body.limits = own;
         if (source.value) body.capture_run_id = source.value; else body.exchanges = exchangesOf(pasted.value);
       } catch (e) { msg.replaceChildren(h("div", { class: "alert bad", text: e.message })); return; }
       if (model.value.trim()) body.model = model.value.trim();
@@ -80,7 +76,7 @@
         await RENDER.unsafe();
       } catch (e) { msg.replaceChildren(h("div", { class: "alert bad", text: refusal(e) })); }
     } });
-    return h("div", { class: "card" }, h("h2", { text: "Start an unsafe agent run" }),
+    const el = h("div", { class: "card" }, h("h2", { text: "Start an unsafe agent run" }),
       h("div", { class: "alert unsafe", text: "UNSAFE MODE: the agent sends traffic it chooses to the acknowledged target." }),
       ackTable(ack),
       h("div", { class: "grid" },
@@ -89,9 +85,10 @@
         field("Capture source", source, "An earlier unsafe agent run of this server, or exchanges you paste."),
         field("Mode", mode), field("Model", model)),
       field("Pasted exchanges (JSON list)", pasted),
-      h("h3", { text: "Limits (may only lower the server's caps; empty = the cap)" }),
+      h("h3", { text: "Limits for this run (the server's; a changed value overrides it for this run only, blank keeps the server's)" }),
       h("div", { class: "grid" }, Object.entries(inputs).map(([name, input]) => field(name, input))),
       h("div", { class: "row" }, start), msg);
+    return { el, setLimits };
   }
 
   // --- the run: status, approvals, controls ------------------------------------
@@ -114,19 +111,35 @@
     const pause = r.pause || null;
     return h("div", { class: "card" }, h("h2", {}, "Run " + r.run_id + " ", statusBadge(r.status), " ", badge("unsafe", "unsafe")),
       kv([["Target", r.target], ["Mode", r.mode], ["Model", r.model], ["Phase", r.phase ?? "—"],
-        ["Agent run ids", (r.agent_run_ids || []).join(", ") || "—"], ["Budgets (used / cap)", budgetsTable(r.budgets)],
+        ["Agent run ids", (r.agent_run_ids || []).join(", ") || "—"], ["Budgets (used / limit)", budgetsTable(r.budgets)],
         ["Pause cause", pause ? pause.cause + (pause.detail ? ": " + pause.detail : "") : "—"],
         r.pause_file ? ["Pause state file", r.pause_file] : null,
+        (r.limit_changes || []).length ? ["Server limit changes while running (this run keeps its own)", UL.changesTable(r.limit_changes)] : null,
         ["Pending approvals", r.pending_approvals ?? 0], ["Stop reason", r.stop_reason ?? "—"],
         r.error ? ["Error", r.error] : null, ["Started", fmtTime(r.started_at)], ["Finished", fmtTime(r.finished_at)]]),
       h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
+  }
+  // A lead proof's replay asks once before it sends writes (agent PROOF_AGENT, with the lead,
+  // the first write's method and URL, and how many writing sends it may make); every other
+  // request is the agent's own tool call.
+  const PROOF_AGENT = "harness:proof";
+  const isProof = (p) => p.agent === PROOF_AGENT;
+  const PROOF_KEYS = new Set(["lead_id", "method", "url", "sends"]);
+  function requestView(p) {
+    if (!isProof(p)) return h("div", {}, h("div", { class: "row" }, badge("Agent tool call", "")), kv(fields(p)));
+    return h("div", {}, h("div", { class: "row" }, badge("Harness proof replay", "unsafe")),
+      kv([["Lead", p.lead_id], ["Method", p.method], ["URL", p.url], ["Writing sends (at most)", p.sends],
+        ...fields(p).filter(([k]) => !PROOF_KEYS.has(k))]),
+      h("p", { class: "note", text: "The harness replays this lead to prove it; approving lets the replay send these "
+        + "writes to the target. Denied or unanswered, nothing is replayed and the lead stays a lead." }));
   }
   // Each pending request in full (every field the server sends), with its own Approve and Deny.
   function approvalsCard(pending) {
     const items = pending.map((p) => {
       const out = h("div");
       const answer = async (approved) => {
-        if (approved && !(await ask("Approve this request?", kv(fields(p))))) return;
+        const question = isProof(p) ? "Approve this harness proof replay (up to " + p.sends + " writing sends)?" : "Approve this request?";
+        if (approved && !(await ask(question, requestView(p)))) return;
         try {
           const r = await api("POST", path(U.runId, "approvals", p.request_id), { approved });
           // Outside the approvals list, which is redrawn without this request.
@@ -135,7 +148,7 @@
           await refresh();
         } catch (e) { out.replaceChildren(h("div", { class: "alert bad", text: refusal(e) })); }
       };
-      return h("div", { class: "role" }, kv(fields(p)),
+      return h("div", { class: "role" }, requestView(p),
         h("div", { class: "row" },
           h("button", { class: "btn primary", type: "button", text: "Approve", onclick: () => answer(true) }),
           h("button", { class: "btn danger", type: "button", text: "Deny", onclick: () => answer(false) })), out);
@@ -201,6 +214,17 @@
   }
   UI.refreshUnsafe = refresh;
 
+  // The bash and browser tools (overview unsafe_agent.shell_tools): on, or the first condition
+  // a run would find unmet. Read-only: they are turned on in config.local.yaml only.
+  function shellCard(st) {
+    if (!st || typeof st !== "object") return null;
+    return h("div", { class: "card" }, h("h2", {}, "Sandbox bash and browser tools ", badge(st.on ? "on" : "off", st.on ? "unsafe" : "")),
+      st.on ? h("p", { class: "note", text: "A run against " + st.target + " gets the bash and browser tools; a write in bash asks you first." })
+        : h("div", { class: "alert bad", text: "Off: " + (st.reason || "unknown") }),
+      h("p", { class: "note", text: "Checked for " + st.target + " now; each run checks again at its start and before every command. "
+        + "This page cannot turn them on." }));
+  }
+
   function runPicker(runs) {
     if (!runs.length) return null;
     const sel = h("select", {}, h("option", { value: "", text: "Choose a run" }),
@@ -226,7 +250,9 @@
       U.box = { status: h("div"), approvals: h("div"), answered: h("div"), controls };
       liveBox = [U.box.status, U.box.approvals, U.box.answered, controls.el];
     } else U.box = null;
-    view.replaceChildren(...kids(runPicker(runs), liveBox, startCard(st, agent)));
+    const limits = await UL.load();
+    const form = startCard(st, agent, limits);
+    view.replaceChildren(...kids(shellCard(agent.shell_tools), runPicker(runs), liveBox, UL.card(limits, form.setLimits), form.el));
     await refresh();
   };
 })();

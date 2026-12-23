@@ -28,6 +28,8 @@ from __future__ import annotations
 from harness import scope_lock
 
 import re
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit, parse_qsl
 
 import httpx
@@ -160,6 +162,23 @@ def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
     return out
 
 
+@dataclass
+class _RedirectSweep:
+    """One validation's sends over the redirect-shaped parameters."""
+    exchange: HttpExchange
+    method: str
+    headers: dict
+    tested: Any
+    candidate: str = ""  # sentinel reached Location, but no off-origin redirect
+    # Sends that got no response: a check that never reached the target is
+    # not a negative. The gate's refusal stops the remaining sends.
+    refused: str = ""
+    held: Any = None   # the guardrail the gate's refusal named
+    errors: list[str] = field(default_factory=list)
+    sends: int = 0
+    bypass_tried: int = 0   # allowlist-bypass shapes sent (an observed allowed target)
+
+
 class OpenRedirectValidator(Validator):
     name = "open_redirect"
     polling_excluded = True
@@ -270,82 +289,97 @@ class OpenRedirectValidator(Validator):
                             "request, so it was not tested",
                     control_outcome=NAMED_PARAMETER_UNTESTED)
             return self._skip("no redirect-shaped parameter to point off-origin")
-        tested = tested_inputs(finding, targets)
-        method = (exchange.method or "GET").upper()
-        headers = replay_headers(exchange)
-        candidate = ""  # sentinel reached Location, but no off-origin redirect
-        # Sends that got no response: a check that never reached the target is
-        # not a negative. The gate's refusal stops the remaining sends.
-        refused, errors, sends = "", [], 0
-        held = None   # G2b: the guardrail the gate's refusal named
-        bypass_tried = 0   # allowlist-bypass shapes sent (an observed allowed target)
+        sweep = _RedirectSweep(exchange, (exchange.method or "GET").upper(), replay_headers(exchange),
+                               tested_inputs(finding, targets))
         for loc, param in targets:
-            for shape, payload in self._attempts(exchange, method, loc, param):
-                if refused:
+            for shape, payload in self._attempts(exchange, sweep.method, loc, param):
+                if sweep.refused:
                     break
-                url, body = mutate(exchange, loc, param, payload)
-                sends += 1
-                bypass_tried += 1 if shape else 0
-                try:
-                    await global_throttle.acquire(self.run_context)
-                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
-                                                follow_redirects=False, verify=False) as client:
-                        resp = await client.request(method, url, headers=headers or None, content=body or None)
-                except SafetyGateBlocked as e:
-                    refused, held = e.decision.reason, guardrails.from_authorization(e.decision)
-                    continue
-                except httpx.HTTPError as e:
-                    errors.append(f"{param!r} = `{payload}`: {e.__class__.__name__}")
-                    continue
-                location = ""
-                try:
-                    location = resp.headers.get("location", "") or resp.headers.get("Location", "")
-                except AttributeError:
-                    location = ""
-                if not location:
-                    continue
-                # Confirm only a real redirect whose parsed destination host is the
-                # sentinel. A relative Location that merely contains the sentinel in
-                # its path, or a Location on a non-redirect status, stays a candidate.
-                is_redirect = resp.status_code in _REDIRECT_STATUSES
-                outcome = judge_redirect_response(resp.status_code, location, url)
-                if outcome == "confirmed":
-                    # Proof exchanges: the original request replayed (baseline) and
-                    # the same parameter set to an on-origin path (control).
-                    baseline = await self._proof_send(method, exchange.url, headers,
-                                                      exchange.request_body or "")
-                    control_url, control_body = mutate(exchange, loc, param, f"/{loc}-{param}")
-                    control = await self._proof_send(method, control_url, headers, control_body)
-                    # Rules out a redirect the parameter does not control: the on-origin
-                    # path must not reach the sentinel host. Unsent or redirecting, it names nothing.
-                    if control is not None and _redirects_to_sentinel(control, control_url):
-                        control = None
-                    bypass = (f" The parameter's allowlist accepted it: {shape}, so the check "
-                              f"matches the allowed URL as text, not the parsed host."
-                              if shape else "")
-                    return ValidationResult(
-                        self.name, "confirmed", "open_redirect", confidence=0.9,
-                        summary=f"Open redirect confirmed: the {loc} parameter {param!r} controls the "
-                                f"Location the server redirects to.",
-                        evidence=f"Set {param!r} to `{payload}`; the server responded with HTTP "
-                                 f"{resp.status_code}, a redirect to the off-origin sentinel host "
-                                 f"{_SENTINEL_HOST!r} (Location: {location}).{bypass}",
-                        tested_parameters=tested,
-                    ).with_artifacts(baseline=baseline, attack=resp, controls=[control])
-                if not candidate and outcome == "candidate":
-                    why = ("it stays on the target's own origin" if is_redirect
-                           else f"HTTP {resp.status_code} is not a redirect status")
-                    candidate = (f"Set {loc} param {param!r} to `{payload}`; the response carried "
-                                 f"Location: {location}, but {why}.")
-        if candidate:
+                confirmed = await self._redirect_try(sweep, loc, param, shape, payload)
+                if confirmed is not None:
+                    return confirmed
+        return self._redirect_unconfirmed(sweep, finding, targets, coverage)
+
+    async def _redirect_try(self, sweep: _RedirectSweep, loc: str, param: str, shape: str,
+                            payload: str) -> ValidationResult | None:
+        """Send one payload: the confirmed result on a redirect to the sentinel host,
+        else None (a candidate, a refusal or an error kept on sweep)."""
+        exchange, method = sweep.exchange, sweep.method
+        url, body = mutate(exchange, loc, param, payload)
+        sweep.sends += 1
+        sweep.bypass_tried += 1 if shape else 0
+        try:
+            await global_throttle.acquire(self.run_context)
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+                                        follow_redirects=False, verify=False) as client:
+                resp = await client.request(method, url, headers=sweep.headers or None, content=body or None)
+        except SafetyGateBlocked as e:
+            sweep.refused, sweep.held = e.decision.reason, guardrails.from_authorization(e.decision)
+            return None
+        except httpx.HTTPError as e:
+            sweep.errors.append(f"{param!r} = `{payload}`: {e.__class__.__name__}")
+            return None
+        location = ""
+        try:
+            location = resp.headers.get("location", "") or resp.headers.get("Location", "")
+        except AttributeError:
+            location = ""
+        if not location:
+            return None
+        # Confirm only a real redirect whose parsed destination host is the
+        # sentinel. A relative Location that merely contains the sentinel in
+        # its path, or a Location on a non-redirect status, stays a candidate.
+        is_redirect = resp.status_code in _REDIRECT_STATUSES
+        outcome = judge_redirect_response(resp.status_code, location, url)
+        if outcome == "confirmed":
+            return await self._redirect_confirmed(sweep, loc, param, shape, payload, resp, location)
+        if not sweep.candidate and outcome == "candidate":
+            why = ("it stays on the target's own origin" if is_redirect
+                   else f"HTTP {resp.status_code} is not a redirect status")
+            sweep.candidate = (f"Set {loc} param {param!r} to `{payload}`; the response carried "
+                               f"Location: {location}, but {why}.")
+        return None
+
+    async def _redirect_confirmed(self, sweep: _RedirectSweep, loc: str, param: str, shape: str,
+                                  payload: str, resp, location: str) -> ValidationResult:
+        """The confirmed result, with its proof exchanges: the original request
+        replayed (baseline) and the same parameter set to an on-origin path (control)."""
+        exchange, method, headers = sweep.exchange, sweep.method, sweep.headers
+        baseline = await self._proof_send(method, exchange.url, headers,
+                                          exchange.request_body or "")
+        control_url, control_body = mutate(exchange, loc, param, f"/{loc}-{param}")
+        control = await self._proof_send(method, control_url, headers, control_body)
+        # Rules out a redirect the parameter does not control: the on-origin
+        # path must not reach the sentinel host. Unsent or redirecting, it names nothing.
+        if control is not None and _redirects_to_sentinel(control, control_url):
+            control = None
+        bypass = (f" The parameter's allowlist accepted it: {shape}, so the check "
+                  f"matches the allowed URL as text, not the parsed host."
+                  if shape else "")
+        return ValidationResult(
+            self.name, "confirmed", "open_redirect", confidence=0.9,
+            summary=f"Open redirect confirmed: the {loc} parameter {param!r} controls the "
+                    f"Location the server redirects to.",
+            evidence=f"Set {param!r} to `{payload}`; the server responded with HTTP "
+                     f"{resp.status_code}, a redirect to the off-origin sentinel host "
+                     f"{_SENTINEL_HOST!r} (Location: {location}).{bypass}",
+            tested_parameters=sweep.tested,
+        ).with_artifacts(baseline=baseline, attack=resp, controls=[control])
+
+    def _redirect_unconfirmed(self, sweep: _RedirectSweep, finding: Finding, targets, coverage
+                              ) -> ValidationResult:
+        """No confirmation: a candidate, an incomplete check, or the negative."""
+        held = sweep.held
+        if sweep.candidate:
             return ValidationResult(
                 self.name, "inconclusive", "open_redirect", confidence=0.3,
                 summary="Open-redirect candidate (unconfirmed): the parameter reaches the Location "
                         "header, but no redirect to an off-origin host was observed"
                         + (f"; sends a guardrail ({held.code}) refused were not tested" if held else ""),
-                evidence=candidate + " A browser would not leave the site, so this is not proof of "
-                                     "an open redirect; check manually for another bypass.",
+                evidence=sweep.candidate + " A browser would not leave the site, so this is not proof of "
+                                           "an open redirect; check manually for another bypass.",
                 guardrail=held.to_dict() if held else None)
+        refused, errors, sends = sweep.refused, sweep.errors, sweep.sends
         unanswered = len(errors) + (1 if refused else 0)
         if unanswered:
             answered = sends - unanswered
@@ -364,8 +398,8 @@ class OpenRedirectValidator(Validator):
             summary="No off-origin redirect observed -- the redirect target is not attacker-controlled",
             evidence=f"Tried {len(targets)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in targets)}); no Location pointed at the sentinel host."
-                     + (f" {bypass_tried} allowlist-bypass shape(s), built from an allowed external "
+                     + (f" {sweep.bypass_tried} allowlist-bypass shape(s), built from an allowed external "
                         f"target the endpoint was seen redirecting to, were refused too."
-                        if bypass_tried else "")
+                        if sweep.bypass_tried else "")
                      + coverage_note(coverage, finding),
-            control_outcome=coverage, tested_parameters=tested)
+            control_outcome=coverage, tested_parameters=sweep.tested)

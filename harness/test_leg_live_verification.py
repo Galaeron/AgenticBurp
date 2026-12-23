@@ -43,12 +43,17 @@ from harness import driver_capture
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness.testing_fixtures.loopback_port import bind_browser_safe
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+from harness.testing_fixtures.fake_store import module_temp_store
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 _FIXTURE = (Path(__file__).resolve().parent.parent
             / "testing" / "leg-verification" / "vuln_fixture.py")
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _load_make_app():

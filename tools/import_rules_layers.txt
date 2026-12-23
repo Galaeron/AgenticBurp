@@ -112,6 +112,8 @@ harness.client_routes
 harness.confirmation_gate
 harness.data_maintenance
 harness.engagement
+harness.engagement_capture
+harness.engagement_review
 harness.engagement_policy
 harness.evidence_ledger
 harness.evidence_bundle
@@ -163,6 +165,7 @@ harness.feature_workflow
 harness.form_capture
 harness.missing_auth_probe
 harness.role_crawl
+harness.role_crawl_candidates
 harness.route_feed
 harness.scope_discovery
 harness.spa_navigation
@@ -223,6 +226,7 @@ harness.experiment*
 harness.instrumentation
 harness.issue_retest
 harness.issues
+harness.issues_header_policy
 harness.lead_proof
 harness.lead_tiers
 harness.leads

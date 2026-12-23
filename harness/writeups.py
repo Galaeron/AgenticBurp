@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 # Generic, uncontroversial, category-keyed remediation starting points.
@@ -298,56 +299,33 @@ def proof_bound(export: dict, proofs_by_case: dict | None) -> dict | None:
     return _proof_for(export, proofs_by_case or {})
 
 
+@dataclass(frozen=True)
+class _ProofScope:
+    """Which ledger rows one write-up reads: the case's refs, in one engagement and capture."""
+    refs: list[str]
+    engagement_id: str
+    captured_principal: str | None
+
+
 def _proof_facts(export: dict, proof: dict, *, engagement_id: str = "",
                  captured_principal: str | None = None) -> dict | None:
     """Everything a write-up may state, read from the proof and its artifacts.
     None when the attack exchange no longer resolves (then it is not proof-bound)."""
-    from harness import evidence_ledger, issues, store
+    from harness import issues
     from harness.leads import _redacted_request
     case = proof.get("case") or {}
     case_id, finding_ref = case.get("case_id") or "", case.get("finding_ref") or ""
-    refs = [r for r in dict.fromkeys([case_id, finding_ref]) if r]
-    sends = _executions(refs, engagement_id=engagement_id, captured_principal=captured_principal)
-    roles = {proof.get("attack_artifact_id"): _ATTACK}
-    if proof.get("baseline_artifact_id"):
-        roles[proof["baseline_artifact_id"]] = _BASELINE
-    for cid in proof.get("control_artifact_ids") or []:
-        roles[cid] = _CONTROL
-    conn = store._connect()
-    try:
-        legs: dict[str, list[dict]] = {_BASELINE: [], _ATTACK: [], _CONTROL: []}
-        for artifact_id, role in roles.items():
-            if artifact_id not in sends:
-                continue
-            data = sends[artifact_id][2]
-            req = _load_blob(data.get("request_blob") or "", conn)
-            resp = _load_blob(data.get("response_blob") or "", conn)
-            if not req or not resp or not req.get("url"):
-                continue
-            legs[role].append({"artifact_id": artifact_id, "request": req, "response": resp})
-    finally:
-        conn.close()
+    scope = _ProofScope(refs=[r for r in dict.fromkeys([case_id, finding_ref]) if r],
+                        engagement_id=engagement_id, captured_principal=captured_principal)
+    sends = _executions(scope.refs, engagement_id=engagement_id, captured_principal=captured_principal)
+    roles = _proof_roles(proof)
+    legs = _proof_legs(roles, sends)
     if not legs[_ATTACK]:
         return None
     attack = legs[_ATTACK][0]
     baseline = legs[_BASELINE][0] if legs[_BASELINE] else None
 
-    # Verdict text the proof itself recorded (observed_result) and the ledger's
-    # VALIDATION_DECISION evidence for the same case.
-    texts = [proof.get("observed_result") or ""]
-    for ref in refs:
-        for e in store.ledger_events_for(ref, engagement_id=engagement_id or None,
-                                         captured_principal=captured_principal):
-            if e.get("event_type") == "validation_decision":
-                texts.append(str((e.get("data") or {}).get("evidence") or ""))
-    def name(label: str) -> str:
-        return _name_captured(label, texts=texts, engagement_id=engagement_id,
-                              captured_principal=captured_principal) if label else ""
-    case_principal = name(case.get("principal_id") or "")
-    actor = name(_first(_ACTOR_PATTERNS, texts))
-    owner = name(_first(_OWNER_PATTERNS, texts)) or case_principal
-    if owner == actor:
-        owner = ""
+    actor, owner, case_principal = _proof_people(proof, case, scope)
     principals = {p for p in (actor, owner, case_principal) if p}
 
     attack_fields = _response_fields(attack["response"])
@@ -362,32 +340,14 @@ def _proof_facts(export: dict, proof: dict, *, engagement_id: str = "",
     attack_url = issues.redact_url(attack["request"]["url"])
     object_path = _path_of(attack_url)
     endpoint_family = export.get("endpoint_family") or object_path
-    instances = [_path_of(u) for u in export.get("affected_instances") or []]
-    endpoints = {(method, p) for p in (object_path, endpoint_family, *instances)}
-    for leg in legs[_BASELINE] + legs[_ATTACK] + legs[_CONTROL]:
-        endpoints.add(((leg["request"].get("method") or "GET").upper(),
-                       _path_of(issues.redact_url(leg["request"]["url"]))))
+    endpoints = _leg_endpoints(export, method, object_path, endpoint_family, legs)
     host = export.get("host") or ""
 
     controls = [{"status": c["response"].get("status"),
                  "principal": "unauthenticated" if not (c["request"].get("headers") or {}) else ""}
                 for c in legs[_CONTROL]]
 
-    # Reproduction recipe steps, each labelled with its proof role by matching
-    # the ledger execution it was built from (same ref, same order).
-    by_position = {(ref, i): roles.get(aid) for aid, (ref, i, _d) in sends.items()}
-    steps = []
-    for ref in refs:
-        try:
-            recipe = evidence_ledger.reproduction_recipe_persisted(
-                ref, engagement_id=engagement_id or None, captured_principal=captured_principal)
-        except Exception:  # boundary: write-up is a convenience; never break the export
-            continue
-        for i, step in enumerate(recipe.get("steps") or []):
-            if step.get("request"):
-                steps.append({**step, "role": by_position.get((ref, i)) or ""})
-        if steps:
-            break
+    steps = _proof_steps(scope, sends, roles)
     for step in steps:
         endpoints.add(((step.get("method") or "GET").upper(),
                        _path_of(issues.redact_url(str(step["request"])))))
@@ -413,6 +373,92 @@ def _proof_facts(export: dict, proof: dict, *, engagement_id: str = "",
         "response_raw": _render_response(attack["response"]),
         "steps": steps,
     }
+
+
+def _proof_roles(proof: dict) -> dict:
+    """artifact id -> its proof role (attack, baseline, control)."""
+    roles = {proof.get("attack_artifact_id"): _ATTACK}
+    if proof.get("baseline_artifact_id"):
+        roles[proof["baseline_artifact_id"]] = _BASELINE
+    for cid in proof.get("control_artifact_ids") or []:
+        roles[cid] = _CONTROL
+    return roles
+
+
+def _proof_legs(roles: dict, sends: dict) -> dict[str, list[dict]]:
+    """The proof's legs by role: each a resolved request and response from the ledger blobs."""
+    from harness import store
+    conn = store._connect()
+    try:
+        legs: dict[str, list[dict]] = {_BASELINE: [], _ATTACK: [], _CONTROL: []}
+        for artifact_id, role in roles.items():
+            if artifact_id not in sends:
+                continue
+            data = sends[artifact_id][2]
+            req = _load_blob(data.get("request_blob") or "", conn)
+            resp = _load_blob(data.get("response_blob") or "", conn)
+            if not req or not resp or not req.get("url"):
+                continue
+            legs[role].append({"artifact_id": artifact_id, "request": req, "response": resp})
+    finally:
+        conn.close()
+    return legs
+
+
+def _proof_people(proof: dict, case: dict, scope: _ProofScope) -> tuple[str, str, str]:
+    """(actor, owner, case principal), each named from the captured identities."""
+    from harness import store
+    # Verdict text the proof itself recorded (observed_result) and the ledger's
+    # VALIDATION_DECISION evidence for the same case.
+    texts = [proof.get("observed_result") or ""]
+    for ref in scope.refs:
+        for e in store.ledger_events_for(ref, engagement_id=scope.engagement_id or None,
+                                         captured_principal=scope.captured_principal):
+            if e.get("event_type") == "validation_decision":
+                texts.append(str((e.get("data") or {}).get("evidence") or ""))
+
+    def name(label: str) -> str:
+        return _name_captured(label, texts=texts, engagement_id=scope.engagement_id,
+                              captured_principal=scope.captured_principal) if label else ""
+    case_principal = name(case.get("principal_id") or "")
+    actor = name(_first(_ACTOR_PATTERNS, texts))
+    owner = name(_first(_OWNER_PATTERNS, texts)) or case_principal
+    if owner == actor:
+        owner = ""
+    return actor, owner, case_principal
+
+
+def _leg_endpoints(export: dict, method: str, object_path: str, endpoint_family: str,
+                   legs: dict[str, list[dict]]) -> set[tuple[str, str]]:
+    """(method, path) of the object, its family, the affected instances and every leg."""
+    from harness import issues
+    instances = [_path_of(u) for u in export.get("affected_instances") or []]
+    endpoints = {(method, p) for p in (object_path, endpoint_family, *instances)}
+    for leg in legs[_BASELINE] + legs[_ATTACK] + legs[_CONTROL]:
+        endpoints.add(((leg["request"].get("method") or "GET").upper(),
+                       _path_of(issues.redact_url(leg["request"]["url"]))))
+    return endpoints
+
+
+def _proof_steps(scope: _ProofScope, sends: dict, roles: dict) -> list[dict]:
+    """Reproduction recipe steps, each labelled with its proof role by matching
+    the ledger execution it was built from (same ref, same order)."""
+    from harness import evidence_ledger
+    by_position = {(ref, i): roles.get(aid) for aid, (ref, i, _d) in sends.items()}
+    steps: list[dict] = []
+    for ref in scope.refs:
+        try:
+            recipe = evidence_ledger.reproduction_recipe_persisted(
+                ref, engagement_id=scope.engagement_id or None,
+                captured_principal=scope.captured_principal)
+        except Exception:  # boundary: write-up is a convenience; never break the export
+            continue
+        for i, step in enumerate(recipe.get("steps") or []):
+            if step.get("request"):
+                steps.append({**step, "role": by_position.get((ref, i)) or ""})
+        if steps:
+            break
+    return steps
 
 
 # --------------------------------------------------------------------------- #

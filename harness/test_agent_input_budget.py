@@ -31,6 +31,10 @@ from harness.agents.info_disclosure_agent import InfoDisclosureAgent
 from harness.agents.web_cache_poisoning_agent import WebCachePoisoningAgent
 from harness.agents.xss_agent import XssAgent
 from harness.models import HttpExchange
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 MAX_BODY_CHARS = 6000
 BODY_LEN = 9984                      # the 9,984-character capture from the E8 measurement

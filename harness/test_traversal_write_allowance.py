@@ -25,6 +25,10 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators import path_traversal_validator as ptv
 from harness.validators.path_traversal_validator import PathTraversalValidator
+from harness.testing_fixtures.fake_store import module_temp_store
+
+# Tests here reach the store (ledger events, proof blobs) without a temp_store of their own.
+setUpModule, tearDownModule = module_temp_store()
 
 HOST = "t.test"
 INPUTS = ("file", "doc", "path", "template")      # four file-shaped inputs + the path segment

@@ -56,6 +56,7 @@ from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_review_overlap import _SlowModel, _config, _install
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.polling import await_until
 
 ITEMS = 24                # distinct JSON objects: each is its own review
 PAGES = 6                 # one identical page under six paths: one review, five grouped
@@ -135,11 +136,20 @@ class _Model(_SlowModel):
 # ---------------------------------------------------------------- one engagement
 class _Run:
     """One investigate_engagement over the app, its worklist sweep a stand-in that
-    runs `steps`: ("model", n) makes n model calls of its own; ("send", seconds) sends
-    requests for that long; ("send", seconds, every) also makes a model call every
-    `every` seconds (a model kept busy). With `until_reviewed`, a send step ends a
-    second after that many captures were analyzed (the sweep outlasts the review on
-    any machine). Returns (result, facts)."""
+    runs `steps`:
+    - ("model", n): n model calls of its own;
+    - ("send", seconds): sends requests for that long;
+    - ("busy_send", seconds): sends for that long while the sweep's model calls run back
+      to back, each begun before the event loop turns (the model is never idle, on any
+      machine);
+    - ("send_until_review",): sends until the idle review has analyzed a capture it began
+      after the step began, so the model work after it lands while the review is running
+      however loaded the machine;
+    - ("hold_model",): keeps one sweep model call in flight until the review has found
+      the model busy (facts["busy_checks"] counts those findings).
+    The last two give up after LONG_WINDOW seconds (facts["review_waits_timed_out"]).
+    With `until_reviewed`, a send step ends a second after that many captures were
+    analyzed (the sweep outlasts the review on any machine). Returns (result, facts)."""
 
     def __init__(self, engagement: dict, steps, *, cancel_after: float | None = None,
                  cancel_on_first_analysis: float | None = None,
@@ -185,9 +195,11 @@ class _Run:
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], config=cfg,
                                gate_config={"active_enabled": True})
-        facts: dict = {"sweep": None, "analyzed": [], "leftover_tasks": None, "sweeps": 0}
+        facts: dict = {"sweep": None, "analyzed": [], "leftover_tasks": None, "sweeps": 0,
+                       "review_waits_timed_out": 0, "busy_checks": 0}
         real_analyze = orch.analyze
         first_analysis = asyncio.Event()
+        background_analysis = asyncio.Event()   # set by each idle-review analysis
 
         async def analyze(ex, *args, **kwargs):
             background = model_activity.current_owner() is not None
@@ -195,6 +207,8 @@ class _Run:
             resp = await real_analyze(ex, *args, **kwargs)
             facts["analyzed"].append((ex.url, started, time.monotonic(), background))
             first_analysis.set()
+            if background:
+                background_analysis.set()
             return resp
 
         orch.analyze = analyze
@@ -225,8 +239,54 @@ class _Run:
                     for _ in range(step[1]):
                         await self.model.chat_json("m", "sys", "the sweep's own call")
                     continue
-                seconds, every = step[1], (step[2] if len(step) > 2 else None)
-                begun = last_call = time.monotonic()
+                if step[0] == "busy_send":
+                    stop_calls = asyncio.Event()
+
+                    async def back_to_back():
+                        while not stop_calls.is_set():
+                            await self.model.chat_json("m", "sys", "the sweep's own call")
+                    caller = asyncio.create_task(back_to_back())
+                    await asyncio.sleep(0)   # its first call is in flight before any send
+                    begun = time.monotonic()
+                    while time.monotonic() - begun < step[1]:
+                        await transport.send("GET", f"{app.base}{WORK_PREFIX}{sent}",
+                                             capability="engagement_execute")
+                        sent += 1
+                        await asyncio.sleep(0.01)
+                    stop_calls.set()
+                    await caller
+                    continue
+                if step[0] == "hold_model":
+                    seen, begun = facts["busy_checks"], time.monotonic()
+                    with model_activity.ACTIVITY.call():   # the sweep's call, in flight
+                        while facts["busy_checks"] == seen:
+                            if time.monotonic() - begun > LONG_WINDOW:
+                                facts["review_waits_timed_out"] += 1
+                                break
+                            await asyncio.sleep(0.01)
+                        self.model.owned.append((begun, time.monotonic(), False))
+                    continue
+                if step[0] == "send_until_review":
+                    begun = time.monotonic()
+
+                    def resumed(begun=begun):   # an analysis the review began after `begun`
+                        return any(bg and started >= begun
+                                   for _, started, _, bg in facts["analyzed"])
+                    while not resumed():
+                        background_analysis.clear()
+                        if time.monotonic() - begun > LONG_WINDOW:
+                            facts["review_waits_timed_out"] += 1
+                            break
+                        await transport.send("GET", f"{app.base}{WORK_PREFIX}{sent}",
+                                             capability="engagement_execute")
+                        sent += 1
+                        try:   # wakes the moment the review analyzes a capture
+                            await asyncio.wait_for(background_analysis.wait(), 0.01)
+                        except TimeoutError:
+                            pass
+                    continue
+                seconds = step[1]
+                begun = time.monotonic()
                 done_at = None
                 while time.monotonic() - begun < seconds:
                     if (self.until_reviewed is not None and done_at is None
@@ -237,9 +297,6 @@ class _Run:
                     await transport.send("GET", f"{app.base}{WORK_PREFIX}{sent}",
                                          capability="engagement_execute")
                     sent += 1
-                    if every and time.monotonic() - last_call >= every:
-                        await self.model.chat_json("m", "sys", "the sweep's own call")
-                        last_call = time.monotonic()
                     await asyncio.sleep(0.01)
             facts["sweep"] = (started, time.monotonic(), sent)
             return []
@@ -286,7 +343,16 @@ class _Run:
             finally:
                 await rc.aclose()
 
+        real_should_stop = run_queue.IdleReview._should_stop
+
+        def should_stop(review):   # unchanged; counts each time it finds the model busy
+            stopped = real_should_stop(review)
+            if stopped == run_queue.MODEL_BUSY:
+                facts["busy_checks"] += 1
+            return stopped
+
         patches = [patch.object(engagement_builder, "build_engagement", new=build),
+                   patch.object(run_queue.IdleReview, "_should_stop", new=should_stop),
                    patch.object(worklist_investigator, "investigate_worklist", new=sweep),
                    patch.object(coverage_tracker, "build_coverage_driven",
                                 new=AsyncMock(return_value={})),
@@ -391,8 +457,9 @@ class IdleReviewCallerTest(unittest.TestCase):
 
 class IdleReviewBusyModelCallerTest(unittest.TestCase):
     def test_negative_control_a_busy_model_gets_no_extra_work(self):
-        # The sweep calls the model every 0.1 s: it is never idle for 0.3 s.
-        result, facts = _Run(dict(IDLE), [("model", 1), ("send", 2.0, 0.1)]).run()
+        # The sweep's model calls run back to back while it sends: the model is never
+        # idle, so however slow the machine the review never finds 0.3 s of quiet.
+        result, facts = _Run(dict(IDLE), [("model", 1), ("busy_send", 2.0)]).run()
         _, sweep_end, _ = facts["sweep"]
         own = [c for c in facts["model_calls"] if not c[2] and c[0] < sweep_end]
         self.assertGreater(len(own), 10, "the sweep kept the model busy")
@@ -406,13 +473,18 @@ class IdleReviewBusyModelCallerTest(unittest.TestCase):
 
     def test_the_review_pauses_while_the_sweep_uses_the_model_again(self):
         # The sweep's model work comes back mid-way: the review stops before its next
-        # capture, lets the sweep's calls through, and resumes once idle again.
-        steps = [("model", 2), ("send", 0.8), ("model", 4), ("send", 0.6), ("model", 4),
-                 ("send", LONG_WINDOW)]
+        # capture, lets the sweep's calls through, and resumes once idle again. Each
+        # time the model work comes once the review is running (it has analyzed a
+        # capture it began in this step), not after a fixed time a loaded machine
+        # overruns, and a call stays in flight until the review has seen it.
+        steps = [("model", 2), ("send_until_review",), ("hold_model",), ("model", 2),
+                 ("send_until_review",), ("hold_model",), ("model", 2), ("send", LONG_WINDOW)]
         result, facts = _Run(dict(IDLE), steps, until_reviewed=REVIEWS).run()
+        self.assertEqual(facts["review_waits_timed_out"], 0,
+                         "the review ran beside the sweep and saw its calls")
         report = result["crawl_loop"]["idle_review"]
-        self.assertGreaterEqual(report["pauses"], 1)
-        self.assertGreaterEqual(report["calls"], 2)
+        self.assertGreaterEqual(report["pauses"], 2, "one pause per burst of the sweep's calls")
+        self.assertGreaterEqual(report["calls"], 3)
         own = [(s, e) for s, e, background in facts["model_calls"] if not background]
         for _, started, _, background in facts["analyzed"]:
             if not background:
@@ -579,7 +651,7 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.15)
         self.assertEqual(fake.calls, 0, "nothing while another call is in flight")
         activity.end(foreground)
-        await asyncio.sleep(0.25)
+        await await_until(lambda: len(fake.done) == 3)
         self.assertEqual(fake.done, [0, 1, 2])
         await idle.drain()
         self.assertEqual(idle.stopped_by, run_queue.REVIEW_PHASE)
@@ -596,10 +668,13 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
 
         fake = _FakeReview(5, on_capture=on_capture)
         idle = self._review(fake, activity).start()
-        await asyncio.sleep(0.25)
-        self.assertEqual(fake.done, [0, 1], "stopped before the next capture")
+        await await_until(lambda: len(fake.done) >= 2)
+        # The fake asks should_stop right after on_capture, with no await between: by
+        # the time the second capture is recorded, the review has already decided.
+        self.assertEqual((fake.done, fake.left), ([0, 1], [2, 3, 4]),
+                         "stopped before the next capture")
         activity.end(state["foreground"])
-        await asyncio.sleep(0.3)
+        await await_until(lambda: len(fake.done) == 5)
         self.assertEqual(fake.done, [0, 1, 2, 3, 4])
         await idle.drain()
         self.assertGreaterEqual(idle.pauses, 1)
@@ -617,7 +692,7 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
 
         fake = _FakeReview(4, on_capture=on_capture)
         idle = self._review(fake, activity).start()
-        await asyncio.sleep(0.4)
+        await await_until(lambda: len(fake.done) == 4)
         await idle.drain()
         self.assertEqual(fake.done, [0, 1, 2, 3])
         self.assertEqual(idle.pauses, 0)
@@ -626,14 +701,12 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_limit_and_the_review_seconds_bound_it(self):
         activity = ModelActivity()
         limited = self._review(_FakeReview(10), activity, max_reviews=3).start()
-        await asyncio.sleep(0.4)
-        self.assertTrue(limited._task.done())
+        self.assertTrue(await await_until(limited._task.done))
         await limited.drain()
         self.assertEqual((limited.reviewed, limited.stopped_by), (3, run_queue.LIMIT))
 
         timed = self._review(_FakeReview(100), activity, review_seconds=0.2).start()
-        await asyncio.sleep(0.6)
-        self.assertTrue(timed._task.done())
+        self.assertTrue(await await_until(timed._task.done))
         await timed.drain()
         self.assertEqual(timed.stopped_by, run_queue.TIME_BUDGET)
         self.assertLess(timed.reviewed, 20)
@@ -643,8 +716,8 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         activity = ModelActivity()
         fake = _FakeReview(3, seconds=5.0)   # one analysis outlasts the deadline
         idle = self._review(fake, activity, deadline=time.monotonic() + 0.3).start()
-        await asyncio.sleep(0.6)
-        self.assertTrue(idle._task.done())
+        # Done well before the 5 s analysis could end on its own.
+        self.assertTrue(await await_until(idle._task.done, timeout=3.0))
         await idle.drain()
         self.assertEqual(idle.stopped_by, run_queue.TIME_BUDGET)
         self.assertEqual(fake.done, [])
@@ -653,7 +726,9 @@ class IdleReviewUnitTests(unittest.IsolatedAsyncioTestCase):
         activity = ModelActivity()
         fake = _FakeReview(3, seconds=0.2)
         idle = self._review(fake, activity).start()
-        await asyncio.sleep(0.12)   # the first capture is in flight
+        # The first capture is in flight: taken off the list, not yet done.
+        self.assertTrue(await await_until(lambda: fake.left == [1, 2]))
+        self.assertEqual(fake.done, [])
         await idle.drain()
         self.assertEqual(fake.done, [0])
         self.assertEqual(idle.stopped_by, run_queue.REVIEW_PHASE)

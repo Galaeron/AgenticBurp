@@ -83,8 +83,8 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # Served path -> (file in UI_DIR, media type). server_app._PUBLIC_READS lists these paths.
 # The scripts load in this order (index.html): app.js defines the shared helpers, each
 # view file adds its tab, boot.js starts the page.
-UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "unsafe_agent.js",
-              "boot.js")
+UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "unsafe_limits.js",
+              "unsafe_agent.js", "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),
     **{f"/ui/{name}": (name, "text/javascript; charset=utf-8") for name in UI_SCRIPTS},
@@ -381,21 +381,32 @@ def unsafe_mode_view(settings: Any) -> dict:
 
 
 def unsafe_agent_view(srv: Any, unsafe: dict) -> dict:
-    """What the Unsafe agent page needs beside the /unsafe-agent routes: the caps a
-    start's limits may lower (each at most this, above 0), and the server's unsafe
-    agent runs (id, status, target, times; listed only while unsafe mode is available,
-    as every /unsafe-agent route refuses otherwise)."""
+    """What the Unsafe agent page needs beside the /unsafe-agent routes and GET /settings
+    (which carries the limits): the modes and the server's unsafe agent runs (id, status,
+    target, times; listed only while unsafe mode is available, as every /unsafe-agent
+    route refuses otherwise)."""
     from harness import server_routes_unsafe_agent as agent_routes
-    from harness.unsafe_agent.gates import Limits
-    caps = Limits()
     runs = []
     if unsafe.get("available"):
         held = agent_routes.runs_of(srv).values()
         runs = [{"run_id": r.run_id, "status": r.status, "target": r.target_url, "mode": r.mode,
                  "started_at": r.started_at, "finished_at": r.finished_at}
                 for r in sorted(held, key=lambda r: r.started_at, reverse=True)]
-    return {"limits": {name: getattr(caps, name) for name in agent_routes.LIMIT_NAMES},
-            "modes": ["single", "wave", "parallel"], "runs": runs}
+    return {"modes": ["single", "wave", "parallel"], "runs": runs}
+
+
+def shell_tools_view(srv: Any, unsafe: dict) -> dict | None:
+    """The unsafe agent's bash and browser tools for a run against the acknowledged target
+    now (shell.status: on, or the first unmet condition), None while unsafe mode is not
+    available. A bare acknowledged host is checked as plain http, the only scheme the tools
+    take. Read-only; it may ask Docker, so the route calls it off the event loop."""
+    from harness.unsafe_agent import shell
+    if not unsafe.get("available"):
+        return None
+    target = str((unsafe.get("acknowledgement") or {}).get("target") or "")
+    if target and not re.match(r"(?i)^https?://", target):
+        target = f"http://{target}/"
+    return shell.status(srv.loaded_config, target)
 
 
 class UnsafeRunIndex:
@@ -647,14 +658,23 @@ def _route_summary(route: APIRoute) -> str:
 
 
 def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
-    """The web UI routes, bound to the HarnessServer `srv`, added to `router`."""
+    """The web UI routes, bound to the HarnessServer `srv`, added to `router`, in this order:
+    the static files, the overview, the run views, the run's reports, artifacts and events,
+    the roster and route catalogue, and the per-profile run start."""
     router = APIRouter() if router is None else router
     ensure_event_tap()
-    run_records = RunRecords()
-    unsafe_index = UnsafeRunIndex()
-    profile_orchestrators: dict[str, Any] = {}
     run_profiles: dict[str, str] = {}   # job_id -> operating profile of a per-run-profile job
+    _add_static_routes(router)
+    _add_overview_route(srv, router)
+    _add_run_routes(srv, router, RunRecords(), UnsafeRunIndex(), run_profiles)
+    _add_run_output_routes(srv, router)
+    _add_roster_routes(srv, router)
+    _add_profile_run_route(srv, router, run_profiles)
+    return router
 
+
+def _add_static_routes(router: APIRouter) -> None:
+    """The page's files (UI_FILES), public and outside the schema."""
     def _static(path: str):
         filename, media_type = UI_FILES[path]
 
@@ -671,9 +691,17 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
     for ui_path in UI_FILES:
         router.add_api_route(ui_path, _static(ui_path), methods=["GET"], include_in_schema=False)
 
+
+def _add_overview_route(srv: Any, router: APIRouter) -> None:
     @router.get("/ui/api/overview")
     async def ui_overview(authorization: str | None = Header(default=None)):
-        """Scope, the operating profiles, run limits and the live master switch."""
+        """Scope, the operating profiles, run limits and the live master switch.
+
+        `unsafe_agent.shell_tools` (null while unsafe mode is not available): whether a run
+        against the acknowledged target would get the bash and browser tools now, {on, setting,
+        target, reason}, `reason` being the first unmet condition a run checks (setting off,
+        no live egress proof record, an https target, Docker down, an image not built).
+        Read-only."""
         srv._require_read_auth(authorization)
         fields = InvestigateRequest.model_fields
         unsafe = unsafe_mode_view(srv.settings)
@@ -690,9 +718,14 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                            "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
             # Read-only: no UI route can turn the switch on or change the acknowledgement.
             "unsafe_mode": unsafe,
-            "unsafe_agent": unsafe_agent_view(srv, unsafe),
+            "unsafe_agent": {**unsafe_agent_view(srv, unsafe),
+                             "shell_tools": await asyncio.to_thread(shell_tools_view, srv, unsafe)},
         }
 
+
+def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe_index: UnsafeRunIndex,
+                    run_profiles: dict[str, str]) -> None:
+    """The run manager list, one run, and its findings."""
     @router.get("/ui/api/runs")
     async def ui_runs(authorization: str | None = Header(default=None)):
         """The run manager: every investigation job, running and finished, newest first,
@@ -762,6 +795,9 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                 "findings": security.sanitize_data(rows), "explored_leads": security.sanitize_data(leads),
                 "tested_clean": security.sanitize_data(clean)}
 
+
+def _add_run_output_routes(srv: Any, router: APIRouter) -> None:
+    """A run's reports, the files it wrote and its event log."""
     @router.get("/ui/api/runs/{job_id}/reports")
     async def ui_run_reports(job_id: str, authorization: str | None = Header(default=None)):
         """The report outputs for this run and the existing route that serves each one."""
@@ -802,6 +838,9 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         srv._require_read_auth(authorization)
         return EVENT_LOG.since(job_id, since, limit)
 
+
+def _add_roster_routes(srv: Any, router: APIRouter) -> None:
+    """The agent roster and the API route catalogue."""
     @router.get("/ui/api/agents")
     async def ui_agents(authorization: str | None = Header(default=None)):
         """The agent roster (name, model, specialty) and each agent's last activity."""
@@ -839,6 +878,12 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         rows.sort(key=lambda r: (r["path"], r["method"]))
         return {"routes": rows}
 
+
+def _add_profile_run_route(srv: Any, router: APIRouter, run_profiles: dict[str, str]) -> None:
+    """Start an investigation under another operating profile; each profile's orchestrator
+    is built once, on first use, and kept for this router."""
+    profile_orchestrators: dict[str, Any] = {}
+
     @router.post(PROFILE_RUN_PATH, dependencies=_ACTIVE_TRAFFIC)
     async def ui_profile_investigate(host: str, req: ProfileRunRequest,
                                      authorization: str | None = Header(default=None)):
@@ -871,5 +916,3 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         run_profiles[reply["job_id"]] = name
         reply["profile"] = name
         return reply
-
-    return router

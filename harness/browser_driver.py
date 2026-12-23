@@ -49,7 +49,7 @@ import html
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Callable, Protocol, TYPE_CHECKING, runtime_checkable
+from typing import Any, Callable, Protocol, TYPE_CHECKING, runtime_checkable
 from urllib.parse import urljoin, urlsplit
 
 from harness.run_context import ScopePolicy
@@ -444,60 +444,22 @@ class PlaywrightDriver:
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
                                  label="browser_driver", obs=obs, run_context=run_context)
+        call = _Visit(obs=obs, router=router, url=url, wait_ms=wait_ms, cancel=cancel,
+                      observe_marker=observe_marker, timeout_ms=self.launch_timeout_ms,
+                      clicks=clicks)
         try:
             async with async_playwright() as p:
-                # Connect to a containerised browser over CDP, or launch locally.
-                # We only ever close what we opened: for a connected (shared)
-                # browser that means the context, never the remote process.
-                connected = bool(self.cdp_endpoint)
-                if connected:
-                    browser = await p.chromium.connect_over_cdp(
-                        self.cdp_endpoint, timeout=self.launch_timeout_ms)
-                else:
-                    browser = await p.chromium.launch(headless=True,
-                                                      args=await router.launch_args())
+                browser = await self._open_browser(p, router)
                 context = None
                 try:
                     # Service-worker fetches bypass Playwright route interception.
                     context = await browser.new_context(service_workers="block")
                     await router.install(context)
-
-                    async def deny_websocket(socket):
-                        obs.blocked_requests.append('WebSocket denied by browser proof policy')
-                        await socket.close()
                     # Install before page creation; HTTP routing does not cover WebSockets.
-                    await context.route_web_socket('**/*', deny_websocket)
+                    await context.route_web_socket('**/*', call.deny_websocket)
                     page = await context.new_page()
-
-                    async def _on_dialog(dialog):
-                        obs.dialogs.append(f"{dialog.type}:{dialog.message}")
-                        try:
-                            await dialog.dismiss()
-                        except Exception:  # boundary: cleanup
-                            pass
-
-                    page.on("dialog", lambda d: asyncio.create_task(_on_dialog(d)))
-                    def on_console(msg):
-                        obs.console.append(msg.text)
-                        if 'Service Worker registration blocked' in msg.text:
-                            obs.blocked_requests.append('service worker denied by browser proof policy')
-                    page.on("console", on_console)
-                    page.on("pageerror", lambda err: obs.page_errors.append(str(err)))
-
-                    if is_cancelled(cancel):
-                        obs.load_error = "cancelled before navigation"
-                    else:
-                        response = await router.goto(page, url, self.launch_timeout_ms)
-                        obs.navigation_status = response.status if response else None
-                        obs.final_url = page.url
-                        await page.wait_for_timeout(wait_ms)
-                        await _run_recipe_clicks(page, router, obs, clicks, wait_ms=wait_ms,
-                                                 timeout_ms=self.launch_timeout_ms, cancel=cancel)
-                        obs.cancelled = is_cancelled(cancel)
-                        obs.final_url = page.url
-                        if observe_marker:
-                            obs.marker_present = bool(await page.locator('body').evaluate(
-                                '(node, marker) => node.textContent.includes(marker) || node.innerHTML.includes(marker)', observe_marker))
+                    call.watch(page)
+                    await call.navigate(page)
                 finally:
                     if context is not None:
                         await _close_context(context)
@@ -513,6 +475,15 @@ class PlaywrightDriver:
         finally:
             await router.aclose()
         return obs
+
+    async def _open_browser(self, p, router):
+        """Connect to a containerised browser over CDP, or launch one locally with the
+        router's launch arguments. Only what was opened is ever closed: for a connected
+        (shared) browser that means the context, never the remote process."""
+        if self.cdp_endpoint:
+            return await p.chromium.connect_over_cdp(
+                self.cdp_endpoint, timeout=self.launch_timeout_ms)
+        return await p.chromium.launch(headless=True, args=await router.launch_args())
 
     async def capture_requests(self, url: str, *, wait_ms: int = 1500,
                                headers: dict | None = None,
@@ -637,15 +608,9 @@ class PlaywrightDriver:
         if keep_scripts:
             router.script_bodies = []
         router.script_sources = [] if api_scripts else None
-        timeout_ms = self.launch_timeout_ms
         try:
             async with async_playwright() as p:
-                if self.cdp_endpoint:
-                    browser = await p.chromium.connect_over_cdp(
-                        self.cdp_endpoint, timeout=timeout_ms)
-                else:
-                    browser = await p.chromium.launch(headless=True,
-                                                      args=await router.launch_args())
+                browser = await self._open_browser(p, router)
                 context = None
                 try:
                     context = await browser.new_context(service_workers="block")
@@ -654,115 +619,9 @@ class PlaywrightDriver:
                     pending: list = []
                     page.on("requestfinished", lambda req: pending.append(
                         asyncio.ensure_future(_js_issued_exchange(req, ""))))
-
-                    class _Adapter:
-                        # After a navigation that failed or was aborted the page's
-                        # document is unknown (Chromium may still be committing an
-                        # error page under the old URL): the next view is a full
-                        # navigation, not a hash change into a dying context.
-                        stale = False
-                        # The last main-frame document's status; None after a
-                        # hash change (the document stayed).
-                        last_status = None
-
-                        async def open(self, target: str) -> None:
-                            current = page.url or ""
-                            same_doc = (current.split("#", 1)[0] == target.split("#", 1)[0]
-                                        and "#" in target and current not in ("", "about:blank")
-                                        and not self.stale)
-                            self.stale = False
-                            self.last_status = None
-                            if same_doc:
-                                await page.evaluate("h => { location.hash = h; }",
-                                                    "#" + target.split("#", 1)[1])
-                            else:
-                                refused = len(router.refused_redirects)
-                                try:
-                                    response = await router.goto(page, target, timeout_ms)
-                                    self.last_status = getattr(response, "status", None)
-                                except Exception as exc:
-                                    self.stale = True
-                                    # Let the error page Chromium commits for the
-                                    # aborted navigation finish first, or it interrupts
-                                    # the next view's navigation.
-                                    if not (page.url or "").startswith("chrome-error:"):
-                                        await _quietly(page.wait_for_event(
-                                            "framenavigated", timeout=min(timeout_ms, 3000)))
-                                    # The router aborted a redirect out of scope: the
-                                    # view is refused, the navigation did not fail.
-                                    if len(router.refused_redirects) > refused:
-                                        raise ViewRefused(router.refused_redirects[-1]) from exc
-                                    raise
-                            await page.wait_for_timeout(wait_ms)
-
-                        async def open_fresh(self, target: str) -> None:
-                            # A route probe: `target` as a new document, never a hash
-                            # change. A hash change to the view already shown keeps
-                            # it mounted, and a view that reads its route query once,
-                            # when it mounts, never saw the probe's markers.
-                            await _quietly(page.goto("about:blank", timeout=timeout_ms))
-                            self.stale = True
-                            await self.open(target)
-
-                        async def links(self) -> list:
-                            found = await page.evaluate(LINK_TARGETS_JS)
-                            return [str(v) for v in found or [] if isinstance(v, str)]
-
-                        async def drain(self) -> list:
-                            done = list(pending)
-                            pending.clear()
-                            out = await asyncio.gather(*done, return_exceptions=True)
-                            return [_with_identity(e, router.run_origin, headers)
-                                    for e in out if isinstance(e, dict)]
-
-                        def current_url(self) -> str:
-                            return page.url or ""
-
-                        def status(self):
-                            return self.last_status
-
-                        async def scripts(self) -> list:
-                            bodies = list(router.script_bodies or [])
-                            if router.script_bodies:
-                                router.script_bodies.clear()
-                            return bodies
-
-                        @property
-                        def script_sources(self) -> list:
-                            return list(router.script_sources or [])
-
-                        async def text(self) -> str:
-                            found = await page.evaluate(_VIEW_TEXT_JS)
-                            return found if isinstance(found, str) else ""
-
-                        # Click exploration (clicks_per_view > 0): _click_control.
-                        async def click_candidates(self) -> list:
-                            found = await page.evaluate(CLICK_CANDIDATES_JS, None)
-                            return [d for d in found or [] if isinstance(d, dict)]
-
-                        async def click(self, desc: dict) -> dict:
-                            return await _click_control(page, router, desc, wait_ms=wait_ms,
-                                                        timeout_ms=timeout_ms)
-
-                        async def restore(self, target: str) -> None:
-                            await self.open_fresh(target)
-
-                        async def end_click(self) -> dict:
-                            return _end_click(router)
-
-                    class _UploadAdapter(_Adapter):
-                        # driver_capture.file_uploads: see _upload_file_input.
-                        async def file_inputs(self) -> list:
-                            found = await page.evaluate(_FILE_INPUTS_JS)
-                            return [d for d in found or [] if isinstance(d, dict)]
-
-                        async def upload(self, desc: dict):
-                            self.stale = True     # the attempt may have left the view
-                            return await _upload_file_input(
-                                page, router, desc, gate=gate, headers=headers,
-                                wait_ms=wait_ms)
-
-                    yield _UploadAdapter() if file_uploads else _Adapter()
+                    adapter = _SpaUploadAdapter if file_uploads else _SpaAdapter
+                    yield adapter(page=page, router=router, pending=pending, headers=headers,
+                                  gate=gate, wait_ms=wait_ms, timeout_ms=self.launch_timeout_ms)
                 finally:
                     if context is not None:
                         await _close_context(context)
@@ -987,6 +846,190 @@ class _CrossSiteSubmit:
             except Exception as e:  # boundary: an unreadable readback is an error, not "no state change"
                 obs.readback_body = ""
                 obs.load_error = f"independent readback body unreadable: {type(e).__name__}"
+
+
+@dataclass
+class _Visit:
+    """One PlaywrightDriver.visit call inside its browser context: the observation it
+    fills from the page's dialogs, console and errors, and the navigation it makes."""
+    obs: ExecutionObservation
+    router: _IdentityRouter
+    url: str
+    wait_ms: int
+    cancel: "asyncio.Event | Callable[[], bool] | None"
+    observe_marker: str
+    timeout_ms: int
+    clicks: Any = ()
+
+    async def deny_websocket(self, socket) -> None:
+        self.obs.blocked_requests.append('WebSocket denied by browser proof policy')
+        await socket.close()
+
+    async def on_dialog(self, dialog) -> None:
+        self.obs.dialogs.append(f"{dialog.type}:{dialog.message}")
+        try:
+            await dialog.dismiss()
+        except Exception:  # boundary: cleanup
+            pass
+
+    def on_console(self, msg) -> None:
+        self.obs.console.append(msg.text)
+        if 'Service Worker registration blocked' in msg.text:
+            self.obs.blocked_requests.append('service worker denied by browser proof policy')
+
+    def watch(self, page) -> None:
+        """Record dialogs (auto-dismissed, so an alert() cannot hang the run), console
+        messages and page errors."""
+        obs = self.obs
+        page.on("dialog", lambda d: asyncio.create_task(self.on_dialog(d)))
+        page.on("console", self.on_console)
+        page.on("pageerror", lambda err: obs.page_errors.append(str(err)))
+
+    async def navigate(self, page) -> None:
+        """Navigate unless cancelled, wait, and note where the page ended up and
+        whether the marker is in its body."""
+        obs, cancel = self.obs, self.cancel
+        if is_cancelled(cancel):
+            obs.load_error = "cancelled before navigation"
+            return
+        response = await self.router.goto(page, self.url, self.timeout_ms)
+        obs.navigation_status = response.status if response else None
+        obs.final_url = page.url
+        await page.wait_for_timeout(self.wait_ms)
+        await _run_recipe_clicks(page, self.router, obs, self.clicks, wait_ms=self.wait_ms,
+                                 timeout_ms=self.timeout_ms, cancel=cancel)
+        obs.cancelled = is_cancelled(cancel)
+        obs.final_url = page.url
+        if self.observe_marker:
+            obs.marker_present = bool(await page.locator('body').evaluate(
+                '(node, marker) => node.textContent.includes(marker) || node.innerHTML.includes(marker)',
+                self.observe_marker))
+
+
+@dataclass
+class _SpaAdapter:
+    """One PlaywrightDriver.spa_views call's view adapter (spa_navigation.ViewAdapter)
+    over its page: opens views, and reads links, text, script bodies and the JS-issued
+    requests the views made."""
+    page: Any
+    router: _IdentityRouter
+    pending: list
+    headers: dict | None
+    gate: "SafetyGate | None"
+    wait_ms: int
+    timeout_ms: int
+    # After a navigation that failed or was aborted the page's document is unknown
+    # (Chromium may still be committing an error page under the old URL): the next
+    # view is a full navigation, not a hash change into a dying context.
+    stale: bool = False
+    # The last main-frame document's status; None after a hash change (the document
+    # stayed).
+    last_status: int | None = None
+
+    async def open(self, target: str) -> None:
+        page = self.page
+        current = page.url or ""
+        same_doc = (current.split("#", 1)[0] == target.split("#", 1)[0]
+                    and "#" in target and current not in ("", "about:blank")
+                    and not self.stale)
+        self.stale = False
+        self.last_status = None
+        if same_doc:
+            await page.evaluate("h => { location.hash = h; }", "#" + target.split("#", 1)[1])
+        else:
+            await self._navigate(target)
+        await page.wait_for_timeout(self.wait_ms)
+
+    async def _navigate(self, target: str) -> None:
+        """A routed main-frame navigation to `target`. A redirect the router refused
+        raises ViewRefused; any other failure re-raises once the error page settled."""
+        page, router, timeout_ms = self.page, self.router, self.timeout_ms
+        refused = len(router.refused_redirects)
+        try:
+            response = await router.goto(page, target, timeout_ms)
+            self.last_status = getattr(response, "status", None)
+        except Exception as exc:
+            self.stale = True
+            # Let the error page Chromium commits for the aborted navigation finish
+            # first, or it interrupts the next view's navigation.
+            if not (page.url or "").startswith("chrome-error:"):
+                await _quietly(page.wait_for_event(
+                    "framenavigated", timeout=min(timeout_ms, 3000)))
+            # The router aborted a redirect out of scope: the view is refused, the
+            # navigation did not fail.
+            if len(router.refused_redirects) > refused:
+                raise ViewRefused(router.refused_redirects[-1]) from exc
+            raise
+
+    async def open_fresh(self, target: str) -> None:
+        # A route probe: `target` as a new document, never a hash change. A hash
+        # change to the view already shown keeps it mounted, and a view that reads
+        # its route query once, when it mounts, never saw the probe's markers.
+        await _quietly(self.page.goto("about:blank", timeout=self.timeout_ms))
+        self.stale = True
+        await self.open(target)
+
+    async def links(self) -> list:
+        found = await self.page.evaluate(LINK_TARGETS_JS)
+        return [str(v) for v in found or [] if isinstance(v, str)]
+
+    async def drain(self) -> list:
+        done = list(self.pending)
+        self.pending.clear()
+        out = await asyncio.gather(*done, return_exceptions=True)
+        return [_with_identity(e, self.router.run_origin, self.headers)
+                for e in out if isinstance(e, dict)]
+
+    def current_url(self) -> str:
+        return self.page.url or ""
+
+    def status(self):
+        return self.last_status
+
+    async def scripts(self) -> list:
+        router = self.router
+        bodies = list(router.script_bodies or [])
+        if router.script_bodies:
+            router.script_bodies.clear()
+        return bodies
+
+    @property
+    def script_sources(self) -> list:
+        return list(self.router.script_sources or [])
+
+    async def text(self) -> str:
+        found = await self.page.evaluate(_VIEW_TEXT_JS)
+        return found if isinstance(found, str) else ""
+
+    # Click exploration (clicks_per_view > 0): _click_control.
+    async def click_candidates(self) -> list:
+        from harness.click_candidates import CLICK_CANDIDATES_JS
+        found = await self.page.evaluate(CLICK_CANDIDATES_JS, None)
+        return [d for d in found or [] if isinstance(d, dict)]
+
+    async def click(self, desc: dict) -> dict:
+        return await _click_control(self.page, self.router, desc, wait_ms=self.wait_ms,
+                                    timeout_ms=self.timeout_ms)
+
+    async def restore(self, target: str) -> None:
+        await self.open_fresh(target)
+
+    async def end_click(self) -> dict:
+        return _end_click(self.router)
+
+
+class _SpaUploadAdapter(_SpaAdapter):
+    """The adapter with driver_capture.file_uploads: see _upload_file_input."""
+
+    async def file_inputs(self) -> list:
+        found = await self.page.evaluate(_FILE_INPUTS_JS)
+        return [d for d in found or [] if isinstance(d, dict)]
+
+    async def upload(self, desc: dict):
+        self.stale = True     # the attempt may have left the view
+        return await _upload_file_input(
+            self.page, self.router, desc, gate=self.gate, headers=self.headers,
+            wait_ms=self.wait_ms)
 
 
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):

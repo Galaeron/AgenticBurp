@@ -36,6 +36,7 @@ from harness.role_crawl import RoleSession
 from harness.validators.base import ValidationResult
 from harness.chain_stage_patch import chain_patch
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid', '127.0.0.1'])
@@ -43,6 +44,10 @@ _RunCase = enclosed_case(['shop.invalid', '127.0.0.1'])
 _HARNESS = Path(__file__).resolve().parent
 _PUBLIC_DOCS = ("<h1>Administrator help</h1><p>Public documentation: how to request an "
                 "administrator account and where to find the release notes.</p>")
+
+# Its tests reach the store (a RunContext's ledger and proof writes, the exchange
+# cache) without a temp_store of their own: a temporary one for the whole module.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class _Loopback:
