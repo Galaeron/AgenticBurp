@@ -33,7 +33,7 @@ from .stored_xss_validator import StoredXssValidator
 from .verb_tamper_validator import VerbTamperValidator
 from .csrf_validator import CsrfValidator
 from .nosql_validator import NosqlValidator
-from .query_injection_validator import QueryInjectionValidator
+from .inband_injection_validator import InbandInjectionValidator
 from .access_bypass_validator import AccessBypassValidator
 from .graphql_validator import GraphqlValidator
 from .file_upload_validator import FileUploadValidator
@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 # (volatile_params.is_polling_transport). Matches planner.POLLING_EXCLUDED_CAPABILITIES.
 POLLING_EXCLUDED_VALIDATORS = frozenset({
     "sqlmap", "nosql", "command_injection", "ssti", "xxe", "header_injection_validator",
-    "path_traversal", "open_redirect", "stored_xss", "csrf", "query_injection",
+    "path_traversal", "open_redirect", "stored_xss", "csrf", "inband_injection",
 })
 
 
@@ -319,11 +319,11 @@ class ValidatorRegistry:
                 allowed_hosts=_allowed, timeout=float(nosql_cfg.get("timeout", 10.0)))
         # In-band SQL / LDAP / XPath injection -- syntax-error and boolean differentials
         # over the run transport, so SQL injection has a leg without sqlmap.
-        qi_cfg = cfg.get("query_injection", {})
-        if qi_cfg.get("enabled", True):
-            self.validators["query_injection"] = QueryInjectionValidator(
-                allowed_hosts=_allowed, timeout=float(qi_cfg.get("timeout", 10.0)),
-                max_sends=int(qi_cfg.get("max_sends", 140)))
+        inband_cfg = cfg.get("inband_injection", {})
+        if inband_cfg.get("enabled", True):
+            self.validators["inband_injection"] = InbandInjectionValidator(
+                allowed_hosts=_allowed, timeout=float(inband_cfg.get("timeout", 10.0)),
+                max_sends=int(inband_cfg.get("max_sends", 140)))
         # A denied GET through another path spelling, a rewrite header or a claimed
         # loopback address. GET only.
         ab_cfg = cfg.get("access_bypass", {})
@@ -707,10 +707,10 @@ class ValidatorRegistry:
             else:
                 return decision("needs_prerequisite", "missing_parameter",
                                 "a captured query or body parameter is required")
-        if family == "query_injection":
+        if family == "inband_injection":
             from .injection_targets import param_targets
             from .nosql_validator import path_id_segments
-            mechanism = "query_injection." + QueryInjectionValidator.language_of(check)
+            mechanism = "inband_injection." + InbandInjectionValidator.language_of(check)
             if not param_targets(exchange) and not path_id_segments(exchange):
                 return decision("needs_prerequisite", "missing_parameter",
                                 "a captured query or body parameter is required")
@@ -841,7 +841,7 @@ class ValidatorRegistry:
             if not _locate_id(exchange):
                 return decision("needs_prerequisite", "missing_object_id", "an observed object identifier is required")
         if ((family == "auth_sequence"
-             or (family in {"nosql", "query_injection"} and method not in {"GET", "HEAD"}))
+             or (family in {"nosql", "inband_injection"} and method not in {"GET", "HEAD"}))
                 and run_context is not None and not run_context.gate.config.allow_mutating_replay):
             return decision("policy_denied", "mutating_policy_denied", "this procedure needs explicit mutating replay permission")
         return decision("ready", "ready", "exact procedure and known inputs are available")

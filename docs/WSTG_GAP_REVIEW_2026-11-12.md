@@ -89,11 +89,11 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | INJT-02 | Stored XSS | V | `stored_xss_validator` |
 | INJT-03 | HTTP verb tampering | V | `verb_tamper_validator` |
 | INJT-04 | HTTP parameter pollution | N | SKL-4 (deprioritized) |
-| INJT-05 | SQL injection (incl. NoSQL) | V | sqlmap (Docker), `query_injection_validator`, `nosql_validator` |
-| INJT-06 | LDAP injection | V | `query_injection_validator` (added 2026-12-23) |
+| INJT-05 | SQL injection (incl. NoSQL) | V | sqlmap (Docker), `inband_injection_validator`, `nosql_validator` |
+| INJT-06 | LDAP injection | V | `inband_injection_validator` (added 2026-12-23) |
 | INJT-07 | XML injection | P | `xxe_validator`; no XML tag/structure injection |
 | INJT-08 | SSI injection | N | — |
-| INJT-09 | XPath injection | V | `query_injection_validator` (added 2026-12-23) |
+| INJT-09 | XPath injection | V | `inband_injection_validator` (added 2026-12-23) |
 | INJT-10 | IMAP/SMTP injection | N | header_injection explicitly excludes mail headers |
 | INJT-11 | Code injection | A | Adjacent legs (cmdi, SSTI, deserialization); no eval/RFI leg |
 | INJT-12 | Command injection | V | `command_injection_validator` |

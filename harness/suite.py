@@ -23,7 +23,7 @@ SMOKE_MODULES = (
     'harness.test_oracle_gaps_race', 'harness.test_oracle_gaps_nosql',
     'harness.test_cors_transport',
     # In-band SQL/LDAP/XPath injection, GraphQL and denied-read spellings.
-    'harness.test_query_injection', 'harness.test_graphql_validator', 'harness.test_access_bypass',
+    'harness.test_inband_injection', 'harness.test_graphql_validator', 'harness.test_access_bypass',
     # GAP-4: the harness safety properties (coverage_manifest._SAFETY_EVIDENCE).
     'harness.test_live_safety_loopback',
 )

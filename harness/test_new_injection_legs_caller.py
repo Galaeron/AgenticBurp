@@ -1,4 +1,4 @@
-"""Caller level: Orchestrator.investigate_engagement reaches the query_injection,
+"""Caller level: Orchestrator.investigate_engagement reaches the inband_injection,
 access_bypass and graphql legs, by an agent's label and by the request's shape, and each
 safe twin leaves the finding unconfirmed. Everything is sent to a loopback app."""
 import asyncio
@@ -23,7 +23,7 @@ from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_access_bypass import ADMIN, REPORT, USER, clean
 from harness.test_graphql_validator import SCHEMA
-from harness.test_query_injection import handler as query_handler
+from harness.test_inband_injection import handler as query_handler
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.validators.base import ValidationResult
 from harness.validators.graphql_validator import names_graphql
@@ -136,11 +136,11 @@ class DispatchTests(unittest.TestCase):
                 if f.get("confirmed")}
 
     def test_shape_reaches_sql_injection_without_sqlmap(self):
-        self.assertIn("query_injection", self.engage("/sql?name=lamp"))
+        self.assertIn("inband_injection", self.engage("/sql?name=lamp"))
         self.assertEqual({}, self.engage("/safe?name=lamp"))
 
     def test_an_ldap_label_reaches_the_ldap_check(self):
-        self.assertIn("query_injection", self.engage("/people?name=ann", label="LDAP Injection"))
+        self.assertIn("inband_injection", self.engage("/people?name=ann", label="LDAP Injection"))
         self.assertEqual({}, self.engage("/safe?name=lamp", label="LDAP Injection"))
 
     def test_a_flaw_on_a_graphql_or_normalized_path_keeps_its_own_check(self):
@@ -149,11 +149,11 @@ class DispatchTests(unittest.TestCase):
         for label in ("GraphQL SQL Injection", "GraphQL IDOR"):
             self.assertFalse(names_graphql(label), label)
         self.assertFalse(names_request_spelling_bypass("path traversal via path normalization"))
-        self.assertIn("query_injection", self.engage("/sql?name=lamp", label="GraphQL SQL Injection"))
+        self.assertIn("inband_injection", self.engage("/sql?name=lamp", label="GraphQL SQL Injection"))
 
     def test_the_config_switch_turns_the_leg_off(self):
         cfg = config()
-        cfg["validators"]["query_injection"]["enabled"] = False
+        cfg["validators"]["inband_injection"]["enabled"] = False
         self.assertEqual({}, self.engage("/sql?name=lamp", cfg=cfg))
 
     def drive(self, path, check_id, *, roles=(("anonymous", {}),), by_role=None):
@@ -163,7 +163,7 @@ class DispatchTests(unittest.TestCase):
         cfg = config()
         for name in _OTHER_LEGS + ("ssti", "open_redirect"):
             cfg["validators"].setdefault(name, {})["enabled"] = False
-        for name in ("query_injection", "access_bypass", "graphql"):
+        for name in ("inband_injection", "access_bypass", "graphql"):
             cfg["validators"][name]["enabled"] = True
         by_role = by_role or {"anonymous": 200}
 
@@ -202,10 +202,10 @@ class DispatchTests(unittest.TestCase):
     def test_the_coverage_drive_runs_each_new_row(self):
         for path, check, status in (("/sql?name=lamp", "AV-INJT-SQL-01", "confirmed"),
                                     ("/safe?name=lamp", "AV-INJT-SQL-01", "not_detected"),
-                                    ("/safe?name=lamp", "WSTG-INJT-06", "not_detected"),
-                                    ("/safe?name=lamp", "WSTG-INJT-09", "not_detected"),
-                                    ("/graphql", "WSTG-APIT-99", "confirmed"),
-                                    ("/safe?name=lamp", "WSTG-APIT-99", "not_applicable")):
+                                    ("/safe?name=lamp", "AV-INJT-LDAP-01", "not_detected"),
+                                    ("/safe?name=lamp", "AV-INJT-XPATH-01", "not_detected"),
+                                    ("/graphql", "AV-APIT-INTRO-01", "confirmed"),
+                                    ("/safe?name=lamp", "AV-APIT-INTRO-01", "not_applicable")):
             with self.subTest(path=path, check=check):
                 cell = self.drive(path, check)
                 self.assertEqual(status, cell.status.value, cell.reason)
@@ -240,8 +240,8 @@ class RoutingTests(unittest.TestCase):
     def test_registry_routes_each_class(self):
         registry = ValidatorRegistry(config())
         exchange = HttpExchange(url="http://127.0.0.1/people?uid=ann", method="GET", response_status=200)
-        for label, leg in (("SQL Injection", "query_injection"), ("LDAP Injection", "query_injection"),
-                           ("xpath_injection", "query_injection"), ("GraphQL Introspection", "graphql"),
+        for label, leg in (("SQL Injection", "inband_injection"), ("LDAP Injection", "inband_injection"),
+                           ("xpath_injection", "inband_injection"), ("GraphQL Introspection", "graphql"),
                            ("access control bypass", "access_bypass")):
             finding = Finding(vulnerability_class=label, confidence=0.4, severity="high", summary="s",
                               evidence="e", suggested_test="t", basis="derived")
@@ -249,7 +249,7 @@ class RoutingTests(unittest.TestCase):
                 self.assertIn(leg, [v.name for v in registry.for_finding(finding, exchange)])
         nosql = Finding(vulnerability_class="NoSQL Injection", confidence=0.4, severity="high", summary="s",
                         evidence="e", suggested_test="t", basis="derived")
-        self.assertNotIn("query_injection", [v.name for v in registry.for_finding(nosql, exchange)])
+        self.assertNotIn("inband_injection", [v.name for v in registry.for_finding(nosql, exchange)])
 
     def test_capture_shapes(self):
         def classes(url, **kw):

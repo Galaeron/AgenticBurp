@@ -534,11 +534,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # access_bypass: the only reference is a `!= "GET": skipped` guard; its
             # TypedRequest hardcodes GET.
             "access_bypass_validator.py",
-            # query_injection resends the captured method only through the gate-routed
+            # inband_injection resends the captured method only through the gate-routed
             # RunContext executor, after checking the check's mutating headroom
-            # (test_query_injection.test_write_needs_the_ceiling_and_never_widens);
+            # (test_inband_injection.test_write_needs_the_ceiling_and_never_widens);
             # it holds no raw client.
-            "query_injection_validator.py",
+            "inband_injection_validator.py",
         }
 
         violations = []

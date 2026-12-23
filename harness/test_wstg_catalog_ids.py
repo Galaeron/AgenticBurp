@@ -116,10 +116,6 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-BUSL-06": ("Circumvention of Work Flows", "mfa_disable_stepup", "business_flow"),
     # R11-8 (b): decode-only token expiry (a session JWT with no exp claim).
     "WSTG-SESS-07": ("Session Timeout", "session_expiry", "auth_sequence"),
-    # Query-language injection beyond SQL, and GraphQL.
-    "WSTG-INJT-06": ("LDAP Injection", "ldap_injection", "query_injection"),
-    "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
-    "WSTG-APIT-99": ("GraphQL", "graphql", "graphql"),
 }
 
 
@@ -139,7 +135,11 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-MASSASSIGN-02": ("mass_assignment_create", "write_integrity"),
     "AV-WRITE-VALID-01": ("create_validation", "write_integrity"),
     "AV-BUSL-COUPON-01": ("coupon_misuse", "business_flow"),
-    "AV-INJT-SQL-01": ("sqli", "query_injection"),
+    "AV-INJT-SQL-01": ("sqli", "inband_injection"),
+    # The same leg on LDAP filters and XPath, for answers that are not JSON collections.
+    "AV-INJT-LDAP-01": ("ldap_injection", "inband_injection"),
+    "AV-INJT-XPATH-01": ("xpath_injection", "inband_injection"),
+    "AV-APIT-INTRO-01": ("graphql", "graphql"),
     "AV-ATHZ-SPELL-01": ("idor", "access_bypass"),
     "AV-PWCHANGE-01": ("session_after_password_change", "password_change_session"),
 }

@@ -214,7 +214,7 @@ _UPLOAD = "harness.test_file_upload_busl08.FileUploadCallerTests"
 _RACE = "harness.test_oracle_gaps_race.OracleGapRaceTests"
 _NOSQL = "harness.test_oracle_gaps_nosql.OracleGapNosqlTests"
 _CORS = "harness.test_cors_transport.CorsDecodedResponseTests"
-_QUERY = "harness.test_query_injection.QueryInjectionTests"
+_QUERY = "harness.test_inband_injection.InbandInjectionTests"
 _GRAPHQL = "harness.test_graphql_validator.GraphqlValidatorTests"
 _SPELLING = "harness.test_access_bypass.AccessBypassTests"
 _CONFIRM, _CONTROL = "harness_confirmation", "harness_control"
@@ -369,20 +369,20 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
                      "harness CorsValidator reports safe where the server grants no foreign "
                      "origin (plain, gzip and br responses agree)"),
     "sql_inband_confirm": ("AV-INJT-SQL-01", _QUERY, "test_sql_contexts",
-        _CONFIRM, "harness QueryInjectionValidator confirms SQL injection on a real SQLite query"),
+        _CONFIRM, "harness InbandInjectionValidator confirms SQL injection on a real SQLite query"),
     "sql_inband_control": ("AV-INJT-SQL-01", _QUERY, "test_parameterized_sql_is_a_negative",
-        _CONTROL, "harness QueryInjectionValidator returns a negative on a parameterized query"),
-    "ldap_confirm": ("WSTG-INJT-06", _QUERY, "test_ldap_filter",
-        _CONFIRM, "harness QueryInjectionValidator confirms an unescaped LDAP filter input"),
-    "ldap_control": ("WSTG-INJT-06", _QUERY, "test_an_escaped_ldap_filter_is_a_negative",
-        _CONTROL, "harness QueryInjectionValidator returns a negative on an escaped LDAP filter"),
-    "xpath_confirm": ("WSTG-INJT-09", _QUERY, "test_xpath_differential_with_a_fake_engine",
-        _CONFIRM, "harness QueryInjectionValidator confirms two XPath predicate pairs (emulated engine)"),
-    "xpath_control": ("WSTG-INJT-09", _QUERY, "test_an_input_outside_xpath_is_a_negative",
-        _CONTROL, "harness QueryInjectionValidator returns a negative where no XPath is evaluated"),
-    "graphql_confirm": ("WSTG-APIT-99", _GRAPHQL, "test_credential_fields_raise_the_severity_and_are_not_quoted",
+        _CONTROL, "harness InbandInjectionValidator returns a negative on a parameterized query"),
+    "ldap_confirm": ("AV-INJT-LDAP-01", _QUERY, "test_ldap_filter",
+        _CONFIRM, "harness InbandInjectionValidator confirms an unescaped LDAP filter input"),
+    "ldap_control": ("AV-INJT-LDAP-01", _QUERY, "test_an_escaped_ldap_filter_is_a_negative",
+        _CONTROL, "harness InbandInjectionValidator returns a negative on an escaped LDAP filter"),
+    "xpath_confirm": ("AV-INJT-XPATH-01", _QUERY, "test_xpath_differential_with_a_fake_engine",
+        _CONFIRM, "harness InbandInjectionValidator confirms two XPath predicate pairs (emulated engine)"),
+    "xpath_control": ("AV-INJT-XPATH-01", _QUERY, "test_an_input_outside_xpath_is_a_negative",
+        _CONTROL, "harness InbandInjectionValidator returns a negative where no XPath is evaluated"),
+    "graphql_confirm": ("AV-APIT-INTRO-01", _GRAPHQL, "test_credential_fields_raise_the_severity_and_are_not_quoted",
         _CONFIRM, "harness GraphqlValidator confirms introspection and a readable password-hash field"),
-    "graphql_control": ("WSTG-APIT-99", _GRAPHQL, "test_disabled_introspection_is_a_negative",
+    "graphql_control": ("AV-APIT-INTRO-01", _GRAPHQL, "test_disabled_introspection_is_a_negative",
         _CONTROL, "harness GraphqlValidator returns a negative where introspection is disabled"),
     "spelling_confirm": ("AV-ATHZ-SPELL-01", _SPELLING, "test_each_mechanism_confirms_with_a_reference",
         _CONFIRM, "harness AccessBypassValidator confirms a denied read reached by path, header or address"),

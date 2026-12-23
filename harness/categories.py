@@ -49,7 +49,7 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_expiry",
     # R11-8 (b): a token issued before a password change still works after it.
     "session_after_password_change",
-    # query_injection's other two languages (WSTG-INJT-06, -09).
+    # query_injection's and inband_injection's other two languages (WSTG-INJT-06, -09).
     "ldap_injection", "xpath_injection",
     # WSTG-APIT-99: schema introspection and credential fields.
     "graphql",

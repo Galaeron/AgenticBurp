@@ -58,7 +58,7 @@ _OTHER_LEGS = ("sqlmap", "browser_xss", "stored_xss", "dom_xss", "command_inject
                "reset_token", "toctou", "race_condition", "csp", "cors", "header_injection",
                "http_request_smuggling", "write_integrity", "listing_exposure", "filter_bypass",
                "metrics_exposure", "sensitive_file", "well_known",
-               "query_injection", "access_bypass", "graphql")
+               "inband_injection", "access_bypass", "graphql")
 
 
 class _Handler(BaseHTTPRequestHandler):

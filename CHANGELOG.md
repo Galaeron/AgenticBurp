@@ -20,7 +20,7 @@ Ideas taken from reading the code of OpenHack, ARTEX, Strix and RedAmon; no code
   the role crawl seeds script-only routes with them.
 - Exposed source maps (`source_maps.py`) are fetched in scope, their recovered sources are searched for
   routes and secrets, and the exposure is a low finding (`source_map_probe`).
-- `query_injection`: SQL, LDAP-filter and XPath injection by a parser syntax error or two true/false
+- `inband_injection`: SQL, LDAP-filter and XPath injection by a parser syntax error or two true/false
   pairs, over the run transport. SQL injection no longer depends on sqlmap alone. New rows
   AV-INJT-SQL-01, WSTG-INJT-06 and WSTG-INJT-09.
 - `access_bypass` (AV-ATHZ-SPELL-01): a denied GET through another path spelling, a rewrite header or a

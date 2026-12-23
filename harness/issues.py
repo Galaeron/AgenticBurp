@@ -704,7 +704,7 @@ ROOT_CAUSE_VERSION = 1
 # mechanism not listed here leaves the label's class as it is.
 ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     # Injection legs.
-    "query_injection": ("sqli", "ldap_injection", "xpath_injection"), "graphql": ("graphql", "api_security"),
+    "inband_injection": ("sqli", "ldap_injection", "xpath_injection"), "graphql": ("graphql", "api_security"),
     "sqlmap": ("sqli",), "nosql": ("nosql",), "command_injection": ("command_injection",), "ssti": ("ssti",),
     "xxe": ("xxe",), "ssrf": ("ssrf",), "path_traversal": ("path_traversal",),
     "filter_bypass_validator": ("path_traversal",), "open_redirect": ("open_redirect",),

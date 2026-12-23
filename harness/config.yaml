@@ -998,8 +998,8 @@ validators:
   # In-band SQL / LDAP / XPath injection: a parser syntax error, or two independent
   # true/false pairs, on the captured request. Needs no sqlmap. OR conditions go out on
   # GET only; a captured write is replayed only under allow_mutating_replay and
-  # mutating_ceiling_by_check: {query_injection: 12}. max_sends caps one check.
-  query_injection:
+  # mutating_ceiling_by_check: {inband_injection: 12}. max_sends caps one check.
+  inband_injection:
     enabled: true
     timeout: 10.0
     max_sends: 140

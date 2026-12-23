@@ -5,7 +5,7 @@ Branch `claude/wonderful-gauss-a591kn` on `c1d0db3`. No PR opened (the owner has
 
 Done (CHANGELOG, "Detection coverage"):
 - Discovery: `js_call_parser.py` (method, query and body names from client calls), `source_maps.py`.
-- Legs: `query_injection` (SQL, LDAP, XPath), `access_bypass`, `graphql`; `jwt_forge` recovers guessable
+- Legs: `inband_injection` (SQL, LDAP, XPath), `access_bypass`, `graphql`; `jwt_forge` recovers guessable
   HMAC secrets. Each is reached three ways: `/analyze` registry, engagement `_confirm` + shape legs, and
   the coverage drive (`harness/test_new_injection_legs_caller.py` covers all three with safe twins).
 - `Check.needs_denied_identity`: the coverage drive skipped denied identities, which made a check of a

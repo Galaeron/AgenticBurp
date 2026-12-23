@@ -7,7 +7,7 @@
   #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
 - `claude/wonderful-gauss-a591kn` (2026-12-23, on `c1d0db3`, no PR): wider detection. Client-call parser,
-  source maps, legs `query_injection` (SQL/LDAP/XPath), `access_bypass`, `graphql`, weak JWT secrets;
+  source maps, legs `inband_injection` (SQL/LDAP/XPath), `access_bypass`, `graphql`, weak JWT secrets;
   72 catalog rows. Loopback-verified only: no live target, no model run. See CHANGELOG, NOTES.
 - Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`;
   `.test-work/audit-fix-20261120/PROGRAM.md` and one `<batch>/HANDOFF.md` per batch (main checkout,

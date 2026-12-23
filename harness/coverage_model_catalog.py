@@ -170,10 +170,11 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "path normalization bypass", "403 bypass", "url rewrite bypass",
           ),
           leg_class="access_control_bypass", needs_denied_identity=True),
-    Check("WSTG-APIT-99", "GraphQL", Phase.ENDPOINT,
+    Check("AV-APIT-INTRO-01", "GraphQL introspection and credential fields", Phase.ENDPOINT,
           "graphql", _is_graphql, "graphql",
           "Read the schema by introspection and query credential-named fields that need no argument",
-          "GraphQL API vulnerabilities"),
+          "GraphQL API vulnerabilities",
+          specific_classes=("graphql", "graphql introspection", "graphql_introspection")),
     # WG-2: the five rows of class "auth" have no primary row: a bare "auth" finding
     # is attributed to none of them as CONFIRMED. Tokens come from auth_sequence's
     # finding_classes; leg_class routes the driver to the matching sub-check.
@@ -565,7 +566,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
     # The same class through the harness's own differentials: it needs no external tool,
     # so the case is still tested when sqlmap or its container is unavailable.
     Check("AV-INJT-SQL-01", "SQL injection (in-band differential)", Phase.PARAMETER,
-          "sqli", _accepts_input, "query_injection",
+          "sqli", _accepts_input, "inband_injection",
           "Unbalance a quote for a parser syntax error, then compare two true/false condition pairs",
           "SQL injection",
           external_refs=(
@@ -574,12 +575,24 @@ CHECK_CATALOG: tuple[Check, ...] = (
           ),
           specific_classes=("in-band sql injection", "boolean-based sql injection",
                             "error-based sql injection")),
-    Check("WSTG-INJT-06", "LDAP injection", Phase.PARAMETER,
-          "ldap_injection", _accepts_input, "query_injection",
-          "Compare true and false LDAP filter components injected into each input"),
-    Check("WSTG-INJT-09", "XPath injection", Phase.PARAMETER,
-          "xpath_injection", _accepts_input, "query_injection",
-          "Compare true and false XPath predicates injected into each input"),
+    Check("AV-INJT-LDAP-01", "LDAP injection (in-band differential)", Phase.PARAMETER,
+          "ldap_injection", _accepts_input, "inband_injection",
+          "Compare true and false LDAP filter components injected into each input, whatever the "
+          "response is (WSTG-INJT-06's record matrix needs a JSON collection)",
+          external_refs=(
+              ExternalRef("CWE", "CWE-90", "https://cwe.mitre.org/data/definitions/90.html",
+                          "LDAP Injection"),
+          ),
+          specific_classes=("in-band ldap injection",)),
+    Check("AV-INJT-XPATH-01", "XPath injection (in-band differential)", Phase.PARAMETER,
+          "xpath_injection", _accepts_input, "inband_injection",
+          "Compare true and false XPath predicates injected into each input, whatever the "
+          "response is (WSTG-INJT-09's record matrix needs a JSON collection)",
+          external_refs=(
+              ExternalRef("CWE", "CWE-643", "https://cwe.mitre.org/data/definitions/643.html",
+                          "XPath Injection"),
+          ),
+          specific_classes=("in-band xpath injection",)),
     Check("WSTG-INJT-01", "Reflected XSS", Phase.PARAMETER,
           "xss", _accepts_input, "browser_xss",
           "Test input reflection in HTML responses for script injection",
@@ -783,7 +796,7 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     # Injection and request handling.
     "WSTG-INJT-16", "WSTG-INJT-15", "WSTG-INJT-17", "WSTG-CONF-13", "WSTG-INJT-05",
     "WSTG-INJT-01", "WSTG-INJT-02", "WSTG-CLNT-01", "WSTG-INJT-12", "WSTG-INJT-18",
-    "WSTG-INJT-06", "WSTG-INJT-09", "AV-INJT-SQL-01",
+    "AV-INJT-LDAP-01", "AV-INJT-XPATH-01", "AV-INJT-SQL-01",
     "WSTG-INJT-07", "WSTG-INJT-19", "WSTG-CLNT-04", "WSTG-INJT-05.6", "WSTG-INJT-23",
     # Input handling that is the same for any caller.
     "WSTG-IDNT-04", "WSTG-BUSL-08", "WSTG-BUSL-02", "AV-WRITE-BIZ-01",

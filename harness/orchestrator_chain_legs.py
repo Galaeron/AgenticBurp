@@ -95,7 +95,7 @@ class ChainLegsMixin:
         from harness.validators.toctou_validator import ToctouValidator
         from harness.validators.csrf_validator import CsrfValidator
         from harness.validators.nosql_validator import NosqlValidator
-        from harness.validators.query_injection_validator import QueryInjectionValidator
+        from harness.validators.inband_injection_validator import InbandInjectionValidator
         from harness.validators.access_bypass_validator import AccessBypassValidator
         from harness.validators.graphql_validator import GraphqlValidator, names_graphql
         from harness.validators.race_condition_validator import RaceConditionValidator
@@ -211,9 +211,9 @@ class ChainLegsMixin:
                               run_context=ns.run_context)
         ns._nosql = NosqlValidator(allowed_hosts=self.allowed_hosts,
                                    run_context=ns.run_context)
-        _qi_cfg = ((self.config.get("validators", {}) or {}).get("query_injection", {}) or {})
-        ns._qinj = QueryInjectionValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context,
-                                           max_sends=int(_qi_cfg.get("max_sends", 140)))
+        _inband_cfg = ((self.config.get("validators", {}) or {}).get("inband_injection", {}) or {})
+        ns._inband = InbandInjectionValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context,
+                                           max_sends=int(_inband_cfg.get("max_sends", 140)))
         ns._abypass = AccessBypassValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
         ns._graphql = GraphqlValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
 
@@ -627,18 +627,18 @@ class ChainLegsMixin:
                 try:
                     # sqlmap absent, cut short or negative: the harness's own in-band
                     # differentials test the same inputs over the run transport.
-                    if not finding.get("confirmed") and _leg_on("query_injection"):
+                    if not finding.get("confirmed") and _leg_on("inband_injection"):
                         await _apply(finding, await ns._cached_validate(
-                            ns._qinj, _as_finding(finding, "sqli"), exchange, routed_class="sqli"),
+                            ns._inband, _as_finding(finding, "sqli"), exchange, routed_class="sqli"),
                             "query-injection", 0.95, exchange)
                 except Exception:
                     return
             elif "ldap" in low or "xpath" in low:
                 try:
                     _qcls = "ldap_injection" if "ldap" in low else "xpath_injection"
-                    if _leg_on("query_injection"):
+                    if _leg_on("inband_injection"):
                         await _apply(finding, await ns._cached_validate(
-                            ns._qinj, _as_finding(finding, _qcls), exchange, routed_class=_qcls),
+                            ns._inband, _as_finding(finding, _qcls), exchange, routed_class=_qcls),
                             "query-injection", 0.95, exchange)
                 except Exception:
                     return

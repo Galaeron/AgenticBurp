@@ -268,7 +268,7 @@ class LogoutInvalidationIsDualPlaneTests(unittest.TestCase):
         # 29 Python-only: the branch's 14, main's nine passive/GET-only legs
         # (security headers, error handling, exposure, filter, well-known),
         # R11-8(c)'s challenge_echo, R11-7's business_flow, R11-8(b)'s
-        # password_change_session, and query_injection, access_bypass and graphql.
+        # password_change_session, and inband_injection, access_bypass and graphql.
         self.assertEqual((27, 2, 29), (planes.count("dual"), planes.count("java"),
                                        planes.count("python")))
         java_only = {k for k, c in CAPABILITY_MATRIX.items() if not c.python_present}

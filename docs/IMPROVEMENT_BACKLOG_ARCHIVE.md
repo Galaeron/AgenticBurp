@@ -5159,7 +5159,7 @@ non-negotiables at the top of this file apply.
   sessions (SESS-11), weak cryptographic primitives (CRYP-04).
 - **Reopen when:** a corpus or live run shows a missed finding of that class.
 - **2026-12-23 (owner asked for wider detection):** LDAP (INJT-06), XPath (INJT-09) and GraphQL
-  introspection (APIT-99) now have legs: `query_injection`, `graphql`. Fixture-verified only, no live
+  introspection (APIT-99) now have legs: `inband_injection`, `graphql`. Fixture-verified only, no live
   target. The other classes listed here are still open.
 
 **Considered, not filed:** search-engine recon (INFO-01), network scanning (CONF-01) and file

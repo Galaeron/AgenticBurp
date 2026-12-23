@@ -1,4 +1,4 @@
-"""query_injection against real SQLite, a real XPath engine and an LDAP filter evaluator,
+"""inband_injection against real SQLite, a real XPath engine and an LDAP filter evaluator,
 each behind a loopback server, with a safe twin of every vulnerable route."""
 import asyncio
 import json
@@ -14,7 +14,7 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness.testing_fixtures.loopback_app import LoopbackApp
-from harness.validators.query_injection_validator import QueryInjectionValidator
+from harness.validators.inband_injection_validator import InbandInjectionValidator
 
 _ROWS = [(1, "lamp", "home"), (2, "desk", "home"), (3, "drill", "tools")]
 
@@ -113,7 +113,7 @@ def handler(method, raw_path, headers, body):
 handler.n = 0
 
 
-class QueryInjectionTests(EvidenceCase):
+class InbandInjectionTests(EvidenceCase):
     @classmethod
     def setUpClass(cls):
         global_throttle.configure(0)
@@ -129,8 +129,8 @@ class QueryInjectionTests(EvidenceCase):
                                 response_status=200, response_body="")
         ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={
             "active_enabled": True, "allow_mutating_replay": mutating,
-            "mutating_ceiling_by_check": {"query_injection": ceiling}})
-        return asyncio.run(QueryInjectionValidator(
+            "mutating_ceiling_by_check": {"inband_injection": ceiling}})
+        return asyncio.run(InbandInjectionValidator(
             allowed_hosts=["127.0.0.1"], run_context=ctx).validate(finding, exchange))
 
     def assert_confirmed(self, result, cls):

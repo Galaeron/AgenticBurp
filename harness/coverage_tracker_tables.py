@@ -278,7 +278,7 @@ _LEG_CONFIRMATIONS = {
     "password_change_session",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
-    "query_injection", "access_bypass", "graphql",
+    "inband_injection", "access_bypass", "graphql",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

@@ -183,8 +183,8 @@ def fine_signature(outcome, payload: str, value: str) -> tuple:
     return (outcome.status, *(" ".join(t.split()) for t in clean))
 
 
-class QueryInjectionValidator(Validator):
-    name = "query_injection"
+class InbandInjectionValidator(Validator):
+    name = "inband_injection"
     finding_classes = {"sqli", "sql injection", "sql_injection", "ldap_injection", "ldap injection",
                        "xpath_injection", "xpath injection"}
     active = True

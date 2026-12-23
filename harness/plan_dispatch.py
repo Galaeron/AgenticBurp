@@ -47,7 +47,7 @@ CAPABILITY_VALIDATORS: dict[str, tuple[str, ...]] = {
                                        "auth_sequence"),
     "csrf_validation": ("csrf",),
     "nosql_validation": ("nosql",),
-    "sql_injection_validation": ("sqlmap", "query_injection"),
+    "sql_injection_validation": ("sqlmap", "inband_injection"),
     "command_injection_validation": ("command_injection",),
     "ssti_validation": ("ssti",),
     "open_redirect_validation": ("open_redirect",),
