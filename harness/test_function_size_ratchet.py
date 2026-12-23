@@ -38,7 +38,6 @@ OVER_LIMIT: dict[str, int] = {
     "evidence_ledger.py:_assess_completeness": 123,
     "fast_path.py:select_fast_path_agents": 104,
     "feature_workflow.py:crawl_features": 125,
-    "missing_auth_probe.py:probe": 109,
     "orchestrator_helpers.py:shape_precondition_findings": 101,
     "orchestrator_review.py:review_captured_exchanges": 105,
     "orchestrator_review.py:_review_captured_exchanges": 148,
