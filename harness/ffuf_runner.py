@@ -203,6 +203,15 @@ def parse_silent_lines(stdout: str) -> list[Route]:
     return routes
 
 
+def launch_args(target_url: str, *, marker=None, **build_kwargs) -> list[str]:
+    """The argv run_sync launches: build_args with `marker` defaulting to the traffic
+    marker of the run bound to this context, else traffic_marker.outside_run()'s."""
+    from harness import traffic_marker
+    if marker is None:
+        marker = traffic_marker.for_tool(None)
+    return build_args(target_url, marker=marker, **build_kwargs)
+
+
 def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
              wordlist: str = DEFAULT_WORDLIST, threads: int = DEFAULT_THREADS,
              headers: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT,
@@ -214,14 +223,11 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
     goes through a ToolBroker, so an unboundable image/timeout launches nothing.
     An `egress` policy is enforced (fail closed), as for the proxied sqlmap run.
     With `require_digest` an image not pinned by digest launches nothing.
-    `marker` defaults to the traffic marker of the run bound to this context."""
-    from harness import traffic_marker
-    if marker is None:
-        marker = traffic_marker.for_tool(None)
-    args = build_args(target_url, wordlist=wordlist, threads=threads,
-                      headers=headers, match_codes=match_codes,
-                      filter_codes=filter_codes, auto_calibrate=auto_calibrate,
-                      filter_size=filter_size, marker=marker)
+    `marker` defaults to the traffic marker of the run bound to this context (launch_args)."""
+    args = launch_args(target_url, wordlist=wordlist, threads=threads,
+                       headers=headers, match_codes=match_codes,
+                       filter_codes=filter_codes, auto_calibrate=auto_calibrate,
+                       filter_size=filter_size, marker=marker)
     try:
         broker = tool_runner.ToolBroker(image=image, timeout=timeout, egress=egress,
                                         enforce_egress=egress is not None,

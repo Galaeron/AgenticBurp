@@ -529,6 +529,24 @@ def _uncontained_launch(argv: list[str]) -> str:
     return "the container is not on an egress-proxy network"
 
 
+@dataclass
+class _ProcessRun:
+    """One run_process call: what it launched and how it ended."""
+    argv: list[str]
+    timeout: float
+    cancel: object
+    run_tag: str = ""
+    tool_tag: str = ""
+    tree: OwnedTree | None = None
+    proc: subprocess.Popen | None = None
+    sinks: tuple = ()
+    readers: list = field(default_factory=list)
+    start: float = 0.0
+    outcome: str = "exit"   # exit | timeout | cancelled
+    stopped: bool = False
+    proved: bool = True
+
+
 def run_process(argv, *, timeout: float, cancel=None, env=None,
                 max_output: int = DEFAULT_MAX_OUTPUT, category: str = "",
                 phase: str = "scanning", target_url: str = "") -> ProcessResult:
@@ -549,8 +567,21 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
     When unsafe mode forces the egress proxy (tool_runner_sandbox.unsafe_mode_forced), a
     host program or a `docker run` not on an egress-proxy network is refused before
     anything starts (HostToolRefused)."""
-    argv = [str(a) for a in argv]
-    if _is_cancelled(cancel):
+    call = _ProcessRun(argv=[str(a) for a in argv], timeout=timeout, cancel=cancel)
+    _admit_process(call, category=category, phase=phase, target_url=target_url)
+    _spawn(call, env, max_output)
+    try:
+        call.outcome = _watch(call)
+    finally:
+        _reap(call)
+    return _process_result(call)
+
+
+def _admit_process(call: _ProcessRun, *, category: str, phase: str, target_url: str) -> None:
+    """Refuse before anything starts: a fired cancel, an uncontained launch in forced
+    unsafe mode, or a tool the engagement terms forbid."""
+    argv = call.argv
+    if _is_cancelled(call.cancel):
         raise ToolRunCancelled(f"tool run cancelled before launch: {argv[0]!r}")
     if tool_runner_sandbox.unsafe_mode_forced():
         why = _uncontained_launch(argv)
@@ -562,13 +593,17 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
                                                      target_url=target_url)
     if refusal:
         raise ToolRefusedByTerms(f"{argv[0]!r} not launched: {refusal}")
-    run_tag, tool_tag = new_launch_tags()
-    tree = OwnedTree()
-    start = time.monotonic()
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE,
-                            env=child_env(env, run_tag=run_tag, tool_tag=tool_tag),
-                            **tree.popen_kwargs())
+
+
+def _spawn(call: _ProcessRun, env, max_output: int) -> None:
+    """Start the tool in its owned tree under fresh launch tags, register the tree
+    under the run tag and start draining both streams."""
+    call.run_tag, call.tool_tag = new_launch_tags()
+    tree = call.tree = OwnedTree()
+    call.start = time.monotonic()
+    proc = call.proc = subprocess.Popen(
+        call.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=child_env(env, run_tag=call.run_tag, tool_tag=call.tool_tag), **tree.popen_kwargs())
     try:
         tree.attach(proc)
     except BaseException:
@@ -582,64 +617,76 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
         for stream in (proc.stdout, proc.stderr):
             stream.close()
         raise
-    register(run_tag, tree)
-    sinks = (BoundedSink(max_output), BoundedSink(max_output))
-    readers = [threading.Thread(target=drain, args=(stream, sink), daemon=True)
-               for stream, sink in ((proc.stdout, sinks[0]), (proc.stderr, sinks[1]))]
-    for reader in readers:
+    register(call.run_tag, tree)
+    call.sinks = (BoundedSink(max_output), BoundedSink(max_output))
+    call.readers = [threading.Thread(target=drain, args=(stream, sink), daemon=True)
+                    for stream, sink in ((proc.stdout, call.sinks[0]), (proc.stderr, call.sinks[1]))]
+    for reader in call.readers:
         reader.start()
-    outcome = "exit"
-    stopped = False
-    proved = True
-    try:
-        deadline = start + timeout
-        while True:
-            try:
-                proc.wait(timeout=_POLL_SECONDS)
-                break
-            except subprocess.TimeoutExpired:
-                pass
-            if _is_cancelled(cancel) or tree.kill_requested:
-                outcome = "cancelled"
-                break
-            if time.monotonic() >= deadline:
-                outcome = "timeout"
-                break
-    finally:
-        # Stop whatever still runs: the tool itself after a cancel/timeout, and any
-        # descendant it left behind even after a normal exit.
-        if outcome != "exit" or tree.alive():
-            stopped = True
-            tree.terminate()
+
+
+def _watch(call: _ProcessRun) -> str:
+    """Wait for the tool's exit, a cancel (or kill_run) or the deadline: the outcome."""
+    assert call.proc is not None and call.tree is not None
+    deadline = call.start + call.timeout
+    while True:
         try:
-            proc.wait(timeout=_KILL_WAIT_SECONDS)
+            call.proc.wait(timeout=_POLL_SECONDS)
+            return "exit"
         except subprocess.TimeoutExpired:
             pass
-        if stopped:
-            proved = wait_empty(tree, _KILL_WAIT_SECONDS)
-        tree.close()
-        unregister(run_tag, tree)
-        # A descendant that left the tree (Linux: a setsid grandchild) still
-        # carries this launch's tag: it does not outlive the launch.
-        kill_tagged(TOOL_TAG_ENV, tool_tag)
-        for reader in readers:
-            reader.join(_KILL_WAIT_SECONDS)
+        if _is_cancelled(call.cancel) or call.tree.kill_requested:
+            return "cancelled"
+        if time.monotonic() >= deadline:
+            return "timeout"
+
+
+def _reap(call: _ProcessRun) -> None:
+    """Stop whatever still runs: the tool itself after a cancel/timeout, and any
+    descendant it left behind even after a normal exit; then release the tree."""
+    proc, tree = call.proc, call.tree
+    assert proc is not None and tree is not None
+    if call.outcome != "exit" or tree.alive():
+        call.stopped = True
+        tree.terminate()
+    try:
+        proc.wait(timeout=_KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    if call.stopped:
+        call.proved = wait_empty(tree, _KILL_WAIT_SECONDS)
+    tree.close()
+    unregister(call.run_tag, tree)
+    # A descendant that left the tree (Linux: a setsid grandchild) still
+    # carries this launch's tag: it does not outlive the launch.
+    kill_tagged(TOOL_TAG_ENV, call.tool_tag)
+    for reader in call.readers:
+        reader.join(_KILL_WAIT_SECONDS)
+
+
+def _process_result(call: _ProcessRun) -> ProcessResult:
+    """The ProcessResult of a normal exit, else raise the outcome's exception with it."""
+    proc, tree, sinks, argv = call.proc, call.tree, call.sinks, call.argv
+    assert proc is not None and tree is not None
     result = ProcessResult(
         args=argv, returncode=proc.returncode, stdout=sinks[0].text(), stderr=sinks[1].text(),
-        outcome=outcome,
-        cleanup=("not_needed" if not stopped else "terminated" if proved else "cleanup_failed"),
+        outcome=call.outcome,
+        cleanup=("not_needed" if not call.stopped else "terminated" if call.proved
+                 else "cleanup_failed"),
         containment=tree.kind, pid=proc.pid, stdout_dropped=sinks[0].dropped,
-        stderr_dropped=sinks[1].dropped, elapsed=time.monotonic() - start)
-    if not proved:
+        stderr_dropped=sinks[1].dropped, elapsed=time.monotonic() - call.start)
+    exc: Exception
+    if not call.proved:
         exc = ToolCleanupFailed(f"{argv[0]!r} (pid {proc.pid}) could not be proved stopped "
-                                f"after {outcome}")
-    elif outcome == "cancelled":
+                                f"after {call.outcome}")
+    elif call.outcome == "cancelled":
         exc = ToolRunCancelled(f"tool run cancelled after launch: {argv[0]!r}")
-    elif outcome == "timeout":
-        exc = subprocess.TimeoutExpired(argv, timeout, output=result.stdout, stderr=result.stderr)
+    elif call.outcome == "timeout":
+        exc = subprocess.TimeoutExpired(argv, call.timeout, output=result.stdout,
+                                        stderr=result.stderr)
     else:
         return result
-    exc.result = result
+    exc.result = result  # type: ignore[attr-defined]
     raise exc
 
 
@@ -718,6 +765,41 @@ def _marker_pair() -> tuple[str, str] | None:
     return traffic_marker.for_tool(None).pair()
 
 
+@dataclass
+class _ToolRun:
+    """One run() call: the checked launch it makes (see `run`)."""
+    image: str
+    args: list[str]
+    timeout: float
+    add_host: bool
+    extra: list[str] | None
+    egress: "EgressPolicy | None"
+    cancel: object
+    receipt: dict | None
+    max_output: int
+    category: str
+    phase: str
+    target_url: str
+    image_ref: "ImageRef | None" = None
+    name: str = ""
+    sandbox: object = None
+    forced: bool = False
+
+    def refuse(self, outcome: str, refusal: str, **extra) -> None:
+        """Record a launch refused before docker in the receipt, when there is one."""
+        if self.receipt is not None:
+            self.receipt.update({"tool_image": self.image, "outcome": outcome,
+                                 "refusal": refusal, **extra})
+
+    def launch(self, args: list[str], *, add_host: bool,
+               egress: "EgressPolicy | None") -> tuple[int, str, str]:
+        assert self.image_ref is not None
+        return _launch(self.image, self.image_ref, args, self.name, timeout=self.timeout,
+                       add_host=add_host, extra=self.extra, egress=egress, cancel=self.cancel,
+                       receipt=self.receipt, max_output=self.max_output,
+                       category=self.category, phase=self.phase, target_url=self.target_url)
+
+
 def run(image: str, args: list[str], *, timeout: float = 120.0,
         add_host: bool = True, extra: list[str] | None = None,
         egress: "EgressPolicy | None" = None, enforce_egress: bool = False,
@@ -757,70 +839,82 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     Unsafe mode forces that path whatever the setting says
     (tool_runner_sandbox.unsafe_mode_forced): a run with no egress policy is then
     refused, and the receipt's egress_proxy summary says `forced_by_unsafe_mode`."""
-    refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
-                                                     target_url=target_url)
+    call = _ToolRun(image=image, args=args, timeout=timeout, add_host=add_host, extra=extra,
+                    egress=egress, cancel=cancel, receipt=receipt, max_output=max_output,
+                    category=category, phase=phase, target_url=target_url)
+    _admit_run(call, require_digest=require_digest, enforce_egress=enforce_egress)
+    if not _goes_through_proxy(call):
+        return call.launch(call.args, add_host=call.add_host, egress=call.egress)
+    return _run_proxied(call)
+
+
+def _admit_run(call: _ToolRun, *, require_digest: bool, enforce_egress: bool) -> None:
+    """Refuse before docker (terms, image reference, a missing egress policy that is
+    required or forced) and fix the run's container name and sandbox settings."""
+    refusal = engagement_terms.current().tool_denial(category=call.category, phase=call.phase,
+                                                     target_url=call.target_url)
     if refusal:
-        if receipt is not None:
-            receipt.update({"tool_image": image, "outcome": "refused_by_terms",
-                            "refusal": refusal})
-        raise ToolRefusedByTerms(f"{image!r} not launched: {refusal}")
-    image_ref = validate_image_ref(image, require_digest=require_digest)
-    if enforce_egress and egress is None:
+        call.refuse("refused_by_terms", refusal)
+        raise ToolRefusedByTerms(f"{call.image!r} not launched: {refusal}")
+    call.image_ref = validate_image_ref(call.image, require_digest=require_digest)
+    if enforce_egress and call.egress is None:
         raise EgressPolicyRequired(
-            f"refusing to launch {image!r}: no egress policy configured for this run "
+            f"refusing to launch {call.image!r}: no egress policy configured for this run "
             "(PR-11/R02 fail-closed -- an uncontrolled-egress tool run is not allowed)")
     import uuid
-    name = f"harness_{uuid.uuid4().hex[:12]}"
-    sandbox = tool_runner_sandbox.settings()
-    forced = tool_runner_sandbox.unsafe_mode_forced()
-    if forced and egress is None:
+    call.name = f"harness_{uuid.uuid4().hex[:12]}"
+    call.sandbox = tool_runner_sandbox.settings()
+    call.forced = tool_runner_sandbox.unsafe_mode_forced()
+    if call.forced and call.egress is None:
         exc = tool_runner_sandbox.refusal(
-            f"{tool_runner_sandbox.FORCED_PREFIX}{image!r} not launched: the run has no "
+            f"{tool_runner_sandbox.FORCED_PREFIX}{call.image!r} not launched: the run has no "
             "egress policy naming its destinations")
-        if receipt is not None:
-            receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
-                            "refusal": str(exc), "egress_proxy_forced_by_unsafe_mode": True})
+        call.refuse("egress_proxy_unavailable", str(exc), egress_proxy_forced_by_unsafe_mode=True)
         raise exc
-    if not ((sandbox.enabled or forced) and egress is not None and egress.network != "none"
-            and not egress.enforced):
-        return _launch(image, image_ref, args, name, timeout=timeout, add_host=add_host,
-                       extra=extra, egress=egress, cancel=cancel, receipt=receipt,
-                       max_output=max_output, category=category, phase=phase,
-                       target_url=target_url)
+
+
+def _goes_through_proxy(call: _ToolRun) -> bool:
+    """A networked egress policy not yet on a proxy, with the proxy on or forced."""
+    egress = call.egress
+    return bool((getattr(call.sandbox, "enabled", False) or call.forced) and egress is not None
+                and egress.network != "none" and not egress.enforced)
+
+
+def _run_proxied(call: _ToolRun) -> tuple[int, str, str]:
+    """Launch on an egress-proxy network carrying the marker; tear it down after and
+    summarise its decisions in the receipt."""
+    egress, sandbox = call.egress, call.sandbox
+    assert egress is not None
     net = tool_runner_sandbox.ProxyNetwork(
-        docker=DOCKER, image=sandbox.proxy_image,
-        destinations=tool_runner_sandbox.destinations_from_args(args, egress.allowed_hosts),
-        run_id=current_run_tag(), tool_tag=f"{category or image}:{name}",
-        min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS, marker=_marker_pair())
+        docker=DOCKER, image=sandbox.proxy_image,  # type: ignore[attr-defined]
+        destinations=tool_runner_sandbox.destinations_from_args(call.args, egress.allowed_hosts),
+        run_id=current_run_tag(), tool_tag=f"{call.category or call.image}:{call.name}",
+        min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS,
+        marker=_marker_pair())
     try:
         net.up()
     except tool_runner_sandbox.EgressProxyUnavailable as exc:
         failure = (tool_runner_sandbox.refusal(f"{tool_runner_sandbox.FORCED_PREFIX}{exc}")
-                   if forced else exc)
-        if receipt is not None:
-            receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
-                            "refusal": str(failure),
-                            "egress_proxy_forced_by_unsafe_mode": forced})
+                   if call.forced else exc)
+        call.refuse("egress_proxy_unavailable", str(failure),
+                    egress_proxy_forced_by_unsafe_mode=call.forced)
         if failure is exc:
             raise
         raise failure from exc
     # The tool's own proxy option, unless another program replaces its entrypoint.
-    replaced = any(str(t).startswith("--entrypoint") for t in extra or ())
-    profile = None if replaced else tool_runner_sandbox.profile_for(image, category)
-    if profile is not None:
-        args = profile.proxy_args(net.proxy_url) + list(args)
+    replaced = any(str(t).startswith("--entrypoint") for t in call.extra or ())
+    profile = None if replaced else tool_runner_sandbox.profile_for(call.image, call.category)
+    args = profile.proxy_args(net.proxy_url) + list(call.args) if profile is not None else call.args
     try:
-        return _launch(image, image_ref, args, name, timeout=timeout, add_host=False,
-                       extra=extra, egress=egress.through_proxy(net.network, net.proxy_url),
-                       cancel=cancel, receipt=receipt, max_output=max_output,
-                       category=category, phase=phase, target_url=target_url)
+        return call.launch(args, add_host=False,
+                           egress=egress.through_proxy(net.network, net.proxy_url))
     finally:
         net.down()
-        log_path = net.write_log(sandbox.log_dir)
-        if receipt is not None:
-            receipt["egress_proxy"] = {**net.summary(),
-                                       "decision_log": str(log_path) if log_path else None,
-                                       "forced_by_unsafe_mode": forced}
+        log_path = net.write_log(sandbox.log_dir)  # type: ignore[attr-defined]
+        if call.receipt is not None:
+            call.receipt["egress_proxy"] = {**net.summary(),
+                                            "decision_log": str(log_path) if log_path else None,
+                                            "forced_by_unsafe_mode": call.forced}
 
 
 def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,
