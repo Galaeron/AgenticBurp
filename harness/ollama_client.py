@@ -7,6 +7,7 @@ import asyncio
 import time
 import httpx
 from dataclasses import dataclass
+from typing import NoReturn
 
 from harness import prompt_validator
 from harness import circuit_breaker
@@ -50,6 +51,48 @@ log = logging.getLogger("harness.ollama_client")
 # and the think-mode choice; a call made any other way lands in "unlabelled". The
 # label is bookkeeping only: it never reaches the prompt, the payload, or any verdict.
 UNLABELLED = "unlabelled"
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    """One HTTP attempt's model, measurement row, stage label and run id (see _send_once)."""
+    model: str
+    measurement: dict
+    stage: str
+    run_id: str
+
+
+@dataclass
+class _LogicalCall:
+    """One logical model call's state across its attempts (see _send_with_retries)."""
+    model: str
+    measurement: dict
+    validated_system: str
+    validated_user: str
+    stage: str
+    run_id: str
+    payload: dict
+    retries_done: int = 0
+    timeout_retries_done: int = 0
+    capped_retried: bool = False
+
+
+def _add_queue_wait(measurement: dict, started: float) -> None:
+    """Add the time since `started` to the call's queue_ms (None until the first wait)."""
+    waited_ms = (time.monotonic() - started) * 1000.0
+    measurement["queue_ms"] = (
+        waited_ms if measurement["queue_ms"] is None
+        else measurement["queue_ms"] + waited_ms)
+
+
+def _raise_pacer_timeout(model, exc) -> NoReturn:
+    """The model-call pacer did not admit the call within its bound: nothing was sent."""
+    log.warning("Model %s: call not admitted by the model-call pacer within "
+                "%gs (ollama.rate_limit); not sent", model, exc.max_wait_seconds)
+    raise OllamaPacerTimeoutError(
+        f"model call for {model} not admitted by the model-call pacer "
+        f"(ollama.rate_limit) within {exc.max_wait_seconds:g}s; nothing was sent",
+        max_wait_seconds=exc.max_wait_seconds) from exc
 
 
 class _StagedClient:
@@ -186,6 +229,15 @@ class OllamaClient(_ContextWindowGuard):
         # `ollama.rate_limit` (see parse_rate_limit), validated before anything else
         # so a bad value refuses the client; applied to the shared pacer below.
         pacer = parse_rate_limit(rate_limit)
+        self._init_backend(api, max_output_tokens, reasoning_effort, think, allow_cloud_models)
+        self._init_call_options(timeout_seconds, transient_retries, seed, num_ctx)
+        self._init_usage_counters()
+        self._init_context_guard_state()
+        self._init_guards(pacer)
+
+    def _init_backend(self, api, max_output_tokens, reasoning_effort, think,
+                      allow_cloud_models) -> None:
+        """The wire protocol, output cap, reasoning effort, cloud switch and think mode."""
         # `ollama.api` / `ollama.max_output_tokens` / `ollama.reasoning_effort`
         # (see parse_backend_settings). All unset => the Ollama payload is
         # byte-identical to the one sent before these keys existed.
@@ -202,6 +254,9 @@ class OllamaClient(_ContextWindowGuard):
         # parse_think_setting). Default off, so every payload keeps
         # `"think": False` byte-identical unless a config sets it.
         self.think = parse_think_setting(think)
+
+    def _init_call_options(self, timeout_seconds, transient_retries, seed, num_ctx) -> None:
+        """The per-request timeout, transient retry bound, seed and context window."""
         self.timeout_seconds = timeout_seconds
         # Max retries (not attempts) after a transient failure; 0 disables.
         # Clamped to [0, _MAX_TRANSIENT_RETRIES] so the retry is always bounded.
@@ -233,6 +288,8 @@ class OllamaClient(_ContextWindowGuard):
         # reports a call that did not fit either way.
         self.num_ctx = int(num_ctx) if num_ctx else None
 
+    def _init_usage_counters(self) -> None:
+        """The client's lifetime call, token, retry and thinking counters."""
         # Pure instrumentation (the ablation cost axis): count
         # model calls and accumulate the real prompt/completion token usage this
         # client already reads off each response for logging. Every model call in
@@ -267,6 +324,9 @@ class OllamaClient(_ContextWindowGuard):
         # bookkeeping read off values this client already has -- it adds no
         # request and changes no result.
         self.stage_metrics: dict[str, dict] = {}
+
+    def _init_context_guard_state(self) -> None:
+        """The context-window guard's counters and per-model window caches."""
         # Context-window guard (see context_overflow). Calls whose reply was
         # discarded because the call did not fit the window, by kind; the window
         # each local model is loaded with, from GET /api/ps (0 = Ollama does not
@@ -287,6 +347,8 @@ class OllamaClient(_ContextWindowGuard):
         # (0 = the server answered without one, never asked again).
         self._show_windows: dict[str, int] = {}
 
+    def _init_guards(self, pacer) -> None:
+        """The circuit breaker, model-call pacer, prompt validator and audit logger."""
         # Initialize circuit breaker. Uses the shared-registry accessor
         # (not `OllamaCircuitBreaker(...)` directly) so that every
         # OllamaClient instance pointed at the same logical service shares
@@ -317,7 +379,7 @@ class OllamaClient(_ContextWindowGuard):
                 failure_rate_threshold=0.5,
             ),
         )
-        
+
         # The model-call pacer: ONE token limiter for every client in the process
         # (rate_limiter.PACER_NAME), entered before each attempt. With
         # `ollama.rate_limit` set, this client applies it to that shared limiter,
@@ -327,10 +389,10 @@ class OllamaClient(_ContextWindowGuard):
         # records the values in force (rate_limiter.pacer_state).
         self.rate_limiter = (rate_limiter.configure_pacer(pacer) if pacer is not None
                              else rate_limiter.get_token_limiter(rate_limiter.PACER_NAME))
-        
+
         # Initialize prompt validator
         self.prompt_validator = prompt_validator.PromptValidator()
-        
+
         # Initialize audit logger
         self.audit_logger = audit_logger.get_audit_logger()
 
@@ -672,90 +734,94 @@ class OllamaClient(_ContextWindowGuard):
         # retries still respect it, and is NOT held during the backoff sleep.
         queue_started = time.monotonic()
         breaker = breaker or circuit_breaker.ollama_breaker_for(None, "ollama")
-        run_id = getattr(breaker, "run_id", "") or ""
-        retries_done = 0
-        timeout_retries_done = 0
-        capped_retried = False
+        call = _LogicalCall(model, measurement, validated_system, validated_user, stage,
+                            getattr(breaker, "run_id", "") or "", payload)
         async with breaker:
             while True:
-                attempt_queue_started = queue_started if retries_done == 0 else time.monotonic()
+                attempt_queue_started = queue_started if call.retries_done == 0 else time.monotonic()
                 try:
                     async with self.rate_limiter:
-                        waited_ms = (time.monotonic() - attempt_queue_started) * 1000.0
-                        measurement["queue_ms"] = (
-                            waited_ms if measurement["queue_ms"] is None
-                            else measurement["queue_ms"] + waited_ms)
-                        parsed, data = await self._send_once(url, payload, model, measurement, stage=stage,
-                                                             run_id=run_id)
+                        _add_queue_wait(measurement, attempt_queue_started)
+                        parsed, data = await self._send_once(url, call.payload, model, measurement,
+                                                             stage=stage, run_id=call.run_id)
                 except rate_limiter.RateLimitWaitExceeded as exc:
                     # The pacer's bound (ollama.rate_limit.max_wait_seconds): the
                     # wait still counts as queue time; nothing was sent.
-                    waited_ms = (time.monotonic() - attempt_queue_started) * 1000.0
-                    measurement["queue_ms"] = (
-                        waited_ms if measurement["queue_ms"] is None
-                        else measurement["queue_ms"] + waited_ms)
-                    log.warning("Model %s: call not admitted by the model-call pacer within "
-                                "%gs (ollama.rate_limit); not sent", model, exc.max_wait_seconds)
-                    raise OllamaPacerTimeoutError(
-                        f"model call for {model} not admitted by the model-call pacer "
-                        f"(ollama.rate_limit) within {exc.max_wait_seconds:g}s; nothing was sent",
-                        max_wait_seconds=exc.max_wait_seconds) from exc
+                    _add_queue_wait(measurement, attempt_queue_started)
+                    _raise_pacer_timeout(model, exc)
                 except OllamaOutputCappedError:
-                    larger = (None if capped_retried or _cancellation_requested()
-                              else self._capped_retry_cap(model, payload, measurement))
-                    if larger is None:
+                    if not self._retry_capped(call):
                         raise
-                    capped_retried = True
-                    log.warning("Model %s: reply reached its %d-token cap unfinished; asking once "
-                                "more with %d", model, _payload_cap(payload), larger)
-                    payload = _with_cap(payload, larger)
-                    self.model_output_capped_retry_count += 1
-                    self.audit_logger.log_llm_prompt(
-                        model=model,
-                        system_prompt=validated_system,
-                        user_prompt=validated_user,
-                        run_id=run_id,
-                    )
                     continue
                 except OllamaTransientError as exc:
-                    retry_after = getattr(exc, "retry_after", None)
-                    if not self._may_retry(retries_done) or (
-                            getattr(exc, "timeout", False)
-                            and timeout_retries_done >= MAX_TIMEOUT_RETRIES) or (
-                            retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS):
-                        if retries_done:
-                            log.warning(
-                                "Ollama call for model %s failed after %d transient retr%s (%s); giving up",
-                                model, retries_done, "y" if retries_done == 1 else "ies", exc)
+                    if not await self._retry_transient(call, exc):
                         raise
-                    retries_done += 1
-                    timeout_retries_done += bool(getattr(exc, "timeout", False))
-                    # A 429's Retry-After is the server's own floor on the wait.
-                    delay = max(_backoff_delay(retries_done), retry_after or 0.0)
-                    log.warning(
-                        "Ollama transient failure for model %s (%s); retry %d/%d in %.1fs",
-                        model, exc, retries_done, self.transient_retries, delay)
-                    # A CancelledError raised while backing off propagates: no
-                    # further attempt is made once the caller has cancelled.
-                    await _backoff_sleep(delay)
-                    # Counted only once the resend is really about to happen.
-                    self.model_retry_count += 1
-                    self._stage_row(stage)["retried"] += 1
-                    # Each resend is its own audited attempt.
-                    self.audit_logger.log_llm_prompt(
-                        model=model,
-                        system_prompt=validated_system,
-                        user_prompt=validated_user,
-                        run_id=run_id,
-                    )
                     continue
-                if retries_done:
-                    self.model_retry_recovered_count += 1
-                    log.info("Ollama call for model %s recovered after %d transient retr%s",
-                             model, retries_done, "y" if retries_done == 1 else "ies")
-                if capped_retried:
-                    self.model_output_capped_recovered_count += 1
+                self._count_recovery(call)
                 return parsed, data
+
+    def _audit_resend(self, call: _LogicalCall) -> None:
+        """Each resend is its own audited attempt."""
+        self.audit_logger.log_llm_prompt(
+            model=call.model,
+            system_prompt=call.validated_system,
+            user_prompt=call.validated_user,
+            run_id=call.run_id,
+        )
+
+    def _retry_capped(self, call: _LogicalCall) -> bool:
+        """After a reply that reached its cap unfinished: True (payload raised, resend
+        audited) when the call may ask once more with a larger cap, else False."""
+        larger = (None if call.capped_retried or _cancellation_requested()
+                  else self._capped_retry_cap(call.model, call.payload, call.measurement))
+        if larger is None:
+            return False
+        call.capped_retried = True
+        log.warning("Model %s: reply reached its %d-token cap unfinished; asking once "
+                    "more with %d", call.model, _payload_cap(call.payload), larger)
+        call.payload = _with_cap(call.payload, larger)
+        self.model_output_capped_retry_count += 1
+        self._audit_resend(call)
+        return True
+
+    async def _retry_transient(self, call: _LogicalCall, exc: OllamaTransientError) -> bool:
+        """After a transient failure: False when no retry is left (logged once a retry
+        was made), else back off, count and audit the resend and return True."""
+        model = call.model
+        retry_after = getattr(exc, "retry_after", None)
+        if not self._may_retry(call.retries_done) or (
+                getattr(exc, "timeout", False)
+                and call.timeout_retries_done >= MAX_TIMEOUT_RETRIES) or (
+                retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS):
+            if call.retries_done:
+                log.warning(
+                    "Ollama call for model %s failed after %d transient retr%s (%s); giving up",
+                    model, call.retries_done, "y" if call.retries_done == 1 else "ies", exc)
+            return False
+        call.retries_done += 1
+        call.timeout_retries_done += bool(getattr(exc, "timeout", False))
+        # A 429's Retry-After is the server's own floor on the wait.
+        delay = max(_backoff_delay(call.retries_done), retry_after or 0.0)
+        log.warning(
+            "Ollama transient failure for model %s (%s); retry %d/%d in %.1fs",
+            model, exc, call.retries_done, self.transient_retries, delay)
+        # A CancelledError raised while backing off propagates: no
+        # further attempt is made once the caller has cancelled.
+        await _backoff_sleep(delay)
+        # Counted only once the resend is really about to happen.
+        self.model_retry_count += 1
+        self._stage_row(call.stage)["retried"] += 1
+        self._audit_resend(call)
+        return True
+
+    def _count_recovery(self, call: _LogicalCall) -> None:
+        """A usable reply: count the calls that needed a retry to get it."""
+        if call.retries_done:
+            self.model_retry_recovered_count += 1
+            log.info("Ollama call for model %s recovered after %d transient retr%s",
+                     call.model, call.retries_done, "y" if call.retries_done == 1 else "ies")
+        if call.capped_retried:
+            self.model_output_capped_recovered_count += 1
 
     def _capped_retry_cap(self, model: str, payload: dict, measurement: dict) -> int | None:
         """The cap a capped reply is asked again with: _CAPPED_RETRY_FACTOR times the
@@ -782,14 +848,32 @@ class OllamaClient(_ContextWindowGuard):
         _is_transient_status and the transport errors below) raise
         OllamaTransientError so the caller's retry loop can recognise them;
         everything else raises exactly what it always did and is never retried."""
-        from harness.security import safe_error_summary
+        attempt = _Attempt(model, measurement, stage, run_id)
         try:
             # A cancel anyio swallowed during the call (harness/cancel_guard.py) is
             # raised here, not lost or retried as a transport fault.
             with cancel_guard.keep_cancel():
                 async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                     resp = await client.post(url, json=payload)
-        except httpx.ConnectError as e:
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError,
+                *_DROPPED_CONNECTION_ERRORS) as e:
+            self._raise_transport_fault(e, attempt)
+        if resp.status_code != 200:
+            self._raise_for_status(resp, attempt)
+        data = self._reply_envelope(resp)
+        prompt_tokens, completion_tokens = self._record_reply_usage(data, attempt)
+        self._drop_reasoning_trace(data, measurement)
+        # Before the empty-body check: a reply that ran out of window often comes
+        # back empty, and that is a context fault, not an Ollama one.
+        await self._check_context(model, payload, prompt_tokens, completion_tokens,
+                                  data.get("done_reason"), measurement, stage, run_id)
+        return self._parsed_reply(data, attempt, prompt_tokens, completion_tokens), data
+
+    def _raise_transport_fault(self, e: Exception, attempt: _Attempt) -> NoReturn:
+        """A transport error on the POST, audited and raised as OllamaTransientError."""
+        from harness.security import safe_error_summary
+        model, run_id = attempt.model, attempt.run_id
+        if isinstance(e, httpx.ConnectError):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
@@ -798,7 +882,7 @@ class OllamaClient(_ContextWindowGuard):
             raise OllamaTransientError(
                 "Could not reach configured Ollama service"
             ) from e
-        except httpx.TimeoutException as e:
+        if isinstance(e, httpx.TimeoutException):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=e,
@@ -806,63 +890,73 @@ class OllamaClient(_ContextWindowGuard):
             )
             raise OllamaTransientError(f"Ollama request timed out after {self.timeout_seconds}s",
                                        timeout=True) from e
-        except httpx.RemoteProtocolError as e:
+        if isinstance(e, httpx.RemoteProtocolError):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
                 run_id=run_id,
             )
             raise OllamaTransientError("Ollama closed the connection unexpectedly") from e
-        except _DROPPED_CONNECTION_ERRORS as e:
-            self.audit_logger.log_llm_error(
-                model=model,
-                error=OllamaError(safe_error_summary(e)),
-                run_id=run_id,
-            )
-            raise OllamaTransientError("Ollama connection dropped mid-request") from e
+        self.audit_logger.log_llm_error(
+            model=model,
+            error=OllamaError(safe_error_summary(e)),
+            run_id=run_id,
+        )
+        raise OllamaTransientError("Ollama connection dropped mid-request") from e
 
-        if resp.status_code != 200:
-            if self.api == API_OPENAI and resp.status_code == 400 and _openai_context_error(resp):
-                self._raise_openai_prompt_too_large(model, measurement, stage, run_id)
-            if resp.status_code == 429:
-                retry_after = _retry_after_seconds(resp.headers.get("retry-after"))
-                err = OllamaRateLimitedError(
-                    "Ollama returned HTTP 429 (rate limited"
-                    + (f", Retry-After {retry_after:.0f}s)" if retry_after is not None else ")"),
-                    retry_after=retry_after)
-                self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
-                raise err
-            if _is_transient_status(resp.status_code):
-                self.audit_logger.log_llm_error(
-                    model=model,
-                    error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
-                    run_id=run_id,
-                )
-                raise OllamaTransientError(f"Ollama returned HTTP {resp.status_code}")
-
-            if resp.status_code == 404:
-                # Verified directly against a live Ollama instance: this
-                # is specifically "model tag doesn't exist" -- see
-                # OllamaModelNotFoundError's own docstring for why this
-                # must not count as a circuit-breaker failure.
-                err = OllamaModelNotFoundError(
-                    f"Model '{model}' not found on this Ollama instance"
-                )
-                self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
-                raise err
-
+    def _raise_for_status(self, resp, attempt: _Attempt) -> NoReturn:
+        """A non-200 reply, audited and raised as the error its status means."""
+        model, run_id = attempt.model, attempt.run_id
+        if self.api == API_OPENAI and resp.status_code == 400 and _openai_context_error(resp):
+            self._raise_openai_prompt_too_large(model, attempt.measurement, attempt.stage, run_id)
+        if resp.status_code == 429:
+            retry_after = _retry_after_seconds(resp.headers.get("retry-after"))
+            err: OllamaError = OllamaRateLimitedError(
+                "Ollama returned HTTP 429 (rate limited"
+                + (f", Retry-After {retry_after:.0f}s)" if retry_after is not None else ")"),
+                retry_after=retry_after)
+            self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
+            raise err
+        if _is_transient_status(resp.status_code):
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
                 run_id=run_id,
             )
-            raise OllamaError(f"Ollama returned HTTP {resp.status_code}")
+            raise OllamaTransientError(f"Ollama returned HTTP {resp.status_code}")
 
+        if resp.status_code == 404:
+            # Verified directly against a live Ollama instance: this
+            # is specifically "model tag doesn't exist" -- see
+            # OllamaModelNotFoundError's own docstring for why this
+            # must not count as a circuit-breaker failure.
+            err = OllamaModelNotFoundError(
+                f"Model '{model}' not found on this Ollama instance"
+            )
+            self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
+            raise err
+
+        self.audit_logger.log_llm_error(
+            model=model,
+            error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
+            run_id=run_id,
+        )
+        raise OllamaError(f"Ollama returned HTTP {resp.status_code}")
+
+    def _reply_envelope(self, resp) -> dict:
+        """The 200 reply's JSON envelope, in Ollama's shape whichever wire sent it."""
         data = resp.json()
         if not isinstance(data, dict):
             raise OllamaInvalidJSONError("Ollama returned an invalid response envelope")
         if self.api == API_OPENAI:
             data = _openai_envelope(data)
+        return data
+
+    def _record_reply_usage(self, data: dict, attempt: _Attempt) -> tuple:
+        """Count the reply's token usage and timings on the client, its stage row and
+        the measurement; returns (prompt_tokens, completion_tokens), None when unknown."""
+        measurement = attempt.measurement
+
         def count(key):
             value = data.get(key)
             return value if type(value) is int and value >= 0 else None
@@ -876,13 +970,13 @@ class OllamaClient(_ContextWindowGuard):
         self.model_completed_count += 1
         self.model_prompt_tokens += prompt_tokens or 0
         self.model_completion_tokens += completion_tokens or 0
-        row = self._stage_row(stage)
+        row = self._stage_row(attempt.stage)
         row["completed"] += 1
         row["prompt_tokens"] += prompt_tokens or 0
         row["completion_tokens"] += completion_tokens or 0
         if prompt_tokens is not None:
             row["max_prompt_tokens"] = max(row["max_prompt_tokens"], prompt_tokens)
-            model_key = _model_key(model)
+            model_key = _model_key(attempt.model)
             self._max_prompt_tokens[model_key] = max(self._max_prompt_tokens.get(model_key, 0),
                                                      prompt_tokens)
         for field, key in (("prompt_eval_ms", "prompt_eval_duration"), ("eval_ms", "eval_duration"),
@@ -893,10 +987,13 @@ class OllamaClient(_ContextWindowGuard):
         if prompt_tokens is None or completion_tokens is None:
             self.model_unknown_usage_count += 1
         self.rate_limiter.record_usage(prompt_tokens, completion_tokens)
-        # A reasoning trace is never the answer and is never kept.
-        # Ollama returns it as message.thinking (think on) or, for some models,
-        # inline as a leading <think> block in content. Drop it from the raw
-        # envelope handed back to callers and keep only its length.
+        return prompt_tokens, completion_tokens
+
+    def _drop_reasoning_trace(self, data: dict, measurement: dict) -> None:
+        """A reasoning trace is never the answer and is never kept.
+        Ollama returns it as message.thinking (think on) or, for some models,
+        inline as a leading <think> block in content. Drop it from the raw
+        envelope handed back to callers and keep only its length."""
         message = data.get("message")
         trace_chars = 0
         if isinstance(message, dict):
@@ -910,10 +1007,12 @@ class OllamaClient(_ContextWindowGuard):
             measurement["thinking_chars"] = trace_chars
             self.model_thinking_trace_count += 1
             self.model_thinking_trace_chars += trace_chars
-        # Before the empty-body check: a reply that ran out of window often comes
-        # back empty, and that is a context fault, not an Ollama one.
-        await self._check_context(model, payload, prompt_tokens, completion_tokens,
-                                  data.get("done_reason"), measurement, stage, run_id)
+
+    def _parsed_reply(self, data: dict, attempt: _Attempt, prompt_tokens, completion_tokens) -> dict:
+        """The reply's content as one JSON object, audited; an empty body or one that
+        is not a JSON object raises."""
+        from harness.security import safe_error_summary
+        model, run_id = attempt.model, attempt.run_id
         content = data.get("message", {}).get("content", "")
         if not content:
             err = OllamaEmptyResponseError("Ollama returned an empty message body")
@@ -932,7 +1031,7 @@ class OllamaClient(_ContextWindowGuard):
                 run_id=run_id,
             )
 
-            return parsed, data
+            return parsed
         except json.JSONDecodeError as e:
             self.audit_logger.log_llm_error(
                 model=model,

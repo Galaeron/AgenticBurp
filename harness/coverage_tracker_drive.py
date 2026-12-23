@@ -12,7 +12,9 @@ coverage_tracker_tables; `time` is this module's own.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass, field
 from itertools import chain
+from typing import Any
 
 from harness import coverage_tracker_tables as _tables
 from harness.route_templates import CLIENT_ROUTE_LEGS, CLIENT_ROUTE_LOCATIONS
@@ -26,6 +28,23 @@ from harness.validators import injection_targets
 from harness.validators.injection_targets import (
     PER_PARAMETER_FIELD_CAP, PER_PARAMETER_LOCATIONS, case_target,
 )
+
+
+@dataclass
+class _ParamDrive:
+    """One _drive_parameter_cases call: the leg, cell and representative case, and
+    the inputs tested alone, the dispatches used and why the drive stopped."""
+    run_case: Any
+    ident: Any
+    ep_key: str
+    check: Any
+    rep: Any
+    method: str
+    path: str
+    tested: set = field(default_factory=set)
+    used: int = 0
+    timed_out: bool = False
+    out_of_budget: bool = False
 
 
 def _drive_order(items, unauthenticated, spent=None):
@@ -389,88 +408,102 @@ class _DriveMixin:
         REQUEST_LEVEL_INPUTS drives it even when every input was tested alone,
         bound to the input no parameter case names (`remainder_only`). Returns the
         number of dispatches made."""
-        check_id = check.id
         method, _, path = ep_key.partition(" ")
-        tested: set[str] = set()
-        timed_out = out_of_budget = False
-        used = 0
+        d = _ParamDrive(run_case, ident, ep_key, check, rep, method, path)
         for n, case in enumerate(targets):
             if n >= field_cap:
-                self.matrix.record_case(
-                    ident, ep_key, check_id, case, status=CellStatus.INCONCLUSIVE,
-                    reason=f"{check.confirmation}: per-parameter field cap "
-                           f"({field_cap}) reached before this input; untested")
-                continue
-            if used >= remaining:
-                out_of_budget = True
+                self._param_case_untested(d, case, f"per-parameter field cap ({field_cap}) reached")
+            elif d.used >= remaining:
+                d.out_of_budget = True
                 self.stopped_by = "leg budget"
-                self.matrix.record_case(
-                    ident, ep_key, check_id, case, status=CellStatus.INCONCLUSIVE,
-                    reason=f"{check.confirmation}: leg budget reached before this input; untested")
-                continue
-            if deadline is not None and time.monotonic() >= deadline:
-                timed_out = True
+                self._param_case_untested(d, case, "leg budget reached")
+            elif deadline is not None and time.monotonic() >= deadline:
+                d.timed_out = True
                 self.stopped_by = "time budget"
-                self.matrix.record_case(
-                    ident, ep_key, check_id, case, status=CellStatus.INCONCLUSIVE,
-                    reason=f"{check.confirmation}: time budget reached before this input; untested")
-                continue
-            tested.add(case.coord_id())
-            used += 1
-            try:
-                res = await run_case(ident, method, path, check, case)
-            except Exception as e:  # boundary: recorded on this input only
-                _tables.log.debug("drive_coverage_cases: %s on %s %s failed: %s",
-                          check.confirmation, ep_key, case.label(), e)
-                self.matrix.record_case(
-                    ident, ep_key, check_id, case, status=CellStatus.ERROR,
-                    reason=f"{check.confirmation} attempt errored: {type(e).__name__}: {e}"[:180],
-                    validator=check.confirmation, executed=False)
-                continue
-            if res is None:
-                self.matrix.record_case(
-                    ident, ep_key, check_id, case, status=CellStatus.INCONCLUSIVE,
-                    reason=f"{check.confirmation} produced no send for {case.label()}",
-                    validator=check.confirmation, executed=False)
-                continue
-            self._record_parameter_result(ident, ep_key, check, case, rep, res)
-        others = [(c, r) for c, r in self.matrix.cases_for_cell(ident, ep_key, check_id)
+                self._param_case_untested(d, case, "time budget reached")
+            else:
+                await self._param_case_dispatch(d, case)
+        others = [(c, r) for c, r in self.matrix.cases_for_cell(ident, ep_key, check.id)
                   if c.coord_id() != rep.coord_id()]
-        untested = any(c.coord_id() not in tested for c, _r in others)
+        untested = any(c.coord_id() not in d.tested for c, _r in others)
         # A leg whose request-level attempt also reaches an input no parameter
         # case names (path traversal's path segment) runs it even when every
         # parameter was tested alone, on that input only: skipping it would leave
         # the input untested under a clean cell.
         remainder_only = not untested and check.confirmation in injection_targets.REQUEST_LEVEL_INPUTS
-        if not timed_out and not out_of_budget and (untested or remainder_only):
+        driven = await self._param_request_level(d, cks, remaining, untested, remainder_only)
+        if driven is not None:
+            return driven
+        self._param_representative(d, others)
+        return d.used
+
+    def _param_case_untested(self, d: _ParamDrive, case, why: str) -> None:
+        """An input the drive stopped before: inconclusive, untested."""
+        self.matrix.record_case(d.ident, d.ep_key, d.check.id, case, status=CellStatus.INCONCLUSIVE,
+                                reason=f"{d.check.confirmation}: {why} before this input; untested")
+
+    async def _param_case_dispatch(self, d: _ParamDrive, case) -> None:
+        """Drive the leg on one input alone and bind its result to that input's case."""
+        check, ident, ep_key = d.check, d.ident, d.ep_key
+        d.tested.add(case.coord_id())
+        d.used += 1
+        try:
+            res = await d.run_case(ident, d.method, d.path, check, case)
+        except Exception as e:  # boundary: recorded on this input only
+            _tables.log.debug("drive_coverage_cases: %s on %s %s failed: %s",
+                              check.confirmation, ep_key, case.label(), e)
+            self.matrix.record_case(
+                ident, ep_key, check.id, case, status=CellStatus.ERROR,
+                reason=f"{check.confirmation} attempt errored: {type(e).__name__}: {e}"[:180],
+                validator=check.confirmation, executed=False)
+            return
+        if res is None:
+            self.matrix.record_case(
+                ident, ep_key, check.id, case, status=CellStatus.INCONCLUSIVE,
+                reason=f"{check.confirmation} produced no send for {case.label()}",
+                validator=check.confirmation, executed=False)
+            return
+        self._record_parameter_result(ident, ep_key, check, case, d.rep, res)
+
+    async def _param_request_level(self, d: _ParamDrive, cks, remaining, untested: bool,
+                                   remainder_only: bool) -> int | None:
+        """Drive the request-level representative when an input was not tested alone
+        (or the leg reaches a remainder input); returns the dispatch count then, else
+        None (a leg budget that cannot afford it is marked spent)."""
+        if not d.timed_out and not d.out_of_budget and (untested or remainder_only):
             # Some input was not tested alone (a location this leg cannot target,
             # the field cap, the case budget): keep today's request-level attempt
             # while the leg budget allows one more dispatch. Inputs tested alone
             # keep their own verdicts.
-            if used < remaining:
-                rest = [c for c in cks if c.coord_id() not in tested]
-                await self._drive_request_level(run_case, ident, ep_key, check, rest, rep,
+            if d.used < remaining:
+                rest = [c for c in cks if c.coord_id() not in d.tested]
+                await self._drive_request_level(d.run_case, d.ident, d.ep_key, d.check, rest, d.rep,
                                                 remainder_only=remainder_only)
-                return used + 1
-            out_of_budget = True
+                return d.used + 1
+            d.out_of_budget = True
             self.stopped_by = "leg budget"
+        return None
+
+    def _param_representative(self, d: _ParamDrive, others) -> None:
+        """Record the request-level representative from the per-input verdicts."""
+        check, ident, ep_key, rep = d.check, d.ident, d.ep_key, d.rep
+        finished = not d.timed_out and not d.out_of_budget and others
         negatives = (CellStatus.NOT_DETECTED, CellStatus.CONTROLLED_NEGATIVE)
-        declined = [r for c, r in others if c.coord_id() in tested and r.status == CellStatus.SKIPPED
+        declined = [r for c, r in others if c.coord_id() in d.tested and r.status == CellStatus.SKIPPED
                     and not r.executed and not r.attempts]
-        if not timed_out and not out_of_budget and others and len(declined) == len(others):
+        if finished and len(declined) == len(others):
             # The leg ran on every input and declined each on its own precondition
             # (r10: 226 cells whose replayed request lacked the inputs the endpoint
             # template named), sending nothing. Like a request-level refusal, the
             # representative says so, so the cell is not read as an unfinished drive.
             self.matrix.record_case(
-                ident, ep_key, check_id, rep, status=CellStatus.SKIPPED,
+                ident, ep_key, check.id, rep, status=CellStatus.SKIPPED,
                 reason=f"{check.confirmation} declined every input it was dispatched on "
                        f"({len(declined)}), sending nothing: {declined[0].reason}"[:180],
                 validator=check.confirmation)
-        elif (not timed_out and not out_of_budget and others
-                and all(r.status in negatives for _c, r in others)):
+        elif finished and all(r.status in negatives for _c, r in others):
             self.matrix.record_case(
-                ident, ep_key, check_id, rep, status=CellStatus.NOT_DETECTED,
+                ident, ep_key, check.id, rep, status=CellStatus.NOT_DETECTED,
                 reason=f"{check.confirmation}: every input ({len(others)}) tested on its own, "
                        f"none detected",
                 validator=check.confirmation, executed=True,
@@ -478,7 +511,6 @@ class _DriveMixin:
                                           for _c, r in others for a in r.attempts))
         else:
             self.matrix.record_case(
-                ident, ep_key, check_id, rep, status=CellStatus.INCONCLUSIVE,
+                ident, ep_key, check.id, rep, status=CellStatus.INCONCLUSIVE,
                 reason=f"{check.confirmation} ran per parameter; the request as a whole is "
                        f"concluded only when every input is", validator=check.confirmation)
-        return used

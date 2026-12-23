@@ -11,6 +11,8 @@ store_state.
 from __future__ import annotations
 import sqlite3
 import time
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 from harness.models import HttpExchange, Finding
@@ -101,6 +103,105 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
         conn.close()
 
 
+@dataclass(frozen=True)
+class _ProofBinding:
+    """One bind_confirmation_proof call: the proof, and the route, class, parameter
+    and principal a stored row must match to be bound."""
+    finding: Finding
+    agent_name: str
+    accepts_class: Any
+    proof_note: str
+    check: str
+    param: str
+    host: str
+    route: str
+    base: str
+    principal: str | None
+    engagement_id: str
+
+
+def _proof_check_class(cls: str) -> str:
+    """The class reading the confirmation class gate uses, so a proof binds the rows
+    the gate would let it confirm ("potential_idor" beside "idor"). The
+    fingerprint keeps legacy_canonicalize; this only picks rows to bind."""
+    from harness.categories import finding_class
+    return finding_class(cls)
+
+
+def _proof_binding(exchange: HttpExchange, finding: Finding, agent_name: str, engagement_id: str,
+                   principal_bound: bool, accepts_class, proof_note: str) -> _ProofBinding:
+    """The binding's match keys, read from the proven exchange and finding."""
+    from urllib.parse import urlsplit
+    check = _proof_check_class(finding.vulnerability_class)
+    param = finding.parameter_name or ""
+    host = host_of(exchange.url)
+    route = store_rows._normalize_endpoint(exchange.url)
+    parts = urlsplit(exchange.url or "")
+    base = f"{parts.scheme}://{parts.netloc}{parts.path}"
+    principal = store_layout.captured_principal_id(exchange) if principal_bound else None
+    return _ProofBinding(finding, agent_name, accepts_class, proof_note, check, param, host, route,
+                         base, principal, store_rows._engagement_partition(engagement_id))
+
+
+def _proof_candidate_rows(conn, exchange: HttpExchange, b: _ProofBinding) -> list:
+    """The stored rows on the proof's host, method and route, of its class and
+    parameter (and principal, when bound), that its validator speaks for."""
+    rows = conn.execute(
+        """SELECT f.id, f.vulnerability_class, f.confirmed,
+                  COALESCE(fi.parameter_name, ''), f.fingerprint, f.url,
+                  COALESCE(f.captured_principal_id, ''), COALESCE(f.review_verdict, ''),
+                  f.agent FROM findings f
+           LEFT JOIN finding_inputs fi ON fi.fingerprint = f.fingerprint
+                                      AND fi.case_id = f.case_id
+           WHERE f.host = ? AND f.method = ?
+             AND (f.url IN (?, ?) OR substr(f.url, 1, ?) = ?)
+             AND f.engagement_id IN (?, '')""",
+        (b.host, (exchange.method or "").upper(), exchange.url, b.base, len(b.base) + 1, b.base + "?",
+         b.engagement_id)).fetchall()
+    same = [r for r in rows if store_rows._normalize_endpoint(r[5]) == b.route
+            and _proof_check_class(r[1]) == b.check
+            and r[3] in (b.param, "") and (b.principal is None or r[6] == b.principal)]
+    if b.accepts_class is not None:
+        same = [r for r in same if r[8] == b.agent_name or _proof_accepts(b.accepts_class, r[1])]
+    return same
+
+
+def _proof_accepts(accepts_class, cls: str) -> bool:
+    try:
+        return bool(accepts_class(cls))
+    except Exception:  # boundary: fails closed: the proof binds no rows of that class
+        return False
+
+
+def _bind_proof_rows(conn, same: list, b: _ProofBinding) -> list:
+    """Mark the unconfirmed candidate rows confirmed by the proof; returns those bound.
+    One row per fingerprint can carry the proof's case (the findings index is
+    unique on fingerprint + case_id): the oldest unconfirmed row takes it and a
+    same-identity duplicate stays as it was (it groups into the same issue)."""
+    finding = b.finding
+    bound = []
+    for r in sorted({r[0]: r for r in same if not r[2]}.values()):
+        notes = []
+        if r[7] and r[7] != "validator-confirmed":
+            notes.append(f"prior review verdict '{r[7]}' superseded by "
+                         f"{b.agent_name} proof {finding.proof_id}")
+        if b.proof_note:
+            notes.append(b.proof_note)
+        try:
+            conn.execute(
+                """UPDATE findings SET confirmed = 1, proof_id = ?, case_id = ?,
+                        review_verdict = 'validator-confirmed',
+                        confidence = MAX(confidence, ?),
+                        evidence = COALESCE(evidence, '') || ?
+                    WHERE id = ? AND confirmed = 0""",
+                (finding.proof_id, finding.case_id, float(finding.confidence or 0.0),
+                 "".join(" || " + n for n in notes), r[0]))
+        except sqlite3.IntegrityError:
+            continue
+        bound.append(r)
+    return bound
+
+
 def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name: str, *,
                             engagement_id: str = "", principal_bound: bool = False,
                             accepts_class=None, proof_note: str = "", run_id: str = "") -> int:
@@ -139,77 +240,19 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     evidence with the proof that superseded it, never dropped silently."""
     if not (finding.confirmed and finding.proof_id and finding.case_id):
         return 0
-    from urllib.parse import urlsplit
-    from harness.categories import finding_class
-
-    def _check(cls: str) -> str:
-        # The class reading the confirmation class gate uses, so a proof binds the rows
-        # the gate would let it confirm ("potential_idor" beside "idor"). The
-        # fingerprint keeps legacy_canonicalize; this only picks rows to bind.
-        return finding_class(cls)
-
-    def _accepts(cls: str) -> bool:
-        try:
-            return bool(accepts_class(cls))
-        except Exception:  # boundary: fails closed: the proof binds no rows of that class
-            return False
-
-    check = _check(finding.vulnerability_class)
-    param = finding.parameter_name or ""
-    host = host_of(exchange.url)
-    route = store_rows._normalize_endpoint(exchange.url)
-    parts = urlsplit(exchange.url or "")
-    base = f"{parts.scheme}://{parts.netloc}{parts.path}"
-    principal = store_layout.captured_principal_id(exchange) if principal_bound else None
-    engagement_id = store_rows._engagement_partition(engagement_id)
+    b = _proof_binding(exchange, finding, agent_name, engagement_id, principal_bound,
+                       accepts_class, proof_note)
     conn = store_schema._connect()
     try:
-        rows = conn.execute(
-            """SELECT f.id, f.vulnerability_class, f.confirmed,
-                      COALESCE(fi.parameter_name, ''), f.fingerprint, f.url,
-                      COALESCE(f.captured_principal_id, ''), COALESCE(f.review_verdict, ''),
-                      f.agent FROM findings f
-               LEFT JOIN finding_inputs fi ON fi.fingerprint = f.fingerprint
-                                          AND fi.case_id = f.case_id
-               WHERE f.host = ? AND f.method = ?
-                 AND (f.url IN (?, ?) OR substr(f.url, 1, ?) = ?)
-                 AND f.engagement_id IN (?, '')""",
-            (host, (exchange.method or "").upper(), exchange.url, base, len(base) + 1, base + "?",
-             engagement_id)).fetchall()
-        same = [r for r in rows if store_rows._normalize_endpoint(r[5]) == route and _check(r[1]) == check
-                and r[3] in (param, "") and (principal is None or r[6] == principal)]
-        if accepts_class is not None:
-            same = [r for r in same if r[8] == agent_name or _accepts(r[1])]
-        # One row per fingerprint can carry the proof's case (the findings index is
-        # unique on fingerprint + case_id): the oldest unconfirmed row takes it and a
-        # same-identity duplicate stays as it was (it groups into the same issue).
-        bound = []
+        same = _proof_candidate_rows(conn, exchange, b)
         now = time.time()
-        for r in sorted({r[0]: r for r in same if not r[2]}.values()):
-            notes = []
-            if r[7] and r[7] != "validator-confirmed":
-                notes.append(f"prior review verdict '{r[7]}' superseded by "
-                             f"{agent_name} proof {finding.proof_id}")
-            if proof_note:
-                notes.append(proof_note)
-            try:
-                conn.execute(
-                    """UPDATE findings SET confirmed = 1, proof_id = ?, case_id = ?,
-                            review_verdict = 'validator-confirmed',
-                            confidence = MAX(confidence, ?),
-                            evidence = COALESCE(evidence, '') || ?
-                        WHERE id = ? AND confirmed = 0""",
-                    (finding.proof_id, finding.case_id, float(finding.confidence or 0.0),
-                     "".join(" || " + n for n in notes), r[0]))
-            except sqlite3.IntegrityError:
-                continue
-            bound.append(r)
+        bound = _bind_proof_rows(conn, same, b)
         if bound:
             # The row's recorded input is keyed by its case; re-key it to the proof's.
             conn.executemany(
                 "INSERT OR IGNORE INTO finding_inputs (fingerprint, case_id, parameter_location, "
                 "parameter_name, created_at) VALUES (?, ?, ?, ?, ?)",
-                sorted({(r[4], finding.case_id, finding.parameter_location or "", param, now)
+                sorted({(r[4], finding.case_id, finding.parameter_location or "", b.param, now)
                         for r in bound}))
             conn.commit()
             return len(bound)
@@ -217,7 +260,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
             return 0
     finally:
         conn.close()
-    persist_findings(exchange, agent_name, [finding], engagement_id=engagement_id,
+    persist_findings(exchange, agent_name, [finding], engagement_id=b.engagement_id,
                             run_id=run_id)
     return 1
 
@@ -335,10 +378,27 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
     still tell which ones they are -- this flag controls whether they're
     in the list at all, not whether the suppressed status is visible.
     """
-    host = host_of(url)
+    rows = _host_finding_rows(host_of(url), engagement_id, captured_principal, run_id)
+    # method + the finding's case coordinates (parameter_location/parameter_name/
+    # principal_id, from its linked proof) are surfaced for issue grouping and
+    # export -- additive keys; existing consumers read by name and are unaffected.
+    results = [_host_finding_record(row, engagement_id) for row in rows]
+    _resolve_confirmation_proofs(results)
+    if not include_suppressed:
+        results = [r for r in results if not r["suppressed"]]
+    if not include_chains:
+        results = [r for r in results
+                   if not r["vulnerability_class"].startswith("potential-attack-chain:")]
+    return results
+
+
+def _host_finding_rows(host: str, engagement_id: str, captured_principal: str | None,
+                       run_id: str | None) -> list:
+    """The host's stored finding rows in the partition (and principal and run, when
+    named), oldest first, with their proof, input and suppression columns."""
     conn = store_schema._connect()
     try:
-        rows = conn.execute(
+        return conn.execute(
             """SELECT f.url, f.vulnerability_class, f.severity, f.confidence, f.summary,
                       f.evidence, f.suggested_test, f.owasp_category, f.basis, f.confirmed,
                       f.agent, f.fingerprint, f.finding_id, f.case_id, f.proof_id,
@@ -368,62 +428,56 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
         ).fetchall()
     finally:
         conn.close()
-    # method + the finding's case coordinates (parameter_location/parameter_name/
-    # principal_id, from its linked proof) are surfaced for issue grouping and
-    # export -- additive keys; existing consumers read by name and are unaffected.
+
+
+def _host_finding_record(row, engagement_id: str) -> dict:
+    """One _host_finding_rows row as the finding dict the report, API and Burp tab read.
+    `engagement_id` is the caller's argument, as given."""
     from harness import finding_lifecycle, security
-    results = [
-        {"url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
-         "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
-         "confirmed": bool(confirmed), "agent": agent, "fingerprint": fp,
-         "finding_id": finding_id, "case_id": case_id, "proof_id": proof_id,
-         "method": method or "", "review_verdict": rv or "",
-         # Explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
-         # report and the Burp tab can show status at a glance rather than a raw
-         # confidence number.
-         "lifecycle_state": finding_lifecycle.lifecycle_state(bool(confirmed), rv, evidence_source),
-         # Why a LEAD is LEAD (refuted / untested / rejected / environment),
-         # "" otherwise -- a refuted finding and an untested one are not the same.
-         "lead_reason": finding_lifecycle.lead_reason(bool(confirmed), rv, evidence_source),
-         "parameter_location": ploc or "", "parameter_name": pname or "",
-         # Finding dedup: False only for a row written before finding_inputs existed
-         # (no side row, no proof record) -- issues.issue_key then keeps
-         # input-bearing classes apart rather than assume no input.
-         "input_recorded": ploc is not None or pname is not None,
-         "principal_id": principal or "", "suppressed": bool(suppressed),
-         "captured_principal_id": captured_principal_id or "",
-         # P0.2-API: the oracle's verdict (item #1/#2) must be readable from the
-         # SAME dict the report/API/Burp panel all consume -- previously this
-         # query never selected these columns, so `oracle_verified` was always
-         # absent here and `derive_verification_state()` silently defaulted
-         # every finding to "candidate" regardless of what was persisted.
-         "oracle_verified": bool(oracle_verified), "verification_state": vstate or "candidate",
-         "oracle_capsule_id": capsule_id or "",
-         # Exact finding->exchange/run provenance. Additive
-         # keys; '' for legacy rows persisted before this column existed.
-         "exchange_id": exchange_id or "", "run_id": run_id or "", "engagement_id": engagement_id,
-         # The linked proof's mechanism, workflow state and persisted policy
-         # fingerprint, so issues.issue_key can group a route-independent
-         # mechanism from the store alone. '' when unlinked or never fingerprinted.
-         "validator": validator or "", "workflow_state_id": workflow_state_id or "",
-         "policy_fingerprint": policy_fingerprint or "",
-         # The linked proof's evidence source ("tool_reported"), only when it has one.
-         **({"evidence_source": evidence_source} if evidence_source else {}),
-         # What the linked proof observed (secret shapes masked), so issues.header_policy
-         # can key a header-policy row on the policy its proof recorded. '' when unlinked.
-         "proof_observed_result": security.sanitize_text(observed_result or "")}
-        for (u, vc, sev, conf, s, ev, st, oc, basis, confirmed, agent, fp,
-             finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
-             oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
-             validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) in rows
-    ]
-    _resolve_confirmation_proofs(results)
-    if not include_suppressed:
-        results = [r for r in results if not r["suppressed"]]
-    if not include_chains:
-        results = [r for r in results
-                   if not r["vulnerability_class"].startswith("potential-attack-chain:")]
-    return results
+    (u, vc, sev, conf, s, ev, st, oc, basis, confirmed, agent, fp,
+     finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
+     oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
+     validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) = row
+    return {
+        "url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
+        "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
+        "confirmed": bool(confirmed), "agent": agent, "fingerprint": fp,
+        "finding_id": finding_id, "case_id": case_id, "proof_id": proof_id,
+        "method": method or "", "review_verdict": rv or "",
+        # Explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
+        # report and the Burp tab can show status at a glance rather than a raw
+        # confidence number.
+        "lifecycle_state": finding_lifecycle.lifecycle_state(bool(confirmed), rv, evidence_source),
+        # Why a LEAD is LEAD (refuted / untested / rejected / environment),
+        # "" otherwise -- a refuted finding and an untested one are not the same.
+        "lead_reason": finding_lifecycle.lead_reason(bool(confirmed), rv, evidence_source),
+        "parameter_location": ploc or "", "parameter_name": pname or "",
+        # Finding dedup: False only for a row written before finding_inputs existed
+        # (no side row, no proof record) -- issues.issue_key then keeps
+        # input-bearing classes apart rather than assume no input.
+        "input_recorded": ploc is not None or pname is not None,
+        "principal_id": principal or "", "suppressed": bool(suppressed),
+        "captured_principal_id": captured_principal_id or "",
+        # P0.2-API: the oracle's verdict (item #1/#2) must be readable from the
+        # SAME dict the report/API/Burp panel all consume -- previously this
+        # query never selected these columns, so `oracle_verified` was always
+        # absent here and `derive_verification_state()` silently defaulted
+        # every finding to "candidate" regardless of what was persisted.
+        "oracle_verified": bool(oracle_verified), "verification_state": vstate or "candidate",
+        "oracle_capsule_id": capsule_id or "",
+        # Exact finding->exchange/run provenance. Additive
+        # keys; '' for legacy rows persisted before this column existed.
+        "exchange_id": exchange_id or "", "run_id": run_id or "", "engagement_id": engagement_id,
+        # The linked proof's mechanism, workflow state and persisted policy
+        # fingerprint, so issues.issue_key can group a route-independent
+        # mechanism from the store alone. '' when unlinked or never fingerprinted.
+        "validator": validator or "", "workflow_state_id": workflow_state_id or "",
+        "policy_fingerprint": policy_fingerprint or "",
+        # The linked proof's evidence source ("tool_reported"), only when it has one.
+        **({"evidence_source": evidence_source} if evidence_source else {}),
+        # What the linked proof observed (secret shapes masked), so issues.header_policy
+        # can key a header-policy row on the policy its proof recorded. '' when unlinked.
+        "proof_observed_result": security.sanitize_text(observed_result or "")}
 
 
 def _resolve_confirmation_proofs(results: list[dict]) -> None:

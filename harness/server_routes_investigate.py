@@ -25,6 +25,7 @@ import harness.run_manifest as _run_manifest
 from harness import security, store, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
+from harness import traffic_marker, traffic_marker_check
 from harness.server_admission import _ACTIVE_TRAFFIC, admit_unsafe_mode
 from harness.server_routes_active import _role_sessions
 from harness.server_routes_engagement import _declarations_target
@@ -144,6 +145,12 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             status_code=403,
             detail=f"target {req.base_url!r} is not in pre-authorized scope "
                    f"(server.allowed_hosts); investigate cannot grant new scope")
+    # Last before the job exists, after the cheap refusals: an unusable traffic
+    # marker, or a send path that drops it, is a 409.
+    try:
+        traffic_marker_check.check_run_start(srv.orchestrator.settings)
+    except traffic_marker.TrafficMarkerRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
     return unsafe_ack, target_host, allowed_hosts
 
 

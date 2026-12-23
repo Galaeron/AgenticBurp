@@ -183,7 +183,7 @@ class GateTests(unittest.TestCase):
         gate = ToolGate(known=TOOLS, approver=lambda tool, args: answers.pop(0))
         self.assertIs(gate.classify("http_send", {"method": "GET"}), ToolDecision.ALLOW)
         self.assertIs(gate.classify("http_send", {}, base_method="POST"), ToolDecision.CONFIRM)
-        self.assertIs(gate.classify("bash", {}), ToolDecision.DENY)
+        self.assertIs(gate.classify("nmap", {}), ToolDecision.DENY)
         answers += [True, False, None]
         self.assertEqual(run(gate.decide("http_send", {"method": "DELETE"}, agent="a")), "")
         self.assertIn("declined", run(gate.decide("http_send", {"method": "DELETE"}, agent="a")))
@@ -343,6 +343,130 @@ class ExecutorTests(unittest.TestCase):
             run(ex.prove_all())
         # A route-2 control the harness sends is stored, so its ref lands in control_artifact_ids.
         self.assertEqual(seen["record_exchange"], ex.traffic.add)
+
+
+class _QuoteTransport(FakeTransport):
+    """A target where a quote in the URL or body gives a SQL error page."""
+
+    async def send(self, method, url, **kw):
+        self.sent.append((method, url, kw.get("headers"), kw.get("body"), kw.get("session_ref")))
+        if "'" in url or "'" in str(kw.get("body") or ""):
+            return _Outcome(status=500, body="error: SQL syntax near quote")
+        return _Outcome(body="item a")
+
+
+class _Asked:
+    """A callable approver that keeps every question it gets."""
+
+    def __init__(self, answer):
+        self.answer, self.questions = answer, []
+
+    def __call__(self, tool, args):
+        self.questions.append((tool, dict(args)))
+        return self.answer
+
+
+class ProofWriteApprovalTests(unittest.TestCase):
+    """A lead proof that replays writes asks the operator once per lead, like the
+    agent's own writes; read-only proofs ask nothing."""
+
+    def _lead_executor(self, method: str, approver=None):
+        log = TrafficLog()
+        url = f"https://{HOST}/item" + ("?q=a" if method == "GET" else "")
+        bodies = ("q=a", "q=a'") if method != "GET" else (None, None)
+        urls = (url, url + "'") if method == "GET" else (url, url)
+        headers = {"Content-Type": "application/x-www-form-urlencoded"} if method != "GET" else {}
+        refs = [log.add(stored_doc(method=method, url=u, request_headers=dict(headers),
+                                   request_body=b or "", response_status=st, response_body=rb,
+                                   source="captured"))
+                for u, b, st, rb in ((urls[0], bodies[0], 200, "item a"),
+                                     (urls[1], bodies[1], 500, "error: SQL syntax near quote"))]
+        transport = _QuoteTransport()
+        ex = Executor(target=precondition.PinnedTarget.from_url(f"https://{HOST}/"),
+                      transport=transport, traffic=log, budgets=Budgets(),
+                      phase_gate=PhaseGate(active_enabled=True),
+                      tool_gate=ToolGate(known=TOOLS, approver=approver))
+        out = run(ex.execute("propose_lead", {
+            "vulnerability_class": "sql_injection", "method": method, "url": url,
+            "parameter_location": "query" if method == "GET" else "body", "parameter_name": "q",
+            "baseline_ref": refs[0], "proof_ref": refs[1], "claimed_oracle": "SQL syntax"}))
+        self.assertIn("lead_id", out.result, out.result)
+        return ex, transport
+
+    @staticmethod
+    def _writes(transport):
+        return [s for s in transport.sent if s[0] not in http_send.SAFE_METHODS]
+
+    def test_read_only_lead_proves_without_asking(self):
+        approver = _Asked(False)
+        ex, transport = self._lead_executor("GET", approver)
+        proven = run(ex.prove_all())
+        self.assertEqual(proven[0].state, "unsafe-reproduced")
+        self.assertEqual(approver.questions, [])
+        self.assertEqual(ex.tool_gate.log, [])
+        self.assertEqual(len(transport.sent), 6)     # 2 rounds x baseline, proof, control
+
+    def test_write_lead_asks_once_and_proves_when_approved(self):
+        approver = _Asked(True)
+        ex, transport = self._lead_executor("POST", approver)
+        lead_id = ex.leads[0].lead_id
+        proven = run(ex.prove_all())
+        self.assertEqual(proven[0].state, "unsafe-reproduced")
+        self.assertEqual(len(approver.questions), 1)
+        tool, args = approver.questions[0]
+        self.assertEqual((tool, args["lead_id"], args["method"], args["url"]),
+                         ("http_send", lead_id, "POST", f"https://{HOST}/item"))
+        # The count asked for is the count sent: 2 rounds x baseline, proof, control.
+        self.assertEqual(args["sends"], len(self._writes(transport)))
+        self.assertEqual(args["sends"], 6)
+        [entry] = ex.tool_gate.log
+        self.assertEqual((entry["state"], entry["actor"], entry["approved"], entry["answer"]),
+                         ("confirm", "operator", True, "yes"))
+        self.assertIn(f"lead {lead_id}", entry["request"])
+        self.assertIn("6 writing sends", entry["request"])
+
+    def test_refused_write_lead_sends_nothing_and_stays_a_lead(self):
+        for answer, why in ((False, "declined"), (None, "none was given")):
+            with self.subTest(answer=answer):
+                approver = _Asked(answer)
+                ex, transport = self._lead_executor("POST", approver)
+                proven = run(ex.prove_all())
+                self.assertEqual(len(approver.questions), 1)
+                self.assertEqual(transport.sent, [])
+                self.assertEqual(proven[0].state, "lead")
+                self.assertTrue(any(why in c and "nothing was replayed" in c
+                                    for c in proven[0].counterevidence), proven[0].counterevidence)
+                self.assertEqual(proven[0].attempts[-1]["step"], "replay_approval")
+                self.assertFalse(ex.tool_gate.log[0]["approved"])
+
+    def test_no_approver_refuses_the_write_proof(self):
+        ex, transport = self._lead_executor("POST", None)
+        proven = run(ex.prove_all())
+        self.assertEqual(transport.sent, [])
+        self.assertEqual(proven[0].state, "lead")
+        [entry] = ex.tool_gate.log
+        self.assertEqual((entry["actor"], entry["approved"], entry["answer"]),
+                         ("harness", False, "none"))
+
+    def test_queue_approver_sees_the_lead_and_records_who_answered(self):
+        from harness.unsafe_agent import approvals
+        queue = approvals.QueueApprover(timeout=5)
+        ex, transport = self._lead_executor("PUT", queue)
+
+        async def go():
+            task = asyncio.ensure_future(ex.prove_all())
+            while not queue.pending() and not task.done():
+                await asyncio.sleep(0)
+            self.assertFalse(task.done(), "the proof ran without asking")
+            [pending] = queue.pending()
+            self.assertEqual((pending["lead_id"], pending["method"], pending["sends"]),
+                             (ex.leads[0].lead_id, "PUT", 6))
+            queue.answer(pending["request_id"], True, actor="api:operator-token:abc")
+            return await task
+        proven = run(go())
+        self.assertEqual(proven[0].state, "unsafe-reproduced")
+        self.assertEqual(len(self._writes(transport)), 6)
+        self.assertEqual(ex.tool_gate.log[0]["actor"], "api:operator-token:abc")
 
 
 if __name__ == "__main__":

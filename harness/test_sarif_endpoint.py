@@ -9,7 +9,7 @@ test_server.py/test_local_api_csrf.py.
 Covers: a positive round trip (seeded finding -> schema-valid SARIF doc
 whose result carries the issue's rule/title), the empty-host control
 (no findings -> schema-valid doc with zero results, not a 500), the
-read-auth gate (server._READ_AUTH_ENABLED True/False, mirroring
+read-auth gate (always on, mirroring
 test_server.py::ReadAuthTests' own per-route tests), and that /report's
 existing Markdown contract is untouched by this change.
 
@@ -104,22 +104,13 @@ class SarifReportEndpointTests(unittest.TestCase):
 
     # --- Auth control -------------------------------------------------------
 
-    def test_requires_token_when_read_auth_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_requires_token(self):
         self.client.headers.pop("Authorization", None)
         resp = self.client.get("/report/sarif", params={"url": "https://example.com/x"})
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/report/sarif", params={"url": "https://example.com/x"},
                                headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
-
-    def test_legacy_false_flag_cannot_disable_sensitive_read_auth(self):
-        self.server._READ_AUTH_ENABLED = False
-        self.client.headers.pop("Authorization", None)
-        resp = self.client.get("/report/sarif", params={"url": "https://example.com/x"})
-        self.assertEqual(resp.status_code, 401)
-        self.assertEqual(self.client.get("/report/sarif", params={"url": "https://example.com/x"},
-                                        headers=self._auth_header()).status_code, 200)
 
     # --- /report's own Markdown contract is untouched ----------------------
 

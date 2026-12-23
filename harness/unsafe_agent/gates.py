@@ -6,13 +6,14 @@ by `advance`, and only when the run's live safety gate has
 `validators.active_enabled` on. The executor checks every step against the
 phase; the prompt saying so is not the control.
 
-Dangerous tools. A tool call in the dangerous set (today: an http_send with a
-writing method) goes through a three-state gate: ALLOW (not dangerous),
+Dangerous tools. A tool call in the dangerous set (an http_send with a
+writing method, a bash command that asks to send writes) goes through a three-state gate: ALLOW (not dangerous),
 CONFIRM (needs the operator's yes: the harness asks its approver, and no answer
-or no approver is a refusal), DENY (unknown tool). The operator's approval
-rules (approvals.py) can only make a state stricter. Each decision is logged
-with its actor, the rule it matched and its answer, and handed to the sink
-(the run's ledger) when one is set.
+or no approver is a refusal), DENY (unknown tool). A lead proof that would
+replay writes is a CONFIRM too, asked once per lead (`decide_proof`). The
+operator's approval rules (approvals.py) can only make a state stricter. Each
+decision is logged with its actor, the rule it matched and its answer, and
+handed to the sink (the run's ledger) when one is set.
 
 Budgets. Turns, model tokens, sends and wall-clock seconds (with the recon step
 count, the settings `unsafe_agent.limits.*`; Limits.from_settings reads them).
@@ -81,6 +82,8 @@ class ToolGate:
     @staticmethod
     def dangerous(tool: str, args: dict) -> bool:
         from harness.unsafe_agent.http_send import SAFE_METHODS
+        if tool == "bash":
+            return (args or {}).get("writes") is True
         if tool != "http_send":
             return False
         method = str((args or {}).get("method") or "").upper()
@@ -100,6 +103,20 @@ class ToolGate:
         state = self.classify(tool, args, base_method=base_method)
         request = approvals.request_of(tool, args, agent=agent, base_method=base_method,
                                        base_url=base_url)
+        return await self._settle(request, state, dict(args or {}))
+
+    async def decide_proof(self, *, lead_id: str, method: str, url: str, sends: int) -> str:
+        """"" when a lead proof may replay its writes, else the refusal. One
+        question per lead, a CONFIRM like an agent's own write: the operator's
+        rules may only make it stricter, no answer or no approver refuses."""
+        request = approvals.proof_request_of(lead_id=lead_id, method=method, url=url,
+                                             sends=sends)
+        return await self._settle(request, ToolDecision.CONFIRM,
+                                  {"method": request.method, "url": request.url,
+                                   "lead_id": lead_id, "sends": sends, "proof_replay": True})
+
+    async def _settle(self, request: Any, state: ToolDecision, args: dict) -> str:
+        tool = request.tool
         rule = self.rules.match(request) if self.rules is not None else None
         if rule is not None:
             state = approvals.stricter(state, rule.decision)
@@ -118,7 +135,7 @@ class ToolGate:
         answer = None
         if self.approver is not None:
             ask = getattr(self.approver, "ask", None)
-            answer = ask(request) if ask is not None else self.approver(tool, dict(args or {}))
+            answer = ask(request) if ask is not None else self.approver(tool, args)
             if isinstance(answer, Awaitable):
                 answer = await answer
         approved = answer is True

@@ -455,7 +455,9 @@ class SqlmapValidator(SqlmapProbes, Validator):
             cmd += ["--data", exchange.request_body]
         if exchange.method.upper() not in ("GET", "POST"):
             cmd += ["--method", exchange.method.upper()]
-        for k, v in exchange.request_headers.items():
+        from harness import traffic_marker
+        marker = traffic_marker.for_tool(self.run_context)
+        for k, v in marker.apply(dict(exchange.request_headers)).items():
             if k.lower() in ("host", "content-length"):
                 continue  # sqlmap derives these itself from -u/--data
             cmd += ["-H", f"{k}: {v}"]

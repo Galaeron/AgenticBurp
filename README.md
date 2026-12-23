@@ -155,7 +155,9 @@ A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 40
 `wall_clock_seconds` 1800, `recon_steps` 12 by default; any value above zero, no upper bound). `POST /settings`
 `{"unsafe_agent": {"limits": {...}}}` changes them for the next run (logged, and listed in every live run's
 `limit_changes`); `GET /settings` returns `unsafe_agent.limits` (effective), `configured` and `changes`. A start
-body's `limits` override them for that run.
+body's `limits` override them for that run. `unsafe_agent.shell_tools` (default false) adds a `bash` and a `browser`
+tool, run in the sandbox container behind the egress proxy only, after a passing live egress proof on this machine
+(`python tools/egress_proxy_live_proof.py --build`); see [docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md).
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns
@@ -214,7 +216,7 @@ Any agent not in a family falls back to a solo call. The critique pass and the a
 
 The validators are registered in `ValidatorRegistry.__init__()`, each togglable. Matched to findings via `for_finding()` based on vulnerability class. Categories:
 
-**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer).
+**Passive (no send to the target):** `deserialization` (format fingerprinting), `verbose_error` (stack trace/debug detection), `subdomain_takeover` (the captured host's DNS CNAME chain plus the captured answer; a CNAME into a watched provider whose target is NXDOMAIN, a dangling CNAME, is a strong lead (supported 0.6) from DNS alone, not confirmed, since DNS does not show the provider lets anyone claim the name; the local leg queries CNAME records with dnspython).
 
 **Active (gated by `validators.active_enabled`):**
 - **In-band probes:** ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon
@@ -232,6 +234,7 @@ Mutating validators are gated by `safety_gate.py` -- hard ceilings on burst size
 |---|---|
 | `safety_gate.py` | Checkpoint for mutating/amplifying requests. Hard ceilings baked into code; config can only restrict further. Every gated decision is logged. |
 | `run_context.py` | Per-run isolation: own safety gate, scope, budget, cancellation. `TargetTransport` wraps httpx with manual redirect loop -- scope enforced before every hop, credentials not forwarded across origins. |
+| `traffic_marker.py` | Every request to a target carries a marker header (`traffic_marker.header`, default `X-Harness-Run: <run id>`; on by default): the transport, raw/HTTP-2 sends, tool argv, the egress proxy (plaintext) and the Burp plane add it. A run refuses to start when it is on but unusable or a send path drops it (`traffic_marker_check.py`). |
 | `scope_lock.py` | Single `host_in_scope()` function shared by all validators and the gate. Fail-open when unconfigured; fail-closed once `allowed_hosts` is set. Hostname check only (no DNS pinning). |
 
 ### Burp Suite Extension (`burp-extension/`)

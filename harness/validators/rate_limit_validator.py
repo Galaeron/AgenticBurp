@@ -50,6 +50,7 @@ from harness import scope_lock
 
 import json
 import re
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import httpx
@@ -115,6 +116,21 @@ def _rejected(resp) -> bool:
     return not 200 <= status < 300 or bool(_REJECTED.search(resp.text or ""))
 
 
+@dataclass
+class _ReplayBurst:
+    """One replay burst of the captured request: what it sends and what came back.
+    An attempt that got no response is never counted as "not limited": a dropped or
+    refused attempt may itself be the throttle."""
+    method: str
+    url: str
+    headers: dict
+    content: str | None
+    allowed: int                                         # the burst size the gate authorized
+    completed: int = 0
+    statuses: dict = field(default_factory=dict)         # status -> answered attempts
+    refused: str = ""                                    # the run's refusal, once it refused
+    errors: list = field(default_factory=list)           # attempts that got no response
+
 class RateLimitValidator(Validator):
     name = "rate_limit"
     # Engagement-path labels this leg confirms (validators/routing.py).
@@ -159,7 +175,19 @@ class RateLimitValidator(Validator):
         shape = reset_answer_shape(exchange)
         if shape is not None:
             return await self._reset_answer_burst(exchange, method, *shape)
+        burst = self._replay_plan(exchange, method)
+        if isinstance(burst, ValidationResult):
+            return burst
+        try:
+            throttled = await self._replay_burst(burst)
+        except Exception as e:  # boundary: reported as skipped with the error type, not a negative
+            return self._skip(f"burst failed: {e.__class__.__name__}")
+        if throttled is not None:
+            return throttled
+        return self._replay_verdict(burst)
 
+    def _replay_plan(self, exchange: HttpExchange, method: str) -> "_ReplayBurst | ValidationResult":
+        """The captured request's replay burst, sized by the safety gate, or why it is skipped."""
         gate = self.run_context.gate
         decision = gate.authorize_burst(
             validator_name=self.name, method=method, url=exchange.url,
@@ -171,55 +199,63 @@ class RateLimitValidator(Validator):
             return self._skip(
                 f"burst ceiling {allowed} is below 2 -- need at least 2 attempts to "
                 f"test rate limiting (raise validators.max_burst_size)")
-
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
-        content = exchange.request_body or None
-        completed = 0
-        statuses: dict[int, int] = {}
-        # Attempts that got no response are never counted as "not limited"
-        # A dropped or refused attempt may itself be the throttle.
-        refused, errors = "", []
-        try:
-            for attempt in range(1, allowed + 1):
-                try:
-                    # Only through the run (Validator's no-run guard).
-                    from types import SimpleNamespace
-                    from harness.run_context import TypedRequest
-                    from .transport import bind_session
-                    session_ref, request_headers = bind_session(self.run_context, headers)
-                    result = await self.run_context.executor().execute(
-                        TypedRequest(method, exchange.url, headers=request_headers,
-                                     body=content),
-                        capability=self.name, session_ref=session_ref)
-                    if not result.executed:
-                        # Nothing more can send once the run refuses (budget, scope).
-                        refused = result.outcome
-                        break
-                    if not result.ok:
-                        errors.append(f"attempt {attempt}: "
-                                      f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
-                        continue
-                    resp = SimpleNamespace(status_code=result.status,
-                                           text=result.body, headers=result.headers)
-                except httpx.HTTPError as e:
-                    errors.append(f"attempt {attempt}: {e.__class__.__name__}")
-                    continue
-                completed += 1
-                statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
-                if self._throttled(resp):
-                    return ValidationResult(
-                        self.name, "not_confirmed", "rate_limit", confidence=0.2,
-                        summary=f"Rate limiting / lockout engaged after {completed} attempt(s) -- "
-                                f"the endpoint IS limited.",
-                        evidence=f"Attempt {completed} returned a throttle signal "
-                                 f"(status/Retry-After/marker). Status distribution: {statuses}.")
-        except Exception as e:  # boundary: reported as skipped with the error type, not a negative
-            return self._skip(f"burst failed: {e.__class__.__name__}")
+        return _ReplayBurst(method, exchange.url, headers, exchange.request_body or None, allowed)
 
+    async def _replay_burst(self, burst: "_ReplayBurst") -> ValidationResult | None:
+        """Up to `allowed` replays; the first throttle signal ends it (the endpoint IS limited)."""
+        for attempt in range(1, burst.allowed + 1):
+            stop, resp = await self._replay_attempt(burst, attempt)
+            if stop:
+                break
+            if resp is None:
+                continue
+            burst.completed += 1
+            burst.statuses[resp.status_code] = burst.statuses.get(resp.status_code, 0) + 1
+            if self._throttled(resp):
+                return ValidationResult(
+                    self.name, "not_confirmed", "rate_limit", confidence=0.2,
+                    summary=f"Rate limiting / lockout engaged after {burst.completed} attempt(s) -- "
+                            f"the endpoint IS limited.",
+                    evidence=f"Attempt {burst.completed} returned a throttle signal "
+                             f"(status/Retry-After/marker). Status distribution: {burst.statuses}.")
+        return None
+
+    async def _replay_attempt(self, burst: "_ReplayBurst", attempt: int):
+        """One replay through the run: (stop, response). The response is None when the
+        attempt got none (noted in `errors`); stop is set once the run refuses (budget,
+        scope), after which nothing more can send."""
+        try:
+            # Only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            session_ref, request_headers = bind_session(self.run_context, burst.headers)
+            result = await self.run_context.executor().execute(
+                TypedRequest(burst.method, burst.url, headers=request_headers,
+                             body=burst.content),
+                capability=self.name, session_ref=session_ref)
+            if not result.executed:
+                burst.refused = result.outcome
+                return True, None
+            if not result.ok:
+                burst.errors.append(f"attempt {attempt}: "
+                                    f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
+                return False, None
+            return False, SimpleNamespace(status_code=result.status, text=result.body, headers=result.headers)
+        except httpx.HTTPError as e:
+            burst.errors.append(f"attempt {attempt}: {e.__class__.__name__}")
+            return False, None
+
+    def _replay_verdict(self, burst: "_ReplayBurst") -> ValidationResult:
+        """Too few answers is a skip and an unanswered attempt an incomplete check; otherwise
+        an observation, never a confirmation (see below)."""
+        completed, statuses, allowed = burst.completed, burst.statuses, burst.allowed
         if completed < 2:
             return self._skip(f"only {completed} attempt(s) completed -- too few for any claim")
-        if refused or errors:
+        if burst.refused or burst.errors:
+            refused, errors = burst.refused, burst.errors
             failed = len(errors) + (allowed - completed - len(errors) if refused else 0)
             why = "; ".join(([f"refused by the run ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
@@ -243,8 +279,8 @@ class RateLimitValidator(Validator):
         return ValidationResult(
             self.name, "not_confirmed", "rate_limit",
             confidence=0.3 if completed >= self.min_attempts else 0.15,
-            summary=f"OBSERVATION (not confirmed): {completed} rapid {method} attempts to "
-                    f"{exchange.url} reached the server with no 429/Retry-After/lockout signal. "
+            summary=f"OBSERVATION (not confirmed): {completed} rapid {burst.method} attempts to "
+                    f"{burst.url} reached the server with no 429/Retry-After/lockout signal. "
                     f"This is NOT a confirmed rate-limit bypass -- replaying a VALID request "
                     f"cannot establish failed-login lockout, and non-throttle responses count as "
                     f"attempts. Needs an invalid-credential control + explicit policy window.",

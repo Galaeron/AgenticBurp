@@ -24,6 +24,7 @@ from harness.api_models import (EstimateResponse, ObservationVerdict, PlaneDispa
 from harness import active_verification, security, server_admission, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
+from harness.traffic_marker import TrafficMarkerRefused
 from harness.plane_observations import PlaneObservationSubmission
 
 if TYPE_CHECKING:
@@ -148,7 +149,12 @@ def _add_plane_dispatch_routes(srv: HarnessServer, router: APIRouter) -> None:
         both on, and the plane stops at request_budget sends."""
         srv._require_auth(authorization)
         from harness.evidence_ledger import EventType
+        from harness import traffic_marker
         policy, budget = _plane_policy(srv)
+        try:   # the marker the plane's sends carry; its run id is the plan's
+            marker = traffic_marker.dispatch_block(srv.orchestrator.settings, f"plan-{plan_id}")
+        except TrafficMarkerRefused as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
         issued, reason, nonce = await asyncio.to_thread(
             store.issue_plane_dispatch, plan_id, req.source_exchange_hash,
             {**policy, "request_budget": budget})
@@ -162,7 +168,8 @@ def _add_plane_dispatch_routes(srv: HarnessServer, router: APIRouter) -> None:
                             {"stage": "dispatch", "decision": "dispatched", "policy": policy,
                              "request_budget": budget})
         log.info("Burp dispatch issued plan=%s policy=%s budget=%s", plan_id, policy, budget)
-        return {"plan_id": plan_id, "dispatch_nonce": nonce, "policy": policy, "request_budget": budget}
+        return {"plan_id": plan_id, "dispatch_nonce": nonce, "policy": policy, "request_budget": budget,
+                "traffic_marker": marker}
 
 
 def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:
@@ -241,6 +248,8 @@ def _add_analysis_routes(srv: HarnessServer, router: APIRouter) -> None:
                                               **partition)
         except OllamaCloudModelRefusedError as e:
             raise srv._cloud_run_refused(e)
+        except TrafficMarkerRefused as e:   # the run's start check refused it: 409
+            raise HTTPException(status_code=409, detail=str(e)) from None
         except Exception as e:  # boundary: error outcome recorded
             log.error("Unhandled error during analysis: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})

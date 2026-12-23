@@ -203,13 +203,14 @@ class RootCauseTableGuardTests(unittest.TestCase):
                 self.assertEqual(issue_class(cls), cls, mechanism)
 
     def test_proof_wording_markers_are_the_validators_own(self):
-        from harness.validators import api_security_validator, cross_identity_validator
+        from harness.validators import api_security_validator, cross_identity_validator, cross_identity_verdicts
         api = inspect.getsource(api_security_validator)
         self.assertIn(issues._TOKEN_CLAIM_MARK, api)
         self.assertIn(issues._RESPONSE_FIELD_MARK, api)
-        cross = inspect.getsource(cross_identity_validator)
-        self.assertIn('summary=f"Cross-identity ({', cross)
-        self.assertIn('summary=(f"Broken object-level write authorization: {', cross)
+        self.assertIn('summary=f"Cross-identity ({', inspect.getsource(cross_identity_validator))
+        # The write leg's verdict is a CrossIdentityValidator method defined in cross_identity_verdicts.
+        self.assertIn('summary=(f"Broken object-level write authorization: {',
+                      inspect.getsource(cross_identity_verdicts))
 
 
 def proof(pid, case, validator, *, principal="eval-user-1", location="", name="", observed=""):

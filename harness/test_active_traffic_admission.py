@@ -46,6 +46,7 @@ from harness import (global_throttle, iterative_agent, run_context, safety_gate,
                      server_admission, store)
 from harness.testing_fixtures.server_app import app_server
 from harness.test_no_run_route_callers import _IN_SCOPE, _Target, _page
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 _MISSING = object()
 
@@ -298,6 +299,9 @@ class _AdmissionFixture(unittest.TestCase):
         async def counting_execute(transport, request, **kwargs):
             self.transport_sends.append(request.url)
             return await real_execute(transport, request, **kwargs)
+        # Every send is counted; the marker start check's probe is not a target send
+        # (the check has its own tests).
+        stub_marker_start_check(self)
         counter = patch.object(run_context.TargetTransport, "execute", counting_execute)
         counter.start()
         self.addCleanup(counter.stop)

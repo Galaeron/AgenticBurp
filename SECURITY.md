@@ -76,6 +76,16 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   not through httpx, so anything that intercepts only httpx misses them. A request-smuggling
   probe against a real CL.TE front end can desynchronise its back-end connection once, so
   another client of a shared lab front end may receive one wrong response.
+- **The traffic marker does not reach inside an HTTPS tunnel.** Every request the harness
+  sends to a target carries a marker header (`traffic_marker.header`, default `X-Harness-Run`,
+  value the run id; on by default, `harness/traffic_marker.py`), so target logs can separate
+  harness traffic by run. The run's transport, the raw/HTTP-2 sends, the Burp plane and each
+  sandboxed tool's own argv (ffuf and sqlmap `-H`) add it, and a run refuses to start when it
+  is on but unusable or a send path drops it. The egress proxy adds it only to plaintext
+  requests that lack it: it cannot read a tool's HTTPS tunnel, where the argv rule is the
+  only cover. The Playwright browser legs do not send it (a custom header changes their CORS
+  behaviour; `traffic_marker.EXCEPTIONS`). Turning it off (`traffic_marker.enabled: false`)
+  is allowed and logged; the run manifest and the report record the marker in use.
 - **Write checks change target data when enabled.** Mutating replays and cross-identity writes
   stay off until `validators.allow_mutating_replay` and the write checks are enabled; then they
   create, change or delete objects on the target. Mitigation: enable them only on a target
@@ -92,6 +102,17 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   mount. While the switch is on, every tool runs in its container behind the egress proxy,
   whatever `security.tool_egress_proxy` says; a tool that cannot be run that way is refused
   ([docs/TOOL_SANDBOX.md](docs/TOOL_SANDBOX.md)).
+- **The unsafe agent's bash and browser tools (off by default).** `unsafe_agent.shell_tools: true`
+  gives the agent a shell (curl) and a headless browser. They run only after a passing live
+  egress proof recorded on this machine for the installed proxy image
+  (`python tools/egress_proxy_live_proof.py --build`), only against a plain http target, and
+  each command only in a fresh hardened container (read-only root, non-root, no host mounts, no
+  docker socket) whose one way out is the egress proxy pinned to the target's host and port. That
+  proxy refuses tunnels, adds the run's marker, caps the command at the run's remaining sends and
+  refuses writes unless the operator approved them for that command. Every command goes to the
+  audit log. Residual risk: what the command does inside its container (CPU, memory, its own
+  output) is bounded only by the container's caps and a 60 s timeout, and the proof is a point in
+  time: re-run it after Docker or network changes.
 - **No target-class floor.** Nothing refuses government, military or intergovernmental targets
   as a class; authorization and the configured scope decide
   ([0006](docs/adr/0006-no-government-military-floor.md)).

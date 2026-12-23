@@ -40,7 +40,7 @@ from __future__ import annotations
 from harness.categories import canonicalize
 from harness.coverage_model import CHECK_CATALOG, Check, CoverageMatrix, specific_class_token
 from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP
-from harness.coverage_tracker_drive import _DriveMixin, _drive_order  # noqa: F401
+from harness.coverage_tracker_drive import _DriveMixin, _ParamDrive, _drive_order  # noqa: F401
 from harness.coverage_tracker_matrix import _MatrixMixin  # noqa: F401
 from harness.coverage_tracker_report import _ReportMixin  # noqa: F401
 from harness.coverage_tracker_tables import (  # noqa: F401

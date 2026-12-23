@@ -130,6 +130,7 @@ harness.tool_runner
 harness.tool_runner_sandbox
 harness.tool_runner_tags
 harness.tool_runner_tree
+harness.traffic_marker
 harness.transport_inventory
 harness.wire_*
 
@@ -138,6 +139,7 @@ harness.wire_*
 harness.api_surface_*
 harness.burp_sitemap
 harness.crawler
+harness.discovery_seeds
 harness.credential_endpoint_detector
 harness.driver_capture
 harness.feature_workflow
@@ -216,6 +218,7 @@ harness.report_negatives
 harness.report_sections
 harness.run_handoff
 harness.run_manifest
+harness.traffic_marker_check
 harness.unsafe_agent*
 harness.worklist_investigator
 harness.writeups

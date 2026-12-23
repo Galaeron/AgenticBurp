@@ -580,10 +580,12 @@ def judge_collaborator(obs: CollaboratorObservation, plan: dict, can_confirm: bo
 class SubdomainTakeoverObservation(BaseModel):
     """subdomain_takeover_detection (no request to the target): the captured
     exchange's host, its CNAME chain as resolved by DNS (dns_resolved false =
-    the lookup failed or was not made), and the captured response."""
+    the lookup failed or was not made), whether the chain's last name does not
+    exist (cname_dangling: NXDOMAIN), and the captured response."""
     host: str = Field(default="", max_length=253)
     dns_resolved: bool = False
     cname_chain: list[str] = Field(default_factory=list, max_length=10)
+    cname_dangling: bool = False
     response_status: Optional[int] = None
     response_body: str = Field(default="", max_length=_BODY_CAP)
 
@@ -592,7 +594,8 @@ def judge_subdomain_takeover(obs: SubdomainTakeoverObservation, plan: dict, can_
     """subdomain_takeover_validator.judge_takeover over the captured answer."""
     from harness.validators.subdomain_takeover_validator import judge_takeover
     status, confidence, summary, evidence = judge_takeover(
-        obs.host, obs.cname_chain if obs.dns_resolved else None, obs.response_status, obs.response_body)
+        obs.host, obs.cname_chain if obs.dns_resolved else None, obs.response_status, obs.response_body,
+        obs.dns_resolved and obs.cname_dangling)
     if status == "confirmed" and not can_confirm:
         status = "supported"
     return PlaneVerdict(status, confidence, summary, evidence)

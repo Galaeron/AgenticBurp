@@ -98,7 +98,7 @@ class ApprovalRuleTests(unittest.TestCase):
                       run(gate.decide("http_send", {"method": "DELETE"}, agent="a")))
         self.assertIn("unknown tool",
                       run(ToolGate(known=TOOLS, rules=_rules({"tool": "*", "decision": "allow"}))
-                          .decide("bash", {}, agent="a")))
+                          .decide("nmap", {}, agent="a")))
 
     def test_first_match_wins_and_allow_narrows_a_broader_rule(self):
         approver = _Counting(False)

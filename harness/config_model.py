@@ -189,6 +189,11 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "security.pin_connect_address": (StrictBool, True),
     # Tool containers reach out only through the egress-proxy allowlist (tool_runner_sandbox).
     "security.tool_egress_proxy": (StrictBool, False),
+    # The marker header every request to a target carries (traffic_marker.py): on by
+    # default; `value` is a template whose `{run_id}` is the run's id.
+    "traffic_marker.enabled": (StrictBool, True),
+    "traffic_marker.header": (StrictStr, "X-Harness-Run"),
+    "traffic_marker.value": (StrictStr, "{run_id}"),
     # Ownership the harness observes for a second principal (self_ownership.enabled).
     "authz.self_observed_ownership": (StrictBool, False),
     # The owner's opt-in to leave self-service throwaway accounts in place when no
@@ -224,10 +229,16 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "unsafe_agent.limits.max_sends": (_PositiveInt, 500),
     "unsafe_agent.limits.wall_clock_seconds": (_PositiveNumber, 1800.0),
     "unsafe_agent.limits.recon_steps": (_PositiveInt, 12),
+    # The unsafe agent's bash and browser tools (unsafe_agent.shell): off. On, they
+    # also need a passing live egress proof recorded on this machine.
+    "unsafe_agent.shell_tools": (StrictBool, False),
     # Skip an agent whose class tested as a controlled negative on this host and
     # shape before (pattern_memory.known_negatives); each skip is reported. Off:
     # known negatives are only dispatched last.
     "pattern_memory.skip_known_failures": (StrictBool, False),
+    # The most page URLs one crawl takes from sitemap.xml documents, all levels
+    # together (crawler._seed_sitemap). Every fetch still counts against max_pages.
+    "crawler.sitemap_max_urls": (_PositiveInt, 500),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.

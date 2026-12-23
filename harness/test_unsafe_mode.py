@@ -23,6 +23,7 @@ from harness import (config_model, config_schema, run_manifest, store, tool_runn
                      unsafe_mode)
 from harness.test_pairing_contract import FakePassiveOrchestrator
 from harness.testing_fixtures.server_app import set_section
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 TOKEN = "synthetic-unsafe-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -140,6 +141,7 @@ class _ServerCase(unittest.TestCase):
         git = patch.object(run_manifest, "_git_state", return_value=(None, None))
         git.start()
         self.addCleanup(git.stop)
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         for target in ("httpx.HTTPTransport.handle_request",
                        "httpx.AsyncHTTPTransport.handle_async_request",
                        "harness.run_context.TargetTransport.execute"):

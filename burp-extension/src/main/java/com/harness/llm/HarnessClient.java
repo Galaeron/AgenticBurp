@@ -510,11 +510,23 @@ public class HarnessClient {
     public static final class PlaneDispatch {
         public final String nonce;
         public final com.harness.llm.logic.PlanePolicy policy;
+        /** The traffic marker header every send of the plan carries; both null when it is off. */
+        public final String markerHeader;
+        public final String markerValue;
         public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy) {
+            this(nonce, policy, null, null);
+        }
+        public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy,
+                             String markerHeader, String markerValue) {
             this.nonce = nonce;
             this.policy = policy;
+            this.markerHeader = markerHeader;
+            this.markerValue = markerValue;
         }
     }
+
+    private static final java.util.regex.Pattern MARKER_HEADER = java.util.regex.Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}");
+    private static final java.util.regex.Pattern MARKER_VALUE = java.util.regex.Pattern.compile("[\\x21-\\x7e](?:[\\x20-\\x7e\\t]{0,254}[\\x21-\\x7e])?");
 
     private static final java.util.regex.Pattern DISPATCH_NONCE = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{16,128}");
 
@@ -568,8 +580,30 @@ public class HarnessClient {
                 budget = 0;
             }
         }
+        String[] marker = parseMarker(reply.get("traffic_marker"));
         return new PlaneDispatch(nonce.getAsString(), new com.harness.llm.logic.PlanePolicy(
-                trueField(policy, "active_enabled"), trueField(policy, "allow_mutating_replay"), budget));
+                trueField(policy, "active_enabled"), trueField(policy, "allow_mutating_replay"), budget),
+                marker[0], marker[1]);
+    }
+
+    /**
+     * The dispatch's traffic marker {header, value}; {null, null} when it is absent
+     * or null (the marker is off). One that is present but malformed fails the
+     * dispatch: nothing is sent without the marker the harness asked for.
+     */
+    static String[] parseMarker(com.google.gson.JsonElement el) throws HarnessException {
+        if (el == null || el.isJsonNull()) return new String[] {null, null};
+        if (el.isJsonObject()) {
+            var header = el.getAsJsonObject().get("header");
+            var value = el.getAsJsonObject().get("value");
+            if (header != null && header.isJsonPrimitive() && header.getAsJsonPrimitive().isString()
+                    && value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                    && MARKER_HEADER.matcher(header.getAsString()).matches()
+                    && MARKER_VALUE.matcher(value.getAsString()).matches()) {
+                return new String[] {header.getAsString(), value.getAsString()};
+            }
+        }
+        throw failed("malformed", "Harness dispatch carried an unusable traffic marker; nothing was sent.");
     }
 
     public synchronized void setBearerToken(String token) {

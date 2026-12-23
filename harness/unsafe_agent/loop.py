@@ -167,7 +167,8 @@ class AgentLoop:
                 break
             try:
                 reply = await self.model.complete(
-                    SYSTEM_PROMPT, render_state(self.ex, self.ctx, self.hypothesis, last))
+                    SYSTEM_PROMPT + (self.ex.shell.prompt() if self.ex.shell else ""),
+                    render_state(self.ex, self.ctx, self.hypothesis, last))
             except Exception as e:  # boundary: a model failure is counted, not raised
                 failures += 1
                 log.warning("unsafe agent %s: model call failed (%s)", self.ctx.agent,

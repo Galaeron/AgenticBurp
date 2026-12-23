@@ -51,6 +51,7 @@ from harness import security
 from harness.security import is_credential_header, is_identity_credential_header  # noqa: F401
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
+from harness import traffic_marker
 
 if TYPE_CHECKING:
     from harness.config_settings import TransportSettings, ValidatorsSettings
@@ -431,12 +432,26 @@ class TargetTransport:
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
         the model-driven agent's path -- does not take it."""
-        outcome = await self._execute(request, capability=capability, session_ref=session_ref,
-                                      case_ref=case_ref, max_redirects=max_redirects,
-                                      allow_cancelled_cleanup=allow_cancelled_cleanup,
-                                      allow_framing_headers=allow_framing_headers)
+        outcome = self._marker_refusal(request, session_ref, case_ref) or await self._execute(
+            request, capability=capability, session_ref=session_ref,
+            case_ref=case_ref, max_redirects=max_redirects,
+            allow_cancelled_cleanup=allow_cancelled_cleanup,
+            allow_framing_headers=allow_framing_headers)
         self.observe(request, outcome, capability=capability, case_ref=case_ref)
         return outcome
+
+    def _marker_refusal(self, request: TypedRequest, session_ref: str | None,
+                        case_ref: str) -> ExecutionOutcome | None:
+        """The blocked outcome when the run's traffic marker is unusable (nothing is
+        sent unmarked); None when it is usable or off. Resolved once per run."""
+        try:
+            traffic_marker.of(self.ctx)
+            return None
+        except traffic_marker.TrafficMarkerRefused as e:
+            return ExecutionOutcome(outcome="blocked", final_url=request.url, error=str(e),
+                                    artifact=self._artifact(request.url, "traffic_marker_refused", session_ref,
+                                                            case_ref=case_ref_of(self.ctx) or case_ref,
+                                                            finding_ref=case_ref or case_ref_of(self.ctx)))
 
     def observe(self, request: TypedRequest, outcome: ExecutionOutcome, *, capability: str,
                 case_ref: str = "") -> None:
@@ -569,8 +584,8 @@ class TargetTransport:
             if session and credential_destination:
                 for k, v in session.headers.items():
                     send_headers.setdefault(k, v)
-            send_headers = _drop_transport_controlled(send_headers,
-                                                      allow_framing=allow_framing_headers)
+            send_headers = traffic_marker.of(ctx).apply(_drop_transport_controlled(
+                send_headers, allow_framing=allow_framing_headers))
             use_http2 = transport_cfg.http2 is True
             client = (session.client(ctx.timeout, http2=use_http2,
                                      trust_policy=ctx.tls_policy, destination=url,
@@ -937,6 +952,7 @@ class RunContext:
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
     _transport_settings: object = field(default=None, repr=False, compare=False)
+    _traffic_marker: object = field(default=None, repr=False, compare=False)  # traffic_marker.of
 
     def __post_init__(self) -> None:
         # The first cancel's cause becomes a `run.cancelled` event of this run.

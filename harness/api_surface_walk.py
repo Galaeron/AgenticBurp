@@ -88,19 +88,20 @@ class _WalkMixin:
         through the run (budget, scope, gate) and at most `share` are sent. The
         requests count as probes. Returns (ffuf result, paths it covered, wordlist
         requests past the share that were not sent)."""
-        from harness import ffuf_runner, tool_runner
+        from harness import ffuf_runner, tool_runner, traffic_marker
         from harness.tool_proxy import ToolProxy
         run = self.run_context
         proxy = await ToolProxy(run, self.base_url, capability="surface_discovery_ffuf",
                                 max_forwarded=share).start()
         try:
-            ffuf_result = await ffuf_runner.ffuf_discover(
-                proxy.url_for(self.base_url + dir_path), image=pinned, require_digest=True,
-                headers=self.headers or None, filter_size=self._soft404_bytes,
-                wordlist=self.ffuf_wordlist,
-                timeout=ffuf_runner.in_run_timeout(share),
-                cancel=lambda: run.cancel.cancelled or proxy.stop_requested,
-                egress=tool_runner.EgressPolicy(allowed_hosts=(tool_runner._HOST_ALIAS,)))
+            with traffic_marker.bound(traffic_marker.of(run)):
+                ffuf_result = await ffuf_runner.ffuf_discover(
+                    proxy.url_for(self.base_url + dir_path), image=pinned, require_digest=True,
+                    headers=self.headers or None, filter_size=self._soft404_bytes,
+                    wordlist=self.ffuf_wordlist,
+                    timeout=ffuf_runner.in_run_timeout(share),
+                    cancel=lambda: run.cancel.cancelled or proxy.stop_requested,
+                    egress=tool_runner.EgressPolicy(allowed_hosts=(tool_runner._HOST_ALIAS,)))
         finally:
             await proxy.close()
         self._probes += proxy.forwarded

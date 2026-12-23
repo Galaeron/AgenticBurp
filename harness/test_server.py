@@ -1203,7 +1203,7 @@ class InvestigateJobAdmissionAndRetentionTests(unittest.TestCase):
 
 
 class ReadAuthTests(unittest.TestCase):
-    """Sensitive reads require pairing even with legacy false flags.
+    """Sensitive reads always require pairing.
 
     Keep both denied and authorized route controls; liveness remains public.
     This class uses disposable storage and does not initiate target traffic.
@@ -1229,24 +1229,19 @@ class ReadAuthTests(unittest.TestCase):
     def _auth_header(self):
         return {"Authorization": f"Bearer {self.server._mutation_token()}"}
 
-    # --- Caller test: enabled --------------------------------------------
-
-    def test_telemetry_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_telemetry_requires_token(self):
         resp = self.client.get("/telemetry")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/telemetry", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_report_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_report_requires_token(self):
         resp = self.client.get("/report", params={"url": "http://localhost/x"})
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/report", params={"url": "http://localhost/x"}, headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_test_plan_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_test_plan_requires_token(self):
         resp = self.client.get("/test-plans/unknown-plan-id")
         self.assertEqual(resp.status_code, 401)
         # A valid token gets past the auth gate to the route's own logic --
@@ -1254,31 +1249,26 @@ class ReadAuthTests(unittest.TestCase):
         resp = self.client.get("/test-plans/unknown-plan-id", headers=self._auth_header())
         self.assertEqual(resp.status_code, 404)
 
-    def test_settings_get_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_settings_get_requires_token(self):
         resp = self.client.get("/settings")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/settings", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_health_stays_open_when_enabled(self):
-        # /health must never be gated -- pairing/liveness needs it open
-        # unconditionally, flag or no flag.
-        self.server._READ_AUTH_ENABLED = True
+    def test_health_stays_open(self):
+        # /health must never be gated -- pairing/liveness needs it open.
         resp = self.client.get("/health")
         self.assertEqual(resp.status_code, 200)
 
     # --- gated sensitive GET reads ------------------------------------------
 
-    def test_engagement_view_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_engagement_view_requires_token(self):
         resp = self.client.get("/engagement/shop.test")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/engagement/shop.test", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_engagement_investigate_status_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_engagement_investigate_status_requires_token(self):
         resp = self.client.get("/engagement/shop.test/investigate/unknown-job-id")
         self.assertEqual(resp.status_code, 401)
         # A valid token gets past the auth gate to the route's own logic --
@@ -1287,35 +1277,31 @@ class ReadAuthTests(unittest.TestCase):
                                headers=self._auth_header())
         self.assertEqual(resp.status_code, 404)
 
-    def test_identities_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_identities_requires_token(self):
         resp = self.client.get("/identities")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/identities", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_sessions_for_host_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_sessions_for_host_requires_token(self):
         resp = self.client.get("/hosts/shop.test/sessions")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/hosts/shop.test/sessions", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_findings_suppressions_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_findings_suppressions_requires_token(self):
         resp = self.client.get("/findings/suppressions")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/findings/suppressions", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_issue_merges_requires_token_when_enabled(self):
-        self.server._READ_AUTH_ENABLED = True
+    def test_issue_merges_requires_token(self):
         resp = self.client.get("/issues/shop.test/merges")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get("/issues/shop.test/merges", headers=self._auth_header())
         self.assertEqual(resp.status_code, 200)
 
-    def test_finding_evidence_requires_token_when_enabled(self):
+    def test_finding_evidence_requires_token(self):
         # The most sensitive of the newly-gated reads: reconstructed
         # request/response + reproduction recipe. Seed one real
         # evidence-ledger event (persisted via the patched store._DB_PATH,
@@ -1325,7 +1311,6 @@ class ReadAuthTests(unittest.TestCase):
         finding_ref = "ra2-test-finding-ref"
         evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, finding_ref,
                              "seeded for RA-2 read-auth test")
-        self.server._READ_AUTH_ENABLED = True
         resp = self.client.get(f"/findings/{finding_ref}/evidence")
         self.assertEqual(resp.status_code, 401)
         resp = self.client.get(f"/findings/{finding_ref}/evidence", headers=self._auth_header())
@@ -1335,60 +1320,16 @@ class ReadAuthTests(unittest.TestCase):
 
     # --- more gated sensitive reads ----------------------------------------
 
-    def test_r06_reads_require_token_when_enabled(self):
+    def test_r06_reads_require_token(self):
         # Knowledge notes (tester-authored/remembered), the live activity feed,
         # and the investigation job LIST (exposes base URL / error / manifest
         # path) need more than _require_auth: each must
-        # require the effective token when the opt-in is armed.
-        self.server._READ_AUTH_ENABLED = True
+        # require the effective token.
         for path in ("/knowledge", "/activity", "/engagement/shop.test/investigate"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 401)
                 self.assertEqual(
                     self.client.get(path, headers=self._auth_header()).status_code, 200)
-
-    def test_r06_reads_reject_legacy_disabled_flag(self):
-        self.server._READ_AUTH_ENABLED = False
-        for path in ("/knowledge", "/activity", "/engagement/shop.test/investigate"):
-            with self.subTest(path=path):
-                self.assertEqual(self.client.get(path).status_code, 401)
-                self.assertEqual(self.client.get(path, headers=self._auth_header()).status_code, 200)
-
-    # --- NEGATIVE CONTROL: disabled (the shipped default) ------------------
-
-    def test_telemetry_and_report_reject_legacy_disabled_flag(self):
-        self.server._READ_AUTH_ENABLED = False
-        resp = self.client.get("/telemetry")
-        self.assertEqual(resp.status_code, 401)
-        resp = self.client.get("/report", params={"url": "http://localhost/x"})
-        self.assertEqual(resp.status_code, 401)
-        self.assertEqual(self.client.get("/telemetry", headers=self._auth_header()).status_code, 200)
-        self.assertEqual(self.client.get("/report", params={"url": "http://localhost/x"},
-                                        headers=self._auth_header()).status_code, 200)
-
-    def test_test_plan_and_settings_reject_legacy_disabled_flag(self):
-        self.server._READ_AUTH_ENABLED = False
-        resp = self.client.get("/test-plans/unknown-plan-id")
-        self.assertEqual(resp.status_code, 401)
-        resp = self.client.get("/settings")
-        self.assertEqual(resp.status_code, 401)
-        self.assertEqual(self.client.get("/test-plans/unknown-plan-id", headers=self._auth_header()).status_code, 404)
-        self.assertEqual(self.client.get("/settings", headers=self._auth_header()).status_code, 200)
-
-    def test_ra2_endpoints_reject_legacy_disabled_flag(self):
-        self.server._READ_AUTH_ENABLED = False
-        finding_ref = "ra2-test-finding-ref-disabled"
-        evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, finding_ref,
-                             "seeded for RA-2 disabled-flag negative control")
-
-        for path, authorized_status in (("/engagement/shop.test", 200),
-                ("/engagement/shop.test/investigate/unknown-job-id", 404),
-                ("/identities", 200), ("/hosts/shop.test/sessions", 200),
-                ("/findings/suppressions", 200), ("/issues/shop.test/merges", 200),
-                (f"/findings/{finding_ref}/evidence", 200)):
-            with self.subTest(path=path):
-                self.assertEqual(self.client.get(path).status_code, 401)
-                self.assertEqual(self.client.get(path, headers=self._auth_header()).status_code, authorized_status)
 
 
 class HostHeaderDefenseTests(unittest.TestCase):

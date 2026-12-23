@@ -3,7 +3,8 @@ Subdomain Takeover Validator
 
 Passive validator: sends no request to the target or to any candidate
 host. It judges the captured exchange's own host with judge_takeover:
-the host's CNAME chain as resolved by DNS, plus the captured response
+the host's CNAME chain followed by DNS CNAME queries (and whether its
+last target exists), plus the captured response
 matched against a curated set of known "unclaimed resource" fingerprints
 published by major cloud/SaaS providers. The Burp arm applies the same
 rule to the same inputs.
@@ -23,11 +24,14 @@ strictly an analyst-approved, out-of-band step.
 
 from __future__ import annotations
 import asyncio
+import ipaddress
 import logging
 import re
-import socket
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 from urllib.parse import urlparse
+
+import dns.exception
+import dns.resolver
 
 from .base import Validator, ValidationResult
 
@@ -73,17 +77,30 @@ _BODY_LEADS: list[tuple[str, re.Pattern]] = [
 
 
 def judge_takeover(host: str, cname_chain: list[str] | None, status: int | None,
-                   body: str) -> tuple[str, float, str, str]:
+                   body: str, dangling: bool = False) -> tuple[str, float, str, str]:
     """(status, confidence, summary, evidence) for one host from passive data:
-    its CNAME chain (None = not resolved) and the captured answer. A provider
+    its CNAME chain (None = not resolved), whether the chain's last name does
+    not exist (NXDOMAIN, `dangling`), and the captured answer. A provider
     fingerprint on a host that is, or CNAMEs to, that provider's suffix is the
-    validator's confirmation rule; a fingerprint without that DNS binding, or a
-    404 on a CNAME, is a lead; nothing else is evidence. Nothing is claimed."""
+    validator's confirmation rule. A CNAME into a watched provider suffix whose
+    target does not exist is the strongest lead (supported 0.6): DNS shows the
+    name is free, not that the provider lets anyone claim it. A fingerprint
+    without that DNS binding, or a 404 on a CNAME, is a weaker lead; nothing else
+    is evidence. Nothing is claimed."""
     host = (host or "").lower().rstrip(".")
     chain = [c.lower().rstrip(".") for c in (cname_chain or [])]
     names = [host, *chain]
-    dns = "not resolved" if cname_chain is None else (" -> ".join(chain) or "no CNAME")
-    evidence = f"host={host} cname={dns} status={status}"
+    dns_text = "not resolved" if cname_chain is None else (" -> ".join(chain) or "no CNAME")
+    if cname_chain is not None and dangling:
+        dns_text += " (NXDOMAIN)"
+    evidence = f"host={host} cname={dns_text} status={status}"
+    target = chain[-1] if chain else ""
+    if cname_chain is not None and dangling and target.endswith(_WATCHED_SUFFIXES):
+        return ("supported", 0.6,
+                f"{host} CNAMEs to {target}, which does not exist (NXDOMAIN) under a watched provider suffix: "
+                "a dangling CNAME -- if that provider lets anyone register the name, they control the subdomain. "
+                "Check the provider's claim rules before treating it as a takeover.",
+                f"{evidence} dangling={target}")
     if status is None:
         return "inconclusive", 0.0, "No captured response to match against takeover fingerprints.", evidence
     text = body or ""
@@ -97,7 +114,7 @@ def judge_takeover(host: str, cname_chain: list[str] | None, status: int | None,
                         f"{evidence} provider={provider}")
             return ("supported", 0.4,
                     f"The captured answer carries the {provider} unclaimed-resource fingerprint, but DNS does not "
-                    f"place {host} at {provider} ({dns}): a lead to check by hand, not proof.",
+                    f"place {host} at {provider} ({dns_text}): a lead to check by hand, not proof.",
                     f"{evidence} provider={provider}")
     for provider, pattern in _BODY_LEADS:
         if pattern.search(text):
@@ -129,23 +146,72 @@ def _norm(name: str) -> str:
     return (name or "").strip().lower().rstrip(".")
 
 
-def cname_chain(host: str) -> list[str] | None:
-    """The host's CNAME chain by the system resolver (aliases in the order
-    returned, then the canonical name), or None when the lookup failed. A DNS
-    query, never a request to the host."""
-    host = _norm(host)
-    if not host:
-        return []
+# Seconds one CNAME query may take (all of the resolver's servers and retries).
+_DNS_LIFETIME = 3.0
+
+
+class NoSuchName(Exception):
+    """A CNAME lookup's answer: the name does not exist (NXDOMAIN)."""
+
+
+class CnameChain(NamedTuple):
+    """A host's CNAME targets in order (the host excluded), and whether the
+    last name queried does not exist (NXDOMAIN): a dangling chain."""
+    names: list[str]
+    dangling: bool
+
+
+def dns_cname(name: str) -> str | None:
+    """One CNAME query through dnspython with the system resolver's
+    configuration: the target, or None when the name has no CNAME. Raises
+    NoSuchName for NXDOMAIN and dns.exception.DNSException when the lookup
+    fails or times out. A DNS query, never a request to the host."""
+    resolver = dns.resolver.Resolver()
+    resolver.lifetime = _DNS_LIFETIME
     try:
-        canonical, aliases, _ = socket.gethostbyname_ex(host)
-    except (OSError, UnicodeError):
+        answer = resolver.resolve(name, "CNAME", search=False)
+    except dns.resolver.NXDOMAIN:
+        raise NoSuchName(name) from None
+    except dns.resolver.NoAnswer:
         return None
+    for record in answer:
+        return str(getattr(record, "target", ""))
+    return None
+
+
+def _is_ip(name: str) -> bool:
+    try:
+        ipaddress.ip_address(name.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def cname_chain(host: str, lookup: Callable[[str], str | None] = dns_cname) -> CnameChain | None:
+    """Follows `lookup` (name -> its CNAME target, None = none, NoSuchName =
+    NXDOMAIN) from `host`, one query per hop, at most _MAX_HOPS, stopping at a
+    loop; the same walk as SubdomainTakeoverLogic.resolve on the Burp arm. An
+    IP literal has no CNAME and is not queried. Names are lowercased without the trailing dot. None when a lookup fails
+    or times out."""
+    name = _norm(host)
     chain: list[str] = []
-    for name in [*aliases, canonical]:
-        name = _norm(name)
-        if name and name != host and name not in chain:
-            chain.append(name)
-    return chain[:_MAX_HOPS]
+    if not name or _is_ip(name):
+        return CnameChain(chain, False)
+    try:
+        for _ in range(_MAX_HOPS):
+            target = lookup(name)
+            if not target or not target.strip():
+                break
+            target = _norm(target)
+            if target == name or target in chain:
+                break
+            chain.append(target)
+            name = target
+    except NoSuchName:
+        return CnameChain(chain, True)
+    except (dns.exception.DNSException, OSError, UnicodeError, ValueError):
+        return None
+    return CnameChain(chain, False)
 
 
 class SubdomainTakeoverValidator(Validator):
@@ -214,9 +280,11 @@ class SubdomainTakeoverValidator(Validator):
                     summary="The captured exchange has no hostname to resolve or judge.",
                     evidence="", raw_output="{}",
                 )
-            chain = await asyncio.to_thread(cname_chain, host)
+            resolved = await asyncio.to_thread(cname_chain, host)
+            chain = None if resolved is None else resolved.names
+            dangling = resolved is not None and resolved.dangling
             status, confidence, summary, evidence = judge_takeover(
-                host, chain, exchange.response_status, exchange.response_body or "")
+                host, chain, exchange.response_status, exchange.response_body or "", dangling)
             if status == "inconclusive" and chain is None:
                 summary += " The host's DNS lookup failed as well."
             import json
@@ -228,6 +296,7 @@ class SubdomainTakeoverValidator(Validator):
                 summary=summary + " (Passive: DNS and the captured answer only; nothing was sent.)",
                 evidence=evidence,
                 raw_output=json.dumps({"host": host, "cname_chain": chain,
+                                       "cname_dangling": dangling,
                                        "response_status": exchange.response_status,
                                        "verdict": status}),
             )

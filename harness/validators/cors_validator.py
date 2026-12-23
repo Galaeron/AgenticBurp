@@ -174,6 +174,49 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
                           evidence=f"Origin: {probe_origin} -> {shown}", vulnerable=False)
 
 
+# The probes _run_tests sends, in order (method names, read off the validator when called).
+_PROBE_STEPS = ("_test_wildcard_origin", "_test_null_origin", "_test_credentials_wildcard",
+                "_test_preflight_bypass", "_test_vary_origin", "_test_allow_headers_wildcard",
+                "_test_expose_headers", "_test_max_age")
+
+
+def _demote_ungranted(tests: list) -> None:
+    """Confirm only when the browser would grant the attacker origin access. Header
+    weaknesses (Allow-Headers *, exposed headers, a long Max-Age, ...) matter only then;
+    on their own they are informational."""
+    if any(t.vulnerable and t.test_name in _ORIGIN_GRANT_TESTS for t in tests):
+        return
+    for t in tests:
+        if t.vulnerable:
+            t.vulnerable = False
+            t.severity = "info"
+            t.detail += (f" (informational: the probe origin {_PROBE_ORIGIN} is not "
+                         f"granted access, so this is not exploitable on its own)")
+
+
+def _tests_summary(tests: list) -> str:
+    """The verdict line: the confirmed findings, else why nothing is exploitable, then the
+    informational misconfigurations (they grant the probe origin nothing) and the passes."""
+    vulnerable_tests = [t for t in tests if t.vulnerable]
+    passed_tests = [t for t in tests if t.passed and not t.vulnerable]
+    informational = [t for t in tests if not t.passed and not t.vulnerable]
+    summary_parts = []
+    if vulnerable_tests:
+        summary_parts.append(f"CORS misconfiguration CONFIRMED: {len(vulnerable_tests)} vulnerability(ies) found")
+        for t in vulnerable_tests:
+            summary_parts.append(f"  - {t.test_name}: {t.detail}")
+    elif informational:
+        summary_parts.append("No exploitable CORS misconfiguration: the probe origin is "
+                             "not granted access")
+    else:
+        summary_parts.append("CORS configuration appears secure")
+    if informational:
+        summary_parts.append("  Informational, unconfirmed: "
+                             + ", ".join(t.test_name for t in informational))
+    if passed_tests:
+        summary_parts.append(f"  Passed: {len(passed_tests)} tests")
+    return " ".join(summary_parts)
+
 class CorsValidator(Validator):
     """
     Validator for CORS misconfigurations.
@@ -288,97 +331,28 @@ class CorsValidator(Validator):
 
     async def _run_tests(self, finding: Finding, exchange: HttpExchange, base_url: str,
                          notes: _ProbeNotes) -> Any:
+        """Every probe in order, then the verdict: confirmed only when the probe origin is
+        granted, and a negative only when every probe was answered."""
         tests: list = []
-        vulnerable = False
-        probes = notes.probes
         try:
-            tests.append(await self._test_wildcard_origin(base_url, exchange))
-            tests.append(await self._test_null_origin(base_url, exchange))
-            tests.append(await self._test_credentials_wildcard(base_url, exchange))
-            tests.append(await self._test_preflight_bypass(base_url, exchange))
-            tests.append(await self._test_vary_origin(base_url, exchange))
-            tests.append(await self._test_allow_headers_wildcard(base_url, exchange))
-            tests.append(await self._test_expose_headers(base_url, exchange))
-            tests.append(await self._test_max_age(base_url, exchange))
-
-            # Confirm only when the browser would grant the attacker origin
-            # access. Header weaknesses (Allow-Headers *, exposed headers, a long
-            # Max-Age, ...) matter only then; on their own they are informational.
-            origin_granted = any(t.vulnerable and t.test_name in _ORIGIN_GRANT_TESTS
-                                 for t in tests)
-            if not origin_granted:
-                for t in tests:
-                    if t.vulnerable:
-                        t.vulnerable = False
-                        t.severity = "info"
-                        t.detail += (f" (informational: the probe origin {_PROBE_ORIGIN} is not "
-                                     f"granted access, so this is not exploitable on its own)")
-
-            # Check if any test found a vulnerability
+            for step in _PROBE_STEPS:
+                tests.append(await getattr(self, step)(base_url, exchange))
+            _demote_ungranted(tests)
             vulnerable = any(t.vulnerable for t in tests)
-
-            # A probe that was blocked (budget, gate, scope) or failed is not a
-            # pass. Without every probe answered, a negative is incomplete.
-            unanswered = [p for p in probes if p != "ok"]
-            if not vulnerable and (unanswered or not probes):
-                blocked = "blocked" in unanswered
-                answered = len(probes) - len(unanswered)
-                return ValidationResult(
-                    validator=self.get_name(),
-                    status="blocked" if blocked and not answered else "inconclusive",
-                    finding_class=finding.vulnerability_class,
-                    confidence=0.0,
-                    summary=(f"CORS check incomplete: {len(unanswered)} of {len(probes)} probe(s) "
-                             f"got no response ({', '.join(sorted(set(unanswered))) or 'none sent'}); "
-                             f"not a negative result"),
-                    evidence=self._build_evidence(tests),
-                    raw_output=self._build_raw_output(tests),
-                )
-
-            # Determine severity
-            if vulnerable:
-                severities = [t.severity for t in tests if t.vulnerable]
-                if "critical" in severities or "high" in severities:
-                    severity = "high"
-                else:
-                    severity = "medium"
-            else:
-                severity = "low"
-            
-            # Build summary
-            vulnerable_tests = [t for t in tests if t.vulnerable]
-            passed_tests = [t for t in tests if t.passed and not t.vulnerable]
-            # Misconfigurations that grant the probe origin nothing (unconfirmed).
-            informational = [t for t in tests if not t.passed and not t.vulnerable]
-
-            summary_parts = []
-            if vulnerable_tests:
-                summary_parts.append(f"CORS misconfiguration CONFIRMED: {len(vulnerable_tests)} vulnerability(ies) found")
-                for t in vulnerable_tests:
-                    summary_parts.append(f"  - {t.test_name}: {t.detail}")
-            elif informational:
-                summary_parts.append("No exploitable CORS misconfiguration: the probe origin is "
-                                     "not granted access")
-            else:
-                summary_parts.append("CORS configuration appears secure")
-            if informational:
-                summary_parts.append("  Informational, unconfirmed: "
-                                     + ", ".join(t.test_name for t in informational))
-
-            if passed_tests:
-                summary_parts.append(f"  Passed: {len(passed_tests)} tests")
-            
+            if not vulnerable:
+                incomplete = self._incomplete(finding, tests, notes.probes)
+                if incomplete is not None:
+                    return incomplete
             return ValidationResult(
                 validator=self.get_name(),
                 status="confirmed" if vulnerable else "safe",
                 finding_class=finding.vulnerability_class,
                 confidence=0.95 if vulnerable else 0.1,
-                summary=" ".join(summary_parts),
+                summary=_tests_summary(tests),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
                 header_fingerprint=_policy_fingerprint(notes),
             ).with_artifacts(**(await self._proof_exchanges(exchange, tests) if vulnerable else {}))
-            
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"CORS validation error: {e}")
             return ValidationResult(
@@ -390,6 +364,26 @@ class CorsValidator(Validator):
                 evidence="",
                 raw_output=str(e),
             )
+
+    def _incomplete(self, finding: Finding, tests: list, probes: list) -> ValidationResult | None:
+        """A probe that was blocked (budget, gate, scope) or failed is not a pass: without
+        every probe answered, a negative is incomplete. None when every probe was answered."""
+        unanswered = [p for p in probes if p != "ok"]
+        if not (unanswered or not probes):
+            return None
+        blocked = "blocked" in unanswered
+        answered = len(probes) - len(unanswered)
+        return ValidationResult(
+            validator=self.get_name(),
+            status="blocked" if blocked and not answered else "inconclusive",
+            finding_class=finding.vulnerability_class,
+            confidence=0.0,
+            summary=(f"CORS check incomplete: {len(unanswered)} of {len(probes)} probe(s) "
+                     f"got no response ({', '.join(sorted(set(unanswered))) or 'none sent'}); "
+                     f"not a negative result"),
+            evidence=self._build_evidence(tests),
+            raw_output=self._build_raw_output(tests),
+        )
 
     async def _proof_exchanges(self, exchange: HttpExchange, tests: list) -> dict:
         """Ticket 6: the exchanges a confirmed origin grant rests on. Attack: the

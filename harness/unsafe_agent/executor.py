@@ -17,13 +17,21 @@ none of them calls a tool directly. A step is checked, in order:
      run's budget (500 by default) before it goes to the TargetTransport.
      Writes are serialized (one mutex group).
 
+The bash and browser tools (shell.py) are active steps that run only when the
+run has an AgentShell (the setting `unsafe_agent.shell_tools` and a recorded
+live egress proof) and its sandbox is there now; a bash command that asks to
+send writes is a CONFIRM at step 6. Their requests count against the same send
+budget, through the egress proxy.
+
 Every step is recorded in the run's TraceBook (read by `search_traces`).
 Repeated transport errors (the target not answering) or a sandbox failure pause
 the run (operations.EnvironmentPause) instead of spending its budget.
 
 Leads come only from `propose_lead`, through `lead_proof.intake`, and change
-state only in `prove_all`, through `lead_proof.prove`. Model text that claims
-a result becomes a note.
+state only in `prove_all`, through `lead_proof.prove`. A proof that would
+replay writes asks the operator once per lead first (the same confirmation an
+agent's own write needs); refused, it sends nothing and the lead stays a lead.
+Model text that claims a result becomes a note.
 """
 from __future__ import annotations
 
@@ -41,11 +49,12 @@ from harness.unsafe_agent.operations import (SANDBOX_UNAVAILABLE, TARGET_FAILURE
 from harness.unsafe_agent.loop_control import (AxisLedger, Growth, Productivity, Progress,
                                                ReconBudget, axes_of, check_replan)
 from harness.unsafe_agent.precondition import PinnedTarget
+from harness.unsafe_agent.shell import SHELL_TOOLS, AgentShell
 from harness.unsafe_agent.traffic import TrafficLog
 
 READ_TOOLS = frozenset({"search_traffic", "diff_traffic", "list_parameters", "search_traces"})
-TOOLS = READ_TOOLS | frozenset({"http_send", "advance_phase", "replan", "propose_lead",
-                                "run_wave", "finish"})
+TOOLS = READ_TOOLS | SHELL_TOOLS | frozenset({"http_send", "advance_phase", "replan",
+                                              "propose_lead", "run_wave", "finish"})
 WRAP_UP_TOOLS = frozenset({"propose_lead", "finish"})
 
 
@@ -75,8 +84,9 @@ class Executor:
 
     def __init__(self, *, target: PinnedTarget, transport: Any, traffic: TrafficLog,
                  budgets: Budgets, phase_gate: PhaseGate, tool_gate: ToolGate | None = None,
-                 session_ref: str | None = None):
+                 session_ref: str | None = None, shell: AgentShell | None = None):
         self.target = target
+        self.shell = shell
         self.transport = transport
         self.traffic = traffic
         self.budgets = budgets
@@ -142,6 +152,13 @@ class Executor:
         if self.budgets.in_wrap_up and tool not in WRAP_UP_TOOLS:
             return ("refused: the run is in its wrap-up reserve: only propose_lead and "
                     "finish run now")
+        if tool in SHELL_TOOLS:
+            if self.shell is None:
+                return ("refused: the bash and browser tools are off for this run "
+                        "(unsafe_agent.shell_tools is false, the default)")
+            reason = self.shell.refusal()
+            if reason:
+                return reason
         if tool == "http_send" and self.progress.needs_replan:
             return (f"refused: {self.progress.streak} steps in a row made no progress; "
                     "send a replan with at least two hypotheses first")
@@ -153,7 +170,7 @@ class Executor:
                 return "refused: an agent of a wave cannot start a wave (no recursion)"
             if self.wave_runner is None:
                 return "refused: this run has no waves (single mode)"
-        active = tool == "http_send" and http_send.is_active(args)
+        active = (tool == "http_send" and http_send.is_active(args)) or tool in SHELL_TOOLS
         reason = self.phase.refusal(active_step=active, phase=phase)
         if reason:
             return reason
@@ -211,6 +228,10 @@ class Executor:
                 return self._done(tool, {"refused": "refused: run_wave takes a list of "
                                          "hypotheses, one per agent"}, ctx)
             return self._done(tool, await runner([str(h) for h in hypotheses]), ctx)
+        if tool in SHELL_TOOLS and self.shell is not None:
+            return self._done(tool, await self.shell.run(
+                tool, args, self.budgets, agent=ctx.agent,
+                writes_approved=AgentShell.wants_writes(tool, args)), ctx)
         if tool == "finish":
             outcome = self._done(tool, {"finished": True}, ctx)
             outcome.finished = True
@@ -304,6 +325,19 @@ class Executor:
             return await http_send.replay(self.transport, self.target, request,
                                           session_ref=self.session_ref)
 
+    async def approve_proof_sends(self, lead: leads.Lead, planned: list[dict]) -> str:
+        """lead_proof's approve_sends: a proof whose replay would send a write
+        (a method other than GET/HEAD/OPTIONS) asks the operator once for the
+        lead, through the tool gate, before anything is sent. Read-only proofs
+        ask nothing."""
+        writes = [r for r in planned
+                  if str(r.get("method") or "GET").upper() not in http_send.SAFE_METHODS]
+        if not writes:
+            return ""
+        return await self.tool_gate.decide_proof(
+            lead_id=lead.lead_id, method=str(writes[0].get("method")),
+            url=str(writes[0].get("url") or ""), sends=len(writes))
+
     async def prove_all(self, *, registry: Any = None, run_context: Any = None,
                         run_id: str = "", unsafe_on: bool = True) -> list[leads.Lead]:
         """Every lead after the harness proof call (lead_proof.prove).
@@ -319,7 +353,7 @@ class Executor:
                 proven.append(await lead_proof.prove(
                     lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
                     fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id,
-                    record_exchange=self.traffic.add))
+                    record_exchange=self.traffic.add, approve_sends=self.approve_proof_sends))
                 if refusals:
                     self.pause(SANDBOX_UNAVAILABLE, refusals[0][:300])
                     return list(self.leads)

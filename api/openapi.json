@@ -2782,7 +2782,7 @@
       },
       "PlaneDispatch": {
         "additionalProperties": true,
-        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.",
+        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.\ntraffic_marker null = the marker is off (traffic_marker.enabled: false).",
         "properties": {
           "dispatch_nonce": {
             "title": "Dispatch Nonce",
@@ -2805,6 +2805,16 @@
               }
             ],
             "title": "Request Budget"
+          },
+          "traffic_marker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaneTrafficMarker"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3138,6 +3148,26 @@
           "allow_mutating_replay"
         ],
         "title": "PlanePolicy",
+        "type": "object"
+      },
+      "PlaneTrafficMarker": {
+        "additionalProperties": true,
+        "description": "The marker header the Burp plane adds to every send of a dispatched plan.",
+        "properties": {
+          "header": {
+            "title": "Header",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "header",
+          "value"
+        ],
+        "title": "PlaneTrafficMarker",
         "type": "object"
       },
       "PlaneValidationSubmission": {
@@ -4280,7 +4310,7 @@
         "type": "object"
       },
       "SubdomainTakeoverObservation": {
-        "description": "subdomain_takeover_detection (no request to the target): the captured\nexchange's host, its CNAME chain as resolved by DNS (dns_resolved false =\nthe lookup failed or was not made), and the captured response.",
+        "description": "subdomain_takeover_detection (no request to the target): the captured\nexchange's host, its CNAME chain as resolved by DNS (dns_resolved false =\nthe lookup failed or was not made), whether the chain's last name does not\nexist (cname_dangling: NXDOMAIN), and the captured response.",
         "properties": {
           "cname_chain": {
             "items": {
@@ -4289,6 +4319,11 @@
             "maxItems": 10,
             "title": "Cname Chain",
             "type": "array"
+          },
+          "cname_dangling": {
+            "default": false,
+            "title": "Cname Dangling",
+            "type": "boolean"
           },
           "dns_resolved": {
             "default": false,

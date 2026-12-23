@@ -192,6 +192,13 @@ public final class ValidationExecutor {
         }.execute();
     }
 
+    /** `request` carrying the dispatch's traffic marker (any copy it had replaced); unchanged when off. */
+    static HttpRequest withMarker(HarnessClient.PlaneDispatch dispatch, HttpRequest request) {
+        if (dispatch.markerHeader == null) return request;
+        return request.withRemovedHeader(dispatch.markerHeader)
+                .withAddedHeader(dispatch.markerHeader, dispatch.markerValue);
+    }
+
     /** A send the plan's live policy refused. */
     private static final class PlaneRefusedException extends RuntimeException {
         PlaneRefusedException(String reason) { super("Refused by the live plane policy: " + reason); }
@@ -207,7 +214,7 @@ public final class ValidationExecutor {
         if (dispatch == null) throw new PlaneRefusedException("the plan was not dispatched");
         String refusal = dispatch.policy.authorize(request.method());
         if (refusal != null) throw new PlaneRefusedException(refusal);
-        return api.http().sendRequest(request);
+        return api.http().sendRequest(withMarker(dispatch, request));
     }
 
     /** reflection_context_validation posts at most this much response body in all. */
@@ -1282,9 +1289,12 @@ public final class ValidationExecutor {
         if (o.host == null) o.host = "";
         o.response_status = resp == null ? null : (int) resp.statusCode();
         o.response_body = resp == null ? "" : capText(resp.bodyToString(), POOL_BODY_LIMIT);
-        List<String> chain = SubdomainTakeoverLogic.cnameChain(o.host);
+        SubdomainTakeoverLogic.Chain chain = SubdomainTakeoverLogic.resolve(o.host);
         o.dns_resolved = chain != null;
-        if (chain != null) o.cname_chain = chain;
+        if (chain != null) {
+            o.cname_chain = chain.names();
+            o.cname_dangling = chain.dangling();
+        }
         ObservationSubmission s = new ObservationSubmission();
         s.subdomain_takeover = o;
         observe(plan, source, s);
