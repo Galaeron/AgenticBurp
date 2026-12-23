@@ -100,6 +100,60 @@ class _PromptView(NamedTuple):
     response_body: str
 
 
+def _truncate_body(s: str, max_body_chars: int, *, context_fit: bool) -> str:
+    """A body cut to the prompt's caps, with a note saying what was cut.
+
+    Two independent caps, both enforced: max_body_chars (config-
+    driven, keeps context windows sane) and _MAX_BODY_LINES
+    (fixed, keeps this field from blowing the prompt validator's
+    own line-count ceiling -- see its definition for why these
+    two limits don't otherwise coordinate). Line-count is
+    checked AFTER char truncation, not instead of it: found
+    live, a source-code response body (path traversal reading
+    the app's own .py file) truncated cleanly to max_body_chars
+    (6000) but that slice alone was still 218 lines -- source
+    code runs far more lines-per-char than prose -- which blew
+    the validator's 200-line cap and failed EVERY dispatched
+    agent's prompt validation for that exchange, silently
+    producing zero findings for a real, live vulnerability."""
+    orig = s
+    char_truncated = len(s) > max_body_chars
+    if char_truncated:
+        s = s[:max_body_chars]
+
+    lines = s.split("\n")
+    line_truncated = len(lines) > _MAX_BODY_LINES
+    if line_truncated:
+        s = "\n".join(lines[:_MAX_BODY_LINES])
+
+    if not char_truncated and not line_truncated:
+        return s
+    notes = []
+    if char_truncated and context_fit:
+        notes.append(f"{len(orig) - max_body_chars} more characters omitted "
+                     "to fit the model context window")
+    elif char_truncated:
+        notes.append("truncated by character limit")
+    if line_truncated:
+        notes.append(f"truncated, {len(lines) - _MAX_BODY_LINES} more lines")
+    out = s + "\n...[" + "; ".join(notes) + "]"
+    # #13: don't let a high-signal sink/error beyond the prefix vanish.
+    if char_truncated:
+        excerpt = _high_signal_slice(orig, start=max_body_chars)
+        if excerpt and excerpt not in s:
+            out += "\n...[relevant excerpt from the truncated region]:\n" + excerpt
+    return out
+
+
+def _truncate_and_fence(s: str, max_body_chars: int, *, context_fit: bool) -> str:
+    """Neutralization runs AFTER the truncation -- both caps (char and
+    line) and the high-signal-slice excerpt are computed against the
+    real, un-neutralized body first. Only the already-truncated/sliced
+    RESULT is then defanged for fence-shaped tokens, so the caps and
+    Weakness #13's excerpt behavior are unchanged."""
+    return _neutralize_fence_breakout(_truncate_body(s, max_body_chars, context_fit=context_fit))
+
+
 class BaseAgent(ABC):
     name: str = "base"
 
@@ -269,56 +323,9 @@ class BaseAgent(ABC):
         view = exchange if isinstance(exchange, _PromptView) else self._prompt_view(exchange)
         exchange = view.exchange
         prior_context = security.sanitize_text(prior_context)
-        def trunc(s: str) -> str:
-            # Two independent caps, both enforced: max_body_chars (config-
-            # driven, keeps context windows sane) and _MAX_BODY_LINES
-            # (fixed, keeps this field from blowing the prompt validator's
-            # own line-count ceiling -- see its definition for why these
-            # two limits don't otherwise coordinate). Line-count is
-            # checked AFTER char truncation, not instead of it: found
-            # live, a source-code response body (path traversal reading
-            # the app's own .py file) truncated cleanly to max_body_chars
-            # (6000) but that slice alone was still 218 lines -- source
-            # code runs far more lines-per-char than prose -- which blew
-            # the validator's 200-line cap and failed EVERY dispatched
-            # agent's prompt validation for that exchange, silently
-            # producing zero findings for a real, live vulnerability.
-            orig = s
-            char_truncated = len(s) > max_body_chars
-            if char_truncated:
-                s = s[:max_body_chars]
-
-            lines = s.split("\n")
-            line_truncated = len(lines) > _MAX_BODY_LINES
-            if line_truncated:
-                s = "\n".join(lines[:_MAX_BODY_LINES])
-
-            if not char_truncated and not line_truncated:
-                return s
-            notes = []
-            if char_truncated and context_fit:
-                notes.append(f"{len(orig) - max_body_chars} more characters omitted "
-                             "to fit the model context window")
-            elif char_truncated:
-                notes.append("truncated by character limit")
-            if line_truncated:
-                notes.append(f"truncated, {len(lines) - _MAX_BODY_LINES} more lines")
-            out = s + "\n...[" + "; ".join(notes) + "]"
-            # #13: don't let a high-signal sink/error beyond the prefix vanish.
-            if char_truncated:
-                excerpt = _high_signal_slice(orig, start=max_body_chars)
-                if excerpt and excerpt not in s:
-                    out += "\n...[relevant excerpt from the truncated region]:\n" + excerpt
-            return out
 
         def trunc_and_fence(s: str) -> str:
-            # Neutralization runs AFTER trunc() -- both caps (char and
-            # line) and the high-signal-slice excerpt are computed against the
-            # real, un-neutralized body first, exactly as before this change.
-            # Only the already-truncated/sliced RESULT is then defanged for
-            # fence-shaped tokens, so the caps and Weakness #13's excerpt
-            # behavior are unchanged; this wraps that logic, it doesn't alter it.
-            return _neutralize_fence_breakout(trunc(s))
+            return _truncate_and_fence(s, max_body_chars, context_fit=context_fit)
 
         headers_req, headers_resp = view.headers_req, view.headers_resp
         exchange_url = view.url
@@ -335,17 +342,9 @@ class BaseAgent(ABC):
         if prior_context:
             prior_block = prompts.render_section("user_prompt.md", "prior_findings",
                                                  prior_context=_neutralize_fence_breakout(prior_context))
-
-        if not include_knowledge:
-            retrieved = ""
-        else:
-            if retrieved is None:
-                retrieved = self._knowledge_text(exchange, knowledge_members)
-            retrieved = security.sanitize_text(retrieved)
-        knowledge_block = ""
-        if retrieved:
-            knowledge_block = prompts.render_section("user_prompt.md", "methodology",
-                                                     retrieved=_neutralize_fence_breakout(retrieved))
+        knowledge_block = self._knowledge_block(exchange, include_knowledge=include_knowledge,
+                                                knowledge_members=knowledge_members,
+                                                retrieved=retrieved)
 
         # Fence the untrusted region with a FRESH RANDOM nonce per call.
         # A static delimiter (e.g. a literal </exchange-data>) can be spoofed by
@@ -375,6 +374,20 @@ class BaseAgent(ABC):
         if omitted:
             prompt += prompts.render_section("user_prompt.md", "context_fit_note", omitted="; ".join(omitted))
         return prompt
+
+    def _knowledge_block(self, exchange: HttpExchange, *, include_knowledge: bool,
+                         knowledge_members: list[str] | None, retrieved: str | None) -> str:
+        """The rendered methodology block, or "" when there is none to show."""
+        if not include_knowledge:
+            retrieved = ""
+        else:
+            if retrieved is None:
+                retrieved = self._knowledge_text(exchange, knowledge_members)
+            retrieved = security.sanitize_text(retrieved)
+        if not retrieved:
+            return ""
+        return prompts.render_section("user_prompt.md", "methodology",
+                                      retrieved=_neutralize_fence_breakout(retrieved))
 
     def _emit_hypotheses(self, findings: list[Finding], run_id: str = "",
                          attribution=None) -> None:

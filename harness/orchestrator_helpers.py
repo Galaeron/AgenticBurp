@@ -573,87 +573,92 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
     the route for a JWT that only a capture carries (capture review runs each
     capture through analyze()). GET only: the forge leg replays the request
     several times, and on a write that is several writes."""
+    return (_capture_shape_legs(exchange) + _injection_shape_legs(exchange)
+            + _form_shape_legs(exchange) + _r11_detection_shapes(exchange))
+
+
+def _shape_leg(vulnerability_class: str, severity: str, summary: str) -> Finding:
+    """One synthetic low-confidence shape-precondition Finding."""
+    return Finding(
+        vulnerability_class=vulnerability_class, confidence=0.3, severity=severity,
+        summary=summary, evidence="", suggested_test="", basis="derived")
+
+
+def _capture_shape_legs(exchange: HttpExchange) -> list[Finding]:
+    """Exposure, JWT, XXE and SSRF legs: the ones read from the captured request
+    and response themselves."""
     out: list[Finding] = []
     # Capture-level exposure sweep: a captured GET whose response holds an
     # unmasked allowlisted credential-secret field is tried against the exposure
     # oracle even when no agent raised a finding on it (kept only if confirmed).
     from harness.validators.api_security_exposure import exposure_evidence
     if exposure_evidence(None, exchange):
-        out.append(Finding(
-            vulnerability_class="excessive data exposure", confidence=0.3, severity="high",
-            summary=f"Exposure precondition: the captured GET {exchange.url} returns an "
-                    f"unmasked credential-secret field",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "excessive data exposure", "high",
+            f"Exposure precondition: the captured GET {exchange.url} returns an "
+            f"unmasked credential-secret field"))
     if (exchange.method or "GET").upper() == "GET" and _carries_jwt(exchange.request_headers):
-        out.append(Finding(
-            vulnerability_class="jwt", confidence=0.3, severity="high",
-            summary=f"JWT precondition: the captured request to {exchange.url} carries a JWT",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "jwt", "high",
+            f"JWT precondition: the captured request to {exchange.url} carries a JWT"))
     if _accepts_xml(exchange):
-        out.append(Finding(
-            vulnerability_class="xxe", confidence=0.3, severity="high",
-            summary=f"XXE precondition: {exchange.url} accepts an XML request body",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "xxe", "high", f"XXE precondition: {exchange.url} accepts an XML request body"))
     if _has_url_param(exchange):
-        out.append(Finding(
-            vulnerability_class="ssrf", confidence=0.3, severity="high",
-            summary=f"SSRF precondition: URL-shaped parameter on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
-    # Injection legs: a captured param/body is enough shape to TRY them; kept only
-    # if the validator confirms (analyze() prunes shape legs to confirmed-only).
-    if _has_injectable_param(exchange):
-        out.append(Finding(
-            vulnerability_class="sqli", confidence=0.3, severity="high",
-            summary=f"SQL-injection precondition: injectable parameter on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
-        out.append(Finding(
-            vulnerability_class="command_injection", confidence=0.3, severity="high",
-            summary=f"Command-injection precondition: injectable parameter on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
-        out.append(Finding(
-            vulnerability_class="ssti", confidence=0.3, severity="high",
-            summary=f"SSTI precondition: injectable parameter on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
-        out.append(Finding(
-            vulnerability_class="xss", confidence=0.3, severity="high",
-            summary=f"XSS precondition: injectable parameter on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "ssrf", "high", f"SSRF precondition: URL-shaped parameter on {exchange.url}"))
+    return out
+
+
+def _injection_shape_legs(exchange: HttpExchange) -> list[Finding]:
+    """Injection legs: a captured param/body is enough shape to TRY them; kept only
+    if the validator confirms (analyze() prunes shape legs to confirmed-only)."""
+    if not _has_injectable_param(exchange):
+        return []
+    return [
+        _shape_leg("sqli", "high",
+                   f"SQL-injection precondition: injectable parameter on {exchange.url}"),
+        _shape_leg("command_injection", "high",
+                   f"Command-injection precondition: injectable parameter on {exchange.url}"),
+        _shape_leg("ssti", "high",
+                   f"SSTI precondition: injectable parameter on {exchange.url}"),
+        _shape_leg("xss", "high",
+                   f"XSS precondition: injectable parameter on {exchange.url}"),
+    ]
+
+
+def _form_shape_legs(exchange: HttpExchange) -> list[Finding]:
+    """Path-traversal, open-redirect, deserialization, CSRF, mass-assignment, NoSQL
+    and race-condition legs, each from its own request shape."""
+    out: list[Finding] = []
     if _has_file_shape(exchange):
-        out.append(Finding(
-            vulnerability_class="path_traversal", confidence=0.3, severity="high",
-            summary=f"Path-traversal precondition: file/path-shaped target on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "path_traversal", "high",
+            f"Path-traversal precondition: file/path-shaped target on {exchange.url}"))
     if _has_redirect_param(exchange):
-        out.append(Finding(
-            vulnerability_class="open_redirect", confidence=0.3, severity="medium",
-            summary=f"Open-redirect precondition: redirect-shaped parameter on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "open_redirect", "medium",
+            f"Open-redirect precondition: redirect-shaped parameter on {exchange.url}"))
     if _has_pickle_shape(exchange):
-        out.append(Finding(
-            vulnerability_class="deserialization", confidence=0.3, severity="critical",
-            summary=f"Deserialization precondition: base64-pickle value on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "deserialization", "critical",
+            f"Deserialization precondition: base64-pickle value on {exchange.url}"))
     if _lacks_csrf_token(exchange) or _browser_form_csrf_candidate(exchange):
-        out.append(Finding(
-            vulnerability_class="csrf", confidence=0.3, severity="medium",
-            summary=f"CSRF precondition: browser-form {(exchange.method or 'POST').upper()} requires token-validation checks on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "csrf", "medium",
+            f"CSRF precondition: browser-form {(exchange.method or 'POST').upper()} requires token-validation checks on {exchange.url}"))
     if _has_settable_body(exchange):
-        out.append(Finding(
-            vulnerability_class="mass_assignment", confidence=0.3, severity="high",
-            summary=f"Mass-assignment precondition: settable JSON/form body on {(exchange.method or 'POST').upper()} {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "mass_assignment", "high",
+            f"Mass-assignment precondition: settable JSON/form body on {(exchange.method or 'POST').upper()} {exchange.url}"))
     if _nosql_login_candidate(exchange):
-        out.append(Finding(
-            vulnerability_class="nosql", confidence=0.3, severity="critical",
-            summary=f"NoSQL precondition: operator-capable credential form on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
+        out.append(_shape_leg(
+            "nosql", "critical",
+            f"NoSQL precondition: operator-capable credential form on {exchange.url}"))
     if _email_change_race_candidate(exchange):
-        out.append(Finding(
-            vulnerability_class="race_condition", confidence=0.3, severity="high",
-            summary=f"Race-condition precondition: settable email transition on {exchange.url}",
-            evidence="", suggested_test="", basis="derived"))
-    out.extend(_r11_detection_shapes(exchange))
+        out.append(_shape_leg(
+            "race_condition", "high",
+            f"Race-condition precondition: settable email transition on {exchange.url}"))
     return out
 
 

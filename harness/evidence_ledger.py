@@ -270,75 +270,19 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
     -- stored blobs are redacted, so a resolvable recipe is not a literal
     replay without session/credential/input rehydration.
     """
-    executions = by_type.get(EventType.EXECUTION, [])
-    observations = by_type.get(EventType.OBSERVATION, []) + by_type.get(EventType.HYPOTHESIS, [])
-
-    has_conclusion = bool(by_type.get(EventType.VALIDATION_DECISION)
-                          or by_type.get(EventType.FINDING_REVISION))
-    has_execution = bool(executions)
-    has_request = any(_nonempty(e.data.get("request")) for e in executions)
-    has_response = any(_nonempty(e.data.get("response")) for e in executions)
-    has_captured_observation = any(_nonempty(e.summary) for e in observations)
-
-    has_request_blob_ref = any(_nonempty(e.data.get("request_blob")) for e in executions)
-    has_response_blob_ref = any(_nonempty(e.data.get("response_blob")) for e in executions)
-    # Pooled (across-all-executions) resolution: kept ONLY for the diagnostic
-    # has_request_blob/has_response_blob fields below ("does a resolving blob
-    # of this kind exist anywhere for this finding") and the per-field
-    # `missing` messages -- never for `resolvable` itself (see the split-pair note above).
-    request_blob_hash = _resolved_blob_hash(executions, "request_blob", resolver=resolver)
-    response_blob_hash = _resolved_blob_hash(executions, "response_blob", resolver=resolver)
-    evidence_blob_degraded = any(e.data.get("evidence_blob_degraded") for e in executions)
+    facts = _completeness_facts(by_type, resolver=resolver,
+                                persistence_degraded=persistence_degraded)
+    persistence_degraded = facts.persistence_degraded
 
     missing: list[str] = []
-    persistence_degraded = bool(persistence_degraded
-        or by_type.get(EventType.PERSISTENCE_FAILURE)
-        or any(e.data.get("ledger_persistence_degraded")
-               for events in by_type.values() for e in events))
     if persistence_degraded:
         missing.append("ledger persistence failed; durable evidence is incomplete")
-    if not has_conclusion:
+    if not facts.has_conclusion:
         missing.append("no verdict (validation decision / finding revision) recorded")
-    if has_execution:
-        if not has_request:
-            missing.append("execution recorded but the request reference is empty")
-        if not has_response:
-            missing.append("execution recorded but the response capture is empty")
-        # An independently re-runnable step needs a STORED,
-        # HASH-VERIFIED blob for both the request and the response -- the
-        # legacy `request`/`response` strings above are display-only
-        # references and are never, by themselves, sufficient -- AND that
-        # pair must resolve off ONE SINGLE execution's own data, never a
-        # request blob from execution A pooled with a response blob from a
-        # different execution B (no single send supports that "resolvable").
-        resolvable_exec = _resolvable_execution(executions, resolver=resolver)
-        resolvable = resolvable_exec is not None
-        if not resolvable:
-            if not has_request_blob_ref and not has_response_blob_ref:
-                missing.append(
-                    "request/response recorded only as a reference (e.g. 'HTTP 200'), "
-                    "not a stored hash-verified artifact")
-            else:
-                if has_request_blob_ref and not request_blob_hash:
-                    missing.append("referenced request blob is missing or failed hash verification")
-                elif not has_request_blob_ref:
-                    missing.append("no request blob recorded -- reference only")
-                if has_response_blob_ref and not response_blob_hash:
-                    missing.append("referenced response blob is missing or failed hash verification")
-                elif not has_response_blob_ref:
-                    missing.append("no response blob recorded -- reference only")
-                if request_blob_hash and response_blob_hash:
-                    # Both fields resolve SOMEWHERE, but never on the SAME
-                    # execution -- the split-pair case.
-                    missing.append(
-                        "request and response blobs each resolve, but never both on the "
-                        "SAME execution -- no single send is independently replayable")
-            if evidence_blob_degraded:
-                missing.append(
-                    "evidence blob store failed durably at capture time; the request/response "
-                    "were not archived (evidence health degraded)")
+    if facts.has_execution:
+        resolvable = _execution_gaps(facts, missing, resolver=resolver)
     else:
-        if not has_captured_observation:
+        if not facts.has_captured_observation:
             missing.append("no execution and no captured observation to reproduce from")
         # No active send was recorded: nothing independently re-runnable exists in
         # the ledger (a passive finding's evidence is the original captured
@@ -348,14 +292,14 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
     return {
         "resolvable": resolvable and not persistence_degraded,
         "persistence_degraded": persistence_degraded,
-        "has_conclusion": has_conclusion,
-        "has_execution": has_execution,
-        "has_request": has_request,
-        "has_response": has_response,
-        "has_captured_observation": has_captured_observation,
-        "has_request_blob": bool(request_blob_hash),
-        "has_response_blob": bool(response_blob_hash),
-        "evidence_blob_degraded": evidence_blob_degraded,
+        "has_conclusion": facts.has_conclusion,
+        "has_execution": facts.has_execution,
+        "has_request": facts.has_request,
+        "has_response": facts.has_response,
+        "has_captured_observation": facts.has_captured_observation,
+        "has_request_blob": bool(facts.request_blob_hash),
+        "has_response_blob": bool(facts.response_blob_hash),
+        "evidence_blob_degraded": facts.evidence_blob_degraded,
         # C: a resolvable finding's stored blobs are still REDACTED (secrets/
         # session stripped at capture, run_context.TargetTransport._artifact)
         # -- declare that a resolvable recipe is not itself a literal replay.
@@ -363,6 +307,97 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
         "rehydration_note": _REHYDRATION_NOTE if resolvable and not persistence_degraded else None,
         "missing": missing,
     }
+
+
+@dataclass(frozen=True)
+class _CompletenessFacts:
+    """What one finding's ledger events hold, for _assess_completeness."""
+    executions: list
+    has_conclusion: bool
+    has_execution: bool
+    has_request: bool
+    has_response: bool
+    has_captured_observation: bool
+    has_request_blob_ref: bool
+    has_response_blob_ref: bool
+    request_blob_hash: str | None
+    response_blob_hash: str | None
+    evidence_blob_degraded: bool
+    persistence_degraded: bool
+
+
+def _completeness_facts(by_type: "dict[EventType, list[LedgerEvent]]", *, resolver,
+                        persistence_degraded) -> _CompletenessFacts:
+    executions = by_type.get(EventType.EXECUTION, [])
+    observations = by_type.get(EventType.OBSERVATION, []) + by_type.get(EventType.HYPOTHESIS, [])
+    # Pooled (across-all-executions) resolution: kept ONLY for the diagnostic
+    # has_request_blob/has_response_blob fields ("does a resolving blob
+    # of this kind exist anywhere for this finding") and the per-field
+    # `missing` messages -- never for `resolvable` itself (see the split-pair note in
+    # _assess_completeness).
+    request_blob_hash = _resolved_blob_hash(executions, "request_blob", resolver=resolver)
+    response_blob_hash = _resolved_blob_hash(executions, "response_blob", resolver=resolver)
+    return _CompletenessFacts(
+        executions=executions,
+        has_conclusion=bool(by_type.get(EventType.VALIDATION_DECISION)
+                            or by_type.get(EventType.FINDING_REVISION)),
+        has_execution=bool(executions),
+        has_request=any(_nonempty(e.data.get("request")) for e in executions),
+        has_response=any(_nonempty(e.data.get("response")) for e in executions),
+        has_captured_observation=any(_nonempty(e.summary) for e in observations),
+        has_request_blob_ref=any(_nonempty(e.data.get("request_blob")) for e in executions),
+        has_response_blob_ref=any(_nonempty(e.data.get("response_blob")) for e in executions),
+        request_blob_hash=request_blob_hash,
+        response_blob_hash=response_blob_hash,
+        evidence_blob_degraded=any(e.data.get("evidence_blob_degraded") for e in executions),
+        persistence_degraded=bool(persistence_degraded
+            or by_type.get(EventType.PERSISTENCE_FAILURE)
+            or any(e.data.get("ledger_persistence_degraded")
+                   for events in by_type.values() for e in events)),
+    )
+
+
+def _execution_gaps(facts: _CompletenessFacts, missing: list[str], *, resolver) -> bool:
+    """Whether one execution resolves; appends to `missing` what keeps the sends from
+    being replayable."""
+    if not facts.has_request:
+        missing.append("execution recorded but the request reference is empty")
+    if not facts.has_response:
+        missing.append("execution recorded but the response capture is empty")
+    # An independently re-runnable step needs a STORED,
+    # HASH-VERIFIED blob for both the request and the response -- the
+    # legacy `request`/`response` strings above are display-only
+    # references and are never, by themselves, sufficient -- AND that
+    # pair must resolve off ONE SINGLE execution's own data, never a
+    # request blob from execution A pooled with a response blob from a
+    # different execution B (no single send supports that "resolvable").
+    resolvable = _resolvable_execution(facts.executions, resolver=resolver) is not None
+    if resolvable:
+        return True
+    if not facts.has_request_blob_ref and not facts.has_response_blob_ref:
+        missing.append(
+            "request/response recorded only as a reference (e.g. 'HTTP 200'), "
+            "not a stored hash-verified artifact")
+    else:
+        if facts.has_request_blob_ref and not facts.request_blob_hash:
+            missing.append("referenced request blob is missing or failed hash verification")
+        elif not facts.has_request_blob_ref:
+            missing.append("no request blob recorded -- reference only")
+        if facts.has_response_blob_ref and not facts.response_blob_hash:
+            missing.append("referenced response blob is missing or failed hash verification")
+        elif not facts.has_response_blob_ref:
+            missing.append("no response blob recorded -- reference only")
+        if facts.request_blob_hash and facts.response_blob_hash:
+            # Both fields resolve SOMEWHERE, but never on the SAME
+            # execution -- the split-pair case.
+            missing.append(
+                "request and response blobs each resolve, but never both on the "
+                "SAME execution -- no single send is independently replayable")
+    if facts.evidence_blob_degraded:
+        missing.append(
+            "evidence blob store failed durably at capture time; the request/response "
+            "were not archived (evidence health degraded)")
+    return False
 
 
 class AppendOnlyViolation(Exception):
