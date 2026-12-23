@@ -280,7 +280,7 @@ and your answers. A run needs no capture: without one the agent crawls the targe
 | `site_map`, `read_exchange`, `note`, `todo`, `coverage`, `load_skill` | Read what is known and keep notes | Send nothing |
 
 A lead still becomes a finding only when the harness reproduces it. Approval rules
-(`--approval-rules`) hold for the pages `crawl` and `browse` read and the paths `fuzz` builds, and a path rule
+(a file for the command line's `--approvals`) hold for the pages `crawl` and `browse` read and the paths `fuzz` builds, and a path rule
 also covers other spellings of its path (`/%61dmin`, `/a/../admin`).
 After a pause and resume, sessions the agent adopted are gone; it has to log in again.
 
