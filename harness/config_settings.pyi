@@ -87,6 +87,10 @@ class CoordinatorSettings(BaseModel):
     base_url: str
 
 
+class CrawlerSettings(BaseModel):
+    sitemap_max_urls: int
+
+
 class CrossSitePocSettings(BaseModel):
     enabled: bool
 
@@ -254,6 +258,7 @@ class HarnessConfig(BaseModel):
     engagement_terms: EngagementTermsSettings
     unsafe_mode: UnsafeModeSettings
     unsafe_agent: UnsafeAgentSettings
+    crawler: CrawlerSettings
 
 
 class IterativeAgentSettings(BaseModel):
@@ -653,6 +658,8 @@ def typed_section(name: Literal['unsafe_mode'], values: dict[str, Any] | None = 
 @overload
 def typed_section(name: Literal['unsafe_agent'], values: dict[str, Any] | None = None) -> UnsafeAgentSettings: ...
 @overload
+def typed_section(name: Literal['crawler'], values: dict[str, Any] | None = None) -> CrawlerSettings: ...
+@overload
 def typed_section(name: str, values: dict[str, Any] | None = None) -> Any: ...
 @overload
 def section_from(name: Literal['operating_profile'], value: Any) -> str: ...
@@ -740,6 +747,8 @@ def section_from(name: Literal['engagement_terms'], value: Any) -> EngagementTer
 def section_from(name: Literal['unsafe_mode'], value: Any) -> UnsafeModeSettings: ...
 @overload
 def section_from(name: Literal['unsafe_agent'], value: Any) -> UnsafeAgentSettings: ...
+@overload
+def section_from(name: Literal['crawler'], value: Any) -> CrawlerSettings: ...
 @overload
 def section_from(name: str, value: Any) -> Any: ...
 @overload
@@ -829,6 +838,8 @@ def section_of(config: Any, name: Literal['unsafe_mode']) -> UnsafeModeSettings:
 @overload
 def section_of(config: Any, name: Literal['unsafe_agent']) -> UnsafeAgentSettings: ...
 @overload
+def section_of(config: Any, name: Literal['crawler']) -> CrawlerSettings: ...
+@overload
 def section_of(config: Any, name: str) -> Any: ...
 @overload
 def section_types_only(name: Literal['operating_profile'], value: Any) -> str: ...
@@ -916,6 +927,8 @@ def section_types_only(name: Literal['engagement_terms'], value: Any) -> Engagem
 def section_types_only(name: Literal['unsafe_mode'], value: Any) -> UnsafeModeSettings: ...
 @overload
 def section_types_only(name: Literal['unsafe_agent'], value: Any) -> UnsafeAgentSettings: ...
+@overload
+def section_types_only(name: Literal['crawler'], value: Any) -> CrawlerSettings: ...
 @overload
 def section_types_only(name: str, value: Any) -> Any: ...
 @overload

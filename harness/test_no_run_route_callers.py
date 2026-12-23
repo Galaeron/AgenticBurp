@@ -203,7 +203,7 @@ class CrawlRedirectScopeTests(_RouteFixture):
         self.arm()
         out = self._crawl(site.origin + "/")
         self.assertEqual(outside.requests, [])
-        self.assertEqual(site.paths(), ["/", "/robots.txt"])
+        self.assertEqual(site.paths(), ["/", "/robots.txt", "/sitemap.xml"])
         self.assertEqual(site.requests[0][2].get("x-api-key"), "synthetic-key")
         self.assertTrue(any("out_of_scope" in e for e in out["errors"]), out["errors"])
 

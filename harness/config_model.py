@@ -228,6 +228,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # shape before (pattern_memory.known_negatives); each skip is reported. Off:
     # known negatives are only dispatched last.
     "pattern_memory.skip_known_failures": (StrictBool, False),
+    # The most page URLs one crawl takes from sitemap.xml documents, all levels
+    # together (crawler._seed_sitemap). Every fetch still counts against max_pages.
+    "crawler.sitemap_max_urls": (_PositiveInt, 500),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.

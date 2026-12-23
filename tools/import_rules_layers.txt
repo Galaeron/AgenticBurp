@@ -138,6 +138,7 @@ harness.wire_*
 harness.api_surface_*
 harness.burp_sitemap
 harness.crawler
+harness.discovery_seeds
 harness.credential_endpoint_detector
 harness.driver_capture
 harness.feature_workflow
