@@ -36,6 +36,7 @@ from harness import scope_lock
 import asyncio
 import json
 import logging
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import httpx
@@ -74,6 +75,36 @@ def _unanswered(result) -> str:
         return f"refused by the run ({result.outcome})"
     art = getattr(result, "artifact", None)
     return getattr(art, "transport_outcome", "") or result.error or result.outcome
+
+
+@dataclass
+class _Race:
+    """One check-then-write race: the captured write, its racing body and the burst's misses."""
+    exchange: HttpExchange
+    method: str
+    headers: dict
+    baseline: dict
+    cands: dict
+    content: str
+    n: int = 0
+    # Burst sends that got no response: a race whose writes never
+    # answered is not a negative, and a flip under a partly failed burst
+    # cannot be told apart from a plain mass-assignment.
+    unanswered: list[str] = field(default_factory=list)
+    refusals: list[str] = field(default_factory=list)
+
+
+def _racing_body(exchange: HttpExchange, headers: dict, base_body: dict, cands: dict) -> str:
+    """The racing write body: the escalation candidates injected, in the captured
+    content type (json vs form); sets that Content-Type on headers when absent."""
+    if _looks_like_json(exchange.request_body or "", _content_type_of(exchange)) or base_body:
+        headers.setdefault("Content-Type", "application/json")
+        return json.dumps({**base_body, **cands})
+    from urllib.parse import urlencode, parse_qsl
+    headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    merged = dict(parse_qsl(exchange.request_body or "", keep_blank_values=True))
+    merged.update({k: (str(v)) for k, v in cands.items()})
+    return urlencode(merged)
 
 
 class ToctouValidator(Validator):
@@ -183,6 +214,40 @@ class ToctouValidator(Validator):
                    if k.lower() not in ("content-length", "host")}
 
         # 1. baseline read of the authority state.
+        baseline = await self._race_baseline(exchange, headers)
+        if isinstance(baseline, ValidationResult):
+            return baseline
+        base_body = self._json_object(exchange.request_body or "") or {}
+        cands = self._escalation_candidates(baseline, base_body)
+        if not cands:
+            return self._skip("no non-privileged authority field to race toward "
+                              "(request/resource already privileged)")
+        race = _Race(exchange, method, headers, baseline, cands,
+                     _racing_body(exchange, headers, base_body, cands))
+
+        # 2. authorise + fire the concurrent burst.
+        refused = self._race_authorize(race)
+        if refused is not None:
+            return refused
+        responses, burst_how = await self._race_burst(race)
+        clean = sum(1 for r in responses if r is not None and 200 <= r.status_code < 400
+                    and not _REJECTION.search(r.text or ""))
+        failed = race.refusals + race.unanswered
+        if not race.n - len(failed):
+            return ValidationResult(
+                self.name, "blocked" if not race.unanswered else "inconclusive", "toctou",
+                confidence=0.0,
+                summary=f"TOCTOU check incomplete: {len(failed)} of {race.n} burst send(s) got no "
+                        f"response ({'; '.join(failed[:3])}); not a negative result")
+
+        # 3. verify read: did an authority field actually flip?
+        after = await self._race_verify(race)
+        if isinstance(after, ValidationResult):
+            return after
+        return self._race_verdict(race, after, clean, burst_how)
+
+    async def _race_baseline(self, exchange: HttpExchange, headers: dict):
+        """The baseline authority state (a JSON object), or the skip/blocked result."""
         try:
             b_status, baseline = await self._get_json(exchange.url, headers)
         except _NoResponse as e:
@@ -197,99 +262,74 @@ class ToctouValidator(Validator):
         if not isinstance(baseline, dict):
             return self._skip(f"resource not readable as JSON for an authority differential "
                               f"(GET -> {b_status})")
+        return baseline
 
-        base_body = self._json_object(exchange.request_body or "") or {}
-        cands = self._escalation_candidates(baseline, base_body)
-        if not cands:
-            return self._skip("no non-privileged authority field to race toward "
-                              "(request/resource already privileged)")
-        # Build the racing write body: inject the escalation candidates. Preserve
-        # the captured content-type (json vs form).
-        if _looks_like_json(exchange.request_body or "", _content_type_of(exchange)) or base_body:
-            headers.setdefault("Content-Type", "application/json")
-            content = json.dumps({**base_body, **cands})
-        else:
-            from urllib.parse import urlencode, parse_qsl
-            headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
-            merged = dict(parse_qsl(exchange.request_body or "", keep_blank_values=True))
-            merged.update({k: (str(v)) for k, v in cands.items()})
-            content = urlencode(merged)
-
-        # 2. authorise + fire the concurrent burst.
+    def _race_authorize(self, race: _Race) -> ValidationResult | None:
+        """Authorise the burst once through the safety gate; sets race.n, or returns the skip."""
         gate = self.run_context.gate
         decision = gate.authorize_burst(
-            validator_name=self.name, method=method, url=exchange.url,
-            requested_burst_size=self.burst_size, body=content)
+            validator_name=self.name, method=race.method, url=race.exchange.url,
+            requested_burst_size=self.burst_size, body=race.content)
         if not decision.allowed:
             return self._skip(f"burst not authorized by safety gate: {decision.reason}")
-        n = decision.allowed_burst_size
+        race.n = n = decision.allowed_burst_size
         if n < 2:
             return self._skip(f"burst ceiling {n} < 2 -- raise validators.max_burst_size to test a "
                               f"check-then-write race (inconclusive)")
+        return None
 
-        # Burst sends that got no response: a race whose writes never
-        # answered is not a negative, and a flip under a partly failed burst
-        # cannot be told apart from a plain mass-assignment.
-        unanswered: list[str] = []
-        refusals: list[str] = []
+    async def _race_burst(self, race: _Race):
+        """(responses, how the burst was fired): one HTTP/2 single packet when the
+        target speaks h2, else an asyncio.gather burst."""
+        responses = await self._fire_h2(race.method, race.exchange.url, race.headers, race.content,
+                                        race.n, race.unanswered, race.refusals)
+        if responses is not None:
+            return responses, "in one HTTP/2 single packet"
+        responses = await asyncio.gather(*[self._race_fire_one(race, i) for i in range(1, race.n + 1)])
+        return responses, "(asyncio.gather)"
 
-        async def fire_one(i):
-            try:
-                # Only through the run (Validator's no-run guard).
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
-                session_ref, request_headers = bind_session(self.run_context, headers)
-                result = await self.run_context.executor().execute(
-                    TypedRequest(method, exchange.url, headers=request_headers, body=content),
-                    capability=self.name, session_ref=session_ref)
-                if not result.ok:
-                    (unanswered if result.executed else refusals).append(
-                        f"{method} #{i}: {_unanswered(result)}")
-                    return None
-                return SimpleNamespace(status_code=result.status, text=result.body,
-                                       headers=result.headers)
-            except Exception as e:  # boundary: error recorded in `unanswered`
-                unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
-                return None
-
-        responses = await self._fire_h2(method, exchange.url, headers, content, n,
-                                        unanswered, refusals)
-        burst_how = "in one HTTP/2 single packet"
-        if responses is None:
-            responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
-            burst_how = "(asyncio.gather)"
-        clean = 0
-        for r in responses:
-            if r is None:
-                continue
-            body = r.text or ""
-            if 200 <= r.status_code < 400 and not _REJECTION.search(body):
-                clean += 1
-
-        failed = refusals + unanswered
-        answered = n - len(failed)
-        if not answered:
-            return ValidationResult(
-                self.name, "blocked" if not unanswered else "inconclusive", "toctou",
-                confidence=0.0,
-                summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
-                        f"response ({'; '.join(failed[:3])}); not a negative result")
-
-        # 3. verify read: did an authority field actually flip?
+    async def _race_fire_one(self, race: _Race, i: int):
+        """One burst send through the run; None (and a note) when it got no response."""
+        method = race.method
         try:
-            v_status, after = await self._get_json(exchange.url, headers)
+            # Only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            session_ref, request_headers = bind_session(self.run_context, race.headers)
+            result = await self.run_context.executor().execute(
+                TypedRequest(method, race.exchange.url, headers=request_headers, body=race.content),
+                capability=self.name, session_ref=session_ref)
+            if not result.ok:
+                (race.unanswered if result.executed else race.refusals).append(
+                    f"{method} #{i}: {_unanswered(result)}")
+                return None
+            return SimpleNamespace(status_code=result.status, text=result.body,
+                                   headers=result.headers)
+        except Exception as e:  # boundary: error recorded in `unanswered`
+            race.unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
+            return None
+
+    async def _race_verify(self, race: _Race):
+        """The authority state after the burst, or the incomplete/not-confirmed result."""
+        try:
+            v_status, after = await self._get_json(race.exchange.url, race.headers)
         except (_NoResponse, httpx.HTTPError) as e:
             why = str(e) if isinstance(e, _NoResponse) else e.__class__.__name__
             return ValidationResult(
                 self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: the verify read got no response ({why}), so a "
-                        f"flip under the {n}-way burst could not be read back; not a negative result")
+                        f"flip under the {race.n}-way burst could not be read back; not a negative result")
         if not isinstance(after, dict):
             return self._not_confirmed(f"verify read returned no JSON object (GET -> {v_status})")
+        return after
 
-        flipped = [f for f, v in cands.items()
-                   if _present_privileged(after, f, v) and not _present_privileged(baseline, f, v)]
+    def _race_verdict(self, race: _Race, after: dict, clean: int, burst_how: str) -> ValidationResult:
+        """Confirmed only when an authority field flipped and >= 2 burst sends succeeded cleanly."""
+        n, method = race.n, race.method
+        failed = race.refusals + race.unanswered
+        flipped = [f for f, v in race.cands.items()
+                   if _present_privileged(after, f, v) and not _present_privileged(race.baseline, f, v)]
 
         if flipped and clean >= 2:
             return ValidationResult(
@@ -308,7 +348,7 @@ class ToctouValidator(Validator):
                 self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result",
-                evidence=f"{clean} of {answered} answered send(s) succeeded cleanly; authority "
+                evidence=f"{clean} of {n - len(failed)} answered send(s) succeeded cleanly; authority "
                          f"field(s) flipped: {flipped or 'none'}. With part of the burst unanswered "
                          f"neither a race nor a plain mass-assignment can be told apart.")
         if flipped:
