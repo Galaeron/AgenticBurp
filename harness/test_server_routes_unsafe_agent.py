@@ -178,7 +178,11 @@ class AdmissionTests(_Fixture):
 
 
 class AcknowledgementTests(_Fixture):
-    config = _config(start=1)   # the acknowledged window starts tomorrow
+    def setUp(self):
+        # The acknowledged window starts tomorrow, dated per test (not at import,
+        # which a run crossing midnight would turn into today).
+        self.config = _config(start=1)
+        super().setUp()
 
     def test_acknowledgement_not_valid_now_refuses(self):
         with auth_client(self.app) as client:

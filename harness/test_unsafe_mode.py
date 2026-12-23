@@ -222,6 +222,11 @@ async def _probe():
 class GateSwitchOnTests(_ServerCase):
     overlay = unsafe_overlay()
 
+    def setUp(self):
+        # Dated per test, not at import: a run that crosses midnight keeps a valid window.
+        self.overlay = unsafe_overlay()
+        super().setUp()
+
     def test_admitted_unsafe_analysis_behaves_exactly_like_a_safe_one(self):
         seen = []
         original = self.srv.orchestrator.analyze
@@ -293,7 +298,7 @@ class GateSwitchOnTests(_ServerCase):
         self.assertIn("UNSAFE MODE", head)
         self.assertIn("target captured.example", head)
         self.assertIn("operator Synthetic Operator", head)
-        self.assertIn(_today(-1), head)
+        self.assertIn(self.overlay["engagement_terms"]["start"], head)
         # Negative control: another host's report carries no banner.
         other = self.client.get("/report", params={"url": "https://other.example/"})
         self.assertNotIn("UNSAFE MODE", other.text)
