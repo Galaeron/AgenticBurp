@@ -713,6 +713,11 @@ def lifecycle_snapshot(since: float | None = None) -> dict:
                                     "total_ms": round(sum(c["ms"] for c in checks), 3)}}
 
 
+def _marker_pair() -> tuple[str, str] | None:
+    """The (header, value) the egress proxy adds for the run this context launches for."""
+    return traffic_marker.for_tool(None).pair()
+
+
 def run(image: str, args: list[str], *, timeout: float = 120.0,
         add_host: bool = True, extra: list[str] | None = None,
         egress: "EgressPolicy | None" = None, enforce_egress: bool = False,
@@ -786,8 +791,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         docker=DOCKER, image=sandbox.proxy_image,
         destinations=tool_runner_sandbox.destinations_from_args(args, egress.allowed_hosts),
         run_id=current_run_tag(), tool_tag=f"{category or image}:{name}",
-        min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS,
-        marker=traffic_marker.for_tool(None).pair())
+        min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS, marker=_marker_pair())
     try:
         net.up()
     except tool_runner_sandbox.EgressProxyUnavailable as exc:

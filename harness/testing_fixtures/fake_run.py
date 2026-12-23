@@ -185,3 +185,14 @@ def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **k
                 _close(run)
 
     return RunEnclosedCase
+
+
+def stub_marker_start_check(test) -> None:
+    """For `test`'s lifetime, the run-start traffic marker check passes without its
+    self-check. For a fixture that forbids all target I/O: the self-check sends one
+    probe through TargetTransport.execute, which such a fixture patches to fail. The
+    check itself has its own tests (harness/test_traffic_marker.py)."""
+    patcher = mock.patch("harness.traffic_marker_check.check_run_start",
+                         return_value={"enabled": True, "stubbed": True})
+    patcher.start()
+    test.addCleanup(patcher.stop)

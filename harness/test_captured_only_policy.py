@@ -10,6 +10,7 @@ import httpx
 
 from harness.run_context import RunContext, TypedRequest
 from harness.target_request_policy import TargetRequestPolicy
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 def completed_without_await(coro):
@@ -120,6 +121,7 @@ class CapturedOnlyPolicyTests(unittest.TestCase):
 
 class CapturedAnalysisCallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_orchestrator_analyzes_supplied_response_with_zero_target_transports(self):
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         from harness import cache, store
         from harness.models import HttpExchange
         from harness.run_context import TargetTransport

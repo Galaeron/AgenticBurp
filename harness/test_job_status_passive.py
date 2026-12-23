@@ -17,6 +17,7 @@ from harness.job_status import JobStatusStore
 from harness.server_routes_investigate import InvestigateRequest
 from harness.test_pairing_contract import PairingCallerTests
 from harness.testing_fixtures.server_app import endpoint, set_section
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 class DurableJobCallerTests(unittest.TestCase):
@@ -36,6 +37,7 @@ class DurableJobCallerTests(unittest.TestCase):
         self.client.headers.update(self.fixture.auth)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         for target in ('httpx.HTTPTransport.handle_request', 'httpx.AsyncHTTPTransport.handle_async_request',
                        'harness.run_context.TargetTransport.execute'):
             guard = patch(target, side_effect=AssertionError('no target or provider I/O'))

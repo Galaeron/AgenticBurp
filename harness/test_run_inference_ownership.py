@@ -14,6 +14,7 @@ from harness.effort import BudgetMode
 from harness.models import HttpExchange
 from harness.run_context import TargetTransport
 from harness.test_smoke_phase0_capture_review import _build
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 class OverlapProvider:
@@ -72,6 +73,7 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
             return orch, results, summaries
 
     async def test_same_orchestrator_overlapping_root_calls_have_distinct_usage(self):
+        stub_marker_start_check(self)  # target I/O is forbidden; the check has its own tests
         orch, results, summaries = await self.overlapping_calls()
         self.assertEqual([r.effort_spent_tokens for r in results], [11, 31])
         self.assertEqual(orch.effort_budget.spent, 42)
@@ -82,6 +84,7 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
                                 if row['event_type'] == 'run_summary'), [11, 31])
 
     async def test_dropped_binding_recreates_cross_run_contamination(self):
+        stub_marker_start_check(self)  # target I/O is forbidden; the check has its own tests
         orch, results, _ = await self.overlapping_calls(drop_binding=True)
         self.assertNotEqual([r.effort_spent_tokens for r in results], [11, 31])
         self.assertEqual([r.effort_spent_tokens for r in results], [42, 42])

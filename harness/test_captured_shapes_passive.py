@@ -8,6 +8,7 @@ from harness import cache, store
 from harness import test_pairing_contract as pairing
 from harness.test_engagement_atomic_passive import ContextProvider
 from harness.test_run_summary_ledger import _build
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 class CapturedShapeCallerTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class CapturedShapeCallerTests(unittest.TestCase):
         cache.init_cache(db_path=str(Path(self.tmp.name) / "cache.db"))
         self.provider = ContextProvider()
         self.server.orchestrator = _build(self.provider)
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         for target in ["harness.run_context.TargetTransport.execute", "httpx.AsyncClient.request"]:
             guard = patch(target, side_effect=AssertionError("R22 external I/O forbidden"))
             guard.start()

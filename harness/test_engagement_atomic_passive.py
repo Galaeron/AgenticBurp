@@ -17,6 +17,7 @@ from harness.run_context import RunContext
 from harness import test_pairing_contract as pairing
 from harness.test_run_summary_ledger import _build, _InertStubOllama
 from harness.config_model import refresh_settings
+from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 
 _PRIOR_HEADER = "PRIOR FINDINGS ON THIS HOST"
@@ -54,6 +55,7 @@ class HttpSnapshotTests(unittest.TestCase):
     def setUp(self):
         # Real routes loaded with synthetic config/provider and a private DB.
         pairing.PairingCallerTests.setUp(self)
+        stub_marker_start_check(self)  # the tests forbid target I/O; the check has its own tests
 
     def test_concurrent_server_updates_retain_both_and_read_partition(self):
         start = threading.Barrier(2)
@@ -473,6 +475,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         cache.init_cache(db_path=str(Path(self.tmp.name) / "cache.db"))
         self.orch = _build(_InertStubOllama())
         # Any accidentally activated transport/model HTTP fails the control.
+        stub_marker_start_check(self)  # target I/O is forbidden below; the check has its own tests
         for target in ["harness.run_context.TargetTransport.execute", "httpx.AsyncClient.request", "httpx.Client.request"]:
             p = patch(target, side_effect=AssertionError("network forbidden in R10 fixture"))
             p.start()
