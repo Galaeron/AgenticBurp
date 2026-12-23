@@ -318,7 +318,8 @@ class Executor:
             for lead in self.leads:
                 proven.append(await lead_proof.prove(
                     lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
-                    fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id))
+                    fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id,
+                    record_exchange=self.traffic.add))
                 if refusals:
                     self.pause(SANDBOX_UNAVAILABLE, refusals[0][:300])
                     return list(self.leads)

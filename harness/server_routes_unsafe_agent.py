@@ -260,7 +260,7 @@ def _captured(srv: HarnessServer, req: UnsafeAgentStartRequest) -> list[dict]:
 def _model_name(srv: HarnessServer, requested: str) -> str:
     from harness.unsafe_agent import precondition
     name = requested or srv.settings.coordinator.model
-    reason = precondition.model_refusal(name)
+    reason = precondition.model_refusal(name, precondition.cloud_allowed(srv.settings))
     if reason:
         raise HTTPException(status_code=403, detail=reason)
     return name

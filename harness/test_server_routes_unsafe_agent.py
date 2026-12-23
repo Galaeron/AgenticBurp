@@ -238,6 +238,14 @@ class StartInputTests(_Fixture):
         self.assertEqual(r.status_code, 403, r.text)
         self.assertIn("cloud model", r.json()["detail"])
 
+    def test_the_route_follows_the_cloud_switch(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as refused:  # control: the switch is off by default
+            routes._model_name(self.srv, "gpt-oss:120b-cloud")
+        self.assertEqual(refused.exception.status_code, 403)
+        set_section(self.srv, "ollama", {"allow_cloud_models": True})
+        self.assertEqual(routes._model_name(self.srv, "gpt-oss:120b-cloud"), "gpt-oss:120b-cloud")
+
 
 class ActorTests(unittest.TestCase):
     def test_the_answering_actor_is_logged_not_the_approvers_default(self):
