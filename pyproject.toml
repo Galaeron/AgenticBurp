@@ -62,7 +62,7 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 # The web UI (harness/server_routes_ui.py serves these three static files at /ui).
-harness = ["config.yaml", "ui/index.html", "ui/app.js", "ui/app.css"]
+harness = ["config.yaml", "ui/*.html", "ui/*.js", "ui/*.css"]
 # Agent prompt text (refactor item 13): harness/prompts/__init__.py loads these.
 "harness.prompts" = ["*.md", "agents/*.md"]
 
