@@ -28,6 +28,7 @@ from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
+from .csrf_other_session import other_session_note
 from .injection_targets import replay_headers
 
 log = logging.getLogger("harness.validators.csrf_validator")
@@ -348,7 +349,9 @@ class CsrfValidator(Validator):
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None, cross_site_poc_enabled: bool = False,
-                 cross_site_readback_url: "Callable[[str], str] | None" = None):
+                 cross_site_readback_url: "Callable[[str], str] | None" = None,
+                 other_session_token: bool = False):
+        self.other_session_token = other_session_token   # csrf_other_session.py
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
@@ -504,6 +507,7 @@ class CsrfValidator(Validator):
         body = exchange.request_body or ""
         stripped_body = _CSRF_TOKEN_NAMES.sub("REMOVED", body) if body else ""
 
+        case_ref = finding.finding_id or "" if self.other_session_token else ""   # one shared write limit
         try:
             # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
@@ -512,7 +516,7 @@ class CsrfValidator(Validator):
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, exchange.url, headers=request_headers,
                              body=stripped_body or None),
-                capability=self.name, session_ref=session_ref)
+                capability=self.name, session_ref=session_ref, case_ref=case_ref)
             if not outcome.executed:
                 return self._guided(self._skip(
                     f"CSRF replay declined: {outcome.outcome}",
@@ -569,7 +573,28 @@ class CsrfValidator(Validator):
                 self.name, "inconclusive", "csrf", confidence=0.0, 
                 summary=f"Replay without CSRF token not decided: {throttled(status_code)}.",
                 evidence=f"{method} {exchange.url} without token → {status_code}."), exchange, headers_lower)
+        return await self._refused_without_token(exchange, method, headers_lower, status_code, case_ref)
+
+    async def _refused_without_token(self, exchange: HttpExchange, method: str, headers_lower: dict,
+                                     status_code: int, case_ref: str) -> ValidationResult:
+        """The form checks its token. With other_session_token: is it tied to the session?"""
+        evidence = f"{method} {exchange.url} without token → {status_code}."
+        accepted, seen = False, ""
+        if self.other_session_token and status_code >= 400:
+            try:
+                accepted, seen = await other_session_note(
+                    self.run_context, exchange, method, _CSRF_TOKEN_NAMES, capability=self.name,
+                    case_ref=case_ref)
+            except SafetyGateBlocked as e:
+                seen = f"another user's token was not tried: {e.decision.reason}"
+        if accepted:
+            return self._guided(ValidationResult(
+                self.name, "not_confirmed", "csrf", confidence=0.5,
+                summary="OBSERVATION (not confirmed): the anti-CSRF token is checked but not tied to the session: "
+                        "a token given to another user is accepted in this one. NOT a confirmed CSRF until a "
+                        "cross-site page does it in a browser.",
+                evidence=f"{evidence} {seen}."), exchange, headers_lower)
         return ValidationResult(
             self.name, "not_confirmed", "csrf", confidence=0.0,
             summary=f"Replay without CSRF token returned {status_code} (rejected).",
-            evidence=f"{method} {exchange.url} without token → {status_code}.")
+            evidence=evidence + (f" {seen}." if seen else ""))

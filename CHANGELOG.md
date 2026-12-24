@@ -35,6 +35,9 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 - `validators.access_bypass.older_api_versions`: a denied GET is also tried under lower version numbers (`/v1/` for a
   denied `/v2/`). Confirmed only when an allowed identity reads the same content and a made-up path does not.
+- `validators.csrf.other_session_token`: when a form refuses a missing token, a made-up one and then one given to another
+  user are tried in the captured session. An accepted one is an observation, never a confirmed CSRF. It needs
+  `allow_mutating_replay` and a write limit of 3.
 
 ### Owner answers of 2026-12-24
 

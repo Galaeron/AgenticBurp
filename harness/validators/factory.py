@@ -165,7 +165,8 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
         "try_mutating_methods": s.try_mutating_methods,
         "restore_routes": f.validators.write_integrity.restore_routes or ()}),
-    "csrf": (".csrf_validator:CsrfValidator", _scoped(10.0)),
+    "csrf": (".csrf_validator:CsrfValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "other_session_token": setting(s, "other_session_token", False) is True}),
     "nosql": (".nosql_validator:NosqlValidator", _scoped(10.0)),
     # Query-language injection: a balanced true/false matrix judged on record
     # identities. Default off.

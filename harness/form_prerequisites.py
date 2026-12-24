@@ -118,7 +118,7 @@ class _Inputs(HTMLParser):
             self.found.setdefault(got["name"], value)
 
 
-def _answer_fields(body: str) -> dict:
+def answer_fields(body: str) -> dict:
     """{name: value} of a first step's answer: a JSON object's fields (one level down too) or
     an HTML page's inputs and meta tags."""
     doc = _json(body)
@@ -150,7 +150,7 @@ def _bindings(submission, issuer) -> Step | None:
     the path that issued it. With a handle found, a field the answer also names but shows
     something else under (the question) takes the answer field that holds exactly what was
     submitted (the value returned in clear)."""
-    answer = _answer_fields(issuer.response_body or "")
+    answer = answer_fields(issuer.response_body or "")
     if not answer:
         return None
     by_name = {k.lower(): k for k in answer}
@@ -262,7 +262,7 @@ async def prepare(transport, request, *, capability: str, session_ref: str | Non
                                   case_ref=case_ref, max_redirects=0)
     if not got.ok or not 200 <= (got.status or 0) < 300:
         return request
-    return _filled(request, step, _answer_fields(got.body)) or request
+    return _filled(request, step, answer_fields(got.body)) or request
 
 
 def note(ctx, request, outcome, *, capability: str) -> None:

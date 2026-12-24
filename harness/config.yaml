@@ -1224,6 +1224,8 @@ validators:
     enabled: true
     timeout: 10.0
     try_mutating_methods: false
+  # Optional, no `csrf` section is shipped: `csrf: {other_session_token: true}` tries another
+  # user's anti-CSRF token (up to 3 writes: mutating_ceiling_by_check: {csrf: 3}).
   # In-band SQL / LDAP / XPath injection: a parser syntax error, or two independent
   # true/false pairs, on the captured request. Needs no sqlmap. OR conditions go out on
   # GET only; a captured write is replayed only under allow_mutating_replay and
