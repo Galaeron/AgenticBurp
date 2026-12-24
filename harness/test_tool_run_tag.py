@@ -169,6 +169,29 @@ class RunTagTests(unittest.TestCase):
         self.assertTrue(report["stopped"])
 
 
+class KilledToolIsACancelTests(unittest.TestCase):
+    """A tool that is already gone when its run was killed was cancelled; it did not exit."""
+
+    def _ended(self, *, kill_requested):
+        """run_process for a tool that ends at once, its tree marked (or not) as killed."""
+        real = tool_runner._watch
+
+        def watch(call):
+            call.proc.wait(30)
+            call.tree.kill_requested = kill_requested
+            return real(call)
+        with patch.object(tool_runner, "_watch", watch):
+            return tool_runner.run_process([sys.executable, "-c", "pass"], timeout=30)
+
+    def test_gone_after_a_kill_request_is_cancelled(self):
+        with self.assertRaises(tool_runner.ToolRunCancelled) as raised:
+            self._ended(kill_requested=True)
+        self.assertEqual(raised.exception.result.outcome, "cancelled")
+
+    def test_control_without_a_kill_request_it_is_an_exit(self):
+        self.assertEqual(self._ended(kill_requested=False).outcome, "exit")
+
+
 class CancelRouteKillsTaggedToolsTests(unittest.TestCase):
     """Caller level: POST .../cancel stops a job's tool tree via its run tag, even a
     tool started without the run's cancel token."""
@@ -203,7 +226,8 @@ class CancelRouteKillsTaggedToolsTests(unittest.TestCase):
     def test_cancel_kills_the_jobs_tool_tree(self):
         job_id, grandchild = self._run(kill_run=tool_runner_tags.kill_run)
         wait_until(lambda: not _alive(grandchild), timeout=15)
-        self.assertEqual(tool_runner_tags.live_trees(job_id), 0)
+        # The owning run_process drops the tree once it has proved it empty, a moment later.
+        wait_until(lambda: tool_runner_tags.live_trees(job_id) == 0, timeout=15)
 
     def test_control_without_kill_run_the_tool_outlives_the_cancel(self):
         job_id, grandchild = self._run(kill_run=lambda *a, **k: {})

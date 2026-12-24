@@ -6,7 +6,8 @@ and enters it before each attempt (`_send_with_retries`). Each call costs 100
 tokens whatever its size, so the bucket counts calls. Its shipped values
 (rate_limiter.PACER_DEFAULTS, the ones it has always had) are a 10-call burst,
 then one model call every 6 s, for every client in the process. `ollama.rate_limit`
-sets them; a call not admitted within `max_wait_seconds` (300 s) fails unsent with
+sets them. A model on this machine is not paced unless `local_models` is true
+(LocalModelTests), so the other tests use a remote-looking URL. A call not admitted within `max_wait_seconds` (300 s) fails unsent with
 OllamaPacerTimeoutError; the run manifest records the values in force.
 
 Most tests drive real OllamaClient calls against a fake Ollama. The pacer runs on
@@ -117,9 +118,9 @@ class DefaultPacingTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(cfg.tokens_per_second, 1000.0 / 60.0)
         state = rl.pacer_state()
         self.assertEqual({k: state[k] for k in ("enabled", "burst_calls", "calls_per_minute",
-                                                "max_wait_seconds", "poll_seconds")},
+                                                "max_wait_seconds", "poll_seconds", "local_models")},
                          {"enabled": True, "burst_calls": 10, "calls_per_minute": 10,
-                          "max_wait_seconds": 300.0, "poll_seconds": 0.1})
+                          "max_wait_seconds": 300.0, "poll_seconds": 0.1, "local_models": False})
 
     async def test_ten_call_burst_then_one_call_every_six_seconds(self):
         client = OllamaClient(_URL)
@@ -141,6 +142,48 @@ class DefaultPacingTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
         await self.call(second)
         # The second client never called before, yet its first call is paced.
         self.assertAlmostEqual(self.offsets()[10], 6.0, delta=0.15)
+
+
+class LocalModelTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
+    """A call to a model on this machine skips the pacer by default."""
+
+    async def test_a_loopback_model_is_not_paced(self):
+        for url in ("http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434",
+                    "http://ollama.localhost:11434"):
+            with self.subTest(url=url):
+                self.arrivals.clear()
+                before = rl.pacer_state()
+                await self.call(OllamaClient(url), 20)
+                self.assertEqual(self.offsets(), [0.0] * 20)
+                state = rl.pacer_state()
+                self.assertEqual(state["unpaced_local"] - before["unpaced_local"], 20)
+                self.assertEqual((state["admitted"], state["waited"]), (0, 0))
+
+    async def test_control_local_models_true_paces_them(self):
+        client = OllamaClient("http://localhost:11434", rate_limit={"local_models": True})
+        await self.call(client, 11)
+        self.assertAlmostEqual(self.offsets()[10], 6.0, delta=0.15)
+        state = rl.pacer_state()
+        self.assertEqual((state["admitted"], state["unpaced_local"], state["local_models"]), (11, 0, True))
+
+    async def test_a_cloud_model_through_the_local_server_is_paced(self):
+        client = OllamaClient("http://localhost:11434", allow_cloud_models=True)
+        for _ in range(11):
+            await client.chat_json("glm-4.6:cloud", "Reply with JSON.", "ping")
+        self.assertAlmostEqual(self.offsets()[10], 6.0, delta=0.15)
+        self.assertEqual(rl.pacer_state()["unpaced_local"], 0)
+
+    async def test_a_name_that_only_looks_local_is_paced(self):
+        for url in ("http://localhost.example.com", "http://192.168.1.5:11434", "http://10.0.0.1",
+                    "http://host.docker.internal:11434", "http://notlocalhost", "http://127.0.0.1.example",
+                    "", "http://[bad"):
+            self.assertFalse(mod.serves_locally(url), url)
+
+    async def test_local_calls_leave_the_remote_models_burst_alone(self):
+        await self.call(OllamaClient("http://localhost:11434"), 30)
+        self.arrivals.clear()
+        await self.call(OllamaClient(_URL), 10)
+        self.assertEqual(self.offsets(), [0.0] * 10)
 
 
 class WaitBoundTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
@@ -241,7 +284,7 @@ class RateLimitConfigTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
                     {"burst_calls": 1.5}, {"burst_calls": True}, {"calls_per_minute": 0},
                     {"calls_per_minute": float("inf")}, {"calls_per_minute": "10"},
                     {"max_wait_seconds": -1}, {"max_wait_seconds": None},
-                    {"max_wait_seconds": float("nan")}):
+                    {"max_wait_seconds": float("nan")}, {"local_models": "yes"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError) as ctx:
                 OllamaClient(_URL, rate_limit=bad)
             self.assertIn("ollama.rate_limit", str(ctx.exception))

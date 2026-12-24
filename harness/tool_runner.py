@@ -632,7 +632,10 @@ def _watch(call: _ProcessRun) -> str:
     while True:
         try:
             call.proc.wait(timeout=_POLL_SECONDS)
-            return "exit"
+            # kill_run marks the tree, then on Linux kills its processes by tag, so the
+            # tool can be gone before the mark is seen here. That is a cancel: reported
+            # as an exit, a `docker run` would leave its container running.
+            return "cancelled" if call.tree.kill_requested else "exit"
         except subprocess.TimeoutExpired:
             pass
         if _is_cancelled(call.cancel) or call.tree.kill_requested:

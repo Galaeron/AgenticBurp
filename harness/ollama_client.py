@@ -41,7 +41,7 @@ from harness.ollama_client_wire import (  # noqa: E402
     _INLINE_THINK, _strip_inline_thinking, parse_think_setting, think_setting, API_OLLAMA,
     API_OPENAI, REASONING_EFFORTS, _MAX_OUTPUT_TOKENS_CEILING, _CAPPED_RETRY_FACTOR,
     _payload_cap, _with_cap, parse_backend_settings, backend_options, backend_setting, _number,
-    parse_rate_limit, _openai_envelope, _openai_context_error, _chat_options,
+    parse_rate_limit, serves_locally, _openai_envelope, _openai_context_error, _chat_options,
 )
 from harness.ollama_client_window_guard import _ContextWindowGuard  # noqa: E402
 
@@ -229,6 +229,7 @@ class OllamaClient(_ContextWindowGuard):
         # model call (_chat); a name resolving there is refused at run start
         # (model_egress.refuse_model_endpoints).
         self.endpoint_refusal = model_endpoint_refusal(self.base_url)
+        self.serves_locally = serves_locally(self.base_url)
         # `ollama.record` (harness/llm_recorder.py): None (the default) records nothing.
         self.recorder = llm_recorder.from_config(record)
         # `ollama.rate_limit` (see parse_rate_limit), validated before anything else
@@ -390,7 +391,8 @@ class OllamaClient(_ContextWindowGuard):
         # `ollama.rate_limit` set, this client applies it to that shared limiter,
         # so the latest configured client sets the pace for all of them; without
         # it the limiter keeps what it has (the shipped 10-call burst, then one
-        # call every 6 s, unless a client applied other values). The run manifest
+        # call every 6 s, unless a client applied other values). A model on this
+        # machine skips it unless `local_models` is true. The run manifest
         # records the values in force (rate_limiter.pacer_state).
         self.rate_limiter = (rate_limiter.configure_pacer(pacer) if pacer is not None
                              else rate_limiter.get_token_limiter(rate_limiter.PACER_NAME))
@@ -757,7 +759,8 @@ class OllamaClient(_ContextWindowGuard):
             while True:
                 attempt_queue_started = queue_started if call.retries_done == 0 else time.monotonic()
                 try:
-                    async with self.rate_limiter:
+                    async with rate_limiter.model_call_gate(
+                            self.rate_limiter, local=self.serves_locally and not is_cloud_model(model)):
                         _add_queue_wait(measurement, attempt_queue_started)
                         parsed, data = await self._send_once(url, call.payload, model, measurement,
                                                              stage=stage, run_id=call.run_id)

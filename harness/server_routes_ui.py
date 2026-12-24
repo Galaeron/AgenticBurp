@@ -70,6 +70,7 @@ from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
 from harness import server_admission
+from harness.scope_lock import scope_problems
 from harness.telemetry import record_error
 from harness.server_admission import _ACTIVE_TRAFFIC, _admit_active_traffic
 from harness.server_routes_investigate import InvestigateRequest
@@ -708,10 +709,12 @@ def _add_overview_route(srv: Any, router: APIRouter) -> None:
         unsafe = unsafe_mode_view(srv.settings)
         return {
             "allowed_hosts": list(srv.orchestrator.allowed_hosts or []),
+            "scope_problems": scope_problems(srv.orchestrator.allowed_hosts),
             "active_enabled": bool(srv.orchestrator.validator_registry.active_enabled),
             "operating_profiles": _profile_catalogue(srv),
             "max_running_jobs": srv._MAX_RUNNING_JOBS,
             "job_retention_seconds": srv._JOB_RETENTION_SECONDS,
+            "max_retained_jobs": srv._MAX_RETAINED_TERMINAL_JOBS,
             "max_requests": srv.settings.runs.max_requests,
             "run_defaults": {name: f.default for name, f in fields.items()
                              if isinstance(f.default, (int, bool, str, type(None)))},

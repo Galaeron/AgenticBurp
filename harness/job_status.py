@@ -47,6 +47,12 @@ def process_alive(pid):
         return True
 
 
+def host_matches(stored, host):
+    """Whether a job stored for `stored` belongs to `host`, on any port."""
+    stored, host = str(stored or '').lower(), str(host or '').lower()
+    return bool(host) and (stored == host or stored.startswith(host + ':'))
+
+
 class JobCapacityError(Exception):
     pass
 
@@ -202,6 +208,21 @@ class JobStatusStore:
         with closing(self._connect()) as conn:
             rows = conn.execute('SELECT payload FROM jobs ORDER BY started DESC').fetchall()
         return [job for row in rows if (job := json.loads(row[0])).get('host') == host]
+
+    def delete_host(self, host):
+        """Delete the finished jobs, and their results, of `host` or `host:port`
+        (any case); how many jobs went. A running job's row stays: its owner still
+        writes to it."""
+        wanted = str(host or '').lower()
+        if not wanted:
+            return 0
+        with closing(self._connect()) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            rows = conn.execute("SELECT job_id,payload FROM jobs WHERE status IN ('done','error','cancelled','interrupted')").fetchall()
+            gone = [(job_id,) for job_id, payload in rows if host_matches(json.loads(payload).get('host'), wanted)]
+            conn.executemany('DELETE FROM jobs WHERE job_id=?', gone)
+            conn.executemany('DELETE FROM job_results WHERE job_id=?', gone)
+        return len(gone)
 
     def prune(self, *, now=None):
         stamp = time.time() if now is None else now
