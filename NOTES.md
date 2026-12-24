@@ -20,7 +20,8 @@
 - The "Scored tier" CI job needs the owner's GPU runner and stays queued.
 
 ## Next (exact)
-1. Read CI run 51549842928 (this branch at `87945cc4`; every job but "Scored tier"). Red: fix first.
+1. Read the newest CI run on this branch (every job but "Scored tier"). Run 51549842928 at `87945cc4` was red, two
+   tests: `test_passive_hygiene` called the real model and left the shared circuit breaker open for later tests. Fixed.
 2. Green: ask the owner before `main` moves to it. Two other sessions have branches to merge after it:
    `claude/dazzling-euler-66ntr0` and `claude/keen-archimedes-7isxpw`.
 3. Owner: stop the harness, copy `harness/harness_state.db` somewhere safe, then start the new version (one-way upgrade), with

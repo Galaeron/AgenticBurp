@@ -6,9 +6,11 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from harness import cache, passive_hygiene, safety_gate, store
 from harness.models import HttpExchange
+from harness.ollama_client import OllamaClient
 from harness.test_default_history_caller import _config, _RecordingModel
 
 _HELD = {"Content-Type": "text/html", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
@@ -71,10 +73,14 @@ class AnalyzeCallerTests(unittest.TestCase):
         cfg = _config()
         cfg["reporting"].update(reporting)
         orch = Orchestrator(cfg)
-        orch.ollama = _RecordingModel()
+        orch.ollama = orch.coordinator.ollama = _RecordingModel()
         for agent in orch.agent_manager.agents.values():
             agent.ollama = orch.ollama
-        answer = asyncio.run(orch.analyze(exchange))
+        with patch.object(OllamaClient, "chat_json_metered", side_effect=AssertionError("real model")) as metered, \
+                patch.object(OllamaClient, "chat_json", side_effect=AssertionError("real model")) as plain:
+            answer = asyncio.run(orch.analyze(exchange))
+        self.assertEqual((metered.call_count, plain.call_count), (0, 0), "a real client opens the shared breaker")
+        self.assertTrue(orch.ollama.prompts)
         return [f for r in answer.agent_reports if r.agent == "passive_hygiene" for f in r.findings]
 
     def test_only_on_request_and_never_confirmed(self):

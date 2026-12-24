@@ -21,6 +21,11 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   `path_prefix` is compared with the decoded, resolved path, so another spelling of a denied path is denied.
 - The web page and the Burp tab offer mode `auto` and a run without a capture; the web page lists the sub-agents.
 
+### Model outages
+
+- An engagement reads its own model circuit breaker when it reports an outage and when it waits before a retry round.
+  It read the process-wide one, so its own outage could go unreported and another caller's could mark it degraded.
+
 ### Scope, saved reports and hygiene notes
 
 - Government and military hosts are never in scope, whatever `server.allowed_hosts` says: `.gov`, `.mil`, their forms

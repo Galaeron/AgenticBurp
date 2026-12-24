@@ -19,12 +19,15 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from harness import cache, store
-from harness.circuit_breaker import get_ollama_circuit_breaker
+from harness import cache, run_queue, store
+from harness.circuit_breaker import get_ollama_circuit_breaker, reset_ollama_circuit_breaker
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 from harness.orchestrator import Orchestrator
+from harness.run_context import RunContext
+from harness.test_pipeline_gate import _PipelineRun
 from harness.test_smoke_detection import _test_config
 
 _HARNESS = Path(__file__).resolve().parent
@@ -137,6 +140,54 @@ class CircuitOpenResponseFlagTests(unittest.IsolatedAsyncioTestCase):
             "AnalysisResponse.agents_circuit_open was True for a healthy "
             "(CLOSED) circuit breaker -- false positive.",
         )
+
+
+class EngagementBreakerTests(unittest.TestCase):
+    """A real engagement reads its own breaker, not the process-wide one: an outage another
+    caller met is not this run's, and this run's own outage is reported and waited for."""
+
+    def setUp(self):
+        reset_ollama_circuit_breaker()
+        self.addCleanup(reset_ollama_circuit_breaker)
+        self.waits: list[float] = []
+
+    def _phases(self, *, shared=False, own=False) -> list[str]:
+        real_enter, real_wait = RunContext.__aenter__, run_queue._breaker_retry_after
+
+        async def enter(ctx):
+            entered = await real_enter(ctx)
+            if own:
+                await ctx._ollama_breaker._force_open_async()
+            return entered
+
+        def wait(run=None):
+            self.waits.append(real_wait(run))
+            return 0.0          # recorded, not slept
+        if shared:
+            get_ollama_circuit_breaker("ollama").force_open()
+        with patch.object(RunContext, "__aenter__", enter), patch.object(run_queue, "_breaker_retry_after", wait):
+            result, _fx = _PipelineRun("vulnerable").run()
+        return [e.get("phase") for e in result.get("errors") or []]
+
+    def test_an_open_shared_breaker_is_not_this_runs_outage(self):
+        self.assertNotIn("circuit_breaker", self._phases(shared=True))
+        self.assertFalse(any(self.waits), self.waits)   # nor did a retry round wait for it
+
+    def test_this_runs_own_open_breaker_is_reported(self):
+        self.assertIn("circuit_breaker", self._phases(own=True))
+
+
+class RetryWaitBreakerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_retry_wait_follows_the_runs_breaker(self):
+        reset_ollama_circuit_breaker()
+        self.addCleanup(reset_ollama_circuit_breaker)
+        async with RunContext.create(allowed_hosts=["t.test"], config=_test_config()) as ctx:
+            self.assertEqual(run_queue._breaker_retry_after(ctx), 0.0)
+            await get_ollama_circuit_breaker("ollama")._force_open_async()
+            self.assertEqual(run_queue._breaker_retry_after(ctx), 0.0)
+            self.assertGreater(run_queue._breaker_retry_after(), 0.0)
+            await ctx._ollama_breaker._force_open_async()
+            self.assertGreater(run_queue._breaker_retry_after(ctx), 0.0)
 
 
 if __name__ == "__main__":
