@@ -3,7 +3,9 @@
 `python -m harness.suite unit` (and the first command of `full`) runs this. It selects the
 files `unittest discover -t . -s harness -p "test_*.py"` selects, less the pytest-native ones,
 from which unittest collects nothing. Most of the suite's time is waiting (timeouts, browsers,
-loopback servers), so the default is twice as many workers as CPUs.
+loopback servers), so the default is twice as many workers as CPUs. Windows gets one per CPU:
+twice as many tripled the modules' total time on the 4-CPU CI runner. The RUN_ALONE modules
+run after the others, one at a time.
 
 A module fails on a non-zero exit, which includes one that ran no test, and on the time limit.
 Nothing is retried. A module's output is printed only when it fails. All modules write their
@@ -26,7 +28,7 @@ from typing import NamedTuple
 
 from harness.suite import PYTEST_NATIVE, ROOT
 
-MODULE_TIMEOUT_SECONDS = 900
+MODULE_TIMEOUT_SECONDS = 1800
 # The slowest modules, started first so that none is left running alone at the end.
 SLOW_FIRST = (
     'harness.test_spa_route_xss', 'harness.test_owner_decisions_rvr',
@@ -35,6 +37,13 @@ SLOW_FIRST = (
     'harness.test_pipeline_gate', 'harness.test_engagement_transport_callers',
     'harness.test_browser_experiments', 'harness.test_click_explore',
     'harness.test_discovery_spa_wildcards', 'harness.test_transport_politeness',
+    'harness.test_sensitive_file_confirmation', 'harness.test_final_pass_callers',
+    'harness.test_sqlmap_rescan',
+)
+# These assert how much real work overlaps within a real time window (throughput, reviews done
+# before a sweep ends), so a machine busy with other modules fails them.
+RUN_ALONE = (
+    'harness.test_coverage_drive_pool', 'harness.test_idle_review', 'harness.test_review_overlap',
 )
 _RAN = re.compile(r'^Ran (\d+) tests? in ', re.MULTILINE)
 _SKIPPED = re.compile(r'^(?:OK|FAILED) \(.*?skipped=(\d+)', re.MULTILINE)
@@ -65,7 +74,7 @@ def unit_modules(root: Path = ROOT) -> list[str]:
 
 
 def default_workers() -> int:
-    return 2 * (os.cpu_count() or 1)
+    return (os.cpu_count() or 1) * (1 if os.name == 'nt' else 2)
 
 
 def run_module(module: str, timeout: float = MODULE_TIMEOUT_SECONDS) -> ModuleResult:
@@ -85,20 +94,23 @@ def run_module(module: str, timeout: float = MODULE_TIMEOUT_SECONDS) -> ModuleRe
 def run_all(modules: list[str], workers: int, run=run_module) -> list[ModuleResult]:
     """Run every module, printing each failure's output as it ends. Never stops early."""
     results = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for future in as_completed([pool.submit(run, m) for m in modules]):
-            result = future.result()
-            results.append(result)
-            if result.returncode:
-                print(f'\n===== FAILED {result.module} (exit {result.returncode}, '
-                      f'{result.seconds:.0f} s)\n{result.output}', flush=True)
+    together = [m for m in modules if m not in RUN_ALONE]
+    alone = [m for m in modules if m in RUN_ALONE]
+    for batch, size in ((together, workers), (alone, 1)):
+        with ThreadPoolExecutor(max_workers=size) as pool:
+            for future in as_completed([pool.submit(run, m) for m in batch]):
+                result = future.result()
+                results.append(result)
+                if result.returncode:
+                    print(f'\n===== FAILED {result.module} (exit {result.returncode}, '
+                          f'{result.seconds:.0f} s)\n{result.output}', flush=True)
     return results
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     parser.add_argument('--workers', type=int, default=default_workers(),
-                        help='modules run at once (default: twice the CPUs)')
+                        help='modules run at once (default: twice the CPUs; on Windows, the CPUs)')
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error('--workers must be at least 1')

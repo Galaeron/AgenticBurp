@@ -6,7 +6,7 @@ for local runs and CI; inspect a tier with `python -m harness.suite full --list`
 | Command | What runs | What a pass establishes |
 |---|---|---|
 | `python -m harness.suite smoke` | Pipeline smoke, real discovery gate, confirmation-leg fixtures, discovery/async guards and evidence gate | Selected caller paths still work under controlled inputs |
-| `python -m harness.suite unit` | Every harness unittest module, one process per module, twice as many at once as there are CPUs (`harness/suite_parallel.py`; `python -m harness.suite_parallel --workers N` to change it) | Each module passes on its own; state one module leaves for the next cannot show |
+| `python -m harness.suite unit` | Every harness unittest module, one process per module, twice as many at once as there are CPUs (as many as CPUs on Windows), then the few that measure overlap in real time on their own (`harness/suite_parallel.py`; `python -m harness.suite_parallel --workers N` to change it) | Each module passes on its own; state one module leaves for the next cannot show |
 | `python -m harness.suite native` | pytest-native plugin, execution protocol and hardening tests | Regressions that unittest cannot collect are executed |
 | `python -m harness.suite evaluation` | `testing/test_*.py` and `evaluation_integrity/tests/test_*.py` | Score math, stubbed corpus plumbing and standalone evaluation contracts |
 | `python -m harness.suite full` | The `unit` tier, evidence gate, native and evaluation tiers in separate processes | Current regression suites pass, subject to reported skips |

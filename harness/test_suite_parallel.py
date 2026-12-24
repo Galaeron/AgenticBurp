@@ -4,6 +4,8 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -26,6 +28,39 @@ class SelectionTests(unittest.TestCase):
     def test_slow_modules_exist_and_start_first(self):
         n = len(suite_parallel.SLOW_FIRST)
         self.assertEqual(tuple(suite_parallel.unit_modules()[:n]), suite_parallel.SLOW_FIRST)
+
+    def test_modules_that_run_alone_exist(self):
+        self.assertLessEqual(set(suite_parallel.RUN_ALONE), set(suite_parallel.unit_modules()))
+
+    def test_windows_gets_one_worker_per_cpu(self):
+        with patch.object(suite_parallel.os, 'cpu_count', return_value=4):
+            for name, workers in (('nt', 4), ('posix', 8)):
+                with patch.object(suite_parallel.os, 'name', name):
+                    self.assertEqual(suite_parallel.default_workers(), workers)
+
+
+class OrderTests(unittest.TestCase):
+    def test_run_alone_modules_run_after_the_others_and_one_at_a_time(self):
+        lock, running, seen = threading.Lock(), set(), {}
+
+        def run(module):
+            with lock:
+                running.add(module)
+                for m in running:
+                    seen.setdefault(m, set()).update(running)
+            time.sleep(0.1)
+            with lock:
+                running.discard(module)
+            return ModuleResult(module, 0, 0.0, '')
+
+        others = [f'harness.test_{n}' for n in range(6)]
+        results = suite_parallel.run_all([*suite_parallel.RUN_ALONE, *others], 3, run)
+        order = [r.module for r in results]
+        self.assertEqual(set(order[:6]), set(others))
+        self.assertEqual(sorted(order[6:]), sorted(suite_parallel.RUN_ALONE))
+        for module in suite_parallel.RUN_ALONE:
+            self.assertEqual(seen[module], {module})
+        self.assertTrue(any(len(seen[m]) > 1 for m in others), 'the others overlap')
 
 
 class RunTests(unittest.TestCase):
