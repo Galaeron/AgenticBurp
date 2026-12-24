@@ -1,10 +1,10 @@
-# Current state — 2026-12-23 (earlier states: git history of this file)
+# Current state — 2026-12-24 (earlier states: git history of this file)
 
 ## Branch and base
-- `claude/practical-volta-vn0xcu` holds every live branch: `main` (`c1d0db35`), PRs #37 to #41, the detection
-  legs taken from OpenHack, ARTEX, Strix and RedAmon, the backlog batches of `claude/web-ui-runs` and the
-  autonomous unsafe agent (mode `auto`). `main` fast-forwards to it. It carries #40's one-way database
-  migration (owner accepted, 2026-12-23): back up `harness/harness_state.db` before the first start.
+- `main` (`97d45ad0`, 2026-12-24) holds every live branch: PRs #37 to #41, the detection legs taken from
+  OpenHack, ARTEX, Strix and RedAmon, the backlog batches of `claude/web-ui-runs` and the autonomous unsafe
+  agent (mode `auto`). It carries #40's one-way database migration: back up `harness/harness_state.db` first.
+- `claude/practical-volta-vn0xcu` adds the follow-ups NOTES.md lists (not on `main` yet).
 - Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
   notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - In neither: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
@@ -36,8 +36,8 @@
 - Merged tip, 2026-12-23, cloud container, Python 3.14.6 with the lock: 613 `harness/test_*.py` modules, one process
   each: 609 pass; 4 fail one test each here (names in NOTES.md). native 38, testing/ 453,
   evaluation 60, precondition 74 OK. ruff, mypy, import rules, error policy, manifests OK.
-- CI run 51429059023 on `cc7f5e40`: Java, static checks, dependency audit and nightly precision pass. Windows full
-  suite: 9,651 of 9,652 pass; `test_llm_recorder_acl`'s off-Windows control did not pin the platform (fixed after it).
+- `main`'s commit, Windows CI run 51451184157: 9,652 tests OK (2 skipped), native, coverage gate, evaluation, Java and static checks pass.
+- Follow-ups, cloud container: 615 modules, 610 pass, 5 fail one test each (NOTES.md); smoke 291 OK. Java by JUnit alone, no Gradle build.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
   Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle
