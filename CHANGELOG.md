@@ -41,6 +41,12 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - BN-1: a credential inside the caller's own session token no longer confirms the data-exposure finding of every
   endpoint that accepts the token. It is one finding of its own per run. A single-user IDOR confirmation names the
   exchanges it rests on, the refused anonymous read included.
+- BN-6: the DOM and browser XSS checks try an iframe with a `javascript:` source in a hash-route parameter, for a
+  page whose filter removes event handlers. The payload must still run in the browser to confirm.
+- BN-5: the crawler follows minified static imports and preloaded modules, and reads an API base assigned from a
+  template string. New, off by default: `crawler.lazy_chunks` (chunks a bundler only declares) and
+  `crawler.well_known_links` (the URLs security.txt and CSAF metadata list, one level deep). GET only, within the
+  crawl's page limit.
 
 ### Findings, exports and the Burp panel
 

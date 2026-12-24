@@ -91,6 +91,8 @@ class CoordinatorSettings(BaseModel):
 
 class CrawlerSettings(BaseModel):
     sitemap_max_urls: int
+    lazy_chunks: bool
+    well_known_links: bool
 
 
 class CrossSitePocSettings(BaseModel):

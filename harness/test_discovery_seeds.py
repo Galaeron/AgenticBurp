@@ -107,6 +107,27 @@ class NextParserTests(unittest.TestCase):
         self.assertEqual(discovery_seeds.manifest_routes(body), ["/", "/team/[slug]"])
 
 
+class WellKnownLinkParserTests(unittest.TestCase):
+    URL = "http://t.test/.well-known/csaf/provider-metadata.json"
+
+    def test_links_of_both_documents(self):
+        doc = {"canonical_url": self.URL, "publisher": {"namespace": "http://t.test/vendor"},
+               "distributions": [{"directory_url": "http://t.test/advisories/"},
+                                 {"rolie": {"feeds": [{"url": "http://t.test/feed.json"}]}}],
+               "role": "csaf_provider"}
+        self.assertEqual(discovery_seeds.well_known_links(json.dumps(doc), self.URL),
+                         ["http://t.test/vendor", "http://t.test/advisories/", "http://t.test/feed.json"])
+        text = "Contact: mailto:a@t.test\r\nPolicy: http://t.test/policy\r\nExpires: 2030-01-01T00:00:00Z\r\n"
+        self.assertEqual(discovery_seeds.well_known_links(text, "http://t.test/x"), ["http://t.test/policy"])
+
+    def test_negative_controls(self):
+        shell = '<!doctype html><html><a href="http://t.test/a">Policy: http://t.test/a</a></html>'
+        for body in ("", shell, '{"broken": ', "[" * 5000, json.dumps({"u": "/relative", "n": 3})):
+            self.assertEqual(discovery_seeds.well_known_links(body, self.URL), [], body[:20])
+        many = json.dumps([f"http://t.test/{i}" for i in range(100)])
+        self.assertEqual(len(discovery_seeds.well_known_links(many, self.URL)), 20)
+
+
 class CrawlerSeedingTests(unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
@@ -195,6 +216,65 @@ class CrawlerSeedingTests(unittest.TestCase):
         self.assertTrue(any("well-formed" in s for s in r.discovery_skipped))
         self.assertIn("/api/after", r.endpoints)   # the crawl went on
         self.assertEqual(r.errors, [])
+
+    # -- BN-5: paths a bundle names that were never requested ---------------------------
+    def _bn5(self, pages, **settings):
+        """The crawl with `crawler` settings of a run's config."""
+        cfg = {"crawler": settings}
+        with patch.object(crawler, "_seeds_of", lambda _run, url, _of=crawler._seeds_of: _of(
+                type("Run", (), {"config": cfg})(), url)):
+            return self._crawl(pages)
+
+    def test_minified_static_imports_and_preloaded_modules_are_mined(self):
+        pages = {
+            "http://t.test/": '<link href="pre.js" rel="modulepreload"><link rel="stylesheet" href="s.css">'
+                              '<script src="main.js" type="module"></script>',
+            "http://t.test/main.js": 'import{a as b,c}from"./chunk-A1.js";import"./side.js";export*from"./re.js";'
+                                     'var x="important"+"./no.js";',
+            "http://t.test/chunk-A1.js": 'this.http.get(this.host+"/rest/a1")',
+            "http://t.test/side.js": 'fetch("/rest/side")', "http://t.test/re.js": 'fetch("/rest/re")',
+            "http://t.test/pre.js": 'fetch("/rest/pre")',
+        }
+        r = self._crawl(pages)
+        for path in ("/rest/a1", "/rest/side", "/rest/re", "/rest/pre"):
+            self.assertIn(path, r.endpoints)
+        self.assertNotIn("http://t.test/no.js", self.sent)      # a string is no import
+        self.assertNotIn("http://t.test/s.css", self.sent)
+
+    def test_declared_chunks_are_fetched_only_with_the_setting_on(self):
+        pages = {
+            "http://t.test/": '<script src="/runtime.js"></script>',
+            "http://t.test/runtime.js": 'o.p="/";o.u=e=>""+({7:"help"}[e]||e)+"."+{7:"abc123"}[e]+".js";',
+            "http://t.test/help.abc123.js": 'class S{constructor(e){this.host=`${this.srv}/rest/helpdesk`}'
+                                            'st(){return this.http.get(this.host+"/state")}}',
+        }
+        r = self._bn5(pages, lazy_chunks=True)
+        self.assertIn(("GET", "/rest/helpdesk/state"), {(s.method, s.path) for s in r.call_shapes})
+        self.sent.clear()
+        off = self._crawl(pages)       # negative control: the shipped default
+        self.assertNotIn("http://t.test/help.abc123.js", self.sent)
+        self.assertEqual(off.call_shapes, [])
+
+    def test_well_known_links_are_followed_one_level_only_with_the_setting_on(self):
+        meta = "http://t.test/.well-known/csaf/provider-metadata.json"
+        pages = {
+            "http://t.test/": "<html>home</html>",
+            meta: json.dumps({"canonical_url": meta, "distributions": [
+                {"directory_url": "http://t.test/advisories/"}, {"directory_url": "http://evil.test/x"},
+                {"directory_url": "http://t.test/account/delete"}]}),
+            "http://t.test/advisories/": '<a href="/advisories/2026/one.json">one</a>',
+        }
+        r = self._bn5(pages, well_known_links=True)
+        self.assertEqual(r.seed_sources["/advisories/"], "well_known")
+        self.assertIn("http://t.test/advisories/", self.sent)
+        self.assertIn("/advisories/2026/one.json", r.endpoints)          # listed for the role probe
+        self.assertNotIn("http://t.test/advisories/2026/one.json", self.sent)   # not a second level
+        self.assertFalse([u for u in self.sent if "evil.test" in u or "delete" in u], self.sent)
+        self.sent.clear()
+        off = self._crawl(pages)       # negative control: the shipped default
+        self.assertFalse([u for u in self.sent if "well-known" in u or "advisories" in u], self.sent)
+        self.assertNotIn("/advisories/2026/one.json", off.endpoints)
+        self.assertFalse(crawler._seeds_of(None, "").lazy_chunks or crawler._seeds_of(None, "").well_known_links)
 
     def test_sitemap_fetches_count_against_the_page_budget(self):
         pages = {"http://t.test/": "<html>home</html>",

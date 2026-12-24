@@ -68,7 +68,7 @@ _SHELL = """<!doctype html><html><head><meta charset="utf-8"><title>Catalog</tit
 
 # The router reads `term` from the fragment route's own query.
 _APP_JS = """(function () {
-  var routes = [{path: "find"}, {path: "note"}];
+  var routes = [{path: "find"}, {path: "note"}, {path: "strip"}, {path: "clean"}];
   function current() {
     var h = location.hash.slice(1), i = h.indexOf("?");
     var qs = i < 0 ? "" : h.slice(i + 1);
@@ -79,6 +79,10 @@ _APP_JS = """(function () {
     if (r.path === "/find") {
       view.innerHTML = "<h2>Results for " + r.term + "</h2>";
       fetch("/api/items?q=" + encodeURIComponent(r.term)).then(function (x) { return x.json(); });
+    } else if (r.path === "/strip" || r.path === "/clean") {
+      // Both filters remove event handlers; only /clean also removes javascript: URLs.
+      var t = r.term.replace(/on\\w+\\s*=/gi, "");
+      view.innerHTML = r.path === "/strip" ? t : t.replace(/javascript:/gi, "");
     } else if (r.path === "/note") {
       view.textContent = "Notes about " + r.term;
       fetch("/api/notes?term=" + encodeURIComponent(r.term)).then(function (x) { return x.json(); });
@@ -508,6 +512,16 @@ class RealBrowserRouteXssTest(_Server):
         r = self._run(BrowserXssValidator, f"{self.base}/#/find?term=lamp")
         self.assertEqual(r.status, "confirmed", r.evidence)
         self.assertIn("DOM-based", r.summary)
+
+    def test_a_sink_that_removes_event_handlers_is_confirmed_by_the_iframe_payload(self):
+        """BN-6: every handler payload is defused; the javascript: iframe still runs."""
+        for cls in (DomXssValidator, BrowserXssValidator):
+            r = self._run(cls, f"{self.base}/#/strip?term=lamp")
+            self.assertEqual(r.status, "confirmed", f"{cls.__name__}: {r.summary}")
+            self.assertIn("iframe", r.evidence)
+            # Negative control: the same sink with javascript: URLs removed too.
+            r = self._run(cls, f"{self.base}/#/clean?term=lamp")
+            self.assertNotEqual(r.status, "confirmed", f"{cls.__name__}: {r.summary}")
 
     def test_the_safely_rendered_route_is_not_confirmed(self):
         for cls in (DomXssValidator, BrowserXssValidator):

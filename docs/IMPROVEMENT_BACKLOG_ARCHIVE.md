@@ -6165,7 +6165,16 @@ Non-negotiables apply:
     once, under the write caps, then clean up.
   - SQL injection stays detection-only: data extraction is not ported.
 
-### [ ] BN-5 — Request every API path the client bundle names
+### [x] BN-5 — Request every API path the client bundle names
+- **Done 2026-12-24.** Three causes, each reproduced on a fixture (the benchmark run itself was not
+  replayed): a minified static import (`import{a}from"./x.js"`) and a `modulepreload` link were not
+  followed, so whole scripts went unread; a host variable assigned from a template string took the
+  base path of the class before it; and chunks a bundler runtime only declares are never loaded by
+  the crawl. The first two are fixed. The third is `crawler.lazy_chunks`, off.
+  `crawler.well_known_links`, off, fetches security.txt and the CSAF provider metadata and the
+  same-origin URLs they list, one level deep; what a listed folder links to is recorded with its
+  real path for the role probe. An OpenID configuration is not followed (it lists sign-out
+  endpoints). Tests: `test_discovery_seeds`.
 - **Domain:** Discovery · **Effort:** S · **Mode:** LOOP (offline). GET requests only.
 - Evidence:
   - Two endpoint families, a chatbot API and a support-log folder, were never requested in 142,868
@@ -6177,7 +6186,14 @@ Non-negotiables apply:
     or never queued.
   - Follow the URLs that a fetched `.well-known` metadata document lists, one level deep.
 
-### [ ] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+### [x] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+- **Done 2026-12-24.** The redirect shapes were already built
+  (`open_redirect_validator._bypass_payloads`: the allowed URL in the query, fragment, path or as
+  userinfo of a foreign URL, with the allowed URL learned from the captures;
+  `test_redirect_allowlist_caller`). Both browser legs already drove hash-route parameters; the
+  missing part was a payload for a sink that removes event handlers, now an iframe with a
+  `javascript:` source in `route_candidates.dom_payloads`, proved in real Chromium with a control
+  that also removes `javascript:` (`test_spa_route_xss`).
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
 - Evidence:
   - The redirect endpoint got 194 requests, but none had the allowlist-bypass shape: an

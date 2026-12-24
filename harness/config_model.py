@@ -242,6 +242,12 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The most page URLs one crawl takes from sitemap.xml documents, all levels
     # together (crawler._seed_sitemap). Every fetch still counts against max_pages.
     "crawler.sitemap_max_urls": (_PositiveInt, 500),
+    # BN-5, both off (they add GETs, within the crawl's max_pages): fetch the script
+    # chunks a bundler runtime declares but no page loaded; fetch /.well-known/
+    # security.txt and csaf/provider-metadata.json and the same-origin URLs they list,
+    # one level deep.
+    "crawler.lazy_chunks": (StrictBool, False),
+    "crawler.well_known_links": (StrictBool, False),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.

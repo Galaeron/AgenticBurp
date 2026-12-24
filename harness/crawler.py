@@ -46,7 +46,10 @@ _SCRIPT_SRC = re.compile(r"""<script[^>]+src\s*=\s*['"]([^'"]+)['"]""", re.IGNOR
 # Literal module dependencies only; never execute target JavaScript or guess
 # dynamic import expressions. Each dependency uses the existing page/run budget.
 _MODULE_SRC = re.compile(
-    r"""(?:\b(?:import|export)\s+(?:[^;'"\n]*?\s+from\s*)?|\bimport\s*\(\s*)['"]([^'"\s]+\.m?js(?:\?[^'"\s]*)?)['"]""")
+    r"""(?:\b(?:import|export)\b\s*(?:[^;'"\n()]*?\bfrom\s*)?|\bimport\s*\(\s*)['"]([^'"\s]+\.m?js(?:\?[^'"\s]*)?)['"]""")
+# A page's preloaded modules: `<link rel="modulepreload" href="chunk-A1B2.js">`.
+_MODULE_PRELOAD = re.compile(r"""<link\b(?=[^>]*\brel\s*=\s*['"]?modulepreload\b)[^>]*?\bhref\s*=\s*['"]([^'"]+)['"]""",
+                             re.IGNORECASE)
 # same-origin anchor targets, to follow a little HTML too (not just JS).
 _HREF = re.compile(r"""<a[^>]+href\s*=\s*['"]([^'"#]+)""", re.IGNORECASE)
 # Query-bearing resource URLs are also executable application surface. Product
@@ -160,6 +163,9 @@ class _Seeds:
     sitemaps_queued: bool = False
     # (script URL, its sourceMappingURL or None), for the source-map pass at the end.
     scripts: list[tuple[str, str | None]] = field(default_factory=list)
+    lazy_chunks: bool = False        # crawler.lazy_chunks
+    well_known_links: bool = False   # crawler.well_known_links
+    listed: set[str] = field(default_factory=set)   # the URLs a .well-known document listed
 
 
 def _sitemap_cap(run_context) -> int:
@@ -167,6 +173,15 @@ def _sitemap_cap(run_context) -> int:
     from harness import config_model
     return int(config_model.section_of(getattr(run_context, "config", None),
                                        "crawler").sitemap_max_urls)
+
+
+def _seeds_of(run_context, robots_url: str) -> _Seeds:
+    """The crawl's discovery state, from the run's `crawler` settings (the defaults
+    without a run)."""
+    from harness import config_model
+    cfg = config_model.section_of(getattr(run_context, "config", None), "crawler")
+    return _Seeds(sitemap_cap=_sitemap_cap(run_context), robots_url=robots_url,
+                  lazy_chunks=bool(cfg.lazy_chunks), well_known_links=bool(cfg.well_known_links))
 
 
 async def crawl(
@@ -200,11 +215,13 @@ async def crawl(
     # queue of (url, depth, is_script)
     queue: list[tuple[str, int, bool]] = [(base_url, 0, False)]
     robots_url = origin_prefix + "/robots.txt"
-    seeds = _Seeds(sitemap_cap=_sitemap_cap(run_context), robots_url=robots_url)
+    seeds = _seeds_of(run_context, robots_url)
     if robots_url != base_url.split("#", 1)[0]:
         queue.append((robots_url, 0, False))
     else:
         _queue_sitemaps(scope, seeds, [], queue, seen)
+    if seeds.well_known_links:
+        queue.extend((origin_prefix + path, 0, False) for path in discovery_seeds.WELL_KNOWN_DOCUMENTS)
 
     # No raw client. Without a run the crawl sends through a standalone one
     # (transport_for): scope, budget and the connect-time pin apply, every redirect hop
@@ -290,6 +307,13 @@ def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
         result.discovery_files_fetched += 1
         _seed_sitemap(result, scope, seeds, norm_url, body, queue, seen, raw)
         return
+    if seeds.well_known_links and urlsplit(norm_url).path in discovery_seeds.WELL_KNOWN_DOCUMENTS:
+        # One level: a listed page is fetched and mined, its own links are not followed.
+        result.discovery_files_fetched += 1
+        for link in discovery_seeds.well_known_links(body, norm_url):
+            seeds.listed.add(link.split("#", 1)[0])
+            _seed_page_url(result, scope, link, "well_known", queue, seen, depth=scope.max_depth)
+        return
     _mine_body(result, body, norm_url, final_url, is_script)
     if is_script:
         result.scripts_mined += 1
@@ -297,6 +321,8 @@ def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
         _seed_build_manifest(result, scope, norm_url, body, queue, seen)
         if depth < scope.max_depth:
             _queue_module_dependencies(scope, body, final_url, depth, queue, seen)
+            if seeds.lazy_chunks:
+                _queue_declared_chunks(scope, body, final_url, depth, queue, seen)
         return
     # robots.txt is a standard, bounded discovery source rather than an
     # HTML page. Seed its same-origin path directives into the normal
@@ -314,6 +340,11 @@ def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
     _record_redirect_query(result, scope, final_url)
     _record_resources(result, scope, body, norm_url)
     _queue_page_links(result, scope, body, norm_url, depth, queue, seen)
+    if norm_url in seeds.listed:
+        # What a listed page (an advisory folder) links to: recorded with its real path for
+        # the role probe, never fetched here.
+        for m in _HREF.finditer(body):
+            _seed_page_url(result, scope, urljoin(final_url, m.group(1)), "well_known", [], seen)
     _seed_next_data(result, scope, seeds, body, queue, seen)
 
 
@@ -421,6 +452,18 @@ def _queue_module_dependencies(scope: _CrawlScope, body: str, final_url: str, de
             queue.append((dependency, depth + 1, True))
 
 
+def _queue_declared_chunks(scope: _CrawlScope, body: str, final_url: str, depth: int,
+                           queue: list, seen: set) -> None:
+    """The same-origin chunk files a bundler runtime declares (js_api_harvest.chunk_urls:
+    webpack's file map, Vite's dependency list), queued as scripts: a view nobody opened
+    never loads its chunk, so the API paths in it stay unknown."""
+    from harness.js_api_harvest import chunk_urls
+    for url in chunk_urls(body, final_url):
+        parts = urlsplit(url)
+        if (parts.scheme, parts.netloc) == (scope.scheme, scope.netloc) and url not in seen:
+            queue.append((url, depth + 1, True))
+
+
 def _seed_robots(result: CrawlResult, scope: _CrawlScope, body: str, queue: list,
                  seen: set) -> None:
     """robots.txt's same-origin path directives, as endpoints and pages to fetch."""
@@ -452,7 +495,7 @@ def _seed_robots(result: CrawlResult, scope: _CrawlScope, body: str, queue: list
 
 
 def _seed_page_url(result: CrawlResult, scope: _CrawlScope, url: str, source: str,
-                   queue: list, seen: set) -> bool:
+                   queue: list, seen: set, depth: int = 0) -> bool:
     """A page URL a discovery document lists: recorded as an endpoint and queued as
     a page when it is same-origin and in scope (a destructive-looking path is
     recorded as suppressed, never fetched). False when it is out of scope."""
@@ -468,7 +511,7 @@ def _seed_page_url(result: CrawlResult, scope: _CrawlScope, url: str, source: st
     result.endpoints.add(rendered)
     result.seed_sources.setdefault(rendered, source)
     if target not in seen and scope.max_depth >= 1:
-        queue.append((target, 0, False))
+        queue.append((target, depth, False))
     return True
 
 
@@ -640,7 +683,7 @@ def _queue_page_links(result: CrawlResult, scope: _CrawlScope, body: str, norm_u
     """From an HTML page: enqueue its script bundles (always mined) and,
     up to depth, its same-origin anchor links."""
     origin_prefix = scope.origin_prefix
-    for m in _SCRIPT_SRC.finditer(body):
+    for m in (*_SCRIPT_SRC.finditer(body), *_MODULE_PRELOAD.finditer(body)):
         src = urljoin(norm_url, m.group(1))
         if src.startswith(origin_prefix) and src.split("#", 1)[0] not in seen:
             queue.append((src, depth, True))

