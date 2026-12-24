@@ -61,7 +61,8 @@ def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
         store.wipe_engagement(host) -- see that function's docstring for the
         table-by-table scope and the blob-sharing guard, and of the host's
         finished investigation jobs and results (`investigation_jobs` in the
-        counts; a running job keeps its row). Ships OFF
+        counts; a running job keeps its row) and finished analysis jobs
+        (`analysis_jobs`). Ships OFF
         (server.enable_wipe_endpoint: false); an operator must deliberately
         flip it (git-ignored config.local.yaml overlay) to arm this endpoint.
         No scheduler or retention policy runs here: this is a single explicit,
@@ -80,6 +81,7 @@ def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
             raise HTTPException(status_code=403, detail="wipe endpoint disabled (set server.enable_wipe_endpoint)")
         counts = await asyncio.to_thread(store.wipe_engagement, host)
         counts["investigation_jobs"] = await asyncio.to_thread(srv._delete_host_jobs, host)
+        counts["analysis_jobs"] = srv._delete_host_analyses(host)
         # The wipe acts on the store this process uses ('' = legacy single store).
         return {"host": host, "wiped": counts, "engagement_store": store.active_engagement()}
 

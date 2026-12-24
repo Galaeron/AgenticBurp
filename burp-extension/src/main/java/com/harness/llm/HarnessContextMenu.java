@@ -167,6 +167,9 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
         private java.util.function.IntSupplier analysisTimeoutSupplier = () -> 600;
         private ValidationExecutor validationExecutor;
         private final AnalysisPool pool = new AnalysisPool();
+        /** Analyses not finished yet, with whether the operator cancelled each. */
+        private final Map<String, java.util.concurrent.atomic.AtomicBoolean> cancelled =
+                new java.util.concurrent.ConcurrentHashMap<>();
 
         public AnalysisRunner(MontoyaApi api, HarnessClient client,
                                com.harness.llm.ui.AnalysisTracker analysisTracker,
@@ -196,6 +199,22 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
         /** Stops the queued and waiting analyses; called when Burp unloads the extension. */
         public void shutdown() {
             pool.shutdown();
+        }
+
+        /**
+         * Cancels one analysis by its tracker id. A queued one is never sent; for one the
+         * harness is working on, the waiting thread tells the harness to stop. An unknown or
+         * finished id does nothing.
+         */
+        public void cancel(String requestId) {
+            var flag = cancelled.get(requestId);
+            if (flag == null || flag.getAndSet(true) || analysisTracker == null) return;
+            var status = analysisTracker.getAnalysisStatus(requestId);
+            if (status != null && status.getStatus() == com.harness.llm.ui.AnalysisStatus.Status.QUEUED) {
+                analysisTracker.cancelAnalysis(requestId);   // its thread will skip it
+                return;
+            }
+            analysisTracker.updateStatus(requestId, com.harness.llm.ui.AnalysisStatus.Status.CANCELLING);
         }
 
         public java.util.List<String> availableAgents() {
@@ -320,10 +339,13 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
             analysisReq.force_agents = forceAgents;
             analysisReq.attempt_rediscovery = attemptRediscoverySupplier.getAsBoolean();
 
+            var cancelFlag = new java.util.concurrent.atomic.AtomicBoolean();
+            cancelled.put(requestId, cancelFlag);
+
             // Agent count is a display estimate only: force_agents.size() when the
             // caller picked specific agents, otherwise 1 (auto-select), since the
             // harness doesn't report how many agents it dispatched until the
-            // single blocking /analyze call returns. There's no per-agent progress
+            // analysis is done. There's no per-agent progress
             // signal from the server today, so this tracker can only show
             // queued/analyzing/done -- not live per-agent ticks.
             if (analysisTracker != null) {
@@ -333,17 +355,27 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
             // Network call off the Swing/Burp event thread, on the extension's own threads.
             pool.execute(new SwingWorker<Object, Void>() {
                 String error;
+                boolean stopped;
 
                 @Override
                 protected Object doInBackground() {
+                    if (cancelFlag.get()) {     // cancelled while queued: never sent
+                        stopped = true;
+                        return null;
+                    }
                     if (analysisTracker != null) {
                         analysisTracker.updateStatus(requestId, com.harness.llm.ui.AnalysisStatus.Status.ANALYZING);
                     }
                     try {
                         client.setAnalysisTimeoutSeconds(analysisTimeoutSupplier.getAsInt());
-                        return client.analyze(analysisReq);
+                        return client.analyze(analysisReq, cancelFlag::get);
                     } catch (HarnessClient.HarnessException e) {
                         error = e.getMessage();
+                        if (HarnessClient.CANCELLED.equals(e.getFailureKind())) {
+                            stopped = true;
+                            api.logging().logToOutput("LLM Harness: " + label + ": " + error);
+                            return null;
+                        }
                         api.logging().logToError("LLM Harness analysis failed for " + label + ": " + error);
                         return null;
                     }
@@ -351,9 +383,12 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
 
                 @Override
                 protected void done() {
+                    cancelled.remove(requestId);
                     try {
                         Object result = get();
-                        if (result != null) {
+                        if (stopped) {
+                            if (analysisTracker != null) analysisTracker.cancelAnalysis(requestId);
+                        } else if (result != null) {
                             var analysis = (com.harness.llm.model.AnalysisModels.AnalysisResponse) result;
                             if (validationExecutor != null && analysis.test_plans != null) {
                                 validationExecutor.registerSources(rr, analysis.test_plans);

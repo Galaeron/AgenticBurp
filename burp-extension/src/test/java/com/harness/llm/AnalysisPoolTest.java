@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,6 +33,7 @@ public final class AnalysisPoolTest {
     private final AtomicInteger inFlight = new AtomicInteger();
     private final AtomicInteger peak = new AtomicInteger();
     private final AtomicInteger started = new AtomicInteger();
+    private final AtomicInteger failures = new AtomicInteger();
     private final AnalysisTracker tracker = new AnalysisTracker();
     private HarnessContextMenu.AnalysisRunner runner;
 
@@ -43,11 +45,16 @@ public final class AnalysisPoolTest {
 
     private void sendAll() {
         HarnessClient client = new HarnessClient("http://127.0.0.1:1", 1) {
-            @Override public AnalysisResponse analyze(AnalysisRequest request) throws HarnessException {
+            @Override public AnalysisResponse analyze(AnalysisRequest request, BooleanSupplier cancelled)
+                    throws HarnessException {
                 started.incrementAndGet();
                 peak.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
                 try {
-                    answer.await();
+                    while (!answer.await(10, TimeUnit.MILLISECONDS)) {
+                        if (cancelled.getAsBoolean()) {
+                            throw HarnessClient.failed(HarnessClient.CANCELLED, "cancelled");
+                        }
+                    }
                 } catch (InterruptedException e) {
                     throw new HarnessException("interrupted");
                 } finally {
@@ -57,7 +64,7 @@ public final class AnalysisPoolTest {
             }
         };
         runner = new HarnessContextMenu.AnalysisRunner(FakeMontoya.loggingApi(), client, tracker,
-                (label, result) -> finished.countDown(), (label, error) -> { }, () -> false);
+                (label, result) -> finished.countDown(), (label, error) -> failures.incrementAndGet(), () -> false);
         var rr = FakeMontoya.exchange(FakeMontoya.request("GET", "/item", "", Map.of()),
                 FakeMontoya.Reply.of(200, "ok"));
         for (int i = 0; i < SENT; i++) runner.submit(rr, List.of());
@@ -113,6 +120,32 @@ public final class AnalysisPoolTest {
         } finally {
             release.countDown();
         }
+    }
+
+    private List<String> idsWith(AnalysisStatus.Status status) {
+        return tracker.getActiveAnalyses().stream().filter(a -> a.getStatus() == status)
+                .map(AnalysisStatus::getRequestId).toList();
+    }
+
+    @Test
+    @DisplayName("cancelling a queued analysis never sends it; cancelling a sent one ends it; neither is a failure")
+    void cancelQueuedAndRunning() throws Exception {
+        sendAll();
+        waitUntil(() -> idsWith(AnalysisStatus.Status.ANALYZING).size() == AnalysisPool.MAX_CONCURRENT);
+        List<String> queued = idsWith(AnalysisStatus.Status.QUEUED);
+        queued.forEach(runner::cancel);
+        assertTrue(idsWith(AnalysisStatus.Status.QUEUED).isEmpty(), "a queued analysis leaves the list at once");
+        String running = idsWith(AnalysisStatus.Status.ANALYZING).get(0);
+        runner.cancel(running);
+        waitUntil(() -> tracker.getActiveCount() == AnalysisPool.MAX_CONCURRENT - 1);
+        assertFalse(idsWith(AnalysisStatus.Status.ANALYZING).contains(running));
+        answer.countDown();     // the control: the ones not cancelled still finish
+        waitUntil(() -> finished.getCount() == SENT - (AnalysisPool.MAX_CONCURRENT - 1));
+        waitUntil(() -> tracker.getActiveCount() == 0);
+        assertEquals(AnalysisPool.MAX_CONCURRENT, started.get(), "a cancelled queued analysis was sent");
+        assertEquals(0, failures.get(), "a cancel was reported as a failure");
+        runner.cancel(running);     // finished: nothing to do
+        assertEquals(0, tracker.getActiveCount());
     }
 
     @Test

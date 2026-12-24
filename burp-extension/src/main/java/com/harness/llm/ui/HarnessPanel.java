@@ -39,6 +39,7 @@ public class HarnessPanel extends JPanel {
     private Supplier<UnsafeModeStatus> unsafeModeStatus = () -> UnsafeModeStatus.UNKNOWN;
 
     private final AnalysisTracker analysisTracker;
+    private final ProgressPanel progressPanel;
     private JButton executePlan;
     /** Findings below this confidence still show in the detail view but do NOT
      * drive the list's headline count or severity badge -- they are
@@ -48,6 +49,7 @@ public class HarnessPanel extends JPanel {
     public HarnessPanel(Supplier<Boolean> onTestConnection, Supplier<String> lastConnectionError,
                          AnalysisTracker analysisTracker) {
         this.analysisTracker = analysisTracker;
+        this.progressPanel = analysisTracker == null ? null : new ProgressPanel(analysisTracker);
         this.lastConnectionError = lastConnectionError;
         setLayout(new BorderLayout());
 
@@ -69,8 +71,8 @@ public class HarnessPanel extends JPanel {
         analysisTimeoutField.setToolTipText("How long to wait for a single \"send to LLM Harness\" call to "
                 + "finish before giving up client-side. A dispatch involving several agents at limited "
                 + "concurrency (see config.yaml's concurrency.max_parallel_agents), each making a real LLM "
-                + "call, can genuinely take a while -- this does not need to be short, and a timeout here "
-                + "does not necessarily mean the harness failed; it may still be working server-side.");
+                + "call, can genuinely take a while -- this does not need to be short. At the timeout the "
+                + "harness is told to stop the analysis.");
         topBar.add(analysisTimeoutField);
         JButton testBtn = new JButton("Test Connection");
         testBtn.addActionListener(e -> {
@@ -110,8 +112,8 @@ public class HarnessPanel extends JPanel {
         // bar and the progress panel share NORTH inside their own container.
         JPanel northContainer = new JPanel(new BorderLayout());
         northContainer.add(topBar, BorderLayout.NORTH);
-        if (analysisTracker != null) {
-            northContainer.add(new ProgressPanel(analysisTracker), BorderLayout.SOUTH);
+        if (progressPanel != null) {
+            northContainer.add(progressPanel, BorderLayout.SOUTH);
         }
         add(northContainer, BorderLayout.NORTH);
 
@@ -193,6 +195,11 @@ public class HarnessPanel extends JPanel {
     public void setUnsafeModeHooks(Supplier<UnsafeModeStatus> status, Consumer<Boolean> setter) {
         this.unsafeModeStatus = status == null ? () -> UnsafeModeStatus.UNKNOWN : status;
         unsafeModeControl.setSetter(setter);
+    }
+
+    /** What the progress panel's cancel buttons call, with an analysis' tracker id. */
+    public void setCancelAnalysis(Consumer<String> cancel) {
+        if (progressPanel != null) progressPanel.setCancelHandler(cancel);
     }
 
     public void setPlanExecutor(Consumer<TestPlan> executor) {

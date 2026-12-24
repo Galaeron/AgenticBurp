@@ -195,7 +195,7 @@ public class HarnessClient {
         return failed("refused", "Refused (403): " + (reason == null ? fallback : reason));
     }
 
-    private static HarnessException failed(String kind, String message) {
+    static HarnessException failed(String kind, String message) {
         return new HarnessException(kind, message);
     }
 
@@ -629,13 +629,22 @@ public class HarnessClient {
      * noticed first, via a "Test Connection" button that made the
      * symptom visible.
      */
-    private synchronized HttpRequest.Builder newRequestBuilder(String path, Duration timeout) {
+    private HttpRequest.Builder newRequestBuilder(String path, Duration timeout) {
+        return newRequestBuilder(service(), path, timeout);
+    }
+
+    /** A harness URL with its credential, read together: setBaseUrl changes both. */
+    private record Service(String url, String token) { }
+
+    private synchronized Service service() { return new Service(baseUrl, bearerToken); }
+
+    private static HttpRequest.Builder newRequestBuilder(Service service, String path, Duration timeout) {
         try {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(baseUrl + path))
+                .uri(URI.create(service.url() + path))
                 .timeout(timeout);
-        if (!path.equals("/health") && bearerToken != null && !bearerToken.isBlank()) {
-            builder.header("Authorization", "Bearer " + bearerToken);
+        if (!path.equals("/health") && service.token() != null && !service.token().isBlank()) {
+            builder.header("Authorization", "Bearer " + service.token());
         }
         return builder;
         } catch (RuntimeException malformed) {
@@ -643,10 +652,121 @@ public class HarnessClient {
         }
     }
 
+    static final String CANCELLED = "cancelled";
+    /** Status reads of one analysis that may fail in a row before it is given up. */
+    private static final int MAX_FAILED_POLLS = 5;
+    private volatile long analysisPollMillis = 1000;
+
+    /** How often a running analysis is asked for its status (tests shorten it). */
+    void setAnalysisPollMillis(long millis) { analysisPollMillis = millis; }
+
     public AnalysisResponse analyze(AnalysisRequest request) throws HarnessException {
+        return analyze(request, () -> false);
+    }
+
+    /**
+     * Runs one analysis as a job on the harness and waits for its result, up to the
+     * analysis timeout. When `cancelled` turns true, the timeout passes or this thread is
+     * interrupted, the harness is told to stop the job, so no model works on a reply nobody
+     * reads. A harness without POST /analyze/jobs gets the blocking POST /analyze.
+     */
+    public AnalysisResponse analyze(AnalysisRequest request, java.util.function.BooleanSupplier cancelled)
+            throws HarnessException {
         // Absent unless the operator turned unsafe mode on: a safe request is unchanged.
         boolean unsafe = unsafeModeOn;
         request.unsafe_mode = unsafe ? Boolean.TRUE : null;
+        long deadline = System.nanoTime() + Duration.ofSeconds(analysisTimeoutSeconds).toNanos();
+        // Every call for this job goes where it was started, even if the panel's URL changes.
+        Service service = service();
+        HttpResponse<String> started = sendBounded(newRequestBuilder(service, "/analyze/jobs",
+                Duration.ofSeconds(timeoutSeconds))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(request)))
+                .build());
+        requireAuthenticatedResponse(started);
+        if (started.statusCode() == 404 || started.statusCode() == 405) return analyzeBlocking(request, unsafe);
+        if (unsafe && started.statusCode() == 403) throw unsafeRefusal(started.body());
+        if (started.statusCode() != 200) throw httpFailure(started.statusCode());
+        var job = responseObject(started.body());
+        if (!stringField(job, "job_id") || !job.get("job_id").getAsString().matches("[A-Za-z0-9_-]{1,64}")) {
+            throw failed("malformed", "Harness analysis job is malformed; no result is available.");
+        }
+        return awaitAnalysis(service, "/analyze/jobs/" + job.get("job_id").getAsString(), deadline, cancelled);
+    }
+
+    private AnalysisResponse awaitAnalysis(Service service, String job, long deadline,
+                                           java.util.function.BooleanSupplier cancelled) throws HarnessException {
+        int failedPolls = 0;
+        while (true) {
+            if (cancelled.getAsBoolean()) throw stopped(service, job, CANCELLED, "Analysis cancelled.");
+            if (System.nanoTime() - deadline >= 0) {
+                throw stopped(service, job, "timeout", "Analysis stopped at the client's analysis timeout.");
+            }
+            com.google.gson.JsonObject state;
+            try {
+                Thread.sleep(analysisPollMillis);
+                HttpResponse<String> reply = sendBounded(newRequestBuilder(service, job,
+                        Duration.ofSeconds(timeoutSeconds)).GET().build());
+                requireAuthenticatedResponse(reply);
+                if (reply.statusCode() == 404) {
+                    throw failed("lost", "The harness no longer has this analysis; it was probably restarted. "
+                            + "Findings it had already stored are kept.");
+                }
+                if (reply.statusCode() != 200) throw httpFailure(reply.statusCode());
+                state = responseObject(reply.body());
+                failedPolls = 0;
+            } catch (InterruptedException interrupted) {
+                throw interruptedAnalysis(service, job);
+            } catch (HarnessException failure) {
+                if ("interrupted".equals(failure.getFailureKind())) throw interruptedAnalysis(service, job);
+                boolean transientFailure = List.of("timeout", "disconnected", "server_error")
+                        .contains(failure.getFailureKind());
+                if (!transientFailure) throw failure;
+                if (++failedPolls >= MAX_FAILED_POLLS) {
+                    throw stopped(service, job, failure.getFailureKind(), failure.getMessage());
+                }
+                continue;
+            }
+            String status = stringField(state, "status") ? state.get("status").getAsString() : "";
+            switch (status) {
+                case "running", "cancelling" -> { }
+                case "done" -> {
+                    if (!state.has("result") || !state.get("result").isJsonObject()) {
+                        throw failed("malformed", "Harness analysis result is malformed; no result is available.");
+                    }
+                    return analysisResult(state.getAsJsonObject("result"));
+                }
+                case "cancelled" -> throw failed(CANCELLED, "Analysis cancelled on the harness.");
+                case "error" -> throw httpFailure(state.has("error_status") && state.get("error_status").isJsonPrimitive()
+                        && state.getAsJsonPrimitive("error_status").isNumber() ? state.get("error_status").getAsInt() : 500);
+                default -> throw failed("malformed", "Harness analysis status is malformed; no result is available.");
+            }
+        }
+    }
+
+    /** Stops the job for an interrupted wait (extension unload), then restores the interrupt. */
+    private HarnessException interruptedAnalysis(Service service, String job) {
+        Thread.interrupted();   // a set flag would fail the cancel request before it is sent
+        try {
+            return stopped(service, job, "interrupted", "Analysis stopped.");
+        } finally {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Tells the harness to stop the job; the failure to throw, saying whether that arrived. */
+    private HarnessException stopped(Service service, String job, String kind, String message) {
+        try {
+            HttpResponse<String> reply = sendBounded(newRequestBuilder(service, job + "/cancel", Duration.ofSeconds(5))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build());
+            if (reply.statusCode() == 200) return failed(kind, message);
+        } catch (HarnessException undelivered) {
+            // reported below
+        }
+        return failed(kind, message + " The harness did not confirm the stop; it may still be working on it.");
+    }
+
+    private AnalysisResponse analyzeBlocking(AnalysisRequest request, boolean unsafe) throws HarnessException {
         String body = gson.toJson(request);
         HttpRequest req = newRequestBuilder("/analyze", Duration.ofSeconds(analysisTimeoutSeconds))
                 .header("Content-Type", "application/json")
@@ -661,8 +781,11 @@ public class HarnessClient {
             throw httpFailure(resp.statusCode());
         }
 
+        return analysisResult(responseObject(resp.body()));
+    }
+
+    private AnalysisResponse analysisResult(com.google.gson.JsonObject object) throws HarnessException {
         try {
-            var object = responseObject(resp.body());
             requireAnalysisShape(object);
             return gson.fromJson(object, AnalysisResponse.class);
         } catch (HarnessException failure) {
