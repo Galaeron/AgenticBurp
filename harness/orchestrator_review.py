@@ -426,7 +426,8 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                          run_id=audit.run_id)
             continue
         # The verbose-error detector is passive (no network); the others may probe.
-        exchange_findings = list(_ve_findings(ex) or [])
+        # Like them it reports only what is confirmed; its weak hints are analyze()'s.
+        exchange_findings = [f for f in _ve_findings(ex) if f.confirmed]
         for v in audit.validators:
             if v.name == "verbose_error_validator":
                 continue  # already ran above

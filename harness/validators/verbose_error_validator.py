@@ -15,7 +15,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from harness.error_disclosure import scan_exchange
+from harness.error_disclosure import scan_exchange, scan_proof
 
 from .base import Validator, ValidationResult
 from . import effects as fx
@@ -71,31 +71,46 @@ class VerboseErrorValidator(Validator):
         )
 
     async def validate(self, finding: "Finding", exchange: "HttpExchange") -> ValidationResult:
-        return judge_scan(scan_exchange(exchange), finding.vulnerability_class,
-                          claims_verbose_error(finding), self.get_name())
+        return judge_scan(exchange, finding.vulnerability_class,
+                          getattr(finding, "summary", "") or "", self.get_name())
 
 
-def judge_scan(matches: list[tuple[str, str, str]], finding_class: str, claims_error: bool,
+def judge_scan(exchange: "HttpExchange", finding_class: str, summary: str = "",
                validator: str = "verbose_error_validator") -> ValidationResult:
     """The verdict on one scanned response (pure; The Burp plane's
-    info_disclosure_scan posts the response, this judges it)."""
-    if not matches and not claims_error:
+    info_disclosure_scan posts the response, this judges it).
+
+    Only proof (error_disclosure.scan_proof) confirms, and only a claim it is about.
+    A hint decides nothing: it neither confirms the claim nor refutes it."""
+    proof = scan_proof(exchange)
+    about = [match for match in proof if _answers_claim(match, finding_class, summary)]
+    if about:
+        evidence_parts = [f"{name}: {snippet[:200]}" for name, _, snippet in about]
+        return ValidationResult(
+            validator=validator,
+            status="confirmed",
+            finding_class=finding_class,
+            confidence=0.95,
+            summary=f"Verbose error/debug info confirmed: {len(about)} pattern(s) matched",
+            evidence=" | ".join(evidence_parts),
+            raw_output="\n".join(evidence_parts),
+        )
+    hints = scan_exchange(exchange)
+    if not claims_verbose_error_text(finding_class, summary):
         # A broad "Information Disclosure" claim (r5: /api/SecurityQuestions/
         # serving data) is about WHAT the response exposes, which a stack-trace
         # detector cannot judge. Finding no trace is no applicable leg, not a
         # controlled negative (not_confirmed would refute the claim).
-        return ValidationResult(
-            validator=validator,
-            status="skipped",
-            finding_class=finding_class,
-            confidence=0.0,
-            summary=("no_applicable_leg: the verbose-error detector tests stack traces "
-                     "and debug output only; this disclosure claim is about the data "
-                     "the response serves and was not tested"),
-            evidence="",
-            raw_output="",
-        )
-    if not matches:
+        reason = ("no_applicable_leg: the verbose-error detector tests stack traces "
+                  "and debug output only; this disclosure claim is about the data "
+                  "the response serves and was not tested")
+    elif proof:
+        reason = ("no_applicable_leg: the response shows "
+                  f"{', '.join(name for name, _, _ in proof)}, which is not what this claim is about")
+    elif hints:
+        reason = (f"undecided: only weak hints matched ({', '.join(name for name, _, _ in hints)}); "
+                  "ordinary pages contain them too")
+    else:
         return ValidationResult(
             validator=validator,
             status="not_confirmed",
@@ -105,55 +120,84 @@ def judge_scan(matches: list[tuple[str, str, str]], finding_class: str, claims_e
             evidence="",
             raw_output="",
         )
-    evidence_parts = [f"{name}: {snippet[:200]}" for name, _, snippet in matches]
-    return ValidationResult(
-        validator=validator,
-        status="confirmed",
-        finding_class=finding_class,
-        confidence=0.95,
-        summary=f"Verbose error/debug info confirmed: {len(matches)} pattern(s) matched",
-        evidence=" | ".join(evidence_parts),
-        raw_output="\n".join(evidence_parts),
-    )
+    return ValidationResult(validator=validator, status="skipped", finding_class=finding_class,
+                            confidence=0.0, summary=reason, evidence="", raw_output="")
 
 
-_ERROR_CLAIM = re.compile(r"\b(?:verbose|error|stack|trace|debug|exception|crash)", re.I)
+_ERROR_CLAIM = re.compile(r"(?:\b|_)(?:verbose|error|stack|trace|debug|exception|crash)", re.I)
+# In a summary's free text a bare "error" or "stack" may be about anything.
+_ERROR_SUMMARY = re.compile(
+    r"stack[\s_-]*trace|traceback|\bverbose\b|\bexceptions?\b|\bdebug|\bcrash|"
+    r"\berrors?[\s_-]+(?:messages?|pages?|details?|output|text|responses?|disclos\w+)|"
+    r"\b(?:sql|database|db|query|server|internal|unhandled|detailed|framework)\s+(?:\w+\s+)?errors?\b", re.I)
+_TRACE_CLAIM = re.compile(r"stack[\s_-]*trace|traceback", re.I)
+_DATABASE_CLAIM = re.compile(r"\b(?:sql|database|db|query)[\s_-]+(?:\w+\s+)?(?:error|exception)", re.I)
+_DEBUG_MODE_CLAIM = re.compile(r"debug[\s_-]*(?:mode|page|toolbar|console)|debugger", re.I)
+_DATABASE_TEXT = re.compile(r"sql|\bpg_|oracle|\bora-|odbc|jdbc", re.I)
+# Labels that name no subject: with no summary of their own they claim any disclosure.
+_BROAD_LABELS = frozenset({"information disclosure", "info disclosure", "information leak"})
+_DEBUG_PROOF = frozenset({"flask_debug", "django_debug", "header_x-debug-token", "header_x-debug-token-link"})
 
 
-def claims_verbose_error(finding: "Finding") -> bool:
-    """Whether the finding's own claim is the one this detector tests: a verbose
-    error, stack trace or debug output (in its class or summary)."""
-    return claims_verbose_error_text(finding.vulnerability_class or "", getattr(finding, "summary", "") or "")
+def _label(text: str) -> str:
+    return " ".join(re.sub(r"[\s_-]+", " ", text or "").lower().split())
 
 
-def claims_verbose_error_text(*texts: str) -> bool:
-    """claims_verbose_error over plain text (a stored plan's finding class)."""
-    return bool(_ERROR_CLAIM.search(" ".join(texts)))
+def _answers_claim(match: tuple[str, str, str], finding_class: str, summary: str) -> bool:
+    """Whether a proof is about this claim: a claim that names a stack trace, a
+    database error or debug mode needs that kind; any other error claim takes all."""
+    if not claims_verbose_error_text(finding_class, summary):
+        return _label(finding_class) in _BROAD_LABELS and _label(summary) in ("", _label(finding_class))
+    name, _, snippet = match
+    text = f"{finding_class} {summary}"
+    wanted = []
+    if _TRACE_CLAIM.search(text):
+        wanted.append(name != "sql_error_detail")
+    if _DATABASE_CLAIM.search(text):
+        wanted.append(name == "sql_error_detail" or bool(_DATABASE_TEXT.search(snippet)))
+    if _DEBUG_MODE_CLAIM.search(text):
+        wanted.append(name in _DEBUG_PROOF)
+    return any(wanted) if wanted else True
+
+
+def claims_verbose_error_text(finding_class: str, summary: str = "") -> bool:
+    """Whether the claim is the one this detector tests: a verbose error, stack
+    trace or debug output, in its class or its summary."""
+    return bool(_ERROR_CLAIM.search(finding_class or "") or _ERROR_SUMMARY.search(summary or ""))
 
 
 def findings_from_exchange(exchange: "HttpExchange") -> list:
-    """Produce Finding objects for any verbose-error patterns in the exchange.
-    Called from the orchestrator's deterministic-detector pass."""
+    """The exchange's verbose-error finding, if any: confirmed on proof, else one
+    unconfirmed low-severity observation naming the weak hints. Called from the
+    orchestrator's deterministic-detector pass."""
     from harness.evidence import confirm_finding
     from harness.models import Finding
 
-    matches = scan_exchange(exchange)
-    if not matches:
+    proof, hints = scan_proof(exchange), scan_exchange(exchange)
+    if not proof and not hints:
         return []
-
-    worst_severity = "low"
-    for _, sev, _ in matches:
-        if sev == "high":
-            worst_severity = "high"
-        elif sev == "medium" and worst_severity != "high":
-            worst_severity = "medium"
-
-    evidence_parts = [f"{name}: {snippet[:150]}" for name, _, snippet in matches]
+    shown = proof or hints
+    names = ", ".join(name for name, _, _ in shown)
+    evidence_parts = [f"{name}: {snippet[:150]}" for name, _, snippet in shown]
+    if not proof:
+        return [Finding(
+            vulnerability_class="verbose_error_disclosure",
+            severity="low",
+            confidence=0.3,
+            summary=f"Possible error or debug detail, not confirmed: {names}",
+            evidence="; ".join(evidence_parts),
+            suggested_test="Check whether this is application output or ordinary page content",
+            basis="derived",
+        )]
+    proven = {name for name, _, _ in proof}
+    others = [name for name, _, _ in hints if name not in proven]
+    if others:
+        evidence_parts.append(f"also seen, not confirmed: {', '.join(others)}")
     finding = Finding(
         vulnerability_class="verbose_error_disclosure",
-        severity=worst_severity,
+        severity=max((sev for _, sev, _ in proof), key=("low", "medium", "high").index),
         confidence=0.9,
-        summary=f"Verbose error/debug info: {', '.join(name for name, _, _ in matches)}",
+        summary=f"Verbose error/debug info: {names}",
         evidence="; ".join(evidence_parts),
         suggested_test="Review the error response for leaked secrets, internal paths, or debug endpoints",
         basis="derived",
