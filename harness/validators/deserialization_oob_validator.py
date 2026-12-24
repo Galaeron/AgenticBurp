@@ -239,7 +239,8 @@ class DeserializationOobValidator(Validator):
                         evidence=f"Replaced the base64-pickle {loc} {name!r} with a benign beacon "
                                  f"(pickle __reduce__ -> {kind} of a unique collaborator URL); the "
                                  f"target unpickled it and called back out-of-band. Proof of code "
-                                 f"execution via deserialization -- no gadget chain, no destructive payload.")
+                                 f"execution via deserialization -- no gadget chain, no destructive payload.",
+                        impact_facts={"code_execution": True})
         unanswered = len(unsent) + len(timed_out) + (1 if refused else 0)
         if unanswered:
             answered = sends - unanswered

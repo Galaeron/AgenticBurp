@@ -391,7 +391,7 @@ class PathTraversalValidator(Validator):
                         f"outside the intended directory.",
                 evidence=f"Injected `{prefix + target}` into the {where}; the response contained "
                          f"the canonical contents of {target} (matched /{marker.pattern}/).",
-                tested_parameters=run.tested)
+                tested_parameters=run.tested, impact_facts={"data_read": True})
         return None
 
     def _pt_verdict(self, run: _TraversalRun) -> ValidationResult:

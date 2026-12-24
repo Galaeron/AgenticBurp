@@ -143,11 +143,16 @@ class CalibrationTests(unittest.TestCase):
             _row("sqli", observed=_SQL_UNION, validator="sqlmap", principal="alice"),
             confirmed=True)
         self.assertEqual((result["from"], result["to"]), ("high", "high"))
-        # control: a boolean differential only is no data access.
+        # Owner answer 2026-12-02 (q38): a proven boolean differential is an impact fact
+        # (blind extraction is possible), so it keeps High too (was Medium).
         blind = severity_calibration.calibrate(
             _row("sqli", observed=_SQL_BOOL, validator="sqlmap", principal="alice"),
             confirmed=True)
-        self.assertEqual(blind["to"], "medium")
+        self.assertEqual(blind["to"], "high")
+        # control: a confirmation with no recorded fact is still Medium.
+        bare = severity_calibration.calibrate(
+            _row("sqli", observed="", validator="sqlmap", principal="alice"), confirmed=True)
+        self.assertEqual(bare["to"], "medium")
 
     def test_high_band_without_an_impact_fact_drops_a_level(self):
         # a forge confirmation with no recorded fact proves only its base triad.
