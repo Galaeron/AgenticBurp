@@ -142,12 +142,13 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             status_code=400,
             detail=f"route host {host!r} does not match base_url host {target_host!r}")
     allowed_hosts = {(h or "").lower() for h in (srv.orchestrator.allowed_hosts or [])}
-    from harness.scope_lock import host_in_scope
+    from harness.scope_lock import host_in_scope, scope_problems
     if not host_in_scope(req.base_url, allowed_hosts, active_mode=True):
+        problems = "".join(f"; {p}" for p in scope_problems(srv.orchestrator.allowed_hosts))
         raise HTTPException(
             status_code=403,
             detail=f"target {req.base_url!r} is not in pre-authorized scope "
-                   f"(server.allowed_hosts); investigate cannot grant new scope")
+                   f"(server.allowed_hosts); investigate cannot grant new scope{problems}")
     # Last before the job exists, after the cheap refusals: an unusable traffic
     # marker, or a send path that drops it, is a 409.
     try:
@@ -486,10 +487,9 @@ class _InvestigateJob:
         # Task and RunContext references (the run_context's "async with"
         # in run() already closed its transport) so they're eligible for
         # GC. The job dict itself, including its result/error/
-        # manifest_path, stays in _INVESTIGATE_JOBS and readable for
-        # _JOB_RETENTION_SECONDS; _evict_expired_jobs() drops the whole
-        # dict once that window (or the retained-terminal-job cap) is
-        # exceeded.
+        # manifest_path, stays in _INVESTIGATE_JOBS for _JOB_MEMORY_SECONDS
+        # and in the job store for _JOB_RETENTION_SECONDS (or until the
+        # retained-terminal-job cap); see _evict_expired_jobs().
         job["task"] = None
         job["run_context"] = None
         job['result_available'] = job.get('result') is not None
@@ -632,13 +632,16 @@ def _add_cancel_routes(srv: HarnessServer, router: APIRouter) -> None:
             if context is not None:
                 from harness.run_context import CANCEL_OPERATOR
                 context.cancel.cancel(reason=CANCEL_OPERATOR)
-                # Stop the job's tool process trees (and, on Linux, any process
-                # still carrying its run tag) without waiting on them here.
-                await asyncio.to_thread(tool_runner_tags.kill_run, context.run_id)
+            # Before the await below: until the task is cancelled, the job runs on
+            # whenever this handler yields.
             task.cancel()
             if job["status"] == "running":
                 job["status"] = "cancelling"
             srv._save_job_status(job)
+            if context is not None:
+                # Stop the job's tool process trees (and, on Linux, any process
+                # still carrying its run tag) without waiting on them here.
+                await asyncio.to_thread(tool_runner_tags.kill_run, context.run_id)
         return srv._job_public(job)
 
 

@@ -307,6 +307,12 @@ class ProofRecord:
     # The objects owned by another identity the leg read or wrote (at most
     # run_changes.FOREIGN_OBJECT_CAP per finding); () when it touched none.
     foreign_object_ids: tuple[str, ...] = ()
+    # ValidationResult.impact_facts (owner answer 2026-12-02, q42): the structured impact
+    # the leg recorded ({records, field_classes, token_leak, data_read,
+    # boolean_differential, code_execution}), persisted with the assessment (store's
+    # proof_assessment table) and read by report-time CVSS before the result wording.
+    # None: the leg recorded none. Report metadata only; no verdict reads it.
+    impact_facts: dict | None = field(default=None, hash=False, compare=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.verdict, str) and not isinstance(self.verdict, Verdict):
@@ -361,6 +367,8 @@ class ProofRecord:
             out["proven_by"] = self.proven_by
         if self.foreign_object_ids:
             out["foreign_object_ids"] = list(self.foreign_object_ids)
+        if self.impact_facts is not None:
+            out["impact_facts"] = dict(self.impact_facts)
         return out
 
     @classmethod
@@ -376,7 +384,8 @@ class ProofRecord:
                                confidence: float | None = None, impact_hits: int = 0,
                                impact_trials: int = 0, impact_unit: str = "",
                                target_url: str = "",
-                               foreign_object_ids: tuple[str, ...] = ()) -> "ProofRecord":
+                               foreign_object_ids: tuple[str, ...] = (),
+                               impact_facts: dict | None = None) -> "ProofRecord":
         """Build a proof from a validator compatibility result.
 
         Legacy validators did not report whether the comparison and its controls
@@ -431,7 +440,8 @@ class ProofRecord:
                    evidence_source=evidence_source, counterevidence=counterevidence,
                    confidence_rationale=rationale, impact_hits=impact_hits,
                    impact_trials=impact_trials, impact_unit=impact_unit, proven_by=proven_by,
-                   foreign_object_ids=tuple(foreign_object_ids))
+                   foreign_object_ids=tuple(foreign_object_ids),
+                   impact_facts=dict(impact_facts) if isinstance(impact_facts, dict) else None)
 
     @classmethod
     def legacy_confirmed(cls, *, case: TestCaseRef, validator: str, observed_result: str = "",
@@ -477,7 +487,15 @@ class ProofRecord:
                    impact_trials=int(d.get("impact_trials", 0) or 0),
                    impact_unit=d.get("impact_unit", "") or "",
                    proven_by=d.get("proven_by", "") or "",
-                   foreign_object_ids=tuple(d.get("foreign_object_ids", ()) or ()))
+                   foreign_object_ids=tuple(d.get("foreign_object_ids", ()) or ()),
+                   impact_facts=impact_facts_of(d))
+
+
+def impact_facts_of(proof: dict | None) -> dict | None:
+    """A proof dict's (to_dict or store shape) structured impact facts; None when the
+    leg recorded none or the stored value is not an object."""
+    value = (proof or {}).get("impact_facts")
+    return dict(value) if isinstance(value, dict) else None
 
 
 def proven_by_of_dict(proof: dict | None) -> str:

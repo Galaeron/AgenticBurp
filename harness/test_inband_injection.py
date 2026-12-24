@@ -180,6 +180,20 @@ class InbandInjectionTests(EvidenceCase):
             result = self.run_leg(path, cls)
             self.assertEqual("not_confirmed", result.status, result.summary)
 
+    def test_a_sql_boolean_differential_records_the_impact_fact(self):
+        """Owner answer 2026-12-02 (q38): the true/false pairs, held by the false members,
+        are a proven boolean differential (the structured impact fact calibration reads)."""
+        result = self.run_leg("/sql/string?q=lamp")
+        self.assert_confirmed(result, "sqli")
+        self.assertIn("Boolean differential", result.evidence)
+        self.assertEqual(result.impact_facts, {"boolean_differential": True})
+        # Negative controls: a syntax-error proof, and an LDAP differential, record none.
+        verbose = self.run_leg("/sql/verbose?q=lamp")
+        self.assert_confirmed(verbose, "sqli")
+        self.assertNotIn("Boolean differential", verbose.evidence)
+        self.assertIsNone(verbose.impact_facts)
+        self.assertIsNone(self.run_leg("/ldap/search?q=ann", "LDAP Injection").impact_facts)
+
     @evidence_for(**cm.caller_evidence("sql_inband_control"))
     def test_parameterized_sql_is_a_negative(self):
         for path in ("/safe/string?q=lamp", "/safe/stripped?q=lamp", "/safe/stripped?q=1", "/safe/typed?q=2"):

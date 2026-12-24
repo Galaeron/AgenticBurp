@@ -216,6 +216,7 @@ class SqlmapProbes:
             self.name, "confirmed", finding.vulnerability_class, confidence=0.9,
             summary=evidence, evidence=evidence,
             command=[f"{technique}-probe {setup.method} {exchange.url} param={label}"],
+            impact_facts={"data_read": True} if technique == "union" else None,
         ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
 
     def _technique_probe_setup(self, finding: Finding, exchange: HttpExchange, point: dict,
@@ -486,6 +487,8 @@ class SqlmapProbes:
                         f"{label} parameter: flipping the injected predicate's truth "
                         f"value (same syntax, true vs. false) changed the response.",
                 evidence=evidence, command=tally.cmd_desc,
+                # q38: the differential, held by its false-predicate control.
+                impact_facts={"boolean_differential": True},
             ).with_artifacts(baseline=baseline, attack=resp_a, controls=[resp_b])
         # A changed database-error signature is worth retaining for review,
         # but without a differential it cannot establish exploitable injection.

@@ -584,6 +584,76 @@ class QueryInjectionDispatchTests(_LegBase, unittest.TestCase):   # named for th
         report, raw = self.run_leg(app2)
         self.assertNotIn("other_owner_records", raw)
 
+    def test_other_owner_records_travel_as_structured_impact_facts(self):
+        """Owner answer 2026-12-02 (q42): the leg records the other-owner count as
+        `impact_facts`; the orchestrator's proof carries it into the store row, where
+        calibration reads it before the wording."""
+        from harness import cvss_profiles, store
+        from harness.principals import OwnershipLedger
+        proofs = []
+        original = store.persist_proof_record
+
+        def spy(record):
+            proofs.append(record)
+            return original(record)
+
+        def run(declare):
+            app = self.fixture("jsonpath")
+            orch = self.orch("query_injection", enabled=True)
+            if declare:
+                ledger = OwnershipLedger()
+                ledger.declare(app.origin + "/api/users/3", owner="bob")
+                orch.validator_registry.set_ownership(ledger)
+            proofs.clear()
+            with mock.patch.object(store, "persist_proof_record", spy):
+                report, _raw = self.run_leg(app, orch=orch)
+            self.assertEqual(report.status, "confirmed", report.summary)
+            confirmed = [p for p in proofs if p.confirmed and p.validator == "query_injection"]
+            self.assertEqual(len(confirmed), 1, proofs)
+            return confirmed[0], app
+
+        proof, app = run(declare=True)
+        self.assertEqual(proof.impact_facts, {"records": 1})
+        exchange = _search(app.origin)
+        store.persist_findings(exchange, "injection", [Finding(
+            vulnerability_class="query_language_injection", confidence=0.9, severity="high",
+            summary="s", evidence="e", suggested_test="t", basis="derived", confirmed=True,
+            case_id=proof.case.case_id, proof_id=proof.proof_id)])
+        row = next(r for r in store.all_host_findings(exchange.url)
+                   if r.get("proof_id") == proof.proof_id)
+        self.assertEqual(row["proof_impact_facts"], {"records": 1})
+        wording = {k: v for k, v in row.items() if k != "proof_impact_facts"}
+        self.assertEqual(cvss_profiles.proof_facts(row), cvss_profiles.proof_facts(wording))
+        # Negative control: with no ownership declaration the leg records no impact fact.
+        proof, _app = run(declare=False)
+        self.assertIsNone(proof.impact_facts)
+
+    # -- owner answer 2026-12-02 (q36): caller-independent rows ------------------------
+    def test_ldap_and_xpath_rows_are_caller_independent_as_nosql_is(self):
+        from harness.coverage_model import CHECKS_BY_ID, _CALLER_INDEPENDENT_CHECKS
+        for cid in ("WSTG-INJT-06", "WSTG-INJT-09", "WSTG-INJT-05.6"):
+            self.assertIn(cid, _CALLER_INDEPENDENT_CHECKS)
+            self.assertTrue(CHECKS_BY_ID[cid].caller_independent, cid)
+            self.assertEqual(CHECKS_BY_ID[cid].confirmation,
+                             "nosql" if cid.endswith("05.6") else "query_injection")
+        # Negative control: the generic row is not named, so it stays identity-bound.
+        self.assertFalse(CHECKS_BY_ID["AV-QLI-01"].caller_independent)
+
+    def test_an_identity_without_a_capture_is_credited_for_ldap_and_xpath(self):
+        from harness import test_r11_10_identity_credit as credit
+        calls = []
+        report = credit._drive(calls=calls)
+        a, b = credit._rows(report, "userA"), credit._rows(report, "userB")
+        for cid in ("WSTG-INJT-06", "WSTG-INJT-09", "WSTG-INJT-05.6"):
+            self.assertEqual(a[cid]["terminal_reason"], "conclusive", cid)
+            self.assertEqual(b[cid]["terminal_reason"], "covered_by_identity", cid)
+            self.assertEqual(b[cid]["covered_by"], "userA", cid)
+            self.assertEqual(b[cid]["fresh_sends"], 0, cid)
+        self.assertNotIn(("userB", "WSTG-INJT-06"), calls)
+        self.assertNotIn(("userB", "WSTG-INJT-09"), calls)
+        # Negative control: the identity-bound generic row keeps missing_principal.
+        self.assertEqual(b["AV-QLI-01"]["terminal_reason"], "missing_principal")
+
 
 class QueryInjectionUnitTests(unittest.TestCase):
     def test_capability_gates(self):

@@ -790,6 +790,7 @@ class SqlmapValidator(SqlmapProbes, Validator):
                 count.stop(f"a send failed ({type(exc).__name__})")
         if first is not None:
             point, repro, how = first
+            result.impact_facts = repro.impact_facts   # q42: the reproduced technique's impact
             result.summary = (f"sqlmap reported injection at {_point_label(point)} ({point['type']}); "
                               f"the harness reproduced {how} on the same parameter")
             result.evidence = _points_evidence(points, output, repro.evidence)

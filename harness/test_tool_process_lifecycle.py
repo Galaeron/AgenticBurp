@@ -97,7 +97,11 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    try:    # Linux: a killed process its parent has not reaped yet still answers kill(pid, 0)
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return not Path("/proc/self/stat").exists()    # reaped just now, or no /proc here
+    return stat.rpartition(")")[2].split()[0] not in ("Z", "X")
 
 
 def _kill_pid(pid: int) -> None:
@@ -577,7 +581,9 @@ def _root_only_tree():
 class LifecycleFaultInjectionTests(_ToolFixture, unittest.TestCase):
     def test_root_only_containment_is_detected(self):
         """Without tree containment, a timeout kills only the root: the child survives."""
-        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
+        # Linux: the launch tag is a second cleanup (kill_tagged), so it goes too.
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()), \
+                patch.object(tool_runner, "kill_tagged", return_value=0):
             with self.assertRaises(subprocess.TimeoutExpired):
                 tool_runner.run("harness/sqlmap:test", ["-u", "http://x/"], timeout=2)
         self.assertTrue(self.pids("child") and self.survivors(),

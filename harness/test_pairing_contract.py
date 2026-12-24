@@ -21,6 +21,7 @@ class FakePassiveOrchestrator:
         from harness.config_model import build_config
         loaded = build_config(config)
         self.config, self.settings = loaded.data, loaded.typed
+        self.allowed_hosts = self.settings.server.allowed_hosts    # as Orchestrator sets it
         self.coordinator_model = "synthetic-provider"
         self.agent_manager = SimpleNamespace(get_enabled_agents=lambda: ["synthetic-passive"], agents={})
         async def synthetic_health():

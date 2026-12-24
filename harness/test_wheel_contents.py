@@ -9,6 +9,9 @@ list with the same rules (always) and, when setuptools is importable, run the re
 Controls: a no-op filter lets the test modules through and is caught; the problem check
 flags each kind of forbidden path; the import check flags a shipped module that imports a
 test-only helper (that would break an installed copy at import time).
+
+The non-Python files the installed server reads (config.yaml and every file the web UI
+serves) come from pyproject.toml's package-data and are checked against the routes.
 """
 import ast
 import importlib.util
@@ -16,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -51,6 +55,22 @@ def shipped_modules(is_test_only=None) -> list[str]:
             if not is_test_only(package, path.stem):
                 out.append(path.relative_to(REPO).as_posix())
     return out
+
+
+def package_data() -> list[str]:
+    """pyproject.toml's package-data patterns for `harness`."""
+    data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    return data["tool"]["setuptools"]["package-data"]["harness"]
+
+
+def runtime_data_files() -> set[str]:
+    """The non-Python files an installed server opens, relative to harness/."""
+    from harness.server_routes_ui import UI_FILES
+    return {"config.yaml"} | {f"ui/{name}" for name, _media in UI_FILES.values()}
+
+
+def data_files_matched(patterns) -> set[str]:
+    return {path.relative_to(HARNESS).as_posix() for pattern in patterns for path in HARNESS.glob(pattern)}
 
 
 def wheel_problems(paths) -> list[str]:
@@ -111,6 +131,18 @@ class WheelContentsTests(unittest.TestCase):
         sources = {p: (REPO / p).read_text(encoding="utf-8-sig") for p in shipped_modules()}
         self.assertEqual(dropped_module_imports(sources), [])
 
+    def test_every_file_the_server_reads_is_packaged(self):
+        self.assertGreater(len(runtime_data_files()), 9)
+        self.assertEqual(runtime_data_files() - data_files_matched(package_data()), set())
+
+    def test_every_script_the_page_loads_is_served(self):
+        import re
+        from harness.server_routes_ui import UI_FILES
+        page = (HARNESS / "ui" / "index.html").read_text(encoding="utf-8")
+        loaded = set(re.findall(r'(?:src|href)="(/ui/[^"]+)"', page))
+        self.assertIn("/ui/boot.js", loaded)
+        self.assertEqual(loaded - set(UI_FILES), set())
+
     def test_the_real_build_py_output(self):
         # find_spec, not import: setuptools is the build backend, not a dev-extra test
         # dependency (test_dev_extra_and_testing_doc scans test imports).
@@ -125,10 +157,16 @@ class WheelContentsTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
             built = sorted(p.relative_to(build_lib).as_posix()
                            for p in build_lib.rglob("*.py"))
+            missing = [f for f in sorted(runtime_data_files()) if not (build_lib / "harness" / f).is_file()]
         self.assertEqual(wheel_problems(built), [])
         self.assertEqual(built, sorted(shipped_modules()))
+        self.assertEqual(missing, [])
 
     # ---- negative controls ----
+    def test_control_naming_one_script_misses_the_others(self):
+        matched = data_files_matched(["config.yaml", "ui/index.html", "ui/app.js", "ui/app.css"])
+        self.assertIn("ui/boot.js", runtime_data_files() - matched)
+
     def test_control_a_no_op_filter_lets_tests_through(self):
         leaky = shipped_modules(is_test_only=lambda package, module: False)
         problems = wheel_problems(leaky)

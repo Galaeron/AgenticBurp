@@ -1,0 +1,102 @@
+name: Scored tier
+
+# Apart from ci.yml because it waits for a [self-hosted, gpu] runner: with none attached a
+# job stays queued for up to 24 hours and is then cancelled. In ci.yml that kept every
+# nightly run from finishing, and held its concurrency group, which pushes to main share.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * *"
+
+# A newer run replaces one still waiting for (or using) the GPU runner.
+concurrency:
+  group: scored-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# No job writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  # Scored tier: enforces the precision AND recall floor (W-8). It needs a local
+  # model runner (Ollama + GPU) and the built detection fixture, so it runs only
+  # on a [self-hosted, gpu] runner. Rather than `if: false`, it is now armed on
+  # demand -- a manual workflow_dispatch, the nightly schedule, or a PR labeled
+  # "run-scored" -- so it can gate a PR without forcing every stock PR (which has
+  # no GPU runner) to wait. Attach the self-hosted GPU runner to make it execute;
+  # W-23 makes this the CI enforcement point for the repeated/blind eval program.
+  scored:
+    name: Scored tier (precision/recall floor) [needs self-hosted GPU]
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule'
+      || (github.event_name == 'pull_request'
+          && contains(github.event.pull_request.labels.*.name, 'run-scored'))
+    runs-on: [self-hosted, gpu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r harness/requirements.lock
+      - name: Score against the pinned corpus and enforce the recall + precision floors
+        working-directory: testing
+        # Precision floor is meaningful now that W-7 (lifecycle demotion) and W-9
+        # (structural dedup) have landed -- unconfirmed hypotheses no longer ship
+        # as confirmed, and duplicate prose no longer inflates counts.
+        run: >-
+          python score.py --corpus test-target --from-cache
+          --fail-under-recall 0.80 --fail-under-precision 0.50
+
+  # P1.6: `scored` can be SKIPPED entirely (no self-hosted GPU runner attached, no
+  # "run-scored" label, not a schedule/dispatch trigger) -- GitHub renders a skipped
+  # required check in a way that is easy to misread as "passed" or "not required
+  # here, fine either way". This job always runs and reports one of FOUR distinct,
+  # honest statuses instead of collapsing "didn't run" and "ran and passed" into
+  # one green checkmark:
+  #   - failed:     scored ran and did not meet the precision/recall floor (or errored).
+  #   - historical: scored ran and passed, but --from-cache is a RESCORE of a
+  #                 previously cached fixture (score.py's own freshness_label calls
+  #                 this "historical_cache_rescore") -- not a fresh, provenance-bound
+  #                 run (P0.4/score_provenance.py). Nothing in this job today
+  #                 produces a ScoreProvenance record, so a "fresh" status is never
+  #                 claimed here even on success -- that would overclaim.
+  #   - not_run:    scored was skipped or cancelled -- no runner/label attached this
+  #                 trigger. This is the status an unavailable runner gets; it is
+  #                 NEVER read as passing.
+  # test_no_orphan_test_files.py's tripwire is unaffected by this job -- it stays
+  # wired into the full-suite discovery the `full` tier runs on every push.
+  scored-status:
+    name: Scored-tier provenance status
+    needs: [scored]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report a distinct, honest status (never let "not run" read as "passed")
+        shell: bash
+        run: |
+          case "${{ needs.scored.result }}" in
+            success)
+              STATUS="historical"
+              DETAIL="scored tier ran and met its floors -- a --from-cache rescore, not a fresh provenance-bound run" ;;
+            failure)
+              STATUS="failed"
+              DETAIL="scored tier ran; the precision/recall floor was not met, or it errored" ;;
+            skipped)
+              STATUS="not_run"
+              DETAIL="scored tier did not run this trigger (no self-hosted GPU runner / run-scored label)" ;;
+            cancelled)
+              STATUS="not_run"
+              DETAIL="scored tier was cancelled before completing" ;;
+            *)
+              STATUS="not_run"
+              DETAIL="unrecognized scored-tier result: ${{ needs.scored.result }}" ;;
+          esac
+          echo "### Scored-tier status: **$STATUS**" >> "$GITHUB_STEP_SUMMARY"
+          echo "$DETAIL" >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$STATUS ($DETAIL)"
+          if [ "$STATUS" = "failed" ]; then
+            exit 1
+          fi

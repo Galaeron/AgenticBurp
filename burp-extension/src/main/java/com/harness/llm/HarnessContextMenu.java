@@ -166,6 +166,7 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
         private final java.util.function.BooleanSupplier attemptRediscoverySupplier;
         private java.util.function.IntSupplier analysisTimeoutSupplier = () -> 600;
         private ValidationExecutor validationExecutor;
+        private final AnalysisPool pool = new AnalysisPool();
 
         public AnalysisRunner(MontoyaApi api, HarnessClient client,
                                com.harness.llm.ui.AnalysisTracker analysisTracker,
@@ -190,6 +191,11 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
 
         public void setValidationExecutor(ValidationExecutor executor) {
             this.validationExecutor = executor;
+        }
+
+        /** Stops the queued and waiting analyses; called when Burp unloads the extension. */
+        public void shutdown() {
+            pool.shutdown();
         }
 
         public java.util.List<String> availableAgents() {
@@ -324,8 +330,8 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
                 analysisTracker.startAnalysis(label, requestId, Math.max(1, forceAgents.size()));
             }
 
-            // Network call off the Swing/Burp event thread.
-            new SwingWorker<Object, Void>() {
+            // Network call off the Swing/Burp event thread, on the extension's own threads.
+            pool.execute(new SwingWorker<Object, Void>() {
                 String error;
 
                 @Override
@@ -378,7 +384,7 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
                         onFailure.accept(label, e.getMessage());
                     }
                 }
-            }.execute();
+            });
         }
 
         /** The plain HTTP exchange the harness reads for a Burp request/response. */

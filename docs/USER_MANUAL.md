@@ -63,12 +63,14 @@ ollama:
   that would use one in any model slot is refused before its first call (HTTP 409 on
   `/analyze` and `/engagement/{host}/investigate`) and a direct call to one is refused
   unsent. `/health/details` shows the state under `model_egress`.
-- **`ollama.rate_limit`** is one token bucket shared by every model call in the
-  process. Shipped: `enabled: true`, `burst_calls: 10`, `calls_per_minute: 10`,
-  `max_wait_seconds: 300`. Up to `burst_calls` calls start back to back, then
-  `calls_per_minute`; a call that is not admitted within `max_wait_seconds` fails
-  unsent (it is not retried and does not trip the circuit breaker). On a slow local
-  model it rarely binds. Raising it or setting `enabled: false` loosens a
+- **`ollama.rate_limit`** is one token bucket shared by every call to a remote or cloud
+  model in the process. Shipped: `enabled: true`, `burst_calls: 10`, `calls_per_minute: 10`,
+  `max_wait_seconds: 300`, `local_models: false`. Up to `burst_calls` calls start back
+  to back, then `calls_per_minute`; a call that is not admitted within
+  `max_wait_seconds` fails unsent (it is not retried and does not trip the circuit
+  breaker). A model on this machine (a `localhost` or loopback `base_url`, not a
+  `-cloud` tag) is not paced; set `local_models: true` if that port forwards to a
+  remote or paid model. Raising the limit or setting `enabled: false` loosens a
   safeguard, so do it in `config.local.yaml`. The run manifest records the values
   in force and the waits under `model_rate_limit`.
 

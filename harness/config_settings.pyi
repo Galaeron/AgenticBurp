@@ -309,6 +309,7 @@ class OllamaRateLimitSettings(BaseModel):
     burst_calls: int
     calls_per_minute: int
     max_wait_seconds: int
+    local_models: bool
 
 
 class OllamaRecordSettings(BaseModel):
