@@ -18,6 +18,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - A finished run's result, and `resume_job_id`, stay available for 7 days (was 15 minutes), for the 50 newest
   runs. `DELETE /engagement/{host}/evidence` removes the host's finished runs too (`investigation_jobs`).
 - Cancelling a run cancels its task before the tool-process scan, so a run just started takes no further step.
+- Linux: a tool stopped by a run's cancel or an emergency stop is reported as cancelled, so its container is
+  removed. Most were reported as a normal exit, which could leave a `docker run` scanning after the cancel.
 - A model on this machine is no longer paced (`ollama.rate_limit.local_models: false`). Remote and cloud models
   are, as before. Set it to `true` when a loopback port forwards to a remote or paid model.
 - `server.allowed_hosts` entries that match nothing (`*.shop.test`, `https://shop.test`, `10.0.0.0/24`), and

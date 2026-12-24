@@ -283,7 +283,9 @@ class BrokerFaultInjectionTests(_BrokerFixture, unittest.TestCase):
             self.assert_cancel_cleaned(box)
 
     def test_no_tree_cleanup_on_timeout_is_detected(self):
-        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
+        # Linux: the launch tag is a second cleanup (kill_tagged), so it goes too.
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()), \
+                patch.object(tool_runner, "kill_tagged", return_value=0):
             box = self.timeout_run(tool_runner.ToolBroker(image=_IMAGE, timeout=2))
         with self.assertRaises(AssertionError):
             self.assert_timeout_cleaned(box)
