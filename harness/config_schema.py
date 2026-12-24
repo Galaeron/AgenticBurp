@@ -200,10 +200,6 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
             "live validators will fail closed (W-17), so nothing will be confirmed. "
             "Declare the target scope."
         )
-    # An entry the scope check cannot match authorizes nothing, so the target it
-    # was meant to name is refused as out of scope.
-    from harness.scope_lock import scope_problems
-    warnings.extend(f"server.allowed_hosts: {problem}." for problem in scope_problems(model.server.allowed_hosts))
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
     from harness import engagement_terms
@@ -215,6 +211,10 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
     from harness import protected_routes
     for problem in protected_routes.config_problems(cfg):
         warnings.append(f"{problem}; a malformed entry declares no route protected.")
+    # An entry the scope check cannot match authorizes nothing, so the target it
+    # was meant to name is refused as out of scope.
+    from harness.scope_lock import scope_problems
+    warnings.extend(f"server.allowed_hosts: {problem}." for problem in scope_problems(model.server.allowed_hosts))
 
     result = ConfigValidationResult(ok=(not errors), errors=errors, warnings=warnings)
     if strict and errors:
