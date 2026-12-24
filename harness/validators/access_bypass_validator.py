@@ -209,7 +209,8 @@ class AccessBypassValidator(Validator):
         if not self.duplicate_parameters:
             return []
         context = getattr(self.run_context, "experiment_context", None) or {}
-        return duplicated_parameters(exchange, context.get("captured") or [])
+        return duplicated_parameters(exchange, [c if isinstance(c, HttpExchange) else HttpExchange(**c)
+                                                for c in context.get("captured") or []])
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.crawler import _DESTRUCTIVE_NAVIGATION

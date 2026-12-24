@@ -235,6 +235,8 @@ SPECS: dict[str, _Spec] = {
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
+    # An instruction inside quoted text, asked for with a harmless marker. POSTs.
+    "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", _scoped(10.0)),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -274,7 +276,8 @@ CONFIGURED = object()
 # Legs that are registered only on an explicit opt-in (validators.<name>.enabled: true).
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
-    "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock"})
+    "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
+    "prompt_canary"})
 
 
 def validator_class(name: str):

@@ -1405,6 +1405,9 @@ validators:
     totp_step: 30
     totp_margin_seconds: 5.0
     read_path: ""
+  # Optional, no section is shipped: `prompt_canary: {enabled: true}` resends a captured POST
+  # to an assistant with a quoted note that asks for a harmless marker, three times
+  # (allow_mutating_replay, mutating_ceiling_by_check: {prompt_canary: 3}). It only observes.
   # Unenforced optimistic locking (AV-BUSL-LOCK-01, CWE-362): on a captured PUT/PATCH of one
   # object that carries If-Match or a version field (version, lock_version, revision, _rev,
   # updatedAt), a positive control with the current version, a write with the stale one,

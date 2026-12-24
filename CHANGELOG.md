@@ -31,12 +31,15 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - `reporting.passive_hygiene` (off): informational notes on captured answers: missing browser protection headers, a
   signed-in answer without `no-store`, a token in the URL, `http://` forms and content on https pages. Never confirmed.
 
-### New options of existing checks (all off)
+### New options of existing checks, and one new check (all off)
 
 - `validators.access_bypass.older_api_versions`: a denied GET is also tried under lower version numbers (`/v1/` for a
   denied `/v2/`). Confirmed only when an allowed identity reads the same content and a made-up path does not.
 - `validators.access_bypass.duplicate_parameters`: a refused query value is also sent beside a value the run saw the
   same user read (`?account=own&account=refused`, both orders), under the same confirmation rule.
+- `validators.prompt_canary` (new): resends a captured POST to an assistant with a quoted note that asks for a harmless
+  marker. An assistant that obeys the note is an observation, never a confirmation. It needs `allow_mutating_replay`
+  and a write limit of 3.
 - `validators.csrf.other_session_token`: when a form refuses a missing token, a made-up one and then one given to another
   user are tried in the captured session. An accepted one is an observation, never a confirmed CSRF. It needs
   `allow_mutating_replay` and a write limit of 3.

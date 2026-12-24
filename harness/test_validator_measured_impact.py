@@ -86,6 +86,7 @@ NOT_MEASURED = {
     "jndi_injection_validator": _ONE_PROBE,
     "one_time_credential_validator": _ONE_PROBE,
     "optimistic_lock_validator": _ONE_PROBE,
+    "prompt_canary_validator": _NEVER,
     "prototype_pollution_validator": _FIRST_HIT,
     "query_injection_validator": _FIRST_HIT,
     "saml_signature_validator": _FIRST_HIT,
