@@ -64,8 +64,14 @@ jobs:
           python -m playwright install chromium
       - name: Clean this run's evidence dir (fresh, run-bound)
         run: python -c "import shutil; shutil.rmtree('harness/.coverage_runs', ignore_errors=True)"
-      - name: Full unit suite (writes this run's coverage evidence)
+      # Every harness test module either way. In parallel, one process per module, except
+      # nightly: one process for all of them shows state a module leaves for the next.
+      - name: Full unit suite, one process (nightly; writes this run's coverage evidence)
+        if: ${{ github.event_name == 'schedule' }}
         run: python -m unittest discover -t . -s harness -p "test_*.py"
+      - name: Full unit suite, in parallel (writes this run's coverage evidence)
+        if: ${{ github.event_name != 'schedule' }}
+        run: python -m harness.suite unit
       - name: No test wrote the real store or run folder (real runs only)
         if: ${{ !cancelled() }}
         run: python -m harness.suite --real-state-empty
