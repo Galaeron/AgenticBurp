@@ -412,12 +412,13 @@ def _host_finding_rows(host: str, engagement_id: str, captured_principal: str | 
                       f.oracle_verified, f.verification_state, f.oracle_capsule_id,
                       f.exchange_id, f.run_id, f.captured_principal_id,
                       p.validator, p.workflow_state_id, i.policy_fingerprint, es.evidence_source,
-                      p.observed_result
+                      p.observed_result, pa.assessment_json
                FROM findings f
                LEFT JOIN finding_suppressions s ON s.fingerprint = f.fingerprint
                LEFT JOIN proof_records p ON p.proof_id = f.proof_id AND f.proof_id != ''
                LEFT JOIN proof_identity i ON i.proof_id = p.proof_id AND i.identity_version = ?
                LEFT JOIN proof_evidence_source es ON es.proof_id = p.proof_id
+               LEFT JOIN proof_assessment pa ON pa.proof_id = p.proof_id
                LEFT JOIN finding_inputs fi ON fi.fingerprint = f.fingerprint AND fi.case_id = f.case_id
                WHERE f.host = ? AND f.engagement_id = ?
                  AND (? IS NULL OR f.captured_principal_id = ?)
@@ -437,7 +438,9 @@ def _host_finding_record(row, engagement_id: str) -> dict:
     (u, vc, sev, conf, s, ev, st, oc, basis, confirmed, agent, fp,
      finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
      oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
-     validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result) = row
+     validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result,
+     assessment_json) = row
+    impact = _impact_facts(assessment_json)
     return {
         "url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
         "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
@@ -477,7 +480,22 @@ def _host_finding_record(row, engagement_id: str) -> dict:
         **({"evidence_source": evidence_source} if evidence_source else {}),
         # What the linked proof observed (secret shapes masked), so issues.header_policy
         # can key a header-policy row on the policy its proof recorded. '' when unlinked.
-        "proof_observed_result": security.sanitize_text(observed_result or "")}
+        "proof_observed_result": security.sanitize_text(observed_result or ""),
+        # Owner answer 2026-12-02 (q42): the linked proof's structured impact facts
+        # (report-time CVSS reads them before the wording), only when it recorded some.
+        **({"proof_impact_facts": impact} if impact is not None else {})}
+
+
+def _impact_facts(assessment_json: str | None) -> dict | None:
+    """The linked proof's structured impact facts (ProofRecord.impact_facts, stored in
+    its proof_assessment object); None when it recorded none or the row does not parse."""
+    import json
+    try:
+        value = json.loads(assessment_json) if assessment_json else None
+    except ValueError:
+        return None
+    facts = value.get("impact_facts") if isinstance(value, dict) else None
+    return dict(facts) if isinstance(facts, dict) else None
 
 
 def _resolve_confirmation_proofs(results: list[dict]) -> None:

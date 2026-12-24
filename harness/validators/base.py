@@ -119,6 +119,14 @@ class ValidationResult:
     # ledger reports it as "not tested because of a guardrail", never a negative.
     # None: not a guardrail refusal (or the leg did not say). Build with guardrails.skip.
     guardrail: dict | None = None
+    # Owner answer 2026-12-02 (q42): the impact this verdict proved, as structured facts
+    # severity calibration reads before the summary wording (cvss_profiles.proof_facts).
+    # Keys, all optional: records (int, other-owner records read), field_classes (list
+    # of str, sensitive field classes exposed), token_leak, data_read,
+    # boolean_differential, code_execution (bool). None: the leg recorded none, so the
+    # wording decides. Copied onto the ProofRecord. Report metadata only: no verdict,
+    # gate or budget reads it.
+    impact_facts: dict | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "confirmed", status_confirms(self.status))
@@ -214,6 +222,9 @@ def _assessment_kwargs(result, target_url: str) -> dict:
     foreign = tuple(getattr(result, "foreign_object_ids", ()) or ())
     if foreign:
         out["foreign_object_ids"] = foreign
+    facts = getattr(result, "impact_facts", None)
+    if isinstance(facts, dict):
+        out["impact_facts"] = dict(facts)
     if target_url:
         out["target_url"] = target_url
     return out

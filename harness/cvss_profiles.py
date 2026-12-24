@@ -235,8 +235,10 @@ FACTS: tuple[Fact, ...] = (
     Fact("sql_query_output", "the injected query's output came back as data",
          r"a fresh marker in UNION column \d+ of \d+ came back as a column value",
          c="H", impact=True),
-    Fact("sql_boolean_differential", "a boolean differential only (no data read)",
-         r"^Boolean-differential probe confirmed SQL injection", c="L", i="L"),
+    # Owner answer 2026-12-02 (q38): a proven boolean differential (held control: the
+    # false predicate) is an impact fact -- blind extraction is possible -- so C:H.
+    Fact("sql_boolean_differential", "a boolean differential (blind extraction is possible)",
+         r"^Boolean-differential probe confirmed SQL injection", c="H", i="L", impact=True),
     Fact("arbitrary_file_read", "an arbitrary server file was read",
          r"^(?:Path traversal confirmed: .* read an arbitrary file|XXE confirmed \(in-band\))",
          c="H", impact=True),
@@ -404,13 +406,57 @@ def fact_label(name: str) -> str:
     return fact.label if fact else name
 
 
+# Owner answer 2026-12-02 (q42): the facts a leg's structured `impact_facts` decide
+# (ValidationResult.impact_facts, persisted as the row's `proof_impact_facts`). When the
+# row carries a dict, these come from it alone and their wording is not read; every
+# other fact (labels, crossings, caps) still comes from the wording.
+STRUCTURED_FACTS = frozenset({
+    "os_command_executed", "code_executed", "template_evaluated", "sql_query_output",
+    "sql_boolean_differential", "arbitrary_file_read", "records_read",
+    "query_other_owner_records", "sensitive_field", "redirect_token_leak"})
+_MANY_RECORDS = 10   # records_read / query_other_owner_records: min_count
+
+
+def structured_facts(impact: dict, *, validator: str = "", cls: str = "") -> tuple[str, ...]:
+    """The FACTS names a leg's structured impact facts stand for. The key names what was
+    proved; the leg (or class) names which template fact it is, so the facts equal the
+    ones the leg's own wording gives (test_impact_facts pins it)."""
+    leg = f"{validator} {cls}"
+    found = []
+    if impact.get("code_execution") is True:
+        found.append("code_executed" if "deserializ" in leg else
+                     "template_evaluated" if "ssti" in leg else "os_command_executed")
+    if impact.get("data_read") is True:
+        found.append("sql_query_output" if ("sqlmap" in leg or "sqli" in leg)
+                     else "arbitrary_file_read")
+    if impact.get("boolean_differential") is True:
+        found.append("sql_boolean_differential")
+    records = impact.get("records")
+    if isinstance(records, int) and not isinstance(records, bool) and records >= _MANY_RECORDS:
+        found.append("query_other_owner_records" if "query_injection" in leg
+                     else "records_read")
+    if impact.get("field_classes"):
+        found.append("sensitive_field")
+    if impact.get("token_leak") is True:
+        found.append("redirect_token_leak")
+    return tuple(found)
+
+
 def proof_facts(row: dict) -> tuple[str, ...]:
-    """The facts the confirming leg recorded for `row`: its result template phrases
+    """The facts the confirming leg recorded for `row`: its structured impact facts
+    (`proof_impact_facts`) first, then its result template phrases
     (`proof_observed_result`) and its name (`validator`). Never the model's text."""
     observed = row.get("proof_observed_result") or ""
     validator = row.get("validator") or ""
+    impact = row.get("proof_impact_facts")
+    structured = (structured_facts(impact, validator=validator, cls=harness_class(row))
+                  if isinstance(impact, dict) else None)
     found = []
     for fact in FACTS:
+        if structured is not None and fact.name in STRUCTURED_FACTS:
+            if fact.name in structured:
+                found.append(fact.name)
+            continue
         hit = validator in fact.validators if fact.validators and validator else False
         if not hit and fact.name in _COMPILED and observed:
             match = _COMPILED[fact.name].search(observed)

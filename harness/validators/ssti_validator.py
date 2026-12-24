@@ -409,7 +409,8 @@ class SstiValidator(Validator):
             summary=f"SSTI confirmed: a template expression in the {loc} parameter {param!r} "
                     f"was evaluated server-side.",
             evidence=f"Injected `{payload}`; the response contained the evaluated product "
-                     f"`{evaluated}` (not the literal `{_EXPR}`), proving template evaluation."
+                     f"`{evaluated}` (not the literal `{_EXPR}`), proving template evaluation.",
+            impact_facts={"code_execution": True},
         ).with_artifacts(baseline=proof_baseline, attack=outcome, controls=[proof_control]))
 
     async def _ssti_stored(self, run: _SstiRun, loc: str, param: str) -> ValidationResult | None:
@@ -434,7 +435,8 @@ class SstiValidator(Validator):
                              "was evaluated on a separate rendered page."),
                     evidence=(f"Baseline `{read_url}` lacked `{_PRODUCT}`; after saving "
                               f"`{_EXPR}`, the rendered page contained `{_PRODUCT}`. "
-                              f"{replayed}")
+                              f"{replayed}"),
+                    impact_facts={"code_execution": True},
                 # Ticket 6: the original setting replayed (baseline), the
                 # page after the plant (attack), the page before it (control).
                 ).with_artifacts(baseline=run.restores[-1] if restore and restore[0] else None,

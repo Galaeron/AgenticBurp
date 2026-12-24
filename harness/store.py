@@ -81,7 +81,7 @@ from harness.store_findings import (
     prior_findings_summary, all_host_findings, _resolve_confirmation_proofs, suppress_finding,
     unsuppress_finding, is_suppressed, list_suppressions, record_issue_merge, remove_issue_merge,
     all_issue_merges, _ProofBinding, _proof_check_class, _proof_binding, _proof_candidate_rows,
-    _proof_accepts, _bind_proof_rows, _host_finding_rows, _host_finding_record,
+    _proof_accepts, _bind_proof_rows, _host_finding_rows, _host_finding_record, _impact_facts,
 )
 from harness.store_observations import (
     _OBSERVATION_FACTS_MAX_BYTES, _OBSERVATION_EVIDENCE_MAX_BYTES, _OBSERVATION_KEYS_MAX,

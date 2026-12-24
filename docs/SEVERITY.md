@@ -21,7 +21,7 @@ calibration rubric and where its results are shown). Tests: `harness/test_cvss.p
 | Class | `categories.finding_class` of the stored label, which is the reading `issues.issue_class` groups on |
 | Confirming leg | `validator` of the linked proof record |
 | Principal | `principal_id` of the proof's case |
-| Impact facts | Phrases of the leg's own result template in `proof_observed_result`, the validator summary stored on the proof |
+| Impact facts | The leg's structured `impact_facts` (`proof_impact_facts` on the row), read first; else phrases of the leg's own result template in `proof_observed_result`, the validator summary stored on the proof |
 | Method | The method of the captured request |
 
 ## Basis
@@ -183,6 +183,26 @@ it proved:
 Each fact below is a phrase of a leg's own result template. Facts marked *impact* let a
 finding stay High or Critical.
 
+**Structured impact facts (owner answer 2026-12-02).** A leg may record what it proved as
+`ValidationResult.impact_facts`, which the proof stores beside the record (table
+`proof_impact_facts`) and the findings row carries as `proof_impact_facts`. When a row
+carries them, these facts come from them alone and their wording is not read
+(`cvss_profiles.STRUCTURED_FACTS`); every other fact still comes from the wording.
+
+| Key | Fact |
+|---|---|
+| `code_execution` | `os_command_executed`, `code_executed` (deserialization leg) or `template_evaluated` (SSTI leg) |
+| `data_read` | `sql_query_output` (sqlmap leg or sqli class), else `arbitrary_file_read` |
+| `boolean_differential` | `sql_boolean_differential` |
+| `records` (10 or more) | `query_other_owner_records` (query-injection leg), else `records_read` |
+| `field_classes` (non-empty) | `sensitive_field` |
+| `token_leak` | `redirect_token_leak` |
+
+The command-injection, deserialization, SSTI, sqlmap (boolean probe, UNION probe and a
+reproduced sqlmap point), in-band injection (a SQL boolean differential), path-traversal,
+in-band XXE, query-injection, exposure-oracle and authz_reads expansion legs record them. `harness/test_impact_facts.py` pins that, for each
+of their fixtures, the structured facts equal the wording-derived ones.
+
 | Fact | Matches | Effect |
 |---|---|---|
 | `os_command_executed` | `OS command injection confirmed` | H/H/H, *impact* |
@@ -190,7 +210,7 @@ finding stay High or Critical.
 | `template_evaluated` | `SSTI confirmed` or `Stored SSTI confirmed` | H/H/H, *impact* |
 | `jndi_lookup` | `JNDI lookup injection ... confirmed` | C:L/I:L. A callback is not code execution |
 | `sql_query_output` | a UNION column marker returned as data | C:H, *impact* |
-| `sql_boolean_differential` | boolean differential | C:L/I:L |
+| `sql_boolean_differential` | boolean differential (the leg's own probe, its false predicate the held control) | C:H/I:L, *impact*: blind extraction is possible (owner answer 2026-12-02), so it stays High |
 | `arbitrary_file_read` | the path traversal or in-band XXE file read | C:H, *impact* |
 | `xxe_external_fetch` | XXE out-of-band fetch | C:L |
 | `ssrf_other_host` | `SSRF confirmed: the server fetched ...` | C:L, S:C |

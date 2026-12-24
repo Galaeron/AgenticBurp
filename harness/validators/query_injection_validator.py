@@ -487,8 +487,8 @@ class QueryInjectionValidator(Validator):
                 f"{', '.join(confirmed['broadened'])}. {cwe}.")
             result = self._result("confirmed", summary, cls=cls, raw=raw, evidence=evidence,
                                   confidence=0.9, tested=tested)
-            return result.with_artifacts(baseline=b["_out"], attack=t["_out"],
-                                         controls=(f["_out"], w["_out"]))
+            return _owner_impact(result, owners).with_artifacts(
+                baseline=b["_out"], attack=t["_out"], controls=(f["_out"], w["_out"]))
         open_inputs = [v for v in verdicts if v["verdict"] in ("unavailable", "incomplete")]
         decided = [v for v in verdicts if v["verdict"] in ("negative", "refuted", "lead")]
         lines = "; ".join(f"{v['location']} {v['parameter']!r}: {v['verdict']}"
@@ -521,3 +521,12 @@ class QueryInjectionValidator(Validator):
             f"(the values stayed data for the families tried; not a proof of safety).{note}",
             raw=raw, control=coverage or (PARTIAL_COVERAGE if open_inputs else ""),
             limitation=lines if open_inputs else "", tested=tested)
+
+
+def _owner_impact(result, owners):
+    """The structured impact of a confirmation (ValidationResult.impact_facts): the count
+    of added records the operator's ownership declaration gives to another owner. With no
+    declaration the leg claims no record count. Returns `result`."""
+    if owners is not None:
+        result.impact_facts = {"records": owners["count"]}
+    return result

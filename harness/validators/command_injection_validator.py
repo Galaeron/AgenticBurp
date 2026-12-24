@@ -269,6 +269,7 @@ class CommandInjectionValidator(Validator):
                      f"into {param!r}; "
                      "the response contained the unique command-output marker.",
             tested_parameters=tested_inputs(run.finding, run.targets),
+            impact_facts={"code_execution": True},
         ).with_artifacts(**proof)
 
     async def _cmdi_step_out_of_band(self, run: _CmdiRun, collab) -> ValidationResult:
@@ -290,6 +291,7 @@ class CommandInjectionValidator(Validator):
                 evidence=f"Injected a metacharacter-prefixed fetch (`{tmpl.format(u='<collaborator>')}`) "
                          f"into {param!r}; the target ran it and called back out-of-band (blind-safe).",
                 tested_parameters=tested_inputs(finding, targets),
+                impact_facts={"code_execution": True},
             ).with_artifacts(**proof)
         if run.unsent:
             return self._cmdi_incomplete(run)
