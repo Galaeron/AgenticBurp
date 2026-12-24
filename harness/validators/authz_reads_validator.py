@@ -13,7 +13,8 @@ never from a model. When neither knows B's id (owner answer 15, 2026-12-02) the 
 sends ONE GET as B to B's own self-scoped read (the capture when it is one, else B's
 session probe, else a captured self-read of the origin), through the run transport,
 and binds B's account from that answer by self_ownership's rule; once per identity
-per run. Without a B, or when that read cannot be found, is refused or names no
+per run. The owner-filter check learns A's own id the same way when it is unknown
+(2026-12-24, 5); an answer that names B's account is refused. Without a B, or when that read cannot be found, is refused or names no
 account (or A's), the header and owner-filter checks are unavailable, never negative.
 
 1. Header identity trust (CWE-290; A's own self-scoped read). A gateway that sets
@@ -416,15 +417,8 @@ class AuthzReadsValidator(Validator):
         or (None, why not). Remembered per identity for the run, sent at most once."""
         from harness.run_context import is_identity_credential_header
         from harness.path_keys import is_self_read
-        from harness.self_ownership import _find, response_account_keys
-        run = self.run_context
-        table = getattr(run, "_authz_reads_learned", None)
-        if table is None:
-            table = {}
-            try:
-                run._authz_reads_learned = table
-            except Exception:  # boundary: a run view that keeps no attribute learns nothing across calls
-                pass
+        from harness.self_ownership import response_account_keys
+        run, table = self.run_context, self._learned()
         a_keys = set()
         if a is not None:
             a_keys = self._keys_of(a, account_ids(run, a.principal_id, a.name, self.settings))
@@ -444,22 +438,61 @@ class AuthzReadsValidator(Validator):
             if not url or not creds:
                 notes.append(f"no self-scoped read of {name} is known to send")
                 continue
-            out = await self._send(url, creds, bound=True)
-            table[session.principal_id] = None
-            where = f"GET {urlsplit(url).path}"
-            if out is None:
-                return None, f"{name}'s own {where} was not sent"
-            if not self._ok(out):
-                return None, f"{name}'s own {where} was refused (HTTP {out.status})"
-            keys = set(response_account_keys(out.body))
-            uid = _find(_json(out.body), ("id",))
-            if not keys or not uid:
-                return None, f"{name}'s own {where} names no account id"
-            if keys & a_keys:
-                return None, f"{name}'s own {where} answered with A's account"
-            table[session.principal_id] = ([str(uid)], frozenset(keys))
-            return (session, [str(uid)]), ""
+            ids, why = await self._read_own_account(table, session, name, url, creds, a_keys, "A's")
+            return ((session, ids), "") if ids else (None, why)
         return None, "; ".join(notes)
+
+    async def _read_own_account(self, table, session, name, url, creds, other_keys, other):
+        """([account id], "") from one GET as `session` to its own self-read, remembered in
+        `table`, else ([], why not). An answer naming the `other` identity's account is refused."""
+        from harness.self_ownership import _find, response_account_keys
+        out = await self._send(url, creds, bound=True)
+        table[session.principal_id] = None
+        where = f"GET {urlsplit(url).path}"
+        if out is None:
+            return [], f"{name}'s own {where} was not sent"
+        if not self._ok(out):
+            return [], f"{name}'s own {where} was refused (HTTP {out.status})"
+        keys = set(response_account_keys(out.body))
+        uid = _find(_json(out.body), ("id",))
+        if not keys or not uid:
+            return [], f"{name}'s own {where} names no account id"
+        if keys & other_keys:
+            return [], f"{name}'s own {where} answered with {other} account"
+        table[session.principal_id] = ([str(uid)], frozenset(keys))
+        return [str(uid)], ""
+
+    def _learned(self) -> dict:
+        """The run's identity -> learned account table (one read per identity and run)."""
+        run = self.run_context
+        table = getattr(run, "_authz_reads_learned", None)
+        if table is None:
+            table = {}
+            try:
+                run._authz_reads_learned = table
+            except Exception:  # boundary: a run view that keeps no attribute learns nothing across calls
+                pass
+        return table
+
+    async def _learn_a(self, exchange, a, a_creds, b):
+        """(A's account ids, ""), declared, observed, or learned as B's are (owner answer
+        2026-12-24, 5); ([], why) when none is known."""
+        known = account_ids(self.run_context, a.principal_id if a else "", a.name if a else "",
+                            self.settings)
+        if known:
+            return known, ""
+        if a is None:
+            return [], "the capture's credential belongs to no run identity"
+        table, name = self._learned(), a.name or a.principal_id
+        if a.principal_id in table:
+            hit = table[a.principal_id]
+            return ((list(hit[0]), "") if hit and hit[0] else
+                    ([], f"{name}'s own self-scoped read already failed in this run"))
+        url = self._self_read_url(exchange, a)
+        if not url:
+            return [], f"no self-scoped read of {name} is known to send"
+        return await self._read_own_account(table, a, name, url, a_creds,
+                                            self._keys_of(b[0], b[1]), "B's")
 
     def _finish(self, exchange, lines, found, baseline=None) -> ValidationResult:
         result = self._finish_result(exchange, lines, found, baseline)
@@ -614,11 +647,10 @@ class AuthzReadsValidator(Validator):
         recs = g.records(baseline.body)
         if recs is None:
             return None, "not applicable: A's read is not a JSON collection of records"
-        a_ids = account_ids(self.run_context, a.principal_id if a else "", a.name if a else "",
-                            self.settings)
+        a_ids, why = await self._learn_a(exchange, a, a_creds, b)
         if not a_ids:
             return None, ("unavailable: A's own account id is not known (needed for the "
-                          "own-id control)")
+                          f"own-id control): {why}")
         base_ids = {g.identity(r) for r in recs}
         parts = urlsplit(exchange.url)
         base = urlunsplit((parts.scheme, parts.netloc, (parts.path or "/").rstrip("/"), "", ""))

@@ -487,7 +487,7 @@ class QueryInjectionValidator(Validator):
                 f"{', '.join(confirmed['broadened'])}. {cwe}.")
             result = self._result("confirmed", summary, cls=cls, raw=raw, evidence=evidence,
                                   confidence=0.9, tested=tested)
-            return _owner_impact(result, owners).with_artifacts(
+            return _impact(result, cls, owners).with_artifacts(
                 baseline=b["_out"], attack=t["_out"], controls=(f["_out"], w["_out"]))
         open_inputs = [v for v in verdicts if v["verdict"] in ("unavailable", "incomplete")]
         decided = [v for v in verdicts if v["verdict"] in ("negative", "refuted", "lead")]
@@ -523,10 +523,15 @@ class QueryInjectionValidator(Validator):
             limitation=lines if open_inputs else "", tested=tested)
 
 
-def _owner_impact(result, owners):
+def _impact(result, cls, owners):
     """The structured impact of a confirmation (ValidationResult.impact_facts): the count
-    of added records the operator's ownership declaration gives to another owner. With no
-    declaration the leg claims no record count. Returns `result`."""
-    if owners is not None:
-        result.impact_facts = {"records": owners["count"]}
+    of added records the operator's ownership declaration gives to another owner (with no
+    declaration the leg claims no record count), and for LDAP and XPath the true/false
+    differential itself (owner answer 2026-12-24, 14), held by the false cell and the
+    syntax-inert twin. The generic families claim only the count. Returns `result`."""
+    facts = {} if owners is None else {"records": owners["count"]}
+    if cls in (g.LDAP_CLASS, g.XPATH_CLASS):
+        facts["boolean_differential"] = True
+    if facts:
+        result.impact_facts = facts
     return result

@@ -89,6 +89,16 @@ def _anonymous_denial(status: int, body: str, location: str) -> str:
     return ""
 
 
+def _reads_only(exchange: HttpExchange) -> bool:
+    """Whether WSTG-SESS-04 can test this capture with GETs alone (owner answer 2026-12-24,
+    9): a captured GET/HEAD whose own URL carries the id. A captured login is replayed (a
+    write), and a GET that logs out or resets something is not a read."""
+    from harness.crawler import _DESTRUCTIVE_NAVIGATION
+    path = urlsplit(exchange.url or "").path.split(";", 1)[0]
+    return ((exchange.method or "GET").upper() in ("GET", "HEAD")
+            and not _DESTRUCTIVE_NAVIGATION.search(path) and not _LOGOUT_PATH.search(path))
+
+
 def _parse_body(exchange: HttpExchange):
     """(fields, kind) where kind is 'json' or 'form'; fields is a mutable dict."""
     body = exchange.request_body or ""

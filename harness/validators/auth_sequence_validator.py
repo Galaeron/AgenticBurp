@@ -41,7 +41,8 @@ oracle, dispatched by the finding's class:
 
 Credentials/usernames come from the captured request itself (a login/register
 body), so no tester input is needed. All sends route through the safety gate and,
-being POSTs, need validators.allow_mutating_replay. Precision is preserved with
+being POSTs, need validators.allow_mutating_replay; the exceptions are session_expiry (it
+sends nothing) and session_id_in_url on a captured GET (GETs only). Precision is preserved with
 matched controls in the fixture (rotating session / policy-enforcing register /
 uniform error message), which this leg leaves un-confirmed.
 
@@ -84,7 +85,7 @@ from .auth_sequence_support import (
     _CREDENTIAL_CHECKS, _encode, _EnumCase, _find_key,
     _identity_identifiers, _is_expiry_class, _is_logout_class, is_recovery_lookup_leg,
     _login_token, _logout_requests, _mask_echo, _MAX_TOKEN_READS, _MfaRun, _MFA_MARKERS, _parse_body, _PASS_KEYS,
-    _PROTECTED_CANDIDATES, _query_identifier, RECOVERY_LOOKUP_SHAPE, _revocation_routes,
+    _PROTECTED_CANDIDATES, _query_identifier, _reads_only, RECOVERY_LOOKUP_SHAPE, _revocation_routes,
     _self_read_urls, _SESSION_COOKIE_RE, _session_cookies, _session_jwts, _shows_account,
     _token_carriers, _token_denial, _token_identifiers, _token_lifetime, _TOKEN_RESPONSE_HEADERS,
     _USER_KEYS, _WEAK_PASSWORD, _with_query_value,
@@ -146,6 +147,8 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             verdict = _credential_check_readiness(q)
             if verdict is not None:
                 return verdict
+        if q.check_id == "WSTG-SESS-04" and _reads_only(q.exchange):
+            return None   # the id is in the capture: GETs only, no login is replayed
         if q.writes_refused_by_run:
             return Refusal("policy_denied", "mutating_policy_denied",
                            "this procedure needs explicit mutating replay permission")
@@ -229,7 +232,8 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         if checks == ["expiry"]:
             # Decode only: no send, so no mutating-replay permission is needed.
             return self._check_token_expiry(exchange)
-        if not self.run_context.gate.config.allow_mutating_replay:
+        if (not self.run_context.gate.config.allow_mutating_replay
+                and not (checks == ["url_exposure"] and _reads_only(exchange))):
             return self._skip("auth-mechanism probes send POSTs; need validators.allow_mutating_replay",
                               guardrail=guardrails.make("mutating_replay_off", reason="probes send POSTs"))
         if not checks:

@@ -75,10 +75,10 @@ CODES: dict[str, tuple[str, bool, str]] = {
 MUTATING_LEGS = frozenset({
     "write_integrity", "client_trust", "business_flow", "prototype_pollution", "optimistic_lock",
     "uniqueness_race", "identity_drift", "one_time_credential", "saml_signature",
-    "password_change_session", "auth_sequence"})
+    "password_change_session"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
-    "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
+    "auth_sequence", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
     "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
 # Kept equal to the legs' own constants by test_guardrails.

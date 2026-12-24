@@ -518,11 +518,33 @@ class SequenceCapturedRestoreTests(_GateFixture):
         self.assertEqual(len(self.mutating_writes()), 1)
         self.assertNotIn("restore", result.evidence or "")
 
-    async def test_negative_control_switch_off_is_todays_path(self):
+    async def test_switch_off_restores_but_never_retries(self):
+        # Owner answer 2026-12-24 (12): the restore does not depend on encoding parity.
         result = await self.check(parity=False)
         self.assertEqual(result.status, "not_confirmed", result.summary)
-        self.assertEqual(len(self.mutating_writes()), 1)
+        self.assertEqual(len(self.mutating_writes()), 2)      # the attack and its restore
         self.assertEqual(self.other_encoding_writes(), [])
+        self.assertNotIn("encoding_parity", result.evidence)
+        self.assertEqual(self.last_write()[2:], ("json", {"name": "ann", "role": "user"}))
+
+    async def test_a_confirmation_with_the_switch_off_is_restored(self):
+        self.server.modes.add("json_lax")
+        result = await self.check(parity=False, ceiling=2)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertIn("Snapshot restored and verified.", result.summary)
+        self.assertNotIn("LEFT CHANGED", result.summary)
+        self.assertEqual(len(self.mutating_writes()), 2)
+        self.assert_restored()
+
+    async def test_a_confirmation_the_limit_cannot_restore_says_what_it_left(self):
+        # Negative control: one write allowed, so nothing more is sent and nothing is claimed.
+        self.server.modes.add("json_lax")
+        result = await self.check(parity=False, ceiling=1)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(len(self.mutating_writes()), 1)
+        self.assertNotIn("restored", result.summary)
+        self.assertRegex(result.summary, r"LEFT CHANGED: \[.*'role'.*\] on PUT /api/profiles/1 still hold")
+        self.assertIn("the limit is 1", result.summary)
 
     async def test_negative_control_a_post_has_no_restore(self):
         result = await self.check(method="POST")

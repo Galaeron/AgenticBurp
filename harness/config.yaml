@@ -1362,7 +1362,8 @@ validators:
   # pays for one case's writes (its steps and cleanup steps). A skip or switch whose
   # end_state read holds reads it once more before confirming (one extra GET per such case,
   # counted in the run's request budget, not the write ceiling). The block's optional
-  # `impact: {<step>: payment}` scores a confirmed skip of that step I:H. See
+  # `impact: {<step>: payment | refund | privilege}` scores a confirmed skip, repeat or
+  # switch of that step C:L/I:H (7.1). See
   # docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false

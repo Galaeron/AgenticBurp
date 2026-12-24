@@ -21,6 +21,21 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   `path_prefix` is compared with the decoded, resolved path, so another spelling of a denied path is denied.
 - The web page and the Burp tab offer mode `auto` and a run without a capture; the web page lists the sub-agents.
 
+### Owner answers of 2026-12-24
+
+- Workflow misuse: `impact` accepts `payment`, `refund` and `privilege`, for a skipped, repeated or switched step;
+  a confirmation scores 7.1 (C:L/I:H). A skipped payment was 6.5.
+- `sequence` writes the object back after a captured PUT/PATCH privilege test and verifies it, encoding parity on
+  or off. It is a second write, so it needs `mutating_ceiling_by_check.sequence` >= 2 (default limit 1); without it
+  the finding says `LEFT CHANGED`, which fields and why.
+- `authz_reads` learns the capturing user's own account id from one read of its own, as it does for the second user.
+- A session id in the URL of a captured GET is tested without `allow_mutating_replay` (reads only; never a logout link).
+- An LDAP or XPath true/false differential is an impact fact, as SQL's is. The generic query-injection row (AV-QLI-01)
+  is credited to every identity. A GraphQL admin-only field read by a lower-privilege user has its own score fact;
+  that check stays off until a live trial.
+- The issue export, report and SARIF carry the CWE the identity-drift leg proved (CWE-178 or CWE-289).
+- Who a GraphQL list names as an item's owner is shown beside a verdict as information; it decides nothing.
+
 ### Findings, exports and the Burp panel
 
 - A stored finding keeps the severity it had before a gate lowered it (`original_severity`, schema version 5), so

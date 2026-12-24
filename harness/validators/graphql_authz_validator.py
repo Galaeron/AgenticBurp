@@ -503,7 +503,7 @@ class GraphQLAuthzValidator(Validator):
                     f"denied, but ownership of {target.collection} {target.raw_id} is not "
                     f"declared or observed", f"Declare the owner of "
                     f"{self._object_url(target, target.raw_id)} (authz.owners) to decide. "
-                    f"{detail}", None, [], {}), f"lead: {who} matched, ownership unknown"
+                    f"{detail}" + (f" {hint}" if (hint := self._listed_owner(target)) else ""), None, [], {}), f"lead: {who} matched, ownership unknown"
         return None, "held: " + "; ".join(held)
 
     async def _absent(self, target, ctx, a_creds):
@@ -621,6 +621,12 @@ class GraphQLAuthzValidator(Validator):
                 "candidate: " + "; ".join(cands)
         return None, "held: " + "; ".join(held)
 
+    def _listed_owner(self, target) -> str:
+        """Who a GraphQL list answer names as the target's owner (owner answer 2026-12-24, 8):
+        shown beside a verdict, never read by one."""
+        so = getattr(self.run_context, "self_ownership", None)
+        return so.listed_owner(target.collection, target.raw_id) if so is not None and target else ""
+
     def _finish(self, target, lines, found, baseline=None) -> ValidationResult:
         op = self._req.operation()
         where = (f"{'GET' if self._req.transport == 'get' else 'POST'} "
@@ -633,6 +639,8 @@ class GraphQLAuthzValidator(Validator):
             raw["not_sent"] = self._refused[:5]
         if self._binding:
             raw["ownership_binding"] = self._binding
+        if listed := self._listed_owner(target):
+            raw["listed_owner"] = listed
         if found is not None:
             status, summary, evidence, attack, controls, extra = found
             extra = dict(extra)

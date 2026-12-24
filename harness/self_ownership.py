@@ -77,6 +77,7 @@ GRAPHQL_VIEWER_FIELDS = ("me", "viewer", "currentUser")
 _GQL_OWNER_KEYS = ("userId", "ownerId", "authorId", "user_id", "owner_id", "author_id")
 _GQL_OWNER_OBJECTS = ("owner", "user", "author")
 GRAPHQL_ACCOUNT = "id@graphql"
+_LISTED_PER_ANSWER, _LISTED_CAP = 200, 2000   # informational list owners kept
 
 
 def _stem(segment: str) -> str:
@@ -223,6 +224,9 @@ class SelfOwnership:
         self.persist = persist
         self._accounts: dict[str, set] = {}
         self._objects: dict[tuple, tuple] = {}   # (stem, id) -> (_Owner | None, provenance)
+        # (stem, id) -> account id: who a GraphQL LIST answer names as an item's owner.
+        # Informational only (owner answer 2026-12-24, 8): never read by a decision.
+        self._listed: dict[tuple, str] = {}
         self.rejected = 0
         # Agent-classified routes: (origin, method, template) -> verified rule, or
         # None once refused; samples wait in memory only (never logged or persisted).
@@ -303,6 +307,7 @@ class SelfOwnership:
             if not isinstance(sel, gqld.Field):
                 continue
             value = data.get(sel.response_key)
+            self._note_listed(sel.name, value)
             if not isinstance(value, dict):
                 continue
             if sel.name in GRAPHQL_VIEWER_FIELDS and not sel.arguments:
@@ -325,6 +330,33 @@ class SelfOwnership:
                 f"owner field {how} of GraphQL {sel.name} via {method} {path}",
                 route=f"{path.rstrip('/')}/{collection}/{{id}}")
         return recorded
+
+    def _note_listed(self, name: str, value) -> None:
+        """Remember who a list answer (a list, or a connection's nodes/edges) names as each
+        item's owner. A list says what the server showed this caller, not who may read an
+        item, so this owns nothing: `listed_owner` is a hint for a person."""
+        from harness import graphql_document as gqld
+        for item in _graphql_items(value)[:_LISTED_PER_ANSWER]:
+            owner, _how = graphql_owner(item)
+            oid = _scalar(item.get("id"))
+            if not owner or not oid or len(self._listed) >= _LISTED_CAP:
+                continue
+            relay = gqld.decode_relay_id(oid)
+            collection, raw = (relay[0], relay[1]) if relay else (name, oid)
+            if _COLLECTION.match(collection):
+                self._listed[(_stem(collection), raw)] = owner
+
+    def listed_owner(self, collection: str, raw_id: str) -> str:
+        """"" or a sentence naming the owner a GraphQL list answer gave this object:
+        information for a person, never an ownership fact."""
+        owner = self._listed.get((_stem(collection), str(raw_id)))
+        if not owner:
+            return ""
+        who = next((p for p, keys in sorted(self._accounts.items())
+                    if f"{GRAPHQL_ACCOUNT}:{owner}" in keys), "")
+        return (f"Informational: a GraphQL list answer names "
+                f"{f'run identity {who}' if who else f'account {owner}'} as the owner of "
+                f"{collection} {raw_id}; list answers decide nothing.")
 
     def _record_create(self, collection: str, path: str, pointer: str, request_body) -> None:
         key = _stem(collection)
@@ -591,6 +623,15 @@ def graphql_raw_id(value) -> str:
     raw = _scalar(value)
     relay = gqld.decode_relay_id(raw) if raw else None
     return relay[1] if relay else raw
+
+
+def _graphql_items(value) -> list[dict]:
+    """The items of a GraphQL list answer: a list, or a connection's `nodes` / `edges.node`."""
+    if isinstance(value, dict):
+        nodes, edges = value.get("nodes"), value.get("edges")
+        value = nodes if isinstance(nodes, list) else [
+            e.get("node") for e in edges if isinstance(e, dict)] if isinstance(edges, list) else []
+    return [i for i in value if isinstance(i, dict)] if isinstance(value, list) else []
 
 
 def graphql_owner(obj) -> tuple[str, str]:

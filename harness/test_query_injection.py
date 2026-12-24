@@ -629,30 +629,31 @@ class QueryInjectionDispatchTests(_LegBase, unittest.TestCase):   # named for th
         self.assertIsNone(proof.impact_facts)
 
     # -- owner answer 2026-12-02 (q36): caller-independent rows ------------------------
-    def test_ldap_and_xpath_rows_are_caller_independent_as_nosql_is(self):
+    def test_query_language_rows_are_caller_independent_as_nosql_is(self):
         from harness.coverage_model import CHECKS_BY_ID, _CALLER_INDEPENDENT_CHECKS
-        for cid in ("WSTG-INJT-06", "WSTG-INJT-09", "WSTG-INJT-05.6"):
+        for cid in ("WSTG-INJT-06", "WSTG-INJT-09", "WSTG-INJT-05.6", "AV-QLI-01"):
             self.assertIn(cid, _CALLER_INDEPENDENT_CHECKS)
             self.assertTrue(CHECKS_BY_ID[cid].caller_independent, cid)
             self.assertEqual(CHECKS_BY_ID[cid].confirmation,
                              "nosql" if cid.endswith("05.6") else "query_injection")
-        # Negative control: the generic row is not named, so it stays identity-bound.
-        self.assertFalse(CHECKS_BY_ID["AV-QLI-01"].caller_independent)
+        # Negative control: an access-control row is identity-bound.
+        self.assertFalse(CHECKS_BY_ID["WSTG-ATHZ-03"].caller_independent)
 
-    def test_an_identity_without_a_capture_is_credited_for_ldap_and_xpath(self):
+    def test_an_identity_without_a_capture_is_credited_for_the_query_language_rows(self):
         from harness import test_r11_10_identity_credit as credit
         calls = []
         report = credit._drive(calls=calls)
         a, b = credit._rows(report, "userA"), credit._rows(report, "userB")
-        for cid in ("WSTG-INJT-06", "WSTG-INJT-09", "WSTG-INJT-05.6"):
+        for cid in ("WSTG-INJT-06", "WSTG-INJT-09", "WSTG-INJT-05.6", "AV-QLI-01"):
             self.assertEqual(a[cid]["terminal_reason"], "conclusive", cid)
             self.assertEqual(b[cid]["terminal_reason"], "covered_by_identity", cid)
             self.assertEqual(b[cid]["covered_by"], "userA", cid)
             self.assertEqual(b[cid]["fresh_sends"], 0, cid)
         self.assertNotIn(("userB", "WSTG-INJT-06"), calls)
         self.assertNotIn(("userB", "WSTG-INJT-09"), calls)
-        # Negative control: the identity-bound generic row keeps missing_principal.
-        self.assertEqual(b["AV-QLI-01"]["terminal_reason"], "missing_principal")
+        self.assertNotIn(("userB", "AV-QLI-01"), calls)
+        # Negative control: an identity-bound row keeps missing_principal.
+        self.assertEqual(b["WSTG-ATHZ-03"]["terminal_reason"], "missing_principal")
 
 
 class QueryInjectionUnitTests(unittest.TestCase):

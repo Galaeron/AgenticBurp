@@ -91,6 +91,34 @@ class IssueExportTests(unittest.TestCase):
         [forged_unmapped] = report_generator.issue_exports([_row("anomaly", cwe="CWE-79")])
         self.assertIsNone(forged_unmapped["cwe"])
 
+    def test_a_finding_s_leg_decides_between_the_cwes_its_class_allows(self):
+        # Owner answer 2026-12-24 (10): identity drift names CWE-178 or CWE-289 per finding.
+        def exported(observed, cls="account_identity_confusion", **extra):
+            rows = [_row(cls, proof_observed_result=observed, **extra)]
+            [exp] = report_generator.issue_exports(rows)
+            return exp, sarif_adapter.export_issues_to_sarif([exp])
+        case = "Account identity confusion (CWE-178): registering run identity 'kate'"
+        exp, doc = exported(case)
+        self.assertEqual(exp["cwe"]["id"], "CWE-178")
+        self.assertEqual(sarif_adapter.validate_sarif_shape(doc), [])
+        [result] = doc["runs"][0]["results"]
+        self.assertEqual(result["taxa"], [{"id": "178", "toolComponent": {"name": "CWE", "index": 0}}])
+        self.assertEqual([t["id"] for t in doc["runs"][0]["taxonomies"][0]["taxa"]], ["178", "289"])
+        text = "\n".join(report_generator._finding_context_lines(report_generator._from_store_dict(
+            _row("account_identity_confusion", proof_observed_result=case))))
+        self.assertIn("CWE-178", text)
+        # Negative controls: the class's own CWE, a CWE the class does not allow, model text
+        # saying it, and another class's proof opening with the same words.
+        for observed, extra, cls, want in (
+                (case.replace("178", "289"), {}, "account_identity_confusion", "CWE-289"),
+                (case.replace("178", "79"), {}, "account_identity_confusion", "CWE-289"),
+                ("", {"summary": case, "cwe": "CWE-178"}, "account_identity_confusion", "CWE-289"),
+                (case, {}, "sqli", "CWE-89")):
+            with self.subTest(observed=observed[:40], cls=cls):
+                exp, doc = exported(observed, cls, **extra)
+                self.assertEqual(exp["cwe"]["id"], want)
+                self.assertNotIn("taxa", doc["runs"][0]["results"][0])
+
     def test_control_emptied_table_changes_nothing_but_the_cwe(self):
         rows = [_row("sqli"), _row("SQL Injection", url="https://shop.example.com/api/other",
                                    confirmed=False, severity="medium"), _row("business_logic")]

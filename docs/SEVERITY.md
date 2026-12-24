@@ -193,7 +193,7 @@ carries them, these facts come from them alone and their wording is not read
 |---|---|
 | `code_execution` | `os_command_executed`, `code_executed` (deserialization leg) or `template_evaluated` (SSTI leg) |
 | `data_read` | `sql_query_output` (sqlmap leg or sqli class), else `arbitrary_file_read` |
-| `boolean_differential` | `sql_boolean_differential` |
+| `boolean_differential` | `query_boolean_differential` (LDAP or XPath class), else `sql_boolean_differential` |
 | `records` (10 or more) | `query_other_owner_records` (query-injection leg), else `records_read` |
 | `field_classes` (non-empty) | `sensitive_field` |
 | `token_leak` | `redirect_token_leak` |
@@ -211,6 +211,7 @@ of their fixtures, the structured facts equal the wording-derived ones.
 | `jndi_lookup` | `JNDI lookup injection ... confirmed` | C:L/I:L. A callback is not code execution |
 | `sql_query_output` | a UNION column marker returned as data | C:H, *impact* |
 | `sql_boolean_differential` | boolean differential (the leg's own probe, its false predicate the held control) | C:H/I:L, *impact*: blind extraction is possible (owner answer 2026-12-02), so it stays High |
+| `query_boolean_differential` | the same proof on an LDAP filter or XPath query (`inband_injection`, `query_injection`; held by the false members and the syntax-inert twin) | C:H, *impact* (owner answer 2026-12-24) |
 | `arbitrary_file_read` | the path traversal or in-band XXE file read | C:H, *impact* |
 | `xxe_external_fetch` | XXE out-of-band fetch | C:L |
 | `ssrf_other_host` | `SSRF confirmed: the server fetched ...` | C:L, S:C |
@@ -237,7 +238,8 @@ of their fixtures, the structured facts equal the wording-derived ones.
 | `otp_code_reused` | `One-time code reuse confirmed:` (one_time_credential) | C:L/I:L (one authenticated session of the run's account) |
 | `refresh_token_reused` | `Refresh token reuse confirmed:` (one_time_credential) | C:L/I:L |
 | `workflow_step_skipped`, `workflow_step_repeated`, `workflow_principal_switched` | the workflow-misuse leg's skip, repeat and switch confirmations | I:L (the base; one object's state) |
-| `workflow_payment_skipped` | a confirmed skip of a step the misuse block declares a payment (`impact: {<step>: payment}`) | I:H (impact fact; 6.5 with C:N) |
+| `workflow_declared_impact` | a confirmed skip, repeat or switch of a step the misuse block declares a payment, a refund or a privilege change (`impact: {<step>: payment}`) | C:L/I:H (impact fact; 7.1 with PR:L; owner answer 2026-12-24) |
+| `graphql_function_field` | a lower-privilege identity read a GraphQL field only the admin identity's captures ask for | C:L |
 | `stale_etag_accepted`, `stale_version_field_accepted`, `required_token_omitted` | the optimistic-lock leg's confirmations (stale If-Match ETag, stale version field, no token where declared required) | I:L (the base; one object's state) |
 | `stored_xss` | stored XSS | C:L/I:L |
 | `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |

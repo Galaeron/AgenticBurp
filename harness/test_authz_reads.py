@@ -413,6 +413,38 @@ class OwnerFilterTests(_AuthzBase):
         self.assertFalse(r.confirmed, r.summary)
         self.assertIn("served without credentials (public)", r.summary)
 
+    def test_a_s_own_unknown_id_is_learned_from_its_own_self_read(self):
+        # Owner answer 2026-12-24 (5): ann's id is neither declared nor observed.
+        app = self.app(owner="honour")
+        me = _get(app.origin + "/api/me", token="tok-bob")
+        self.assertEqual(self._learn(app, me).status, "confirmed", self.last.summary)
+        self.assertEqual(sum(1 for c in app.callers if c == ("/api/me", "1", False)), 1)
+        self.assertIn("userId=1", [q for _m, p, q in app.received if p == "/api/orders"])
+
+    def test_negative_control_a_self_read_that_answers_as_b_teaches_nothing(self):
+        app = self.app(owner="honour")
+
+        def handle(method, path, query, headers, _orig=app.handle):
+            return (200, _ACCOUNTS["2"]) if path == "/api/me" else _orig(method, path, query, headers)
+        app.handle = handle
+        r = self._learn(app, _get(app.origin + "/api/me", token="tok-bob"))
+        self.assertEqual(r.status, "inconclusive", r.summary)
+        self.assertIn("ann's own GET /api/me answered with B's account", r.summary)
+        # No self-scoped read known: nothing is guessed.
+        app2 = self.app(owner="honour")
+        r = self._learn(app2, None)
+        self.assertEqual(r.status, "inconclusive", r.summary)
+        self.assertIn("no self-scoped read of ann is known to send", r.summary)
+
+    def _learn(self, app, self_read):
+        """The owner-filter check with only bob's account observed and `self_read` captured."""
+        from unittest.mock import patch
+        from harness.validators.authz_reads_validator import AuthzReadsValidator
+        url = self_read.url if self_read is not None else ""
+        with patch.object(AuthzReadsValidator, "_self_read_url", lambda _s, _e, _i: url):
+            self.last = self._run(app, observe=("2",))
+        return self.last
+
     def test_no_b_id_is_unavailable_with_no_sends(self):
         app = self.app(owner="honour")
         r = self._run(app, observe=("1",))

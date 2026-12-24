@@ -303,6 +303,27 @@ class GraphQLOwnershipTests(_OwnerBase):
         self.assertEqual(r.status, "supported", r.summary)
         self.assertEqual(self.viewer_probes(app), [])
 
+    def test_a_list_answer_s_owner_is_shown_but_decides_nothing(self):
+        # Owner answer 2026-12-24 (8): informational. The replay stays a lead even though the
+        # captured list names ann as the owner of the order bob just read.
+        app = self.oapp(owner_field=False)
+        listed = _ex(app, "query L { order { nodes { id userId } } }", response={
+            "data": {"order": {"nodes": [{"id": 11, "userId": "ann"}]}}}, opname="L")
+        r = self.one(self.run_owner(app, _ex(app, _OQ, {"id": "11"}, opname="Order"),
+                                    checks=["replay"],
+                                    captured=[_me(app, "ann"), _me(app, "bob"), listed]))
+        self.assertEqual(r.status, "supported", r.summary)
+        self.assertFalse(r.confirmed)
+        self.assertIn("Informational: a GraphQL list answer names run identity ann as the owner "
+                      "of order 11", r.evidence)
+        self.assertIn("run identity ann", json.loads(r.raw_output)["listed_owner"])
+        # Control: with no such list nothing is claimed.
+        app2 = self.oapp(owner_field=False)
+        r2 = self.one(self.run_owner(app2, _ex(app2, _OQ, {"id": "11"}, opname="Order"),
+                                     checks=["replay"], captured=[_me(app2, "ann"), _me(app2, "bob")]))
+        self.assertNotIn("Informational", r2.evidence)
+        self.assertNotIn("listed_owner", json.loads(r2.raw_output))
+
     def test_declared_ownership_still_decides_and_needs_no_probe(self):
         app = self.oapp()
         r = self.one(self.run_owner(app, _ex(app, _OQ, {"id": "11"}, opname="Order"),
@@ -353,6 +374,11 @@ class SelfOwnershipGraphQLRuleTests(unittest.TestCase):
         self.assertEqual(self.observe(so, "ann", "{ me { id } }", {"me": {"id": "5"}}, body=False), [])
         self.assertEqual(self.observe(so, "x", "{ orders { id userId } }",
                                       {"orders": [{"id": 1, "userId": "5"}]}), [])
+        # The list item is a hint for a person, never an ownership fact.
+        self.assertIn("account 5 as the owner of order 1", so.listed_owner("order", "1"))
+        self.assertEqual(so.authorization(Principal(id="ann"), "http://h/graphql/order/1")[0].value,
+                         "unknown")
+        self.assertEqual(so.listed_owner("order", "2"), "")
         self.assertEqual(so.account_keys("ann"), frozenset())
         # A REST /me still binds by its own rule.
         so.observe(source="transport", principal_id="ann", method="GET", url="http://h/api/me",
@@ -496,6 +522,15 @@ class FunctionLevelTests(_OwnerBase):
         self.assertEqual(json.loads(r.raw_output)["function_field"], "adminStats")
         self.assertLessEqual(len(app.received), 4)
         self.no_secrets(r)
+        # Owner answer 2026-12-24 (7): a CVSS fact of its own. Other wording gives none.
+        from harness import cvss_profiles
+        row = {"vulnerability_class": "bfla", "validator": "graphql_authz", "principal_id": "ann",
+               "proof_observed_result": r.summary}
+        derived = cvss_profiles.derive(row, confirmed=True)
+        self.assertEqual(derived.facts, ("graphql_function_field",))
+        self.assertEqual(derived.score, 4.3)
+        row["proof_observed_result"] = "BFLA candidate (unconfirmed, GraphQL function-level field)"
+        self.assertEqual(cvss_profiles.derive(row, confirmed=True).facts, ())
 
     def test_unknown_field_control_when_the_anonymous_answer_is_no_denial(self):
         app = self.oapp(stats="none", anon_stats="null")

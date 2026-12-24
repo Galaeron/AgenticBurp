@@ -103,7 +103,11 @@ class OnceStep:
     counter: CounterRead
 
 
-MISUSE_IMPACTS = frozenset({"payment"})
+# What an operator may declare a misused step to be (WorkflowMisuse.impact) -> how a
+# confirmation names it. Each scores the class's full C:L/I:H (cvss_profiles
+# `workflow_declared_impact`), whichever variant (skip, repeat, switch) reached it.
+MISUSE_IMPACTS = {"payment": "a payment", "refund": "a refund",
+                  "privilege": "a privilege change"}
 
 
 @dataclass(frozen=True)
@@ -117,8 +121,8 @@ class WorkflowMisuse:
     once: tuple[OnceStep, ...] = ()
     owner_bound: tuple[str, ...] = ()
     alternate_session_ref: str = ""
-    # (step id, declared impact) pairs; "payment" is the one
-    # impact understood (a confirmed skip of that step is scored I:H). Report metadata only.
+    # (step id, declared impact) pairs, the impact one of MISUSE_IMPACTS: a confirmed skip,
+    # repeat or switch of that step is scored C:L/I:H. Report metadata only.
     impact: tuple[tuple[str, str], ...] = ()
 
     def impact_of(self, step_id: str) -> str:

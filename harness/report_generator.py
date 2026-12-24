@@ -638,7 +638,7 @@ def _finding_context_lines(f: ReportFinding, severity_options=None) -> list[str]
     lines: list[str] = []
     # The CWE of the harness's class reading of the label (issues.issue_class),
     # never a model-written CWE; an unmapped class shows none.
-    cwe = cwe_ids.cwe_for_class(issues.issue_class(f.vulnerability_class))
+    cwe = cwe_ids.cwe_for_finding(issues.issue_class(f.vulnerability_class), vars(f))
     if cwe is not None:
         lines.append(f"**CWE:** [{cwe.id}]({cwe.url}) {cwe.name}")
     # Harness facts only (severity_calibration); [] when off.
