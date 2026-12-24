@@ -375,6 +375,7 @@ class ReportingSettings(BaseModel):
     cvss: bool
     severity_calibration: bool
     privileged_principals: list[Any]
+    passive_hygiene: bool
 
 
 class RetryBudgetSettings(BaseModel):

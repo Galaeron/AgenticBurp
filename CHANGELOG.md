@@ -21,6 +21,16 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   `path_prefix` is compared with the decoded, resolved path, so another spelling of a denied path is denied.
 - The web page and the Burp tab offer mode `auto` and a run without a capture; the web page lists the sub-agents.
 
+### Scope, saved reports and hygiene notes
+
+- Government and military hosts are never in scope, whatever `server.allowed_hosts` says: `.gov`, `.mil`, their forms
+  under a country code (`gov.uk`, `mil.br`, `gouv.fr`) and a short list of others. A configuration that names one
+  does not start.
+- `python -m harness.evidence_bundle REPORT.md` says whether a saved report is out of date (exit 0 up to date, 1 out of
+  date, 2 cannot tell). It compares the whole evidence store, so work on another host counts as a change.
+- `reporting.passive_hygiene` (off): informational notes on captured answers: missing browser protection headers, a
+  signed-in answer without `no-store`, a token in the URL, `http://` forms and content on https pages. Never confirmed.
+
 ### Owner answers of 2026-12-24
 
 - Workflow misuse: `impact` accepts `payment`, `refund` and `privilege`, for a skipped, repeated or switched step;

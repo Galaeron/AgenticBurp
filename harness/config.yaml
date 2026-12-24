@@ -1534,6 +1534,8 @@ reporting:
   # recorded proof shows impact (a credentialed CORS read, an accepted forged JWT)
   # stays in the main report. SHIPPED OFF so a default report and sweep are unchanged.
   scanner_overlap_appendix: false
+  # Optional, off when absent: `passive_hygiene: true` files informational header,
+  # cache, token-in-URL and cleartext notes on captures (harness/passive_hygiene.py).
   # cvss-calibration (docs/SEVERITY.md): a CVSS 3.1 vector, score and per-metric basis
   # derived from harness facts only (never the model's label) in the issue export, the
   # Markdown report, SARIF (plus `security-severity`) and the job result. Metadata

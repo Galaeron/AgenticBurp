@@ -49,3 +49,6 @@ supporting them requires a separate capability decision that preserves prior
 denials. No wildcard is automatically added. Malformed/non-HTTP URLs and userinfo
 URLs that older checks accepted are now denied; supply a valid URL and credentials
 through the existing session mechanism. No feature flags are enabled by migration.
+
+Government and military names (`.gov`, `.mil`, and their country forms such as `gov.uk`) are refused by the shared
+matcher before the configured list is read, for every caller; `server.allowed_hosts` cannot allow one.

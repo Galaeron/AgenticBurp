@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-59 open items.
+58 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -253,9 +253,6 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 ### [~] WG-3 — Python leg for logout invalidation (WSTG-SESS-06); end its Java-only status
 - **Domain:** Validator coverage / Safety · **Effort:** M · **Depends on:** none ·
   **Mode:** LOOP (fixture with matched control); efficacy on a real target stays OWNER/LIVE.
-
-### [ ] WG-4 — Passive hygiene checks: headers, caching, tokens in URLs, cleartext forms  [NEEDS OWNER DECISION — adds passive detection surface]
-- **Domain:** Coverage (passive) · **Effort:** S-M · **Mode:** LOOP once the owner approves.
 
 ### [ ] WG-5 — Password-reset flow logic and Host-header reset poisoning (ATHN-09, INJT-17)  [BLOCKED — needs an owner-provided mail sink]
 - **Domain:** Validator coverage · **Effort:** M-L · **Mode:** design LOOP; live legs OWNER/LIVE.

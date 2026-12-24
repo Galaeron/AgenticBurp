@@ -5113,7 +5113,10 @@ non-negotiables at the top of this file apply.
   coverage driver now fires this leg on auth-endpoint cells; efficacy on a real target is
   OWNER/LIVE.
 
-### [ ] WG-4 — Passive hygiene checks: headers, caching, tokens in URLs, cleartext forms  [NEEDS OWNER DECISION — adds passive detection surface]
+### [x] WG-4 — Passive hygiene checks: headers, caching, tokens in URLs, cleartext forms  [NEEDS OWNER DECISION — adds passive detection surface]
+- **Done 2026-12-24.** The owner approved it as information only. `harness/passive_hygiene.py`, behind
+  `reporting.passive_hygiene` (off): one unconfirmed `info` finding per capture. Tests:
+  `test_passive_hygiene.py`, with a matched negative for each check. HTML comments were not added.
 - **Domain:** Coverage (passive) · **Effort:** S-M · **Mode:** LOOP once the owner approves.
 - **Evidence (VERIFIED):** no validator checks X-Content-Type-Options, Referrer-Policy or
   Permissions-Policy (CONF-14). Nothing checks `Cache-Control: no-store` on authenticated

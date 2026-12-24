@@ -192,10 +192,30 @@ def parse_scope_entry(entry: str, *, extended: bool = False) -> ScopeEntry | Non
         return None
 
 
+# Government and military names are never in scope, whatever the configuration says.
+# This is the owner's rule: the .gov/.mil top-level domains, their second-level forms under a
+# country code (gov.uk, mil.br), and national spellings of the same.
+_PROTECTED_LABELS = frozenset({"gov", "mil", "govt", "gouv", "gob", "gub"})
+_PROTECTED_SUFFIXES = ("gc.ca", "admin.ch", "bund.de", "bundeswehr.org", "mod.uk", "europa.eu", "nato.int")
+
+
+def is_protected_host(host: str) -> bool:
+    """Whether `host` is a government or military name this harness refuses to test."""
+    name = (host or "").strip().lower().rstrip(".").removeprefix("*.")
+    labels = name.split(".")
+    if any(name == s or name.endswith("." + s) for s in _PROTECTED_SUFFIXES):
+        return True
+    if len(labels) >= 2 and labels[-1] in ("gov", "mil"):
+        return True
+    return len(labels) >= 2 and len(labels[-1]) == 2 and labels[-2] in _PROTECTED_LABELS
+
+
 def scope_matches(url: str, allowed_hosts, *, extended: bool = False,
                   allow_unset: bool = False, allowed_schemes=None) -> bool:
     target = parse_scope_url(url)
     if target is None or allowed_schemes is not None and target.scheme not in allowed_schemes:
+        return False
+    if is_protected_host(target.host):
         return False
     entries = configured_entries(allowed_hosts)
     if not entries:
@@ -237,6 +257,8 @@ def host_in_scope(url: str, allowed_hosts, *, active_mode: bool = False) -> bool
 
 
 def out_of_scope_reason(url: str, allowed_hosts) -> str:
+    if is_protected_host(host_of(url)):
+        return f"host {host_of(url)!r} is a government or military name; this harness never tests one"
     entries = configured_entries(allowed_hosts)
     return (f"host {host_of(url)!r} is out of scope "
             f"(allowed_hosts={sorted(str(h).lower() for h in entries)})")

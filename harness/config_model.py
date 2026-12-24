@@ -186,6 +186,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # A remote provider's endpoint (llm_provider.build_provider; "" = the SDK default).
     "coordinator.base_url": (StrictStr, ""),
     # TargetRequestPolicy: send only to captured routes / never to these prefixes.
+    # Informational header, cache and cleartext notes on captures (passive_hygiene.py).
+    "reporting.passive_hygiene": (StrictBool, False),
     "transport.captured_only": (StrictBool, False),
     # Send a form's own first step (the GET that issued its token or challenge) before a
     # write leg posts the form, once every post of it has failed (form_prerequisites.py).
