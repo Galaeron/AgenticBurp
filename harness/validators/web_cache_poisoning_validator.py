@@ -15,15 +15,27 @@ Tests performed:
 4. Web cache deception via a static-looking path suffix
 5. With validators.web_cache_deception.enabled: the two-client deception proof
    (web_cache_deception.py), the only test here that confirms
+
+Every request carries a query parameter with a random value (_busted), so a cache
+keyed on the URL stores this check's answers only under addresses nobody else asks
+for. The injected header is sent only after a cache that shows itself in the
+response headers has answered two such addresses separately (_key_ignores_query):
+a cache that leaves the query out of its key would store the altered page for real
+visitors, so there the header test is not run. The header is never carried across a
+redirect, whose target would have no random value. A cache that adds no header of
+its own cannot be told from no cache at all.
 """
 
 from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
+import secrets
 import string
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -62,6 +74,52 @@ def cache_status_of(headers) -> str | None:
     return None
 
 
+# The headers in which a cache says what it did with a request: X-Cache,
+# X-Proxy-Cache, CF-Cache-Status, Cache-Status, X-Cache-Hits, X-Cache-Lookup ...
+# (not Cache-Control or a cache-tag list, whose values are not verdicts).
+_CACHE_VERDICT = re.compile(r"(?:^|-)cache(?:-status|-hits|-lookup)?$", re.I)
+# An entry the cache already held for the URL, fresh or not.
+_HELD = re.compile(r"hit|stale|expired|updating|revalidated", re.I)
+_NOT_HELD = re.compile(r"miss|bypass|dynamic|pass|fwd=", re.I)
+# Long enough for a cache to store an answer and for its Age to reach 1.
+_SETTLE_S = 1.2
+
+
+def _busted(url: str) -> str:
+    """`url` with a query parameter nobody else sends, for a cache entry of its own."""
+    parts = urlsplit(url)
+    own = f"cachebuster={secrets.token_hex(8)}"
+    return urlunsplit(parts._replace(query=f"{parts.query}&{own}" if parts.query else own,
+                                     fragment=""))
+
+
+def _cache_headers(headers) -> list[str]:
+    """The response headers that show a cache in front of the application."""
+    return [k for k in headers if k.lower() in _CACHE_INDICATOR_HEADERS or _CACHE_VERDICT.search(k)]
+
+
+def held_in_cache(headers) -> bool | None:
+    """Whether a cache answered from an entry it already held: True, False, or None
+    when the headers do not say."""
+    verdict = None
+    for name, value in headers.items():
+        low = name.lower()
+        numbers = [int(n) for n in re.findall(r"\d+", value)]
+        if low == "age" or low.endswith("cache-hits"):
+            held = any(numbers) if numbers else None
+        elif low == "x-varnish":        # a second id names the request that stored the entry
+            held = len(numbers) > 1
+        elif _CACHE_VERDICT.search(low):
+            held = True if _HELD.search(value) else False if _NOT_HELD.search(value) else None
+        else:
+            held = None
+        if held:
+            return True
+        if held is False:
+            verdict = False
+    return verdict
+
+
 @dataclass
 class CacheTestResult:
     test_name: str
@@ -70,6 +128,7 @@ class CacheTestResult:
     detail: str
     evidence: str
     vulnerable: bool = False
+    not_run: str = ""   # why the test sent nothing that could show the weakness
 
     def to_dict(self) -> dict:
         return {
@@ -156,8 +215,9 @@ class WebCachePoisoningValidator(Validator):
         attempts: list[tuple[str, str]] = []
 
         try:
-            tests.append(await self._test_cacheability_signals(exchange, attempts))
-            tests.append(await self._test_unkeyed_host_header(exchange, attempts))
+            signals, first = await self._test_cacheability_signals(exchange, attempts)
+            tests.append(signals)
+            tests.append(await self._test_unkeyed_host_header(exchange, first, attempts))
             tests.append(await self._test_cache_deception(exchange, attempts))
             proven = await self._proven_deception(finding, exchange, attempts)
             if proven is not None:
@@ -186,6 +246,15 @@ class WebCachePoisoningValidator(Validator):
                              f"probe that never reached the target cannot show one.",
                     raw_output=self._build_raw_output(tests),
                 )
+            not_run = next((t.not_run for t in tests if t.not_run), "")
+            if not_run and not vulnerable_tests:
+                return ValidationResult(
+                    validator=self.get_name(), status="skipped",
+                    finding_class=finding.vulnerability_class, confidence=0.0,
+                    summary=f"Web cache poisoning check not run: {not_run}",
+                    evidence="No request carried the injected header.",
+                    raw_output=self._build_raw_output(tests),
+                )
             # RETIRED (review 2026-09-09): reflection of an unkeyed input or a
             # cache-friendly response is NOT a confirmed poisoning -- it does not
             # show the attacker's influence (or private data) is CACHED and served
@@ -200,6 +269,8 @@ class WebCachePoisoningValidator(Validator):
                     f"unkeyed-input reflection primitive(s) -- no second-client cached-retrieval proof")
                 for t in vulnerable_tests:
                     summary_parts.append(f"  - {t.test_name}: {t.detail}")
+                if not_run:
+                    summary_parts.append(f"  - Unkeyed Host Header test not run: {not_run}")
             else:
                 summary_parts.append("No unkeyed-input cache poisoning primitive observed with these probes")
 
@@ -246,9 +317,11 @@ class WebCachePoisoningValidator(Validator):
         ).with_artifacts(baseline=proof.baseline, attack=proof.attack, controls=proof.controls)
 
     async def _send(self, url: str, method: str = "GET", headers: dict | None = None,
-                    attempts: list | None = None, label: str = "") -> httpx.Response | None:
+                    attempts: list | None = None, label: str = "",
+                    follow: bool = True) -> httpx.Response | None:
         """The response, or None when the send got none. With `attempts`, each
-        send is recorded there as ("ok" | "blocked" | "error", description)."""
+        send is recorded there as ("ok" | "blocked" | "error", description).
+        `follow` False returns a redirect itself."""
         headers = dict(headers or {})
         headers.setdefault("User-Agent", self.user_agent)
         record = attempts.append if attempts is not None else (lambda _entry: None)
@@ -257,7 +330,7 @@ class WebCachePoisoningValidator(Validator):
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers),
-                capability=self.get_name(), max_redirects=self.max_redirects)
+                capability=self.get_name(), max_redirects=self.max_redirects if follow else 0)
             if not outcome.ok:
                 if outcome.outcome == "error":
                     failure = (getattr(outcome.artifact, "transport_outcome", "")
@@ -274,34 +347,72 @@ class WebCachePoisoningValidator(Validator):
             record(("error", f"{label}: {e.__class__.__name__}"))
             return None
 
-    async def _test_cacheability_signals(self, exchange: HttpExchange,
-                                         attempts: list | None = None) -> CacheTestResult:
-        """Passive-ish check on a fresh fetch of the original URL: is this endpoint cached at all?"""
-        response = await self._send(exchange.url, method="GET",  # cacheability testing is GET-based; never replay the captured method
-                                    attempts=attempts, label="cacheability GET")
+    async def _test_cacheability_signals(
+            self, exchange: HttpExchange,
+            attempts: list | None = None) -> tuple[CacheTestResult, httpx.Response | None]:
+        """Is this endpoint cached at all? The result, and the answer it was read from
+        (None when neither of two reads was answered)."""
+        response = None
+        for _ in range(2):
+            response = await self._send(_busted(exchange.url), method="GET",  # cacheability testing is GET-based; never replay the captured method
+                                        attempts=attempts, label="cacheability GET", follow=False)
+            if response is not None:
+                break
         if response is None:
-            return CacheTestResult("Cacheability Signals", True, "low", "Could not fetch original URL", "", False)
+            return CacheTestResult("Cacheability Signals", True, "low", "Could not fetch original URL", "", False), None
 
         cc = response.headers.get("Cache-Control", "")
-        found = [h for h in _CACHE_INDICATOR_HEADERS if h in {k.lower() for k in response.headers.keys()}]
+        found = [h.lower() for h in _cache_headers(response.headers)]
         publicly_cacheable = "public" in cc.lower() or "s-maxage" in cc.lower()
 
         if publicly_cacheable or found:
             detail = f"Endpoint is cacheable (Cache-Control: {cc!r}, indicators: {found})"
             return CacheTestResult("Cacheability Signals", True, "info", detail,
-                                    f"Cache-Control: {cc}; headers present: {found}", vulnerable=False)
+                                    f"Cache-Control: {cc}; headers present: {found}", vulnerable=False), response
         return CacheTestResult("Cacheability Signals", True, "low",
-                                "No shared-cache indicators observed on this response", "", vulnerable=False)
+                                "No shared-cache indicators observed on this response", "", vulnerable=False), response
 
-    async def _test_unkeyed_host_header(self, exchange: HttpExchange,
+    async def _key_ignores_query(self, exchange: HttpExchange, first: httpx.Response,
+                                 attempts: list | None) -> str | None:
+        """Why the injected header must not be sent, or "" when it may be. None when
+        the second read got no answer. `first` answered a random address; a cache in
+        front of it must not hold that address, nor a second one, before either was
+        ever asked for."""
+        ignored = ("the cache answers a new query value from an entry it already held, so the query "
+                   "is not part of its key and an altered page would reach other visitors")
+        if held_in_cache(first.headers):
+            return ignored
+        if not _cache_headers(first.headers):
+            return ""
+        await asyncio.sleep(_SETTLE_S)
+        second = await self._send(_busted(exchange.url), method="GET", attempts=attempts,
+                                  label="cache key GET", follow=False)
+        if second is None:
+            return None
+        held = held_in_cache(second.headers)
+        if held is None:
+            return ("a cache is in front of this page but does not say whether it answered, so an "
+                    "entry of our own cannot be told from one other visitors get")
+        return ignored if held else ""
+
+    async def _test_unkeyed_host_header(self, exchange: HttpExchange, first: httpx.Response | None,
                                         attempts: list | None = None) -> CacheTestResult:
-        """Classic unkeyed-input probe: inject X-Forwarded-Host, check reflection, then re-request clean."""
+        """Classic unkeyed-input probe: inject X-Forwarded-Host, check reflection, then
+        re-request clean, both at one random address of this probe's own."""
+        reason = None if first is None else await self._key_ignores_query(exchange, first, attempts)
+        if reason is None:
+            return CacheTestResult("Unkeyed Host Header", True, "low",
+                                   "The cache key could not be checked, so no header was sent", "", False)
+        if reason:
+            return CacheTestResult("Unkeyed Host Header", True, "low", f"Not run: {reason}", "", False,
+                                   not_run=reason)
         marker = "cache-poison-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=10)) + ".example"
+        own_url = _busted(exchange.url)
 
-        poisoned = await self._send(exchange.url, method="GET", headers={  # never replay the captured method
+        poisoned = await self._send(own_url, method="GET", headers={  # never replay the captured method
             "X-Forwarded-Host": marker,
             "X-Forwarded-Scheme": "https",
-        }, attempts=attempts, label="poisoning probe GET")
+        }, attempts=attempts, label="poisoning probe GET", follow=False)
         if poisoned is None:
             return CacheTestResult("Unkeyed Host Header", True, "low", "Could not send poisoning probe", "", False)
 
@@ -310,8 +421,8 @@ class WebCachePoisoningValidator(Validator):
             return judge_unkeyed_header(marker, False, False)
 
         await asyncio.sleep(0.5)
-        followup = await self._send(exchange.url, method="GET",  # never replay the captured method
-                                    attempts=attempts, label="follow-up GET")
+        followup = await self._send(own_url, method="GET",  # never replay the captured method
+                                    attempts=attempts, label="follow-up GET", follow=False)
         persisted = followup is not None and (marker in (followup.text or "")  # Location: ported
                                               or marker in followup.headers.get("Location", ""))
         headers = followup.headers if followup is not None else {}
@@ -327,7 +438,7 @@ class WebCachePoisoningValidator(Validator):
             return CacheTestResult("Web Cache Deception", True, "low", "No path segment to test", "", False)
 
         deceptive_path = parsed.path.rstrip("/") + "/nonexistent-cache-deception-probe.css"
-        deceptive_url = urlunparse(parsed._replace(path=deceptive_path))
+        deceptive_url = _busted(urlunparse(parsed._replace(path=deceptive_path)))
 
         response = await self._send(deceptive_url, method="GET", attempts=attempts,
                                     label="deception probe GET")
