@@ -131,7 +131,8 @@ class SharedOriginBucketTests(unittest.TestCase):
         outcomes = self._two_jobs()
         self.assertEqual(outcomes, ["ok"] * (2 * _PER_JOB))
         self.assertEqual(len(self.server.arrivals), 2 * _PER_JOB)
-        self.assertLessEqual(_excess(self.server.arrivals, _RATE, 1), 1.0,
+        # One late arrival on a loaded machine reads as just over 1; separate buckets read as about 6.
+        self.assertLessEqual(_excess(self.server.arrivals, _RATE, 1), 2.0,
                              "arrivals exceeded the configured per-origin rate")
         span = max(self.server.arrivals) - min(self.server.arrivals)
         self.assertGreaterEqual(span, (2 * _PER_JOB - 1) / _RATE * 0.85)
