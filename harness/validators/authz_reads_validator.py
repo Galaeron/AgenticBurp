@@ -474,9 +474,12 @@ class AuthzReadsValidator(Validator):
         if found is not None:
             status, cls, proves, summary, evidence, attack, controls, extra = found
             raw.update(extra)
-            return self._result(status, summary, cls=cls, evidence=evidence, raw=raw,
-                                confidence=0.9, proves=proves).with_artifacts(
+            result = self._result(status, summary, cls=cls, evidence=evidence, raw=raw,
+                                  confidence=0.9, proves=proves).with_artifacts(
                 baseline=baseline, attack=attack, controls=controls)
+            if extra.get("credential_fields"):   # q42: a sensitive field class exposed
+                result.impact_facts = {"field_classes": ["credential"]}
+            return result
         text = "; ".join(f"{c}: {v}" for c, v in lines.items()) or "no check ran"
         held = [v for v in lines.values() if v.startswith("held")]
         decided = [v for v in lines.values() if not v.startswith("not applicable")]

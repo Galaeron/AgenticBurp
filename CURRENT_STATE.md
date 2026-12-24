@@ -4,7 +4,7 @@
 - `main` (`f729e268`, 2026-12-24) holds every live branch: PRs #37 to #41, the detection legs taken from
   OpenHack, ARTEX, Strix and RedAmon, the backlog batches of `claude/web-ui-runs` and the autonomous unsafe
   agent (mode `auto`). It carries #40's one-way database migration: back up `harness/harness_state.db` first.
-  It also has the follow-ups NOTES.md lists (schema version 5, one-way too). Not merged: `ccr-66c758a5-7lmduz` (NOTES.md).
+  It also has the follow-ups NOTES.md lists (schema version 5, one-way too). `ccr-66c758a5-7lmduz`: see NOTES.md.
 - Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
   notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - In neither: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,

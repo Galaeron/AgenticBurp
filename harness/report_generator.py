@@ -127,6 +127,7 @@ class ReportFinding:
     # Header-policy grouping (issues.header_policy): what the linked proof observed,
     # and the collapsed locations a confirmed member stands on.
     proof_observed_result: str = ""
+    proof_impact_facts: dict | None = None     # the proof's structured impact (cvss_profiles)
     confirmed_locations: list[str] = field(default_factory=list)
 
 
@@ -169,6 +170,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
         input_recorded=d.get("input_recorded", True) is not False,
         tool_reported=bool(d.get("confirmed")) and evidence_mod.is_tool_reported(d),
         proof_observed_result=d.get("proof_observed_result", "") or "",
+        proof_impact_facts=d.get("proof_impact_facts"),
         **finding_triage(d),
     )
 

@@ -15,9 +15,9 @@
 - The "Scored tier" CI job needs the owner's GPU runner and stays queued.
 
 ## Next (exact)
-1. `ccr-66c758a5-7lmduz` (another session, owner answers O6: impact facts, severity rules) starts from `97d45ad0` and
-   conflicts with `main` in `harness/store_findings.py` only (both add a column to the same query). Merge `main` into it,
-   keeping both; check that `finding_severity` still holds the severity from before the gates.
+1. `ccr-66c758a5-7lmduz` (owner answers O6: structured impact facts, a proven boolean-blind SQL injection scores High) is
+   merged into this branch; one stored row carries both `original_severity` and `proof_impact_facts`. If CI is green on the
+   tip, `main` moves to it (owner agreed). Its 16 follow-up questions wait for the owner in that session's last message.
 2. Owner: stop the harness, copy `harness/harness_state.db` somewhere safe, then start the new version: the
    database upgrade is one-way.
 3. Build and load the new jar together with the new harness (`gradle shadowJar` in `burp-extension/`).

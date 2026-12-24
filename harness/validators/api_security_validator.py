@@ -593,11 +593,14 @@ class ApiSecurityValidator(Validator):
         parts = ([f"returns {len(stable)} unmasked credential field(s)"] if stable else []) + (
             [f"accepts a session token whose payload carries {len(token_hits)} credential "
              f"secret(s) ({', '.join(sorted({k for *_x, k in token_hits}))})"] if token_hits else [])
-        return self._exposure_result(er.finding, "confirmed",
-                                     f"Credential-secret exposure confirmed: GET {er.exchange.url} as "
-                                     f"{caller.id} " + " and ".join(parts),
-                                     evidence, other_account=not anonymous and any(
-                                         owner != caller.id for _p, owner, *_r in stable))
+        result = self._exposure_result(er.finding, "confirmed",
+                                       f"Credential-secret exposure confirmed: GET {er.exchange.url} as "
+                                       f"{caller.id} " + " and ".join(parts),
+                                       evidence, other_account=not anonymous and any(
+                                           owner != caller.id for _p, owner, *_r in stable))
+        if stable:   # q42: a sensitive field class exposed (the "unmasked credential field" fact)
+            result.impact_facts = {"field_classes": ["credential"]}
+        return result
 
     @staticmethod
     def _declared_visible(exchange, caller) -> dict | None:

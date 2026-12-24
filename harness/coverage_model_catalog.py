@@ -1116,6 +1116,9 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     # The probe touches the server process's Object.prototype, whoever sends it.
     "WSTG-INJT-22",
     "WSTG-INJT-11",
+    # Owner answer 2026-12-02 (q36): LDAP and XPath query injection, as NoSQL's INJT-05.6.
+    # AV-QLI-01 (the generic families) stays identity-bound: the answer named these two.
+    "WSTG-INJT-06", "WSTG-INJT-09",
     # Input handling that is the same for any caller.
     "WSTG-IDNT-04", "WSTG-BUSL-08", "WSTG-BUSL-02", "AV-WRITE-BIZ-01",
     "AV-WRITE-VALID-01",

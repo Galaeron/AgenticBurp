@@ -237,7 +237,8 @@ class XxeValidator(Validator):
                 evidence=(f"POSTed an XML document declaring `<!ENTITY xxe SYSTEM \"{_FILE_URI}\">` to "
                           f"{exchange.url}{where}; the response contained a /etc/passwd-format line "
                           f"(matched `root:*:0:0:`), proving external-entity file retrieval. The file "
-                          f"contents are redacted here; the read is non-destructive."))
+                          f"contents are redacted here; the read is non-destructive."),
+                impact_facts={"data_read": True})
 
         # 2) Out-of-band proof: catches BLIND XXE (no reflection) via a collaborator.
         if not self.oob_callbacks_enabled:
