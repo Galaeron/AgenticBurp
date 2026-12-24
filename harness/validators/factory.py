@@ -181,7 +181,8 @@ SPECS: dict[str, _Spec] = {
     # A denied GET through another path spelling, a rewrite header or a claimed
     # loopback address.
     "access_bypass": (".access_bypass_validator:AccessBypassValidator", lambda s, f: {
-        **_scoped(10.0)(s, f), "older_api_versions": setting(s, "older_api_versions", False) is True}),
+        **_scoped(10.0)(s, f), "older_api_versions": setting(s, "older_api_versions", False) is True,
+        "duplicate_parameters": setting(s, "duplicate_parameters", False) is True}),
     # GraphQL introspection and credential fields; a POST-only server needs
     # allow_mutating_replay.
     "graphql": (".graphql_validator:GraphqlValidator", _scoped(10.0)),

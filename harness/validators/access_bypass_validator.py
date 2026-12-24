@@ -11,7 +11,10 @@ changed its path or these headers. This leg replays a captured GET that answers
 - `X-Original-URL` / `X-Rewrite-URL` naming the denied path on a request for `/`;
 - client-address headers claiming loopback;
 - with `older_api_versions` (off by default), the same path under a lower version segment:
-  `/api/v1/report` when `/api/v3/report` is denied.
+  `/api/v1/report` when `/api/v3/report` is denied;
+- with `duplicate_parameters` (off by default, WSTG-INJT-04), a refused query value sent twice
+  over, beside a value of the same parameter the run saw this principal read: a check that
+  reads one copy while the application uses the other lets the refused one through.
 
 A 2xx is not proof by itself: it can be a catch-all page. Each hit is sent again and
 compared with a control that differs only in what should matter: the same spelling of a
@@ -31,7 +34,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import global_throttle
 from harness.identity_compare import similarity
@@ -47,6 +50,7 @@ _SAME = 0.9
 _MAX_REFERENCES = 3
 _VERSION = re.compile(r"/v(\d{1,2})(?=/)", re.I)
 _MAX_OLDER = 3
+_MAX_DUPLICATED = 6
 _LOGIN_FORM = re.compile(r"""<input[^>]+type\s*=\s*['"]?password""", re.I)
 _REWRITE_HEADERS = ("X-Original-URL", "X-Rewrite-URL")
 _ADDRESS_HEADERS = ("X-Forwarded-For", "X-Real-IP", "X-Client-IP", "True-Client-IP",
@@ -59,6 +63,50 @@ class Attempt:
     label: str
     path: str
     headers: tuple[tuple[str, str], ...] = ()
+    query: str | None = None        # None: the captured query
+
+    def url(self, parts) -> str:
+        query = parts.query if self.query is None else self.query
+        return urlunsplit((parts.scheme, parts.netloc, "", "", "")) + self.path + (f"?{query}" if query else "")
+
+    def shown(self) -> str:
+        return (self.path + (f"?{self.query}" if self.query else "")
+                + (" with " + ", ".join(f"{k}: {v}" for k, v in self.headers[:2]) if self.headers else ""))
+
+    def differs(self) -> str:
+        """What a control changes: its query, its header value or its path."""
+        return self.query or (self.headers[0][1] if self.headers else self.path)
+
+
+def _credentials(headers) -> dict:
+    return {str(k).lower(): v for k, v in (headers or {}).items() if str(k).lower() in ("authorization", "cookie")}
+
+
+def duplicated_parameters(exchange: HttpExchange, captured) -> list[tuple[Attempt, Attempt]]:
+    """(attack, control) pairs: each refused query value beside one this principal was seen
+    reading on the same route, in both orders. The control names a value nobody has."""
+    parts, own = urlsplit(exchange.url), _credentials(exchange.request_headers)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    out: list[tuple[Attempt, Attempt]] = []
+    for i, (name, refused) in enumerate(query):
+        allowed = ""
+        for seen in captured:
+            at = urlsplit(getattr(seen, "url", "") or "")
+            pairs = parse_qsl(at.query, keep_blank_values=True)
+            if ((seen.method or "GET").upper() == "GET" and seen.response_status == 200 and own
+                    and at[:3] == parts[:3] and _credentials(seen.request_headers) == own
+                    and len(pairs) == len(query) and pairs[i][0] == name and pairs[i][1] not in ("", refused)
+                    and pairs[:i] + pairs[i + 1:] == query[:i] + query[i + 1:]):
+                allowed = pairs[i][1]
+        if not allowed or not refused:
+            continue
+        nobody = str(9 * 10 ** 8 + uuid.uuid4().int % 10 ** 8) if refused.isdigit() else f"zz{uuid.uuid4().hex[:10]}"
+
+        def sent(*values, at=i, key=name):
+            return Attempt(f"duplicated parameter {key}", parts.path or "/",
+                           query=urlencode(query[:at] + [(key, v) for v in values] + query[at + 1:]))
+        out += [(sent(allowed, refused), sent(allowed, nobody)), (sent(refused, allowed), sent(nobody, allowed))]
+    return out[:_MAX_DUPLICATED]
 
 
 def path_spellings(path: str) -> list[tuple[str, str]]:
@@ -146,7 +194,8 @@ class AccessBypassValidator(Validator):
         return None
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
-                 older_api_versions: bool = False):
+                 older_api_versions: bool = False, duplicate_parameters: bool = False):
+        self.duplicate_parameters = duplicate_parameters
         self.older_api_versions = older_api_versions
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
@@ -155,6 +204,12 @@ class AccessBypassValidator(Validator):
     def _result(self, status, summary, **extra) -> ValidationResult:
         return ValidationResult(self.name, status, "bfla", summary=summary,
                                 mechanism_classes=("bfla", "access_control_bypass"), **extra)
+
+    def _duplicated(self, exchange: HttpExchange) -> list[tuple[Attempt, Attempt]]:
+        if not self.duplicate_parameters:
+            return []
+        context = getattr(self.run_context, "experiment_context", None) or {}
+        return duplicated_parameters(exchange, context.get("captured") or [])
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.crawler import _DESTRUCTIVE_NAVIGATION
@@ -176,12 +231,9 @@ class AccessBypassValidator(Validator):
         case_ref = getattr(finding, "finding_id", "") or ""
 
         async def send(attempt: Attempt, session_ref=own_ref, base_headers=headers):
-            url = urlunsplit((parts.scheme, parts.netloc, "", "", "")) + attempt.path
-            if parts.query:
-                url += "?" + parts.query
             await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
-                TypedRequest("GET", url, headers={**base_headers, **dict(attempt.headers)}),
+                TypedRequest("GET", attempt.url(parts), headers={**base_headers, **dict(attempt.headers)}),
                 capability=self.name, session_ref=session_ref, case_ref=case_ref, max_redirects=0)
             return out if out.ok and out.status is not None else None
 
@@ -209,7 +261,7 @@ class AccessBypassValidator(Validator):
         def alike(a, b) -> bool:
             return a is not None and b is not None and similarity(a.body, b.body) >= _SAME
         unanswered, leads = 0, []
-        for attack, control in attempts(path, missing, self.older_api_versions):
+        for attack, control in attempts(path, missing, self.older_api_versions) + self._duplicated(exchange):
             hit = await send(attack)
             if hit is None:
                 unanswered += 1
@@ -223,8 +275,7 @@ class AccessBypassValidator(Validator):
                 continue            # answered whatever path or address it is given
             if not served(again) or not alike(again, hit):
                 continue
-            shown = attack.path + ("" if not attack.headers else
-                                   " with " + ", ".join(f"{k}: {v}" for k, v in attack.headers[:2]))
+            shown = attack.shown()
             if reference is not None and alike(hit, reference):
                 result = self._result(
                     "confirmed",
@@ -234,7 +285,7 @@ class AccessBypassValidator(Validator):
                     confidence=0.95, severity="high",
                     evidence=f"Denied at the plain path; served twice through the {attack.label}; matches the "
                              f"allowed identity's answer; the control "
-                             f"({control.path if not attack.headers else control.headers[0][1]}) answered "
+                             f"({control.differs()}) answered "
                              f"HTTP {check.status}.")
                 result.baseline_artifact_id = denied.artifact_id or ""
                 result.attack_artifact_id = hit.artifact_id or ""

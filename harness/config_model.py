@@ -188,6 +188,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # TargetRequestPolicy: send only to captured routes / never to these prefixes.
     # A denied GET also tried under lower API version numbers.
     "validators.access_bypass.older_api_versions": (StrictBool, False),
+    # A denied GET's refused query value also sent beside one the user may read.
+    "validators.access_bypass.duplicate_parameters": (StrictBool, False),
     # Informational header, cache and cleartext notes on captures (passive_hygiene.py).
     "reporting.passive_hygiene": (StrictBool, False),
     "transport.captured_only": (StrictBool, False),

@@ -2,7 +2,7 @@
 import asyncio
 import json
 import unittest
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import harness.coverage_manifest as cm
 from harness import global_throttle
@@ -183,6 +183,60 @@ class AccessBypassTests(EvidenceCase):
         self.assertEqual(["/api/v2/a/v9/x", "/api/v1/a/v9/x"], [p for _l, p in older_versions("/api/v3/a/v9/x")])
         for path in ("/api/v1/a", "/api/a", "/v2", "/api/version2/a"):
             self.assertEqual([], older_versions(path))
+
+    def run_duplicate(self, kind, *, on=True, seen_as=USER):
+        """An account read refused by query value. `kind` names the copy the check reads."""
+        accounts = {"1001": "ann", "2002": "bob"}
+
+        def handler(method, raw, headers, body):
+            values = parse_qs(urlsplit(raw).query).get("account") or [""]
+            admin = headers.get("authorization") == "Bearer admin"
+            checked, used = {"first": (values[0], values[-1]), "last": (values[-1], values[0])}.get(
+                kind, (values[0], values[0]))
+            if urlsplit(raw).path != "/statement":
+                return 404, {}, "not found"
+            if not admin and (checked != "1001" or (kind == "each" and set(values) != {"1001"})):
+                return 403, {}, "Forbidden"
+            if used not in accounts:
+                return 404, {}, "no such account"
+            return 200, {}, json.dumps({"owner": accounts[used], "lines": [f"{used}-{i * 7}" for i in range(9)]})
+        from harness.validators import factory
+        with LoopbackApp(handler) as target:
+            ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True})
+            ctx.sessions.register("user", "user", USER, allowed_origins=[target.base])
+            ctx.sessions.register("admin", "admin", ADMIN, allowed_origins=[target.base], role="admin")
+            ctx.experiment_context = {"captured": [HttpExchange(
+                url=target.base + "/statement?account=1001", method="GET", request_headers=dict(seen_as),
+                response_status=200, response_body="{}")]}
+            leg = factory.build_validator("access_bypass", run_context=ctx, config={
+                "server": {"allowed_hosts": ["127.0.0.1"]},
+                "validators": {"access_bypass": {"duplicate_parameters": True} if on else {}}})
+            finding = Finding(vulnerability_class="access_control_bypass", confidence=0.4, severity="high",
+                              summary="s", evidence="e", suggested_test="t", basis="derived", finding_id="f")
+            result = asyncio.run(leg.validate(finding, HttpExchange(
+                url=target.base + "/statement?account=2002", method="GET", request_headers=dict(USER),
+                response_status=403)))
+            self.doubled = [p for _m, p, _b in target.sent if p.count("account=") == 2]
+        return result
+
+    def test_a_refused_value_beside_an_allowed_one(self):
+        for kind, query in (("first", "account=1001&account=2002"), ("last", "account=2002&account=1001")):
+            with self.subTest(kind):
+                result = self.run_duplicate(kind)
+                self.assertTrue(result.confirmed, result.summary)
+                self.assertIn(f"/statement?{query} (duplicated parameter account)", result.summary)
+
+    def test_duplicates_that_prove_nothing(self):
+        for kind in ("each", "same"):       # every copy checked; one copy both checked and used
+            with self.subTest(kind):
+                result = self.run_duplicate(kind)
+                self.assertEqual("not_confirmed", result.status)
+                self.assertNotIn("OBSERVATION", result.summary)
+                self.assertTrue(self.doubled)
+        for kw in ({"on": False}, {"seen_as": ADMIN}):      # off; nothing this user was seen reading
+            with self.subTest(**kw):
+                self.assertEqual("not_confirmed", self.run_duplicate("first", **kw).status)
+                self.assertEqual([], self.doubled)
 
     def test_bound_aspects_fail_when_the_leg_is_disconnected(self):
         names = bound_test_names(type(self))

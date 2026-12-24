@@ -524,6 +524,7 @@ class ValidatorsAccessBypassSettings(BaseModel):
     enabled: bool
     timeout: int | float
     older_api_versions: bool
+    duplicate_parameters: bool
 
 
 class ValidatorsAuthSequenceSettings(BaseModel):

@@ -1237,7 +1237,8 @@ validators:
   # Denied GET through another path spelling, X-Original-URL / X-Rewrite-URL or a
   # claimed loopback address. Confirms only when another configured identity is allowed
   # to read the path and the answers match; otherwise reports an observation.
-  # Optional, off when absent: `older_api_versions: true` also tries /v1/ for a denied /v2/.
+  # Optional, off when absent: `older_api_versions: true` also tries /v1/ for a denied /v2/;
+  # `duplicate_parameters: true` sends a refused query value beside an allowed one.
   access_bypass:
     enabled: true
     timeout: 10.0
