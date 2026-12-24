@@ -77,6 +77,53 @@ plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
   writer and crawl) ride a session an earlier answer set; flows that need shared anonymous cookies
   opt in with `anonymous_cookie_flow()`. Earlier anonymous-control results may need re-measuring.
 
+### Owner answers (2026-12-02, batches O1-O7)
+
+The owner accepted every recommendation in the 2026-12-02 question list (51 questions).
+Plan, briefs and one HANDOFF per batch: `.test-work/owner-answers-20261202/`. New switches ship
+off unless marked *on*; fixture-verified only, no live run.
+
+- **Guardrails (O1):**
+  - a group naming more than 10 checks renders as a count, for example "46 checks (names in the
+    JSON)"; the JSON keeps every name;
+  - *on*, `validators.cross_identity.auto_arm: true` keeps W-12's automatic start; set to false,
+    cross_identity runs only with `enabled: true`, on the coverage drive and on finding-driven
+    access-control runs, and the preflight names the switch;
+  - a session's credentials sent to another origin is the fixed guardrail `credential_policy`;
+  - workflow_misuse's guardrails reach the job result.
+- **Session and identity (O2):**
+  - a session id in the URL is its own finding (WSTG-SESS-04, CWE-598, low; a new catalog row);
+  - a capture with a password in its query string is never replayed (fixed `policy_other`), so
+    the password-change check does not run on Juice Shop;
+  - identity drift names CWE-178 for a case-only cause, else CWE-289;
+  - a login that lands in a different existing account is a lead.
+- **Bursts, workflows, locking (O3):**
+  - a synchronised burst cancelled after priming is abandoned unsent;
+  - a declared payment skip scores I:H (6.5);
+  - workflow_misuse reads the end state twice before confirming;
+  - optimistic_lock confirms a token-less write when the same origin answers 428 elsewhere.
+- **Read authorization (O4):**
+  - authz_reads sends one GET as B to learn B's own record;
+  - new rows AV-ATHZ-FILTER-01 and AV-ATHZ-EXPAND-01;
+  - a role-header variant (`validators.cross_identity.role_header_variant`).
+- **GraphQL (O5):**
+  - ownership is bound from `me`/`viewer` answers and owner fields;
+  - graphql_authz confirmations are provisional, and its held controls no longer refute;
+  - ids nested in input objects become swap targets, and there is a `function_level` check;
+  - `max_sends_per_operation` rises from 16 to 20.
+- **Scoring (O6):**
+  - `ValidationResult.impact_facts` carries structured impact facts to the proof, and calibration
+    reads them before the summary wording;
+  - a proven boolean SQL differential (sqlmap or in-band) calibrates High;
+  - WSTG-INJT-06 and INJT-09 are caller-independent.
+- **Restores, LDAP, Windows (O7):**
+  - with encoding parity on, `sequence` gets a verified restore;
+  - forged_authorship and cross_identity_write creates are retried in another encoding;
+  - client_trust's retry gets a default of 2 extra writes;
+  - `collaborator.approved_ldap_endpoint` must name an external LDAP endpoint before lookups go
+    there;
+  - recordings get owner-only ACLs on Windows.
+
 ### What the guardrails kept from being tested (2026-12-02)
 
 Owner request: make clear to the tester when something was not tested because of a guardrail.
