@@ -37,7 +37,8 @@ log = logging.getLogger("harness.server")
 HARNESS_DIR = Path(__file__).resolve().parent
 
 # The router modules, in registration order.
-ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_active",
+ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_analysis_jobs",
+                       "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
                        "server_routes_investigate", "server_routes_data", "server_routes_ui",
                        "server_routes_unsafe_agent")
@@ -130,6 +131,7 @@ class HarnessServer:
     _JOB_MEMORY_SECONDS = 900.0      # how long a terminal job stays in _INVESTIGATE_JOBS
     _JOB_RETENTION_SECONDS = 7 * 86400.0  # how long its stored status and result stay readable
     _MAX_RETAINED_TERMINAL_JOBS = 50 # cap on terminal jobs, in memory and stored; oldest go first
+    _MAX_RUNNING_ANALYSIS_JOBS = 16  # admission cap on /analyze/jobs; Burp sends 4 at once
     _RUNNING_STATUSES = {"running", "cancelling"}
     _TERMINAL_STATUSES = {"done", "error", "cancelled", "interrupted"}
     # How long GET /health/details reuses its model-server probe.
@@ -143,7 +145,7 @@ class HarnessServer:
         "config", "explicit_keys", "typed_config", "settings", "loaded_config", "orchestrator", "surface_prioritizer",
         "harness_dir", "_startup_source", "_dependency_lock", "_BEARER_TOKEN", "_SERVER_HOST",
         "_WIPE_ENDPOINT_ENABLED", "_TRUSTED_HOSTS", "_EPHEMERAL_TOKEN", "_INVESTIGATE_JOBS",
-        "_JOB_OWNER", "_health_probe_cache", "app"})
+        "_ANALYSIS_JOBS", "_JOB_OWNER", "_health_probe_cache", "app"})
 
     def __init__(self, config: LoadedConfig | dict, *, explicit_keys=None,
                  orchestrator=None, bearer_token: str | None = None,
@@ -202,6 +204,8 @@ class HarnessServer:
         # Investigation jobs (in-process status; durable copy in the job store).
         self._INVESTIGATE_JOBS: dict[str, dict] = {}
         self._JOB_OWNER = _uuid.uuid4().hex
+        # POST /analyze/jobs, in this process only (server_routes_analysis_jobs).
+        self._ANALYSIS_JOBS: dict[str, dict] = {}
         self._health_probe_cache: dict = {}
         self.app: FastAPI | None = None
 
@@ -339,6 +343,26 @@ class HarnessServer:
             if job["status"] in self._TERMINAL_STATUSES and host_matches(job["host"], host):
                 self._INVESTIGATE_JOBS.pop(job_id, None)
         return deleted
+
+    def _delete_host_analyses(self, host: str) -> int:
+        """Drop a host's finished analysis jobs, whose results quote its evidence."""
+        from harness.job_status import host_matches
+        gone = [jid for jid, job in self._ANALYSIS_JOBS.items()
+                if job["status"] in self._TERMINAL_STATUSES and host_matches(job["host"], host)]
+        for job_id in gone:
+            del self._ANALYSIS_JOBS[job_id]
+        return len(gone)
+
+    def _evict_analysis_jobs(self, now: float | None = None) -> None:
+        """Drop finished analysis jobs _JOB_MEMORY_SECONDS past finished_at, and the
+        oldest-finished beyond _MAX_RETAINED_TERMINAL_JOBS."""
+        now = _time.time() if now is None else now
+        finished = sorted((job["finished_at"], jid) for jid, job in self._ANALYSIS_JOBS.items()
+                          if job["status"] in self._TERMINAL_STATUSES)
+        excess = len(finished) - self._MAX_RETAINED_TERMINAL_JOBS
+        for index, (finished_at, job_id) in enumerate(finished):
+            if index < excess or now - finished_at > self._JOB_MEMORY_SECONDS:
+                del self._ANALYSIS_JOBS[job_id]
 
     @staticmethod
     def _run_journal_path():

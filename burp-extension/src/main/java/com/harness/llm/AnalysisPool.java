@@ -6,8 +6,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The threads "Send to LLM Harness" waits on. One POST /analyze blocks its thread until
- * the model answers (up to the panel's analysis timeout), and SwingWorker.execute() runs
+ * The threads "Send to LLM Harness" waits on. One analysis holds its thread until the
+ * harness has the result (up to the panel's analysis timeout), and SwingWorker.execute() runs
  * every worker in the JVM on one shared pool of 10 threads: with 10 analyses waiting
  * there, no other background task starts, this extension's or another's. These threads
  * are the extension's own.

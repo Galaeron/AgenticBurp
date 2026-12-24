@@ -15,6 +15,9 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 - Burp: analyses wait on the extension's own threads, at most 4 at once, the rest queued. They used Swing's
   shared pool of 10, so sending 10 requests stopped every other background task. Unloading the extension stops them.
+- An analysis can be cancelled. `POST /analyze/jobs` starts one and returns a `job_id` to poll or cancel; Burp uses
+  it, with "Cancel selected" and "Cancel all" in its Active Analysis list, and also stops the harness's work at the
+  analysis timeout and on unload. Before, the model went on working after Burp gave up. `POST /analyze` is unchanged.
 - A finished run's result, and `resume_job_id`, stay available for 7 days (was 15 minutes), for the 50 newest
   runs. `DELETE /engagement/{host}/evidence` removes the host's finished runs too (`investigation_jobs`).
 - Cancelling a run cancels its task before the tool-process scan, so a run just started takes no further step.

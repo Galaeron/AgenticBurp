@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harness.models import TestPlan
+from harness.models import AnalysisResponse, TestPlan
 
 
 class _Reply(BaseModel):
@@ -175,6 +175,19 @@ class ToolRecommendation(_Reply):
 class ToolRecommendations(_Reply):
     """POST /tools/recommend."""
     recommendations: list[ToolRecommendation]
+
+
+class AnalysisJob(_Reply):
+    """The /analyze/jobs replies. `result` (GET only) is the POST /analyze reply of a
+    done job; `error_status` the HTTP status POST /analyze would have answered with."""
+    job_id: str
+    url: str
+    status: str      # running, cancelling, done, error or cancelled
+    started_at: float
+    finished_at: Optional[float] = None
+    error: Optional[str] = None
+    error_status: Optional[int] = None
+    result: Optional[AnalysisResponse] = None
 
 
 def documented(model) -> dict:

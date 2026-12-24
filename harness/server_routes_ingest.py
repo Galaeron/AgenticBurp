@@ -226,31 +226,47 @@ def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:
                 "evidence": verdict.evidence}
 
 
+def admit_analysis(srv: HarnessServer, req: AnalysisRequest) -> dict[str, Any]:
+    """Admit one analysis request, or raise its refusal; returns the history-partition
+    arguments for orchestrator.analyze."""
+    unsafe_ack = server_admission.admit_unsafe_mode(srv.settings, req.unsafe_mode)
+    attribution = req.observation_attribution.model_dump() if req.observation_attribution else None
+    try:
+        attribution = store.clean_observation_attribution(attribution) if attribution else None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    # An omitted name selects the site's shared history. Generating a new
+    # partition per request makes prior observations impossible to retrieve.
+    partition: dict[str, Any] = {"engagement_id": req.engagement_id or ""}
+    if attribution:
+        partition["observation_attribution"] = attribution
+    server_admission.record_unsafe_run(srv, unsafe_ack, target=req.exchange.url, kind="analyze")
+    return partition
+
+
+def analysis_refusal(srv: HarnessServer, error: BaseException) -> HTTPException | None:
+    """The 409 for an analysis its run refused to start, None for any other failure."""
+    if isinstance(error, OllamaCloudModelRefusedError):
+        return srv._cloud_run_refused(error)
+    if isinstance(error, TrafficMarkerRefused):   # the run's start check refused it
+        return HTTPException(status_code=409, detail=str(error))
+    return None
+
+
 def _add_analysis_routes(srv: HarnessServer, router: APIRouter) -> None:
     """The ingest routes: /analyze, /estimate."""
     @router.post("/analyze", response_model=AnalysisResponse)
     async def analyze(req: AnalysisRequest, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
-        unsafe_ack = server_admission.admit_unsafe_mode(srv.settings, req.unsafe_mode)
-        attribution = req.observation_attribution.model_dump() if req.observation_attribution else None
         try:
-            attribution = store.clean_observation_attribution(attribution) if attribution else None
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-        try:
-            # An omitted name selects the site's shared history. Generating a new
-            # partition per request makes prior observations impossible to retrieve.
-            partition: dict[str, Any] = {"engagement_id": req.engagement_id or ""}
-            if attribution:
-                partition["observation_attribution"] = attribution
-            server_admission.record_unsafe_run(srv, unsafe_ack, target=req.exchange.url, kind="analyze")
+            partition = admit_analysis(srv, req)
             return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
                                               **partition)
-        except OllamaCloudModelRefusedError as e:
-            raise srv._cloud_run_refused(e)
-        except TrafficMarkerRefused as e:   # the run's start check refused it: 409
-            raise HTTPException(status_code=409, detail=str(e)) from None
+        except HTTPException:
+            raise
         except Exception as e:  # boundary: error outcome recorded
+            if (refusal := analysis_refusal(srv, e)) is not None:
+                raise refusal from None
             log.error("Unhandled error during analysis: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 

@@ -317,9 +317,14 @@ concurrency:
   max_parallel_agents: 3        # watch `ollama ps` / VRAM under load
 ```
 
-The Burp extension's `/analyze` client timeout is 1800 s (raised from 600 s so a
-slow serial dispatch does not time out mid-run); it is adjustable at runtime via
-`setAnalysisTimeoutSeconds`. Routing to fewer agents (`coordinator.fail_open_mode:
+The Burp extension waits up to 1800 s for one analysis (raised from 600 s so a
+slow serial dispatch does not time out mid-run); change it in the panel's "Analysis
+timeout (s)" field. It sends each analysis as a job (`POST /analyze/jobs`) and polls
+it, so at the timeout, when you press "Cancel selected" or "Cancel all" in the Active
+Analysis list, or when the extension is unloaded, the harness stops the model call
+instead of finishing work nobody reads. An older harness without that route gets the
+blocking `POST /analyze`, which a client cannot stop: closing the connection leaves the
+analysis running. Routing to fewer agents (`coordinator.fail_open_mode:
 "curated"`) also cuts latency.
 
 ## 5. Data handling (important for client engagements)

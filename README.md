@@ -89,6 +89,9 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `GET /health/details` | Readiness (model reachable, config, unsafe-mode status); token required |
 | `GET /pairing/check` | Check a client's token without inference or state changes |
 | `POST /analyze` | Core analysis pipeline (above) |
+| `POST /analyze/jobs` | The same analysis as a job: returns a `job_id` at once |
+| `GET /analyze/jobs/{job_id}` | Its status, and the `/analyze` reply once done |
+| `POST /analyze/jobs/{job_id}/cancel` | Stop it: model calls, requests and tools |
 | `POST /prioritize` | Structure-only LLM triage of captured requests (no bodies) |
 | `POST /estimate` | Projected token cost of a full assessment |
 | `POST /plan-allocation` | Split the remaining budget across competing vulnerabilities |
