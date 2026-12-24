@@ -9,10 +9,23 @@ each attempt.
 Any other request (r7: JSON-body POST/PUT findings were skipped unsent, and the
 only nosql traffic of the run was a login-form fetch on another endpoint): an
 operator differential on the finding's OWN request -- same method, URL, headers
-and body, with one parameter at a time replaced. `{"$ne": t}` must behave
+and body, with one parameter at a time replaced.
+
+A write gets only values that cannot match more than the captured one (_write_param):
+the captured value v itself, `{"$in": [v]}`, and `{"$hx": [v]}`, an operator no backend
+has, of the same shape and length so that an echo cannot tell them apart.
+The input evaluates operators when `$in` answers like v, the unknown operator does
+not, and both repeat; the captured write is sent last, so a backend that stored a
+probe holds the captured value again. On a PUT/PATCH only the id-like body fields,
+and the one the finding names, are tried: any other is a value the write stores. A
+credential, identity or contact field (injection_targets.protected_fields) is never one,
+outside a login. A DELETE is never probed. A backend that rejects `$in` but accepts a
+negated operator is not detected on a write.
+
+On a GET/HEAD, `{"$ne": t}` must behave
 differently from `{"$eq": t}`, while `{"$eq": t}` behaves like the plain string
 `t`, and both operator responses must repeat. Every send goes through the run's
-transport, so the scope, active and mutating-replay gates apply. The body's own
+transport, so the scope, active and mutating-replay gates apply. A write's own
 id-like fields are tried first; a body the crawler guessed (r11: `name`/`value`
 on every review write) is not the endpoint's inputs and is never a target.
 
@@ -20,7 +33,7 @@ A backend that rejects `$eq` itself (an "unrecognised operator" error) leaves th
 leg without an equality control, so `{"$in": [t]}` stands in for it when `$eq` does
 not behave like the plain string. A response that reports how many objects it
 matched or changed (a count field or a result array) is compared by that count, so
-a write whose echoed objects differ between sends is still comparable; when no
+answers whose echoed objects differ between sends are still comparable; when no
 equality control works, an operator that matched more objects than the captured
 value did (and repeats) still confirms the widened match set.
 
@@ -39,10 +52,11 @@ import re
 import json
 import uuid
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
-from harness import global_throttle, guardrails
+from harness import global_throttle, guardrails, run_changes
 from harness.control_outcome import CONTROL_FAILED
 from harness.intermediary_block import throttled
 from harness.feature_workflow import extract_forms
@@ -53,7 +67,7 @@ from .base import ValidationResult, Validator
 from .readiness import Refusal
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
-    replay_headers, select_targets, tested_inputs)
+    protected_fields, replay_headers, select_targets, tested_inputs)
 from .sqlmap import _content_type_of, _looks_like_json, _mutate_json_param
 
 _MAX_PARAMS = 3
@@ -65,9 +79,10 @@ def _as_dict(guardrail) -> dict | None:
     return found.to_dict() if found else None
 
 
-# $ne, the plain value, $eq (and {"$in": [t]} when the backend rejects $eq), then
-# $ne and the equality control again: what one confirmation of a write costs.
+# The captured write, $in and the unknown operator twice each, and the captured write
+# again: what one verdict on a write costs.
 _SENDS_PER_VERDICT = 6
+_UNKNOWN_OPERATOR = "$hx"   # no backend defines it: it matches nothing, or is an error
 # Path probing is GET/HEAD only; at most this many id-like segments are tried.
 _MAX_PATH_SEGMENTS = 2
 _PATH_ID = re.compile(
@@ -174,10 +189,36 @@ def operator_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
     return sorted(targets, key=lambda t: not (t[0] == BODY and _id_like(t[1])))
 
 
+def write_targets(exchange: HttpExchange) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """(tried, reachable) inputs of a write: those the check picks itself, and those it
+    may use when the finding names one. A DELETE has neither. Left out of both: a
+    protected field of any request but a login (an id-like one, the key a filter
+    matches on, stays), and an empty value, which matches every object that lacks it."""
+    method = (exchange.method or "GET").upper()
+    if method == "DELETE":
+        return [], []
+    inputs = operator_targets(exchange)
+    protected = set() if _login_boundary(exchange) else protected_fields(p for _, p in inputs)
+    reachable = [t for t in inputs if (t[1] not in protected or _id_like(t[1]))
+                 and _captured_value(exchange, *t) not in (None, "")]
+    tried = [t for t in reachable if t[0] == QUERY or _id_like(t[1]) or method not in ("PUT", "PATCH")]
+    return tried, reachable
+
+
+def _captured_value(exchange: HttpExchange, loc: str, param: str):
+    """The scalar `param` was captured with, in its own type; None when it has none."""
+    body = exchange.request_body or ""
+    if loc == BODY and _looks_like_json(body, _content_type_of(exchange)):
+        value = (_json_object(body) or {}).get(param)
+        return value if isinstance(value, (str, int, float)) else None
+    text = urlsplit(exchange.url).query if loc == QUERY else body
+    return next((v for k, v in parse_qsl(text, keep_blank_values=True) if k == param), None)
+
+
 def json_write_fields(exchange: HttpExchange) -> list[str]:
-    """The scalar top-level fields of a captured JSON object body on a PUT/PATCH,
-    which the operator differential can carry an operator in; [] for any other
-    request, for a guessed body, and for a body with no scalar field.
+    """The top-level fields of a captured JSON object body on a PUT/PATCH which the
+    check puts an operator in by itself (write_targets); [] for any other request,
+    for a guessed body, and for a body with no such field.
 
     POST is left out: the differential replays the write six times and deletes
     nothing, and the write checks' restore rule runs a create only when it can
@@ -186,7 +227,7 @@ def json_write_fields(exchange: HttpExchange) -> list[str]:
         return []
     if _json_object(exchange.request_body) is None or guessed_body(exchange):
         return []
-    return [p for loc, p in operator_targets(exchange) if loc == BODY]
+    return [p for loc, p in write_targets(exchange)[0] if loc == BODY]
 
 
 def _bracket_operator(pairs: list[tuple[str, str]], param: str, op: str | None,
@@ -305,6 +346,9 @@ class _NosqlProbe:
     sent: int = 0
     answered: int = 0
     held: dict | None = None  # the guardrail of the first send a guardrail refused
+    refused: str = ""     # the captured write's own refusal when it was sent again
+    unrestored: str = ""  # an input whose closing captured write got no accepted answer
+    written: list = dataclass_field(default_factory=list)  # inputs that carried an operator in a write
 
 
 class NosqlValidator(Validator):
@@ -313,6 +357,9 @@ class NosqlValidator(Validator):
 
     @classmethod
     def readiness(cls, q):
+        if q.method == "DELETE":
+            return Refusal("unsupported", "unsupported_method",
+                           "an operator in a DELETE could remove other objects")
         if _login_boundary(q.exchange):
             q.mechanism = "nosql.login_operator"
         elif operator_targets(q.exchange) or path_id_segments(q.exchange):
@@ -392,11 +439,22 @@ class NosqlValidator(Validator):
 
     async def _operator_differential(self, finding: Finding, exchange: HttpExchange,
                                      note: str = "") -> ValidationResult:
-        """$ne vs $eq vs plain-string differential on the finding's own request,
-        then (GET/HEAD) the boolean-suffix differential on its id-like path segments."""
-        targets, coverage = select_targets(finding, operator_targets(exchange), _MAX_PARAMS)
-        guessed = ((exchange.method or "GET").upper() not in ("GET", "HEAD")
-                   and guessed_body(exchange))
+        """The operator differential on the finding's own request, then (GET/HEAD) the
+        boolean-suffix differential on its id-like path segments."""
+        method = (exchange.method or "GET").upper()
+        if method == "DELETE":
+            return self._result("skipped", "a DELETE is never probed: an operator in it could "
+                                           "remove other objects" + note)
+        write = method not in ("GET", "HEAD")
+        everything = operator_targets(exchange)
+        tried, reachable = write_targets(exchange) if write else (everything, everything)
+        targets, coverage = select_targets(finding, tried, _MAX_PARAMS, available=reachable)
+        guessed = write and guessed_body(exchange)
+        left_out = [param for loc, param in everything if (loc, param) not in tried + targets]
+        if left_out:
+            note = f" ({', '.join(left_out)} not tested: this write may store the value)" + note
+            if not getattr(finding, "parameter_name", ""):
+                coverage = coverage or PARTIAL_COVERAGE
         if guessed:
             # The body's fields were never tested: not a negative for the endpoint.
             note = (" (the request body is the crawler's guess, not the endpoint's "
@@ -415,9 +473,12 @@ class NosqlValidator(Validator):
         baseline_count = match_count(exchange.response_body)
         decided: list[tuple[str, str]] = []  # targets whose probes all answered: a real negative for them
         for loc, param in targets:
-            confirmed = await self._nosql_param(op, loc, param, baseline_count, decided)
+            confirmed = (await self._write_param(op, loc, param, decided) if write else
+                         await self._nosql_param(op, loc, param, baseline_count, decided))
             if confirmed is not None:
                 return confirmed
+            if op.unrestored:
+                break
         decided_segments, tried_segments = [], 0
         for index in segments:
             tried_segments += 1
@@ -450,10 +511,10 @@ class NosqlValidator(Validator):
                 entry = self.name in (getattr(ctx.gate.config, "mutating_ceiling_by_check", None) or {})
                 return self._result(
                     "skipped",
-                    f"the operator differential replays this {method} {_SENDS_PER_VERDICT} "
-                    f"times per parameter; the per-finding write ceiling allows {left} more "
-                    f"({used}/{ceiling} used; raise validators.mutating_ceiling_by_check."
-                    f"{self.name})" + note, guardrail=guardrails.make(
+                    f"the operator differential sends this {method} {_SENDS_PER_VERDICT} "
+                    f"times per parameter, each time for the captured object only; the "
+                    f"per-finding write ceiling (validators.mutating_ceiling_by_check."
+                    f"{self.name}) allows {left} more ({used}/{ceiling} used)" + note, guardrail=guardrails.make(
                         "ceiling_reached" if used else "ceiling_too_low" if entry else
                         "ceiling_missing", check=self.name, required=_SENDS_PER_VERDICT,
                         reason=f"{used}/{ceiling} writes used, {left} left"))
@@ -467,13 +528,88 @@ class NosqlValidator(Validator):
             return None
         return await self._nosql_send_raw(op, *built)
 
-    async def _nosql_send_raw(self, op: _NosqlProbe, url, body):
+    def _affordable(self, op: _NosqlProbe) -> bool:
+        """Whether one more verdict, its closing captured write included, fits the write
+        ceiling and the request budget."""
+        finding_id = getattr(op.finding, "finding_id", "") or ""
+        try:
+            left = self.run_context.budget.remaining
+            writes = (self.run_context.gate.mutating_headroom(finding_id, self.name)[0]
+                      if finding_id else _SENDS_PER_VERDICT)
+        except Exception:  # boundary: fails closed: unknown headroom sends nothing
+            return False
+        return writes >= _SENDS_PER_VERDICT and (left is None or left >= _SENDS_PER_VERDICT)
+
+    async def _write_param(self, op: _NosqlProbe, loc: str, param: str,
+                           decided: list[tuple[str, str]]) -> ValidationResult | None:
+        """One input of a write (see the module doc): confirmed, or None (appended to
+        `decided` when every probe answered). No value sent can match an object the
+        captured one does not."""
+        value = _captured_value(op.exchange, loc, param)
+        if not self._affordable(op):
+            return None
+        body = op.exchange.request_body or ""
+        first = await self._nosql_send_raw(op, op.exchange.url, body)
+        if first is None:
+            return None
+        if not 200 <= first.status < 400:
+            op.refused = f"the captured {op.method} answered HTTP {first.status} when sent again"
+            return None
+        same: list = []
+        unknown: list = []
+        last = None
+        op.written.append(param)
+        try:
+            for _ in range(2):
+                same.append(await self._nosql_send(op, loc, param, "$in", [value]))
+                unknown.append(await self._nosql_send(op, loc, param, _UNKNOWN_OPERATOR, [value]))
+                if None in (same[-1], unknown[-1]) or _shape(unknown[-1]) == _shape(first):
+                    break
+        finally:
+            last = await self._nosql_send_raw(op, op.exchange.url, body, restore_ref=f"nosql_restore:{param}")
+            restored = last is not None and 200 <= last.status < 400
+            run_changes.mark_restore(
+                self.run_context, [o.artifact_id for o in (*same, *unknown) if o], ok=restored,
+                detail=f"captured {op.method} sent again after probing {param!r}")
+            op.unrestored = "" if restored else param
+        if last is None or op.unrestored or None in same or None in unknown:
+            return None
+        decided.append((loc, param))
+        if (len(same) < 2 or any(_shape(o) != _shape(last) for o in same)
+                or _shape(unknown[0]) != _shape(unknown[1]) or _shape(unknown[0]) == _shape(last)):
+            return None
+        where = "query" if loc == QUERY else "body"
+        result = self._result(
+            "confirmed",
+            f"the {where} parameter {param!r} of {op.method} {op.exchange.url} evaluates "
+            f"NoSQL operators: {{'$in': [v]}}, v being the captured value, answered like v itself "
+            f"(HTTP {last.status}, {len(last.body or '')} bytes) twice, while the same value under "
+            f"an operator that does not exist answered HTTP {unknown[0].status} "
+            f"({len(unknown[0].body or '')} bytes) twice." + self._written_note(op),
+            confidence=0.9,
+            evidence="Operator differential on the captured write. Every value sent could match only "
+                     "the object the captured one matches, so no wider match was tried; the captured "
+                     "write was sent last.")
+        result.baseline_artifact_id = last.artifact_id
+        result.attack_artifact_id = same[0].artifact_id
+        result.control_artifact_ids = tuple(
+            o.artifact_id for o in (*unknown, same[1]) if o.artifact_id)
+        result.tested_parameters = tested_inputs(op.finding, [(loc, param)])
+        return result
+
+    @staticmethod
+    def _written_note(op: _NosqlProbe) -> str:
+        """What a write left behind, for the result's summary."""
+        return (f" Probe values were written to {', '.join(op.written)}; the captured {op.method} was "
+                f"sent again last and accepted." if op.written else "")
+
+    async def _nosql_send_raw(self, op: _NosqlProbe, url, body, restore_ref: str = ""):
         """One counted send through the run; None when refused or unanswered."""
         from harness.run_context import TypedRequest
         await global_throttle.acquire(self.run_context)
         out = await self.run_context.target_transport().execute(
-            TypedRequest(op.method, url, headers=op.headers, body=body or None),
-            capability=self.name, session_ref=op.session_ref,
+            TypedRequest(op.method, url, headers=op.headers, body=body or None, restore_ref=restore_ref),
+            capability=self.name, session_ref=op.session_ref, allow_cancelled_cleanup=bool(restore_ref),
             case_ref=getattr(op.finding, "finding_id", "") or "", max_redirects=0)
         op.sent += 1 if out.executed else 0
         if not out.executed and op.held is None:
@@ -585,6 +721,13 @@ class NosqlValidator(Validator):
                            tried_segments: int) -> ValidationResult:
         """No input confirmed: not_confirmed for the decided ones, else error or skipped."""
         exchange, method, finding = op.exchange, op.method, op.finding
+        if op.unrestored:
+            return self._result(
+                "error", f"the closing captured {method} {exchange.url} was not accepted, so "
+                         f"{op.unrestored!r} may still hold a probe value; check the object by hand" + note,
+                guardrail=op.held)
+        if op.refused and not decided:
+            return self._result("inconclusive", f"no NoSQL operator was sent: {op.refused}" + note)
         if not decided and not decided_segments:
             # Nothing reached a verdict (refused by the gate, or unanswered): this is
             # not a negative for the finding.
@@ -607,7 +750,7 @@ class NosqlValidator(Validator):
                          f"did not split true from false")
         result = self._result(
             "not_confirmed", "; ".join(parts) + note + coverage_note(coverage, finding)
-            + ("; inputs a guardrail refused were not tested" if op.held else ""),
+            + ("; inputs a guardrail refused were not tested" if op.held else "") + self._written_note(op),
             guardrail=op.held)
         result.control_outcome = coverage
         result.tested_parameters = tested_inputs(finding, decided)
