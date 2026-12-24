@@ -57,6 +57,7 @@ public class LlmHarnessExtension implements BurpExtension {
         );
         runner.setAnalysisTimeoutSupplier(() -> panel.getAnalysisTimeoutSeconds());
         runner.setValidationExecutor(validationExecutor);
+        api.extension().registerUnloadingHandler(runner::shutdown);
         panel.setPlanExecutor(plan -> validationExecutor.execute(plan, (status, detail) -> {
             api.logging().logToOutput("LLM Harness validation " + status + ": " + detail);
             SwingUtilities.invokeLater(() -> panel.showValidationResult(plan.capability, status, detail));
