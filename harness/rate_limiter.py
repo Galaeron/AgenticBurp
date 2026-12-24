@@ -312,14 +312,6 @@ class TokenRateLimiter:
         self._unknown_usage: deque[float] = deque()
         self.unpaced_local = 0
 
-    def for_model_call(self, *, local: bool):
-        """What a model call enters: this limiter, or nothing for a model on this
-        machine while `local_models` is false (counted in unpaced_local)."""
-        if local and self.config.enabled and not self.config.local_models:
-            self.unpaced_local += 1
-            return contextlib.nullcontext()
-        return self
-
     def record_usage(self, prompt_tokens: int | None, completion_tokens: int | None) -> None:
         """Track known consumption; missing counts retain a separate marker."""
         recorded_at = time.time()
@@ -599,7 +591,7 @@ class RateLimiterRegistry:
 # get_token_limiter(PACER_NAME), before each model-call attempt, unless the model runs
 # on this machine (a loopback base_url, not a cloud tag) and `local_models` is false:
 # nobody meters that call, and concurrency.max_parallel_agents bounds how many run at
-# once. Such calls are only counted (PACER_LOCAL_CALLS). Each paced call costs
+# once. Such calls are only counted (unpaced_local). Each paced call costs
 # PACER_TOKENS_PER_CALL tokens whatever its size, so the bucket counts calls:
 # `burst_calls` may start at once, then `calls_per_minute` refill. The shipped
 # values (PACER_DEFAULTS, the ones this limiter has always had) are a 10-call
@@ -631,6 +623,17 @@ def pacer_config(*, enabled: bool = PACER_DEFAULTS["enabled"],
         max_wait_seconds=max_wait_seconds,
         local_models=local_models,
     )
+
+
+def model_call_gate(pacer, *, local: bool):
+    """What a model call enters: `pacer`, or nothing for a model on this machine while
+    its `local_models` is false (counted in unpaced_local). A gate that is not a
+    TokenRateLimiter is always entered."""
+    if local and isinstance(pacer, TokenRateLimiter) and pacer.config.enabled \
+            and not pacer.config.local_models:
+        pacer.unpaced_local += 1
+        return contextlib.nullcontext()
+    return pacer
 
 
 def configure_pacer(config: RateLimitConfig) -> TokenRateLimiter:

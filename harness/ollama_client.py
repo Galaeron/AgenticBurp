@@ -759,8 +759,8 @@ class OllamaClient(_ContextWindowGuard):
             while True:
                 attempt_queue_started = queue_started if call.retries_done == 0 else time.monotonic()
                 try:
-                    async with self.rate_limiter.for_model_call(
-                            local=self.serves_locally and not is_cloud_model(model)):
+                    async with rate_limiter.model_call_gate(
+                            self.rate_limiter, local=self.serves_locally and not is_cloud_model(model)):
                         _add_queue_wait(measurement, attempt_queue_started)
                         parsed, data = await self._send_once(url, call.payload, model, measurement,
                                                              stage=stage, run_id=call.run_id)
