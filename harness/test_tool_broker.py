@@ -270,7 +270,9 @@ class BrokerFaultInjectionTests(_BrokerFixture, unittest.TestCase):
     """With each cleanup removed, the lifecycle checks above must fail."""
 
     def test_no_tree_cleanup_on_cancel_is_detected(self):
-        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
+        # Linux: the launch tag is a second cleanup (kill_tagged), so it goes too.
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()), \
+                patch.object(tool_runner, "kill_tagged", return_value=0):
             box = self.cancel_mid_run(tool_runner.ToolBroker(image=_IMAGE, timeout=60))
         with self.assertRaises(AssertionError):
             self.assert_cancel_cleaned(box)
