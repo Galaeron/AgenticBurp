@@ -1,7 +1,7 @@
 # Current state — 2026-12-24 (earlier states: git history of this file)
 
 ## Branch and base
-- `main` (`cd33d578`, 2026-12-24; checked at `9f95e54a`) holds every live branch: PRs #37 to #41, the detection legs taken from
+- `main` (`cd33d578`, 2026-12-24; checked at `9f95e54a`) holds every live branch: PRs #37 to #42, the detection legs taken from
   OpenHack, ARTEX, Strix and RedAmon, the backlog batches of `claude/web-ui-runs` and the autonomous unsafe
   agent (mode `auto`). It carries #40's one-way database migration: back up `harness/harness_state.db` first.
   Newer work (the owner's 16 answers, BN-1 to BN-3, BN-5 to BN-7, the opt-in checks) is on
