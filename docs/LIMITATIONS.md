@@ -35,8 +35,8 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   - Note: the live-leg tests pass the loopback fixture host as each validator's
     `allowed_hosts` themselves, so they do not depend on `server.allowed_hosts`.
 - **[partial] The coverage ledger still under-reports what exists.** `harness/
-  coverage_manifest.py` registers loopback confirm/control tests for **25 of 72**
-  requirements, plus 3 manual-only ones; the other 44 are `gap_unimplemented`,
+  coverage_manifest.py` registers loopback confirm/control tests for **25 of 89**
+  requirements, plus 3 manual-only ones; the other 61 are `gap_unimplemented`,
   which means "no test registered in this ledger," **not** "no test exists" and
   never "verified absent." `covered_partial` means one scenario of the
   requirement passed on an owned loopback fixture in this run, not that the
@@ -212,15 +212,15 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
 
 ## Architecture debt (roadmap, not bugs)
 
-- **[open] Orchestrator import cycle.** The orchestrator/chain/attribution modules
-  import each other; many imports are inside functions to dodge cycles; `store`,
-  `evidence_ledger` and `confirmation_gate` form a cycle. Split by size, not
-  responsibility.
+- **[partial] Import cycles.** `tools/import_rules.py` fails on any new cycle. The four
+  that remain are kept on purpose, each with its reason, under `[named cycles]` in
+  `tools/import_rules_layers.txt`; `--cycle-report` prints their members.
 - **[open] Process-wide shared state.** `global_throttle`, a default safety gate
   and run context are process singletons, so two engagements can't be cleanly
   isolated. (Opt-in per-run scoping primitives exist but aren't the default.)
-- **[open] Flat package + oversized files.** The modules sit flat in `harness/`;
-  `server.py`, `store.py` and `orchestrator_chain.py` are each thousands of lines.
+- **[partial] Flat package + large files.** Most modules sit flat in `harness/`. No
+  source module may pass 1,200 lines (`test_orchestrator_split_guard`), but several, such as
+  `orchestrator_confirm.py` and `role_crawl.py`, are close to it.
 - **[open] Overlapping agents.** `business_logic`/`business_logic_enhanced` and
   `ai_llm`/`ai_security` are new-beside-old rather than replacements.
 - **[open] Broad exception handling.** Many `except Exception` blocks; the proof-
