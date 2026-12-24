@@ -6141,7 +6141,12 @@ Non-negotiables apply:
   challenge id, a CSRF token, or a value the server returns in clear.
   - Only values the server hands back are used. No captcha is solved or guessed.
 
-### [ ] BN-3 — Retry a proven filter bypass on every blocked sibling path
+### [x] BN-3 — Retry a proven filter bypass on every blocked sibling path
+- **Done 2026-12-24.** The run now remembers the file URLs a GET was refused for
+  (`run_observations.refused_files`). With `validators.filter_bypass.retry_blocked_siblings: true`
+  (off), a proven encoding is tried once on each of them below the same directory, and on the listed
+  files past the first five, at most 40 GETs. A file refused only after the proof ran is not picked
+  up. Tests: `test_exposure_leads`.
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline), ships OFF (adds requests)
 - Evidence:
   - An encoded null-byte bypass turned a 403 into a 200 on a download folder's files, which solved

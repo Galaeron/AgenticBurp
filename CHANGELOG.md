@@ -47,6 +47,9 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   template string. New, off by default: `crawler.lazy_chunks` (chunks a bundler only declares) and
   `crawler.well_known_links` (the URLs security.txt and CSAF metadata list, one level deep). GET only, within the
   crawl's page limit.
+- BN-3: with `validators.filter_bypass.retry_blocked_siblings: true` (off by default) a proven file-filter bypass
+  is tried once on every other file the run saw refused below the same directory, and the finding names the ones it
+  opens.
 
 ### Findings, exports and the Burp panel
 

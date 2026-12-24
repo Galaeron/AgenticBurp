@@ -2,7 +2,7 @@
 something the run already saw but no capture kept.
 
 The run transport hands every answered hop here (before a redirect is followed),
-so a 3xx whose off-scope follow is refused still teaches something. Two facts are
+so a 3xx whose off-scope follow is refused still teaches something. Three facts are
 kept, both bounded and best-effort: an observer error never fails a send. Each
 answer's status and Retry-After also go to the origin's back-off
 (global_throttle.observe_response), so a 429/503 slows that origin's next send.
@@ -15,6 +15,9 @@ answer's status and Retry-After also go to the origin's back-off
 - Public keys: PEM public keys and RSA JWKs found in a response body. The JWT
   check reuses them for its RS256 -> HS256 key-confusion forgery without fetching
   any new path.
+- Refused files: the URL (no query) of each GET of a file-like name the target
+  refused (REFUSED_FILE_STATUSES). The file-filter bypass check retries a bypass it proved on
+  them (BN-3).
 
 Nothing here names an application: parameters, paths and keys are learned from
 whatever the target answered.
@@ -36,6 +39,10 @@ MAX_REDIRECT_KEYS = 256
 MAX_PUBLIC_KEYS = 8
 MAX_KEYS_PER_BODY = 4
 MAX_SCANNED_BODY = 512 * 1024
+# The server refused this file by name: not "log in first" (401) and not "absent" (404).
+REFUSED_FILE_STATUSES = frozenset({403, 406, 415, 451})
+MAX_REFUSED_FILES = 500
+_FILE_NAME = re.compile(r"/[^/]*[^/.][^/]*\.[A-Za-z0-9]{1,8}$")
 
 _PEM_RE = re.compile(
     r"-----BEGIN (RSA )?PUBLIC KEY-----[A-Za-z0-9+/=\s\\]{64,8192}?-----END (RSA )?PUBLIC KEY-----")
@@ -120,13 +127,14 @@ def public_keys_in(body: str) -> list[tuple[str, str, str]]:
 
 
 class RunObservations:
-    """The run's passive store of the two facts above. Thread-safe; every method
+    """The run's passive store of the facts above. Thread-safe; every method
     swallows its own errors so a send never fails here."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._targets: dict[tuple[str, str, str], list[str]] = {}
         self._keys: list[tuple[str, str, str, str]] = []   # (source url, kind, kid, material)
+        self._refused: dict[str, None] = {}                # file URLs, in order seen
 
     def observe(self, *, method: str, url: str, status, headers, body_fn) -> None:
         try:
@@ -138,6 +146,8 @@ class RunObservations:
                                  if (k or "").lower() == "location"), "")
                 for name, value in allowed_redirect_targets(url, status, location):
                     self.record_redirect_target(url, name, value)
+            if (method or "GET").upper() == "GET" and status in REFUSED_FILE_STATUSES:
+                self.record_refused_file(url)
             if status is not None and 200 <= int(status) < 300 and len(self._keys) < MAX_PUBLIC_KEYS:
                 body = body_fn() if callable(body_fn) else (body_fn or "")
                 if isinstance(body, str) and ("-----BEGIN" in body or '"kty"' in body):
@@ -156,6 +166,19 @@ class RunObservations:
                 known = self._targets[key] = []
             if value not in known and len(known) < MAX_TARGETS_PER_PARAM:
                 known.append(value)
+
+    def record_refused_file(self, url: str) -> None:
+        parts = urlsplit(url)
+        if not _FILE_NAME.search(parts.path) or "%00" in parts.path or "%2500" in parts.path:
+            return      # not a file name, or a bypass attempt of our own
+        with self._lock:
+            if len(self._refused) < MAX_REFUSED_FILES:
+                self._refused[f"{parts.scheme}://{parts.netloc}{parts.path}"] = None
+
+    def refused_files(self, directory: str) -> list[str]:
+        """The refused file URLs below `directory` (an absolute URL ending in `/`), in order."""
+        with self._lock:
+            return [url for url in self._refused if url.startswith(directory)]
 
     def redirect_targets(self, url: str, param: str) -> list[str]:
         """The allowed external targets seen for this endpoint's parameter."""

@@ -288,16 +288,16 @@ def _finding(cls):
 
 
 class AgentLeadCallerTests(_Fixture):
-    def dispatch(self, path, cls, *, agent="info_disclosure", headers=None):
+    def dispatch(self, path, cls, *, agent="info_disclosure", headers=None, settings=None, before=()):
         """One agent lead through Orchestrator._validate_findings with the production
         registry; returns ({validator: report}, proofs, sends to the fixture)."""
         from harness.orchestrator import Orchestrator
-        from harness.run_context import RunContext
+        from harness.run_context import RunContext, TypedRequest
         from harness.test_default_history_caller import _RecordingModel, _config
         exchange = self.capture(path, headers)
         cfg = _config()
         cfg["server"]["allowed_hosts"] = ["127.0.0.1"]
-        cfg["validators"].update(active_enabled=True)
+        cfg["validators"].update(active_enabled=True, **(settings or {}))
         orch = Orchestrator(cfg)
         model = _RecordingModel()
         orch.ollama = model
@@ -313,6 +313,9 @@ class AgentLeadCallerTests(_Fixture):
                                     gate_config={"active_enabled": True})
             run.sessions.register("a", "alice", {"Authorization": "Bearer a"}, allowed_origins=[self.origin])
             async with run:
+                for asked in before:        # what an earlier leg of this run requested
+                    await run.executor().execute(TypedRequest("GET", self.origin + asked), capability="earlier")
+                self.server.received.clear()
                 reports, proofs = await orch._validate_findings(
                     exchange, [AgentReport(agent=agent, model="fake", findings=[_finding(cls)])],
                     run_context=run)
@@ -375,6 +378,32 @@ class AgentLeadCallerTests(_Fixture):
         self.assertNotIn("fixture-s3cret", report.evidence)
         self.assert_proof_bound(proofs, "filter_bypass_validator")
         self.assertTrue(any("%2500" in p for p in sent), sent)
+
+    def test_a_proven_bypass_is_retried_on_the_other_files_the_run_saw_refused(self):
+        """BN-3. /files/hidden.conf is served by no listing; an earlier leg got a 403 for it."""
+        hidden = b"[api]\nregion = north\nretention = 30 days\n"
+        before = ("/files/hidden.conf", "/files/no-such.conf", "/docs/other.conf")
+        on = {"filter_bypass": {"retry_blocked_siblings": True}}
+        with patch.dict(_FILES, {"hidden.conf": hidden}), \
+                patch(__name__ + "._index", lambda t, d, names, _of=_index, **kw: _of(
+                    t, d, [n for n in names if n != "hidden.conf"], **kw)):
+            reports, proofs, sent = self.dispatch("/files", "path_filter_bypass", agent="path_traversal",
+                                                  settings=on, before=before)
+            report = reports["filter_bypass_validator"]
+            self.assertEqual(report.status, "confirmed", report.summary)
+            self.assertIn("the same encoding on 2 other refused file(s) below this directory: "
+                          "1 opened, 1 not: hidden.conf HTTP 200", report.evidence)
+            self.assertNotIn("north", report.evidence)
+            self.assertEqual(sent.count("/files/hidden.conf%2500.md"), 1)
+            self.assertFalse([p for p in sent if p.startswith("/docs")], sent)   # another directory
+            self.assert_proof_bound(proofs, "filter_bypass_validator")
+            # Negative control: the shipped default sends nothing for it.
+            reports, _proofs, sent = self.dispatch("/files", "path_filter_bypass", agent="path_traversal",
+                                                   before=before)
+            report = reports["filter_bypass_validator"]
+            self.assertEqual(report.status, "confirmed", report.summary)
+            self.assertNotIn("other refused file", report.evidence)
+            self.assertFalse([p for p in sent if "hidden" in p or "no-such" in p], sent)
 
     def test_r9_metrics_shapes_reach_a_verdict(self):
         for cls, agent in (("exposed_metrics_endpoint", "info_disclosure"),
@@ -459,6 +488,7 @@ class StrictFilterCallerTests(AgentLeadCallerTests):
     test_json_listing_confirms_a_dump = None
     test_harmless_listing_is_a_negative_with_artifacts = None
     test_no_listing_routes_no_listing_leg_and_sends_nothing = None
+    test_a_proven_bypass_is_retried_on_the_other_files_the_run_saw_refused = None
     test_r9_metrics_shapes_reach_a_verdict = None
     test_credential_gated_metrics_is_not_exposed = None
     test_non_metrics_text_route_routes_no_metrics_leg = None

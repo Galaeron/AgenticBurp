@@ -58,6 +58,9 @@ if TYPE_CHECKING:
 MAX_LISTED_FETCHES = 25
 # Refused listed files a bypass is tried on.
 MAX_BYPASS_TARGETS = 5
+# With validators.filter_bypass.retry_blocked_siblings on: the refused files under the
+# same directory a proven bypass is retried on.
+MAX_SIBLING_RETRIES = 40
 # Standard NUL encodings placed between a refused name and an allowed extension:
 # a filter that checks the decoded suffix sees the allowed extension, while a
 # backend that stops at the NUL opens the refused file. %2500 is the double-encoded
@@ -645,6 +648,10 @@ class FilterBypassValidator(_ListingLeg):
                        "improper_input_validation", "null_byte_injection", "poison_null_byte",
                        "potential_directory_traversal"}
 
+    def __init__(self, *args, retry_blocked_siblings: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.retry_blocked_siblings = retry_blocked_siblings
+
     def applies(self, finding, exchange) -> bool:
         if not parse_listing(exchange):
             return False
@@ -723,26 +730,8 @@ class FilterBypassValidator(_ListingLeg):
             # (`distinct` above already compares each body with it).
             negative_held = neg.ok
             if calibrated and negative_held and bypassed:
-                entry, direct, attempt = bypassed[0]
-                kinds = [classify_listed_file(e.name, a.status, a.headers, a.body or "") for e, _d, a in bypassed]
-                severity = max((k.severity for k in kinds if k), key=lambda s: _SEVERITY_RANK[s], default="medium")
-                if _SEVERITY_RANK[severity] < _SEVERITY_RANK["medium"]:
-                    severity = "medium"
-                lines = [f"{e.name}: direct GET HTTP {d.status}; {e.name}{encoding}{allowed_ext} "
-                         f"HTTP {a.status}, {len((a.body or '').encode('utf-8', errors='replace'))} bytes, "
-                         f"sha256 {_sha(a.body)}" + (f" ({k.label})" if k else "")
-                         for (e, d, a), k in zip(bypassed, kinds)]
-                return self._result(
-                    finding, "confirmed",
-                    f"File filter bypass: the server refuses {entry.name} by extension but serves it as "
-                    f"{entry.name}{encoding}{allowed_ext} (NUL-byte encoding before an allowed extension)",
-                    severity=severity,
-                    evidence="; ".join(lines + [
-                        f"positive control: {cal_entry.name}{encoding}{allowed_ext} returned the exact "
-                        f"bytes of {cal_entry.name} (sha256 {_sha(cal_got.body)})",
-                        f"negative control: {absent.name}{encoding}{allowed_ext} answered HTTP {neg.status}",
-                        "file values redacted"]),
-                ).with_artifacts(baseline=direct, attack=attempt, controls=[neg, cal])
+                return await self._confirmed(finding, survey, encoding, bypassed,
+                                             {e.url for e, _g in targets}, calibration, absent, neg, cal)
         if limited or (not tried and unsent):
             return self._result(finding, "inconclusive" if limited else "skipped",
                                 f"filter-bypass probes could not be sent ({limited or unsent[0]})")
@@ -759,6 +748,75 @@ class FilterBypassValidator(_ListingLeg):
             _enc, _e, direct, attempt, _ok = first
             result.with_artifacts(baseline=direct, attack=attempt, controls=[control])
         return result
+
+
+    async def _confirmed(self, finding, survey, encoding: str, bypassed: list, tried: set, calibration,
+                         absent, neg, cal) -> ValidationResult:
+        """The confirmation: each refused file `encoding` opened, both controls, and what the
+        same encoding opens elsewhere (_siblings)."""
+        cal_entry, cal_got = calibration
+        allowed_ext = _extension(cal_entry.name)
+        entry, direct, attempt = bypassed[0]
+        kinds = [classify_listed_file(e.name, a.status, a.headers, a.body or "") for e, _d, a in bypassed]
+        severity = max((k.severity for k in kinds if k), key=lambda s: _SEVERITY_RANK[s], default="medium")
+        if _SEVERITY_RANK[severity] < _SEVERITY_RANK["medium"]:
+            severity = "medium"
+        lines = [f"{e.name}: direct GET HTTP {d.status}; {e.name}{encoding}{allowed_ext} "
+                 f"HTTP {a.status}, {len((a.body or '').encode('utf-8', errors='replace'))} bytes, "
+                 f"sha256 {_sha(a.body)}" + (f" ({k.label})" if k else "")
+                 for (e, d, a), k in zip(bypassed, kinds)]
+        return self._result(
+            finding, "confirmed",
+            f"File filter bypass: the server refuses {entry.name} by extension but serves it as "
+            f"{entry.name}{encoding}{allowed_ext} (NUL-byte encoding before an allowed extension)",
+            severity=severity,
+            evidence="; ".join(lines + await self._siblings(
+                finding, survey, encoding + allowed_ext, tried, neg, cal_got) + [
+                f"positive control: {cal_entry.name}{encoding}{allowed_ext} returned the exact "
+                f"bytes of {cal_entry.name} (sha256 {_sha(cal_got.body)})",
+                f"negative control: {absent.name}{encoding}{allowed_ext} answered HTTP {neg.status}",
+                "file values redacted"]),
+        ).with_artifacts(baseline=direct, attack=attempt, controls=[neg, cal])
+
+    async def _siblings(self, finding, survey, suffix: str, tried: set, neg, cal_got) -> list[str]:
+        """BN-3 (retry_blocked_siblings, off by default): the proven `suffix` tried once on
+        every other file this run saw refused below the same directory -- the listed ones
+        past MAX_BYPASS_TARGETS and any the run asked for elsewhere -- and evidence naming
+        those it opens. The verdict already stands; this only measures its reach."""
+        if not self.retry_blocked_siblings:
+            return []
+        session_ref, headers = survey["session"]
+        allowed_ext = _extension(suffix).lower()
+        listed = {e.url: g for e, g in survey["fetched"] if g.status in _REFUSED_STATUSES}
+        seen = self.run_context.observations.refused_files(survey["directory"])
+        rest = [u for u in dict.fromkeys([*listed, *seen])
+                if u not in tried and _extension(u).lower() != allowed_ext]
+        opened, held, stopped = [], 0, ""
+        for url in rest[:MAX_SIBLING_RETRIES]:
+            entry = ListedEntry(url[len(survey["directory"]):], url)
+            got = await self._get(finding, _bypass_url(entry, *_split_suffix(suffix)), headers, session_ref)
+            if not got.executed or throttled(got.status):
+                stopped = throttled(got.status) or self._refusal(got)
+                break
+            body = got.body or ""
+            if (got.ok and _is_2xx(got.status) and body.strip() and not _is_html(body)
+                    and body not in (cal_got.body, neg.body, (listed[url].body if url in listed else ""))):
+                kind = classify_listed_file(entry.name, got.status, got.headers, body)
+                opened.append(f"{entry.name} HTTP {got.status}, sha256 {_sha(body)}" + (f" ({kind.label})" if kind else ""))
+            else:
+                held += 1
+        if not rest:
+            return ["no other file refused below this directory in this run"]
+        left = len(rest) - len(opened) - held
+        return [f"the same encoding on {len(rest)} other refused file(s) below this directory: "
+                f"{len(opened)} opened, {held} not" + (f", {left} not tried ({stopped or 'cap'})" if left else "")
+                + (": " + ", ".join(opened) if opened else "")]
+
+
+def _split_suffix(suffix: str) -> tuple[str, str]:
+    """(encoding, allowed extension) of a proven bypass suffix (`%2500.md`)."""
+    encoding = next(e for e in NUL_ENCODINGS if suffix.startswith(e))
+    return encoding, suffix[len(encoding):]
 
 
 def _metrics_class_matches(finding) -> bool:

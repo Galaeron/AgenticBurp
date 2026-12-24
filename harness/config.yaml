@@ -1367,6 +1367,10 @@ validators:
   # docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false
+  # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
+  # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
+  # on every other file this run saw refused below the same directory (at most 40 GETs),
+  # and the finding names the ones it opens. OFF by default.
   # Uniqueness race (AV-RACE-UNIQUE-01, CWE-362; WSTG-BUSL-05): on a captured create with a
   # unique-looking field, a create plus a sequential duplicate (must be refused), both deleted
   # and verified gone, then burst_size identical creates with one fresh value sent together

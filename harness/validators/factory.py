@@ -238,7 +238,8 @@ SPECS: dict[str, _Spec] = {
     "error_handling": (".error_handling_validator:ErrorHandlingValidator", lambda s, f: {}),
     "content_exposure": (".content_exposure_validator:ContentExposureValidator", lambda s, f: {}),
     "listing_exposure": (".exposure_leads:ListingExposureValidator", _scoped(10.0)),
-    "filter_bypass": (".exposure_leads:FilterBypassValidator", _scoped(10.0)),
+    "filter_bypass": (".exposure_leads:FilterBypassValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "retry_blocked_siblings": setting(s, "retry_blocked_siblings", False) is True}),
     "metrics_exposure": (".exposure_leads:MetricsExposureValidator", _scoped(10.0)),
     "sensitive_file": (".exposure_leads:SensitiveFileValidator", _scoped(10.0)),
     "well_known": (".exposure_leads:WellKnownValidator", _scoped(10.0)),
