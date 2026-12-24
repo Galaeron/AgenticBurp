@@ -18,12 +18,13 @@ Tests performed:
 
 Every request carries a query parameter with a random value (_busted), so a cache
 keyed on the URL stores this check's answers only under addresses nobody else asks
-for. The injected header is sent only after a cache that shows itself in the
-response headers has answered two such addresses separately (_key_ignores_query):
-a cache that leaves the query out of its key would store the altered page for real
-visitors, so there the header test is not run. The header is never carried across a
-redirect, whose target would have no random value. A cache that adds no header of
-its own cannot be told from no cache at all.
+for. A cache that leaves the query out of its key would store the altered page for
+real visitors, so the injected header is sent only once our entry is shown to be a
+separate one (_not_separate): the cache served our own address again, and then held
+none of several fresh ones; or no cache shows itself and the page forbids shared
+caching. Anything else, a cache that never reports a hit included, leaves the header
+test not run. The header is never carried across a redirect, whose target would have
+no random value.
 """
 
 from __future__ import annotations
@@ -83,6 +84,12 @@ _HELD = re.compile(r"hit|stale|expired|updating|revalidated", re.I)
 _NOT_HELD = re.compile(r"miss|bypass|dynamic|pass|fwd=", re.I)
 # Long enough for a cache to store an answer and for its Age to reach 1.
 _SETTLE_S = 1.2
+# Reads of our own address before giving up on a hit: a pool of cache nodes, or a cache
+# that stores a page on its Nth request, misses more than once.
+_OWN_READS = 4
+# Fresh addresses that must all miss. One miss can be a pool node that had not stored the
+# page yet; each read also stores it there.
+_FRESH_READS = 3
 
 
 def _busted(url: str) -> str:
@@ -215,9 +222,10 @@ class WebCachePoisoningValidator(Validator):
         attempts: list[tuple[str, str]] = []
 
         try:
-            signals, first = await self._test_cacheability_signals(exchange, attempts)
+            own_url = _busted(exchange.url)
+            signals, first = await self._test_cacheability_signals(own_url, attempts)
             tests.append(signals)
-            tests.append(await self._test_unkeyed_host_header(exchange, first, attempts))
+            tests.append(await self._test_unkeyed_host_header(exchange, own_url, first, attempts))
             tests.append(await self._test_cache_deception(exchange, attempts))
             proven = await self._proven_deception(finding, exchange, attempts)
             if proven is not None:
@@ -348,13 +356,12 @@ class WebCachePoisoningValidator(Validator):
             return None
 
     async def _test_cacheability_signals(
-            self, exchange: HttpExchange,
-            attempts: list | None = None) -> tuple[CacheTestResult, httpx.Response | None]:
-        """Is this endpoint cached at all? The result, and the answer it was read from
-        (None when neither of two reads was answered)."""
+            self, url: str, attempts: list | None = None) -> tuple[CacheTestResult, httpx.Response | None]:
+        """Is this endpoint, read at the random address `url`, cached at all? The result,
+        and the answer it was read from (None when neither of two reads was answered)."""
         response = None
         for _ in range(2):
-            response = await self._send(_busted(exchange.url), method="GET",  # cacheability testing is GET-based; never replay the captured method
+            response = await self._send(url, method="GET",  # cacheability testing is GET-based; never replay the captured method
                                         attempts=attempts, label="cacheability GET", follow=False)
             if response is not None:
                 break
@@ -372,34 +379,49 @@ class WebCachePoisoningValidator(Validator):
         return CacheTestResult("Cacheability Signals", True, "low",
                                 "No shared-cache indicators observed on this response", "", vulnerable=False), response
 
-    async def _key_ignores_query(self, exchange: HttpExchange, first: httpx.Response,
-                                 attempts: list | None) -> str | None:
-        """Why the injected header must not be sent, or "" when it may be. None when
-        the second read got no answer. `first` answered a random address; a cache in
-        front of it must not hold that address, nor a second one, before either was
-        ever asked for."""
+    async def _not_separate(self, first_url: str, first: httpx.Response, exchange: HttpExchange,
+                            attempts: list | None) -> str | None:
+        """Why the injected header must not be sent, or "" once a random query value is
+        shown to have a cache entry of its own. None when a read got no answer. `first`
+        is the answer of `first_url`, a random address."""
         ignored = ("the cache answers a new query value from an entry it already held, so the query "
                    "is not part of its key and an altered page would reach other visitors")
         if held_in_cache(first.headers):
             return ignored
         if not _cache_headers(first.headers):
-            return ""
-        await asyncio.sleep(_SETTLE_S)
-        second = await self._send(_busted(exchange.url), method="GET", attempts=attempts,
-                                  label="cache key GET", follow=False)
-        if second is None:
-            return None
-        held = held_in_cache(second.headers)
-        if held is None:
-            return ("a cache is in front of this page but does not say whether it answered, so an "
-                    "entry of our own cannot be told from one other visitors get")
-        return ignored if held else ""
+            if re.search(r"\b(?:no-store|private)\b", first.headers.get("Cache-Control", ""), re.I):
+                return ""
+            return ("no response header tells whether a shared cache answers this page, so an entry of "
+                    "our own cannot be told from the one other visitors get")
+        for _ in range(_OWN_READS - 1):
+            await asyncio.sleep(_SETTLE_S)
+            again = await self._send(first_url, method="GET", attempts=attempts,
+                                     label="cache key GET", follow=False)
+            if again is None:
+                return None
+            if held_in_cache(again.headers):
+                break
+        else:
+            return (f"the cache in front of this page reported no hit in {_OWN_READS} reads of one address, "
+                    f"so it cannot be shown that the query is part of its key")
+        for _ in range(_FRESH_READS):
+            fresh = await self._send(_busted(exchange.url), method="GET", attempts=attempts,
+                                     label="cache key GET", follow=False)
+            if fresh is None:
+                return None
+            held = held_in_cache(fresh.headers)
+            if held is None:
+                return "the cache in front of this page does not always say whether it answered"
+            if held:
+                return ignored
+        return ""
 
-    async def _test_unkeyed_host_header(self, exchange: HttpExchange, first: httpx.Response | None,
+    async def _test_unkeyed_host_header(self, exchange: HttpExchange, first_url: str,
+                                        first: httpx.Response | None,
                                         attempts: list | None = None) -> CacheTestResult:
         """Classic unkeyed-input probe: inject X-Forwarded-Host, check reflection, then
         re-request clean, both at one random address of this probe's own."""
-        reason = None if first is None else await self._key_ignores_query(exchange, first, attempts)
+        reason = None if first is None else await self._not_separate(first_url, first, exchange, attempts)
         if reason is None:
             return CacheTestResult("Unkeyed Host Header", True, "low",
                                    "The cache key could not be checked, so no header was sent", "", False)

@@ -352,8 +352,10 @@ class StoredXssUnsentTests(_RvoBase):
 
 # -------------------------------------------------------- O4 web cache poisoning
 def _cache_front(sent, *, reflect=False, fail=lambda url, headers: False):
-    """An origin behind a shared cache. reflect=True echoes X-Forwarded-Host
-    into the body, the unkeyed-input primitive."""
+    """An origin whose pages no shared cache may store: the header is only sent where
+    it cannot reach another visitor's entry (test_web_cache_poisoning_isolation has
+    the caches). reflect=True echoes X-Forwarded-Host into the body, the
+    unkeyed-input primitive."""
     async def request(client, method, url, **kwargs):
         headers = kwargs.get("headers") or {}
         sent.append((method, str(url)))
@@ -361,7 +363,7 @@ def _cache_front(sent, *, reflect=False, fail=lambda url, headers: False):
             raise _connect_error(method, url)
         xfh = headers.get("X-Forwarded-Host", "")
         body = f"<p>account</p>{xfh if reflect else ''}"
-        return _response(method, url, text=body, headers={"Cache-Control": "public, max-age=60"})
+        return _response(method, url, text=body, headers={"Cache-Control": "private, no-store"})
     return request
 
 
