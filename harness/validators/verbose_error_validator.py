@@ -162,7 +162,11 @@ def _answers_claim(match: tuple[str, str, str], finding_class: str, summary: str
 
 def claims_verbose_error_text(finding_class: str, summary: str = "") -> bool:
     """Whether the claim is the one this detector tests: a verbose error, stack
-    trace or debug output, in its class or its summary."""
+    trace or debug output, in its class or its summary. A claim of another known
+    class (SQL injection "seen in an error message") is that class's own check."""
+    from harness.categories import canonicalize
+    if canonicalize(finding_class) not in (None, "info_disclosure", "misconfig"):
+        return False
     return bool(_ERROR_CLAIM.search(finding_class or "") or _ERROR_SUMMARY.search(summary or ""))
 
 

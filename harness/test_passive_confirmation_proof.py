@@ -34,6 +34,8 @@ ORDINARY = {
     "exception name": "<p>Rails raises ActionController::RoutingError for this.</p>",
     "error page name": "<p>Replace the Whitelabel Error Page and the Werkzeug Debugger.</p>",
     "quoted trace": f"<html><p>You will see:</p><pre><code>{TRACE}</code></pre></html>",
+    "interface text": 'toast("There was an unexpected error. Try again.")',
+    "client flag": '{"theme": "dark", "debug": true}',
     "trace marker": "<p>Look for Traceback (most recent call last): in the log.</p>",
 }
 # Output only a failing application produces.
@@ -152,6 +154,12 @@ class ClaimMatchTests(unittest.TestCase):
         self.assertEqual(self._status(TRACE, "Information Disclosure", "SQL error text is shown"), "skipped")
         self.assertEqual(self._status(oracle, "Information Disclosure", "SQL error text is shown"), "confirmed")
         self.assertEqual(self._status(TRACE, "verbose_error"), "confirmed")
+
+    def test_error_output_does_not_confirm_another_class(self):
+        for claimed in ("sql_injection", "path_traversal"):
+            self.assertEqual(self._status(TRACE, claimed, "A stack trace is shown for this input"), "skipped")
+        self.assertEqual(self._status(TRACE, "Information Disclosure",   # control
+                                      "A stack trace is shown for this input"), "confirmed")
 
     def test_a_hint_is_undecided_and_a_clean_page_refutes(self):
         self.assertEqual(self._status("API_KEY=your_key_here", "verbose_error"), "skipped")
