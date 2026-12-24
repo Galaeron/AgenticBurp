@@ -50,6 +50,9 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - BN-3: with `validators.filter_bypass.retry_blocked_siblings: true` (off by default) a proven file-filter bypass
   is tried once on every other file the run saw refused below the same directory, and the finding names the ones it
   opens.
+- BN-7: a sign-up whose account only that account may read is read back by logging in as it, so an extra role or
+  admin field stored at registration, and a sign-up stored with empty fields, can be confirmed. Same write gates
+  and limits as before; each login counts against the write limit.
 
 ### Findings, exports and the Burp panel
 

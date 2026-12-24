@@ -6211,7 +6211,18 @@ Non-negotiables apply:
     `javascript:` payload.
   - Confirmation stays as today: the payload must execute in the browser.
 
-### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+### [x] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+- **Done 2026-12-24.** Confirmed as a missed proof, from the code (the benchmark run itself was not
+  replayed). A new account is often readable only by itself, so the anonymous read-back of the
+  control sign-up was refused and the case ended without a verdict, the empty-field case included.
+  `write_integrity` now logs in once as each account it created, through a login the run observed,
+  and reads the account object, the login answer and the claims of a JWT it issued; the privileged
+  value counts only when the attack account has it and the control account does not
+  (`write_integrity_account.py`). A sign-up captured with a plain 200 now goes to the create engine
+  instead of being replayed word for word. No new switch: it runs only inside the existing write
+  gates (`allow_mutating_replay`, the per-check write limit, and
+  `allow_unrestorable_self_service_creates` when no DELETE route exists). Tests:
+  `AccountReadBackTests`, `CreateHandOffTests`.
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
 - Evidence: there were 564 posts to the user-registration endpoint. 3 mass_assignment candidates (an
   extra `role` field) and the empty-required-field case never got past candidate.

@@ -80,6 +80,7 @@ from .write_integrity_support import (
 )
 from . import encoding_parity
 from .write_integrity_plans import _PlanningMixin
+from .write_integrity_account import _AccountReadMixin
 from .write_integrity_judges import _JudgingMixin
 from .write_integrity_updates import _AuthorshipUpdate, _shielded, _TamperUpdate, _UnauthorizedUpdate
 
@@ -126,7 +127,7 @@ def _login_refused(outcome) -> bool:
             and outcome.status < 500 and not throttled(outcome.status) and not _login_session(outcome))
 
 
-class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
+class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, _AccountReadMixin, Validator):
     name = "write_integrity"
     takes_ownership = True
 
@@ -412,10 +413,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             m.login = body
             armed += 1
 
-    async def _login(self, case: _Case, plan: _Plan, body: dict):
+    async def _login(self, case: _Case, plan: _Plan, body: dict, *, session: str = ""):
         """One login through a fresh ephemeral session: its own cookie jar, never one
-        of the run's identities, so a session it is issued reaches no other send."""
-        sid = "wi-login-" + secrets.token_hex(6)
+        of the run's identities, so a session it is issued reaches no other send (but
+        the caller's that named `session`)."""
+        sid = session or "wi-login-" + secrets.token_hex(6)
         p = urlsplit(plan.login_url)
         self.run_context.sessions.register(sid, sid, {}, allowed_origins=[f"{p.scheme}://{p.netloc}"],
                                            role="negative-control", ephemeral=True)
@@ -574,6 +576,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         await self._create(case, plan.control)
         if not _ok2xx(plan.control.sent):
             return
+        await self._read_as_account(case, plan, plan.control)
         if not case.unrestorable:
             # Prove the restore path on the control before any attack is sent.
             await self._undo(case, plan.control)
@@ -584,6 +587,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             await self._login_before(case, plan, leg)
             await self._create(case, leg)
             await self._login_after(case, plan, leg)
+            await self._read_as_account(case, plan, leg)
         if plan.variants and not any(self._landed(plan, m) for m in plan.attacks):
             await self._send_variants(case, plan, made)
 
@@ -659,8 +663,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                       + ".")
         if control.obj is None:
             return self._result("inconclusive", fc,
-                                "Positive control created an object that could not be read back; no "
-                                "attack was sent." + undone, evidence=evidence)
+                                "Positive control created an object that could not be read back"
+                                + (f" ({control.unread_why})" if control.unread_why else "")
+                                + "; no verdict on the other creates." + undone, evidence=evidence)
         return await self._create_judged(run, evidence, undone)
 
     async def _create_judged(self, run: _CreateRun, evidence: str, undone: str) -> ValidationResult:

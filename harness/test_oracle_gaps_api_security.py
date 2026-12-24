@@ -365,6 +365,17 @@ class CreateHandOffTests(unittest.IsolatedAsyncioTestCase):
         # Never the captured email verbatim: every create was uniquified.
         self.assertNotIn(_ACCOUNT["email"], [b.get("email") for b in self.server.bodies])
 
+    async def test_a_sign_up_captured_with_a_plain_200_is_a_create_too(self):
+        """BN-7: it was replayed word for word, which only collides with the captured account."""
+        result, _ = await self.probe(["DELETE /api/accounts/{id}"], status=200)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertNotIn(_ACCOUNT["email"], [b.get("email") for b in self.server.bodies])
+        # Negative controls: a login, a password change and a sign-up that was refused.
+        for path, status in (("/api/login", 200), ("/api/users/password", 200), ("/api/accounts", 409)):
+            ex = HttpExchange(url=self.origin + path, method="POST", request_body=json.dumps(_ACCOUNT),
+                              response_status=status, response_headers={})
+            self.assertFalse(ApiSecurityValidator._captured_create(ex), path)
+
     async def test_ignored_privileged_fields_are_not_confirmed(self):
         self.server.modes.add("ignore_roles")
         result, _ = await self.probe(["DELETE /api/accounts/{id}"])

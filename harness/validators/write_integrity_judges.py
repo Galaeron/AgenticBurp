@@ -175,7 +175,10 @@ class _JudgingMixin:
             return "inconclusive", f"The attack create returned HTTP {attack.status}", ""
         if attack.obj is None:
             return ("supported", "LEAD: the server accepted a create carrying privileged fields but "
-                                 "the created object could not be read back", "")
+                                 "the created object could not be read back"
+                    + (f" ({attack.unread_why})" if attack.unread_why else ""), "")
+        seen = ("the new account, read back by logging in as it," if attack.login_result == "read"
+                else "the read-back of the created object")
         stored = sorted(f for f, v in plan.forged.items()
                         if _present_privileged(attack.obj, f, v)
                         and not _present_privileged(plan.control.obj, f, v))
@@ -187,11 +190,14 @@ class _JudgingMixin:
                         v, _field_of(plan.control.obj, k)[1]) and (_is_priv(v, "admin") or v is True):
                     stored.append(k)
         if stored:
-            return ("confirmed", f"Mass assignment at create: the read-back of the created object "
+            return ("confirmed", f"Mass assignment at create: {seen} "
                                  f"carries {', '.join(stored)} with the privileged value sent, which "
                                  f"the plain create did not get", "")
-        return ("not_confirmed", "The server accepted the create but ignored the privileged fields: the "
-                                 "read-back carries none of them", "control_held")
+        if attack.silent:
+            return ("supported", "LEAD: the server accepted a create carrying privileged fields; logging in as "
+                                 "the new account worked, but nothing it shows says what the account may do", "")
+        return ("not_confirmed", f"The server accepted the create but ignored the privileged fields: {seen} "
+                                 "carries none of them", "control_held")
 
     def _judge_validation(self, case: _Case, plan: _Plan):
         notes, accepted, lead, unsettled = [], [], [], []

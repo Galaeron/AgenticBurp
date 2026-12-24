@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-61 open items.
+60 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -295,6 +295,3 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 ### [ ] BN-4 — Follow a proven flaw through to its impact
 - **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF. The write chain
   needs active mode with writes on.
-
-### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
-- **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)

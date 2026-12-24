@@ -656,10 +656,13 @@ class ApiSecurityValidator(Validator):
     @staticmethod
     def _captured_create(exchange: HttpExchange) -> bool:
         """A POST to a collection that the capture shows created an object (201
-        Created, or a Location header): replaying it creates another one."""
-        from .write_integrity_support import _is_create
+        Created, or a Location header, or any 2xx to a sign-up): replaying it creates
+        another one, or collides with the captured account."""
+        from .write_integrity_support import _is_create, is_signup
         if not _is_create(exchange):
             return False
+        if 200 <= (exchange.response_status or 0) < 300 and is_signup(exchange):
+            return True
         headers = {str(k).lower() for k in (exchange.response_headers or {})}
         return exchange.response_status == 201 or "location" in headers
 

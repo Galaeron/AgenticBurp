@@ -11,6 +11,7 @@ the stored object keeps the LAST (and an array is checked by its first element).
 checks every member. Updates honour "bind_author" (the author is forced to the
 session's own) and "refuse_author" (a foreign author is refused).
 """
+import base64
 import json
 import unittest
 
@@ -380,6 +381,113 @@ class SignupLoginReadBackTests(_PairFixture):
         self.assertEqual(result.status, "not_confirmed", result.summary)
         self.assertIn("login read-back needs 7 mutating sends", result.summary)
         self.assertEqual(self.server.logins, [])
+
+
+class _OwnAccountStore(_SignupStore):
+    """Accounts only their owner may read. A login answers with a JWT whose claims carry the
+    stored account ("claims") or with an opaque token, and an account read needs that token
+    ("no_reads" refuses it even then)."""
+
+    def token(self, acc):
+        if "claims" not in self.server.modes:
+            return f"opaque-session-{acc['id']}"
+        claims = {"data": self.public("accounts", acc)}
+        return ".".join((_TOKEN.split(".")[0], base64.urlsafe_b64encode(
+            json.dumps(claims).encode()).decode().rstrip("="), "c2lnbmF0dXJl"))
+
+    def do_GET(self):
+        coll, oid = self.route()
+        if coll != "accounts":
+            return super().do_GET()
+        self.server.received.append(("GET", self.path, self.caller()))
+        acc = self.server.data["accounts"].get(oid)
+        if acc is None or "no_reads" in self.server.modes or self.caller() != "Bearer " + self.token(acc):
+            return self.reply(401, {"error": "log in first"})
+        return self.reply(200, {"status": "success", "data": self.public(coll, acc)})
+
+    def do_POST(self):
+        if self.path != "/auth/login":
+            return super().do_POST()
+        data = self.body()
+        self.server.received.append(("POST", self.path, self.caller()))
+        self.server.logins.append((self.path, data))
+        for acc in self.server.data["accounts"].values():
+            if acc.get("email") == data.get("email") and acc.get("password") == data.get("password"):
+                return self.reply(200, {"token": self.token(acc)})
+        return self.reply(401, {"error": "invalid email or password"})
+
+
+class AccountReadBackTests(_PairFixture):
+    """BN-7: a sign-up whose account only that account may read stopped at inconclusive. It is
+    now read by logging in as the new account, and compared with a control account read the
+    same way."""
+    _ROUTES = ("DELETE /api/items/{id}", "POST /auth/login")
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.server.RequestHandlerClass = _OwnAccountStore
+        self.server.logins = []
+
+    async def signup(self, cls="mass_assignment_create", *, routes=_ROUTES, ceiling=8):
+        reg, run = self.build(restore_routes=routes, ceiling=ceiling)
+        run.config["validators"]["write_integrity"]["allow_unrestorable_self_service_creates"] = True
+        finding, ex = self.capture(cls, "/api/accounts", _ACCOUNT)
+        ex.request_headers.pop("Authorization")
+        legs = [v for v in reg.bind_run_context(reg.for_finding(finding, ex), run)
+                if v.name == "write_integrity"]
+        async with run:
+            result = await legs[0].validate(finding, ex)
+        text = result.summary + result.evidence
+        for secret in ("eyJ", "opaque-session", _ACCOUNT["password"]):
+            self.assertNotIn(secret, text)
+        return result
+
+    async def test_a_stored_role_is_read_from_the_object_or_the_session(self):
+        for modes in ({"claims"}, {"claims", "no_reads"}, set()):
+            with self.subTest(modes=modes):
+                self.server.modes = set(modes)
+                result = await self.signup()
+                self.assertEqual(result.status, "confirmed", result.summary)
+                self.assertIn("read back by logging in as it, carries", result.summary)
+                self.assertIn("role", result.summary)
+                self.assertIn("login_control=as_account:200->read; login_attack=as_account:200->read",
+                              result.evidence)
+                self.assertTrue(result.attack_artifact_id and result.baseline_artifact_id)
+                self.assertTrue(result.control_artifact_ids)
+
+    async def test_an_ignored_role_is_a_held_control(self):
+        self.server.modes.update({"claims", "ignore_roles"})
+        result = await self.signup()
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertEqual(result.control_outcome, "control_held")
+        self.assertIn("carries none of them", result.summary)
+
+    async def test_a_session_that_shows_no_authority_field_settles_nothing(self):
+        self.server.modes.add("no_reads")       # an opaque token, and no readable account
+        result = await self.signup()
+        self.assertEqual(result.status, "supported", result.summary)
+        self.assertIn("nothing it shows says what the account may do", result.summary)
+
+    async def test_no_login_route_or_no_headroom_sends_no_login_and_says_so(self):
+        result = await self.signup(routes=("DELETE /api/items/{id}",))
+        self.assertEqual(result.status, "inconclusive", result.summary)
+        self.assertIn("the run observed no login route", result.summary)
+        result = await self.signup(ceiling=3)
+        self.assertEqual(result.status, "inconclusive", result.summary)
+        self.assertIn("mutating sends", result.summary)
+        self.assertEqual(self.server.logins, [])
+
+    async def test_the_empty_field_case_gets_past_its_unreadable_control(self):
+        self.server.modes.update({"claims", "unique_email", "empty_stored_400"})
+        result = await self.signup("create_validation")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertIn("stored despite HTTP 400", result.summary)
+
+    async def test_a_refused_empty_field_is_held_past_an_unreadable_control(self):
+        self.server.modes.update({"claims", "unique_email", "empty_refused"})
+        result = await self.signup("create_validation")
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertEqual(result.control_outcome, "control_held")
 
 
 if __name__ == "__main__":
