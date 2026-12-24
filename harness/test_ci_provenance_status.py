@@ -114,6 +114,14 @@ class TestScoredTierIsItsOwnWorkflow(unittest.TestCase):
         for needle in ("'schedule'", "'workflow_dispatch'", "'run-scored'"):
             self.assertIn(needle, condition)
 
+    def test_the_linux_process_job_runs_modules_that_exist(self):
+        import re
+        job = _load("ci.yml")["jobs"]["linux-process-tests"]
+        self.assertEqual(_labels(job), ["ubuntu-latest"])
+        modules = re.findall(r"harness\.(test_\w+)", " ".join(s.get("run", "") for s in job["steps"]))
+        self.assertIn("test_tool_process_lifecycle", modules)
+        self.assertEqual([m for m in modules if not (Path(__file__).parent / f"{m}.py").is_file()], [])
+
     def test_the_two_workflows_do_not_share_a_concurrency_group(self):
         groups = [_load(name)["concurrency"]["group"].split("-")[0] for name in ("ci.yml", "scored.yml")]
         self.assertEqual(groups, ["ci", "scored"])

@@ -96,6 +96,32 @@ jobs:
       - name: Evaluation contracts and score plumbing
         run: python -m harness.suite evaluation
 
+  # Stopping a tool is different code on Linux (process groups, /proc tags) and on Windows
+  # (Job Objects), and `full` runs on Windows only. These modules start and stop real
+  # processes, cancel jobs and remove (fake) containers.
+  linux-process-tests:
+    name: Tool process and cancel tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r harness/requirements.lock
+      - name: Process lifecycle, run tags, broker and job cancel
+        run: >-
+          python -m unittest
+          harness.test_tool_process_lifecycle
+          harness.test_tool_run_tag
+          harness.test_tool_broker
+          harness.test_cancelled_instrumentation
+          harness.test_destination_cancel_guards
+          harness.test_job_status_passive
+
   # Refactor item 16: static checks, every push/PR, in their own job so a lint
   # failure never hides a test result (and the other way round). Each check passes on
   # the code as it was when it was added (today's violations are recorded as explicit

@@ -27,7 +27,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   in `/health/details`, in the web UI and in the refusal. What each entry matches is unchanged.
 - An installed copy serves the whole web UI; the wheel carried one of its nine scripts.
 - CI: the scored tier, which waits for a GPU runner, is its own workflow, so a nightly CI run can finish and no
-  longer holds up runs of `main`. Workflow tokens are read-only. The image-pin report covers every Dockerfile.
+  longer holds up runs of `main`. Workflow tokens are read-only. A Linux job runs the
+  tool-process and cancel tests, which ran on Windows only. The image-pin report covers every Dockerfile.
 
 ### Unsafe agent
 
