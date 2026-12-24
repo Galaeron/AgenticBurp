@@ -9,7 +9,9 @@ changed its path or these headers. This leg replays a captured GET that answers
 - the path: dot segment (encoded once or twice), encoded climb, doubled or encoded slash, trailing slash, matrix parameter,
   encoded letter, changed case, a format suffix;
 - `X-Original-URL` / `X-Rewrite-URL` naming the denied path on a request for `/`;
-- client-address headers claiming loopback.
+- client-address headers claiming loopback;
+- with `older_api_versions` (off by default), the same path under a lower version segment:
+  `/api/v1/report` when `/api/v3/report` is denied.
 
 A 2xx is not proof by itself: it can be a catch-all page. Each hit is sent again and
 compared with a control that differs only in what should matter: the same spelling of a
@@ -43,6 +45,8 @@ from .routing import LabelRule
 _DENIED = (401, 403)
 _SAME = 0.9
 _MAX_REFERENCES = 3
+_VERSION = re.compile(r"/v(\d{1,2})(?=/)", re.I)
+_MAX_OLDER = 3
 _LOGIN_FORM = re.compile(r"""<input[^>]+type\s*=\s*['"]?password""", re.I)
 _REWRITE_HEADERS = ("X-Original-URL", "X-Rewrite-URL")
 _ADDRESS_HEADERS = ("X-Forwarded-For", "X-Real-IP", "X-Client-IP", "True-Client-IP",
@@ -88,12 +92,24 @@ def path_spellings(path: str) -> list[tuple[str, str]]:
     return [(label, p) for label, p in out if p and p != path]
 
 
-def attempts(path: str, missing: str) -> list[tuple[Attempt, Attempt]]:
+def older_versions(path: str) -> list[tuple[str, str]]:
+    """(label, path) of `path` under each lower number of its first `v<N>` segment,
+    nearest first."""
+    found = _VERSION.search(path)
+    if found is None:
+        return []
+    return [(f"older API version v{n}", path[:found.start(1)] + str(n) + path[found.end(1):])
+            for n in range(int(found[1]) - 1, 0, -1)][:_MAX_OLDER]
+
+
+def attempts(path: str, missing: str, older: bool = False) -> list[tuple[Attempt, Attempt]]:
     """(attack, control) pairs for a denied `path`; `missing` is a path of the same
     depth that does not exist."""
-    spelled = dict(path_spellings(missing))
+    def variants(of):
+        return path_spellings(of) + (older_versions(of) if older else [])
+    spelled = dict(variants(missing))
     pairs = [(Attempt(label, p), Attempt(label, spelled[label]))
-             for label, p in path_spellings(path) if label in spelled]
+             for label, p in variants(path) if label in spelled]
     pairs += [(Attempt(name, "/", ((name, path),)), Attempt(name, "/", ((name, missing),)))
               for name in _REWRITE_HEADERS]
 
@@ -129,7 +145,9 @@ class AccessBypassValidator(Validator):
         q.mechanism = "access_bypass.request_spelling"
         return None
 
-    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
+    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
+                 older_api_versions: bool = False):
+        self.older_api_versions = older_api_versions
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
@@ -191,7 +209,7 @@ class AccessBypassValidator(Validator):
         def alike(a, b) -> bool:
             return a is not None and b is not None and similarity(a.body, b.body) >= _SAME
         unanswered, leads = 0, []
-        for attack, control in attempts(path, missing):
+        for attack, control in attempts(path, missing, self.older_api_versions):
             hit = await send(attack)
             if hit is None:
                 unanswered += 1

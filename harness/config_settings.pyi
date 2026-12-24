@@ -523,6 +523,7 @@ class ValidatorSection(BaseModel):
 class ValidatorsAccessBypassSettings(BaseModel):
     enabled: bool
     timeout: int | float
+    older_api_versions: bool
 
 
 class ValidatorsAuthSequenceSettings(BaseModel):

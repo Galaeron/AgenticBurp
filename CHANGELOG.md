@@ -31,6 +31,11 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - `reporting.passive_hygiene` (off): informational notes on captured answers: missing browser protection headers, a
   signed-in answer without `no-store`, a token in the URL, `http://` forms and content on https pages. Never confirmed.
 
+### New options of existing checks (all off)
+
+- `validators.access_bypass.older_api_versions`: a denied GET is also tried under lower version numbers (`/v1/` for a
+  denied `/v2/`). Confirmed only when an allowed identity reads the same content and a made-up path does not.
+
 ### Owner answers of 2026-12-24
 
 - Workflow misuse: `impact` accepts `payment`, `refund` and `privilege`, for a skipped, repeated or switched step;

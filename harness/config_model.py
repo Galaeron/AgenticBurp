@@ -186,6 +186,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # A remote provider's endpoint (llm_provider.build_provider; "" = the SDK default).
     "coordinator.base_url": (StrictStr, ""),
     # TargetRequestPolicy: send only to captured routes / never to these prefixes.
+    # A denied GET also tried under lower API version numbers.
+    "validators.access_bypass.older_api_versions": (StrictBool, False),
     # Informational header, cache and cleartext notes on captures (passive_hygiene.py).
     "reporting.passive_hygiene": (StrictBool, False),
     "transport.captured_only": (StrictBool, False),
