@@ -90,9 +90,8 @@ class CryptoValidator(Validator):
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
                  allowed_hosts: list[str] | None = None):
-        # Safety item #12: crypto opens a RAW TLS socket to the host (not httpx),
-        # so it is neither covered by the safety gate nor an httpx-level guard --
-        # it must enforce scope itself before connecting.
+        # Safety item #12: the scope this leg checks itself. Its raw TLS socket is
+        # opened by admitted_socket, under the run's whole target policy.
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.max_redirects = max_redirects
@@ -147,7 +146,7 @@ class CryptoValidator(Validator):
             headers_lower = {k.lower(): v for k, v in (exchange.response_headers or {}).items()}
             cookies = split_set_cookie(headers_lower.get("set-cookie", ""))
             if parsed.scheme == "https":
-                tests.append(self._check_tls(parsed.hostname, parsed.port or 443))
+                tests.append(self._check_tls(exchange.url))
             else:
                 tests.append(check_cleartext(parsed.scheme,
                                              request_carries_credentials(exchange.request_headers) or bool(cookies)))
@@ -172,17 +171,23 @@ class CryptoValidator(Validator):
                 summary=f"Crypto validation failed: {e}", evidence="", raw_output=str(e),
             )
 
-    def _check_tls(self, hostname: str | None, port: int) -> CryptoTestResult:
-        if not hostname:
-            return CryptoTestResult("TLS Configuration", True, "low", "No hostname to test", "", checked=False)
-
+    def _check_tls(self, url: str) -> CryptoTestResult:
+        from harness import admitted_socket
+        hostname, port = "", 0
         try:
+            hostname, port = admitted_socket.destination(url)
             ctx = ssl.create_default_context()
-            with socket.create_connection((hostname, port), timeout=self.timeout) as sock:
+            with admitted_socket.open_socket(self.run_context, url, capability=self.name,
+                                             timeout=self.timeout,
+                                             connect=socket.create_connection) as sock:
                 with ctx.wrap_socket(sock, server_hostname=hostname) as tls_sock:
                     version = tls_sock.version()
                     cipher = tls_sock.cipher()
                     cert = tls_sock.getpeercert()
+        except admitted_socket.SocketRefused as e:
+            return CryptoTestResult("TLS Configuration", True, "low",
+                                    f"TLS connection not opened: {e}", "", checked=False,
+                                    failure=f"TLS {hostname}:{port}: {e}", refused=True)
         except ssl.SSLCertVerificationError as e:
             return CryptoTestResult(
                 "TLS Configuration", False, "high",

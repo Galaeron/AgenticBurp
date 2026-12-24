@@ -46,7 +46,8 @@ log = logging.getLogger("harness.browser_driver")
 # native requests to a loopback or private target.) A locally launched
 # Chromium also resolves only in-scope names, each to the run's pinned address
 # (--host-resolver-rules), which bounds what the browser still sends on its own
-# (prefetches the route never sees) and refuses special-purpose answers. A
+# (prefetches the route never sees) and refuses special-purpose answers; under a
+# target policy that can refuse an in-scope URL it resolves none at all. A
 # browser connected over CDP cannot take launch flags, so it has the routed
 # boundary only.
 # ---------------------------------------------------------------------------
@@ -163,6 +164,7 @@ class _IdentityRouter:
         # With a run: the run's pins (None when the run opted out) and trust.
         # Standalone: pins of its own, so special-purpose answers are refused.
         rc = run_context
+        self.target_policy = self._target_policy_of(rc, gate)
         self.pins = rc.address_pins if rc is not None else AddressPins()
         self.tls = rc.tls_policy if rc is not None else TLSPolicy.from_config()
         self._clients: dict = {}
@@ -171,9 +173,25 @@ class _IdentityRouter:
         self._driving = False
         self._main_hop: str | None = None
 
+    @staticmethod
+    def _target_policy_of(run_context, gate):
+        """The target request policy a browser visit obeys: its run's, else its gate's, else
+        (standalone) the configured one, as TLSPolicy is chosen."""
+        if run_context is not None:
+            return run_context.target_policy
+        policy = getattr(getattr(gate, "config", None), "target_policy", None)
+        if policy is not None:
+            return policy
+        from harness.target_request_policy import TargetRequestPolicy
+        return TargetRequestPolicy.from_config()
+
     async def launch_args(self) -> list[str]:
-        """Chromium resolves only in-scope names, each to its run-pinned address."""
+        """Chromium resolves only in-scope names, each to its run-pinned address. Under a
+        policy that can refuse an in-scope URL it resolves none: what it sends on its own
+        never reaches that check, and the router sends everything else itself."""
         from harness.run_context import _is_ip_literal
+        if self.target_policy.restricts:
+            return ["--host-resolver-rules=MAP * ~NOTFOUND"]
         maps, excluded = [], []
         for host in sorted({ScopePolicy.host_of(self.run_origin), *_scope_hosts(self.scope)} - {""}):
             if _is_ip_literal(host) or self.pins is None:
@@ -191,6 +209,12 @@ class _IdentityRouter:
     async def install(self, context) -> None:
         self.context = context
         await context.route("**/*", self.handle)
+        if self.target_policy.restricts:   # HTTP routing does not cover WebSockets
+            await context.route_web_socket("**/*", self._deny_websocket)
+
+    async def _deny_websocket(self, web_socket) -> None:
+        self._blocked("WebSocket denied under the run's target policy")
+        await web_socket.close()
 
     async def goto(self, page, url: str, timeout_ms: int):
         """Navigate the main frame; a redirect hop is re-issued here as a fresh
@@ -219,7 +243,7 @@ class _IdentityRouter:
                 *, account: bool) -> BrowserRequestDecision:
         return evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
-            run_origin=self.run_origin, scope=self.scope,
+            run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
             gate=self.gate if account else None, budget=self.budget if account else None)
 
     def _blocked(self, reason: str) -> None:
@@ -366,9 +390,7 @@ class _IdentityRouter:
                      urlsplit(url).path or "/")
             await self._drop_held(route, request)
             return
-        decision = evaluate_browser_request(
-            url=url, method=method, resource_type="fetch", is_navigation=False,
-            run_origin=self.run_origin, scope=self.scope)
+        decision = self._decide(url, method, "fetch", False, account=False)
         if not decision.allow:
             hold["reason"] = f"upload request refused: {decision.reason}"
         elif self.gate is None:

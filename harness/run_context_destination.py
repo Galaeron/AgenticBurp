@@ -79,22 +79,32 @@ class AddressPins:
             return dict(self._pins)
 
     async def address_for(self, host: str) -> str:
-        if _is_ip_literal(host):
-            reason = special_purpose_reason(host)
-            if reason:
-                raise DestinationBlocked(f"{host} {reason.replace('resolved to', 'is', 1)}; "
-                                         "no connection was opened")
-            return host
-        key = host.lower()
-        with self._lock:
-            ip = self._pins.get(key)
-        if ip is None:
+        if not self._known(host):
             import asyncio
-            resolved = await asyncio.to_thread(self.resolver, host)   # raises on failure
-            with self._lock:
-                ip = self._pins.setdefault(key, resolved)   # a racing first answer wins
+            self._pin(host, await asyncio.to_thread(self.resolver, host))   # raises on failure
+        return self._checked(host)
+
+    def address_now(self, host: str) -> str:
+        """address_for for a caller that holds no event loop (a blocking socket)."""
+        if not self._known(host):
+            self._pin(host, self.resolver(host))   # raises on failure
+        return self._checked(host)
+
+    def _known(self, host: str) -> bool:
+        with self._lock:
+            return _is_ip_literal(host) or host.lower() in self._pins
+
+    def _pin(self, host: str, resolved: str) -> None:
+        with self._lock:
+            self._pins.setdefault(host.lower(), resolved)   # a racing first answer wins
+
+    def _checked(self, host: str) -> str:
+        literal = _is_ip_literal(host)
+        with self._lock:
+            ip = host if literal else self._pins[host.lower()]
         reason = special_purpose_reason(ip)
         if reason:
+            reason = reason.replace("resolved to", "is", 1) if literal else reason
             raise DestinationBlocked(f"{host} {reason}; no connection was opened")
         return ip
 

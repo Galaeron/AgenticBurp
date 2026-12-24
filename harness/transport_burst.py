@@ -65,6 +65,8 @@ from urllib.parse import urlsplit
 import h11
 import httpx
 
+from harness.admitted_socket import connect_address
+
 log = logging.getLogger("harness.transport_burst")
 
 GATHER, LAST_BYTE, SINGLE_PACKET = "gather", "last_byte", "single_packet"
@@ -266,11 +268,8 @@ def _single_packet_unavailable(copies) -> str:
 async def _connect(ctx, url: str, alpn: list[str]):
     """(reader, writer, selected ALPN): TCP to the run-pinned address (a special-purpose
     one is refused before any socket opens), then TLS with SNI under the run's policy."""
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    tls = (parts.scheme or "").lower() == "https"
-    port = parts.port or (443 if tls else 80)
-    address = await ctx.address_pins.address_for(host) if ctx.address_pins is not None else host
+    tls = (urlsplit(url).scheme or "").lower() == "https"
+    host, address, port = await connect_address(ctx, url)
     reader, writer = await asyncio.open_connection(address, port)
     with contextlib.suppress(Exception):
         writer.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

@@ -300,10 +300,18 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "request and the run's AddressPins; then pace and budget per request, "
                        "and the same evidence events, change log and handoff. Used only when "
                        "the run's client is not substituted (wire_raw.real_network)."),
+    TransportSite("admitted_socket.py", CHANNEL_SOCKET, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="astra-identity (T03)", constructs_client=False,
+                  note="open_socket: the connect a check's own socket goes through (TLS "
+                       "handshake, WebSocket upgrade) under the run's cancellation, scope, "
+                       "target request policy, gate, AddressPins and budget."),
+    TransportSite("validators/crypto_validator.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
+                  owner="confirmation", constructs_client=False,
+                  note="TLS handshake probe; its socket comes from admitted_socket.open_socket."),
     TransportSite("validators/websocket_validator.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
                   owner="confirmation",
-                  note="raw WebSocket Upgrade adapter applies invocation scope, cancellation, "
-                       "gate, budget, and registered-session cookie policy before connect."),
+                  note="raw WebSocket Upgrade adapter: the registered-session cookie policy, then "
+                       "a socket from admitted_socket.open_socket."),
 )
 
 

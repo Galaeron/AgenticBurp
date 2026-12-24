@@ -51,6 +51,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from harness import scope_lock
 from harness.unsafe_agent.operations import SANDBOX_UNAVAILABLE, EnvironmentPause
 from harness.unsafe_agent.precondition import PinnedTarget, UnsafeAgentRefused
 
@@ -109,7 +110,7 @@ def container_origin(target: PinnedTarget) -> tuple[str, str, int]:
     origin = tool_runner.localhost_url(target.origin)
     from urllib.parse import urlsplit
     parts = urlsplit(origin)
-    host = (parts.hostname or "").lower()
+    host = scope_lock.canonical_host(parts.hostname or "") or ""
     return origin.rstrip("/"), host, parts.port or (443 if parts.scheme == "https" else 80)
 
 

@@ -25,13 +25,13 @@ from urllib.parse import parse_qs, parse_qsl, unquote_plus, urlsplit
 import httpx
 
 from harness import run_context as run_context_module
-from harness import run_context_destination
 from harness.models import AgentReport
 from harness.run_context import _CREDENTIAL_HEADERS, RunContext, ScopePolicy
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_default_history_caller import _exchange
 from harness.test_unsent_not_negative_rvl import _refuse_all, _response, _text
 from harness.test_unsent_not_negative_rvp import _RvpBase, _body, _connect_error
+from harness import run_context_destination
 from harness.validators import crypto_validator
 from harness.validators.crypto_validator import CryptoValidator
 from harness.validators.http_request_smuggling_validator import HttpRequestSmugglingValidator
@@ -558,7 +558,9 @@ class CryptoUnsentTests(_RvuBase):
     def _run(self, ex=None, **tls):
         fake_socket, fake_ssl = _tls_layer(**tls)
         v = CryptoValidator(timeout=1.0, allowed_hosts=list(_HOSTS))
-        with patch.object(crypto_validator, "socket", fake_socket), \
+        # The run pins the name to an address before the (fake) connect.
+        with patch.object(run_context_destination, "_default_resolver", lambda host: "127.0.0.1"), \
+                patch.object(crypto_validator, "socket", fake_socket), \
                 patch.object(crypto_validator, "ssl", fake_ssl):
             return self._validate("crypto", v, _finding("tls"), ex or self._ex())
 

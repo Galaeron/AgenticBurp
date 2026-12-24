@@ -67,6 +67,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from harness import scope_lock
+
 PROXY_IMAGE = "harness/egress-proxy:1"
 PROXY_ALIAS = "egress-proxy"
 PROXY_PORT = 3128
@@ -270,7 +272,7 @@ def destinations_from_args(args, allowed_hosts) -> list[tuple[str, int]]:
     Only these are in the proxy's allowlist: an allowed host on a port the target
     does not name (another service on the host) stays refused, and a URL elsewhere
     in the argv (a header, POST data, a script) never becomes a destination."""
-    allowed = {h.lower() for h in allowed_hosts}
+    allowed = {scope_lock.canonical_host(h) or "" for h in allowed_hosts} - {""}
     found: list[tuple[str, int]] = []
     for arg in _target_values(args):
         for url in _URL.findall(arg):
@@ -279,7 +281,7 @@ def destinations_from_args(args, allowed_hosts) -> list[tuple[str, int]]:
                 port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
             except ValueError:
                 continue
-            host = (parts.hostname or "").lower()
+            host = scope_lock.canonical_host(parts.hostname or "")
             if host in allowed and (host, port) not in found:
                 found.append((host, port))
     return found

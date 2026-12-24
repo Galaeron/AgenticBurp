@@ -129,6 +129,7 @@ harness.store*
 # The run's policy executor and every way it reaches the target.
 harness.tool_artifacts
 harness.adaptive_pacing
+harness.admitted_socket
 harness.browser_driver*
 harness.egress_proxy
 harness.ffuf_runner

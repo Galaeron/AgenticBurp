@@ -16,6 +16,7 @@ from harness.run_context_scope import ScopePolicy
 if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import cost
     from harness.run_context import RequestBudget
     from harness.safety_gate import SafetyGate
+    from harness.target_request_policy import TargetRequestPolicy
 
 
 # Schemes a browser-driven request may use. Fail closed: ws/wss, blob:,
@@ -48,6 +49,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
                               scope: ScopePolicy,
                               gate: "SafetyGate | None" = None,
                               budget: "RequestBudget | None" = None,
+                              target_policy: "TargetRequestPolicy | None" = None,
                               ) -> "BrowserRequestDecision":
     """Decide whether one browser-driven request may proceed, and whether the
     captured identity's credentials (Authorization) may be attached to it.
@@ -62,14 +64,18 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
     navigated to (`run_origin`) -- never forwarded cross-origin, even to
     another in-scope host.
 
+    `target_policy` is the run's target request policy (captured-only operation,
+    excluded paths, engagement terms), the one every other send of the run obeys.
+    It is checked on every request whatever its method, right after scope, and a
+    policy that cannot be evaluated blocks. The identity router always passes one.
+
     `gate`/`budget` (opt-in): when a `gate` is supplied, a same-origin
     MUTATING (non-GET) subrequest is additionally routed through it, mirroring
     the scope -> gate -> budget order `TargetTransport.execute` enforces for
     every other outbound send -- so browser-originated mutating traffic no
     longer bypasses the run's single RunContext capability policy. A GET
-    request never consults the gate: the `scope` ScopePolicy above remains the
-    single scope authority for the browser plane, and the gate only adds the
-    mutation decision on top of it. When a `budget` is supplied, it is
+    request never consults the gate: `scope` and `target_policy` decide it, and
+    the gate only adds the mutation decision on top of them. When a `budget` is supplied, it is
     reserved (1 unit) as the LAST step, only for a request that is otherwise
     allowed -- a request blocked by scheme/resource_type/scope/method/gate
     NEVER reserves budget. This makes the function SIDE-EFFECTFUL (it reserves
@@ -96,6 +102,14 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
 
     if not scope.in_scope(url):
         return blocked(f"origin '{request_origin}' is not in scope")
+
+    if target_policy is not None:
+        try:
+            denial = target_policy.denial_reason(url)
+        except Exception as e:  # boundary: a policy that cannot be evaluated blocks
+            denial = f"the target policy could not be evaluated ({type(e).__name__})"
+        if denial:
+            return blocked(denial)
 
     if is_navigation:
         if method_u != "GET":
