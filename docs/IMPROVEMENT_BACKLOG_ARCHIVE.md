@@ -6179,6 +6179,8 @@ Non-negotiables apply:
   - Carry a business-rule write that persisted through the app's own next step (such as checkout)
     once, under the write caps, then clean up.
   - SQL injection stays detection-only: data extraction is not ported.
+- **Status 2026-12-24:** approved, not built. `business_flow` already replays a captured cart step with a
+  tampered quantity and settles it with a control; it is not started from a write proof.
 
 ### [x] BN-5 — Request every API path the client bundle names
 - **Done 2026-12-24.** Three causes, each reproduced on a fixture (the benchmark run itself was not
