@@ -77,12 +77,15 @@ def real_state_problem(before: dict, after: dict, what: str) -> str:
 
 
 def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
+    unit = ['-m', 'harness.suite_parallel']
     native = ['-m', 'pytest', '-q', *PYTEST_NATIVE]
     coverage_gate = ['-m', 'harness.coverage_manifest', '--check']
     evaluation = [
         ['-m', 'unittest', 'discover', '-s', 'testing', '-p', 'test_*.py'],
         ['-m', 'unittest', 'discover', '-s', 'evaluation_integrity/tests', '-p', 'test_*.py'],
     ]
+    if tier == 'unit':
+        return [unit]
     if tier == 'native':
         return [native]
     if tier == 'evaluation':
@@ -92,13 +95,13 @@ def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
     if tier == 'modules':
         return [['-m', 'unittest', *modules]]
     if tier == 'full':
-        return [['-m', 'unittest', 'discover', '-t', '.', '-s', 'harness', '-p', 'test_*.py'], coverage_gate, native, *evaluation]
+        return [unit, coverage_gate, native, *evaluation]
     raise ValueError(f'Unknown test tier: {tier}')
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tier', nargs='?', choices=('smoke', 'native', 'evaluation', 'full', 'modules'))
+    parser.add_argument('tier', nargs='?', choices=('smoke', 'unit', 'native', 'evaluation', 'full', 'modules'))
     parser.add_argument('modules', nargs='*', help="Test modules for the 'modules' tier")
     parser.add_argument('--list', action='store_true', help='Print commands without running tests')
     parser.add_argument('--real-state-empty', action='store_true',

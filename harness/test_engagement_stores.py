@@ -385,7 +385,7 @@ class CloseCliTests(_StoreFixture):
         export_root = self.root / "operator_exports"
         code, result = self._main("close-engagement", "--engagement-id", _A, "--confirm", _A,
                                   "--export-dir", str(export_root))
-        self.assertEqual((code, result["status"]), (0, "closed"))
+        self.assertEqual((code, result["status"]), (0, "closed"), result)
         self.assertEqual(Path(result["export_dir"]).parent, export_root)
         self.assertFalse(store.engagement_store_dir(_A).exists())
         self.assertEqual(self._findings_in(_B, _URL_B), 1)

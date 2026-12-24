@@ -6,9 +6,10 @@ for local runs and CI; inspect a tier with `python -m harness.suite full --list`
 | Command | What runs | What a pass establishes |
 |---|---|---|
 | `python -m harness.suite smoke` | Pipeline smoke, real discovery gate, confirmation-leg fixtures, discovery/async guards and evidence gate | Selected caller paths still work under controlled inputs |
+| `python -m harness.suite unit` | Every harness unittest module, one process per module, twice as many at once as there are CPUs (as many as CPUs on Windows), then the few that measure overlap in real time on their own (`harness/suite_parallel.py`; `python -m harness.suite_parallel --workers N` to change it) | Each module passes on its own; state one module leaves for the next cannot show |
 | `python -m harness.suite native` | pytest-native plugin, execution protocol and hardening tests | Regressions that unittest cannot collect are executed |
 | `python -m harness.suite evaluation` | `testing/test_*.py` and `evaluation_integrity/tests/test_*.py` | Score math, stubbed corpus plumbing and standalone evaluation contracts |
-| `python -m harness.suite full` | Full harness unittest discovery, evidence gate, native and evaluation tiers in separate processes | Current regression suites pass, subject to reported skips |
+| `python -m harness.suite full` | The `unit` tier, evidence gate, native and evaluation tiers in separate processes | Current regression suites pass, subject to reported skips |
 | `python -m unittest harness.test_NAME` | One module | Only that module's assertions |
 
 The runner returns nonzero if any subprocess fails and still attempts subsequent
@@ -129,6 +130,10 @@ verified by its own runs.
 A skipped or unavailable job is not a pass. The allowlist file has one `[[ignore]]` table
 per accepted vulnerability, each with `id`, `owner`, `reason` and an `expires` date;
 `python -m harness.audit_allowlist check` validates it locally.
+
+`full` runs the discovery command above only on the nightly schedule, where one process for
+the whole suite can show state a module leaves for the next. Every other trigger runs the same
+modules in parallel, one process each: `python -m harness.suite unit`.
 
 For real-model/target evaluation, record the checkout and dirty state, config,
 corpus, fresh cache, model, run ID, completion/health and supporting artifacts.
