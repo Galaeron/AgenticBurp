@@ -1,12 +1,12 @@
 # Core runtime deps, exact-pinned. For a fully reproducible environment
 # (all transitive deps pinned) install the lock instead:
 #     pip install -r requirements.lock
-fastapi==0.141.1
+fastapi==0.168.4
 uvicorn[standard]==0.52.4
 httpx==0.28.1
 # HTTP/2 single-packet sends (harness/wire_raw.py); also in the lock via mitmproxy.
 h2==4.4.1
-pydantic==2.13.5
+pydantic==2.14.4
 pyyaml==6.0.3
 # DNS CNAME queries for the passive subdomain-takeover check (sees a CNAME whose target is NXDOMAIN).
 dnspython==2.9.2

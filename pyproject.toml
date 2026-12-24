@@ -21,11 +21,11 @@ version = "0.1.0"
 description = "Burp-native, local-first LLM security-analysis harness (analyst-in-the-loop copilot)."
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi==0.141.1",
+  "fastapi==0.168.4",
   "uvicorn[standard]==0.52.4",
   "dnspython==2.9.2",
   "httpx==0.28.1",
-  "pydantic==2.13.5",
+  "pydantic==2.14.4",
   "pyyaml==6.0.3",
 ]
 
