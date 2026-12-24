@@ -30,8 +30,10 @@ Unavailable results return 409, and offsets beyond the result return 416.
 Result bytes and job metadata commit atomically in the managed job SQLite
 journal. Retrieval survives process restart and never resumes execution.
 Cancellation retains findings already persisted for that run as a partial
-result. Result access follows existing job retention (15 minutes after completion
-and at most 50 terminal jobs); pruning removes the associated managed result.
+result. A finished job, its result and `resume_job_id` stay available for 7 days,
+for at most the 50 most recently finished jobs; pruning removes the associated
+managed result. `DELETE /engagement/{host}/evidence` removes the host's finished
+jobs and results as well (`investigation_jobs` in its counts).
 Separate run manifests and finding records retain their existing lifecycle.
 No user-provided filesystem path is accepted for result retrieval.
 

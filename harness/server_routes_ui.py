@@ -712,6 +712,7 @@ def _add_overview_route(srv: Any, router: APIRouter) -> None:
             "operating_profiles": _profile_catalogue(srv),
             "max_running_jobs": srv._MAX_RUNNING_JOBS,
             "job_retention_seconds": srv._JOB_RETENTION_SECONDS,
+            "max_retained_jobs": srv._MAX_RETAINED_TERMINAL_JOBS,
             "max_requests": srv.settings.runs.max_requests,
             "run_defaults": {name: f.default for name, f in fields.items()
                              if isinstance(f.default, (int, bool, str, type(None)))},

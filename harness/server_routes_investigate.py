@@ -486,10 +486,9 @@ class _InvestigateJob:
         # Task and RunContext references (the run_context's "async with"
         # in run() already closed its transport) so they're eligible for
         # GC. The job dict itself, including its result/error/
-        # manifest_path, stays in _INVESTIGATE_JOBS and readable for
-        # _JOB_RETENTION_SECONDS; _evict_expired_jobs() drops the whole
-        # dict once that window (or the retained-terminal-job cap) is
-        # exceeded.
+        # manifest_path, stays in _INVESTIGATE_JOBS for _JOB_MEMORY_SECONDS
+        # and in the job store for _JOB_RETENTION_SECONDS (or until the
+        # retained-terminal-job cap); see _evict_expired_jobs().
         job["task"] = None
         job["run_context"] = None
         job['result_available'] = job.get('result') is not None
@@ -632,13 +631,16 @@ def _add_cancel_routes(srv: HarnessServer, router: APIRouter) -> None:
             if context is not None:
                 from harness.run_context import CANCEL_OPERATOR
                 context.cancel.cancel(reason=CANCEL_OPERATOR)
-                # Stop the job's tool process trees (and, on Linux, any process
-                # still carrying its run tag) without waiting on them here.
-                await asyncio.to_thread(tool_runner_tags.kill_run, context.run_id)
+            # Before the await below: until the task is cancelled, the job runs on
+            # whenever this handler yields.
             task.cancel()
             if job["status"] == "running":
                 job["status"] = "cancelling"
             srv._save_job_status(job)
+            if context is not None:
+                # Stop the job's tool process trees (and, on Linux, any process
+                # still carrying its run tag) without waiting on them here.
+                await asyncio.to_thread(tool_runner_tags.kill_run, context.run_id)
         return srv._job_public(job)
 
 

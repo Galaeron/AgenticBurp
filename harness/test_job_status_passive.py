@@ -352,6 +352,87 @@ started_at=time.time(),manifest_path=sys.argv[2],result=None))
             self.assertEqual(self.client.get(f'/engagement/captured.example/investigate/{job_id}').status_code,404)
         self.assertTrue(artifact.exists())
 
+    def age(self, job_id, seconds):
+        """Make a finished job `seconds` old, in memory and in the job store."""
+        job = self.server._INVESTIGATE_JOBS[job_id]
+        job['finished_at'] = time.time() - seconds
+        self.server._save_job_status(job)
+
+    def test_a_result_outlives_the_in_memory_job_and_is_gone_after_the_retention(self):
+        job_id = self.start()
+        self.poll(job_id, 'done')
+        self.assertGreaterEqual(self.server._JOB_RETENTION_SECONDS, 24 * 3600)
+        self.age(job_id, 12 * 3600)              # the next morning
+        reply = self.poll(job_id, 'done')
+        self.assertNotIn(job_id, self.server._INVESTIGATE_JOBS, 'read back from the job store')
+        self.assertEqual(reply['result']['summary']['ordinary_captures'], 1)
+        page = self.client.get(f'/engagement/captured.example/investigate/{job_id}/result')
+        self.assertEqual(json.loads(base64.b64decode(page.json()['data'])), reply['result'])
+        # CONTROL: the retention still ends.
+        with patch.object(self.server, '_JOB_RETENTION_SECONDS', 6 * 3600):
+            self.assertEqual(self.client.get(f'/engagement/captured.example/investigate/{job_id}').status_code, 404)
+
+    def test_a_job_finished_yesterday_can_still_be_resumed(self):
+        from harness.coverage_tracker import resume_context_key
+        seen = []
+
+        async def with_checkpoint(*args, **kwargs):
+            seen.append(kwargs.get('coverage_checkpoint'))
+            return {'coverage': {'checkpoint': {'context_key': resume_context_key(self.server.config)}}}
+        self.server.orchestrator.investigate_engagement = with_checkpoint
+        first = self.start()
+        self.poll(first, 'done')
+        self.age(first, 24 * 3600)
+        body = {'base_url': 'https://captured.example/ordinary', 'resume_job_id': first}
+        resumed = self.client.post('/engagement/captured.example/investigate', json=body)
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.poll(resumed.json()['job_id'], 'done')
+        self.assertIsNone(seen[0])
+        self.assertEqual(seen[1], {'context_key': resume_context_key(self.server.config)})
+        # CONTROL: past the retention the prior job is unknown.
+        self.age(resumed.json()['job_id'], 8 * 86400)
+        body['resume_job_id'] = resumed.json()['job_id']
+        self.assertEqual(self.client.post('/engagement/captured.example/investigate', json=body).status_code, 404)
+
+    def test_a_job_whose_stored_copy_failed_stays_in_memory(self):
+        job_id = self.start()
+        self.poll(job_id, 'done')
+        self.age(job_id, 3600)
+        self.server._INVESTIGATE_JOBS[job_id]['persistence_error'] = 'durable job status unavailable'
+        self.server._evict_expired_jobs()
+        self.assertIn(job_id, self.server._INVESTIGATE_JOBS)
+        self.server._INVESTIGATE_JOBS[job_id]['persistence_error'] = None   # CONTROL
+        self.server._evict_expired_jobs()
+        self.assertNotIn(job_id, self.server._INVESTIGATE_JOBS)
+
+    def test_the_evidence_wipe_removes_the_hosts_finished_jobs_and_results(self):
+        job_id = self.start()
+        self.poll(job_id, 'done')
+        journal = self.server._job_store()
+
+        def seed(name, host, status='done'):
+            journal.create({'job_id': name, 'host': host, 'base_url': f'https://{host}/', 'status': status,
+                            'started_at': time.time(), 'finished_at': time.time() if status == 'done' else None,
+                            'result': {'marker': name}})
+        seed('other-port', 'Captured.Example:8443')
+        seed('other-host', 'notcaptured.example')
+        seed('subdomain', 'a.captured.example')
+        seed('still-running', 'captured.example', status='running')
+        with patch.object(self.server, '_WIPE_ENDPOINT_ENABLED', False):
+            self.assertEqual(self.client.delete('/engagement/captured.example/evidence').status_code, 403)
+        self.assertIsNotNone(journal.get(job_id))
+        with patch.object(self.server, '_WIPE_ENDPOINT_ENABLED', True):
+            reply = self.client.delete('/engagement/captured.example/evidence')
+        self.assertEqual((reply.status_code, reply.json()['wiped']['investigation_jobs']), (200, 2), reply.text)
+        self.assertEqual(self.client.get(f'/engagement/captured.example/investigate/{job_id}').status_code, 404)
+        for gone in (job_id, 'other-port'):
+            self.assertIsNone(journal.get(gone))
+            with self.assertRaises(ValueError):
+                journal.read_result(gone)
+        for kept in ('other-host', 'subdomain', 'still-running'):
+            self.assertEqual(json.loads(journal.read_result(kept)), {'marker': kept})
+        self.assertEqual(journal.delete_host(''), 0)
+
     def test_cancel_preserves_run_bound_partial_evidence_and_result_artifact(self):
         from harness.models import HttpExchange, Finding
         async def waiting(*args, **kwargs):

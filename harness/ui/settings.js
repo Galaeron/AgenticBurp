@@ -117,7 +117,7 @@
             kv([["In-scope hosts", (ov.allowed_hosts || []).join(", ") || "none (every run refused)"],
               ["Master switch", ov.active_enabled ? "on" : "off"], ["Server operating profile", (ov.operating_profiles || {}).server_profile],
               ["Concurrent runs", ov.max_running_jobs], ["Run request ceiling", ov.max_requests ?? "none"],
-              ["Finished runs kept", Math.round(ov.job_retention_seconds / 60) + " min"]]),
+              ["Finished runs kept", (ov.job_retention_seconds / 86400).toFixed(0) + " days, newest " + ov.max_retained_jobs]]),
             h("h3", { text: "Target request policy" }), pre(st.target_policy || {}),
             h("h3", { text: "Providers" }), pre(st.llm_providers || {})),
           section("Operating profiles", "Chosen at server start (operating_profile in config.local.yaml) or per run on the New run tab. Keys config.local.yaml sets win over an enabling profile.",
