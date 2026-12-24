@@ -50,6 +50,11 @@ transport:
     denial_rate: 0.6
   route_5xx_threshold: 8
   route_circuit_cooldown_seconds: 300
+  # `form_prerequisites: true` (off by default): when every post a write check sent to one
+  # form failed and the captures show the GET that issued a value the form carries (a CSRF
+  # token, a challenge id, an answer returned in clear), send that GET again before each
+  # later post and fill in the fresh values. Nothing is solved or guessed. One extra GET per
+  # post, at most 200 a run.
   # Transport politeness (harness/transport_politeness.py). Every piece is off by default
   # (today's behaviour). Not forced by passive-only: these only slow or label traffic,
   # and passive-only sends no target traffic. backoff: a 429/503 (`statuses`) pauses the

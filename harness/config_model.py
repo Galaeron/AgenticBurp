@@ -187,6 +187,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "coordinator.base_url": (StrictStr, ""),
     # TargetRequestPolicy: send only to captured routes / never to these prefixes.
     "transport.captured_only": (StrictBool, False),
+    # Send a form's own first step (the GET that issued its token or challenge) before a
+    # write leg posts the form, once every post of it has failed (form_prerequisites.py).
+    "transport.form_prerequisites": (StrictBool, False),
     "transport.excluded_path_prefixes": (list[StrictStr], []),
     # Pin each connection to the address checked at admission (run_context_destination).
     "security.pin_connect_address": (StrictBool, True),

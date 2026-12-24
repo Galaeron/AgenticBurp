@@ -6129,7 +6129,14 @@ Non-negotiables apply:
   - Negatives: the run's false shapes, on an owned loopback fixture.
   - Still confirmed: a secret field, and a cross-account read or write.
 
-### [ ] BN-2 — Fetch a server-issued form token before posting the form
+### [x] BN-2 — Fetch a server-issued form token before posting the form
+- **Done 2026-12-24.** New setting `transport.form_prerequisites`, off
+  (`harness/form_prerequisites.py`). After two failed posts and no success on a form, a write
+  check's later cases first send the captured GET that issued the form's token, challenge id or
+  clear-text answer, as the same session, and fill in the fresh values. A payload a check put in the
+  field is kept, checks that test the token itself never use it, and a case that already posted the
+  form as captured stays that way, so its controls and attacks stay comparable. The GET must be in
+  the captures; nothing is solved or guessed. Tests: `test_form_prerequisites`.
 - **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF (adds requests)
 - Evidence:
   - All 141 posts to the feedback endpoint failed, 129 of them with a 500. The form needs a

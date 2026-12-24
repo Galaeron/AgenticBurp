@@ -486,6 +486,7 @@ class TransportSettings(BaseModel):
     identification: TransportIdentificationSettings
     http2: bool | None
     captured_only: bool
+    form_prerequisites: bool
     excluded_path_prefixes: list[str]
 
 
