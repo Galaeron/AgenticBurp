@@ -18,6 +18,7 @@ Rate Limiting Strategies:
 """
 from __future__ import annotations
 import asyncio
+import contextlib
 import logging
 import time
 from typing import Optional, Callable, Any
@@ -60,6 +61,9 @@ class RateLimitConfig:
     # RateLimitWaitExceeded. None waits without a bound (the generic default);
     # the model-call pacer (pacer_config) always sets one.
     max_wait_seconds: float | None = None
+    # The model-call pacer only (pacer_config): whether a call to a model served on
+    # this machine waits for a token too.
+    local_models: bool = False
 
 
 # How often a waiter re-checks the bucket.
@@ -306,6 +310,15 @@ class TokenRateLimiter:
         self._token_usage: deque[tuple[float, int]] = deque()  # (timestamp, tokens_used)
         self._total_tokens_used = 0
         self._unknown_usage: deque[float] = deque()
+        self.unpaced_local = 0
+
+    def for_model_call(self, *, local: bool):
+        """What a model call enters: this limiter, or nothing for a model on this
+        machine while `local_models` is false (counted in unpaced_local)."""
+        if local and self.config.enabled and not self.config.local_models:
+            self.unpaced_local += 1
+            return contextlib.nullcontext()
+        return self
 
     def record_usage(self, prompt_tokens: int | None, completion_tokens: int | None) -> None:
         """Track known consumption; missing counts retain a separate marker."""
@@ -583,7 +596,10 @@ class RateLimiterRegistry:
 # =============================================================================
 #
 # Every OllamaClient enters the same process-wide token limiter,
-# get_token_limiter(PACER_NAME), before each model-call attempt. Each call costs
+# get_token_limiter(PACER_NAME), before each model-call attempt, unless the model runs
+# on this machine (a loopback base_url, not a cloud tag) and `local_models` is false:
+# nobody meters that call, and concurrency.max_parallel_agents bounds how many run at
+# once. Such calls are only counted (PACER_LOCAL_CALLS). Each paced call costs
 # PACER_TOKENS_PER_CALL tokens whatever its size, so the bucket counts calls:
 # `burst_calls` may start at once, then `calls_per_minute` refill. The shipped
 # values (PACER_DEFAULTS, the ones this limiter has always had) are a 10-call
@@ -594,16 +610,17 @@ class RateLimiterRegistry:
 PACER_NAME = "ollama"
 PACER_TOKENS_PER_CALL = 100
 PACER_DEFAULTS = {"enabled": True, "burst_calls": 10, "calls_per_minute": 10.0,
-                  "max_wait_seconds": 300.0}
+                  "max_wait_seconds": 300.0, "local_models": False}
 # The process-lifetime counters pacer_state reports; a run's share is the
 # difference between its finish and start values.
-PACER_COUNTERS = ("admitted", "waited", "wait_seconds_total", "timed_out")
+PACER_COUNTERS = ("admitted", "waited", "wait_seconds_total", "timed_out", "unpaced_local")
 
 
 def pacer_config(*, enabled: bool = PACER_DEFAULTS["enabled"],
                  burst_calls: int = PACER_DEFAULTS["burst_calls"],
                  calls_per_minute: float = PACER_DEFAULTS["calls_per_minute"],
-                 max_wait_seconds: float = PACER_DEFAULTS["max_wait_seconds"]) -> RateLimitConfig:
+                 max_wait_seconds: float = PACER_DEFAULTS["max_wait_seconds"],
+                 local_models: bool = PACER_DEFAULTS["local_models"]) -> RateLimitConfig:
     """The pacer's token-bucket config for settings given in calls."""
     return RateLimitConfig(
         strategy=RateLimitStrategy.TOKEN_BUCKET,
@@ -612,6 +629,7 @@ def pacer_config(*, enabled: bool = PACER_DEFAULTS["enabled"],
         tokens_per_request=PACER_TOKENS_PER_CALL,
         enabled=enabled,
         max_wait_seconds=max_wait_seconds,
+        local_models=local_models,
     )
 
 
@@ -630,7 +648,8 @@ def _plain(value: float) -> float | int:
 def pacer_state() -> dict:
     """The pacer's effective settings, in calls, and its process-lifetime counters
     (admitted calls, calls that waited, their summed and longest wait, calls
-    refused at max_wait_seconds), for the run manifest. Read off the live
+    refused at max_wait_seconds, calls to a local model that skipped it), for the
+    run manifest. Read off the live
     limiter, so it shows what paced the calls, not what a config file says."""
     limiter = get_token_limiter(PACER_NAME)
     cfg = limiter.config
@@ -641,12 +660,14 @@ def pacer_state() -> dict:
         "burst_calls": _plain(cfg.max_tokens / per_call),
         "calls_per_minute": _plain(cfg.tokens_per_second * 60.0 / per_call),
         "max_wait_seconds": cfg.max_wait_seconds,
+        "local_models": cfg.local_models,
         "poll_seconds": POLL_SECONDS,
         "admitted": stats.allowed,
         "waited": stats.waited,
         "wait_seconds_total": round(stats.wait_seconds_total, 3),
         "wait_seconds_max": round(stats.wait_seconds_max, 3),
         "timed_out": stats.timed_out,
+        "unpaced_local": limiter.unpaced_local,
     }
 
 

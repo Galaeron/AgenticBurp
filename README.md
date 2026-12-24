@@ -320,8 +320,9 @@ ollama:
   strings and the run's session and identity secrets replaced by numbered placeholders
   (`harness/cloud_redaction.py`); the run manifest and `/health/details` record the
   cloud models under `model_egress` with `cloud_redaction: true`.
-- `ollama.rate_limit` paces model calls (shipped: `enabled: true`, `burst_calls: 10`,
-  `calls_per_minute: 10`, `max_wait_seconds: 300`). Raising or disabling it
+- `ollama.rate_limit` paces calls to remote and cloud models (shipped: `enabled: true`,
+  `burst_calls: 10`, `calls_per_minute: 10`, `max_wait_seconds: 300`,
+  `local_models: false`: a model on this machine is not paced). Raising or disabling it
   loosens a safeguard, so do that in `config.local.yaml` only. The run manifest
   records the values under `model_rate_limit`.
 

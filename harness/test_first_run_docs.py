@@ -140,7 +140,8 @@ class ModelSettingsTests(unittest.TestCase):
         self.assertNotIn("num_ctx", CONFIG["ollama"], "the shipped config must leave num_ctx unset")
         self.assertIs(CONFIG["ollama"]["allow_cloud_models"], False)
         self.assertEqual(set(CONFIG["ollama"]["rate_limit"]),
-                         {"enabled", "burst_calls", "calls_per_minute", "max_wait_seconds"})
+                         {"enabled", "burst_calls", "calls_per_minute", "max_wait_seconds",
+                          "local_models"})
 
     def test_the_guard_notices_each_drifted_statement(self):
         shipped = CONFIG["ollama"]["rate_limit"]

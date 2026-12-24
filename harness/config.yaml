@@ -149,8 +149,10 @@ ollama:
   # true only in config.local.yaml, for an engagement that permits the egress;
   # the run manifest and GET /health/details record it under model_egress.
   allow_cloud_models: false
-  # Model-call pacer (O11): one token bucket shared by every model call in the
-  # process (agents, routing, writeups). Up to burst_calls start back
+  # Model-call pacer (O11): one token bucket shared by every call to a remote or
+  # cloud model in the process (agents, routing, writeups). A model on this machine
+  # (loopback base_url, not a cloud tag) is not paced unless local_models is true: set
+  # that when the loopback port forwards to a remote or paid model. Up to burst_calls start back
   # to back, then calls_per_minute. A call not admitted within max_wait_seconds
   # fails unsent (not retried, not a circuit-breaker failure). burst_calls and
   # calls_per_minute are the values the pacer always had; the wait bound is new.
@@ -161,6 +163,7 @@ ollama:
     burst_calls: 10
     calls_per_minute: 10
     max_wait_seconds: 300
+    local_models: false
   # Model-call recording (harness/llm_recorder.py), OFF. Turn it on only in
   # config.local.yaml, to diagnose a model miss or compare models. Each call
   # (local client and any remote coordinator/critique provider) is appended to
