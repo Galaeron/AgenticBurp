@@ -423,7 +423,7 @@ retried as form, multipart or JSON (at most two), from `harness/validators/encod
 - `sequence`'s captured-body path (PUT/PATCH) restores with the switch on or off (owner answer
   2026-12-24): the baseline read is the snapshot, written back in the captured encoding after
   the attack and verified (its settable fields equal the snapshot, no injected field left
-  privileged). It needs `mutating_ceiling_by_check.sequence` >= 2 (the default limit is 1) and a
+  privileged). It needs `mutating_ceiling_by_check.sequence` >= 2 (the built-in default) and a
   body the read yields; without them the one write runs with no restore and no retry, and a
   confirmation says `LEFT CHANGED` with the fields to set back and why. The retry (switch on)
   injects only the fields the snapshot holds.

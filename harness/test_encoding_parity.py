@@ -536,6 +536,15 @@ class SequenceCapturedRestoreTests(_GateFixture):
         self.assertEqual(len(self.mutating_writes()), 2)
         self.assert_restored()
 
+    async def test_the_shipped_limit_pays_for_the_restore(self):
+        # No operator entry: the built-in one. The write switch still decides whether anything is sent.
+        self.server.modes.add("json_lax")
+        result = await self.check(parity=False, ceiling=None)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertNotIn("LEFT CHANGED", result.summary)
+        self.assertEqual(len(self.mutating_writes()), 2)
+        self.assert_restored()
+
     async def test_a_confirmation_the_limit_cannot_restore_says_what_it_left(self):
         # Negative control: one write allowed, so nothing more is sent and nothing is claimed.
         self.server.modes.add("json_lax")

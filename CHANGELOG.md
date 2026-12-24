@@ -49,8 +49,10 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - Workflow misuse: `impact` accepts `payment`, `refund` and `privilege`, for a skipped, repeated or switched step;
   a confirmation scores 7.1 (C:L/I:H). A skipped payment was 6.5.
 - `sequence` writes the object back after a captured PUT/PATCH privilege test and verifies it, encoding parity on
-  or off. It is a second write, so it needs `mutating_ceiling_by_check.sequence` >= 2 (default limit 1); without it
-  the finding says `LEFT CHANGED`, which fields and why.
+  or off. It is a second write, so it needs `mutating_ceiling_by_check.sequence` >= 2, now
+  the built-in default; at 1 the finding says `LEFT CHANGED`, which fields and why. With writes allowed, the default also
+  lets the leg build a write from a read (PUT/PATCH of one object, then restored). A proven flaw stays confirmed when
+  the restore fails and names the fields left; a write the target refused, with the object unchanged, is no failed restore.
 - `authz_reads` learns the capturing user's own account id from one read of its own, as it does for the second user.
 - A session id in the URL of a captured GET is tested without `allow_mutating_replay` (reads only; never a logout link).
 - An LDAP or XPath true/false differential is an impact fact, as SQL's is. The generic query-injection row (AV-QLI-01)

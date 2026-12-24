@@ -22,6 +22,6 @@
 2. Run CI on this branch's tip; if green, ask the owner before `main` moves to it.
 3. Owner: stop the harness, copy `harness/harness_state.db` somewhere safe, then start the new version (one-way upgrade), with
    the new jar (`gradle shadowJar` in `burp-extension/`).
-4. Owner: raise the `sequence` write limit to 2? At 1, a privilege test leaves the changed field and says `LEFT CHANGED`.
+4. The `sequence` write limit is 2 by default (owner, 2026-12-24), so a privilege test is written back.
 5. `function_level` stays off until a live trial. WG-5 waits for a test mailbox.
 6. `blind-target-2` is no longer blind: make a new target before the next blind benchmark.

@@ -115,7 +115,7 @@ class _Base(unittest.TestCase):
         safety_gate.reset_default_gate()
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def dispatch(self, validator, ex, vclass, *, sessions=(), before=None, mutating=True):
+    def dispatch(self, validator, ex, vclass, *, sessions=(), before=None, mutating=True, own=False):
         cfg = _config()
         cfg["server"]["allowed_hosts"] = ["127.0.0.1"]
         writes = {"allow_mutating_replay": True, "mutating_ceiling_by_check": {"sequence": 2}}
@@ -146,8 +146,10 @@ class _Base(unittest.TestCase):
 
         reports = asyncio.run(go())
         mine = [r for r in reports if r.validator == validator.name]
-        self.assertEqual(len(mine), 1, [(r.validator, r.status, r.summary) for r in reports])
-        return mine[0]
+        self.assertEqual(len(mine), 1 + own, [(r.validator, r.status, r.summary) for r in reports])
+        if own:         # what the leg proved about something else is its own report, not the finding's
+            self.assertEqual(["confirmed", "skipped"], sorted(r.status for r in mine))
+        return next((r for r in mine if r.status == "confirmed"), mine[0])
 
     def sent_bodies(self):
         return [json.loads(raw) for method, _, _, raw in self.server.received
@@ -161,18 +163,18 @@ def _bearer(email, uid, **kw):
 
 
 class RunIssuedTokenTests(_Base):
-    def exposure(self, capture_headers, *, before=None, a=None):
+    def exposure(self, capture_headers, *, before=None, a=None, own=False):
         a = a or _bearer("alice@example.test", 1, password=_MD5)
         ex = HttpExchange(url=self.origin + "/api/accounts", method="GET",
                           request_headers=capture_headers)
         sessions = [("a", "alice", {"Authorization": a}),
                     ("b", "bob", {"Authorization": _bearer("bob@example.test", 2)})]
         return self.dispatch(ApiSecurityValidator(), ex, "excessive data exposure",
-                             sessions=sessions, before=before)
+                             sessions=sessions, before=before, own=own)
 
     def test_run_token_with_server_cookies_reaches_the_exposure_leg(self):
         a = _bearer("alice@example.test", 1, password=_MD5)
-        report = self.exposure({"Authorization": a, "Cookie": "language=en; banner=1"}, a=a)
+        report = self.exposure({"Authorization": a, "Cookie": "language=en; banner=1"}, a=a, own=True)
         self.assertEqual(report.status, "confirmed", report.summary)
         sent = [h for m, _, h, _ in self.server.received]
         self.assertEqual([h.get("Authorization") for h in sent], [a, a, None])
@@ -185,7 +187,7 @@ class RunIssuedTokenTests(_Base):
 
         def refresh(run):
             run.sessions.replace_headers("a", {"Authorization": new})
-        report = self.exposure({"Authorization": old}, a=old, before=refresh)
+        report = self.exposure({"Authorization": old}, a=old, before=refresh, own=True)
         self.assertEqual(report.status, "confirmed", report.summary)
         auth = [h.get("Authorization") for m, _, h, _ in self.server.received]
         self.assertEqual(auth, [new, new, None])

@@ -882,6 +882,16 @@ class PerFindingMutationCeilingTests(unittest.TestCase):
                    for _ in range(4)]
         self.assertEqual(allowed, [True, True, True, False])
 
+    def test_sequence_gets_two_writes_by_default_and_none_without_the_write_switch(self):
+        for writes, extra, expected in ((True, {}, 2), (True, {"mutating_ceiling_by_check": {"sequence": 1}}, 1),
+                                        (False, {}, 0)):
+            with self.subTest(writes=writes, extra=extra):
+                gate = SafetyGate(SafetyGateConfig.from_dict(
+                    {"active_enabled": True, "allow_mutating_replay": writes, "allowed_hosts": ["t.test"], **extra}))
+                sent = [gate.authorize(validator_name="sequence", method="PUT", url="https://t.test/1", body="{}",
+                                       finding_id="f").allowed for _ in range(3)]
+                self.assertEqual(sum(sent), expected)
+
     def test_second_order_plant_gets_two_writes_per_case_by_default(self):
         # Owner-approved 2026-10-17: the second-order SQLi pair needs a TRUE and a
         # FALSE plant under one case reference; a third write is still refused.

@@ -160,6 +160,14 @@ class _ReadWrite:
     cancelled: bool = False
 
 
+def _undone(wrote, restored) -> bool:
+    """The write-back was accepted, or there was nothing to undo: the target refused the write.
+    The caller also needs a fresh read that equals the snapshot."""
+    def accepted(answer) -> bool:
+        return answer is not None and 200 <= answer.status_code < 300
+    return accepted(restored) or (wrote is not None and wrote.status_code >= 400)
+
+
 class SequenceValidator(Validator):
     name = "sequence"
     # Engagement-path labels this leg confirms (validators/routing.py).
@@ -458,9 +466,7 @@ class SequenceValidator(Validator):
                 except Exception as e:  # boundary: a failed restore is reported as RESTORE FAILED
                     failure += f"; restore raised {type(e).__name__}"
         restore_ok = (not attempted) or (
-            restored is not None and 200 <= restored.status_code < 300 and equal(check_doc)
-            and not any(_present_privileged(check_doc, f, v) and not _present_privileged(baseline, f, v)
-                        for f, v in cands.items()))
+            _undone(wrote, restored) and equal(check_doc) and not self._flipped_in(check_doc, cands, baseline))
         evidence = (f"restore=snapshot of GET {path} written back as {kind}; "
                     f"restore={'sent' if restored is not None else 'not_sent'}; "
                     f"restore_status={getattr(restored, 'status_code', None)}; "
@@ -478,12 +484,9 @@ class SequenceValidator(Validator):
         elif self.encoding_parity and not rcands and not flipped:
             evidence += "; encoding_parity=not tried (no injected field is one the snapshot restore writes back)"
         if not restore_ok:
-            message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
-                       f"verify it -- restore fields {sorted(cands)} by hand. {evidence}"
-                       + (f" {failure}" if failure else ""))
-            if cancelled:
-                raise asyncio.CancelledError(message)
-            return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0, summary=message, evidence=evidence)
+            left = self._flipped_in(check_doc, cands, baseline) or list(cands)
+            flipped = alt.hit[1] if alt is not None and alt.hit is not None else flipped
+            return self._unrestored(method, path, left, flipped, failure, cancelled, evidence)
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
@@ -492,6 +495,36 @@ class SequenceValidator(Validator):
             return self._skip(f"request failed: {failure}")
         return self._restored_verdict(method, flipped, alt, wrote, v_status, after, failure, evidence)
 
+    @staticmethod
+    def _flipped_in(doc, cands: dict, baseline) -> list:
+        """The injected fields `doc` shows privileged that the baseline did not."""
+        return [f for f, v in cands.items()
+                if _present_privileged(doc, f, v) and not _present_privileged(baseline, f, v)]
+
+    def _unrestored(self, method, path, left, flipped, failure, cancelled, evidence) -> ValidationResult:
+        """The write could not be undone: an error naming the fields left, or, when the flaw was
+        proven first, the confirmation with the same words."""
+        import asyncio
+        message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
+                   f"verify it -- restore fields {sorted(left)} by hand." + (f" {failure}" if failure else ""))
+        if cancelled:
+            raise asyncio.CancelledError(f"{message} {evidence}")
+        if flipped:
+            return self._flip_confirmed(method, flipped, message, evidence)
+        return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0,
+                                summary=f"{message} {evidence}", evidence=evidence)
+
+    def _flip_confirmed(self, method: str, flipped: list, state: str, evidence: str) -> ValidationResult:
+        """The proven privilege flip; `state` says how the object was left."""
+        return ValidationResult(
+            self.name, "confirmed", "mass_assignment", confidence=0.9,
+            summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
+                    f"became privileged after a write and PERSISTED across an independent re-read. {state}",
+            evidence=f"Baseline GET showed {flipped} not privileged; after a {method} with those "
+                     f"field(s) injected, a fresh GET shows them set (matched at any nesting depth). "
+                     f"Proven by the write->re-read differential -- catching a silent accept the "
+                     f"single-shot echo check misses. {evidence}")
+
     def _restored_verdict(self, method, flipped, alt, wrote, v_status, after, failure, evidence
                           ) -> ValidationResult:
         """The captured-body verdict once the snapshot is back in place and verified."""
@@ -499,15 +532,7 @@ class SequenceValidator(Validator):
             flipped = alt.hit[1]
         if flipped:
             done = alt.tail() if alt is not None and alt.hit is not None else ""
-            return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9,
-                summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
-                        f"became privileged after a write and PERSISTED across an independent re-read."
-                        + done + " Snapshot restored and verified.",
-                evidence=f"Baseline GET showed {flipped} not privileged; after a {method} with those "
-                         f"field(s) injected, a fresh GET shows them set (matched at any nesting depth). "
-                         f"Proven by the write->re-read differential -- catching a silent accept the "
-                         f"single-shot echo check misses. {evidence}")
+            return self._flip_confirmed(method, flipped, f"{done} Snapshot restored and verified.".strip(), evidence)
         limited = "" if alt is not None else throttled(wrote.status_code) or throttled(v_status)
         if limited:
             return ValidationResult(self.name, "inconclusive", "mass_assignment", confidence=0.0,
