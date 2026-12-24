@@ -225,6 +225,38 @@ def configured_entries(values) -> frozenset:
     return frozenset(values)
 
 
+def entry_problem(entry) -> str:
+    """Why the configured scope entry `entry` does not cover the target it seems to
+    name, with what to write instead; "" for an entry that works as written."""
+    if not isinstance(entry, str):
+        return "an entry that is not text matches nothing; quote it"
+    strict = parse_scope_entry(entry)
+    if strict is not None:
+        scheme = {port: name for name, port in _DEFAULT_PORTS.items()}.get(strict.port)
+        if scheme is None:
+            return ""
+        return (f"{entry!r} matches only a URL that spells out :{strict.port}, not "
+                f"{scheme}://{strict.host}/; list {strict.host!r} to cover every port of the host")
+    loose = parse_scope_entry(entry, extended=True)
+    if loose is not None and loose.network is not None:
+        return f"{entry!r} matches nothing: address ranges are not supported; list each address"
+    if loose is not None and loose.subdomains:
+        return f"{entry!r} matches nothing: wildcards are not supported; list each hostname"
+    url = parse_scope_url(entry.strip())
+    if url is not None:
+        name = f"[{url.host}]" if ":" in url.host else url.host
+        host = url.host if url.port == _DEFAULT_PORTS[url.scheme] else f"{name}:{url.port}"
+        return f"{entry!r} matches nothing: an entry is a hostname, not a URL; list {host!r}"
+    return f"{entry!r} matches nothing: it is not a valid hostname, IP address or host:port"
+
+
+def scope_problems(allowed_hosts) -> list[str]:
+    """entry_problem of every configured entry that has one, in a stable order."""
+    if allowed_hosts is not None and not isinstance(allowed_hosts, (list, tuple, set, frozenset)):
+        return ["server.allowed_hosts must be a list of hostnames; as written it matches nothing"]
+    return sorted(filter(None, map(entry_problem, allowed_hosts or ())))
+
+
 def host_of(url: str) -> str:
     parsed = parse_scope_url(url)
     return parsed.host if parsed else ""
@@ -238,5 +270,6 @@ def host_in_scope(url: str, allowed_hosts, *, active_mode: bool = False) -> bool
 
 def out_of_scope_reason(url: str, allowed_hosts) -> str:
     entries = configured_entries(allowed_hosts)
+    problems = "".join(f"; {problem}" for problem in scope_problems(allowed_hosts))
     return (f"host {host_of(url)!r} is out of scope "
-            f"(allowed_hosts={sorted(str(h).lower() for h in entries)})")
+            f"(allowed_hosts={sorted(str(h).lower() for h in entries)}){problems}")

@@ -142,12 +142,13 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             status_code=400,
             detail=f"route host {host!r} does not match base_url host {target_host!r}")
     allowed_hosts = {(h or "").lower() for h in (srv.orchestrator.allowed_hosts or [])}
-    from harness.scope_lock import host_in_scope
+    from harness.scope_lock import host_in_scope, scope_problems
     if not host_in_scope(req.base_url, allowed_hosts, active_mode=True):
+        problems = "".join(f"; {p}" for p in scope_problems(srv.orchestrator.allowed_hosts))
         raise HTTPException(
             status_code=403,
             detail=f"target {req.base_url!r} is not in pre-authorized scope "
-                   f"(server.allowed_hosts); investigate cannot grant new scope")
+                   f"(server.allowed_hosts); investigate cannot grant new scope{problems}")
     # Last before the job exists, after the cheap refusals: an unusable traffic
     # marker, or a send path that drops it, is a 409.
     try:

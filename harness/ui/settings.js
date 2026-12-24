@@ -115,6 +115,7 @@
         h("div", {},
           section("Scope and server", "Scope is set in config.local.yaml (server.allowed_hosts); the UI cannot widen it.",
             kv([["In-scope hosts", (ov.allowed_hosts || []).join(", ") || "none (every run refused)"],
+              ...(ov.scope_problems || []).map(p => ["Scope problem", p]),
               ["Master switch", ov.active_enabled ? "on" : "off"], ["Server operating profile", (ov.operating_profiles || {}).server_profile],
               ["Concurrent runs", ov.max_running_jobs], ["Run request ceiling", ov.max_requests ?? "none"],
               ["Finished runs kept", (ov.job_retention_seconds / 86400).toFixed(0) + " days, newest " + ov.max_retained_jobs]]),
