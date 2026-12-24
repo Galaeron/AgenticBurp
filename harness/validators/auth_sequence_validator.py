@@ -147,7 +147,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             verdict = _credential_check_readiness(q)
             if verdict is not None:
                 return verdict
-        if q.check_id == "WSTG-SESS-04" and _reads_only(q.exchange):
+        if q.check_id == "WSTG-SESS-04" and _reads_only(q.method, q.exchange.url):
             return None   # the id is in the capture: GETs only, no login is replayed
         if q.writes_refused_by_run:
             return Refusal("policy_denied", "mutating_policy_denied",
@@ -233,7 +233,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             # Decode only: no send, so no mutating-replay permission is needed.
             return self._check_token_expiry(exchange)
         if (not self.run_context.gate.config.allow_mutating_replay
-                and not (checks == ["url_exposure"] and _reads_only(exchange))):
+                and not (checks == ["url_exposure"] and _reads_only(exchange.method, exchange.url))):
             return self._skip("auth-mechanism probes send POSTs; need validators.allow_mutating_replay",
                               guardrail=guardrails.make("mutating_replay_off", reason="probes send POSTs"))
         if not checks:

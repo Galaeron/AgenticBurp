@@ -320,6 +320,15 @@ class SessionIdInUrlCallerTests(_Base):
         from harness.cwe_ids import cwe_for_class
         self.assertEqual(cwe_for_class("session_id_in_url").id, "CWE-598")
 
+    def test_a_get_that_changes_something_is_not_a_read(self):
+        from harness.validators.auth_sequence_support import _reads_only
+        base = "http://127.0.0.1/"
+        for path in ("my-account;jsessionid=1", "address/list?sid=1"):
+            self.assertTrue(_reads_only("GET", base + path), path)
+        for path in ("user/change-password?new=b&sid=1", "logout?sid=1", "users/7/delete", "password?sid=1"):
+            self.assertFalse(_reads_only("GET", base + path), path)
+        self.assertFalse(_reads_only("POST", base + "my-account"))
+
     def test_a_captured_get_is_tested_without_write_permission(self):
         # Owner answer 2026-12-24 (9): the id is in the captured URL, so only GETs are needed.
         app = self._app("url-own")

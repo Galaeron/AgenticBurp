@@ -89,14 +89,20 @@ def _anonymous_denial(status: int, body: str, location: str) -> str:
     return ""
 
 
-def _reads_only(exchange: HttpExchange) -> bool:
-    """Whether WSTG-SESS-04 can test this capture with GETs alone (owner answer 2026-12-24,
-    9): a captured GET/HEAD whose own URL carries the id. A captured login is replayed (a
-    write), and a GET that logs out or resets something is not a read."""
+# A path that names a change: a GET there may write, whatever its method says.
+_WRITING_PATH = re.compile(
+    r"(?:^|[-_/])(change|update|edit|set|save|add|create|password|passwd|transfer|pay|confirm|"
+    r"activate|enable|approve|reject|unsubscribe)(?:[-_/.]|$)", re.I)
+
+
+def _reads_only(method: str, url: str) -> bool:
+    """Whether WSTG-SESS-04 can test a captured request with GETs alone (owner answer
+    2026-12-24, 9): a GET/HEAD whose own URL carries the id. A captured login is replayed (a
+    write), and a GET that logs out, resets or changes something is not a read."""
     from harness.crawler import _DESTRUCTIVE_NAVIGATION
-    path = urlsplit(exchange.url or "").path.split(";", 1)[0]
-    return ((exchange.method or "GET").upper() in ("GET", "HEAD")
-            and not _DESTRUCTIVE_NAVIGATION.search(path) and not _LOGOUT_PATH.search(path))
+    path = urlsplit(url or "").path.split(";", 1)[0]
+    return ((method or "GET").upper() in ("GET", "HEAD")
+            and not any(p.search(path) for p in (_DESTRUCTIVE_NAVIGATION, _LOGOUT_PATH, _WRITING_PATH)))
 
 
 def _parse_body(exchange: HttpExchange):
