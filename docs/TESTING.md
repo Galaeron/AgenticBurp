@@ -104,7 +104,10 @@ behaviour. A verification snapshot (`docs/VERIFICATION_SNAPSHOTS.md`) generates 
 
 ## CI and live evidence
 
-Read from `.github/workflows/ci.yml`. Smoke is a local fast subset; CI does not run it.
+Read from `.github/workflows/ci.yml` and, for `scored` and `scored-status`,
+`.github/workflows/scored.yml`. The scored tier waits for a GPU runner, so it is a
+separate workflow: its wait neither holds up a CI run nor decides its result.
+Smoke is a local fast subset; CI does not run it.
 Triggers: pull requests (every commit; a newer commit on the same PR cancels the run judging
 the older one), pushes to `main` and `v*` tags, the nightly schedule and manual dispatch. A
 pushed branch without a pull request is not run.
@@ -120,7 +123,7 @@ verified by its own runs.
 | `dependency-audit-blocking` | pushes to `main` and `v*` tags only | `python -m harness.audit_allowlist check`, then `pip-audit` on the lock ignoring only the ids in `.github/pip-audit-allowlist.toml`; on a tag it also emits the SBOM artifact | Fails on any known vulnerability that is not allowlisted, and on an allowlist entry that is expired or lacks an owner, reason or expiry date |
 | `nightly-precision` | schedule and manual dispatch only; windows-latest | Score-math self-test and a CPU-only, model-stubbed corpus run that writes `SCORECARD.md` | The scoring plumbing is wired end to end; it says nothing about model accuracy |
 | `scored` | schedule, manual dispatch, or a pull request labelled `run-scored`; needs a `[self-hosted, gpu]` runner | `testing/score.py --from-cache` with recall >= 0.80 and precision >= 0.50 | A re-score of a cached fixture (historical), not a fresh run. Without the runner it does not run |
-| `scored-status` | always | Reads the `scored` result | One of `historical`, `failed` or `not_run`; a skipped or cancelled `scored` is `not_run` and never reads as a pass |
+| `scored-status` | every run of `scored.yml` | Reads the `scored` result | One of `historical`, `failed` or `not_run`; a skipped or cancelled `scored` is `not_run` and never reads as a pass |
 
 A skipped or unavailable job is not a pass. The allowlist file has one `[[ignore]]` table
 per accepted vulnerability, each with `id`, `owner`, `reason` and an `expires` date;

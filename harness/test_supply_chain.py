@@ -244,6 +244,13 @@ class ImagePinCliTests(_Tmp):
         self.assertTrue(rows)
         self.assertFalse([r for r in rows if r["error"]])
 
+    def test_every_dockerfile_in_the_repo_is_reported(self):
+        tracked = subprocess.run(["git", "ls-files", "*.Dockerfile", "*/Dockerfile", "Dockerfile"], cwd=ROOT,
+                                 capture_output=True, text=True, check=True).stdout.split()
+        built = [p for p in tracked if p.startswith(("tools/", "docker/", "harness/"))]
+        self.assertIn("docker/egress-proxy.Dockerfile", built)
+        self.assertEqual(sorted(sc.DEFAULT_DOCKERFILES), sorted(built))
+
 
 class PinnedWordlistTests(unittest.TestCase):
     """The SecLists subset baked into the ffuf image: pinned by SHA + sha256,
