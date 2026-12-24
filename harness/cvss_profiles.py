@@ -239,6 +239,13 @@ FACTS: tuple[Fact, ...] = (
     # false predicate) is an impact fact -- blind extraction is possible -- so C:H.
     Fact("sql_boolean_differential", "a boolean differential (blind extraction is possible)",
          r"^Boolean-differential probe confirmed SQL injection", c="H", i="L", impact=True),
+    # Owner answer 2026-12-24 (14): the same proof on an LDAP or XPath query (each leg's held
+    # controls: the false members, and the matrix leg's syntax-inert twin).
+    Fact("query_boolean_differential", "an LDAP or XPath true/false differential (blind "
+         "extraction is possible)",
+         r"^(?:(?:LDAP filter|XPath) injection in the .*? conditions .*? \(false\) are evaluated"
+         r"|(?:Ldap|Xpath) injection \(CWE-\d+, .*? the paired always-false value)",
+         c="H", impact=True),
     Fact("arbitrary_file_read", "an arbitrary server file was read",
          r"^(?:Path traversal confirmed: .* read an arbitrary file|XXE confirmed \(in-band\))",
          c="H", impact=True),
@@ -334,17 +341,21 @@ FACTS: tuple[Fact, ...] = (
          r"^IDOR confirmed \(GraphQL id swap\)", c="L"),
     Fact("graphql_alias_crossing", "another account's object read through a GraphQL alias",
          r"^IDOR confirmed \(GraphQL alias batch\)", c="L"),
+    Fact("graphql_function_field", "a lower-privilege identity read an admin-only GraphQL field",
+         r"^BFLA confirmed \(GraphQL function-level field\)", c="L"),
     # workflow_misuse_validator: which variant reached the end state (labels only; one
     # object's state each, so none raises the impact above the base N/L/N).
     Fact("workflow_step_skipped", "a declared prerequisite step was skipped and the end "
          "state still reached",
          r"^Workflow circumvention confirmed: skipping the prerequisite step", i="L"),
-    # Owner answer 2026-12-02 (q13): the misuse block declares the skipped step a payment
-    # (`impact: {<step>: payment}`); the leg adds that clause to the skip confirmation.
-    Fact("workflow_payment_skipped", "a step the operator declares a payment was skipped "
-         "and the end state still reached",
-         r"^Workflow circumvention confirmed: skipping the prerequisite step .*? The operator "
-         r"declares the skipped step '[^']+' a payment", i="H", impact=True),
+    # Owner answers 2026-12-02 (q13) and 2026-12-24 (1, 2): the misuse block declares what the
+    # misused step is (`impact: {<step>: payment|refund|privilege}`) and the leg adds that
+    # clause to the confirmation: C:L/I:H, 7.1 with PR:L.
+    Fact("workflow_declared_impact", "the misused step is one the operator declares a "
+         "payment, a refund or a privilege change",
+         r"^Workflow circumvention confirmed: .*? The operator declares the "
+         r"(?:skipped|repeated|switched) step '[^']+' a (?:payment|refund|privilege change)\b",
+         c="L", i="H", impact=True),
     Fact("workflow_step_repeated", "a declared once-only step took effect twice",
          r"^Workflow circumvention confirmed: the once-only step", i="L"),
     Fact("workflow_principal_switched", "another principal performed a declared owner-bound "
@@ -412,7 +423,7 @@ def fact_label(name: str) -> str:
 # other fact (labels, crossings, caps) still comes from the wording.
 STRUCTURED_FACTS = frozenset({
     "os_command_executed", "code_executed", "template_evaluated", "sql_query_output",
-    "sql_boolean_differential", "arbitrary_file_read", "records_read",
+    "sql_boolean_differential", "query_boolean_differential", "arbitrary_file_read", "records_read",
     "query_other_owner_records", "sensitive_field", "redirect_token_leak"})
 _MANY_RECORDS = 10   # records_read / query_other_owner_records: min_count
 
@@ -430,7 +441,8 @@ def structured_facts(impact: dict, *, validator: str = "", cls: str = "") -> tup
         found.append("sql_query_output" if ("sqlmap" in leg or "sqli" in leg)
                      else "arbitrary_file_read")
     if impact.get("boolean_differential") is True:
-        found.append("sql_boolean_differential")
+        found.append("query_boolean_differential" if ("ldap" in leg or "xpath" in leg)
+                     else "sql_boolean_differential")
     records = impact.get("records")
     if isinstance(records, int) and not isinstance(records, bool) and records >= _MANY_RECORDS:
         found.append("query_other_owner_records" if "query_injection" in leg

@@ -279,16 +279,16 @@ class SessionFixationProbeCallerTests(EvidenceCase, _Base):
 class SessionIdInUrlCallerTests(_Base):
     """Owner answer 5: a session id exposed in the URL (WSTG-SESS-04, CWE-598, low)."""
 
-    def _direct(self, app, exchange=None):
+    def _direct(self, app, exchange=None, *, writes=True):
         import asyncio
         from harness import safety_gate
         safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
+        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": writes,
                                       "allowed_hosts": ["127.0.0.1"],
                                       "max_mutating_requests_per_finding": 4})
         global_throttle.configure(0)
         validator = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
-        bind_run(self, validator)
+        bind_run(self, validator, gate_config={"active_enabled": True, "allow_mutating_replay": writes})
         return asyncio.run(validator.validate(_finding("session_id_in_url"),
                                               exchange or self._login(app)))
 
@@ -319,6 +319,52 @@ class SessionIdInUrlCallerTests(_Base):
         self.assertEqual((raw["cwe"], raw["wstg"]), ("CWE-598", "WSTG-SESS-04"))
         from harness.cwe_ids import cwe_for_class
         self.assertEqual(cwe_for_class("session_id_in_url").id, "CWE-598")
+
+    def test_a_get_that_changes_something_is_not_a_read(self):
+        from harness.validators.auth_sequence_support import _reads_only
+        base = "http://127.0.0.1/"
+        for path in ("my-account;jsessionid=1", "address/list?sid=1"):
+            self.assertTrue(_reads_only("GET", base + path), path)
+        for path in ("user/change-password?new=b&sid=1", "logout?sid=1", "users/7/delete", "password?sid=1"):
+            self.assertFalse(_reads_only("GET", base + path), path)
+        self.assertFalse(_reads_only("POST", base + "my-account"))
+
+    def test_a_captured_get_is_tested_without_write_permission(self):
+        # Owner answer 2026-12-24 (9): the id is in the captured URL, so only GETs are needed.
+        app = self._app("url-own")
+        app.sessions["live-id-0123456789abcdef"] = "alice"
+        page = HttpExchange(url=app.url("/my-account;jsessionid=live-id-0123456789abcdef"), method="GET")
+        result = self._direct(app, page, writes=False)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual({r["method"] for r in app.received}, {"GET"})
+        # Negative controls: a login capture is a write, and a logout link is not a read.
+        for exchange in (self._login(app),
+                         HttpExchange(url=app.url("/logout;jsessionid=live-id-0123456789abcdef"),
+                                      method="GET")):
+            app.received.clear()
+            result = self._direct(app, exchange, writes=False)
+            self.assertEqual(result.status, "skipped", result.summary)
+            self.assertEqual(result.guardrail["code"], "mutating_replay_off")
+            self.assertEqual(app.received, [])
+
+    def test_the_coverage_row_is_ready_for_a_captured_get_without_write_permission(self):
+        from harness.coverage_model import CHECKS_BY_ID
+        from harness.run_context import RunContext
+        from harness.safety_gate import reset_default_gate
+        from harness.validators.registry import ValidatorRegistry
+        cfg = _config()
+        cfg["validators"].update(active_enabled=True, allow_mutating_replay=False)
+        self.addCleanup(reset_default_gate)
+        registry, check = ValidatorRegistry(cfg), CHECKS_BY_ID["WSTG-SESS-04"]
+        run = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={
+            "active_enabled": True, "allow_mutating_replay": False})
+        page = HttpExchange(url="http://127.0.0.1:1/my-account;jsessionid=0123456789abcdef", method="GET")
+        ready = registry.capability_for_check(check, page, run_context=run)
+        self.assertEqual(ready["status"], "ready", ready)
+        for exchange in (page.model_copy(update={"method": "POST"}), page.model_copy(
+                update={"url": "http://127.0.0.1:1/logout;jsessionid=0123456789abcdef"})):
+            refused = registry.capability_for_check(check, exchange, run_context=run)
+            self.assertEqual(refused["reason_code"], "mutating_policy_denied", refused)
 
     def test_control_not_held_is_an_observation_never_a_negative(self):
         app = self._app("url-500")

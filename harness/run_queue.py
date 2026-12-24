@@ -528,9 +528,10 @@ class RetryLedger:
         return reopened
 
 
-def _breaker_retry_after() -> float:
-    from harness.circuit_breaker import get_ollama_circuit_breaker
-    return get_ollama_circuit_breaker("ollama").seconds_until_retry()
+def _breaker_retry_after(run=None) -> float:
+    """Seconds until the breaker that governs `run`'s model calls lets one through."""
+    from harness.circuit_breaker import ollama_breaker_for
+    return ollama_breaker_for(run).seconds_until_retry()
 
 
 class RetryRounds:

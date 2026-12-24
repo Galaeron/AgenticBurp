@@ -8,7 +8,7 @@ import unittest
 from urllib.parse import parse_qs, parse_qsl, unquote, urlsplit
 
 import harness.coverage_manifest as cm
-from harness import global_throttle
+from harness import cvss_profiles, global_throttle
 from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
@@ -101,6 +101,11 @@ def handler(method, raw_path, headers, body):
             return page(sql("select * from items where id = ?", (int(v),)))
         if path == "/ldap/search":
             return page(ldap(f"(&(uid={v})(objectClass=person))"))
+        if path == "/ldap/quiet":        # a parser error is swallowed: only the filter decides
+            try:
+                return page(ldap(f"(&(uid={v})(objectClass=person))"))
+            except ValueError:
+                return page([])
         if path == "/ldap/safe":
             safe = "".join(f"\\{ord(c):02x}" if c in "()*\\" else c for c in v)
             return page(ldap(f"(&(uid={safe})(objectClass=person))"))
@@ -187,12 +192,27 @@ class InbandInjectionTests(EvidenceCase):
         self.assert_confirmed(result, "sqli")
         self.assertIn("Boolean differential", result.evidence)
         self.assertEqual(result.impact_facts, {"boolean_differential": True})
-        # Negative controls: a syntax-error proof, and an LDAP differential, record none.
+        # Owner answer 2026-12-24 (14): the same proof on an LDAP filter counts too.
+        quiet = self.run_leg("/ldap/quiet?q=ann", "LDAP Injection")
+        self.assert_confirmed(quiet, "ldap_injection")
+        self.assertIn("Boolean differential", quiet.evidence)
+        self.assertEqual(quiet.impact_facts, {"boolean_differential": True})
+        row = {"vulnerability_class": "ldap_injection", "validator": "inband_injection",
+               "confirmed": True, "proof_observed_result": quiet.summary}
+        for facts in ({}, {"proof_impact_facts": quiet.impact_facts}):   # wording, structured
+            derived = cvss_profiles.derive({**row, **facts}, confirmed=True)
+            self.assertEqual(derived.impact_facts, ("query_boolean_differential",))
+            self.assertEqual((derived.vector.string.split("/")[6], derived.band), ("C:H", "high"))
+        # Negative controls: a syntax-error proof records none, in either language.
         verbose = self.run_leg("/sql/verbose?q=lamp")
         self.assert_confirmed(verbose, "sqli")
         self.assertNotIn("Boolean differential", verbose.evidence)
         self.assertIsNone(verbose.impact_facts)
-        self.assertIsNone(self.run_leg("/ldap/search?q=ann", "LDAP Injection").impact_facts)
+        error = self.run_leg("/ldap/search?q=ann", "LDAP Injection")
+        self.assertNotIn("Boolean differential", error.evidence)
+        self.assertIsNone(error.impact_facts)
+        self.assertEqual(cvss_profiles.derive({**row, "proof_observed_result": error.summary},
+                                              confirmed=True).impact_facts, ())
 
     @evidence_for(**cm.caller_evidence("sql_inband_control"))
     def test_parameterized_sql_is_a_negative(self):

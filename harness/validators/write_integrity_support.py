@@ -257,6 +257,10 @@ class _Made:
     logins: dict = dc_field(default_factory=dict)
     login_result: str = ""
     login_why: str = ""
+    # A sign-up read back as the account it created (write_integrity_account): why it was
+    # not, and whether what the login showed names no authority field at all.
+    unread_why: str = ""
+    silent: bool = False
     account: str = ""              # how a stored account with no object URL is named
 
     @property
@@ -328,6 +332,18 @@ def _polluted(body: dict, key: str, first, last) -> str:
     head = json.dumps({**body, key: first})
     tail = f"{json.dumps(key)}: {json.dumps(last)}"
     return head[:-1] + (", " if len(head) > 2 else "") + tail + "}"
+
+
+_SIGNUP_PATH = re.compile(r"regist|sign[-_]?up|(?:^|/)(?:users?|accounts?|members?|customers?)/?$", re.I)
+
+
+def is_signup(exchange: HttpExchange) -> bool:
+    """A registration-shaped POST: a unique email or username and a password, sent to a
+    registration path or an account collection (so a login or a password change is not one)."""
+    body = _json_object(exchange.request_body)
+    return bool(body and _is_create(exchange) and _unique_keys(body)
+                and any(_PASSWORD_KEY.match(_flat(k)) for k in body)
+                and _SIGNUP_PATH.search(urlsplit(exchange.url or "").path))
 
 
 def _run_identities(run) -> list[dict]:

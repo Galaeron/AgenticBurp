@@ -158,7 +158,6 @@ def engagement_routes() -> dict[str, str]:
 # Canonical classes no validator, engagement leg or catalog tool confirms, by design.
 # An entry may only go (the test fails on a stale one); a new class needs a route.
 NO_ROUTE_BY_DESIGN = {
-    "ai_llm": "an agent family with no confirming leg; its findings stay leads",
     "anomaly": "the catch-all for unclassified behaviour; nothing can confirm it",
     "insecure_transport": "a host-wide header observation recorded from the capture",
     "missing_headers": "a host-wide header observation recorded from the capture",

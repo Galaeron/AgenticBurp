@@ -370,11 +370,11 @@ misuse:
   unanswered) on the second read is `inconclusive` with that reason. The re-read is one
   GET (counted in the run's request budget, not the write ceiling): 5 sends for the
   example's confirmed skip, 6 for a confirmed switch.
-- Declared impact (owner answer 2026-12-02): `impact` maps a step to `payment`, the only
-  impact understood. A confirmed skip of that step adds "The operator declares the
-  skipped step '<step>' a payment" to its summary, whose CVSS fact
-  `workflow_payment_skipped` raises the proof vector to I:H (6.5). Without it the skip
-  scores I:L (4.3) as before.
+- Declared impact (owner answers 2026-12-02 and 2026-12-24): `impact` maps a step to
+  `payment`, `refund` or `privilege`. A confirmed skip, repeat or switch of that step adds
+  "The operator declares the skipped step '<step>' a payment" (or repeated / switched, a
+  refund / a privilege change) to its summary, whose CVSS fact `workflow_declared_impact`
+  raises the proof vector to C:L/I:H (7.1). Without it the variant scores I:L (4.3).
 - Each case is its own run of the flow on a fresh object; extracted values never cross
   cases. A 2xx with no read-back answer is a lead (`not_confirmed`, no control outcome),
   never a confirmation.
@@ -420,11 +420,13 @@ retried as form, multipart or JSON (at most two), from `harness/validators/encod
   used (the built-in default); `sequence` 2 per encoding. A `cross_identity_write` create needs
   headroom 3 + one delete per reader principal (its attack may land on another principal's
   object), and the retry sends the plain attack only, not the pollution variants.
-- `sequence`'s captured-body path (PUT/PATCH) gains a restore only with the switch on: the
-  baseline read is the snapshot, written back in the captured encoding after the attack and
-  verified (its settable fields equal the snapshot, no injected field left privileged). It
-  needs a ceiling of 2 and a body the read yields; without them the path runs as before, with
-  no restore and no retry. The retry injects only the fields the snapshot holds.
+- `sequence`'s captured-body path (PUT/PATCH) restores with the switch on or off (owner answer
+  2026-12-24): the baseline read is the snapshot, written back in the captured encoding after
+  the attack and verified (its settable fields equal the snapshot, no injected field left
+  privileged). It needs `mutating_ceiling_by_check.sequence` >= 2 (the built-in default) and a
+  body the read yields; without them the one write runs with no restore and no retry, and a
+  confirmation says `LEFT CHANGED` with the fields to set back and why. The retry (switch on)
+  injects only the fields the snapshot holds.
 
 # Uniqueness race (`uniqueness_race`, AV-RACE-UNIQUE-01, CWE-362)
 

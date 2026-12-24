@@ -391,6 +391,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(guardrails.CEILING_LEGS["prototype_pollution"][0],
                          prototype_pollution_validator.WRITES_NEEDED)
         self.assertEqual(guardrails.CEILING_LEGS["saml_signature"][0], saml_signature_validator.POSTS_NEEDED)
+        from harness.validators import prompt_canary_validator
+        self.assertEqual(guardrails.CEILING_LEGS["prompt_canary"][0], prompt_canary_validator.WRITES_CORE)
         from harness.safety_gate import HARD_MAX_MUTATING_REQUESTS_PER_FINDING
         self.assertEqual(guardrails.HARD_MAX_CEILING, HARD_MAX_MUTATING_REQUESTS_PER_FINDING)
 

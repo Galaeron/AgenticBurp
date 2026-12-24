@@ -165,7 +165,8 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
         "try_mutating_methods": s.try_mutating_methods,
         "restore_routes": f.validators.write_integrity.restore_routes or ()}),
-    "csrf": (".csrf_validator:CsrfValidator", _scoped(10.0)),
+    "csrf": (".csrf_validator:CsrfValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "other_session_token": setting(s, "other_session_token", False) is True}),
     "nosql": (".nosql_validator:NosqlValidator", _scoped(10.0)),
     # Query-language injection: a balanced true/false matrix judged on record
     # identities. Default off.
@@ -179,7 +180,9 @@ SPECS: dict[str, _Spec] = {
         "max_sends": int(setting(s, "max_sends", 140))}),
     # A denied GET through another path spelling, a rewrite header or a claimed
     # loopback address.
-    "access_bypass": (".access_bypass_validator:AccessBypassValidator", _scoped(10.0)),
+    "access_bypass": (".access_bypass_validator:AccessBypassValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "older_api_versions": setting(s, "older_api_versions", False) is True,
+        "duplicate_parameters": setting(s, "duplicate_parameters", False) is True}),
     # GraphQL introspection and credential fields; a POST-only server needs
     # allow_mutating_replay.
     "graphql": (".graphql_validator:GraphqlValidator", _scoped(10.0)),
@@ -232,13 +235,16 @@ SPECS: dict[str, _Spec] = {
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
+    # An instruction inside quoted text, asked for with a harmless marker. POSTs.
+    "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", _scoped(10.0)),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
     "error_handling": (".error_handling_validator:ErrorHandlingValidator", lambda s, f: {}),
     "content_exposure": (".content_exposure_validator:ContentExposureValidator", lambda s, f: {}),
     "listing_exposure": (".exposure_leads:ListingExposureValidator", _scoped(10.0)),
-    "filter_bypass": (".exposure_leads:FilterBypassValidator", _scoped(10.0)),
+    "filter_bypass": (".exposure_leads:FilterBypassValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "retry_blocked_siblings": setting(s, "retry_blocked_siblings", False) is True}),
     "metrics_exposure": (".exposure_leads:MetricsExposureValidator", _scoped(10.0)),
     "sensitive_file": (".exposure_leads:SensitiveFileValidator", _scoped(10.0)),
     "well_known": (".exposure_leads:WellKnownValidator", _scoped(10.0)),
@@ -270,7 +276,8 @@ CONFIGURED = object()
 # Legs that are registered only on an explicit opt-in (validators.<name>.enabled: true).
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
-    "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock"})
+    "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
+    "prompt_canary"})
 
 
 def validator_class(name: str):

@@ -234,11 +234,11 @@ class InbandInjectionValidator(Validator):
                                 mechanism_classes=(_CLASS[language],), tested_parameters=tested, **extra)
 
     @staticmethod
-    def _impact_facts(language: str, evidence: str) -> dict | None:
-        """Owner answer 2026-12-02 (q38): a SQL true/false differential, held by its false
-        members, is a proven boolean differential (blind extraction is possible); a parser
-        syntax error, or an LDAP/XPath differential, records no structured impact."""
-        if language == SQL and evidence.startswith("Boolean differential:"):
+    def _impact_facts(evidence: str) -> dict | None:
+        """Owner answers 2026-12-02 (q38, SQL) and 2026-12-24 (14, LDAP and XPath): a
+        true/false differential, held by its false members, is a proven boolean differential
+        (blind extraction is possible); a parser syntax error records no structured impact."""
+        if evidence.startswith("Boolean differential:"):
             return {"boolean_differential": True}
         return None
 
@@ -335,7 +335,7 @@ class InbandInjectionValidator(Validator):
                     "confirmed", language,
                     f"{_NAME[language]} injection in the {where} of {method} {exchange.url}: {detail}",
                     confidence=0.95, severity="high", evidence=evidence,
-                    tested=tested, impact_facts=self._impact_facts(language, evidence))
+                    tested=tested, impact_facts=self._impact_facts(evidence))
                 result.baseline_artifact_id = first.artifact_id or ""
                 result.attack_artifact_id = attack.artifact_id or ""
                 result.control_artifact_ids = tuple(c.artifact_id for c in controls if c.artifact_id)

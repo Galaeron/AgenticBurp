@@ -866,7 +866,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "title": f"{issue.vulnerability_class} on {redact_url(issue.host)}{issue.endpoint_family or '/'}"
                  + (f" [{issue.affected_input}]" if issue.affected_input else ""),
         "vulnerability_class": issue.vulnerability_class,
-        **cwe_ids.cwe_fields(issue.vulnerability_class),   # by class
+        **cwe_ids.cwe_fields(issue.vulnerability_class, best),   # by class, else its proof
         "severity": issue.severity,
         "confidence": round(issue.confidence, 3),
         "confirmed": confirmed,

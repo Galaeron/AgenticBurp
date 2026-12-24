@@ -218,3 +218,37 @@ def route_template(route: str) -> tuple[str, bool] | None:
         else:
             return None
     return "/" + "/".join(out), dynamic
+
+
+# --------------------------------------------------------------------------- #
+# .well-known metadata documents (BN-5)
+# --------------------------------------------------------------------------- #
+
+# The two published-metadata documents whose links are followed. Not every .well-known
+# document: an OpenID configuration lists sign-out and revocation endpoints.
+WELL_KNOWN_DOCUMENTS = ("/.well-known/security.txt", "/.well-known/csaf/provider-metadata.json")
+_MAX_WELL_KNOWN_LINKS = 20
+
+
+def well_known_links(body: str, url: str) -> list[str]:
+    """The absolute URLs a .well-known metadata document lists (a security.txt field's
+    value, any string of a JSON document that is an http(s) URL), in order, without
+    `url` itself. An HTML page, a single-page app's answer to every path, lists none.
+    Origin and scope are the caller's to check."""
+    text = (body or "").strip()[:MAX_SITEMAP_CHARS]
+    found: list[str] = []
+    if text.startswith(("{", "[")):
+        try:
+            stack = [json.loads(text)]
+        except (ValueError, RecursionError):
+            return []
+        while stack:
+            value = stack.pop(0)
+            if isinstance(value, str):
+                found.append(value)
+            elif isinstance(value, (dict, list)):
+                stack[:0] = list(value.values()) if isinstance(value, dict) else value
+    elif not text.startswith("<"):
+        found = re.findall(r"(?m)^[ \t]*[A-Za-z-]+[ \t]*:[ \t]*(\S+)[ \t]*\r?$", text)
+    links = [v for v in found if re.fullmatch(r"https?://[^\s<>\"']{1,500}", v) and v != url]
+    return list(dict.fromkeys(links))[:_MAX_WELL_KNOWN_LINKS]

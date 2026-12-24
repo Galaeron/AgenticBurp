@@ -29,6 +29,10 @@ A probe that was refused, got no response or met the target's rate limiter
    registered sessions and observed account identifiers, never from a merely
    different id. A second read as the caller must show the same value and an
    anonymous read is the control.
+   A secret in the caller's own session token (a JWT claim) is a proof about the
+   token, which every endpoint would show: it never confirms the finding under test
+   (a field list, sequential ids, public data) and is filed once per run as a finding
+   of its own (`own_subject`, BN-1).
    Routed by response evidence as well as by label: a finding of any class on a
    captured GET whose response holds an allowlisted field with an unmasked value
    also reaches this check (`exposure_fields`). An access-matrix answer that the
@@ -593,13 +597,20 @@ class ApiSecurityValidator(Validator):
         parts = ([f"returns {len(stable)} unmasked credential field(s)"] if stable else []) + (
             [f"accepts a session token whose payload carries {len(token_hits)} credential "
              f"secret(s) ({', '.join(sorted({k for *_x, k in token_hits}))})"] if token_hits else [])
+        if not stable:
+            # Same wording on every endpoint up to "(probed once per origin": one finding a run.
+            result = self._exposure_result(
+                er.finding, "confirmed", f"Credential-secret exposure confirmed: the API {parts[0]}, as "
+                f"{caller.id} (probed once per origin; shown on GET {er.exchange.url})", evidence)
+            result.own_subject = True
+            return result
         result = self._exposure_result(er.finding, "confirmed",
                                        f"Credential-secret exposure confirmed: GET {er.exchange.url} as "
                                        f"{caller.id} " + " and ".join(parts),
                                        evidence, other_account=not anonymous and any(
                                            owner != caller.id for _p, owner, *_r in stable))
-        if stable:   # q42: a sensitive field class exposed (the "unmasked credential field" fact)
-            result.impact_facts = {"field_classes": ["credential"]}
+        # q42: a sensitive field class exposed (the "unmasked credential field" fact)
+        result.impact_facts = {"field_classes": ["credential"]}
         return result
 
     @staticmethod
@@ -645,10 +656,13 @@ class ApiSecurityValidator(Validator):
     @staticmethod
     def _captured_create(exchange: HttpExchange) -> bool:
         """A POST to a collection that the capture shows created an object (201
-        Created, or a Location header): replaying it creates another one."""
-        from .write_integrity_support import _is_create
+        Created, or a Location header, or any 2xx to a sign-up): replaying it creates
+        another one, or collides with the captured account."""
+        from .write_integrity_support import _is_create, is_signup
         if not _is_create(exchange):
             return False
+        if 200 <= (exchange.response_status or 0) < 300 and is_signup(exchange):
+            return True
         headers = {str(k).lower() for k in (exchange.response_headers or {})}
         return exchange.response_status == 201 or "location" in headers
 

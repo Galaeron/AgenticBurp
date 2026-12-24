@@ -350,8 +350,9 @@ class SecondReadTests(_ShopTest):
 
 
 class DeclaredImpactTests(_ShopTest):
-    """Owner answer 2026-12-02 (q13): `impact: {pay: payment}` scores a confirmed skip of
-    the payment step I:H; without it the vector is unchanged."""
+    """Owner answers 2026-12-02 (q13) and 2026-12-24 (1, 2): a declared `impact` (payment,
+    refund, privilege) scores a confirmed skip, repeat or switch of that step C:L/I:H, 7.1;
+    without it the vector is unchanged."""
 
     @staticmethod
     def _vector(report):
@@ -362,7 +363,7 @@ class DeclaredImpactTests(_ShopTest):
                    method="POST")
         return cvss_profiles.derive(row, confirmed=True)
 
-    def test_declared_payment_skip_scores_integrity_high(self):
+    def test_declared_payment_skip_scores_7_1(self):
         shop, base = self.shop(skip_pay=True)
         decl = declaration(base, once=False, owner_bound=())
         decl["misuse"]["impact"] = {"pay": "payment"}
@@ -371,10 +372,11 @@ class DeclaredImpactTests(_ShopTest):
         self.assertEqual(skip.verdict, wm.CONFIRMED, skip.summary)
         self.assertIn("The operator declares the skipped step 'pay' a payment", skip.summary)
         derived = self._vector(report)
-        self.assertEqual(derived.facts, ("workflow_step_skipped", "workflow_payment_skipped"))
-        self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N")
-        self.assertEqual(derived.basis["I"], "proof:workflow_payment_skipped")
-        self.assertEqual(derived.score, 6.5)
+        self.assertEqual(derived.facts, ("workflow_step_skipped", "workflow_declared_impact"))
+        self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N")
+        self.assertEqual(derived.basis["I"], "proof:workflow_declared_impact")
+        self.assertEqual(derived.basis["C"], "proof:workflow_declared_impact")
+        self.assertEqual(derived.score, 7.1)
 
     def test_without_the_declaration_scoring_is_unchanged(self):
         shop, base = self.shop(skip_pay=True)
@@ -386,6 +388,26 @@ class DeclaredImpactTests(_ShopTest):
         self.assertEqual(derived.facts, ("workflow_step_skipped",))
         self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N")
         self.assertEqual(derived.score, 4.3)
+
+    def test_a_declared_repeat_and_switch_score_7_1(self):
+        for flaw, kind, action, impact, words in (
+                ("repeat_confirm", "repeat", "repeated", "refund", "a refund"),
+                ("foreign_confirm", "switch", "switched", "privilege", "a privilege change")):
+            for declared in (True, False):     # False: the negative control
+                with self.subTest(kind=kind, declared=declared):
+                    shop, base = self.shop(**{flaw: True})
+                    decl = declaration(base, skippable=(), once=kind == "repeat",
+                                       owner_bound=("confirm",) if kind == "switch" else ())
+                    if declared:
+                        decl["misuse"]["impact"] = {"confirm": impact}
+                    report = _run(decl, base)
+                    got = _verdicts(report)[kind]
+                    self.assertEqual(got.verdict, wm.CONFIRMED, got.summary)
+                    clause = f"The operator declares the {action} step 'confirm' {words}"
+                    derived = self._vector(report)
+                    (self.assertIn if declared else self.assertNotIn)(clause, got.summary)
+                    self.assertEqual("workflow_declared_impact" in derived.facts, declared)
+                    self.assertEqual(derived.score, 7.1 if declared else 4.3)
 
     def test_a_held_skip_of_a_declared_payment_names_no_fact(self):
         shop, base = self.shop()
@@ -400,7 +422,7 @@ class DeclaredImpactTests(_ShopTest):
         decl["misuse"]["impact"] = {"pay": "payment"}
         self.assertEqual(workflow_from_dict(decl).misuse.impact_of("pay"), "payment")
         self.assertIsNotNone(workflow_from_dict(copy.deepcopy(decl)).misuse)
-        for bad, why in (({"pay": "refund"}, "must be one of"), ({"nope": "payment"},
+        for bad, why in (({"pay": "discount"}, "must be one of"), ({"nope": "payment"},
                                                                  "unknown or cleanup"),
                          (["pay"], "must map step ids")):
             with self.subTest(impact=bad), self.assertRaisesRegex(ValueError, why):

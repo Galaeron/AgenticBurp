@@ -50,6 +50,11 @@ transport:
     denial_rate: 0.6
   route_5xx_threshold: 8
   route_circuit_cooldown_seconds: 300
+  # `form_prerequisites: true` (off by default): when every post a write check sent to one
+  # form failed and the captures show the GET that issued a value the form carries (a CSRF
+  # token, a challenge id, an answer returned in clear), send that GET again before each
+  # later post and fill in the fresh values. Nothing is solved or guessed. One extra GET per
+  # post, at most 200 a run.
   # Transport politeness (harness/transport_politeness.py). Every piece is off by default
   # (today's behaviour). Not forced by passive-only: these only slow or label traffic,
   # and passive-only sends no target traffic. backoff: a 429/503 (`statuses`) pauses the
@@ -1221,6 +1226,8 @@ validators:
     enabled: true
     timeout: 10.0
     try_mutating_methods: false
+  # Optional, no `csrf` section is shipped: `csrf: {other_session_token: true}` tries another
+  # user's anti-CSRF token (up to 3 writes: mutating_ceiling_by_check: {csrf: 3}).
   # In-band SQL / LDAP / XPath injection: a parser syntax error, or two independent
   # true/false pairs, on the captured request. Needs no sqlmap. OR conditions go out on
   # GET only; a captured write is replayed only under allow_mutating_replay and
@@ -1232,6 +1239,8 @@ validators:
   # Denied GET through another path spelling, X-Original-URL / X-Rewrite-URL or a
   # claimed loopback address. Confirms only when another configured identity is allowed
   # to read the path and the answers match; otherwise reports an observation.
+  # Optional, off when absent: `older_api_versions: true` also tries /v1/ for a denied /v2/;
+  # `duplicate_parameters: true` sends a refused query value beside an allowed one.
   access_bypass:
     enabled: true
     timeout: 10.0
@@ -1364,10 +1373,15 @@ validators:
   # pays for one case's writes (its steps and cleanup steps). A skip or switch whose
   # end_state read holds reads it once more before confirming (one extra GET per such case,
   # counted in the run's request budget, not the write ceiling). The block's optional
-  # `impact: {<step>: payment}` scores a confirmed skip of that step I:H. See
+  # `impact: {<step>: payment | refund | privilege}` scores a confirmed skip, repeat or
+  # switch of that step C:L/I:H (7.1). See
   # docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false
+  # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
+  # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
+  # on every other file this run saw refused below the same directory (at most 40 GETs),
+  # and the finding names the ones it opens. OFF by default.
   # Uniqueness race (AV-RACE-UNIQUE-01, CWE-362; WSTG-BUSL-05): on a captured create with a
   # unique-looking field, a create plus a sequential duplicate (must be refused), both deleted
   # and verified gone, then burst_size identical creates with one fresh value sent together
@@ -1393,6 +1407,9 @@ validators:
     totp_step: 30
     totp_margin_seconds: 5.0
     read_path: ""
+  # Optional, no section is shipped: `prompt_canary: {enabled: true}` resends a captured POST
+  # to an assistant with a quoted note that asks for a harmless marker, three times
+  # (allow_mutating_replay, mutating_ceiling_by_check: {prompt_canary: 3}). It only observes.
   # Unenforced optimistic locking (AV-BUSL-LOCK-01, CWE-362): on a captured PUT/PATCH of one
   # object that carries If-Match or a version field (version, lock_version, revision, _rev,
   # updatedAt), a positive control with the current version, a write with the stale one,
@@ -1526,6 +1543,8 @@ reporting:
   # recorded proof shows impact (a credentialed CORS read, an accepted forged JWT)
   # stays in the main report. SHIPPED OFF so a default report and sweep are unchanged.
   scanner_overlap_appendix: false
+  # Optional, off when absent: `passive_hygiene: true` files informational header,
+  # cache, token-in-URL and cleartext notes on captures (harness/passive_hygiene.py).
   # cvss-calibration (docs/SEVERITY.md): a CVSS 3.1 vector, score and per-metric basis
   # derived from harness facts only (never the model's label) in the issue export, the
   # Markdown report, SARIF (plus `security-severity`) and the job result. Metadata

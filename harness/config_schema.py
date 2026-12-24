@@ -200,6 +200,12 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
             "live validators will fail closed (W-17), so nothing will be confirmed. "
             "Declare the target scope."
         )
+    from harness import scope_lock
+    for entry in model.server.allowed_hosts:
+        parsed = scope_lock.parse_scope_entry(entry, extended=True)
+        if parsed is not None and scope_lock.is_protected_host(parsed.host or ""):
+            errors.append(f"server.allowed_hosts names {entry!r}, a government or military host; "
+                          "this harness never tests one. Remove it.")
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
     from harness import engagement_terms

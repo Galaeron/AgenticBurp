@@ -91,6 +91,12 @@ FIXTURES = (
     ("query_language_injection", _qli(12), "query_injection", {"records": 12}),
     ("query_language_injection", _qli(3), "query_injection", {"records": 3}),
     ("query_language_injection", _qli(0), "query_injection", {"records": 0}),
+    ("ldap_injection", _qli(0).replace("Query language injection (CWE-943, jsonpath",
+                                       "Ldap injection (CWE-90, ldap"),
+     "query_injection", {"boolean_differential": True}),
+    ("xpath_injection", _qli(0).replace("Query language injection (CWE-943, jsonpath",
+                                        "Xpath injection (CWE-643, xpath"),
+     "query_injection", {"boolean_differential": True}),
     ("info_disclosure", "Credential-secret exposure confirmed: GET https://shop.example.com/api/me "
                         "as alice returns 2 unmasked credential field(s)",
      "api_security_validator", {"field_classes": ["credential"]}),

@@ -186,7 +186,16 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # A remote provider's endpoint (llm_provider.build_provider; "" = the SDK default).
     "coordinator.base_url": (StrictStr, ""),
     # TargetRequestPolicy: send only to captured routes / never to these prefixes.
+    # A denied GET also tried under lower API version numbers.
+    "validators.access_bypass.older_api_versions": (StrictBool, False),
+    # A denied GET's refused query value also sent beside one the user may read.
+    "validators.access_bypass.duplicate_parameters": (StrictBool, False),
+    # Informational header, cache and cleartext notes on captures (passive_hygiene.py).
+    "reporting.passive_hygiene": (StrictBool, False),
     "transport.captured_only": (StrictBool, False),
+    # Send a form's own first step (the GET that issued its token or challenge) before a
+    # write leg posts the form, once every post of it has failed (form_prerequisites.py).
+    "transport.form_prerequisites": (StrictBool, False),
     "transport.excluded_path_prefixes": (list[StrictStr], []),
     # Pin each connection to the address checked at admission (run_context_destination).
     "security.pin_connect_address": (StrictBool, True),
@@ -242,6 +251,12 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The most page URLs one crawl takes from sitemap.xml documents, all levels
     # together (crawler._seed_sitemap). Every fetch still counts against max_pages.
     "crawler.sitemap_max_urls": (_PositiveInt, 500),
+    # BN-5, both off (they add GETs, within the crawl's max_pages): fetch the script
+    # chunks a bundler runtime declares but no page loaded; fetch /.well-known/
+    # security.txt and csaf/provider-metadata.json and the same-origin URLs they list,
+    # one level deep.
+    "crawler.lazy_chunks": (StrictBool, False),
+    "crawler.well_known_links": (StrictBool, False),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.

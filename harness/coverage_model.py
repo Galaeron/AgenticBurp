@@ -239,6 +239,8 @@ VALIDATOR_ROW_EXCLUSIONS: dict[str, str] = {
     "challenge_echo": "R11-8 (c): routed by capture shape on the analyze path; it records "
                       "leads until the owner signs off, so a WSTG-BUSL-07 row (and its "
                       "drive) is an owner decision",
+    "prompt_canary": "opt-in; it only observes that quoted text steers an assistant, and the "
+                     "WSTG has no row for that",
 }
 
 # Current WSTG tests deliberately left without a row, each with the reason.

@@ -252,6 +252,18 @@ class ExportAndDigestTests(unittest.TestCase):
             report_generator.generate_report_for_host(url, expect_evidence_digest=digest)
         self.assertIn("regenerate the report", str(caught.exception))
 
+    def test_a_saved_report_says_when_it_is_out_of_date(self):
+        saved = self.root / "report.md"
+        saved.write_text(report_generator.generate_report_for_host("https://shop.example.com/"), encoding="utf-8")
+        self.assertIs(evidence_bundle.report_status(saved.read_text(encoding="utf-8"))["out_of_date"], False)
+        self.assertEqual(evidence_bundle.main([str(saved)]), 0)
+        self._emit("finding-2")
+        status = evidence_bundle.report_status(saved.read_text(encoding="utf-8"))
+        self.assertIs(status["out_of_date"], True)
+        self.assertIn("out of date", status["message"])
+        self.assertEqual(evidence_bundle.main([str(saved)]), 1)
+        self.assertIsNone(evidence_bundle.report_status("a report with no digest")["out_of_date"])
+
 
 class TestedCleanTests(unittest.TestCase):
     def _finding(self, case_id):

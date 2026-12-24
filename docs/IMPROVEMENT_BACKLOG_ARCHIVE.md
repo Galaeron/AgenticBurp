@@ -5113,7 +5113,10 @@ non-negotiables at the top of this file apply.
   coverage driver now fires this leg on auth-endpoint cells; efficacy on a real target is
   OWNER/LIVE.
 
-### [ ] WG-4 — Passive hygiene checks: headers, caching, tokens in URLs, cleartext forms  [NEEDS OWNER DECISION — adds passive detection surface]
+### [x] WG-4 — Passive hygiene checks: headers, caching, tokens in URLs, cleartext forms  [NEEDS OWNER DECISION — adds passive detection surface]
+- **Done 2026-12-24.** The owner approved it as information only. `harness/passive_hygiene.py`, behind
+  `reporting.passive_hygiene` (off): one unconfirmed `info` finding per capture. Tests:
+  `test_passive_hygiene.py`, with a matched negative for each check. HTML comments were not added.
 - **Domain:** Coverage (passive) · **Effort:** S-M · **Mode:** LOOP once the owner approves.
 - **Evidence (VERIFIED):** no validator checks X-Content-Type-Options, Referrer-Policy or
   Permissions-Policy (CONF-14). Nothing checks `Cache-Control: no-store` on authenticated
@@ -6104,7 +6107,14 @@ Non-negotiables apply:
 - `full` must be green before close (on PR CI).
 - Nothing may be specific to Juice Shop. The challenges named below are evidence, not targets.
 
-### [ ] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+### [x] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+- **Done 2026-12-24.** The check is not LLM-judged. Its proof that the caller's own session token
+  carries a password digest holds on every endpoint, so it confirmed whichever exposure finding was
+  under test (a field list, sequential ids, public data). That reading comes from the code and a
+  loopback reproduction, not from the benchmark run's own records. The token proof now confirms no
+  routed finding (`ValidationResult.own_subject`) and is filed once per run on its own. An
+  `idor_read` confirmation names its own read, the foreign read, the refused anonymous read and the
+  owner's read. Tests: `test_oracle_gaps_api_security`, `test_oracle_gaps_idor`.
 - **Domain:** Precision · **Effort:** M · **Mode:** LOOP (offline)
 - Evidence:
   - All 11 false findings came from `api_security_validator`'s LLM-judged "excessive data exposure"
@@ -6122,7 +6132,14 @@ Non-negotiables apply:
   - Negatives: the run's false shapes, on an owned loopback fixture.
   - Still confirmed: a secret field, and a cross-account read or write.
 
-### [ ] BN-2 — Fetch a server-issued form token before posting the form
+### [x] BN-2 — Fetch a server-issued form token before posting the form
+- **Done 2026-12-24.** New setting `transport.form_prerequisites`, off
+  (`harness/form_prerequisites.py`). After two failed posts and no success on a form, a write
+  check's later cases first send the captured GET that issued the form's token, challenge id or
+  clear-text answer, as the same session, and fill in the fresh values. A payload a check put in the
+  field is kept, checks that test the token itself never use it, and a case that already posted the
+  form as captured stays that way, so its controls and attacks stay comparable. The GET must be in
+  the captures; nothing is solved or guessed. Tests: `test_form_prerequisites`.
 - **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF (adds requests)
 - Evidence:
   - All 141 posts to the feedback endpoint failed, 129 of them with a 500. The form needs a
@@ -6134,7 +6151,12 @@ Non-negotiables apply:
   challenge id, a CSRF token, or a value the server returns in clear.
   - Only values the server hands back are used. No captcha is solved or guessed.
 
-### [ ] BN-3 — Retry a proven filter bypass on every blocked sibling path
+### [x] BN-3 — Retry a proven filter bypass on every blocked sibling path
+- **Done 2026-12-24.** The run now remembers the file URLs a GET was refused for
+  (`run_observations.refused_files`). With `validators.filter_bypass.retry_blocked_siblings: true`
+  (off), a proven encoding is tried once on each of them below the same directory, and on the listed
+  files past the first five, at most 40 GETs. A file refused only after the proof ran is not picked
+  up. Tests: `test_exposure_leads`.
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline), ships OFF (adds requests)
 - Evidence:
   - An encoded null-byte bypass turned a 403 into a 200 on a download folder's files, which solved
@@ -6157,8 +6179,19 @@ Non-negotiables apply:
   - Carry a business-rule write that persisted through the app's own next step (such as checkout)
     once, under the write caps, then clean up.
   - SQL injection stays detection-only: data extraction is not ported.
+- **Status 2026-12-24:** approved, not built. `business_flow` already replays a captured cart step with a
+  tampered quantity and settles it with a control; it is not started from a write proof.
 
-### [ ] BN-5 — Request every API path the client bundle names
+### [x] BN-5 — Request every API path the client bundle names
+- **Done 2026-12-24.** Three causes, each reproduced on a fixture (the benchmark run itself was not
+  replayed): a minified static import (`import{a}from"./x.js"`) and a `modulepreload` link were not
+  followed, so whole scripts went unread; a host variable assigned from a template string took the
+  base path of the class before it; and chunks a bundler runtime only declares are never loaded by
+  the crawl. The first two are fixed. The third is `crawler.lazy_chunks`, off.
+  `crawler.well_known_links`, off, fetches security.txt and the CSAF provider metadata and the
+  same-origin URLs they list, one level deep; what a listed folder links to is recorded with its
+  real path for the role probe. An OpenID configuration is not followed (it lists sign-out
+  endpoints). Tests: `test_discovery_seeds`.
 - **Domain:** Discovery · **Effort:** S · **Mode:** LOOP (offline). GET requests only.
 - Evidence:
   - Two endpoint families, a chatbot API and a support-log folder, were never requested in 142,868
@@ -6170,7 +6203,14 @@ Non-negotiables apply:
     or never queued.
   - Follow the URLs that a fetched `.well-known` metadata document lists, one level deep.
 
-### [ ] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+### [x] BN-6 — Add the allowlist-bypass redirect and hash-route DOM XSS shapes
+- **Done 2026-12-24.** The redirect shapes were already built
+  (`open_redirect_validator._bypass_payloads`: the allowed URL in the query, fragment, path or as
+  userinfo of a foreign URL, with the allowed URL learned from the captures;
+  `test_redirect_allowlist_caller`). Both browser legs already drove hash-route parameters; the
+  missing part was a payload for a sink that removes event handlers, now an iframe with a
+  `javascript:` source in `route_candidates.dom_payloads`, proved in real Chromium with a control
+  that also removes `javascript:` (`test_spa_route_xss`).
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
 - Evidence:
   - The redirect endpoint got 194 requests, but none had the allowlist-bypass shape: an
@@ -6183,7 +6223,18 @@ Non-negotiables apply:
     `javascript:` payload.
   - Confirmation stays as today: the payload must execute in the browser.
 
-### [ ] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+### [x] BN-7 — Confirm or drop the registration mass-assignment and empty-field candidates
+- **Done 2026-12-24.** Confirmed as a missed proof, from the code (the benchmark run itself was not
+  replayed). A new account is often readable only by itself, so the anonymous read-back of the
+  control sign-up was refused and the case ended without a verdict, the empty-field case included.
+  `write_integrity` now logs in once as each account it created, through a login the run observed,
+  and reads the account object, the login answer and the claims of a JWT it issued; the privileged
+  value counts only when the attack account has it and the control account does not
+  (`write_integrity_account.py`). A sign-up captured with a plain 200 now goes to the create engine
+  instead of being replayed word for word. No new switch: it runs only inside the existing write
+  gates (`allow_mutating_replay`, the per-check write limit, and
+  `allow_unrestorable_self_service_creates` when no DELETE route exists). Tests:
+  `AccountReadBackTests`, `CreateHandOffTests`.
 - **Domain:** Detection · **Effort:** S · **Mode:** LOOP (offline)
 - Evidence: there were 564 posts to the user-registration endpoint. 3 mass_assignment candidates (an
   extra `role` field) and the empty-required-field case never got past candidate.

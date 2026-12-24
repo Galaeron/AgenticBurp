@@ -177,6 +177,31 @@ def check_evidence_unchanged(expect_digest: str, db_path=None) -> str:
 DIGEST_MARKER = "<!-- evidence-digest: "
 
 
+def report_status(report_text: str, db_path=None) -> dict:
+    """Whether a saved report is out of date: the evidence it recorded against the store now.
+    `out_of_date` is True (evidence was added or changed since), False (nothing did), or None
+    when it cannot be told (no recorded digest, or an unreadable store). The digest covers the
+    whole store, so work on another host also makes a report out of date."""
+    recorded, current = recorded_digest(report_text), current_evidence_digest(db_path)
+    known = bool(recorded and current)
+    return {"out_of_date": (recorded != current) if known else None,
+            "message": ("This report is out of date: evidence was added or changed since it was written. "
+                        "Generate it again." if known and recorded != current else
+                        "This report is up to date." if known else
+                        "Cannot tell: the report records no evidence digest, or the store could not be read."),
+            "recorded_digest": recorded or "", "current_digest": current}
+
+
+def main(argv=None) -> int:
+    """`python -m harness.evidence_bundle REPORT.md`: exit 0 up to date, 1 out of date, 2 unknown."""
+    import argparse
+    parser = argparse.ArgumentParser(description="Say whether a saved report is out of date.")
+    parser.add_argument("report")
+    status = report_status(Path(parser.parse_args(argv).report).read_text(encoding="utf-8"))
+    print(status["message"])
+    return {False: 0, True: 1}.get(status["out_of_date"], 2)
+
+
 def digest_footer(digest: str) -> str:
     """The line a report records its evidence digest in (invisible when rendered)."""
     return f"\n\n{DIGEST_MARKER}{digest or 'unavailable'} -->\n"
@@ -189,3 +214,7 @@ def recorded_digest(report_text: str) -> str | None:
         return None
     value = report_text[at + len(DIGEST_MARKER):].split("-->", 1)[0].strip()
     return None if value in ("", "unavailable") else value
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

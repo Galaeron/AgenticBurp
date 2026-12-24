@@ -43,6 +43,72 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   `path_prefix` is compared with the decoded, resolved path, so another spelling of a denied path is denied.
 - The web page and the Burp tab offer mode `auto` and a run without a capture; the web page lists the sub-agents.
 
+### Model outages
+
+- An engagement reads its own model circuit breaker when it reports an outage and when it waits before a retry round.
+  It read the process-wide one, so its own outage could go unreported and another caller's could mark it degraded.
+
+### Scope, saved reports and hygiene notes
+
+- Government and military hosts are never in scope, whatever `server.allowed_hosts` says: `.gov`, `.mil`, their forms
+  under a country code (`gov.uk`, `mil.br`, `gouv.fr`) and a short list of others. A configuration that names one
+  does not start.
+- `python -m harness.evidence_bundle REPORT.md` says whether a saved report is out of date (exit 0 up to date, 1 out of
+  date, 2 cannot tell). It compares the whole evidence store, so work on another host counts as a change.
+- `reporting.passive_hygiene` (off): informational notes on captured answers: missing browser protection headers, a
+  signed-in answer without `no-store`, a token in the URL, `http://` forms and content on https pages. Never confirmed.
+
+### New options of existing checks, and one new check (all off)
+
+- `validators.access_bypass.older_api_versions`: a denied GET is also tried under lower version numbers (`/v1/` for a
+  denied `/v2/`). Confirmed only when an allowed identity reads the same content and a made-up path does not.
+- `validators.access_bypass.duplicate_parameters`: a refused query value is also sent beside a value the run saw the
+  same user read (`?account=own&account=refused`, both orders), under the same confirmation rule.
+- `validators.prompt_canary` (new): resends a captured POST to an assistant with a quoted note that asks for a harmless
+  marker. An assistant that obeys the note is an observation, never a confirmation. It needs `allow_mutating_replay`
+  and a write limit of 3.
+- `validators.csrf.other_session_token`: when a form refuses a missing token, a made-up one and then one given to another
+  user are tried in the captured session. An accepted one is an observation, never a confirmed CSRF. It needs
+  `allow_mutating_replay` and a write limit of 3.
+
+### Owner answers of 2026-12-24
+
+- Workflow misuse: `impact` accepts `payment`, `refund` and `privilege`, for a skipped, repeated or switched step;
+  a confirmation scores 7.1 (C:L/I:H). A skipped payment was 6.5.
+- `sequence` writes the object back after a captured PUT/PATCH privilege test and verifies it, encoding parity on
+  or off. It is a second write, so it needs `mutating_ceiling_by_check.sequence` >= 2, now
+  the built-in default; at 1 the finding says `LEFT CHANGED`, which fields and why. With writes allowed, the default also
+  lets the leg build a write from a read (PUT/PATCH of one object, then restored). A proven flaw stays confirmed when
+  the restore fails and names the fields left; a write the target refused, with the object unchanged, is no failed restore.
+- `authz_reads` learns the capturing user's own account id from one read of its own, as it does for the second user.
+- A session id in the URL of a captured GET is tested without `allow_mutating_replay` (reads only; never a logout link).
+- An LDAP or XPath true/false differential is an impact fact, as SQL's is. The generic query-injection row (AV-QLI-01)
+  is credited to every identity. A GraphQL admin-only field read by a lower-privilege user has its own score fact;
+  that check stays off until a live trial.
+- The issue export, report and SARIF carry the CWE the identity-drift leg proved (CWE-178 or CWE-289).
+- Who a GraphQL list names as an item's owner is shown beside a verdict as information; it decides nothing.
+
+### Benchmark items (BN-*)
+
+- BN-1: a credential inside the caller's own session token no longer confirms the data-exposure finding of every
+  endpoint that accepts the token. It is one finding of its own per run. A single-user IDOR confirmation names the
+  exchanges it rests on, the refused anonymous read included.
+- BN-6: the DOM and browser XSS checks try an iframe with a `javascript:` source in a hash-route parameter, for a
+  page whose filter removes event handlers. The payload must still run in the browser to confirm.
+- BN-5: the crawler follows minified static imports and preloaded modules, and reads an API base assigned from a
+  template string. New, off by default: `crawler.lazy_chunks` (chunks a bundler only declares) and
+  `crawler.well_known_links` (the URLs security.txt and CSAF metadata list, one level deep). GET only, within the
+  crawl's page limit.
+- BN-3: with `validators.filter_bypass.retry_blocked_siblings: true` (off by default) a proven file-filter bypass
+  is tried once on every other file the run saw refused below the same directory, and the finding names the ones it
+  opens.
+- BN-7: a sign-up whose account only that account may read is read back by logging in as it, so an extra role or
+  admin field stored at registration, and a sign-up stored with empty fields, can be confirmed. Same write gates
+  and limits as before; each login counts against the write limit.
+- BN-2: with `transport.form_prerequisites: true` (off by default) a form whose posts all failed gets its own first
+  step sent again first: the captured GET that issued its CSRF token, challenge id or clear-text answer. At most
+  200 extra GETs a run.
+
 ### Findings, exports and the Burp panel
 
 - A stored finding keeps the severity it had before a gate lowered it (`original_severity`, schema version 5), so

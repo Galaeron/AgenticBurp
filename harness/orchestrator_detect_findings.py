@@ -132,6 +132,13 @@ class DetectFindingsMixin(DetectHost):
             reports.append(AgentReport(agent="secret_disclosure", model="deterministic",
                                        findings=sd_findings))
 
+        # Header, cache and cleartext notes, information only (off by default).
+        if self.settings.reporting.passive_hygiene:
+            from harness import passive_hygiene
+            notes = passive_hygiene.findings_from_exchange(exchange)
+            if notes:
+                reports.append(AgentReport(agent="passive_hygiene", model="deterministic", findings=notes))
+
     async def _detect_step_persist_and_chain(self, args: AnalyzeArgs, ctx: AnalyzeContext,
                                              inf: InferenceOut) -> None:
         """Persist every report, then detect chains over the host's whole finding history."""

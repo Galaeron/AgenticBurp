@@ -45,6 +45,8 @@ from harness import evidence
 from harness import global_throttle
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
+from harness import form_prerequisites
+from harness.form_prerequisites import FormSteps
 from harness.run_observations import RunObservations
 from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness import security
@@ -394,6 +396,9 @@ class TargetTransport:
         if refused is not None:
             self.observe(request, refused, capability=capability, case_ref=case_ref)
             return refused
+        request = await form_prerequisites.prepare(self, request, capability=capability,
+                                                   session_ref=session_ref, case_ref=case_ref,
+                                                   case=case_ref_of(self.ctx) or case_ref)
         kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
                   max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
                   allow_framing_headers=allow_framing_headers)
@@ -401,6 +406,7 @@ class TargetTransport:
         outcome = await transport_politeness.with_retries(
             self.ctx, request, capability, lambda: self._execute(request, **kw))
         self.observe(request, outcome, capability=capability, case_ref=case_ref)
+        form_prerequisites.note(self.ctx, request, outcome, capability=capability)
         # ONE resend (no loop) of an opted-in read after a park, never on top of
         # transport.backoff, which has already resent what it may.
         if (outcome.status in (429, 503) and adaptive_pacing.may_resend(capability, request.method)
@@ -719,6 +725,9 @@ class RunContext:
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
+    # Forms this run could not post as captured, and the first step sent for them
+    # (harness.form_prerequisites; transport.form_prerequisites, off by default).
+    form_steps: FormSteps = field(default_factory=FormSteps, repr=False, compare=False)
     # A per-run Ollama circuit breaker + fail-open counter,
     # built in __aenter__ and named explicitly by the run's model calls (see
     # circuit_breaker.ollama_breaker_for, telemetry.counters_for), so

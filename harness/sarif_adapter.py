@@ -168,6 +168,11 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
                 rule["relationships"] = [cwe_ids.sarif_relationship(ref)]
                 cwe_refs.append(ref)
             rules_by_id[rule_id] = rule
+        # The finding's own CWE, where its class lets the confirming leg decide it.
+        own_cwe = cwe_ids.cwe_of_export(exp)
+        taxa = cwe_ids.sarif_result_taxa(own_cwe, cwe_ids.cwe_for_class(rule_id))
+        if taxa:
+            cwe_refs.append(own_cwe)
         props = {}
         security_severity = severity_calibration.security_severity(exp)
         if security_severity is not None:
@@ -190,6 +195,7 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
             "locations": [{
                 "physicalLocation": {"artifactLocation": {"uri": _uri_for(exp)}},
             }],
+            **taxa,
             "properties": {
                 "issue_id": exp.get("issue_id", ""),
                 "captured_auth_contexts": exp.get("captured_auth_contexts", []),

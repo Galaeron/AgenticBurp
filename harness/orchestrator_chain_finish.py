@@ -12,7 +12,7 @@ import time
 from harness.orchestrator_chain_stages import (
     CoverageOut, DiscoveryOut, EngagementArgs, FinishOut, LegsOut, RoundsOut, WorklistOut, carry,
 )
-from harness.circuit_breaker import get_ollama_circuit_breaker
+from harness.circuit_breaker import ollama_breaker_for
 from harness.orchestrator_chain_support import guardrail_result
 from harness.orchestrator_helpers import log
 from harness.orchestrator_review import review_captured_exchanges
@@ -285,6 +285,7 @@ class ChainFinishMixin:
                               "max_precondition_legs": disc._max_precondition_legs,
                               "max_reviews": self.capture_review_limit},
                 sweep=_retry_sweep, review=_retry_review, reviewed=disc._reviewed_captures,
+                retry_after=lambda: run_queue._breaker_retry_after(args.run_context),
                 handoff=self._late_hours_tripped(disc)),
                 cancelled=lambda: _cancelled(args)))
         except Exception as e:  # boundary: extra rounds are a bonus -- never sink the run
@@ -415,13 +416,13 @@ class ChainFinishMixin:
             result["skipped"] = skipped
         return result
 
-    def _finish_model_errors(self, disc) -> None:
-        """An OPEN model circuit breaker at result assembly means agent calls may
+    def _finish_model_errors(self, disc, run_context) -> None:
+        """This run's model circuit breaker OPEN at result assembly means agent calls may
         have short-circuited; model replies that did not fit the context window were
         discarded. Both use the errors -> degraded contract."""
         from harness.ollama_client import context_window_error
         try:
-            if get_ollama_circuit_breaker("ollama").is_open:
+            if ollama_breaker_for(run_context).is_open:
                 disc._errors.append({"phase": "circuit_breaker",
                                  "error": "ollama circuit breaker is OPEN: agent calls "
                                           "may have short-circuited during this engagement"})
@@ -503,7 +504,7 @@ class ChainFinishMixin:
         except Exception as e:  # boundary: error recorded in the result's errors
             log.debug("investigate_engagement: final chain re-link failed: %s", e)
             disc._errors.append({"phase": "final_chain_relink", "error": f"{type(e).__name__}: {e}"})
-        self._finish_model_errors(disc)
+        self._finish_model_errors(disc, args.run_context)
 
         health = await self._finish_health(disc, fin.coverage)
         return self._finish_result(

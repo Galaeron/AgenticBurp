@@ -11,6 +11,7 @@
 [foundation]
 # Pure data, rules and records: standard library and each other only.
 harness.confidential_info_detector
+harness.passive_hygiene
 harness
 harness.address_ranges
 harness.api_models
@@ -39,6 +40,7 @@ harness.exchange_text
 harness.finding_lifecycle
 harness.finding_triage
 harness.flow_kinds
+harness.form_prerequisites
 harness.global_throttle
 harness.host_dep_dedup
 harness.identity*

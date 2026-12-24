@@ -75,6 +75,8 @@ class SequenceValidatorTests(_RunCase, unittest.TestCase):
         self.assertEqual(res.status, "confirmed")
         self.assertTrue(res.confirmed)
         self.assertIn("role", res.summary)  # the flipped field is named
+        # This app ignores the write-back: the proof stands and says what is left.
+        self.assertIn("RESTORE FAILED", res.summary)
 
     def test_negative_control_write_not_persisted(self):
         # Same sequence, but the app never persists the injected field: the

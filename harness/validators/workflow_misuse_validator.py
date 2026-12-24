@@ -39,8 +39,9 @@ fresh object; extracted values are never carried from one case to another):
    gone (or unreadable) on the second read is inconclusive, with that reason. The
    re-read is one more GET per such case (not a write, so the ceiling below is
    unchanged; it counts against the run's request budget).
-   Declared impact (q13): the block's optional `impact` maps a step id to `payment`;
-   a confirmed skip of that step says so, and its CVSS proof fact scores I:H.
+   Declared impact (q13, widened 2026-12-24): the block's optional `impact` maps a step id
+   to `payment`, `refund` or `privilege`; a confirmed skip, repeat or switch of that step
+   says so, and its CVSS proof fact scores C:L/I:H (7.1 for an authenticated principal).
 
 Gates, all checked before the first send of a workflow: `validators.workflow_misuse.
 enabled` (false by default), `validators.active_enabled`, `validators.allow_mutating_
@@ -62,7 +63,7 @@ from typing import Any
 from harness import guardrails
 from harness.models import Finding, HttpExchange
 from harness.workflow_engine import (
-    Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
+    MISUSE_IMPACTS, Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
     bind_template, execute_workflow, workflow_from_dict,
 )
 from . import effects as fx
@@ -524,15 +525,13 @@ class _Runner:
                 return self._verdict("skip", step, INCONCLUSIVE, (
                     f"{gone} (the final step '{fid}' answered HTTP {final.status_code} "
                     f"without '{step_id}').{left}"), **art)
-            payment = (f" The operator declares the skipped step '{step_id}' a payment "
-                       f"(misuse impact: payment)."
-                       if self.misuse.impact_of(step_id) == "payment" else "")
             return self._verdict("skip", step, CONFIRMED, (
                 f"Workflow circumvention confirmed: skipping the prerequisite step '{step_id}' "
                 f"of workflow '{wf}' still reached the end state for {_objects(r.values)}: the "
                 f"final step '{fid}' answered HTTP {final.status_code} and the end-state read "
                 f"held; the normal flow reached it and the flow stopped before '{fid}' did "
-                f"not ({CWE}). A second end-state read held too.{payment}{left}"), **art)
+                f"not ({CWE}). A second end-state read held too."
+                f"{self._impact('skipped', step_id)}{left}"), **art)
         if state == "absent":
             return self._verdict("skip", step, HELD, (
                 f"{LEG} skip {step_id}: the final step '{fid}' answered HTTP "
@@ -542,6 +541,12 @@ class _Runner:
             f"{LEG} skip {step_id}: the final step '{fid}' answered HTTP {final.status_code} "
             f"without '{step_id}', but the end-state read gave no answer; a 2xx alone is a "
             f"lead.{left}"), **art)
+
+    def _impact(self, action: str, step_id: str) -> str:
+        """The clause a confirmation adds when the operator declares the step's impact."""
+        kind = self.misuse.impact_of(step_id)
+        return (f" The operator declares the {action} step '{step_id}' {MISUSE_IMPACTS[kind]} "
+                f"(misuse impact: {kind})." if kind else "")
 
     async def repeat(self, once) -> Verdict:
         step = next(s for s in self.normal if s.id == once.step_id)
@@ -595,7 +600,7 @@ class _Runner:
                 f"'{wf}' took effect twice for {_objects(r.values)}: the counter "
                 f"{once.counter.json_pointer} moved {_num(before)}->{_num(after)} on the first "
                 f"send and {_num(after)}->{_num(again_c)} on the repeat (HTTP "
-                f"{again.status_code}) ({CWE}).{left}"), **art)
+                f"{again.status_code}) ({CWE}).{self._impact('repeated', sid)}{left}"), **art)
         return self._verdict("repeat", step, HELD, (
             f"{LEG} repeat {sid}: the repeat answered HTTP {again.status_code} but the counter "
             f"stayed at {_num(after)}.{left}"), **art)
@@ -643,7 +648,8 @@ class _Runner:
                 f"Workflow circumvention confirmed: another principal ('{alt}') performed the "
                 f"owner-bound step '{step_id}' of workflow '{wf}' on {_objects(r.values)} "
                 f"(HTTP {attempt.status_code}) and the end-state read as '{owner}' held "
-                f"({CWE}). A second end-state read held too.{left}"), **art)
+                f"({CWE}). A second end-state read held too."
+                f"{self._impact('switched', step_id)}{left}"), **art)
         return self._verdict("switch", step, LEAD, (
             f"{LEG} switch {step_id}: '{alt}' got HTTP {attempt.status_code} but end_state is "
             f"{state}; a 2xx alone is a lead.{left}"), **art)

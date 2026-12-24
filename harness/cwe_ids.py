@@ -18,6 +18,7 @@ relationships to a CWE taxonomy in run.taxonomies, SARIF 2.1.0 sections 3.49.10 
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -170,10 +171,39 @@ def cwe_for_class(cls: str | None) -> CweRef | None:
     return CWE_BY_CLASS.get(cls) if isinstance(cls, str) else None
 
 
-def cwe_fields(cls: str | None) -> dict:
-    """The issue export's "cwe" field: the CWE as a dict, or None for a class without one."""
+# Owner answer 2026-12-24 (10): a class whose confirming leg decides between CWEs per
+# finding. Only the CWEs named here can replace the class's, and only when the linked
+# proof's observed result (the leg's own template, never model text) opens with one.
+_CASE = CweRef(178, "Improper Handling of Case Sensitivity")
+PER_FINDING = {"account_identity_confusion": (
+    re.compile(r"^Account identity confusion \(CWE-(\d+)\)"), {178: _CASE})}
+
+
+def cwe_for_finding(cls: str | None, row: dict | None) -> CweRef | None:
+    """The CWE of one finding of class `cls`: what its confirming leg recorded where the
+    class allows that (PER_FINDING), else the class's."""
     ref = cwe_for_class(cls)
+    pattern, named = PER_FINDING.get(cls, (None, {})) if isinstance(cls, str) else (None, {})
+    match = (pattern.match(str((row or {}).get("proof_observed_result") or ""))
+             if pattern and ref is not None else None)
+    return named.get(int(match.group(1)), ref) if match else ref
+
+
+def cwe_fields(cls: str | None, row: dict | None = None) -> dict:
+    """The issue export's "cwe" field: the finding's CWE as a dict (`row`: the issue's best
+    member), or None for a class without one."""
+    ref = cwe_for_finding(cls, row)
     return {"cwe": ref.as_dict() if ref else None}
+
+
+def cwe_of_export(export: dict) -> CweRef | None:
+    """The CWE of an issue export: its class's, or a PER_FINDING alternative its "cwe"
+    field names. Any other value of that field is ignored."""
+    cls = export.get("vulnerability_class")
+    ref = cwe_for_class(cls)
+    _, named = PER_FINDING.get(cls, (None, {})) if isinstance(cls, str) else (None, {})
+    said = (export.get("cwe") or {}).get("id") if isinstance(export.get("cwe"), dict) else ""
+    return next((alt for alt in named.values() if alt.id == said), ref) if ref else None
 
 
 TAXONOMY_NAME = "CWE"
@@ -192,6 +222,15 @@ def sarif_taxonomy(refs) -> dict:
                   "shortDescription": {"text": unique[n].id}}
                  for n in sorted(unique)],
     }
+
+
+def sarif_result_taxa(ref: CweRef | None, rule_ref: CweRef | None, taxonomy_index: int = 0) -> dict:
+    """{"taxa": [...]} for a result whose finding has a CWE of its own (SARIF 2.1.0 section
+    3.27.8), {} when its rule's relationship already names it."""
+    if ref is None or ref == rule_ref:
+        return {}
+    return {"taxa": [{"id": str(ref.number),
+                      "toolComponent": {"name": TAXONOMY_NAME, "index": taxonomy_index}}]}
 
 
 def sarif_relationship(ref: CweRef, taxonomy_index: int = 0) -> dict:

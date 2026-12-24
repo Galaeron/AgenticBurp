@@ -91,6 +91,8 @@ class CoordinatorSettings(BaseModel):
 
 class CrawlerSettings(BaseModel):
     sitemap_max_urls: int
+    lazy_chunks: bool
+    well_known_links: bool
 
 
 class CrossSitePocSettings(BaseModel):
@@ -374,6 +376,7 @@ class ReportingSettings(BaseModel):
     cvss: bool
     severity_calibration: bool
     privileged_principals: list[Any]
+    passive_hygiene: bool
 
 
 class RetryBudgetSettings(BaseModel):
@@ -485,6 +488,7 @@ class TransportSettings(BaseModel):
     identification: TransportIdentificationSettings
     http2: bool | None
     captured_only: bool
+    form_prerequisites: bool
     excluded_path_prefixes: list[str]
 
 
@@ -520,6 +524,8 @@ class ValidatorSection(BaseModel):
 class ValidatorsAccessBypassSettings(BaseModel):
     enabled: bool
     timeout: int | float
+    older_api_versions: bool
+    duplicate_parameters: bool
 
 
 class ValidatorsAuthSequenceSettings(BaseModel):

@@ -193,8 +193,8 @@ def _query_shape(query: str) -> str:
 #   this.http.put(this.host+"/"+e+"/reviews",t) / .get(`${this.host}/${e}/reviews`)
 # so _VERB_CALL never saw the method and every write on such a route stayed a GET.
 _HOST_ASSIGN = re.compile(
-    r"""(?:\bthis\.|\b)([A-Za-z_$][\w$]*)\s*=\s*(?:[A-Za-z_$][\w$.]*\s*\+\s*)?"""
-    r"""['"`](/(?!/)[A-Za-z0-9_\-./~%:]*[A-Za-z0-9_\-])['"`]""")
+    r"""(?:\bthis\.|\b)([A-Za-z_$][\w$]*)\s*=\s*"""
+    r"""(?:[A-Za-z_$][\w$.]*\s*\+\s*['"`]|`\$\{[A-Za-z_$][\w$.]*\}|['"`])(/(?!/)[A-Za-z0-9_\-./~%:]*[A-Za-z0-9_\-])['"`]""")
 _PIECE = r"""(?:['"`][^'"`\n]{0,120}['"`]|[A-Za-z_$][\w$.]*)"""
 _VAR_CALL = re.compile(
     r"""\.(get|post|put|patch|delete)\s*\(\s*(?:this\.)?([A-Za-z_$][\w$]*)"""
@@ -205,11 +205,12 @@ _HOSTISH = re.compile(r"(?i)host|url|base|api|endpoint|server|root|prefix")
 
 
 def _host_bases(body: str) -> list[tuple[int, str, str]]:
-    """(position, variable, path) for each `var = [host +] "/path"` assignment."""
+    """(position, variable, path) for each `var = [host +] "/path"` (or
+    `${host}/path`) assignment."""
     out = []
     for m in _HOST_ASSIGN.finditer(body):
         name, path = m.group(1), m.group(2)
-        if "+" in m.group(0) or _HOSTISH.search(name):
+        if "+" in m.group(0) or "${" in m.group(0) or _HOSTISH.search(name):
             out.append((m.start(), name, path))
     return out
 

@@ -172,7 +172,12 @@ class MassAssignmentSliceTest(_RunCase, EvidenceCase):
                                  "confirmed": res.confirmed, "is_admin_after": after.get("is_admin")})
         self.assertEqual(res.status, "confirmed")
         self.assertTrue(res.confirmed)
-        self.assertEqual(after.get("is_admin"), True)  # a privileged field persisted
+        self.assertIn("is_admin", res.summary)                  # a privileged field persisted
+        # The object's own fields are written back; a field it never had cannot be, and is named.
+        self.assertEqual((after.get("role"), after.get("is_admin")), ("user", False))
+        self.assertIn("RESTORE FAILED", res.summary)
+        named = res.summary.split("restore fields ")[1]
+        self.assertNotIn("'is_admin'", named)
 
     @evidence_for(check_id=cm.MASS_ASSIGNMENT_CHECK_ID, aspect=cm.ASPECT_MASS_CONTROL,
                   label="harness_control")

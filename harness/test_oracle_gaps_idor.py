@@ -119,7 +119,7 @@ class TwoPrincipalIdorTests(_CallerBase, unittest.TestCase):   # base named for 
             run.sessions.register("b", "bob", {"Authorization": "Bearer " + bob},
                                   allowed_origins=[app.origin])
             async with run:
-                reports, _proofs = await orch._validate_findings(
+                reports, self.proofs = await orch._validate_findings(
                     exchange, [AgentReport(agent="access_control", model="fake",
                                            findings=[_finding("idor")])], run_context=run)
             await run.aclose()
@@ -138,6 +138,13 @@ class TwoPrincipalIdorTests(_CallerBase, unittest.TestCase):   # base named for 
         self.assertIn("run identity bob", report.evidence)
         self.assertIn(("/api/carts/2", bob), app.received)
         self.assertNotIn("item-2-", report.evidence + report.summary)
+        # BN-1: the proof carries the cross-principal exchange: alice's own object, her read
+        # of bob's, and as controls the refused anonymous read and bob's own.
+        [proof] = [p for p in self.proofs if p.get("validator") == "idor_read"]
+        ids = [proof["baseline_artifact_id"], proof["attack_artifact_id"], *proof["control_artifact_ids"]]
+        self.assertEqual(len(ids), 4, ids)
+        self.assertEqual(len(set(ids)), 4, ids)
+        self.assertNotIn("", ids)
 
     def test_opt_in_off_stays_a_lead_naming_what_would_confirm(self):
         report, app, (_alice, bob) = self.run_leg(owners={1: 11, 2: 12}, opt_in=False)
