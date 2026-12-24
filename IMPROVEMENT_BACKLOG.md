@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-65 open items.
+64 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -288,9 +288,6 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   **Mode:** LIVE.
 
 ## D13 benchmark batch — 2026-12-23 (BN-*)
-
-### [ ] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
-- **Domain:** Precision · **Effort:** M · **Mode:** LOOP (offline)
 
 ### [ ] BN-2 — Fetch a server-issued form token before posting the form
 - **Domain:** Orchestration · **Effort:** M · **Mode:** LOOP (offline), ships OFF (adds requests)

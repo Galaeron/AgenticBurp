@@ -58,7 +58,7 @@ from harness.intermediary_block import intermediary_block, throttled
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
-from .base import Validator, ValidationResult
+from .base import Validator, ValidationResult, artifact_id_of
 from . import effects as fx
 from .impact_count import ImpactCount, counting_enabled
 from .object_id_location import _locate_id
@@ -299,6 +299,20 @@ class _IdorRead:
     # The control reads (unauthenticated, second identity): never part of the
     # verdict's failure accounting, only of whether the measured impact is whole.
     control_failures: SendFailures = field(default_factory=SendFailures)
+    # The current attempt's reads by role (own, foreign, anon, owner), for the proof (BN-1).
+    sent: dict = field(default_factory=dict)
+
+    def proved(self, result: ValidationResult) -> ValidationResult:
+        """`result` naming the exchanges it rests on: this principal's own object, its read
+        of the other account's object, and the refused anonymous (and the owner's) read."""
+        return result.with_artifacts(
+            baseline=self.sent.get("own"), attack=self.sent.get("foreign"),
+            controls=[self.sent.get("anon"), self.sent.get("owner")])
+
+
+class _Answer(tuple):
+    """(status, body, Location) of one read, with the run's artifact id of its exchange."""
+    artifact_id = ""
 
 
 class IdorReadValidator(Validator):
@@ -356,7 +370,9 @@ class IdorReadValidator(Validator):
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request("GET", url, headers=headers or None)
             location = (getattr(resp, "headers", None) or {}).get("location", "") or ""
-            return resp.status_code, (resp.text or ""), location
+            answer = _Answer((resp.status_code, resp.text or "", location))
+            answer.artifact_id = artifact_id_of(resp)
+            return answer
         except (SafetyGateBlocked, httpx.HTTPError) as e:
             if failures is not None:
                 failures.exception(SendFailures.label("GET", url), e)
@@ -464,7 +480,7 @@ class IdorReadValidator(Validator):
                               f"identity's own session did not read the same object (HTTP {s_b})")
                 continue
             return {"b": owner.principal_id, "a": reader.principal_id, "field": path, "kind": kind,
-                    "status": s_b}, ""
+                    "status": s_b, "read": read}, ""
         return None, why
 
     def _attempts(self, exchange, kind, key, value, foreigns):
@@ -616,7 +632,7 @@ class IdorReadValidator(Validator):
         # the first protected object ends the probe, as before.
         return _IdorRead(exchange, kind, key, value, headers, objects, s_own, b_own, missing, s_miss, b_miss,
                          missing_failed, foreigns, anon_headers, len(anon_headers) < len(headers),
-                         self._two_principal_ready())
+                         self._two_principal_ready(), sent={"own": own})
 
     async def _idor_foreign_object(self, p: "_IdorRead", cand, foreign_url, send_url, variant):
         """(status, body) of a distinct foreign object read at `cand` as the
@@ -645,6 +661,7 @@ class IdorReadValidator(Validator):
         # endpoint just returns the same page for everything (no real object).
         if p.missing is not None and not _distinct(p.s_miss, p.b_miss, s_f, b_f):
             return None
+        p.sent["foreign"] = fr
         return s_f, b_f
 
     async def _idor_protected(self, p: "_IdorRead", send_url: str, s_f, b_f) -> str | None:
@@ -670,6 +687,7 @@ class IdorReadValidator(Validator):
                 "the unauthenticated control read of the foreign object was blocked or failed")
             return None
         s_a, b_a, loc_a = anon
+        p.sent["anon"] = anon
         if _exposes_object(_object_markers(b_f, p.b_own, p.b_miss), s_a, b_a):
             p.candidate = p.candidate or (
                 f"the foreign object is also served without credentials (HTTP {s_a}), so it is "
@@ -711,7 +729,7 @@ class IdorReadValidator(Validator):
         decision, source, provenance = await self._ownership_of(exchange, foreign_url)
         if decision == AuthzDecision.UNAUTHORIZED:
             kind_label = "Self-observed" if source == "self_observed" else "Declared"
-            return ValidationResult(
+            return p.proved(ValidationResult(
                 self.name, "confirmed", "idor", confidence=0.9,
                 summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
                          f"account's protected object to this session"
@@ -723,7 +741,7 @@ class IdorReadValidator(Validator):
                           f"known-absent id (HTTP {p.s_miss}); the same read without credentials "
                           f"was refused ({denied}). {kind_label} ownership places that object "
                           f"with a different account than this principal's ({provenance}). The "
-                          f"other object's contents are redacted; the probe was read-only."))
+                          f"other object's contents are redacted; the probe was read-only.")))
         if decision == AuthzDecision.AUTHORIZED:
             p.candidate = p.candidate or (
                 f"the foreign object belongs to this principal's own account by "
@@ -746,7 +764,8 @@ class IdorReadValidator(Validator):
 
     def _idor_two_principal(self, p: "_IdorRead", s_f, denied: str, shown: dict) -> ValidationResult:
         kind, key = p.kind, p.key
-        return ValidationResult(
+        p.sent["owner"] = shown["read"]
+        return p.proved(ValidationResult(
             self.name, "confirmed", "idor", confidence=0.9,
             summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
                      f"account's protected object to this session (two principals"
@@ -762,7 +781,7 @@ class IdorReadValidator(Validator):
                       f"{shown['status']}), while this principal's own object carries this "
                       f"principal's different {shown['kind']} at that field. The other "
                       f"object's contents and the account values are redacted; the probe "
-                      f"was read-only."))
+                      f"was read-only.")))
 
     def _idor_verdict(self, p: "_IdorRead") -> ValidationResult:
         """The result when no foreign read confirmed."""

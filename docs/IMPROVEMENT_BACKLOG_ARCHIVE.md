@@ -6104,7 +6104,14 @@ Non-negotiables apply:
 - `full` must be green before close (on PR CI).
 - Nothing may be specific to Juice Shop. The challenges named below are evidence, not targets.
 
-### [ ] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+### [x] BN-1 — A confirmation needs a proof, not a field list or a "sequential IDs" argument  ★
+- **Done 2026-12-24.** The check is not LLM-judged. Its proof that the caller's own session token
+  carries a password digest holds on every endpoint, so it confirmed whichever exposure finding was
+  under test (a field list, sequential ids, public data). That reading comes from the code and a
+  loopback reproduction, not from the benchmark run's own records. The token proof now confirms no
+  routed finding (`ValidationResult.own_subject`) and is filed once per run on its own. An
+  `idor_read` confirmation names its own read, the foreign read, the refused anonymous read and the
+  owner's read. Tests: `test_oracle_gaps_api_security`, `test_oracle_gaps_idor`.
 - **Domain:** Precision · **Effort:** M · **Mode:** LOOP (offline)
 - Evidence:
   - All 11 false findings came from `api_security_validator`'s LLM-judged "excessive data exposure"

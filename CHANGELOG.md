@@ -36,6 +36,12 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 - The issue export, report and SARIF carry the CWE the identity-drift leg proved (CWE-178 or CWE-289).
 - Who a GraphQL list names as an item's owner is shown beside a verdict as information; it decides nothing.
 
+### Benchmark items (BN-*)
+
+- BN-1: a credential inside the caller's own session token no longer confirms the data-exposure finding of every
+  endpoint that accepts the token. It is one finding of its own per run. A single-user IDOR confirmation names the
+  exchanges it rests on, the refused anonymous read included.
+
 ### Findings, exports and the Burp panel
 
 - A stored finding keeps the severity it had before a gate lowered it (`original_severity`, schema version 5), so

@@ -142,7 +142,7 @@ class ExposureCallerTests(unittest.TestCase):
         safety_gate.reset_default_gate()
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def dispatch(self, doc, *, a="Bearer a", b="Bearer b", statuses=()):
+    def dispatch(self, doc, *, a="Bearer a", b="Bearer b", statuses=(), findings=None, paths=("/api/accounts",)):
         self.server.doc, self.server.statuses = doc, list(statuses)
         self.server.received.clear()
         cfg = _config()
@@ -161,21 +161,30 @@ class ExposureCallerTests(unittest.TestCase):
                                     gate_config={"active_enabled": True})
             run.sessions.register("a", "alice", {"Authorization": a}, allowed_origins=[self.origin])
             run.sessions.register("b", "bob", {"Authorization": b}, allowed_origins=[self.origin])
-            ex = HttpExchange(url=self.origin + "/api/accounts", method="GET",
-                              request_headers={"Authorization": a})
             finding = Finding(vulnerability_class="excessive data exposure", confidence=0.7,
                               summary="secret exposed", evidence="capture", suggested_test="replay",
                               basis="derived")
+            self.tested = list(findings or [finding])
+            self.filed = []
+            reports, proofs = [], []
             async with run:
-                reports, proofs = await orch._validate_findings(
-                    ex, [AgentReport(agent="api_security", model="fake", findings=[finding])],
-                    run_context=run)
+                for path in paths:
+                    ex = HttpExchange(url=self.origin + path, method="GET", request_headers={"Authorization": a})
+                    agent_reports = [AgentReport(agent="api_security", model="fake", findings=[f])
+                                     for f in self.tested]
+                    got, proof = await orch._validate_findings(ex, agent_reports, run_context=run)
+                    reports += got
+                    proofs += proof
+                    self.filed += [f for r in agent_reports[len(self.tested):] for f in r.findings]
             await run.aclose()
             return reports, proofs
 
         reports, proofs = asyncio.run(go())
         mine = [r for r in reports if r.validator == "api_security_validator"]
-        self.assertEqual(len(mine), 1, [(r.validator, r.status) for r in reports])
+        self.reports = mine
+        if findings is None:
+            # One verdict on the finding under test, plus one per finding filed on its own.
+            self.assertEqual(len(mine), 1 + len(self.filed), [(r.validator, r.status) for r in reports])
         return mine[0], proofs
 
     def bearer(self, email, uid, **kw):
@@ -184,7 +193,14 @@ class ExposureCallerTests(unittest.TestCase):
     # -- the caller's own session token -------------------------------------------
     def test_password_digest_in_own_session_token_confirms_after_two_accepted_reads(self):
         a = self.bearer("alice@example.test", 1, password=_MD5)
-        report, proofs = self.dispatch(_LISTING, a=a, b=self.bearer("bob@example.test", 2))
+        tested, proofs = self.dispatch(_LISTING, a=a, b=self.bearer("bob@example.test", 2))
+        # BN-1: the proof is about the token, so it is a finding of its own, not the listing's.
+        self.assertEqual(tested.status, "skipped", tested.summary)
+        self.assertFalse(self.tested[0].confirmed)
+        [filed] = self.filed
+        self.assertTrue(filed.confirmed)
+        self.assertEqual(filed.confirmed_by_leg, "api_security_validator")
+        report = self.reports[1]
         self.assertEqual(report.status, "confirmed", report.summary)
         self.assertIn("session token", report.summary)
         self.assertIn("claim=request.Authorization<jwt>.data.password; password digest", report.evidence)
@@ -195,6 +211,50 @@ class ExposureCallerTests(unittest.TestCase):
         proof = [p for p in proofs if p.get("validator") == "api_security_validator"
                  and p.get("attack_artifact_id")]
         self.assertEqual(len(proof), 1, proofs)
+
+    def test_a_token_secret_confirms_no_field_list_or_sequential_id_finding(self):
+        """BN-1: the benchmark's false shapes. The caller's token carries its password digest,
+        which every endpoint accepts; none of these findings is about that."""
+        def claim(text):
+            return Finding(vulnerability_class="excessive data exposure", confidence=0.9, severity="high",
+                           summary=text, evidence=text, suggested_test="t", basis="observed")
+        shapes = [claim("The response lists createdAt, updatedAt and deletedAt timestamps"),
+                  claim("Returns the caller's own foreign keys UserId and BasketId"),
+                  claim("Public scoreboard data returned with internal key fields"),
+                  claim("Sequential integer ids with no sign of ownership scoping")]
+        doc = {"data": [{"id": 1, "UserId": 1, "createdAt": "2026-01-01", "key": "scoreBoard"},
+                        {"id": 2, "UserId": 1, "createdAt": "2026-01-02", "key": "other"}]}
+        paths = ("/api/BasketItems", "/api/Challenges", "/api/Quantitys")
+        self.dispatch(doc, a=self.bearer("alice@example.test", 1, password=_MD5),
+                      b=self.bearer("bob@example.test", 2), findings=shapes, paths=paths)
+        self.assertEqual([f.confirmed for f in self.tested], [False] * 4)
+        self.assertEqual([f.confirmed_by_leg for f in self.tested], [""] * 4)
+        # The real finding, the token itself, is kept once for the run.
+        self.assertEqual(len(self.filed), 1, [f.summary for f in self.filed])
+        self.assertIn("accepts a session token whose payload carries", self.filed[0].summary)
+        # Still confirmed as the endpoint's own: a secret field in the answer, token or not.
+        leak = {"data": [{"id": 2, "email": "bob@example.test", "password": _BCRYPT}]}
+        self.dispatch(leak, a=self.bearer("alice@example.test", 1, password=_MD5),
+                      b=self.bearer("bob@example.test", 2),
+                      findings=[claim("Another user's password hash is returned")])
+        self.assertTrue(self.tested[0].confirmed)
+        self.assertEqual(self.filed, [])
+
+    def test_a_proof_with_its_own_subject_binds_no_routed_finding(self):
+        """Both dispatchers' gates, for every class a finding could carry."""
+        from harness.validators.base import ValidationResult, binds_routed_class, proves_finding_class
+        leg = ApiSecurityValidator()
+        for cls in ("excessive data exposure", "api_security", "idor", "info_disclosure", "made-up class"):
+            finding = Finding(vulnerability_class=cls, confidence=0.5, summary="s", evidence="e",
+                              suggested_test="t", basis="observed")
+            result = ValidationResult("api_security_validator", "confirmed", cls, own_subject=True,
+                                      mechanism_classes=("excessive data exposure",))
+            self.assertFalse(proves_finding_class(leg, result, finding), cls)
+            self.assertFalse(binds_routed_class(leg, result, finding, catalog_bound=True), cls)
+        result.own_subject = False      # negative control: the flag alone decides
+        finding.vulnerability_class = "excessive data exposure"
+        self.assertTrue(proves_finding_class(leg, result, finding))
+        self.assertTrue(binds_routed_class(leg, result, finding, catalog_bound=True))
 
     def test_token_without_credential_claims_is_not_confirmed(self):
         report, _ = self.dispatch(_LISTING, a=self.bearer("alice@example.test", 1),

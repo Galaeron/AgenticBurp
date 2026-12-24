@@ -104,6 +104,10 @@ class ValidationResult:
     # An observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
+    # BN-1: the proof is about something other than the request under test (a secret
+    # inside the caller's own session token), so every endpoint would show it. It is
+    # never a routed finding's proof, whatever its class: only a finding of its own.
+    own_subject: bool = False
     # The measured impact with its denominator, counted by the leg from its own
     # sends ("3 of 20 payloads returned rows": hits 3, trials 20, unit "payloads
     # returned rows"). Trials 0 means not measured. Copied onto the ProofRecord.
@@ -490,7 +494,10 @@ def proves_finding_class(validator, result, finding, exchange=None) -> bool:
     (claims_class), or the result names it among the classes it proves. An
     observation never stands for a vulnerability class (b). A validator without
     claims_class (a duck-typed stub) keeps the applies() routing as its claim.
-    Classes are read by categories.finding_class, as proof binding reads them."""
+    Classes are read by categories.finding_class, as proof binding reads them.
+    A proof with a subject of its own (`own_subject`) is no routed finding's proof."""
+    if getattr(result, "own_subject", False):
+        return False
     from harness.categories import finding_class
     label = finding.vulnerability_class or ""
     cls = finding_class(label)
@@ -531,6 +538,8 @@ def binds_routed_class(validator, result, finding, exchange=None, *,
       whose claims_class is the shape-dependent default) excludes the class."""
     if not getattr(result, "confirmed", False):
         return True
+    if getattr(result, "own_subject", False):
+        return False
     from harness.categories import CANONICAL_CATEGORIES, finding_class, is_known_class
     cls = finding_class(getattr(finding, "vulnerability_class", "") or "")
     if not is_known_class(cls):
