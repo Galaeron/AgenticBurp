@@ -154,8 +154,10 @@ ollama:
   # true only in config.local.yaml, for an engagement that permits the egress;
   # the run manifest and GET /health/details record it under model_egress.
   allow_cloud_models: false
-  # Model-call pacer (O11): one token bucket shared by every model call in the
-  # process (agents, routing, writeups). Up to burst_calls start back
+  # Model-call pacer (O11): one token bucket shared by every call to a remote or
+  # cloud model in the process (agents, routing, writeups). A model on this machine
+  # (loopback base_url, not a cloud tag) is not paced unless local_models is true: set
+  # that when the loopback port forwards to a remote or paid model. Up to burst_calls start back
   # to back, then calls_per_minute. A call not admitted within max_wait_seconds
   # fails unsent (not retried, not a circuit-breaker failure). burst_calls and
   # calls_per_minute are the values the pacer always had; the wait bound is new.
@@ -166,6 +168,7 @@ ollama:
     burst_calls: 10
     calls_per_minute: 10
     max_wait_seconds: 300
+    local_models: false
   # Model-call recording (harness/llm_recorder.py), OFF. Turn it on only in
   # config.local.yaml, to diagnose a model miss or compare models. Each call
   # (local client and any remote coordinator/critique provider) is appended to
@@ -999,19 +1002,18 @@ server:
   # Optional bearer token. REQUIRED automatically when host is non-loopback.
   # Prefer HARNESS_BEARER_TOKEN in the environment rather than committing a token here.
   auth_token: null
-  # Optional engagement scope. If non-empty, only these hostnames and their
-  # subdomains may be analyzed. Empty means no application-level scope file.
+  # Optional engagement scope: exact hostnames, IP addresses or host:port. If
+  # non-empty, nothing else may be analyzed; list each subdomain. A wildcard, URL or
+  # address range matches nothing (startup, /health/details and the refusal say so).
+  # Empty means no application-level scope file.
   #
   # SAFE DEFAULT: empty in the committed config. A live local run scopes to
   # its actual target (e.g. localhost/127.0.0.1 for a local Juice Shop
   # instance) via the git-ignored config.local.yaml overlay, never by
   # committing a flipped value here -- see CLAUDE.md/AGENTS.md hazard #2.
-  # Note the real limitation once scoped: orchestrator.py's check compares
-  # urlparse(url).hostname only (port is stripped), so a "localhost" entry
-  # restricts to that HOST, not specifically to one port -- anything else
-  # also listening on localhost (the harness itself on 8787, Ollama on
-  # 11434, PixelMart on 5001, etc.) is technically still in scope by this
-  # check alone.
+  # A bare "localhost" covers every port on it, so anything else listening there
+  # (the harness itself on 8787, Ollama on 11434) is in scope by this check too;
+  # "localhost:3000" covers only URLs that name that port.
   allowed_hosts: []
   # Cap on request/response body bytes sent into prompts, to keep local
   # context windows sane. Bodies are truncated, not dropped, with a marker.

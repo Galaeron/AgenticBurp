@@ -6,9 +6,10 @@ for local runs and CI; inspect a tier with `python -m harness.suite full --list`
 | Command | What runs | What a pass establishes |
 |---|---|---|
 | `python -m harness.suite smoke` | Pipeline smoke, real discovery gate, confirmation-leg fixtures, discovery/async guards and evidence gate | Selected caller paths still work under controlled inputs |
+| `python -m harness.suite unit` | Every harness unittest module, one process per module, twice as many at once as there are CPUs (as many as CPUs on Windows), then the few that measure overlap in real time on their own (`harness/suite_parallel.py`; `python -m harness.suite_parallel --workers N` to change it) | Each module passes on its own; state one module leaves for the next cannot show |
 | `python -m harness.suite native` | pytest-native plugin, execution protocol and hardening tests | Regressions that unittest cannot collect are executed |
 | `python -m harness.suite evaluation` | `testing/test_*.py` and `evaluation_integrity/tests/test_*.py` | Score math, stubbed corpus plumbing and standalone evaluation contracts |
-| `python -m harness.suite full` | Full harness unittest discovery, evidence gate, native and evaluation tiers in separate processes | Current regression suites pass, subject to reported skips |
+| `python -m harness.suite full` | The `unit` tier, evidence gate, native and evaluation tiers in separate processes | Current regression suites pass, subject to reported skips |
 | `python -m unittest harness.test_NAME` | One module | Only that module's assertions |
 
 The runner returns nonzero if any subprocess fails and still attempts subsequent
@@ -104,7 +105,10 @@ behaviour. A verification snapshot (`docs/VERIFICATION_SNAPSHOTS.md`) generates 
 
 ## CI and live evidence
 
-Read from `.github/workflows/ci.yml`. Smoke is a local fast subset; CI does not run it.
+Read from `.github/workflows/ci.yml` and, for `scored` and `scored-status`,
+`.github/workflows/scored.yml`. The scored tier waits for a GPU runner, so it is a
+separate workflow: its wait neither holds up a CI run nor decides its result.
+Smoke is a local fast subset; CI does not run it.
 Triggers: pull requests (every commit; a newer commit on the same PR cancels the run judging
 the older one), pushes to `main` and `v*` tags, the nightly schedule and manual dispatch. A
 pushed branch without a pull request is not run.
@@ -114,17 +118,22 @@ verified by its own runs.
 | Job | Runs on | What it runs | What a pass establishes |
 |---|---|---|---|
 | `full` | every pull request and push to `main`, the nightly schedule (07:00 UTC) and manual dispatch; windows-latest, Python 3.14 | `pip install -r harness/requirements.lock`, setuptools (so `test_wheel_contents` builds a real wheel), Playwright 1.63.0 and Chromium; full unittest discovery (`python -m unittest discover -t . -s harness -p "test_*.py"`), `harness.suite native`, the requirement-coverage gate (`harness.coverage_manifest --check`), then `harness.suite evaluation` | Every commit is judged by the whole suite on a clean checkout, not a subset |
+| `linux-process-tests` | every pull request and push to `main`, the nightly schedule and manual dispatch; ubuntu-latest, Python 3.14 | The modules that start, stop and cancel real tool processes and investigation jobs | Stopping a tool works on Linux, where the code differs from the Windows path `full` runs; nothing else is judged on Linux |
 | `static-checks` | every pull request and push to `main`; windows-latest, Python 3.14 | The lock plus `requirements-lint.txt`; `ruff check .` (`ruff.toml`), `python -m mypy` (`mypy.ini`: lenient on `harness/` source, strict on run_queue, store_writer, events, events_audit_chain, config_model and `testing_fixtures/`), and `python tools/import_rules.py` (layer rules plus import-cycle and `harness.validators.base` load-count ceilings) | No new lint, type or import-layer violation: violations that existed when the checks were added are recorded as baselines in those files, so a pass does not mean the code is clean |
 | `burp-extension-build` | every pull request and push to `main`; ubuntu-latest, JDK 17 | `./gradlew test shadowJar` from `burp-extension/` (Gradle 8.7 wrapper, distribution checksum pinned, Java 17 toolchain), after validating the wrapper jar | The Java sources compile and their unit tests pass; loading the jar into Burp is not exercised |
 | `dependency-audit` | every trigger; ubuntu-latest | CycloneDX SBOM, base-image digest report, ffuf wordlist hashes, and `pip-audit` on the lock | Advisory only: the `pip-audit` step has `continue-on-error`, so a published CVE never fails a pull request |
 | `dependency-audit-blocking` | pushes to `main` and `v*` tags only | `python -m harness.audit_allowlist check`, then `pip-audit` on the lock ignoring only the ids in `.github/pip-audit-allowlist.toml`; on a tag it also emits the SBOM artifact | Fails on any known vulnerability that is not allowlisted, and on an allowlist entry that is expired or lacks an owner, reason or expiry date |
 | `nightly-precision` | schedule and manual dispatch only; windows-latest | Score-math self-test and a CPU-only, model-stubbed corpus run that writes `SCORECARD.md` | The scoring plumbing is wired end to end; it says nothing about model accuracy |
 | `scored` | schedule, manual dispatch, or a pull request labelled `run-scored`; needs a `[self-hosted, gpu]` runner | `testing/score.py --from-cache` with recall >= 0.80 and precision >= 0.50 | A re-score of a cached fixture (historical), not a fresh run. Without the runner it does not run |
-| `scored-status` | always | Reads the `scored` result | One of `historical`, `failed` or `not_run`; a skipped or cancelled `scored` is `not_run` and never reads as a pass |
+| `scored-status` | every run of `scored.yml` | Reads the `scored` result | One of `historical`, `failed` or `not_run`; a skipped or cancelled `scored` is `not_run` and never reads as a pass |
 
 A skipped or unavailable job is not a pass. The allowlist file has one `[[ignore]]` table
 per accepted vulnerability, each with `id`, `owner`, `reason` and an `expires` date;
 `python -m harness.audit_allowlist check` validates it locally.
+
+`full` runs the discovery command above only on the nightly schedule, where one process for
+the whole suite can show state a module leaves for the next. Every other trigger runs the same
+modules in parallel, one process each: `python -m harness.suite unit`.
 
 For real-model/target evaluation, record the checkout and dirty state, config,
 corpus, fresh cache, model, run ID, completion/health and supporting artifacts.

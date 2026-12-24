@@ -150,7 +150,7 @@ class DevExtraTests(unittest.TestCase):
 
 
 def ci_doc_problems(doc: str, jobs: dict) -> list[str]:
-    """Defects in the 'CI and live evidence' section of TESTING.md, judged against ci.yml."""
+    """Defects in the 'CI and live evidence' section of TESTING.md, judged against the workflows."""
     match = re.search(r"^## CI and live evidence\n(.*?)(?=^## |\Z)", doc, flags=re.S | re.M)
     if not match:
         return ["no 'CI and live evidence' section"]
@@ -168,7 +168,9 @@ def ci_doc_problems(doc: str, jobs: dict) -> list[str]:
 
 class TestingDocTests(unittest.TestCase):
     def setUp(self):
-        self.jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+        self.jobs = {}
+        for name in ("ci.yml", "scored.yml"):
+            self.jobs |= yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"]
         self.doc = (ROOT / "docs/TESTING.md").read_text(encoding="utf-8")
 
     def test_the_ci_section_matches_the_workflow(self):

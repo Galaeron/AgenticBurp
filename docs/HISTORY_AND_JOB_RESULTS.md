@@ -13,6 +13,15 @@ it does not change the history partition. Default report/engagement metadata
 uses `shared-site-history`; named metadata uses `explicit-engagement`.
 Existing bearer and browser-origin protections apply to report reads.
 
+`POST /analyze/jobs` takes the `/analyze` body and returns a `job_id` at once.
+`GET /analyze/jobs/{job_id}` gives `status` (`running`, `cancelling`, `done`, `error`,
+`cancelled`) and, once done, the `/analyze` reply as `result`; an `error` carries the
+HTTP status `/analyze` would have answered with as `error_status`. Cancelling keeps the
+findings the analysis had already stored and returns no partial result. These jobs live
+in the server process only: 15 minutes after they finish, at most the 50 newest, and none
+survives a restart (404; the findings do). At most 16 run at once; the next is refused
+with 503. The evidence wipe removes a host's finished ones (`analysis_jobs`).
+
 Investigation polling at `/engagement/{host}/investigate/{job_id}` includes small
 results inline. A larger result remains available through `result_ref`, an
 authenticated API location. Polling includes `result_available`,
@@ -30,8 +39,10 @@ Unavailable results return 409, and offsets beyond the result return 416.
 Result bytes and job metadata commit atomically in the managed job SQLite
 journal. Retrieval survives process restart and never resumes execution.
 Cancellation retains findings already persisted for that run as a partial
-result. Result access follows existing job retention (15 minutes after completion
-and at most 50 terminal jobs); pruning removes the associated managed result.
+result. A finished job, its result and `resume_job_id` stay available for 7 days,
+for at most the 50 most recently finished jobs; pruning removes the associated
+managed result. `DELETE /engagement/{host}/evidence` removes the host's finished
+jobs and results as well (`investigation_jobs` in its counts).
 Separate run manifests and finding records retain their existing lifecycle.
 No user-provided filesystem path is accepted for result retrieval.
 

@@ -23,13 +23,18 @@ This tightens former discovery admission instead of expanding the strict gate.
 | --- | --- |
 | `target.test` | Exact hostname, HTTP(S), any valid port |
 | `::1` / `127.0.0.1` | Exact literal address |
-| `target.test:443` | Denied |
+| `target.test:8443` | That hostname, only in a URL that names the port |
+| `target.test:443` | The same: `https://target.test:443/`, not `https://target.test/` |
 | `https://target.test:8443` | Denied |
 | `https://target.test` | Denied |
 | `*.target.test` | Denied |
 | `10.0.0.0/24` | Denied |
-| Bracketed IPv6 entry with port | Denied |
+| `[::1]:8443` | That literal address, only in a URL that names the port |
 | Malformed entry / path suffix | Denied; suffixes are never discarded |
+
+An entry that matches nothing, or a default port written out, is reported with what to
+write instead (`scope_lock.entry_problem`): a warning at startup, `scope_problems` in
+`GET /health/details` and on the web UI's Settings tab, and in the out-of-scope refusal.
 
 An empty strict scope and an empty active scope fail closed. Historical standalone
 passive admission can still accept an unset scope for a valid HTTP(S) URL; this is
@@ -44,9 +49,8 @@ in discovery. Extended entries previously accepted by discovery are now denied
 there as well as by the strict gate. List required subdomains or literal addresses
 explicitly only when the operator authorizes those exact hosts. Do not replace a
 port/scheme-constrained entry with a bare host: that would broaden its restriction.
-Port/scheme-constrained configured entries currently authorize no destination;
-supporting them requires a separate capability decision that preserves prior
-denials. No wildcard is automatically added. Malformed/non-HTTP URLs and userinfo
+Scheme-constrained configured entries authorize no destination; supporting them
+requires a separate capability decision that preserves prior denials. No wildcard is automatically added. Malformed/non-HTTP URLs and userinfo
 URLs that older checks accepted are now denied; supply a valid URL and credentials
 through the existing session mechanism. No feature flags are enabled by migration.
 

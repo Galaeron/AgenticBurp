@@ -100,5 +100,7 @@ PASSIVE_RUN_ROUTES = {
                           "gate carries the live active_enabled, so a passive analysis sends "
                           "nothing to the target (test_captured_shapes_passive, "
                           "test_engagement_atomic_passive).",
+    ("POST", "/analyze/jobs"): "The same analysis as a job the caller can poll and cancel "
+                               "(test_analysis_jobs).",
 }
 _ACTIVE_TRAFFIC = [Depends(require_active_traffic)]

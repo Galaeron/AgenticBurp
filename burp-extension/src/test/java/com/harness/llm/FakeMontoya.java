@@ -263,6 +263,15 @@ final class FakeMontoya {
         });
     }
 
+    /** An API that only accepts log lines. */
+    static MontoyaApi loggingApi() {
+        Logging logging = proxy(Logging.class, (m, a) -> null);
+        return proxy(MontoyaApi.class, (m, a) -> {
+            if (m.equals("logging")) return logging;
+            throw new UnsupportedOperationException("MontoyaApi." + m);
+        });
+    }
+
     /**
      * Runs one plan through the public ValidationExecutor.execute() path and
      * waits for its completion callback.

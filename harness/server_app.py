@@ -37,7 +37,8 @@ log = logging.getLogger("harness.server")
 HARNESS_DIR = Path(__file__).resolve().parent
 
 # The router modules, in registration order.
-ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_active",
+ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_analysis_jobs",
+                       "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
                        "server_routes_investigate", "server_routes_data", "server_routes_ui",
                        "server_routes_unsafe_agent")
@@ -123,10 +124,14 @@ class HarnessServer:
     default instance) reaches the route."""
 
     # Bounded admission + terminal-job retention (plain constants, not
-    # config.yaml keys, so no SafeDefaultGuard-checked key is added).
+    # config.yaml keys, so no SafeDefaultGuard-checked key is added). A finished
+    # job leaves memory first; its status and result stay in the job store, where
+    # polling, the result pages and resume_job_id read them.
     _MAX_RUNNING_JOBS = 4            # admission cap on concurrent running/cancelling jobs
-    _JOB_RETENTION_SECONDS = 900.0   # how long a terminal job's result stays readable/pollable
-    _MAX_RETAINED_TERMINAL_JOBS = 50 # cap on retained terminal jobs; oldest-finished evicted first
+    _JOB_MEMORY_SECONDS = 900.0      # how long a terminal job stays in _INVESTIGATE_JOBS
+    _JOB_RETENTION_SECONDS = 7 * 86400.0  # how long its stored status and result stay readable
+    _MAX_RETAINED_TERMINAL_JOBS = 50 # cap on terminal jobs, in memory and stored; oldest go first
+    _MAX_RUNNING_ANALYSIS_JOBS = 16  # admission cap on /analyze/jobs; Burp sends 4 at once
     _RUNNING_STATUSES = {"running", "cancelling"}
     _TERMINAL_STATUSES = {"done", "error", "cancelled", "interrupted"}
     # How long GET /health/details reuses its model-server probe.
@@ -140,7 +145,7 @@ class HarnessServer:
         "config", "explicit_keys", "typed_config", "settings", "loaded_config", "orchestrator", "surface_prioritizer",
         "harness_dir", "_startup_source", "_dependency_lock", "_BEARER_TOKEN", "_SERVER_HOST",
         "_WIPE_ENDPOINT_ENABLED", "_TRUSTED_HOSTS", "_EPHEMERAL_TOKEN", "_INVESTIGATE_JOBS",
-        "_JOB_OWNER", "_health_probe_cache", "app"})
+        "_ANALYSIS_JOBS", "_JOB_OWNER", "_health_probe_cache", "app"})
 
     def __init__(self, config: LoadedConfig | dict, *, explicit_keys=None,
                  orchestrator=None, bearer_token: str | None = None,
@@ -199,6 +204,8 @@ class HarnessServer:
         # Investigation jobs (in-process status; durable copy in the job store).
         self._INVESTIGATE_JOBS: dict[str, dict] = {}
         self._JOB_OWNER = _uuid.uuid4().hex
+        # POST /analyze/jobs, in this process only (server_routes_analysis_jobs).
+        self._ANALYSIS_JOBS: dict[str, dict] = {}
         self._health_probe_cache: dict = {}
         self.app: FastAPI | None = None
 
@@ -328,6 +335,35 @@ class HarnessServer:
                               max_terminal=self._MAX_RETAINED_TERMINAL_JOBS,
                               max_running=self._MAX_RUNNING_JOBS)
 
+    def _delete_host_jobs(self, host: str) -> int:
+        """Drop a host's finished investigation jobs and results, stored and in memory."""
+        from harness.job_status import host_matches
+        deleted = self._job_store().delete_host(host)
+        for job_id, job in list(self._INVESTIGATE_JOBS.items()):
+            if job["status"] in self._TERMINAL_STATUSES and host_matches(job["host"], host):
+                self._INVESTIGATE_JOBS.pop(job_id, None)
+        return deleted
+
+    def _delete_host_analyses(self, host: str) -> int:
+        """Drop a host's finished analysis jobs, whose results quote its evidence."""
+        from harness.job_status import host_matches
+        gone = [jid for jid, job in self._ANALYSIS_JOBS.items()
+                if job["status"] in self._TERMINAL_STATUSES and host_matches(job["host"], host)]
+        for job_id in gone:
+            del self._ANALYSIS_JOBS[job_id]
+        return len(gone)
+
+    def _evict_analysis_jobs(self, now: float | None = None) -> None:
+        """Drop finished analysis jobs _JOB_MEMORY_SECONDS past finished_at, and the
+        oldest-finished beyond _MAX_RETAINED_TERMINAL_JOBS."""
+        now = _time.time() if now is None else now
+        finished = sorted((job["finished_at"], jid) for jid, job in self._ANALYSIS_JOBS.items()
+                          if job["status"] in self._TERMINAL_STATUSES)
+        excess = len(finished) - self._MAX_RETAINED_TERMINAL_JOBS
+        for index, (finished_at, job_id) in enumerate(finished):
+            if index < excess or now - finished_at > self._JOB_MEMORY_SECONDS:
+                del self._ANALYSIS_JOBS[job_id]
+
     @staticmethod
     def _run_journal_path():
         return Path(store._DB_PATH).with_name('harness_run_journal.db')
@@ -342,16 +378,20 @@ class HarnessServer:
             log.warning('job status persistence failed (%s)', type(exc).__name__)
 
     def _evict_expired_jobs(self, now: float | None = None) -> None:
-        """Release terminal jobs older than _JOB_RETENTION_SECONDS past finished_at,
-        and the oldest-finished beyond _MAX_RETAINED_TERMINAL_JOBS. A running or
-        cancelling job is never touched. An evicted job then answers 404, like a
-        job_id that never existed."""
+        """Release terminal jobs from memory _JOB_MEMORY_SECONDS past finished_at and
+        from the job store _JOB_RETENTION_SECONDS past it, and from both the
+        oldest-finished beyond _MAX_RETAINED_TERMINAL_JOBS. A running or cancelling
+        job is never touched. A job whose stored copy failed to save stays in memory
+        for the whole retention. A job gone from both answers 404, like a job_id that
+        never existed."""
         jobs = self._INVESTIGATE_JOBS
         now = _time.time() if now is None else now
         for job_id in [jid for jid, j in jobs.items() if j["status"] in self._TERMINAL_STATUSES]:
             job = jobs.get(job_id)
             finished_at = job.get("finished_at") if job else None
-            if finished_at is not None and (now - finished_at) > self._JOB_RETENTION_SECONDS:
+            keep = self._JOB_RETENTION_SECONDS if job and job.get("persistence_error") \
+                else min(self._JOB_MEMORY_SECONDS, self._JOB_RETENTION_SECONDS)
+            if finished_at is not None and (now - finished_at) > keep:
                 del jobs[job_id]
         terminal_ids = [jid for jid, j in jobs.items() if j["status"] in self._TERMINAL_STATUSES]
         excess = len(terminal_ids) - self._MAX_RETAINED_TERMINAL_JOBS

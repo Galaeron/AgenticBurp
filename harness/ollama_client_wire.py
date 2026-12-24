@@ -5,10 +5,12 @@ harness.ollama_client.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from harness import ollama_client_errors
 from harness import rate_limiter
@@ -225,6 +227,22 @@ def _number(value) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
 
+def serves_locally(base_url: str) -> bool:
+    """Whether the model server at `base_url` is on this machine: a loopback address,
+    `localhost` or `*.localhost` (RFC 6761). Any other name is not looked up and counts
+    as remote."""
+    try:
+        host = (urlsplit(str(base_url or "")).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def parse_rate_limit(section) -> rate_limiter.RateLimitConfig | None:
     """`ollama.rate_limit`, the model-call pacer every OllamaClient in the process
     shares, as its token-bucket config; None when the block is absent (the pacer
@@ -233,6 +251,8 @@ def parse_rate_limit(section) -> rate_limiter.RateLimitConfig | None:
     - enabled: true | false (unquoted). false admits every call at once.
     - burst_calls: an integer from 1: calls that may start back to back.
     - calls_per_minute: a number above 0: the refill once the burst is spent.
+    - local_models: true | false (unquoted). true paces calls to a model on this
+      machine too (serves_locally); false paces only remote and cloud models.
     - max_wait_seconds: a number above 0: a call not admitted by then fails
       with OllamaPacerTimeoutError, unsent. It has no unbounded setting.
     Strict like the other ollama keys: an unknown key or a wrong type raises at
@@ -247,9 +267,10 @@ def parse_rate_limit(section) -> rate_limiter.RateLimitConfig | None:
         raise ValueError(f"invalid ollama config: ollama.rate_limit has unknown key(s) {unknown}; "
                          f"allowed: {', '.join(rate_limiter.PACER_DEFAULTS)}")
     values = {**rate_limiter.PACER_DEFAULTS, **section}
-    if type(values["enabled"]) is not bool:
-        raise ValueError("invalid ollama config: ollama.rate_limit.enabled must be true or "
-                         f"false (unquoted), got {values['enabled']!r}")
+    for key in ("enabled", "local_models"):
+        if type(values[key]) is not bool:
+            raise ValueError(f"invalid ollama config: ollama.rate_limit.{key} must be true or "
+                             f"false (unquoted), got {values[key]!r}")
     if type(values["burst_calls"]) is not int or values["burst_calls"] < 1:
         raise ValueError("invalid ollama config: ollama.rate_limit.burst_calls must be an "
                          f"unquoted integer of at least 1, got {values['burst_calls']!r}")

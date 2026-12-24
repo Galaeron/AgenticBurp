@@ -9,6 +9,7 @@ public class AnalysisStatus {
     public enum Status {
         QUEUED("Queued", "Waiting in queue"),
         ANALYZING("Analyzing", "Analysis in progress"),
+        CANCELLING("Cancelling", "Waiting for the harness to stop the analysis"),
         COMPLETED("Completed", "Analysis finished"),
         // X08: the harness returned a result but flagged it degraded -- some
         // model agents or stages failed, so an absent finding is not a clean miss.

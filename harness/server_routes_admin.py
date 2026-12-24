@@ -146,6 +146,7 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
         from harness import model_egress, tool_runner_sandbox, unsafe_mode
         import harness.telemetry as _telemetry
         from harness.ollama_client import is_cloud_model
+        from harness.scope_lock import scope_problems
         probe, probe_age = await srv._cached_backend_probe()
         present = set(probe.get("models") or [])
 
@@ -190,6 +191,8 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
             "coordinator_fail_opens": _telemetry.fail_open_stats(),
             "model_egress": model_egress.egress_state(
                 srv.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
+            # server.allowed_hosts entries that do not cover what they seem to name.
+            "scope_problems": scope_problems(srv.orchestrator.allowed_hosts),
             # installed-versus-lock mismatches found at startup (advisory).
             "dependency_lock": srv._dependency_lock,
             # Whether the unsafe-mode switch is on (read-only: config.local.yaml

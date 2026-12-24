@@ -102,6 +102,12 @@ class DetectMixin(DetectFindingsMixin, DetectInferenceMixin, DetectStepsMixin):
                 engagement_id=engagement_id, _owns_run=owns_run,
                 observation_attribution=observation_attribution,
                 retain_observation=retain_observation)
+        except asyncio.CancelledError as e:
+            # Anything of this run still on a thread sees the cancel and sends no more.
+            if owns_run:
+                from harness.run_context import CANCEL_UNSPECIFIED
+                run_context.cancel.cancel(reason=str(e.args[0]) if e.args else CANCEL_UNSPECIFIED)
+            raise
         finally:
             # Close ONLY a context this call created; a borrowed engagement context
             # outlives this call and is closed by its owner.

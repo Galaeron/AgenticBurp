@@ -15,6 +15,9 @@ public class ProgressPanel extends JPanel {
     private final DefaultListModel<AnalysisStatus> listModel;
     private final JList<AnalysisStatus> progressList;
     private final JLabel statusLabel;
+    private final JButton cancelSelected = new JButton("Cancel selected");
+    private final JButton cancelAll = new JButton("Cancel all");
+    private Consumer<String> cancelHandler = requestId -> {};
     
     public ProgressPanel(AnalysisTracker tracker) {
         this.tracker = tracker;
@@ -34,7 +37,17 @@ public class ProgressPanel extends JPanel {
         
         // Setup status label
         statusLabel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
-        add(statusLabel, BorderLayout.SOUTH);
+        cancelSelected.addActionListener(e -> cancel(progressList.getSelectedValuesList()));
+        cancelAll.addActionListener(e -> cancel(tracker.getActiveAnalyses()));
+        progressList.addListSelectionListener(e -> updateButtons());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+        buttons.add(cancelSelected);
+        buttons.add(cancelAll);
+        JPanel bottom = new JPanel(new BorderLayout());
+        bottom.add(statusLabel, BorderLayout.CENTER);
+        bottom.add(buttons, BorderLayout.EAST);
+        add(bottom, BorderLayout.SOUTH);
+        updateButtons();
         
         // Register listeners
         tracker.addStatusListener(this::updateStatus);
@@ -44,6 +57,20 @@ public class ProgressPanel extends JPanel {
         updateAll(tracker.getAllAnalyses());
     }
     
+    /** Called with the tracker id of each analysis the operator cancels. */
+    public void setCancelHandler(Consumer<String> handler) {
+        this.cancelHandler = handler == null ? requestId -> {} : handler;
+    }
+
+    private void cancel(List<AnalysisStatus> analyses) {
+        for (AnalysisStatus status : analyses) cancelHandler.accept(status.getRequestId());
+    }
+
+    private void updateButtons() {
+        cancelSelected.setEnabled(!progressList.isSelectionEmpty());
+        cancelAll.setEnabled(!listModel.isEmpty());
+    }
+
     private void updateStatus(AnalysisStatus status) {
         SwingUtilities.invokeLater(() -> {
             updateList();
@@ -59,10 +86,16 @@ public class ProgressPanel extends JPanel {
     }
     
     private void updateList() {
+        // Refilling the list drops its selection, and every status change refills it.
+        List<AnalysisStatus> selected = progressList.getSelectedValuesList();
         listModel.clear();
         for (AnalysisStatus status : tracker.getActiveAnalyses()) {
             listModel.addElement(status);
         }
+        for (int i = 0; i < listModel.size(); i++) {
+            if (selected.contains(listModel.get(i))) progressList.addSelectionInterval(i, i);
+        }
+        updateButtons();
         
         if (listModel.isEmpty()) {
             statusLabel.setText("No active analyses");
@@ -134,7 +167,8 @@ public class ProgressPanel extends JPanel {
             // Color based on status
             if (status.getStatus() == AnalysisStatus.Status.ERROR) {
                 progressBar.setForeground(Color.RED);
-            } else if (status.getStatus() == AnalysisStatus.Status.CANCELLED) {
+            } else if (status.getStatus() == AnalysisStatus.Status.CANCELLED
+                    || status.getStatus() == AnalysisStatus.Status.CANCELLING) {
                 progressBar.setForeground(Color.GRAY);
             } else if (status.getStatus() == AnalysisStatus.Status.DEGRADED) {
                 progressBar.setForeground(Color.ORANGE);
@@ -186,7 +220,7 @@ public class ProgressPanel extends JPanel {
                 case COMPLETED -> "✅";
                 case DEGRADED -> "⚠️";
                 case ERROR -> "❌";
-                case CANCELLED -> "⏹️";
+                case CANCELLING, CANCELLED -> "⏹️";
             };
         }
     }

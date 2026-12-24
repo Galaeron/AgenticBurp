@@ -11,6 +11,28 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Everyday use, packaging and CI
+
+- Burp: analyses wait on the extension's own threads, at most 4 at once, the rest queued. They used Swing's
+  shared pool of 10, so sending 10 requests stopped every other background task. Unloading the extension stops them.
+- An analysis can be cancelled. `POST /analyze/jobs` starts one and returns a `job_id` to poll or cancel; Burp uses
+  it, with "Cancel selected" and "Cancel all" in its Active Analysis list, and also stops the harness's work at the
+  analysis timeout and on unload. Before, the model went on working after Burp gave up. `POST /analyze` is unchanged.
+- A finished run's result, and `resume_job_id`, stay available for 7 days (was 15 minutes), for the 50 newest
+  runs. `DELETE /engagement/{host}/evidence` removes the host's finished runs too (`investigation_jobs`).
+- Cancelling a run cancels its task before the tool-process scan, so a run just started takes no further step.
+- Linux: a tool stopped by a run's cancel or an emergency stop is reported as cancelled, so its container is
+  removed. Most were reported as a normal exit, which could leave a `docker run` scanning after the cancel.
+- A model on this machine is no longer paced (`ollama.rate_limit.local_models: false`). Remote and cloud models
+  are, as before. Set it to `true` when a loopback port forwards to a remote or paid model.
+- `server.allowed_hosts` entries that match nothing (`*.shop.test`, `https://shop.test`, `10.0.0.0/24`), and
+  `host:443`, which covers only URLs that spell the port out, are reported with what to list instead: at startup,
+  in `/health/details`, in the web UI and in the refusal. What each entry matches is unchanged.
+- An installed copy serves the whole web UI; the wheel carried one of its nine scripts.
+- CI: the scored tier, which waits for a GPU runner, is its own workflow, so a nightly CI run can finish and no
+  longer holds up runs of `main`. Workflow tokens are read-only. A Linux job runs the
+  tool-process and cancel tests, which ran on Windows only. The image-pin report covers every Dockerfile.
+
 ### Unsafe agent
 
 - New mode `auto`: agents may start sub-agents under one shared budget. New tools: crawl, browse, fuzz, coded

@@ -42,7 +42,7 @@ This is the core path. When the Burp extension sends an HTTP exchange to `POST /
 2. **Scope check** -- reject if the host is outside `server.allowed_hosts` (when configured).
 3. **Budget check** -- reject if the effort budget is exhausted.
 4. **Agent selection** -- `fast_path.py` tries deterministic pattern matching first (URL regexes, header patterns, response signatures, body anomalies). If no strong signal, falls back to the **coordinator LLM** which picks agents from the available set. On coordinator failure, fails open to all agents (or a curated core subset, depending on `coordinator.fail_open_mode`).
-5. **Agent dispatch** -- `AgentManager.run_multiple_agents()` runs selected agents in parallel, bounded by an asyncio semaphore (`concurrency.max_parallel_agents`). Each agent sends a vulnerability-class-specific prompt + the exchange to Ollama and returns structured findings. Optionally, agents can be grouped into families for fewer model calls (`coordinator.routing_mode: "families"`, ships OFF).
+5. **Agent dispatch** -- `AgentManager.run_multiple_agents()` runs selected agents in parallel, bounded by an asyncio semaphore (`concurrency.max_parallel_agents`). Each agent sends a vulnerability-class-specific prompt + the exchange to Ollama and returns structured findings. By default agents are grouped into families, one model call per family (`coordinator.routing_mode: "families"`; `"agents"` makes one call per agent).
 6. **Access control gate** -- caps IDOR/authz findings that are refuted by 401/403/405 status codes.
 7. **Header noise gate** -- caps CORS/CSP/clickjacking findings to "low" severity.
 8. **Critique** -- adversarial LLM review of surviving findings. Each is verdicted "survived", "downgraded", or "rejected". Rejected findings are removed.
@@ -89,6 +89,9 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `GET /health/details` | Readiness (model reachable, config, unsafe-mode status); token required |
 | `GET /pairing/check` | Check a client's token without inference or state changes |
 | `POST /analyze` | Core analysis pipeline (above) |
+| `POST /analyze/jobs` | The same analysis as a job: returns a `job_id` at once |
+| `GET /analyze/jobs/{job_id}` | Its status, and the `/analyze` reply once done |
+| `POST /analyze/jobs/{job_id}/cancel` | Stop it: model calls, requests and tools |
 | `POST /prioritize` | Structure-only LLM triage of captured requests (no bodies) |
 | `POST /estimate` | Projected token cost of a full assessment |
 | `POST /plan-allocation` | Split the remaining budget across competing vulnerabilities |
@@ -320,8 +323,9 @@ ollama:
   strings and the run's session and identity secrets replaced by numbered placeholders
   (`harness/cloud_redaction.py`); the run manifest and `/health/details` record the
   cloud models under `model_egress` with `cloud_redaction: true`.
-- `ollama.rate_limit` paces model calls (shipped: `enabled: true`, `burst_calls: 10`,
-  `calls_per_minute: 10`, `max_wait_seconds: 300`). Raising or disabling it
+- `ollama.rate_limit` paces calls to remote and cloud models (shipped: `enabled: true`,
+  `burst_calls: 10`, `calls_per_minute: 10`, `max_wait_seconds: 300`,
+  `local_models: false`: a model on this machine is not paced). Raising or disabling it
   loosens a safeguard, so do that in `config.local.yaml` only. The run manifest
   records the values under `model_rate_limit`.
 
@@ -386,7 +390,7 @@ AgenticVibe/
 |   +-- server.py            # API entry point (:8787)
 |   +-- server_routes_*.py   # API routes, by area
 |   +-- orchestrator.py      # Mixin assembly
-|   +-- agent_families.py    # Opt-in family routing (ships OFF)
+|   +-- agent_families.py    # Family routing (the default routing mode)
 |   +-- config.yaml          # Safe defaults (checked in)
 +-- burp-extension/          # Java Burp Suite plugin (Montoya API)
 |   +-- src/main/java/com/harness/llm/
