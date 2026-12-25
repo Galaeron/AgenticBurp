@@ -523,6 +523,16 @@ class EnumerationNoiseTests(unittest.TestCase):
         found = sum(self._differs(self._answers(random.Random(seed), oracle=True)) is True for seed in range(1000))
         self.assertGreater(found, 950)
 
+    def test_a_rotating_word_that_agrees_by_chance(self):
+        # One of 20 tips: without the second answer for the existing account about 5% confirm.
+        import random
+        tips = [f"tip{chr(97 + i)}" for i in range(20)]
+        confirmed = 0
+        for seed in range(4000):
+            rng = random.Random(seed)
+            confirmed += self._differs(lambda user, r=rng: json.dumps({"error": "no", "tip": r.choice(tips)})) is True
+        self.assertLess(confirmed / 4000, 0.01)
+
     def test_a_short_number_that_agrees_by_chance(self):
         # `took` is 1 to 9: two unknown accounts often agree and the existing one does not.
         import random
