@@ -10,16 +10,17 @@ Branch `claude/r2a-false-confirms`, base `2ee3f959`. No setting, default or ceil
 | Admin function | the same, against the admin's own answer | as before, reached but not proven |
 | Request-spelling bypass | the same, against the allowed identity's answer | an observation |
 | JWT forgery | the invalid or forged token gets what the captured token gets now; or the application refuses bad tokens by status and the forged one gets a real answer | a refusal sent with a 200 is a refusal; an unclear 200 is an observation; a captured token that is refused now is inconclusive |
-| Username enumeration | the existing account differs from two unknown ones in a part those two share | inconclusive when the two unknown accounts are answered differently |
+| Username enumeration | the existing account differs from two unknown ones in a part those two share; when only the bodies differ, a second answer for the existing account must differ the same way | inconclusive when one kind of account is answered differently from one request to the next, or only numbers differ |
 | Weak password | the answer states the creation (201, a JSON success), or the new account logs in and a wrong password does not | inconclusive |
 | OAuth (Python leg) | token in the URL, loose redirect_uri, or no PKCE on a client whose captured token exchange carried no client authentication | missing `state`, short `state` and missing PKCE are observations |
 | Second-order SQL injection | both plants are stored, every read is a 2xx answer, the FALSE plant takes content away, and three more reads stay the same | not decided |
 | Second-order object access | a declaration says the reader is not entitled, and the page is refused without a credential | a lead |
 | Stored template injection | the product stands alone on the page for two reads and is gone once the original value is back | inconclusive |
-| A proof on the agent route, or for a lead | the validator's class is the finding's class | the proof becomes a finding of its own class (a lead stays a lead); a negative of another class refutes nothing |
+| A proof on the agent route, or for a lead | the validator's class is the finding's class; a label that names one mechanism (`harness/mechanism_labels.py`) needs a validator that declares it | the proof becomes a finding of its own class (a lead stays a lead); a negative of another class refutes nothing |
 | Race by read-back | a duplicate entry, a counter past a limit the object names, or a stock below zero | a lead that says which limit would prove it |
+| Expansion parameters (`authz_reads`) | the expanded read names an account that the plain read does not name | held |
 | TOCTOU | one single write left the field alone and the burst after it flipped it | a field the single write flips is reported as such, with what was left changed |
-| Client trust | a page shows the smaller amount and did not before the write | `amount` or `value` alone: no write is sent |
+| Client trust | a page shows the smaller amount, did not before the write, does not name it in a refusal, and no longer shows the captured amount | `amount` or `value` alone: no write is sent |
 
 `harness/access_shown.py` holds the shared rule, `harness/body_similarity.py` the similarity it uses.
 `harness/testing_fixtures/noisy_denials.py` is the application whose denials are all 200s with a fresh request id.
@@ -29,7 +30,7 @@ Branch `claude/r2a-false-confirms`, base `2ee3f959`. No setting, default or ceil
 - Object and function access: one extra GET per check, only when an answer resembles the granted one. It spends
   the run's budget. Refused or unanswered: inconclusive.
 - JWT: one replay of the captured token when a bad token got a 200.
-- Enumeration: 2 sends when the answers agree, 3 when they differ (as before; the third now decides).
+- Enumeration: 2 sends when the answers agree, 3 when the status differs, 4 when only the bodies differ.
 - Weak password: 1 registration; at most 2 logins, only when the answer does not state the creation.
 - Second-order: 2 writes (unchanged); up to 3 more reads before a confirmation; one anonymous read for the object check.
 - Stored template: 2 writes (unchanged); up to 2 more reads.
@@ -52,7 +53,7 @@ Branch `claude/r2a-false-confirms`, base `2ee3f959`. No setting, default or ceil
 ## New tests
 
 `test_access_shown_callers`, `test_second_order_callers`, `test_proof_class_binding`, `test_race_and_trust_callers`,
-and cases in `test_access_bypass`, `test_toctou_validator`, `test_oracle_gaps_race`, `test_unsent_not_negative_rvu`, `test_unsent_not_negative_rvp`.
+and cases in `test_access_bypass`, `test_authz_reads`, `test_owner_o4_authz` (role header), `test_toctou_validator`, `test_oracle_gaps_race`, `test_unsent_not_negative_rvu`, `test_unsent_not_negative_rvp`.
 Each check has a safe look-alike and a vulnerable twin.
 
 ## What is weaker now
@@ -60,6 +61,8 @@ Each check has a safe look-alike and a vulnerable twin.
 - A real single-use race whose object shows no limit and no duplicate entry is a lead, no longer confirmed.
 - A real TOCTOU race needs `max_burst_size` 3 or more.
 - A free-text lead class that the taxonomy cannot read no longer confirms through a leg picked by URL shape.
+- An enumeration that shows only in a number (an error code) is inconclusive.
+- A price accepted on a page that still shows the captured amount too is not confirmed.
 - A weak password behind e-mail activation is inconclusive.
 
 ## For the owner
@@ -80,16 +83,19 @@ A too-short `state` is treated like a missing one. The decision named only the m
 
 ## Verification
 
-At `9fc8e4f5` (includes the base fix `eaea0aec`), Linux, Python 3.14.6, locked dependencies, fresh checkout:
+At `be328b06` (includes the base fix `eaea0aec`), Linux, Python 3.14.6, locked dependencies, fresh checkout:
 
-- `python -m harness.suite full`: exit 0. 637 modules, 9,983 tests, 10 skipped, 0 modules failed; pytest-native 38 passed;
-  testing 453 (18 skipped); evaluation 60. An earlier full run failed in five modules; all five were fixed first.
-- `python -m harness.suite smoke`: exit 0, 302 tests. `python -m unittest harness.test_orchestrator_precondition`: exit 0, 74 tests.
-- ruff, mypy, import rules, error policy, history refs, settings stub, `--real-state-empty`: exit 0.
-- Break it on purpose: 22 conditions removed one at a time; a test fails each time. Four survived at first and got tests.
-- The new safe look-alikes were run against the base commit for each item and confirmed there.
+- `python -m harness.suite full`: exit 0. 637 modules, 9,991 tests, 10 skipped, 0 modules failed; pytest-native 38 passed;
+  testing 453 (18 skipped); evaluation 60.
+- ruff, mypy, import rules: exit 0. At `9fc8e4f5` also smoke (302 tests), the precondition module (74), error policy,
+  history refs, settings stub and `--real-state-empty`: exit 0.
+- Clean twin (branch `claude/p01-clean-twin-pending` merged in a scratch worktree): the noisy group passed 8 of 8 runs, two or more
+  at a time. All other groups passed except `flows`: its vulnerable `voucher` page shows a counter and no limit, which is
+  now a lead. With `maxRedemptions: 1` on that page the group passes; the page belongs to the other batch.
+- Break it on purpose, first round: 22 conditions removed one at a time; a test fails each time. Not repeated for the
+  conditions of the second round.
+- The safe look-alikes were run against the base commit for each item and confirmed there.
 
-Not tested: Windows, a live target, the Java side of the Burp plane, a real model. The request-spelling bypass and the
-role-header variant were changed along the way; the bypass has a new test at the validator, the role header none of its own.
+Not tested: Windows, a live target, the Java side of the Burp plane, a real model.
 
-Next step: none open in this batch. The verifier's checks and the merge follow.
+Next step: the `voucher` page needs a visible limit when the two branches are combined.
