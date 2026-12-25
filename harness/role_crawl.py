@@ -45,6 +45,9 @@ from harness.models import (
     GENERIC_JSON_BODY, GUESSED_BODY_HEURISTICS, PLACEHOLDER_BODY_NOTE, Finding, HttpExchange,
 )
 from harness.role_crawl_candidates import _derive_candidates, _principal_label, _trust
+from harness.role_crawl_withheld import (  # noqa: F401 -- mutating_policy_reason is read here by callers
+    _note_session_end, _suppressed_as_withheld, _withheld_address, mutating_policy_reason,
+)
 
 log = logging.getLogger("harness.role_crawl")
 
@@ -168,47 +171,6 @@ def _synthesize_query(path: str) -> str:
     if any(k in low for k in _QUERY_KEYWORDS):
         return "q=test"
     return ""
-
-
-def mutating_policy_reason(run_context=None) -> str:
-    """Why this run's gate refuses every write, or "" when writes are allowed."""
-    from harness.safety_gate import run_gate
-    cfg = getattr(run_gate(run_context), "config", None)
-    if not getattr(cfg, "active_enabled", False):
-        return "active_testing_disabled"
-    if not getattr(cfg, "allow_mutating_replay", False):
-        return "mutating_replay_disabled"
-    return ""
-
-
-def _withheld_address(url: str) -> str:
-    """A withheld address as listed: its path, with the (redacted) query only when it is
-    the query that looks state-changing, since the bare path may well be covered."""
-    parts = urlsplit(url)
-    path = parts.path or url
-    if not parts.query or destructive_urls.state_change(path):
-        return path
-    from harness import security
-    return security.redact_secrets_in_url(f"{path}?{parts.query}")
-
-
-def _suppressed_as_withheld(suppressed) -> list[dict]:
-    """The destructive/session-setup guard's suppressions as withheld operations.
-    An entry is "METHOD /path" (an operation) or a bare path/URL (a link, form or
-    JS reference dropped before any method was known: method "*")."""
-    out = []
-    for entry in sorted(suppressed or ()):
-        method, _, rest = str(entry).partition(" ")
-        if rest and method.isupper():
-            path = rest
-        else:
-            method, path = "*", str(entry)
-        path = _withheld_address(path)
-        reason = ("state_changing_not_requested" if method == "GET" else
-                  "destructive_path_guard" if crawler._DESTRUCTIVE_NAVIGATION.search(path)
-                  or method == "*" else "session_setup_guard")
-        out.append({"method": method, "path": path, "reason": reason})
-    return out
 
 
 def _resolve_probe_methods(methods: set[str] | None) -> tuple[str, ...]:
@@ -977,19 +939,6 @@ async def _discovery_sweep(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: 
         e for e in sres.errors
         if e.startswith(("backup suffixes", "recursive discovery", "state-changing addresses"))
         and e not in result.discovery_bounds)
-
-
-def _note_session_end(result: RoleCrawlResult, role: RoleSession, paths, when: str) -> None:
-    """Report routes a session was served and then refused, so a dead session is not read
-    as access control. Listed with the run's errors and its discovery bounds."""
-    paths = sorted(paths)
-    if not paths:
-        return
-    note = (f"session of {role.name or role.role!r} may have ended during the run: {len(paths)} route(s) "
-            f"answered 2xx and were refused {when} ({', '.join(paths[:5])}); "
-            "routes missing or denied for it after that are not a result")
-    result.errors.append(note)
-    result.discovery_bounds.append(note)
 
 
 def _crawl_step_operations(args: _RoleCrawlArgs, result: RoleCrawlResult,
