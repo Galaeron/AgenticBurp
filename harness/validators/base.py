@@ -325,6 +325,8 @@ def class_key(label: str | None) -> str:
 class Validator(ABC):
     name: str = "base"
     finding_classes: set[str] = set()
+    # Set by a leg with several checks whose confirmed results name the one that proved it.
+    results_name_mechanism: bool = False
     active: bool = False
     # Batch 04: bump when the oracle or executor changes what a verdict means; a
     # result from another version is never reused.
@@ -503,6 +505,9 @@ def answers_for_own_class(validator, finding) -> bool:
 def _declares_mechanism(validator, result, mechanism: str) -> bool | None:
     """Whether the validator (or this result) names `mechanism` itself; None when the
     validator declares no labels, so only its own test can say."""
+    own = set(getattr(result, "mechanism_classes", ()) or ())
+    if own and getattr(validator, "results_name_mechanism", False):
+        return mechanism in {class_key(n) for n in own}   # one leg, several checks: which one proved it
     named = set(getattr(validator, "finding_classes", ()) or ())
     if not named:
         return None
