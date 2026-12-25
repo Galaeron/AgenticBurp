@@ -14,8 +14,12 @@ import secrets
 import logging
 from urllib.parse import urlsplit
 
-from harness import api_surface_data
+from harness import api_surface_data, destructive_urls
 from harness.api_surface_data import Route, _header_value, _is_not_found
+
+
+# _check sources that name an address the application itself revealed.
+_REVEALED_SOURCES = frozenset({"seed", "template", "body", "html"})
 
 
 class _ProbeMixin:
@@ -98,10 +102,37 @@ class _ProbeMixin:
         """Budget-guarded, counted single probe -- every phase goes through this
         so max_probes bounds the whole run (spec + wordlist + allow + response),
         not just the wordlist. Returns None when the budget is spent."""
-        if not self._budget_left():
+        if self._withhold(path) or not self._budget_left():
             return None
         self._probes += 1
-        return await self._probe(method, path)
+        r = await self._probe(method, path)
+        if method == "GET" and r is not None:
+            self._note_session(path, r[0])
+        return r
+
+    def _withhold(self, path: str, guessed: bool = False) -> bool:
+        """Whether `path` looks state-changing and must not be requested, by any method.
+        One the application revealed is listed (SurfaceResult.not_requested); a guess is
+        counted."""
+        found = destructive_urls.withheld(path, allow_actions=self.state_changing, guessed=guessed)
+        if found is None:
+            return False
+        if guessed:
+            self._guesses_withheld.add(path)
+        else:
+            self._not_requested.setdefault(path, found.word)
+        return True
+
+    def _note_session(self, path: str, status: int) -> None:
+        """A path served to this session and later refused (401/403, or a redirect to
+        another page) says the session ended, not that the route is protected."""
+        if not self.headers and self.session_ref is None:
+            return
+        moved = self._redirected_to.get(path, path).rstrip("/") != path.split("?", 1)[0].rstrip("/")
+        if 200 <= status < 300 and not moved:
+            self._served.add(path)
+        elif path in self._served and (status in (401, 403) or moved):
+            self._denied_after_success.add(path)
 
     def _norm_body_hash(self, body: str, path: str) -> str:
         """A body fingerprint stable across the ECHOED PATH and numeric ids -- so
@@ -220,6 +251,9 @@ class _ProbeMixin:
         if path in self._seen:
             return self._seen[path]
         if (method, path) in self._attempted or not self._budget_left():
+            return None
+        if self._withhold(path, guessed=source not in _REVEALED_SOURCES
+                          and path not in self.seed_paths):
             return None
         # Stop guessed descendant expansion after a namespace proves wildcard.
         # App/capture references still get their own comparison, so a genuine

@@ -58,7 +58,7 @@ class ToolProxy:
                  bind_host: str = "127.0.0.1",
                  client_timeout: float | None = None,
                  max_forwarded: int | None = None, cap_stops: bool = False,
-                 case_ref: str = ""):
+                 case_ref: str = "", withhold=None):
         self.run = run
         # The case the tool's sends belong to. Given, each mutating send is counted
         # against that case's mutating ceiling (SafetyGate._reserve_mutating, under
@@ -74,6 +74,9 @@ class ToolProxy:
         # tool whose every request may create state (sqlmap on a create endpoint);
         # without it the tool is answered 404 and finishes its list (ffuf).
         self.cap_stops = cap_stops
+        # withhold(url) -> True for an address the caller must not request (discovery's
+        # state-changing words): not sent, answered 404 so the tool goes on.
+        self.withhold = withhold
         # Paths whose response actually came back through the run (a transport
         # error or a refusal is not one): what the tool really saw.
         self.forwarded_paths: set[str] = set()
@@ -221,15 +224,9 @@ class ToolProxy:
             self._refuse("off_origin_redirect")
             return 403, {}, b"harness tool proxy: redirect target is outside the tool's origin"
         url = self.target_origin + (p.path or "/") + (f"?{p.query}" if p.query else "")
-        if self.max_forwarded is not None and self.forwarded >= self.max_forwarded:
-            # NOT sent. Answered as not-found, so the tool finishes its list with the
-            # hits it has (it filters 404s) instead of being killed mid-scan -- or,
-            # with cap_stops, the scan ends here.
-            self._refuse("tool_cap")
-            if self.cap_stops:
-                self.stop_reason = self.stop_reason or "tool_cap"
-                return 503, {}, b"harness tool proxy: not sent, the tool's request cap is reached"
-            return 404, {}, b"harness tool proxy: not sent, the tool's request share is spent"
+        unsent = self._not_sent(url)
+        if unsent is not None:
+            return unsent
         if self.case_ref and self._ceiling_spent(method):
             self._refuse("mutating_ceiling")
             self.stop_reason = self.stop_reason or "mutating_ceiling"
@@ -261,6 +258,23 @@ class ToolProxy:
         if location:
             resp_headers[location] = self._rewrite_location(url, resp_headers[location])
         return out.status or 502, resp_headers, (out.body or "").encode("utf-8")
+
+    def _not_sent(self, url: str) -> "tuple[int, dict, bytes] | None":
+        """The answer to a request the caller withholds or its share no longer covers;
+        None when it may go out."""
+        if self.withhold is not None and self.withhold(url):
+            self._refuse("state_changing")
+            return 404, {}, b"harness tool proxy: not sent, the address looks state-changing"
+        if self.max_forwarded is not None and self.forwarded >= self.max_forwarded:
+            # Answered as not-found, so the tool finishes its list with the
+            # hits it has (it filters 404s) instead of being killed mid-scan -- or,
+            # with cap_stops, the scan ends here.
+            self._refuse("tool_cap")
+            if self.cap_stops:
+                self.stop_reason = self.stop_reason or "tool_cap"
+                return 503, {}, b"harness tool proxy: not sent, the tool's request cap is reached"
+            return 404, {}, b"harness tool proxy: not sent, the tool's request share is spent"
+        return None
 
     def _rewrite_location(self, request_url: str, location: str) -> str:
         """The redirect as the tool must follow it, always origin-relative: the tool

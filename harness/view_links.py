@@ -1,6 +1,6 @@
 """Which link targets are views a crawl may open: a link resolved against the current view
 (hash routes, router paths in a hash-routed app), and the destructive or file-download
-shapes no crawl follows. Pure: standard library only, so both the SPA crawl
+shapes no crawl follows. Pure: standard library and one pure rule, so both the SPA crawl
 (spa_navigation) and the route map (client_routes) read one rule.
 """
 from __future__ import annotations
@@ -8,10 +8,13 @@ from __future__ import annotations
 import re
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from harness import destructive_urls
+
 _SKIP_SCHEMES = ("javascript:", "mailto:", "tel:", "data:", "blob:", "about:", "file:")
-_DESTRUCTIVE = re.compile(
-    r"(?:^|[-_/#!])(delete|remove|destroy|disable|revoke|logout|log-out|signout|sign-out|"
-    r"reset|terminate|deactivate|unsubscribe)(?:[-_/?]|$)", re.IGNORECASE)
+# The shared rule (destructive_urls). A client route or an upload form's action is held on
+# the short list; a server path the browser would GET is held on every action verb.
+_DESTRUCTIVE = destructive_urls.HELD_WRITES
+_STATE_CHANGING = destructive_urls.NAVIGATION
 _DOWNLOAD = re.compile(
     r"\.(?:png|jpe?g|gif|svg|ico|webp|css|js|map|woff2?|ttf|eot|pdf|zip|gz|tar|7z|rar|exe|"
     r"msi|dmg|mp[34]|avi|mov|webm|docx?|xlsx?|pptx?|md|txt|kdbx|bak|yml|yaml)$", re.IGNORECASE)

@@ -85,7 +85,9 @@ DEFAULT_COLLECTIONS = (
 # from the resource NOUNS above. These live as suffixes on an object
 # (/tickets/1/lock), not as bare collections. Deliberately excludes verbs already
 # in DEFAULT_NOUNS (assign/escalate/close/reopen/approve/reject/verify/refresh)
-# so the two lists don't re-probe the same paths.
+# so the two lists don't re-probe the same paths. Neither these nor the
+# state-changing words among the nouns are probed unless the operator sets
+# engagement.discovery_state_changing (SurfaceDiscovery.state_changing).
 DEFAULT_ACTIONS = (
     "activate deactivate enable disable lock unlock ban unban suspend unsuspend "
     "restore archive unarchive publish unpublish submit cancel confirm retry "
@@ -203,6 +205,14 @@ class SurfaceResult:
     # file-like routes exceeded _BACKUP_BASES_PER_DIR -> bases left unexpanded.
     backup_variants_mirrored: int = 0
     backup_capped_prefixes: dict[str, int] = field(default_factory=dict)
+    # State-changing-looking addresses the application revealed (a spec, a link, a
+    # script) that were not requested -> the word that made each look so. They are
+    # seen, not covered. Guessed ones are only counted.
+    not_requested: dict[str, str] = field(default_factory=dict)
+    state_changing_guesses_withheld: int = 0
+    # Paths that answered 2xx to this session and later, in the same sweep, 401/403
+    # or a redirect elsewhere: the session probably ended on the way.
+    denied_after_success: list[str] = field(default_factory=list)
 
     def paths(self) -> list[str]:
         return sorted({r.path for r in self.routes})
@@ -226,6 +236,9 @@ class SurfaceResult:
             "ffuf_soft404_disagreements": self.ffuf_soft404_disagreements,
             "backup_variants_mirrored": self.backup_variants_mirrored,
             "backup_capped_prefixes": dict(self.backup_capped_prefixes),
+            "not_requested": dict(sorted(self.not_requested.items())),
+            "state_changing_guesses_withheld": self.state_changing_guesses_withheld,
+            "denied_after_success": list(self.denied_after_success),
         }
 
 

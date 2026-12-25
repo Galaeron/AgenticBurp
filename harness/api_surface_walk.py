@@ -36,6 +36,9 @@ class _WalkMixin:
             return 0
         covered: set[str] = set()
         if self.run_context is None:
+            if not self.state_changing:
+                result.errors.append("ffuf without a run sends its whole wordlist, "
+                                     "state-changing words included")
             ffuf_result = await ffuf_runner.ffuf_discover(
                 self.base_url, image=self.ffuf_image, headers=self.headers or None,
                 filter_size=self._soft404_bytes, wordlist=self.ffuf_wordlist)
@@ -81,6 +84,11 @@ class _WalkMixin:
             result.errors.append(f"ffuf seeded {count} routes")
         return count
 
+    def _withhold_url(self, url: str) -> bool:
+        """_withhold for one request of the external tool: a guess, by its full URL."""
+        path = self._origin_path(url)
+        return self._withhold(url if path is None else path, guessed=True)
+
     async def _ffuf_through_run(self, result: SurfaceResult, dir_path: str, share: int,
                                 pinned: str, pin_reason: str):
         """One in-run ffuf scan of `dir_path` (a directory under base_url, "/" for
@@ -92,7 +100,7 @@ class _WalkMixin:
         from harness.tool_proxy import ToolProxy
         run = self.run_context
         proxy = await ToolProxy(run, self.base_url, capability="surface_discovery_ffuf",
-                                max_forwarded=share).start()
+                                max_forwarded=share, withhold=self._withhold_url).start()
         try:
             with traffic_marker.bound(traffic_marker.of(run)):
                 ffuf_result = await ffuf_runner.ffuf_discover(
@@ -118,6 +126,8 @@ class _WalkMixin:
             note += f" under {dir_path}"
         if capped:
             note += f"; {capped} wordlist request(s) past its share were not sent"
+        if proxy.refused.get("state_changing"):
+            note += f"; {proxy.refused['state_changing']} state-changing word(s) not sent"
         if proxy.stop_reason:
             note += f"; stopped: {proxy.stop_reason}"
         result.errors.append(note)

@@ -46,6 +46,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from harness import destructive_urls
+
 log = logging.getLogger("harness.js_api_harvest")
 
 CAPABILITY = "js_api_harvest"
@@ -601,6 +603,20 @@ def _probe_url(origin: str, cand: ApiCandidate, names) -> str:
     return f"{origin}{path}" + (f"?{query}" if query else "")
 
 
+def _probeable(result: HarvestResult, cand: ApiCandidate) -> bool:
+    """Whether `cand` may be probed: a GET that does not look state-changing. One that does
+    is recorded and handed to discovery, which lists it (or requests it when the operator
+    allows that)."""
+    if cand.method != "GET":
+        return False
+    if destructive_urls.state_change(cand.path) is None:
+        return True
+    result.probes.append({"path": cand.path, "names": list(cand.query_names), "status": None,
+                          "kept": False, "reason": "state_changing_not_requested", "inferred": []})
+    result.seed_candidates.append({"path": cand.path, "why": "unprobed"})
+    return False
+
+
 async def harvest(sources, *, start_url: str, run_context, headers: dict | None = None,
                   config: HarvestConfig, exclude=(), known=()) -> HarvestResult:
     """Run the harvest over `sources` [(script URL, body)] the crawl kept.
@@ -704,7 +720,7 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
     # 3-4. One GET probe per GET candidate (and, optionally, error-driven retries).
     probes = 0
     for cand in result.candidates:
-        if cand.method != "GET" or refusal or result.stopped_by:
+        if refusal or result.stopped_by or not _probeable(result, cand):
             continue
         if probes >= config.max_probes:
             result.stopped_by = "max_probes"

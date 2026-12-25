@@ -318,7 +318,8 @@ class ActionSuffixTests(unittest.TestCase):
         }
         disc = _FakeDiscovery(self._responder(known),
                               prefixes=["/api/"], collections=["tickets"],
-                              nouns=["tickets"], actions=["lock", "unlock"])
+                              nouns=["tickets"], actions=["lock", "unlock"],
+                              state_changing=True)
         res = _run(disc)
         self.assertIn("/api/tickets/1/lock", res.paths())
         self.assertEqual(
@@ -336,9 +337,51 @@ class ActionSuffixTests(unittest.TestCase):
         }
         disc = _FakeDiscovery(self._responder(known),
                               prefixes=["/api/"], collections=["orders"],
-                              nouns=["orders"], actions=[])   # no built-in escalate
+                              nouns=["orders"], actions=[],   # no built-in escalate
+                              state_changing=True)
         res = _run(disc)
         self.assertIn("/api/orders/1/escalate", res.paths())
+
+    def _asked(self, known, **kw):
+        """(result, every (method, path) discovery asked for), the switch at its default."""
+        asked = []
+
+        def respond(method, path):
+            asked.append((method, path))
+            return self._responder(known)(method, path)
+        return _run(_FakeDiscovery(respond, prefixes=["/api/"], **kw)), asked
+
+    def test_builtin_action_is_not_guessed_by_default(self):
+        known = {
+            "/api/tickets": (200, '[{"id":1}]', ""),
+            "/api/tickets/1": (200, "{}", ""),
+            "/api/tickets/1/lock": (200, "{}", ""),
+            "/api/tickets/1/comments": (200, "[]", ""),
+        }
+        res, asked = self._asked(known, collections=["tickets"], nouns=["tickets", "comments"],
+                                 actions=["lock", "unlock"])
+        self.assertEqual([p for _, p in asked if p.endswith("lock") and "/tickets" in p], [])
+        self.assertNotIn("/api/tickets/1/lock", res.paths())
+        self.assertGreater(res.state_changing_guesses_withheld, 0)
+        self.assertEqual(res.not_requested, {})     # a guess is counted, not reported as seen
+        self.assertIn("/api/tickets/1/comments", res.paths())   # control: a read noun
+
+    def test_generated_action_is_not_guessed_by_default(self):
+        spec = ('{"openapi":"3.0.0","paths":{"/api/tickets/{id}/escalate":{"get":{}},'
+                '"/api/tickets/{id}/fulfil":{"post":{}},"/api/tickets/{id}/timeline":{"get":{}}}}')
+        known = {
+            "/openapi.json": (200, spec, ""),
+            "/api/orders": (200, '[{"id":1}]', ""),
+            "/api/orders/1": (200, "{}", ""),
+            "/api/orders/1/escalate": (200, "{}", ""),
+            "/api/orders/1/fulfil": (200, "{}", ""),
+            "/api/orders/1/timeline": (200, "[]", ""),
+        }
+        res, asked = self._asked(known, collections=["orders"], nouns=["orders"], actions=[])
+        self.assertEqual([p for _, p in asked if "escalate" in p or "fulfil" in p], [])
+        self.assertIn("/api/tickets/{id}/escalate", res.paths())    # the spec's route stays listed
+        self.assertEqual(res.not_requested, {"/api/tickets/{id}/escalate": "escalate"})
+        self.assertIn("/api/orders/1/timeline", res.paths())   # control: a read the spec documents
 
     def test_no_object_no_action_probes(self):
         # Negative control: with no object-scoped route to hang an action on,

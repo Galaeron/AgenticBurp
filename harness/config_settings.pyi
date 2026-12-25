@@ -185,6 +185,7 @@ class EngagementSettings(BaseModel):
     discovery_ffuf_image: str
     discovery_recursion_depth: int
     discovery_recursion_max_requests: int
+    discovery_state_changing: bool
     coverage_leg_budget: int
     coverage_parameter_field_cap: int
     capture_review_limit: int
