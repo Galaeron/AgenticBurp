@@ -17,6 +17,7 @@ from __future__ import annotations
 import socket
 from typing import Any, Callable
 
+from harness import withheld_values
 from harness.run_context_destination import DestinationBlocked
 from harness.scope_lock import parse_scope_url
 
@@ -45,7 +46,7 @@ def _denial(ctx: Any, url: str, capability: str) -> str:
         return "run cancelled"
     if not ctx.scope.in_scope(url):
         return "destination is out of scope"
-    reason = ctx.target_policy.denial_reason(url)
+    reason = ctx.target_policy.denial_reason(url) or withheld_values.withheld_reason(url)
     if reason:
         return reason
     decision = ctx.gate.authorize(validator_name=capability, method="GET", url=url)

@@ -17,10 +17,14 @@ same issue id, in the evidence ledger, as one of:
 
 Every send goes through the validator's own path (scope lock, safety gate, global
 throttle, engagement terms), on a run built like _confirm_step_admit's fallback run.
-The recorded request is the sanitized capture (secrets masked); it is not
-rehydrated, so a check that needs the original session reads could_not_test.
+The recorded request is the sanitized capture: its credential, session and token
+fields are withheld. Each one takes its live value from the session of the principal
+the issue was found as (session headers given to the retest, else the identity of that
+name registered for the host, identity_headers); a request with a field no session has
+a value for is not sent, and the record names the field (withheld_values).
 
 CLI: python -m harness.issue_retest --target URL --issue ISSUE_ID [--engagement-id ID]
+         [--session-headers FILE]
 """
 from __future__ import annotations
 
@@ -132,6 +136,35 @@ def _send_refusal(issue: issues.Issue, url: str, allowed_hosts) -> str:
     return engagement_terms.current().send_denial(url)
 
 
+def _live_headers(issue: issues.Issue, member: dict) -> dict | None:
+    """The headers of the registered identity the issue was found as, or None. Another
+    principal's session never stands in: what it is refused says nothing about this one."""
+    from harness import identity_headers
+    from harness.role_crawl import RoleSession
+    wanted = member.get("principal_id") or ""
+    for host in dict.fromkeys((issue.host, issue.host.rpartition(":")[0] or issue.host)):
+        for found in identity_headers.identities_for_host(host):
+            who = RoleSession(found["role"], found["headers"], name=found["name"])
+            if wanted and wanted in (found["name"], who.principal_id()):
+                return found["headers"]
+    return None
+
+
+def with_live_values(issue: issues.Issue, member: dict, exchange, session_headers: dict | None):
+    """(exchange, "") with every withheld field filled from the principal's live session, or
+    (None, why) naming the fields that have no live value."""
+    from harness import withheld_values
+    if not withheld_values.withheld_reason(exchange.url, exchange.request_headers, exchange.request_body):
+        return exchange, ""
+    live = session_headers or _live_headers(issue, member)
+    filled = withheld_values.fill(exchange.url, exchange.request_headers, exchange.request_body, live)
+    if filled.missing:
+        who = member.get("principal_id") or "the captured user"
+        return None, f"not tested: {filled.reason} (principal {who!r})"
+    return exchange.model_copy(update={"url": filled.url, "request_headers": filled.headers,
+                                       "request_body": filled.body}), ""
+
+
 def outcome_of(result) -> tuple[str, str]:
     """(outcome, reason) for one validator result."""
     from harness.control_outcome import is_controlled_negative
@@ -152,8 +185,10 @@ def outcome_of(result) -> tuple[str, str]:
 
 
 async def retest_issue(issue: issues.Issue, *, registry, allowed_hosts, config: dict | None = None,
-                       engagement_id: str = "", load_request=recorded_exchange) -> RetestRecord:
-    """Retest `issue` once with `registry`'s validator of its confirmed member.
+                       engagement_id: str = "", load_request=recorded_exchange,
+                       session_headers: dict | None = None) -> RetestRecord:
+    """Retest `issue` once with `registry`'s validator of its confirmed member, as the
+    principal it was found as (`session_headers`, else that identity's registered ones).
     Nothing is sent when any precondition fails; the record says which."""
     member = retest_member(issue)
     if member is None:
@@ -171,6 +206,9 @@ async def retest_issue(issue: issues.Issue, *, registry, allowed_hosts, config: 
     refusal = _send_refusal(issue, exchange.url, allowed_hosts)
     if refusal:
         return _could_not(issue, refusal, **fields)
+    exchange, why = with_live_values(issue, member, exchange, session_headers)
+    if exchange is None:
+        return _could_not(issue, why, **fields)
     return await _run_validator(issue, validator, member, exchange, registry=registry,
                                 allowed_hosts=allowed_hosts, config=config or {}, fields=fields)
 
@@ -178,11 +216,16 @@ async def retest_issue(issue: issues.Issue, *, registry, allowed_hosts, config: 
 async def _run_validator(issue, validator, member, exchange, *, registry, allowed_hosts,
                          config, fields) -> RetestRecord:
     from harness.orchestrator_helpers import per_run_gate_config
-    from harness.run_context import RunContext, bind_case
+    from harness.run_context import RunContext, ScopePolicy, bind_case
+    from harness.security import is_credential_header
     run_context = RunContext.create(allowed_hosts=allowed_hosts, config=config,
                                     gate_config=per_run_gate_config(config, registry))
     bind = getattr(registry, "bind_run_context", None)
+    credentials = {k: v for k, v in exchange.request_headers.items() if is_credential_header(k)}
     async with run_context:
+        if credentials:   # its live session, on the recorded request's own origin only
+            run_context.sessions.register("retest", member.get("principal_id") or "captured", credentials,
+                                          allowed_origins=[ScopePolicy.origin_of(exchange.url)])
         bound = bind([validator], run_context)[0] if bind is not None else validator
         if fields["case_id"]:
             bound = bind_case(bound, fields["case_id"])
@@ -191,6 +234,9 @@ async def _run_validator(issue, validator, member, exchange, *, registry, allowe
         except Exception as exc:  # boundary: a failed retest is recorded, never raised
             result = exc
     outcome, reason = outcome_of(result)
+    if outcome == FIXED and run_context.withheld_refusals:
+        # Part of the check was not sent: what held is not known to be the defence.
+        outcome, reason = COULD_NOT_TEST, f"not tested: {run_context.withheld_refusals[0]}"
     return RetestRecord(issue_id=issue.issue_id, outcome=outcome, reason=reason,
                         run_id=run_context.run_id, at=time.time(),
                         status=getattr(result, "status", "") or "",
@@ -224,7 +270,8 @@ def find_issue(target: str, issue_id: str, *, engagement_id: str = "") -> issues
                  if i.issue_id == issue_id), None)
 
 
-async def run_retest(target: str, issue_id: str, *, config=None, engagement_id: str = "") -> dict:
+async def run_retest(target: str, issue_id: str, *, config=None, engagement_id: str = "",
+                     session_headers: dict | None = None) -> dict:
     """Load config, find the issue, retest it and record the outcome."""
     from harness import config_model, engagement_terms, global_throttle
     from harness.validators.registry import ValidatorRegistry
@@ -239,9 +286,18 @@ async def run_retest(target: str, issue_id: str, *, config=None, engagement_id: 
     record = await retest_issue(issue, registry=ValidatorRegistry(loaded),
                                 allowed_hosts=list(settings.server.allowed_hosts),
                                 config=(loaded.data if isinstance(loaded, config_model.LoadedConfig) else loaded),
-                                engagement_id=engagement_id)
+                                engagement_id=engagement_id, session_headers=session_headers)
     record_retest(record, engagement_id=engagement_id)
     return record.to_dict()
+
+
+def read_session_headers(path: str) -> dict:
+    """`Name: value` lines of a file (a credential does not belong on a command line)."""
+    with open(path, encoding="utf-8") as lines:
+        pairs = [line.rstrip("\r\n").partition(":") for line in lines if line.strip()]
+    if any(not (name.strip() and colon) for name, colon, _ in pairs):
+        raise ValueError(f"{path}: every line must be 'Name: value'")
+    return {name.strip(): value.strip() for name, _, value in pairs}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,8 +305,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", required=True, help="any URL on the issue's host")
     parser.add_argument("--issue", required=True, help="the issue id (issues.issue_id_for)")
     parser.add_argument("--engagement-id", default="")
+    parser.add_argument("--session-headers", metavar="FILE", default="",
+                        help="the live session of the user the issue was found as, one 'Name: value' per line")
     args = parser.parse_args(argv)
-    out = asyncio.run(run_retest(args.target, args.issue, engagement_id=args.engagement_id))
+    headers = read_session_headers(args.session_headers) if args.session_headers else None
+    out = asyncio.run(run_retest(args.target, args.issue, engagement_id=args.engagement_id,
+                                 session_headers=headers))
     print(json.dumps(out, indent=2, sort_keys=True))
     return 0 if out.get("outcome") in OUTCOMES else 1
 

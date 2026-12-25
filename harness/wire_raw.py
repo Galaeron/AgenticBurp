@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 
 from harness import global_throttle
 from harness.admitted_socket import connect_address
-from harness import traffic_marker
+from harness import traffic_marker, withheld_values
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
                                  TargetTransport, TypedRequest, _case_attribution,
                                  _session_expired_message, case_ref_of,
@@ -227,6 +227,10 @@ def _admit(send: _Send) -> None:
     if reason:
         raise _Refused("blocked", reason)
     body_text = req.body.decode("utf-8", errors="replace") if req.body else None
+    withheld = withheld_values.withheld_reason(req.url, dict(req.headers), body_text)
+    if withheld:   # a byte-exact send takes its bytes as given: nothing is filled in
+        ctx.withheld_refusals.append(withheld)
+        raise _Refused("blocked", f"not sent: {withheld}", "withheld_value")
     decision = ctx.gate.authorize(validator_name=send.capability, method=req.method.upper(),
                                   url=req.url, body=body_text,
                                   finding_id=send.finding_ref or None)

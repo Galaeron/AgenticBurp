@@ -10,6 +10,7 @@ import json
 import logging
 from urllib.parse import urljoin, urlsplit
 
+from harness import withheld_values
 from harness.browser_driver_policy import (
     _JS_ISSUED_RESOURCE_TYPES, BrowserRequestDecision, _extra_headers_and_cookies, _quietly,
     evaluate_browser_request, is_cancelled,
@@ -159,6 +160,8 @@ class _IdentityRouter:
         # normal route, and each request the policy refuses is listed.
         self.click_hold: dict | None = None
         extra, cookies = _extra_headers_and_cookies(headers, url)
+        # A page loaded with a placeholder for a credential shows what nobody's session sees.
+        self.withheld = withheld_values.withheld_reason(url, headers)
         self.identity_headers = {k.lower(): v for k, v in (extra or {}).items()}
         self.identity_cookies = {c["name"]: c["value"] for c in cookies}
         # With a run: the run's pins (None when the run opted out) and trust.
@@ -241,6 +244,8 @@ class _IdentityRouter:
 
     def _decide(self, url: str, method: str, resource_type: str, is_navigation: bool,
                 *, account: bool) -> BrowserRequestDecision:
+        if self.withheld and ScopePolicy.origin_of(url) == self.run_origin:
+            return BrowserRequestDecision(allow=False, attach_credentials=False, reason=f"not sent: {self.withheld}")
         return evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
             run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,

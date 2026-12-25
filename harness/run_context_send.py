@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, run_context_cookies,
-                     security, traffic_marker, transport_politeness)
+                     security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of
 from harness.run_context_scope import ScopePolicy
@@ -193,6 +193,14 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     if reason:
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))
+    # 1a. withheld values -- a request built from a sanitised capture gets the session's
+    #     live values; one whose withheld field the session has no value for is not sent.
+    live = session.headers if session and ScopePolicy.origin_of(url) in session.allowed_origins else None
+    filled = withheld_values.fill(url, headers, body, live)
+    if filled.missing:
+        ctx.withheld_refusals.append(filled.reason)
+        return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
+    url, headers, body = filled.url, filled.headers, filled.body
     # 1b. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.

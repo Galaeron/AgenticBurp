@@ -70,6 +70,7 @@ harness.route_templates
 harness.run_observations
 harness.scope_lock
 harness.security
+harness.withheld_values
 harness.source_identity
 harness.task_graph
 harness.telemetry

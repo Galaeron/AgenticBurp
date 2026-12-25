@@ -37,7 +37,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
-from harness import security
+from harness import security, withheld_values
 
 log = logging.getLogger("harness.run_journal")
 
@@ -211,15 +211,24 @@ def unpack_exchange(data: dict, roles) -> dict:
     by_principal = {role.principal_id(): role for role in roles or ()}
     out = dict(data)
     headers = {}
+    owners: dict = {}
     for name, value in (data.get("request_headers") or {}).items():
         if isinstance(value, str) and value.startswith(_ROLE_POINTER):
             role = by_principal.get(value[len(_ROLE_POINTER):])
             supplied = {k.lower(): v for k, v in (getattr(role, "headers", None) or {}).items()}
             if name.lower() in supplied:
                 headers[name] = supplied[name.lower()]
+                owners[value] = role
         else:
             headers[name] = value
     out["request_headers"] = headers
+    if len(owners) == 1:
+        # The request was one role's: what was withheld from it beside that role's own
+        # credential takes the role's value too. Without one the placeholder stays, and
+        # no transport sends it (withheld_values).
+        role = next(iter(owners.values()))
+        filled = withheld_values.fill(out.get("url") or "", headers, out.get("request_body"), role.headers)
+        out.update(url=filled.url, request_headers=filled.headers, request_body=filled.body)
     return out
 
 
