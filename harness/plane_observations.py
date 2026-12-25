@@ -75,6 +75,7 @@ class WebCachePoisoningObservation(BaseModel):
     followup_reflected: bool = False
     followup_cache_status: Optional[str] = None
     followup_age: Optional[str] = None
+    not_run: str = Field(default="", max_length=500)    # why the header was not sent; "" when it was
 
 
 class HeaderInjectionObservation(BaseModel):
@@ -394,6 +395,8 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
     from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
     if not obs.marker.strip():
         return PlaneVerdict("inconclusive", 0.0, "No probe marker was observed for the cache-poisoning check.", "")
+    if obs.not_run:
+        return PlaneVerdict("inconclusive", 0.0, f"Web cache poisoning check not run: {obs.not_run}.", "")
     test = judge_unkeyed_header(obs.marker, obs.probe_received and obs.probe_reflected,
                                 obs.followup_received and obs.followup_reflected,
                                 obs.followup_cache_status, obs.followup_age)
