@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from harness import destructive_urls, guardrails
+from .graphql_credentials import Judged
 
 DEFAULT_SENDS = 30
 HARD_MAX_SENDS = 60
@@ -201,6 +202,7 @@ class Recovered:
     checked: int = 0            # credential queries answered
     sent: int = 0
     held: list[str] = field(default_factory=list)                  # what was not decided, and why
+    notes: list[str] = field(default_factory=list)                 # filled fields that do not count, and why
     guardrail: dict | None = None
     echo: str = ""              # why nothing the page suggested counts
     unknown_accepted: bool = False
@@ -231,6 +233,9 @@ class Recovered:
             out += f"; values returned by {'; '.join(self.leaked)} (withheld)"
         elif self.checked:
             out += f"; {self.checked} asked for credential fields and none returned a value"
+            out += " that counts" if self.notes else ""
+        if self.notes:
+            out += f"; not counted: {'; '.join(self.notes[:6])}"
         if self.held:
             out += f"; not decided: {'; '.join(self.held[:4])}"
         return out + "."
@@ -240,9 +245,9 @@ class SuggestionProbe:
     """One endpoint's suggestion queries. `ask(query)` sends one through the run's transport."""
 
     def __init__(self, ask: Callable[[str], Awaitable[Any]], limit: int,
-                 is_credential: Callable[[str], Any], filled: Callable[[Any, tuple[str, ...]], set[str]]):
+                 is_credential: Callable[[str], Any], judge: Callable[[str, Any, tuple[str, ...]], Judged]):
         self._ask, self.limit = ask, send_limit(limit)
-        self._is_credential, self._filled = is_credential, filled
+        self._is_credential, self._judge = is_credential, judge
         self.made_up = _made_up()
         self.found = Recovered()
 
@@ -323,7 +328,9 @@ class SuggestionProbe:
         """Ask for the credential fields; False when the server refused the query itself."""
         answer, doc = await self._query("{%s{%s}}" % (root, " ".join(names)))
         data = doc.get("data")
-        hit = self._filled(data.get(root), names) if isinstance(data, dict) else set()
+        read = self._judge(root, data.get(root) if isinstance(data, dict) else None, names)
+        hit = read.proved
+        self.found.notes += read.notes
         if not hit:
             _needs_login(doc)
         if not isinstance(data, dict) or root not in data:

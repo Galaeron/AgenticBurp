@@ -17,6 +17,7 @@ from harness.run_context import RunContext
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.graphql_server import WORDINGS, answer
 from harness.testing_fixtures.loopback_app import LoopbackApp
+from harness.validators import graphql_credentials as gc
 from harness.validators import graphql_suggestions as gs
 from harness.validators.base import proves_finding_class
 from harness.validators.factory import ValidatorFactory
@@ -47,6 +48,22 @@ def app(schema=None, *, reply=None, library="graphql-js", get=True):
             return out
         return (400 if "data" not in out else 200), JSON, json.dumps(out)
     return LoopbackApp(handler)
+
+
+def open_app(schema, *, reply=None):
+    """The same address with introspection on: it describes `schema`."""
+    def field(name, value):
+        kind = ({"kind": "LIST", "ofType": {"kind": "OBJECT", "name": value[0]}} if isinstance(value, tuple)
+                else {"kind": "SCALAR", "name": "String"})
+        return {"name": name, "args": [], "type": kind}
+    described = {"queryType": {"name": "Query"}, "mutationType": None, "types": [
+        {"kind": "OBJECT", "name": on, "fields": [field(n, v) for n, v in fields.items()]}
+        for on, fields in schema.items()]}
+
+    def describe(query, out):
+        out = {"data": {"__schema": described}} if "__schema" in query else out
+        return reply(query, out) if reply else out
+    return app(schema, reply=describe)
 
 
 def queries(target):
@@ -110,6 +127,19 @@ class SuggestionLegTests(unittest.TestCase):
                 self.assertEqual(("not_confirmed", True), (result.status, result.observation), result.summary)
                 self.assertIn("users.passwordHash", result.summary)
                 self.assertIn("none returned a value", result.evidence)
+
+    def test_a_placeholder_is_named_by_its_rule_on_both_paths(self):
+        for value, high in (("[REDACTED]", False), ("hunter2", True)):
+            with self.subTest(value, path="suggestions"):
+                result = self.run_leg(app(types(value)))
+                self.assertEqual(high, result.confirmed, result.summary)
+                self.assertNotIn(value, result.summary + result.evidence)
+                self.assertEqual(not high, gc.PLACEHOLDER in result.evidence)
+            with self.subTest(value, path="schema"):
+                result = self.run_leg(open_app(types(value)), on=False)
+                self.assertEqual("high" if high else "low", result.severity, result.summary)
+                self.assertNotIn(value, result.summary + result.evidence)
+                self.assertEqual(not high, gc.PLACEHOLDER in result.evidence)
 
     def test_names_the_caller_may_not_read(self):
         for where in ("users", "passwordHash"):
@@ -299,6 +329,34 @@ class SuggestionLegTests(unittest.TestCase):
         self.assertFalse(proves_finding_class(self.leg, result, self.finding))
         result = self.run_leg(app())
         self.assertTrue(proves_finding_class(self.leg, result, self.finding))
+
+
+class CredentialValueTests(unittest.TestCase):
+    """graphql_credentials.judge, which both paths of the leg use."""
+
+    def judge(self, *values, name="password", root="users"):
+        return gc.judge(root, [{name: v} for v in values], (name,))
+
+    def test_a_placeholder_is_not_a_credential(self):
+        for value in ("[REDACTED]", "redacted", "hidden", "Masked", "null", "none", "N/A", "removed", "<secret>",
+                      "&lt;secret&gt;", "aaaaaaaa", "0000", "********", "••••", "xxxx-xxxx", "sk-****9f2a", "${PASSWORD}",
+                      "not available", "Password", "abc123...", "  "):
+            with self.subTest(value):
+                self.assertEqual(set(), self.judge(value).proved)
+
+    def test_a_real_value_counts_however_short(self):
+        for value in ("secret1", "hunter2", "Summer", "p*ss.word", "xavier", HASH, "abab"):
+            with self.subTest(value):
+                self.assertEqual({"password"}, self.judge(value).proved)
+
+    def test_one_word_for_every_record_does_not_count(self):
+        read = self.judge("private", "private", "private")
+        self.assertEqual((set(), [f"users.password: {gc.SAME_WORD}"]), (read.proved, read.notes))
+        for values in (("secret1", "secret1"), ("private", "hunter2"), ("private", None)):
+            self.assertEqual({"password"}, self.judge(*values).proved, values)
+
+    def test_a_placeholder_beside_a_real_value_does_not_hide_it(self):
+        self.assertEqual({"password"}, self.judge("[REDACTED]", "hunter2").proved)
 
 
 class ReadingTests(unittest.TestCase):

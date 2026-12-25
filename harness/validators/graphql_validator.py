@@ -19,13 +19,15 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import global_throttle
 from harness.control_outcome import INCONCLUSIVE, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from harness.path_keys import GRAPHQL_PATH
-from . import effects as fx, graphql_suggestions as gs
+from . import effects as fx, graphql_credentials as gc, graphql_suggestions as gs
 from .base import ValidationResult, Validator
 from .injection_targets import replay_headers
 from .readiness import Refusal
@@ -36,10 +38,6 @@ INTROSPECTION = (
     "args{name type{kind}defaultValue}type{kind name ofType{kind name ofType{kind name "
     "ofType{kind name}}}}}}}}")
 _OPERATION = re.compile(r"^\s*(?:(?:query|mutation|subscription|fragment)\b[^{]*)?\{")
-_CREDENTIAL = re.compile(
-    r"(?i)^(?:.*_)?(?:password|passwd|pwd|password_?hash|hashed_?password|secret|client_?secret"
-    r"|api_?key|private_?key|access_?token|refresh_?token|reset_?token|auth_?token|otp_?secret"
-    r"|totp_?secret|token)$")
 _MAX_FIELD_QUERIES = 5
 
 
@@ -111,21 +109,28 @@ def credential_queries(schema: dict) -> list[tuple[str, tuple[str, ...]]]:
         # A field that itself needs an argument, or returns an object, cannot be
         # selected bare; names only, so nothing else is fetched.
         names = tuple(sub["name"] for sub in _fields(schema, returned)
-                      if _CREDENTIAL.match(sub["name"]) and _named_type(sub.get("type"))[0] == "SCALAR"
+                      if gc.CREDENTIAL.match(sub["name"]) and _named_type(sub.get("type"))[0] == "SCALAR"
                       and not sub.get("args"))
         if names:
             out.append((f["name"], names[:6]))
     return out[:_MAX_FIELD_QUERIES]
 
 
-def _filled(value, names: tuple[str, ...]) -> set[str]:
-    """The credential fields that hold a non-empty value anywhere under `value`."""
-    if isinstance(value, list):
-        return set().union(*(_filled(v, names) for v in value[:200])) if value else set()
-    if isinstance(value, dict):
-        return {k for k, v in value.items() if k in names and isinstance(v, str)
-                and v.strip("*xX•. ")}
-    return set()
+@dataclass
+class _Asked:
+    """What the credential-field queries built from the schema returned."""
+    tried: int = 0
+    leaked: list[str] = field(default_factory=list)
+    attack: Any = None
+    notes: list[str] = field(default_factory=list)      # filled fields that do not count, and why
+
+    def text(self) -> str:
+        if not self.tried:
+            return ""
+        out = (f" {self.tried} read-only credential-field quer{'y' if self.tried == 1 else 'ies'} sent; "
+               + (f"values returned by {'; '.join(self.leaked)} (withheld)" if self.leaked
+                  else "none returned a value that counts" if self.notes else "none returned a value"))
+        return out + (f"; not counted: {'; '.join(self.notes[:6])}" if self.notes else "") + "."
 
 
 class GraphqlValidator(Validator):
@@ -176,6 +181,21 @@ class GraphqlValidator(Validator):
         return self._result("not_confirmed", f"introspection is refused at {endpoint} "
                                              f"(HTTP {answer.status}, no __schema).", confidence=0.7)
 
+    async def _credential_fields(self, schema, ask) -> _Asked:
+        """Ask the schema's credential-named fields that need no argument."""
+        asked = _Asked()
+        for root, names in credential_queries(schema):
+            asked.tried += 1
+            out = await ask("{%s{%s}}" % (root, " ".join(names)))
+            doc = _document(out.body) if out.ok else None
+            data = doc.get("data") if isinstance(doc, dict) else None
+            read = gc.judge(root, data.get(root) if isinstance(data, dict) else None, names)
+            asked.notes += read.notes
+            if read.proved:
+                asked.leaked.append(f"{root}{{{', '.join(sorted(read.proved))}}}")
+                asked.attack = out
+        return asked
+
     async def _from_suggestions(self, finding, endpoint, refused, ask, control, read, posted) -> ValidationResult:
         """The credential-field question with the names the server's error texts suggest
         (graphql_suggestions). `refused` is the result without them; `read` and `posted` are the
@@ -193,7 +213,7 @@ class GraphqlValidator(Validator):
                                  f"__schema); not asked over POST, which the run refused ({posted.outcome}).",
                 confidence=0.7, control_outcome=PARTIAL_COVERAGE)
         probe = gs.SuggestionProbe(lambda query: ask(query, method), self.max_suggestion_sends,
-                                   _CREDENTIAL.match, _filled)
+                                   gc.CREDENTIAL.match, gc.judge)
         found = await probe.run()
         if found.leaked:
             result = self._result("confirmed", f"GraphQL returns stored credentials at {endpoint}: "
@@ -270,23 +290,12 @@ class GraphqlValidator(Validator):
         objects = [t for t in schema["types"] if isinstance(t, dict) and t.get("kind") == "OBJECT"
                    and not str(t.get("name")).startswith("__")]
         mutations = _fields(schema, (schema.get("mutationType") or {}).get("name") or "")
-        leaked, attack, tried = [], answer, 0
-        for root, names in credential_queries(schema):
-            tried += 1
-            out = await ask("{%s{%s}}" % (root, " ".join(names)), method)
-            doc = _document(out.body) if out.ok else None
-            data = doc.get("data") if isinstance(doc, dict) else None
-            hit = _filled(data.get(root), names) if isinstance(data, dict) else set()
-            if hit:
-                leaked.append(f"{root}{{{', '.join(sorted(hit))}}}")
-                attack = out
+        asked = await self._credential_fields(schema, lambda query: ask(query, method))
+        leaked, attack = asked.leaked, asked.attack or answer
         evidence = (f"{method} introspection returned {len(objects)} object types and "
                     f"{len(mutations)} mutations"
-                    + (f" ({', '.join(m['name'] for m in mutations[:8])})" if mutations else "") + ".")
-        if tried:
-            evidence += (f" {tried} read-only credential-field quer{'y' if tried == 1 else 'ies'} sent; "
-                         + (f"values returned by {'; '.join(leaked)} (withheld)." if leaked
-                            else "none returned a value."))
+                    + (f" ({', '.join(m['name'] for m in mutations[:8])})" if mutations else "") + "."
+                    + asked.text())
         if method == "POST":
             batch = await ask([{"query": "{__typename}"}] * 2, "POST")
             batched = _document(batch.body) if batch.ok else None
