@@ -41,6 +41,7 @@ from harness.client_routes import declared_views
 from harness.role_crawl import RoleSession
 from harness.browser_driver import view_key
 from harness.spa_navigation import crawl_views
+from harness.testing_fixtures.chromium import chromium_available
 
 _HARNESS = Path(__file__).resolve().parent
 LOW = RoleSession("user", {"Authorization": "Bearer low-token"}, name="low-user")
@@ -116,21 +117,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _chromium_available() -> bool:
-    try:
-        from playwright.async_api import async_playwright
-
-        async def probe():
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                await browser.close()
-        asyncio.run(probe())
-        return True
-    except Exception:
-        return False
-
-
-_CHROMIUM = _chromium_available()
+_CHROMIUM = chromium_available()
 
 
 def _config() -> dict:

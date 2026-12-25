@@ -160,16 +160,16 @@ class NoOrphanTestFilesTest(unittest.TestCase):
         import yaml
         jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'))['jobs']
         scripts = [step.get('run', '').strip() for step in jobs['full']['steps']]
-        self.assertIn('python -m harness.suite native', scripts)
-        self.assertIn('python -m harness.suite evaluation', scripts)
+        self.assertIn('python -m harness.suite native --strict-skips', scripts)
+        self.assertIn('python -m harness.suite evaluation --strict-skips', scripts)
         # Exactly one of the two whole-suite steps runs: one process nightly, else parallel.
         whole = {step['run'].strip(): step.get('if') for step in jobs['full']['steps']
-                 if 'unittest discover' in step.get('run', '')
+                 if 'harness.suite discover' in step.get('run', '')
                  or 'harness.suite unit' in step.get('run', '')}
         self.assertEqual(whole, {
-            'python -m unittest discover -t . -s harness -p "test_*.py"':
+            'python -m harness.suite discover --strict-skips':
                 "${{ github.event_name == 'schedule' }}",
-            'python -m harness.suite unit': "${{ github.event_name != 'schedule' }}"})
+            'python -m harness.suite unit --strict-skips': "${{ github.event_name != 'schedule' }}"})
         self.assertTrue(any('coverage_manifest --check' in s for s in scripts),
                         'full tier must run the coverage gate')
 
@@ -177,6 +177,8 @@ class NoOrphanTestFilesTest(unittest.TestCase):
         full = commands('full')
         self.assertEqual(full[0], ['-m', 'harness.suite_parallel'])
         self.assertEqual(commands('unit'), full[:1])
+        self.assertEqual(commands('discover'), [
+            ['-m', 'unittest', 'discover', '-t', '.', '-s', 'harness', '-p', 'test_*.py']])
         self.assertIn(['-m', 'harness.coverage_manifest', '--check'], full)
         self.assertIn(['-m', 'harness.coverage_manifest', '--check'], commands('smoke'))
         for command in commands('native') + commands('evaluation'):
@@ -286,7 +288,7 @@ class RealStateGuardTests(unittest.TestCase):
 
     def test_ci_checks_after_the_unit_suite(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        unit = max(ci.index('python -m unittest discover -t . -s harness'),
+        unit = max(ci.index('python -m harness.suite discover'),
                    ci.index('python -m harness.suite unit'))
         self.assertGreater(ci.find('python -m harness.suite --real-state-empty', unit), unit)
 

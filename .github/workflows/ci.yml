@@ -13,7 +13,7 @@ on:
     # 07:00 UTC. The full suite + Java build run on every PR commit and every push
     # to main (Rule 2: judge every commit by the full suite on a clean checkout), so
     # this schedule exists only for the EXTRA nightly tier below (precision). The scored
-    # tier waits for a GPU runner, so it has its own workflow: scored.yml.
+    # tier has its own workflow, started by hand: scored.yml.
     - cron: "0 7 * * *"
 
 # A newer commit on the same PR replaces the run still judging an older one: the
@@ -49,6 +49,7 @@ jobs:
   full:
     name: Full suite + coverage gate (all Python tiers)
     runs-on: windows-latest
+    timeout-minutes: 150   # a normal run takes 70 to 110
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -63,9 +64,8 @@ jobs:
       - name: Install setuptools (test_wheel_contents builds a real wheel instead of skipping)
         run: pip install setuptools==84.2.1
       - name: Install Playwright and Chromium (real-browser tests)
-        # test_browser_experiments drives a real Chromium with no skip guard, and the
-        # guarded browser tests should run here too rather than skip: CI provides
-        # the browser so those tests are judged on every push.
+        # CI provides the browser, so a browser test that skips here is a failure
+        # (--strict-skips below).
         run: |
           pip install playwright==1.63.0
           python -m playwright install chromium
@@ -73,18 +73,23 @@ jobs:
         run: python -c "import shutil; shutil.rmtree('harness/.coverage_runs', ignore_errors=True)"
       # Every harness test module either way. In parallel, one process per module, except
       # nightly: one process for all of them shows state a module leaves for the next.
+      # --strict-skips: a skip that harness/skip_allowlist.toml does not hold fails.
       - name: Full unit suite, one process (nightly; writes this run's coverage evidence)
         if: ${{ github.event_name == 'schedule' }}
-        run: python -m unittest discover -t . -s harness -p "test_*.py"
+        run: python -m harness.suite discover --strict-skips
       - name: Full unit suite, in parallel (writes this run's coverage evidence)
         if: ${{ github.event_name != 'schedule' }}
-        run: python -m harness.suite unit
+        run: python -m harness.suite unit --strict-skips
       - name: No test wrote the real store or run folder (real runs only)
         if: ${{ !cancelled() }}
         run: python -m harness.suite --real-state-empty
+      # The three below run after a failed test too: one red test must not hide them. The
+      # job stays red.
       - name: pytest-native tests (not collected by unittest discover)
-        run: python -m harness.suite native
+        if: ${{ !cancelled() }}
+        run: python -m harness.suite native --strict-skips
       - name: Requirement-coverage gate
+        if: ${{ !cancelled() }}
         run: python -m harness.coverage_manifest --check
       - name: Generate coverage report (always, for diagnostics)
         if: always()
@@ -102,7 +107,8 @@ jobs:
             harness/coverage_report.json
           if-no-files-found: warn
       - name: Evaluation contracts and score plumbing
-        run: python -m harness.suite evaluation
+        if: ${{ !cancelled() }}
+        run: python -m harness.suite evaluation --strict-skips
 
   # Stopping a tool is different code on Linux (process groups, /proc tags) and on Windows
   # (Job Objects), and `full` runs on Windows only. These modules start and stop real
@@ -124,7 +130,7 @@ jobs:
           pip install -r harness/requirements.lock
       - name: Process lifecycle, run tags, broker and job cancel
         run: >-
-          python -m unittest
+          python -m harness.suite modules --strict-skips
           harness.test_tool_process_lifecycle
           harness.test_tool_run_tag
           harness.test_tool_broker
@@ -141,6 +147,7 @@ jobs:
   static-checks:
     name: Static checks (ruff, mypy, import layers)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -191,6 +198,7 @@ jobs:
   dependency-audit:
     name: Dependency audit + SBOM (pip-audit advisory)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -243,6 +251,7 @@ jobs:
       github.event_name == 'push'
       && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -294,6 +303,7 @@ jobs:
     name: Nightly precision (CPU-only, model-stubbed plumbing check)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -341,6 +351,7 @@ jobs:
   burp-extension-build:
     name: Burp extension build + Java tests (JDK)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
