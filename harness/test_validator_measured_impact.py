@@ -188,7 +188,7 @@ class ToctouImpactTests(unittest.TestCase):
     def _run(self, allow_flip):
         fixture = _StateFixture(allow_flip=allow_flip)
         self.addCleanup(fixture.close)
-        ctx = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=6,
+        ctx = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=7,
                                 gate_config={"active_enabled": True, "allow_mutating_replay": True,
                                              "max_burst_size": 4})
         ctx.sessions.register("user", "user", {"Authorization": "Bearer race"},
@@ -206,7 +206,8 @@ class ToctouImpactTests(unittest.TestCase):
     def test_confirmation_counts_clean_copies_of_the_burst(self):
         result = self._run(True)
         self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertEqual(_counts(result), (4, 4, IMPACT_CONCURRENT_CLEAN))
+        # The allowance of 4 is one single write and a burst of three.
+        self.assertEqual(_counts(result), (3, 3, IMPACT_CONCURRENT_CLEAN))
 
     def test_negative_measures_nothing(self):
         result = self._run(False)

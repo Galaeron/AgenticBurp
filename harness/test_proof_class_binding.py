@@ -95,10 +95,41 @@ class AgentRouteTests(_CallerCase):
         self.assertEqual((finding.confidence, finding.severity), (0.6, "high"))
 
 
+# Registered to be called directly, not routed to findings: they apply to no class at all.
+_NOT_ROUTED = {"security_headers", "error_handling", "content_exposure"}
+
+
+def _declares_no_class(validators) -> set[str]:
+    """The validators that say neither by `finding_classes` nor by a test of their own
+    (`applies` / `claims_class`) which classes they prove."""
+    from harness.validators.base import Validator
+    return {name for name, leg in validators.items() if not getattr(leg, "finding_classes", None) and not any(
+        getattr(type(leg), test, None) not in (None, getattr(Validator, test)) for test in ("applies", "claims_class"))}
+
+
 class ShippedValidatorTests(unittest.TestCase):
     def test_every_shipped_validator_says_which_classes_it_proves(self):
-        for name, leg in Orchestrator(_config()).validator_registry.validators.items():
+        validators = Orchestrator(_config()).validator_registry.validators
+        self.assertEqual(_declares_no_class(validators), _NOT_ROUTED)
+        for name, leg in validators.items():
             self.assertIsNotNone(getattr(leg, "claims_class", None), name)
+        exchange = HttpExchange(url="http://127.0.0.1:9/items/1", method="GET")
+        for name in _NOT_ROUTED:
+            for cls in ("idor", "sqli", "info_disclosure", "security_headers"):
+                self.assertFalse(validators[name].applies(_finding(cls), exchange), (name, cls))
+
+    def test_a_new_validator_that_declares_none_is_noticed(self):
+        from harness.validators.base import Validator
+
+        class Undeclared(Validator):
+            name = "undeclared"
+
+            async def validate(self, finding, exchange):
+                raise NotImplementedError
+
+        class Stub:
+            name = "stub"
+        self.assertEqual(_declares_no_class({"undeclared": Undeclared(), "stub": Stub()}), {"undeclared", "stub"})
 
 
 class LeadRouteTests(_CallerCase):

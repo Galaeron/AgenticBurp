@@ -40,10 +40,9 @@ volatile and dropped), once after it, and once after ONE sequential repeat of
 the request (kept inside the gate's burst allowance). The burst confirms when
 that object recorded the effect 2..N times (a counter moved, an array grew,
 ideally by a duplicate entry), the sequential repeat was then refused, and
-the object itself shows the excess: a duplicate entry, a counter beyond a limit
-the object names or below zero, or every copy accepted together where the next
-single request is refused. Copies refused inside the burst fit an operation that
-correctly allows that many, so then a lead stays. A read-back showing exactly
+the object itself shows the excess: a duplicate entry, or a counter beyond a limit
+the object names or below zero. Without that, N effects fit an operation that
+correctly allows N, so the lead stays and names the limit that would prove it. A read-back showing exactly
 one effect is a negative (the limit held); a repeat that is accepted and moves the state again means the operation is
 repeatable, and the lead stays a lead, as it does with no reader at all. The
 email-race path keeps its own account read-back.
@@ -739,19 +738,18 @@ class RaceConditionValidator(Validator):
                     f"was accepted (HTTP {status}) and changed nothing, which does not show the "
                     f"app limits the operation to once")
         rc.excess = _beyond_bound(rb.stable, rc.after, rc.name)
-        if not rc.dups and not rc.excess and rc.clean < rc.completed:
-            return (f"the object recorded the effect {n} times ({change}), but the app already refused "
-                    f"{rc.completed - rc.clean} of the {rc.completed} copies: an operation that correctly "
-                    f"allows {n} looks the same, and the object shows no limit that was exceeded")
+        if not rc.dups and not rc.excess:
+            return (f"the object recorded the effect {n} times ({change}) and then refused one more, which an "
+                    f"operation that correctly allows {n} does too. A limit below {n} would prove the race: "
+                    f"a field of the object that names it (such as a maximum beside `{rc.name}`), "
+                    f"or the documented number of times this operation is allowed")
         return None
 
     def _readback_confirmed(self, rc: _ReadbackCase) -> ValidationResult:
         """confirmed: the burst recorded more effects than the refused repeat allows."""
         rb, n, change, status = rc.rb, rc.n, rc.change, rc.status
         where, how = rb.where, f"was refused (HTTP {status})"
-        limit = ("The same entry was recorded more than once" if rc.dups else rc.excess or
-                 f"Every one of the {rc.completed} copies sent together passed the check that refused the next "
-                 f"single request")
+        limit = "The same entry was recorded more than once" if rc.dups else rc.excess
         result = ValidationResult(
             validator=self.get_name(), status="confirmed",
             finding_class=rc.finding.vulnerability_class, confidence=0.9 if rc.dups else 0.8,
