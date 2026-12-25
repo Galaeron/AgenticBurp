@@ -83,7 +83,7 @@ A too-short `state` is treated like a missing one. The decision named only the m
 
 ## Verification
 
-At `be328b06` (includes the base fix `eaea0aec`), Linux, Python 3.14.6, locked dependencies, fresh checkout:
+At `be328b0c` (includes the base fix `eaea0aec`), Linux, Python 3.14.6, locked dependencies, fresh checkout:
 
 - `python -m harness.suite full`: exit 0. 637 modules, 9,991 tests, 10 skipped, 0 modules failed; pytest-native 38 passed;
   testing 453 (18 skipped); evaluation 60.
