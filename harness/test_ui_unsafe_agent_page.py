@@ -101,6 +101,13 @@ class UnsafeAgentPageTests(unittest.TestCase):
         self.assertIn("Sub-agents (1)", report["steps"]["started"]["text"])
         self.assertIn("test /item " + HOSTILE, report["steps"]["started"]["text"])
 
+    def test_the_supervisors_reviews_show_reason_advice_and_next_step_as_text(self):
+        text = self.flow["steps"]["started"]["text"]
+        for part in ("Supervisor reviews (2 of at most 3)", "Model review-model; 2 turns and 70 tokens",
+                     "6 steps in a row brought nothing new", "Probe: crawl /admin " + HOSTILE,
+                     "What would tell: a page", "crawl {}", "the call failed"):
+            self.assertIn(part, text)
+
     def test_the_target_is_read_only_and_run_limits_start_as_the_servers_with_no_cap(self):
         self.assertEqual(self.flow["target"], {"value": "https://captured.example/", "readonly": True})
         # Prefilled from GET /settings' effective limits (sends changed at run time: 60, not the

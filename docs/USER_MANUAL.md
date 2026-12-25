@@ -370,6 +370,19 @@ denies `/ADMIN`). They hold for coded checks, proof replays and shell commands t
 that asks for DELETE is a DELETE for the rules, the phase and your approval.
 After a pause and resume, sessions the agent adopted are gone; it has to log in again.
 
+### Unsafe agent supervisor (off by default)
+
+`unsafe_agent.supervisor: {enabled: true, model: "", max_reviews: 3, min_turns_between: 8}` in
+`harness/config.local.yaml` lets a second prompt review an agent that is stuck. The harness decides when, from its own
+measurements: about six steps in a row without anything new, the same request or refusal three times, or 60% of the turns
+spent while endpoints wait that nobody tested. Anything new starts the count again. The reviewer has no tools; it answers
+"keep" or up to three suggestions, which the agent sees as advice and may decline. Advice changes no target, phase, rule,
+approval or budget and proves nothing. A review costs one turn and its tokens from the run's budgets; `max_reviews`
+counts for the whole run, `min_turns_between` for each agent. An empty `model` means the agent's own; a named one needs
+the same permission (cloud models only with `ollama.allow_cloud_models`) and shares `ollama.max_cost_usd`; if it may not
+be used, the run is refused. Each review, its reason and the agent's next step are in the run's ledger, on the web page
+and in the Burp tab.
+
 ### Unsafe agent limits
 
 The unsafe agent (unsafe mode only) stops at its budgets: `unsafe_agent.limits.max_turns` (40),
