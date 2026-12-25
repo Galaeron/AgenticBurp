@@ -225,7 +225,9 @@ shipped) lets the GraphQL check go on when the endpoint refuses its schema: it a
 misspelt field names, reads the real ones in error texts such as `Did you mean "users"?`, and
 asks for credential-named fields with them. It sends read-only queries, never a mutation, at
 most `validators.graphql.max_suggestion_sends` per check (30; hard cap 60). Only a returned
-credential value confirms. The names alone are listed as an observation (at most 20), and a
+credential value confirms: not a placeholder such as `[REDACTED]`, not a value the request itself
+carried, and a token or API key only from a list that holds different ones, because an account may
+read its own. The names alone are listed as an observation (at most 20), and a
 page that merely repeats what it is sent gives none. Queries go as GET; a server that takes only
 POST also needs `validators.allow_mutating_replay` and a raised
 `validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.

@@ -8,7 +8,9 @@ counts every POST as one. The leg never sends a mutation.
 Confirmed when the endpoint returns its own `__schema` with object types. That is low
 severity on its own. It is raised to high when a read-only query with no required
 argument, chosen from that schema, returns a non-empty value of a field whose name is a
-credential (password, secret, token, api key, private key). Values are never quoted.
+credential (password, secret, token, api key, private key). Values are never quoted. A
+placeholder, a token that may be the caller's own and a value the request carried do not
+count (graphql_credentials.py).
 Accepting several operations in one request is reported as evidence, not as a flaw.
 
 When introspection is refused, `validators.graphql.suggestions` (off as shipped) recovers field
@@ -191,7 +193,7 @@ class GraphqlValidator(Validator):
         return self._result("inconclusive", f"the introspection query at {endpoint} was not decided ({why}); "
                                             f"not a negative result.", control_outcome=INCONCLUSIVE)
 
-    async def _credential_fields(self, schema, ask) -> _Asked:
+    async def _credential_fields(self, schema, ask, judge) -> _Asked:
         """Ask the schema's credential-named fields that need no argument."""
         asked = _Asked()
         for root, names in credential_queries(schema):
@@ -199,7 +201,7 @@ class GraphqlValidator(Validator):
             out = await ask("{%s{%s}}" % (root, " ".join(names)))
             doc = _document(out.body) if out.ok else None
             data = doc.get("data") if isinstance(doc, dict) else None
-            read = gc.judge(root, data.get(root) if isinstance(data, dict) else None, names)
+            read = judge(root, data.get(root) if isinstance(data, dict) else None, names)
             asked.notes += read.notes
             if not read.proved:
                 why = gs.undecided(out) if out.ok else f"not answered ({out.outcome})"
@@ -209,7 +211,7 @@ class GraphqlValidator(Validator):
                 asked.attack = out
         return asked
 
-    async def _from_suggestions(self, finding, endpoint, refused, ask, control, read, posted) -> ValidationResult:
+    async def _from_suggestions(self, finding, endpoint, refused, ask, judge, control, read, posted) -> ValidationResult:
         """The credential-field question with the names the server's error texts suggest
         (graphql_suggestions). `refused` is the result without them; `read` and `posted` are the
         GET and POST answers to the introspection query. Names alone never confirm."""
@@ -227,7 +229,7 @@ class GraphqlValidator(Validator):
                                  f"__schema); not asked over POST, which the run refused ({posted.outcome}).",
                 confidence=0.7, control_outcome=PARTIAL_COVERAGE)
         probe = gs.SuggestionProbe(lambda query: ask(query, method), self.max_suggestion_sends,
-                                   gc.CREDENTIAL.match, gc.judge)
+                                   gc.CREDENTIAL.match, judge)
         found = await probe.run()
         if found.leaked:
             result = self._result("confirmed", f"GraphQL returns stored credentials at {endpoint}: "
@@ -286,6 +288,14 @@ class GraphqlValidator(Validator):
             return await execute(TypedRequest(
                 "POST", endpoint, headers={**headers, "Content-Type": "application/json"}, body=body))
 
+        session = ctx.sessions.get(session_ref)
+        carried = gc.Carried([*map(str, (exchange.request_headers or {}).values()), exchange.url or "",
+                              exchange.request_body or "",
+                              *map(str, (session.headers if session else {}).values())])
+
+        def judge(root, value, names):
+            return gc.judge(root, value, names, carried)
+
         control = await ask("{__typename}", "GET")
         method, answer = "GET", await ask(INTROSPECTION, "GET")
         schema = schema_of(answer.body) if answer.ok else None
@@ -299,12 +309,12 @@ class GraphqlValidator(Validator):
             refused = self._no_schema(endpoint, answer, posted)
             if not self.suggestions:
                 return refused
-            return await self._from_suggestions(finding, endpoint, refused, ask, control, read, posted)
+            return await self._from_suggestions(finding, endpoint, refused, ask, judge, control, read, posted)
 
         objects = [t for t in schema["types"] if isinstance(t, dict) and t.get("kind") == "OBJECT"
                    and not str(t.get("name")).startswith("__")]
         mutations = _fields(schema, (schema.get("mutationType") or {}).get("name") or "")
-        asked = await self._credential_fields(schema, lambda query: ask(query, method))
+        asked = await self._credential_fields(schema, lambda query: ask(query, method), judge)
         leaked, attack = asked.leaked, asked.attack or answer
         evidence = (f"{method} introspection returned {len(objects)} object types and "
                     f"{len(mutations)} mutations"

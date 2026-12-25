@@ -1,11 +1,13 @@
 """graphql leg with validators.graphql.suggestions on: names from "Did you mean" errors, the
 credential question asked with them, and every page that must stay unconfirmed (P04)."""
 import asyncio
+import base64
 import json
 import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import yaml
@@ -76,8 +78,12 @@ def queries(target):
 class SuggestionLegTests(unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
+        # The run waits out a 429 or 503; how long is not what these tests are about.
+        quick = mock.patch.object(global_throttle, "BACKOFF_BASE_SECONDS", 0.01)
+        quick.start()
+        self.addCleanup(quick.stop)
 
-    def run_leg(self, target, *, on=True, sends=30, mutating=False, ceiling=None, label="graphql"):
+    def run_leg(self, target, *, on=True, sends=30, mutating=False, ceiling=None, label="graphql", headers=None):
         gate = {"active_enabled": True, "allow_mutating_replay": mutating}
         if ceiling is not None:
             gate["mutating_ceiling_by_check"] = {"graphql": ceiling}
@@ -85,11 +91,13 @@ class SuggestionLegTests(unittest.TestCase):
         target.thread = threading.Thread(target=target.server.serve_forever, args=(0.02,), daemon=True)
         with target:
             self.ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config=gate)
+            if headers:
+                self.ctx.sessions.register("ann", "ann", headers, allowed_origins=[target.base])
             self.finding = Finding(vulnerability_class=label, confidence=0.4, severity="low", summary="s",
                                    evidence="e", suggested_test="t", basis="derived", finding_id="f")
             self.leg = GraphqlValidator(run_context=self.ctx, suggestions=on, max_suggestion_sends=sends)
             result = asyncio.run(self.leg.validate(
-                self.finding, HttpExchange(url=target.base + "/graphql", method="GET")))
+                self.finding, HttpExchange(url=target.base + "/graphql", method="GET", request_headers=headers or {})))
         for query in queries(target):
             self.assertTrue(document_is_query_only(query)[0], query)
         return result
@@ -127,6 +135,30 @@ class SuggestionLegTests(unittest.TestCase):
                 self.assertEqual(("not_confirmed", True), (result.status, result.observation), result.summary)
                 self.assertIn("users.passwordHash", result.summary)
                 self.assertIn("none returned a value", result.evidence)
+
+    def test_a_token_counts_only_when_it_is_another_accounts(self):
+        def schema(root, *records):
+            return {"Query": {root: ("User", list(records))}, "User": {"name": "x", "token": None, "password": None}}
+        mine, other = {"token": "tok-ann-81b2"}, {"token": "tok-bob-77c3"}
+        cases = ((schema("users", mine, other), True), (schema("me", mine), False), (schema("viewer", mine), False),
+                 (schema("users", mine), False), (schema("sessions", mine, other), False),
+                 (schema("me", {"password": "hunter2"}), True))
+        for types_, proved in cases:
+            for on, make in ((True, app), (False, open_app)):
+                with self.subTest(types_["Query"], suggestions=on):
+                    result = self.run_leg(make(types_), on=on)
+                    self.assertEqual("high" if proved else "" if on else "low", result.severity, result.summary)
+                    self.assertEqual(not proved, gc.OWN_TOKEN in result.evidence, result.evidence)
+                    self.assertNotIn("tok-", result.summary + result.evidence)
+
+    def test_a_value_the_request_carried_is_no_proof(self):
+        headers = {"Authorization": "Bearer hunter2-of-ann"}
+        for value, proved in (("hunter2-of-ann", False), ("hunter2-of-bob", True)):
+            for on, make in ((True, app), (False, open_app)):
+                with self.subTest(value, suggestions=on):
+                    result = self.run_leg(make(types(value)), on=on, headers=headers)
+                    self.assertEqual("high" if proved else "" if on else "low", result.severity, result.summary)
+                    self.assertEqual(not proved, gc.CARRIED in result.evidence)
 
     def test_a_placeholder_is_named_by_its_rule_on_both_paths(self):
         for value, high in (("[REDACTED]", False), ("hunter2", True)):
@@ -383,6 +415,33 @@ class CredentialValueTests(unittest.TestCase):
 
     def test_a_placeholder_beside_a_real_value_does_not_hide_it(self):
         self.assertEqual({"password"}, self.judge("[REDACTED]", "hunter2").proved)
+
+
+class OwnValueTests(unittest.TestCase):
+    def proved(self, root, name, *values, carried=()):
+        return bool(gc.judge(root, [{name: v} for v in values], (name,), gc.Carried(carried)).proved)
+
+    def test_which_fields_are_tokens(self):
+        for name in ("token", "accessToken", "refresh_token", "authToken", "resetToken", "apiKey", "api_key"):
+            self.assertFalse(self.proved("currentUser", name, "v-1a2b"), name)
+            self.assertTrue(self.proved("users", name, "v-1a2b", "v-3c4d"), name)
+        for name in ("password", "passwordHash", "otpSecret", "totp_secret", "privateKey", "clientSecret"):
+            self.assertTrue(self.proved("currentUser", name, "v-1a2b"), name)
+
+    def test_roots_about_the_caller(self):
+        for root in ("me", "getMe", "viewer", "currentUser", "currentuser", "mySessions", "sessions", "login",
+                     "apiKeys", "my_tokens"):
+            self.assertFalse(self.proved(root, "token", "v-1a2b", "v-3c4d"), root)
+        for root in ("users", "allUsers", "members", "myriadUsers", "customers", "monkeys"):
+            self.assertTrue(self.proved(root, "token", "v-1a2b", "v-3c4d"), root)
+
+    def test_what_the_request_carried(self):
+        for text in ("sid=v-1a2b3c4d; a=b", "Basic " + base64.b64encode(b"ann:v-1a2b3c4d").decode(),
+                     "http://t/graphql?k=v%2D1a2b3c4d", '{"password": "v-1a2b3c4d"}'):
+            self.assertFalse(self.proved("users", "password", "v-1a2b3c4d", carried=[text]), text)
+        self.assertTrue(self.proved("users", "password", "ann", carried=["Bearer xannx"]))
+        # The caller's own token beside another account's: the other one is the proof.
+        self.assertTrue(self.proved("users", "token", "v-1a2b", "v-3c4d", carried=["Bearer v-1a2b"]))
 
 
 class ReadingTests(unittest.TestCase):
