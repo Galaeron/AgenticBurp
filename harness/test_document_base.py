@@ -111,11 +111,51 @@ class DocumentBaseTests(unittest.TestCase):
                 self.assertEqual(document_base(body, page), base)
 
     def test_a_long_hostile_head_is_read_fast(self):
+        # One pass takes milliseconds; reading on from every opening takes minutes.
         import time
         began = time.monotonic()
-        document_base("<base " * 40_000, "http://a.test/")
-        document_base("<!--" * 50_000 + "<base", "http://a.test/")
-        self.assertLess(time.monotonic() - began, 5)
+        for text in ("<base x>" + "<!--" * 50_000, "<!--" * 50_000 + "<base", "<base " * 40_000, "<base>" * 40_000,
+                     "<base a='" * 30_000, "<base " + " " * 200_000, "<base a" + "= " * 100_000, "<script>" * 30_000,
+                     "<template>" * 20_000, "<template></template>" * 10_000, "<title " * 30_000):
+            self.assertEqual(document_base(text, "http://a.test/"), "http://a.test/")
+        self.assertLess(time.monotonic() - began, 15)
+
+    def test_a_base_that_is_text_is_no_element(self):
+        real, page = "<base href='/real/'>", "http://a.test/x"
+        for wrap in ("<script>{}</script>", "<STYLE type=a>{}</style >", "<template>{}</template>", "<title>{}</title>",
+                     "<template><template></template>{}</template>", "<textarea>{}</textarea>",
+                     "<script>'<!--' {}</script>", "<!-- <script> {} -->", "<title>a {}</titles></title>"):
+            with self.subTest(wrap):
+                self.assertEqual(document_base(wrap.format("<base href='/fake/'>") + real, page), "http://a.test/real/")
+                self.assertEqual(document_base(wrap.format("<base href='/fake/'>"), page), page)
+        for never_closed in ("<script>", "<!--", "<template>", "<base title='"):
+            self.assertEqual(document_base(never_closed + real, page), page)
+
+    def test_a_base_that_is_no_address_is_ignored(self):
+        for href in ("http://[bad", "//[::1", "http://[bad]/x/"):
+            self.assertEqual(document_base(f"<base href='{href}'>", "http://a.test/x"), "http://a.test/x")
+        self.assertEqual(document_base("<base data-href='/n/' title=\"href='/t/'\" HREF = /y/>", "http://a.test/x"),
+                         "http://a.test/y/")
+
+    def test_one_bad_link_does_not_end_the_others(self):
+        bad = ("<a href='http://[bad'>x</a><form method=post action='http://[bad'><input name=z></form>"
+               "<img src='//[bad?f=1'><script src='http://[bad/x.js'></script>")
+        from harness.api_surface_data import _extract_html_links
+        from harness.feature_workflow import extract_json_links
+        from harness.validators.recon_validator import ReconValidator
+        page, base = bad + _PAGE.format(head=""), "http://a.test/x/y"
+        self.assertEqual(extract_links(page, base), ["http://a.test/x/people"])
+        self.assertIn("http://a.test/x/save", [f.action for f in extract_forms(page, base)])
+        self.assertEqual(_extract_html_links(page, base), ["http://a.test/x/people", "http://a.test/x/save"])
+        self.assertIn("http://a.test/x/people", ReconValidator()._extract_links_from_html(
+            page.replace("http://[bad", "//[bad"), base))
+        self.assertEqual(extract_json_links('{"url": "http://[bad/", "href": "/ok"}', base), ["http://a.test/ok"])
+        for head in ("", "<base href='http://[bad'>"):
+            crawl = CrawlTests()
+            pages = crawl._pages("/deep/start", "/deep/")
+            pages["/deep/start"] = f"<html><head>{head}</head>" + page
+            result = crawl.crawl(_site(pages), "/deep/start")
+            crawl._expect(result, "/deep/")
 
     def test_the_form_reader_uses_it(self):
         body = _PAGE.format(head="<base href='/b/'>")

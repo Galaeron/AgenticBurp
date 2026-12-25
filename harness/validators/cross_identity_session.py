@@ -23,6 +23,14 @@ _ABOUT_LOGIN = re.compile(r"expired|(?:session|token|credential)s?\b.{0,40}\b(?:
                           r"\b(?:log|sign)[ -]?(?:in|on)\b|log ?in required|not logged in|unauthenticated", re.I)
 
 
+# What an answer can say only of an account it knows. "Forbidden", "access denied" and "you do
+# not have permission" are said to strangers too.
+_ABOUT_ACCOUNT = re.compile(r"\b(?:another|different|other) (?:user|customer|account|owner|tenant|member|person)\b|"
+                            r"\b(?:not|only) (?:the|its|an?) owner\b|"
+                            r"\byour (?:role|account|plan|group|team|subscription)\b|"
+                            r"\binsufficient[ _](?:role|scope|privileges?)\b", re.I)
+
+
 def _speaks_of_login(probe: Any) -> bool:
     return (probe.status in (401, 407) or bool(login_redirect(probe.status, getattr(probe, "headers", None)))
             or bool(_ABOUT_LOGIN.search(visible_text(probe.body)[:2000])))
@@ -30,10 +38,14 @@ def _speaks_of_login(probe: Any) -> bool:
 
 async def _recognised(leg: Any, url: str, ident: dict, refused: Any, anon: Any) -> bool:
     """Whether the refusal itself shows that the application knew the identity: another status
-    than the anonymous answer, or words of its own that a second read repeats. A clock, a
+    than the anonymous answer, or words of its own that a second read repeats. With no
+    anonymous answer (`anon` None: a write is never sent without a login) only words about the
+    account count. A clock, a
     request id and the identity's own name, echoed, are no such words."""
     if _speaks_of_login(refused):
         return False
+    if anon is None:
+        return bool(_ABOUT_ACCOUNT.search(_said(refused.body)))
     if refused.status != anon.status:
         return True
     own = _own_words(refused, anon, ident)
@@ -118,7 +130,7 @@ async def refusal_doubt(leg: Any, url: str, ident: dict, refused: Any, anon: Any
     """Why `refused` is no evidence that access control held, or "" when it counts."""
     if await _recognised(leg, url, ident, refused, anon):
         return ""
-    alone = f"{ident.get('name')!r} was refused like a request without a login (HTTP {refused.status})"
+    alone = f"{ident.get('name')!r} was refused as a request without a login may be (HTTP {refused.status})"
     for address, seen in _own_reads(leg, url, ident)[:1]:
         try:
             why = await _still_works(leg, address, seen, ident)

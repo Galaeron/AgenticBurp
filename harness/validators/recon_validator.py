@@ -655,7 +655,7 @@ class ReconValidator(Validator):
     
     def _extract_links_from_html(self, html: str, base_url: str) -> list[str]:
         """Extract links from HTML content."""
-        from harness.document_base import document_base
+        from harness.document_base import document_base, resolve
         links = []
         base_url = document_base(html, base_url)
 
@@ -671,8 +671,7 @@ class ReconValidator(Validator):
                 url = match.group(1)
                 # Resolve relative URLs
                 if not url.startswith(('http://', 'https://', 'javascript:', 'mailto:', '#')):
-                    full_url = urljoin(base_url, url)
-                    links.append(full_url)
+                    links += filter(None, [resolve(base_url, url)])
         
         return list(set(links))  # Deduplicate
     

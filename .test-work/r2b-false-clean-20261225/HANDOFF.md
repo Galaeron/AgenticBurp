@@ -13,13 +13,13 @@ Branch `claude/r2b-false-clean`, from `d0cd21c2` with `b010105` (clean-twin app)
 | Rate limit | 429 counts as a status or next to `status`, `code`, `error`, `HTTP`; digits inside a token do not. |
 | Agent families | A full family fits the prompt limits. A prompt cut to the context window briefs every member (equal shares); a section left out no longer takes the next member's heading with it. |
 | Model replies | Each finding and component is validated alone. The summary names what was left out, without quoting it; the run is marked degraded. A reply with no valid finding is a failure that says the model answered in the wrong form. |
-| Cross-identity | A refusal counts once the other session is shown to work: it differs from the anonymous answer in its status or in stable words, or one page of the identity's own still opens for it and not without it. Else inconclusive, with the advice to declare a session probe. |
+| Cross-identity | A refusal counts once the other session is shown to work: it differs from the anonymous answer in its status or in stable words, or one page of the identity's own still opens for it and not without it. Else inconclusive, with the advice to declare a session probe. A refused write (401 or 403) needs the same read, after the restore check, unless its words name the account's role or another owner; no anonymous write is sent. |
 | Header injection | Sent as the captured identity. A probe that ends at the login, a 401/403 or a limiter is no negative. The named parameter is among the five tested. |
 | Reflected XSS | The named query parameter is loaded first with every payload; without a name each gets a turn. A cut list or an input outside the query is reported as such. |
 | Injection inputs (nine checks) | Nested JSON values, GraphQL variables, multipart text fields. Left out and named: arguments inside a GraphQL document, XML and binary bodies, inputs past the limits (depth 8, 200 inputs). |
 | Race, TOCTOU | A dispatched burst uses the HTTP/2 single-packet send where the target speaks it. |
 | Request smuggling | With `raw_wire` on: confirms only when a well-formed POST of the same bytes, in the same order, does not show the change; a bare 404 must also follow four probes of four. Off: the same probes as before. |
-| Crawler, form reader, page mining, recon | Relative links resolve against `<base href>` and the address a redirect ended at. |
+| Crawler, form reader, page mining, recon | Relative links resolve against `<base href>` and the address a redirect ended at. A base inside a comment, script, style, template, textarea or title is text; one malformed link is left out and the others are kept. |
 
 New modules: `document_base`, `validators/request_inputs`, `validators/probe_refusal`,
 `validators/cross_identity_session`. New fixtures: `testing_fixtures/dispatch.py` (one finding through the real
@@ -59,7 +59,6 @@ hold the digits 429.
 
 - An application that answers strangers and known accounts alike, with no session probe and no captured page of the
   identity, gives no held control.
-- A 403 to the other identity's write still counts as held; only a 401 needs the proof.
 - Per-parameter coverage cases still address top-level JSON keys only; nested inputs are covered by the
   request-level check.
 - A multipart request with a file sends the file again with every probe.
@@ -90,6 +89,9 @@ Linux, Python 3.13.18, Chromium present, 4 CPUs, on the merge with `a81795de` (`
   covered by a second guard (`access_shown`) that refuses the same answers.
 - The `*` handling was tried against sqlmap 1.10.12 on a loopback page: without it the named parameter got no
   request, with it all of them.
+
+After the review, on top of `0e5d98a`: the link-base reader and the refused write above, with the modules that use them,
+`ruff`, `mypy` and the import rules; no second full run.
 
 Not tested: Windows, a live target, a real model, HTTP/2 over TLS.
 

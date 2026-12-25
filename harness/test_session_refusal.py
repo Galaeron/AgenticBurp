@@ -104,6 +104,21 @@ class SessionRefusalTests(DispatchCase, unittest.TestCase):
         self.shop(order=lambda: (403, _JSON, '{"error": "this order belongs to another customer"}'))
         self.assertEqual(self.check(), self.HELD)
 
+    def test_a_refused_write_needs_the_same_proof(self):
+        for words, how, wanted in (("Forbidden", {}, self.OPEN), ("Forbidden", {"probe": "/me"}, self.HELD),
+                                   ("Forbidden", {"own_capture": True}, self.HELD),
+                                   ("this order belongs to another customer", {}, self.HELD)):
+            with self.subTest(words, **how):
+                self.shop(order=lambda w=words: (403, _JSON, json.dumps({"error": w})))
+                got = self.check(**how, method="PATCH", body='{"address": "1 New Road"}',
+                                 settings={"mutating_ceiling_by_check": {"cross_identity": 2}})
+                self.assertEqual(got, wanted, self.report.summary + self.report.evidence)
+                # The owner's reads that show the object unchanged come before the control read.
+                last_owner = max(i for i, (_p, who) in enumerate(self.asked) if who == "Bearer alice")
+                self.assertTrue(all(i > last_owner for i, (p, _w) in enumerate(self.asked) if p == "/me"))
+                self.assertNotIn("", [who for (m, p, _b), (_p, who) in zip(self.app.sent, self.asked, strict=True)
+                                      if m == "PATCH"])
+
     def test_a_real_crossing_is_still_found(self):
         self.shop(order=lambda: (200, _JSON, _ORDER))
         self.assertIn(self.check()[0], ("supported", "confirmed"))

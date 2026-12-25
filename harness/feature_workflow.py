@@ -37,7 +37,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlencode, urlunsplit
 
 from harness import destructive_urls
-from harness.document_base import document_base
+from harness.document_base import document_base, resolve
 from harness.models import HttpExchange
 
 log = logging.getLogger("harness.feature_workflow")
@@ -242,7 +242,7 @@ class _FormParser(HTMLParser):
         if tag == "form":
             method = (a.get("method") or "GET").upper()
             # A form without an action goes to the page itself, whatever its <base>.
-            action = urljoin(self.link_base, a["action"]) if a.get("action") else self.base_url
+            action = resolve(self.link_base, a["action"]) if a.get("action") else self.base_url
             self._cur = FormAction(method=method, action=action,
                                    enctype=a.get("enctype") or "application/x-www-form-urlencoded")
             self._submitter_captured = False
@@ -293,7 +293,7 @@ class _FormParser(HTMLParser):
         elif tag == "a":
             href = a.get("href") or ""
             if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
-                self.links.append(urljoin(self.link_base, href))
+                self.links += filter(None, [resolve(self.link_base, href)])
 
     def handle_data(self, data):
         # A textarea's text is its current value (form templates). A browser drops
@@ -369,7 +369,7 @@ def extract_json_links(body: str, base_url: str) -> list[str]:
         if isinstance(o, dict):
             for k, v in o.items():
                 if isinstance(v, str) and k.lower() in _JSON_LINK_KEYS and ("/" in v):
-                    out.append(urljoin(base_url, v))
+                    out.extend(filter(None, [resolve(base_url, v)]))
                 elif isinstance(v, (dict, list)):
                     _walk(v)
         elif isinstance(o, list):
