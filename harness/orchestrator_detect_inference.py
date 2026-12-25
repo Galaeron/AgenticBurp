@@ -373,7 +373,7 @@ class DetectInferenceMixin(DetectHost):
         # this run's own reuse record would replay the missing agents for another run.
         if key.enabled and not any(
                 getattr(o, "status", "") == "failed" for o in stage_outcomes) and not any(
-                report.raw_error for report in reports) and not any(
+                report.raw_error or report.dropped_items for report in reports) and not any(
                 (o.reason or "").startswith(("already analysed", KNOWN_NEGATIVE_REASON))
                 for o in agent_skips):
             # Only the pre-proof half is stored (put_hypothesis refuses anything proof-shaped).

@@ -12,6 +12,7 @@ import asyncio
 import time as _time
 
 from harness import cache, chaining, coordinator, scope_discovery, store, telemetry
+from harness.agents.base_agent import AgentReplySchemaError
 from harness.circuit_breaker import ollama_breaker_for
 from harness.models import AgentReport, AnalysisResponse
 from harness.orchestrator_detect_stages import (
@@ -202,8 +203,15 @@ class DetectFindingsMixin(DetectHost):
         model_failures = [r for r in model_reports if r.raw_error]
         all_agents_failed = bool(model_reports) and len(model_failures) == len(model_reports)
         partial_inference = bool(model_failures) and not all_agents_failed
+        dropped = [f"{r.agent}: {item}" for r in reports for item in r.dropped_items]
         summary_parts = []
-        if all_agents_failed:
+        if all_agents_failed and all((r.raw_error or "").startswith(AgentReplySchemaError.__name__)
+                                     for r in model_failures):
+            summary_parts.append(
+                f"WARNING: all {len(model_reports)} LLM agent(s) failed -- results below are from "
+                "deterministic checks only, NOT model analysis. The model answered, but not in the "
+                "form asked for; a different model may do better.")
+        elif all_agents_failed:
             summary_parts.append(
                 f"WARNING: all {len(model_reports)} LLM agent(s) failed -- results below are from "
                 "deterministic checks only, NOT model analysis. Check that Ollama is running "
@@ -213,6 +221,11 @@ class DetectFindingsMixin(DetectHost):
                 f"WARNING: {len(model_failures)} of {len(model_reports)} LLM agent(s) failed "
                 f"({', '.join(r.agent for r in model_failures)}) -- results below are incomplete; "
                 "an absent finding from a failed agent is not a clean miss.")
+        if dropped:
+            shown = "; ".join(dropped[:10]) + (f"; and {len(dropped) - 10} more" if len(dropped) > 10 else "")
+            summary_parts.append(
+                f"WARNING: {len(dropped)} malformed item(s) of the model's replies were left out ({shown}); "
+                "the other items were kept.")
         if args.from_discovery:
             summary_parts.append(f"[Autonomous discovery] {exchange.analyst_note}.")
         summary_parts.append(f"Dispatched: {', '.join(inf.dispatch) or 'none'} ({inf.reason}).")
@@ -300,9 +313,10 @@ class DetectFindingsMixin(DetectHost):
         # distinguishable from a healthy clean one.
         circuit_open = ollama_breaker_for(run_context).is_open
         # `degraded` is the OR of every health signal: an open breaker (agent calls may
-        # have short-circuited without reaching the model), any model agent failing, or a
-        # failed stage. Findings are never dropped for it; it only adds a flag.
+        # have short-circuited without reaching the model), any model agent failing, a
+        # model reply with malformed items, or a failed stage. Findings are never dropped for it; it only adds a flag.
         degraded = (circuit_open or bool(summ.model_failures)
+                    or any(r.dropped_items for r in inf.reports)
                     or any(o.status == "failed" for o in inf.stage_outcomes))
         return AnalysisResponse(
             engagement_id=ctx.engagement_partition,

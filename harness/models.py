@@ -286,6 +286,9 @@ class AgentReport(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     components: list[ComponentCandidate] = Field(default_factory=list)
     raw_error: Optional[str] = None
+    # Items of the model's reply that did not validate and were left out, one line each
+    # (which item, which field, what was wrong; never the model's text). The rest stands.
+    dropped_items: list[str] = Field(default_factory=list)
     # Short hash of the exact system prompt used for this run (see
     # base_agent._prompt_version) -- lets a stored finding be traced back
     # to precisely which prompt version produced it, without hand-
