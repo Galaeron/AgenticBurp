@@ -25,6 +25,7 @@ harness.cancel_guard
 harness.categories
 harness.config_*
 harness.control_outcome
+harness.coverage_status
 harness.destructive_urls
 harness.document_base
 harness.coverage_manifest
@@ -90,7 +91,9 @@ harness.guardrails
 harness.intermediary_block
 harness.body_similarity
 harness.access_shown
+harness.issues_mechanism
 harness.mechanism_labels
+harness.placeholder_values
 harness.js_call_parser
 harness.policy_refusal
 harness.source_maps
@@ -259,6 +262,7 @@ harness.severity_calibration
 [surface]
 # The HTTP server, its routes and its published contract.
 harness.api_contract
+harness.host_wipe
 harness.server*
 
 [tooling]

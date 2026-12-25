@@ -901,6 +901,36 @@ def _run_history(issue: Issue) -> dict:
     return {"run_history": history} if history else {}
 
 
+def _missing_artifacts(has_proof: bool) -> list[str]:
+    """Honest artifact accounting: findings persist references, not raw
+    request/response bytes, so the export says what is and is NOT resolvable."""
+    return ([] if has_proof else ["no structured proof attempt is linked to this issue"]) + [
+        "raw captured request/response bytes are not stored with the finding; "
+        "replay from the linked proof/exchange artifacts"]
+
+
+def _severity_fields(issue: Issue, proofs_by_case: dict) -> dict:
+    """Severity and confidence, of the proven members only when there is one, and the
+    higher claims of the others."""
+    deciding = issue.deciding_members(proofs_by_case)
+    return {"severity": _strongest_severity(deciding), "confidence": round(_highest_confidence(deciding), 3),
+            "unconfirmed_claims": [
+                {"member_id": m.get("finding_id") or m.get("fingerprint") or "", "url": redact_url(m.get("url", "")),
+                 "severity": m.get("severity") or "info", "confidence": round(float(m.get("confidence") or 0.0), 3)}
+                for m in issue.unproven_claims(proofs_by_case)]}
+
+
+def _title(issue: Issue) -> str:
+    return (f"{issue.vulnerability_class} on {redact_url(issue.host)}{issue.endpoint_family or '/'}"
+            + (f" [{issue.affected_input}]" if issue.affected_input else "")
+            + (f" ({issue.flaw})" if issue.flaw else ""))
+
+
+def _claims_limitation(claims: list[dict]) -> list[str]:
+    return [f"{len(claims)} unproven observation(s) of this issue claim a higher severity (up to "
+            f"{_strongest_severity(claims)}); that claim is not confirmed and does not set the severity."] if claims else []
+
+
 def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     """A redacted, shareable export of one issue: enough to understand and
     reproduce the bug without any embedded secret. `proofs_by_case` maps a case id
@@ -908,7 +938,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     exact proof id and the full attempt history is preserved."""
     proofs_by_case = proofs_by_case or {}
     best = issue.best_member
-    deciding, claims = issue.deciding_members(proofs_by_case), issue.unproven_claims(proofs_by_case)
+    severity = _severity_fields(issue, proofs_by_case)
     aliases = _principal_aliases(issue)
     proof_refs = _proof_references(issue, proofs_by_case)
     has_proof = any(r.get("proof_id") and r.get("availability") != "unavailable" for r in proof_refs)
@@ -921,29 +951,14 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     boundary_word = "read" if issue.authorization_boundary == "read" else "state-changing"
     first_alias = next(iter(aliases), None)
 
-    # Honest artifact accounting: findings persist references, not raw
-    # request/response bytes, so the export says what is and is NOT resolvable.
-    missing_artifacts = []
-    if not has_proof:
-        missing_artifacts.append("no structured proof attempt is linked to this issue")
-    missing_artifacts.append("raw captured request/response bytes are not stored with the finding; "
-                             "replay from the linked proof/exchange artifacts")
-
     return security.sanitize_data({
         "issue_id": issue.issue_id,
         "version": issue.version,
         **({"previous_issue_id": issue.previous_id, "proven_flaw": issue.flaw} if issue.previous_id else {}),
-        "title": f"{issue.vulnerability_class} on {redact_url(issue.host)}{issue.endpoint_family or '/'}"
-                 + (f" [{issue.affected_input}]" if issue.affected_input else "")
-                 + (f" ({issue.flaw})" if issue.flaw else ""),
+        "title": _title(issue),
         "vulnerability_class": issue.vulnerability_class,
         **cwe_ids.cwe_fields(issue.vulnerability_class, best),   # by class, else its proof
-        # Of the proven members only, when there is one.
-        "severity": _strongest_severity(deciding),
-        "confidence": round(_highest_confidence(deciding), 3),
-        "unconfirmed_claims": [{"member_id": m.get("finding_id") or m.get("fingerprint") or "",
-                                "url": redact_url(m.get("url", "")), "severity": m.get("severity") or "info",
-                                "confidence": round(float(m.get("confidence") or 0.0), 3)} for m in claims],
+        **severity,
         "confirmed": confirmed,
         # "confirmed" | "tool_reported" | "candidate" (see evidence_state).
         "evidence_state": state,
@@ -999,11 +1014,8 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
             "route_status": _route_status(issue, proofs_by_case)} if policy is not None else {}),
         "captured_auth_contexts": sorted({member.get("captured_principal_id") for member in issue.members
                                           if member.get("captured_principal_id")}),
-        "artifacts": {"replayable": has_proof, "missing": missing_artifacts},
-        "limitations": _limitations(issue, state) + (
-            [f"{len(claims)} unproven observation(s) of this issue claim a higher severity (up to "
-             f"{_strongest_severity(claims)}); that claim is not confirmed and does not set the severity."]
-            if claims else []),
+        "artifacts": {"replayable": has_proof, "missing": _missing_artifacts(has_proof)},
+        "limitations": _limitations(issue, state) + _claims_limitation(severity["unconfirmed_claims"]),
         "retest": (
             f"Re-run the same {issue.method or 'captured'} request on a patched build; "
             f"a fix means the {boundary_word} attempt no longer succeeds. This retest "

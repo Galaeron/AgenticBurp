@@ -64,6 +64,13 @@ class SentToAModelTests(unittest.TestCase):
         self.assertNotIn(SECRET, body)
         self.assertIn("after the body", security.sanitize_text(body + "\n\nafter the body"))
 
+    def test_a_model_is_not_told_that_a_value_looked_like_a_placeholder(self):
+        view, sent = self._sent(request_body=json.dumps({"password": "password"}))
+        self.assertEqual(json.loads(view.request_body), {"password": security.SECRET_VALUE_PLACEHOLDER})
+        stored = security.redact_secrets_in_body(json.dumps({"password": "password"}))
+        self.assertIn(security.SECRET_STAND_IN, stored)                    # evidence keeps it
+        self.assertNotIn("placeholder value", json.dumps(security.sanitize_for_inference("s", stored)))
+
     def test_a_captured_identity_does_not_change_with_a_page_token(self):
         from harness.store_layout import captured_principal_id
         ids = {captured_principal_id(HttpExchange(url="https://x.example/", method="GET", request_headers={

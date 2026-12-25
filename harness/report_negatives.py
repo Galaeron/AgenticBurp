@@ -37,6 +37,20 @@ def within_scope(coverage: list[dict], urls: set[str]) -> list[dict]:
                         for side in ("tested", "not_tested") if side in cell}} for cell in coverage]
 
 
+def _clean_legs(cell: dict) -> list[dict]:
+    """The clean inputs of a coverage cell; the host as a whole when a clean cell names none."""
+    evidence = cell.get("evidence") or {}
+    return cell.get("tested") or ([{"target": "the host", "detail": evidence.get("summary"),
+                                    "validation_run_id": evidence.get("validation_run_id", "?")}]
+                                  if cell["status"] == "tested_clean" else [])
+
+
+def _newest_by_validator(proofs) -> list[dict]:
+    """Each validator's newest attempt: an older negative never outlives a later result."""
+    return list({p.get("validator") or "": p
+                 for p in sorted(proofs, key=lambda p: p.get("created_at") or 0)}.values())
+
+
 def tested_clean_entries(findings: list[dict], proofs_by_case: dict | None = None,
                          coverage: list[dict] | None = None) -> list[dict]:
     """The precise negatives, one dict per (class, target, tested_with):
@@ -47,10 +61,7 @@ def tested_clean_entries(findings: list[dict], proofs_by_case: dict | None = Non
         case_id = finding.get("case_id") or ""
         if finding.get("confirmed"):
             continue
-        newest = {p.get("validator") or "": p for p in sorted(
-            (proofs_by_case or {}).get(case_id, ()) if case_id else (),
-            key=lambda p: p.get("created_at") or 0)}
-        for proof in newest.values():
+        for proof in _newest_by_validator((proofs_by_case or {}).get(case_id, ()) if case_id else ()):
             if proof.get("verdict") != CONTROLLED_NEGATIVE:
                 continue
             target = " ".join(p for p in ((finding.get("method") or "").upper(),
@@ -66,11 +77,7 @@ def tested_clean_entries(findings: list[dict], proofs_by_case: dict | None = Non
     for cell in coverage or ():
         if cell.get("status") not in ("tested_clean", "partly_tested"):
             continue
-        evidence = cell.get("evidence") or {}
-        legs = cell.get("tested") or ([{"target": "the host", "detail": evidence.get("summary"),
-                                        "validation_run_id": evidence.get("validation_run_id", "?")}]
-                                      if cell["status"] == "tested_clean" else [])
-        for leg in legs:
+        for leg in _clean_legs(cell):
             target = _leg_target(leg)
             key = (cell.get("category") or "", target, "coverage validation run")
             if key in seen:

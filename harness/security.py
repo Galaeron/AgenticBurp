@@ -632,18 +632,25 @@ def sanitized_exchange(exchange):
             "url": redact_secrets_in_url(exchange.url),
             "request_headers": redact_headers(exchange.request_headers),
             "response_headers": redact_headers(exchange.response_headers),
-            "request_body": sanitize_text(exchange.request_body),
-            "response_body": sanitize_text(exchange.response_body),
-            "analyst_note": sanitize_text(exchange.analyst_note),
+            "request_body": _for_model(exchange.request_body),
+            "response_body": _for_model(exchange.response_body),
+            "analyst_note": _for_model(exchange.analyst_note),
         }
     fields = cached_exchange_view("sanitized_exchange", exchange, build)
     return exchange.model_copy(update={k: (dict(v) if isinstance(v, dict) else v)
                                        for k, v in fields.items()})
 
 
+def _for_model(text):
+    """sanitize_text for a prompt: a model is not told that a withheld value looked like a
+    placeholder ("password" is one, and a weak real password)."""
+    clean = sanitize_text(text)
+    return clean.replace(SECRET_STAND_IN, SECRET_VALUE_PLACEHOLDER) if isinstance(clean, str) else clean
+
+
 def sanitize_for_inference(system_prompt, user_prompt):
     """Final provider boundary; same policy for local and opt-in cloud roles."""
-    return sanitize_text(system_prompt), sanitize_text(user_prompt)
+    return _for_model(system_prompt), _for_model(user_prompt)
 
 
 def safe_error_summary(error):
