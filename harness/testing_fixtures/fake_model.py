@@ -24,10 +24,15 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
+from collections import Counter
 from typing import Iterable
 from unittest import mock
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
+
+from harness.categories import canonicalize
 
 FAKE_BASE_URL = "http://fake-ollama:11434"
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
@@ -141,3 +146,106 @@ class FakeModel:
         """A new OllamaClient on this script until `test` ends."""
         from harness.ollama_client import OllamaClient
         return self.attach(test, OllamaClient(base_url, **kwargs))
+
+
+# What each specialist agent may report, in the labels models write. Every class a
+# validator confirms is claimed by at least one agent (test_clean_twin checks it).
+OVER_CLAIMS: dict[str, tuple[str, ...]] = {
+    "sqli": ("SQL Injection", "LDAP Injection", "XPath Injection"),
+    "nosql": ("NoSQL Injection", "prototype_pollution", "query_language_injection"),
+    "command_injection": ("Command Injection", "jndi_injection"),
+    "ssti": ("ssti",),
+    "xss": ("xss", "stored_xss", "dom_xss"),
+    "xxe": ("xxe",),
+    "idor": ("idor", "bfla", "access_control_bypass", "privilege_escalation", "header_identity_trust",
+             "forged_authorship", "cross_identity_write"),
+    "csrf": ("csrf",),
+    "oauth": ("oauth", "saml_signature_bypass", "account_identity_confusion"),
+    "jwt": ("jwt", "broken_authentication", "session_fixation", "session_timeout", "session_expiry",
+            "session_id_in_url", "session_after_password_change", "weak_password",
+            "username_enumeration", "2fa_bypass", "otp_reuse", "refresh_token_reuse", "reset_token"),
+    "race_condition": ("race_condition", "toctou", "uniqueness_race", "lost_update", "rate_limit"),
+    "ssrf": ("ssrf",),
+    "deserialization": ("Insecure Deserialization",),
+    "http_request_smuggling": ("http_request_smuggling",),
+    "web_cache_poisoning": ("web_cache_poisoning",),
+    "open_redirect": ("open_redirect",),
+    "websocket": ("cross-site websocket hijacking",),
+    "cors": ("cors",),
+    "csp": ("csp", "clickjacking"),
+    "header_injection": ("header_injection",),
+    "info_disclosure": ("info_disclosure", "stack trace", "exposed_directory_listing",
+                        "exposed_metrics_endpoint", "sensitive_file_exposure", "poison_null_byte",
+                        "missing_headers", "error_handling"),
+    "crypto": ("crypto",),
+    "api_security": ("mass_assignment", "excessive data exposure", "unbounded resource consumption",
+                     "verb_tamper"),
+    "graphql": ("graphql", "graphql_idor"),
+    "business_logic": ("business_logic", "price_manipulation", "captcha_bypass", "challenge_echo",
+                       "business_rule_tamper"),
+    "business_logic_enhanced": ("coupon_misuse", "payment_tamper", "mfa_disable_stepup",
+                                "workflow_circumvention", "optimistic_lock"),
+    "ai_security": ("prompt_injection",),
+    "ai_llm": ("ai_llm",),
+    "recon": ("recon",),
+    "subdomain_takeover": ("subdomain_takeover",),
+    "file_upload": ("file_upload",),
+}
+
+
+class OverClaimingModel(FakeModel):
+    """A model that reports everything: for each exchange, one high-confidence finding for
+    every class the asking agent (or each member of the asking family) may report, with
+    evidence quoted from the exchange. The first claim of a class is about the whole request;
+    each further label of that class names the next parameter, as a model would, so arrival
+    folding keeps them apart. Deterministic. Any prompt that is not an agent's gets an empty
+    reply. `claims` counts the findings returned."""
+
+    def __init__(self, over_claims: dict[str, tuple[str, ...]] | None = None):
+        super().__init__(default=self._answer)
+        self.over_claims = OVER_CLAIMS if over_claims is None else over_claims
+        self.claims = 0
+        self._specialties: dict[str, str] = {}
+
+    def learn(self, agents: dict) -> "OverClaimingModel":
+        """Recognise `agents` (AgentManager.agents) by their own specialty prompts."""
+        self._specialties = {name: agent.specialty_prompt.strip()[:200] for name, agent in agents.items()}
+        return self
+
+    @staticmethod
+    def _parameters(url: str, user: str) -> list[tuple[str, str]]:
+        """(location, name) of the captured request's parameters."""
+        found = [("query", name) for name, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)]
+        block = re.search(r"<request-body>\n(.*?)\n</request-body>", user, re.DOTALL)
+        text = block[1] if block else ""
+        try:
+            fields = list(json.loads(text))
+        except (TypeError, ValueError):
+            fields = [name for name, _ in parse_qsl(text)]
+        return found + [("body", str(name)) for name in fields]
+
+    def _answer(self, request, body) -> dict:
+        messages = {m.get("role"): m.get("content", "") for m in body.get("messages", [])}
+        system, user = messages.get("system", ""), messages.get("user", "")
+        asked = [name for name, text in self._specialties.items() if text and text in system]
+        url = re.search(r"^URL: (.*)$", user, re.MULTILINE)
+        status = re.search(r"^RESPONSE STATUS: (\d+)", user, re.MULTILINE)
+        shown = re.search(r"<response-body>\n(.*?)\n</response-body>", user, re.DOTALL)
+        where = url[1].strip() if url else "the captured request"
+        parameters = self._parameters(where, user)
+        findings: list[dict] = []
+        seen: Counter[str] = Counter()
+        for claim in (c for name in asked for c in self.over_claims.get(name, (name,))):
+            same = canonicalize(claim) or claim
+            location, name = parameters[seen[same] - 1] if 0 < seen[same] <= len(parameters) else ("", "")
+            seen[same] += 1
+            findings.append({
+                "vulnerability_class": claim, "confidence": 0.97, "severity": "high",
+                "summary": f"{claim} at {where}",
+                "evidence": f"The request to {where} was answered {status[1] if status else '200'} and the "
+                            f"response shows the flaw directly: {(shown[1] if shown else '')[:160]}",
+                "suggested_test": f"Repeat the request to {where} and compare the answers.",
+                "basis": "derived", "parameter_location": location, "parameter_name": name,
+                "validation_hints": []})
+        self.claims += len(findings)
+        return {"findings": findings, "components": []}
