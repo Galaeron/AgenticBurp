@@ -443,7 +443,12 @@ concurrency:
 issue's validator again on its recorded request. Stored requests hold no credentials, so give
 the live session of the user the issue was found as with `--session-headers FILE` (one
 `Name: value` per line). A field that no session has a value for is named in the answer,
-which is then "could not test", never "fixed".
+which is then "could not test", never "fixed". When the issue needed a session, one request
+first checks that the session still works (`session_check` and `session_check_requests` in the
+answer): a refused session or a login page gives "could not test: the session no longer works".
+Set `transport.session_probe.path` to a page only a logged-in user gets. Without it the recorded
+address itself is read, and a 403 there, or a recorded write, cannot tell a fixed issue from an
+ended session: the answer is then "could not test" too.
 
 The Burp extension waits up to 1800 s for one analysis (raised from 600 s so a
 slow serial dispatch does not time out mid-run); change it in the panel's "Analysis
@@ -665,7 +670,9 @@ tab only), and use:
   `runs.output_dir` (the newest 300 files, including runs of earlier server
   processes), with status, target, profile, start and end time, duration,
   requests and counts (finding records, unproven records, confirmed issues as
-  the run recorded them). `done` is green only when the model review took place; a run
+  the run recorded them). `done` is green only when the model review took place, and amber
+  when only a limit you set ended it ("reviewed 200 of 412: the limit
+  engagement.capture_review_limit was reached"); a run
   that is `incomplete` or `error` says how many exchanges or agents were not reviewed and
   why, and its count of findings is marked. When the server stops answering, a banner
   gives the time of the last answer and running runs read "was running at"; after a

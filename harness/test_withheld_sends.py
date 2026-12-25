@@ -385,7 +385,8 @@ class FillTests(unittest.TestCase):
 
     def test_a_line_splits_at_its_first_separator(self):
         live = {"Cookie": "csrf_token=v 1"}
-        for body, sent in ((f"csrf_token={SECRET}", "csrf_token=v%201"), (f"  csrf_token :\t{SECRET}", "  csrf_token :\tv 1"),
+        for body, sent in ((f"csrf_token={SECRET}", "csrf_token=v%201"), (f"csrf_token=a:{SECRET}", "csrf_token=v%201"),
+                           (f"  csrf_token :\t{SECRET}", "  csrf_token :\tv 1"),
                            (f"a=1&csrf-token = {SECRET}\nx", "a=1&csrf-token = v%201\nx")):
             self.assertEqual(withheld_values.fill("http://t.invalid/", {}, body, live).body, sent)
         for body in (f"={SECRET}", f" : {SECRET}", SECRET, f"csrf_token{SECRET}=x"):

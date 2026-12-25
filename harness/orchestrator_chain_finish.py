@@ -511,8 +511,7 @@ class ChainFinishMixin:
         self._finish_model_errors(disc, args.run_context)
 
         health = await self._finish_health(disc, fin.coverage)
-        # In a worker: the server answers other requests while a large result is put together.
-        return await asyncio.to_thread(
+        return await asyncio.to_thread(   # the server answers others while a large result is put together
             self._finish_result, args, disc, legs, wl, rounds_out, cov, health=health, chains=fin.chains,
             coverage=fin.coverage, final_report=fin._final_report,
             server_errors=server_errors.report, projection=_experiment_projection,

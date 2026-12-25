@@ -1,10 +1,12 @@
 # R4: run states, the run page, the Burp plane's sends, retests — handoff (2026-12-25)
 
-Branch `claude/r4-honest-status`, from `2ee3f959`, with `claude/tender-darwin-8xspa9` at `632ddd83` merged.
+Branch `claude/r4-honest-status`, from `2ee3f959`, with `claude/tender-darwin-8xspa9` at `6695c696` merged.
 
 ## What the code does now
-1. A run is `done` only when the model reviewed every exchange; `incomplete` (new terminal status) when part
-   was not reviewed, `error` when nothing was. `harness/review_outcome.py` counts exchanges, agents and
+1. A run is `done` only when the model reviewed every exchange, or when only a limit the operator set stopped the
+   review: the block is then `limited`, drawn amber, with "reviewed N of M: the limit <setting> was reached" and
+   the machine-readable `limits`. `incomplete` (new terminal status) when part was not reviewed for any other
+   reason or nothing was before a limit, `error` when the review failed for every exchange. `harness/review_outcome.py` counts exchanges, agents and
    probes and keeps the reason and first error. The job, run list, manifest, handoff, `/report`, SARIF, page
    and Burp panels read that one block. A capture whose review failed is not journaled.
 2. The page shows a lost connection and the time of the last answer; running runs then read "was running
@@ -22,12 +24,25 @@ Branch `claude/r4-honest-status`, from `2ee3f959`, with `claude/tender-darwin-8x
 9. `harness/withheld_values.py`: a field withheld from a capture takes the sending session's live value or the
    request is not sent and the field is named. Applied by the transport, bursts, raw sends, sockets, the
    browser and sqlmap. `issue_retest` runs as the issue's principal, or with `--session-headers FILE`.
+   Its work is linear in the text, and a body nested deeper than the parser goes is refused by name.
+10. `harness/retest_session.py`: before a retest of an issue that needed a session, one request checks that the
+   session still works; `session_check` and `session_check_requests` are in the output. "fixed" needs a session
+   that is known to work: `transport.session_probe.path`, or the recorded read served again.
+11. The end of an investigation (accounting, handoff, manifest, job row) runs in a thread of its own and cannot be
+   interrupted; the job reads as ended only after it is stored. Polling a finished job redacts and checks its
+   result in a worker.
 
 ## Run list, 20 finished runs, 256 MB job database, before and after
 One poll: about 3.0 s, event loop blocked as long; now 0.01 s, blocked at most 0.004 s. The first poll on an
 old database fills in the summaries: 0.75 s in a worker thread, loop blocked at most 0.04 s.
 
+## End of a run with a 6 MB result, before and after
+Longest event-loop block: 6.8 s while the run ended and 2.3 s per poll of the finished job; now 0.02-0.05 s and 0.02 s.
+
 ## Changelog lines
+- A run whose review only a configured limit stopped ends `done`, in amber, and names the setting.
+- A retest checks its session first and never calls an issue fixed on a session that ended.
+- The server keeps answering while a run with a large result ends and while that result is polled.
 - A run whose model review did not take place, or only partly, ends as `error` or `incomplete` with counts and the reason, not as `done`.
 - The page shows a lost connection and the last answer's time, keeps what you opened across refreshes, and lists large runs without delay.
 - New run accepts `host:port` and bracketed IPv6 scope entries and says why a target is refused.
@@ -51,5 +66,4 @@ old database fills in the summaries: 0.75 s in a worker thread, loop blocked at 
 
 ## For the next reader
 - A retest or replay gets a value only under the field's own name; a double-submit token whose cookie has another
-  name answers "could not test". Whether the given session still works is not checked separately.
-- Saving a very large result when a run ends still happens on the event loop, once per run.
+  name answers "could not test".
