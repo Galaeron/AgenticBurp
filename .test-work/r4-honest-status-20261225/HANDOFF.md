@@ -1,6 +1,6 @@
 # R4: run states, the run page, the Burp plane's sends, retests — handoff (2026-12-25)
 
-Branch `claude/r4-honest-status`, from `2ee3f959`, with `claude/tender-darwin-8xspa9` at `6695c696` merged.
+Branch `claude/r4-honest-status`, from `2ee3f959`, with `claude/tender-darwin-8xspa9` at `7f339eae` merged.
 
 ## What the code does now
 1. A run is `done` only when the model reviewed every exchange, or when only a limit the operator set stopped the
@@ -58,7 +58,7 @@ Longest event-loop block: 6.8 s while the run ended and 2.3 s per poll of the fi
 - 40 deliberate breaks, one per new condition: a test fails for each.
 - The page was looked at in Chromium at 1280 and 400 px, light and dark.
 - After that suite, for items 10, 11 and `limited`: the touched test modules, one process each; ruff, mypy (548 files), import
-  rules; Java 308 tests; 51 more deliberate breaks, each caught. The full suite was not run on this state.
+  rules; Java 308 tests; 51 more deliberate breaks, each caught. The full suite on the final commit: result in the message to the verifier.
 - Not run: Windows, a live target, a real model, IPv6 on the wire (this machine has none).
 
 ## Existing tests changed
