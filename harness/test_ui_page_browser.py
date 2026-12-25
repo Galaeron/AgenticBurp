@@ -144,6 +144,21 @@ class PageTests(unittest.TestCase):
         self.assertGreater(page.locator("#run-body tr.click").count(), before)
         self.assertEqual(self.errors, [])
 
+    def test_an_item_that_changes_place_keeps_what_was_opened_and_typed_in_it(self):
+        """The agent cards are sorted by their last activity: a redraw moves the element itself."""
+        self.page.reload()
+        state = self.page.evaluate("""() => {
+            const { h, update } = window.HarnessUI, box = document.body.appendChild(h("div"));
+            const item = (key, text) => h("details", { "data-key": key }, h("summary", { text }), h("input", { type: "text" }));
+            update(box, item("a", "a1"), item("b", "b1"), item("c", "c1"));
+            const b = box.children[1];
+            b.open = true;
+            update(box, item("c", "c2"), item("b", "b2"), item("d", "d2"));
+            return { same: box.children[1] === b, open: b.open, keys: [...box.children].map((n) => n.dataset.key),
+                     text: [...box.children].map((n) => n.firstChild.textContent), othersOpen: box.children[0].open || box.children[2].open };
+        }""")
+        self.assertEqual(state, {"same": True, "open": True, "keys": ["c", "b", "d"], "text": ["c2", "b2", "d2"], "othersOpen": False})
+
     def test_a_stopped_server_is_a_lost_connection_and_a_restart_shows_the_stored_state(self):
         page, job = self.page, self.server.run("never")
         self.open_run(job)
