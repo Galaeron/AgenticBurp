@@ -521,11 +521,11 @@ class PauseTests(RouteCase):
         real = _answer
         case = self
 
-        def stop_after_first(handler):
-            real(handler)
-            if len(_Quiet.hits) == 1:
+        def pause_during_first(handler):
+            if not _Quiet.hits:     # before the answer: after it the next send may already be out
                 case.run_now().handle.request_pause()
-        with mock.patch.object(_Quiet, "do_POST", stop_after_first):
+            real(handler)
+        with mock.patch.object(_Quiet, "do_POST", pause_during_first):
             view = self.drive([ADVANCE, self.lead("no_such_class")], until=("paused", "done"),
                               registry=SimpleNamespace(collaborator=None,
                                                        for_lead=lambda *a, **k: []))
