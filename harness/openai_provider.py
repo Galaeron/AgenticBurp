@@ -38,8 +38,7 @@ def refuse_status(status: int, ticket: model_cost.Ticket, base_url: str, key_var
     ticket.free()
     refused = service.refusal(status, model_access.host_of(base_url), key_variable)
     if refused is not None:
-        if ticket.spend is not None:
-            ticket.spend.refuse_service(model_access.host_of(base_url), str(refused))
+        ticket.refuse_service(str(refused))
         raise ProviderCallError(str(refused))
 
 
@@ -85,7 +84,7 @@ class OpenAiProvider:
         }
         llm_recorder.note(messages=payload["messages"])   # no-op unless recorded
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
-        ticket = await model_cost.admit(self.cost, self._spend, self._base_url, payload)
+        ticket = await model_cost.admit(self.cost, self._spend, payload)
         try:
             # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).
             with ticket, cancel_guard.keep_cancel():
@@ -95,6 +94,10 @@ class OpenAiProvider:
                     refuse_status(resp.status_code, ticket, self._base_url, "OPENAI_API_KEY")
                     resp.raise_for_status()
                     body = resp.json()
+                    failed = service.embedded_error(body)
+                    if failed is not None:      # an error inside an HTTP 200
+                        refuse_status(failed.status_code, ticket, self._base_url, "OPENAI_API_KEY")
+                        raise ProviderCallError(f"openai returned HTTP {failed.status_code}")
                     usage = body.get("usage") or {}
                     charged = ticket.settle(self.cost.cost(
                         model_cost.stated_cost(usage), usage.get("prompt_tokens"),

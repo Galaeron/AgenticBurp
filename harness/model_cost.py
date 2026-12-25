@@ -67,12 +67,16 @@ class CostPolicy:
     price: tuple[float, float] | None = None    # US dollars per million input, output tokens
     states_cost: bool = False                   # its replies carry usage.cost
     tracked: bool = False
+    # The host and the key variable: a refused key or account ends the calls made with it
+    # (RunSpend.refuse_service), not those another role makes there with its own key.
+    service: str = ""
 
-    def for_service(self, base_url: str) -> "CostPolicy":
+    def for_service(self, base_url: str, key_variable: str) -> "CostPolicy":
         """The same limit and price for the hosted service at `base_url`; ValueError when
         the limit has no price to go by there."""
         return _with_price_source(replace(
-            self, states_cost=model_access.is_openrouter(base_url), tracked=True), base_url)
+            self, states_cost=model_access.is_openrouter(base_url), tracked=True,
+            service=_service(base_url, key_variable)), base_url)
 
     def most(self, payload: dict[str, Any]) -> float | None:
         """The most the call `payload` can cost, or None when nothing bounds it."""
@@ -95,6 +99,10 @@ class CostPolicy:
         if type(prompt_tokens) is not int or type(completion_tokens) is not int:
             return None
         return self._priced(prompt_tokens, completion_tokens)
+
+
+def _service(base_url: str, key_variable: str) -> str:
+    return " $".join(part for part in (model_access.host_of(base_url), key_variable) if part)
 
 
 def _with_price_source(policy: CostPolicy, base_url: str) -> CostPolicy:
@@ -127,7 +135,8 @@ def policy_for(settings: dict[str, Any] | None, access: model_access.ModelAccess
         limit=None if limit is None else float(limit), price=pair,
         states_cost=model_access.is_openrouter(access.base_url),
         tracked=limit is not None or pair is not None or access.off_machine
-        or access.key is not None), access.base_url)
+        or access.key is not None,
+        service=_service(access.base_url, access.key.env_name if access.key else "")), access.base_url)
 
 
 def cost_settings(ollama) -> dict[str, Any]:
@@ -144,17 +153,17 @@ class RunSpend:
         self.calls = self.estimated = self.unknown = self.in_flight = 0
         self.stopped = ""                        # why no further call is sent
         self._alone = False                      # a call of unknown maximum is in flight
-        self._services: dict[str, str] = {}      # host -> why it refuses this run's calls
+        self._services: dict[str, str] = {}      # CostPolicy.service -> why it refuses this run's calls
         self._lock = threading.Lock()
 
     # -- admission -------------------------------------------------------------
-    def refusal(self, host: str = "") -> OllamaError | None:
-        """The error of a call to `host` that is no longer sent, or None."""
+    def refusal(self, service: str = "") -> OllamaError | None:
+        """The error of a call to `service` that is no longer sent, or None."""
         from harness.ollama_client_errors import ModelServiceRefusedError
         if self.stopped:
             return ModelCostLimitError(self.stopped)
-        if host in self._services:
-            return ModelServiceRefusedError(self._services[host])
+        if service in self._services:
+            return ModelServiceRefusedError(self._services[service])
         return None
 
     def _try_admit(self, most: float | None) -> bool:
@@ -177,24 +186,24 @@ class RunSpend:
                             "spent; no further model call is sent")
         return False
 
-    async def admit(self, most: float | None, host: str = "") -> "Ticket":
+    async def admit(self, most: float | None, service: str = "") -> "Ticket":
         """Wait until the call may be sent; ModelCostLimitError when it never may."""
         while True:
             with self._lock:
-                if host not in self._services and self._try_admit(most):
+                if service not in self._services and self._try_admit(most):
                     self.in_flight += 1
                     self.set_aside += most or 0.0
                     self._alone = self.limit is not None and most is None
-                    return Ticket(self, most)
-                refused = self.refusal(host)
+                    return Ticket(self, most, service)
+                refused = self.refusal(service)
             if refused is not None:
                 raise refused
             await asyncio.sleep(_POLL_SECONDS)
 
-    def refuse_service(self, host: str, why: str) -> None:
-        """`host` refuses this run's key or account: its later calls are not sent."""
+    def refuse_service(self, service: str, why: str) -> None:
+        """`service` refuses this run's key or account: later calls to it are not sent."""
         if self.of_run:
-            self._services[host] = why
+            self._services[service] = why
 
     def carry(self, spent) -> None:
         """Count what an earlier part of this run (before a pause) spent."""
@@ -246,8 +255,9 @@ class Ticket:
     """One admitted call. Used as `with ticket:`; unsettled at the end, it is charged as a
     call that may have been billed."""
 
-    def __init__(self, spend: RunSpend | None, most: float | None = None):
+    def __init__(self, spend: RunSpend | None, most: float | None = None, service: str = ""):
         self.spend, self._most, self._open = spend, most, spend is not None
+        self._service = service
 
     def _close(self, cost: float | None, outcome: str) -> float:
         if not self._open or self.spend is None:
@@ -262,6 +272,12 @@ class Ticket:
     def free(self) -> None:
         """Nothing was billed: the request never arrived, or was refused."""
         self._close(None, "free")
+
+    def refuse_service(self, why: str) -> None:
+        """The service refused this call's key or account: end the run's calls to it."""
+        self.free()
+        if self.spend is not None:
+            self.spend.refuse_service(self._service, why)
 
     def __enter__(self) -> "Ticket":
         return self
@@ -301,13 +317,11 @@ def with_run(client, run):
     return client.with_spend(spend_of(run, policy))
 
 
-async def admit(policy: CostPolicy, spend: RunSpend | None, base_url: str,
-                payload: dict[str, Any]) -> Ticket:
+async def admit(policy: CostPolicy, spend: RunSpend | None, payload: dict[str, Any]) -> Ticket:
     """A ticket for one request; an empty one for a server that is not tracked."""
     if not policy.tracked:
         return Ticket(None)
-    return await (spend or spend_of(None, policy)).admit(
-        policy.most(payload), model_access.host_of(base_url))
+    return await (spend or spend_of(None, policy)).admit(policy.most(payload), policy.service)
 
 
 def result_of(run) -> dict[str, Any]:

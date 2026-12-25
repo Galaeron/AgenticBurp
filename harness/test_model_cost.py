@@ -183,6 +183,21 @@ class LimitTests(_Base):
         self.assertEqual(len(self.service.seen), 1)
         self.assertEqual([e["phase"] for e in model_cost.errors_of(r)], ["model_access"])
 
+    async def test_a_refused_key_leaves_another_roles_key_alone(self):
+        from harness.llm_provider import build_provider
+        self.service.script = lambda seen: ((401, {}) if seen.headers.get("authorization") == "Bearer bad"
+                                            else completion(cost=0.1))
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "bad", "P02_COST_KEY": "good"}):
+            c, r = client(api_key_env="P02_COST_KEY", max_cost_usd=5), run()
+            remote = staged(build_provider({"provider": "openai", "base_url": HOSTED}, ollama_client=c),
+                            "routing", run=r)
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                await remote.chat_json_metered(MODEL, "s", "u")
+            await staged(c, "agent", run=r).chat_json(MODEL, "s", "u")
+        self.assertEqual([s.headers["authorization"] for s in self.service.seen],
+                         ["Bearer bad", "Bearer good", "Bearer good"])
+
     async def test_calls_outside_a_run_share_one_ledger(self):
         self.bill(0.3)
         c = client(max_cost_usd=0.5)

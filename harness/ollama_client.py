@@ -500,7 +500,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
     def _refuse_spent(self, spend) -> None:
         """Raise, unsent and uncounted, when the run's cost limit or a refused key or account
         ended the calls to this server."""
-        err = spend.refusal(host_of(self.base_url)) if spend is not None else None
+        err = spend.refusal(self.cost.service) if spend is not None else None
         if err is not None:
             err.inference_usage = {"prompt_tokens": None, "completion_tokens": None,
                                    "attempted": False, "completed": False, "usable": False,
@@ -713,7 +713,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
                     async with rate_limiter.model_call_gate(
                             self.rate_limiter, local=self.serves_locally and not self.leaves_machine(model)):
                         # Admitted by the run's cost limit before it is sent, settled after.
-                        ticket = await model_cost.admit(self.cost, spend, self.base_url, call.payload)
+                        ticket = await model_cost.admit(self.cost, spend, call.payload)
                         with ticket:
                             _add_queue_wait(measurement, attempt_queue_started)
                             parsed, data = await self._send_once(
@@ -905,8 +905,8 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
             service.request_refusal(resp, self.access, model, sent_format=attempt.sent_format)
             if self.api == API_OPENAI else None)
         if refused is not None:
-            if resp.status_code in (401, 402) and attempt.ticket.spend is not None:
-                attempt.ticket.spend.refuse_service(host_of(self.base_url), str(refused))
+            if resp.status_code in (401, 402):
+                attempt.ticket.refuse_service(str(refused))
             self.audit_logger.log_llm_error(model=model, error=refused, run_id=run_id)
             raise refused
         if resp.status_code == 429:

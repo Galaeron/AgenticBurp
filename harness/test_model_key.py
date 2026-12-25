@@ -290,10 +290,11 @@ class CoordinatorProviderTests(_Base):
 
     async def test_401_and_402_are_named(self):
         for status, words in ((401, "key refused"), (402, "out of credit")):
-            self.service.script = lambda seen, s=status: (s, {})
-            with self.assertRaises(RuntimeError) as caught:
-                await self.provider().chat_json(MODEL, "s", "u")
-            self.assertIn(words, str(caught.exception))
+            for answer in ((status, {}), (200, {"error": {"code": status, "message": "no"}})):
+                self.service.script = lambda seen, a=answer: a
+                with self.assertRaises(RuntimeError) as caught:
+                    await self.provider().chat_json(MODEL, "s", "u")
+                self.assertIn(words, str(caught.exception))
 
 
 if __name__ == "__main__":

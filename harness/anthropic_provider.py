@@ -76,7 +76,7 @@ class AnthropicProvider:
             "anthropic-version": _ANTHROPIC_VERSION,
             "Content-Type": "application/json",
         }
-        ticket = await model_cost.admit(self.cost, self._spend, self._base_url, payload)
+        ticket = await model_cost.admit(self.cost, self._spend, payload)
         try:
             # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).
             with ticket, cancel_guard.keep_cancel():

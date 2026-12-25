@@ -172,7 +172,7 @@ def _shared_rules(provider_name: str, base_url: str, ollama_client) -> tuple[Any
     if not isinstance(policy, model_cost.CostPolicy):
         policy = model_cost.CostPolicy()
     try:
-        return policy.for_service(base_url), private
+        return policy.for_service(base_url, _API_KEY_ENV_VAR[provider_name]), private
     except ValueError as e:
         raise ProviderConfigError(str(e)) from None
 
