@@ -466,6 +466,11 @@
               }
             ]
           },
+          "model_cost": {
+            "additionalProperties": true,
+            "title": "Model Cost",
+            "type": "object"
+          },
           "observation_context": {
             "additionalProperties": true,
             "title": "Observation Context",
@@ -7541,7 +7546,7 @@
     },
     "/health/details": {
       "get": {
-        "description": "Readiness, authenticated. `status` is \"ok\" only when the LLM\nbackend is usable: reachable, with every configured LOCAL model pulled\n(cloud model tags are not pulled locally and are excluded); \"degraded\"\notherwise, with `ollama` carrying the detail. The backend probe is cached\nfor _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is\nthe cloud-egress record: which slots hold cloud models and whether\nollama.allow_cloud_models opted in.",
+        "description": "Readiness, authenticated. `status` is \"ok\" only when the LLM\nbackend is usable: reachable, with every configured LOCAL model pulled\n(models off this machine are not pulled locally and are excluded); \"degraded\"\notherwise, with `ollama` carrying the detail. The backend probe is cached\nfor _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is\nthe cloud-egress record: which slots hold cloud models and whether\nollama.allow_cloud_models opted in.",
         "operationId": "health_details_health_details_get",
         "parameters": [
           {
