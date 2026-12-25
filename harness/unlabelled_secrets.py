@@ -361,6 +361,11 @@ def _grown(plain: str, start: int, end: int) -> tuple[int, int]:
     core = plain[start:end]
     if core == core.lower() or core == core.upper():
         return start, end
+    return _start_with_neighbours(plain, start), _end_with_neighbours(plain, end)
+
+
+def _end_with_neighbours(plain: str, end: int) -> int:
+    size = len(plain)
     for _ in range(_MAX_JOINS):
         edge = end
         while edge < size and plain[edge] in "-_+/":
@@ -372,6 +377,10 @@ def _grown(plain: str, start: int, end: int) -> tuple[int, int]:
                 plain[edge:stop], plain[end:edge], stop == size or plain[stop] == " ")):
             break
         end = stop
+    return end
+
+
+def _start_with_neighbours(plain: str, start: int) -> int:
     for _ in range(_MAX_JOINS):
         edge = start
         while edge and plain[edge - 1] in "-_+/":
@@ -384,7 +393,7 @@ def _grown(plain: str, start: int, end: int) -> tuple[int, int]:
                 edge - stop < 4 and "/" not in plain[edge:start] and not plain[stop:edge].islower())):
             break
         start = stop
-    return start, end
+    return start
 
 
 def _joins(piece: str, separator: str, last: bool = False) -> bool:

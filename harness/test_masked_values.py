@@ -12,6 +12,7 @@ from unittest import mock
 from urllib.parse import quote
 
 from harness import browser_driver, masked_values, wire_raw
+from harness.browser_driver_policy import evaluate_browser_request
 from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
 from harness.run_context import RunContext, TypedRequest
@@ -116,6 +117,14 @@ class TransportTests(_Sends):
             self.assertFalse(decision.allowed)
             self.assertIn("masked value", str(SafetyGateBlocked(decision)))
         self.assertTrue(gate.authorize(validator_name="t", method="GET", url=self.url, body="q=a").allowed)
+
+
+    def test_the_browser_policy_alone(self):
+        for value, allowed in ((MASKED, False), ("x", True)):
+            decision = evaluate_browser_request(
+                url=f"{self.url}?q={quote(value)}", method="GET", resource_type="fetch", is_navigation=False,
+                run_origin=self.site.base, scope=self.run_context.scope)
+            self.assertEqual(decision.allow, allowed)
 
 
 class UnsafeAgentTests(_Sends):

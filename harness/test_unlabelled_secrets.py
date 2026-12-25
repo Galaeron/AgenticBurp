@@ -72,6 +72,9 @@ class CaughtTests(unittest.TestCase):
                 pem = f"-----BEGIN {name}-----\n{body}\n-----END {name}-----".replace("\n", gap)
                 self.assertEqual(clean(f"x {pem} y"), f"x -----BEGIN {name}-----[REDACTED-PRIVATEKEY-1]"
                                                       f"-----END {name}----- y")
+        token = ".".join(base64.urlsafe_b64encode(part).decode().rstrip("=") for part in (
+            b'{"alg":"HS256"}', b'{"sub":"alice"}', secret(size=24).encode()))
+        self.assertEqual(clean(json.dumps(f"\n{token}")), '"\\n[REDACTED-JWT-1]"')
         letters = secret(size=36)
         for key in ("sk" + "_live_" + letters[:24], "SG" + f".{letters[:22]}.{letters}", "npm" + "_" + letters,
                     "GOC" + "SPX-" + letters[:28], "ASIA" + secret("upper case and digits", 20)[:16],
@@ -110,6 +113,15 @@ class KeptTests(unittest.TestCase):
                        f"/js/{secret(size=40)}.js", f"etag of the page and then {digest}"):
             with self.subTest(text=masked):
                 self.assertIn("[REDACTED-RANDOM-1]", clean(masked))
+
+    def test_names_paths_and_boundaries(self):
+        for text in ("simWaitForWorkThreads", "R15/R19/R20/R21/R25/R28", "a" * 40, "ABABABABABABABABABABAB",
+                     "----WebKitFormBoundary" + secret(size=16), "boundary=" + secret(size=24)):
+            self.assertEqual(clean(text), text)
+
+    def test_a_file_in_base64_keeps_the_bytes_that_name_its_type(self):
+        self.assertEqual(clean("data:image/png;base64,iVBORw0KGgo" + secret()),
+                         "data:image/png;base64,iVBORw0KGgo[REDACTED-RANDOM-1]")
 
     def test_advisory_ids(self):
         link = "https://github.com/advisories/GHSA-jfh8-c2jp-5v3q"
@@ -164,6 +176,11 @@ class EncodedObjectTests(unittest.TestCase):
         self.assertEqual((value["user"], value["n"], len(value["key"])), ("bob", 3, 33))
         self.assertTrue(value["key"].startswith("[REDACTED-RANDOM-1]"))
 
+    def test_text_behind_a_secret_in_an_object_stays_in_its_place(self):
+        data = b"\xac\xed\0\5t\0\x30id=" + secret(size=30).encode() + b";role=customer"
+        out = base64.b64decode(clean("s=" + base64.b64encode(data).decode())[2:])
+        self.assertEqual((len(out), out[-14:]), (len(data), b";role=customer"))
+
     def test_a_java_object_keeps_every_byte_but_the_secret(self):
         for size in (24, 48, 60, 90):       # the length byte is a space, a digit, "<", "Z"
             s = secret(size=size)
@@ -190,6 +207,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((system, user), ("see [REDACTED-RANDOM-1]", "[REDACTED-RANDOM-2] [REDACTED-RANDOM-1]\n"
                                                                      "Cookie: s=[REDACTED-RANDOM-1]"))
         self.assertEqual(counts, {"RANDOM": 2})
+
+    def test_a_value_found_two_ways_counts_once(self):
+        text = f"Qz7Kd_{secret('hex', 24)}_Xk9Lm"
+        out, counts = cloud_redaction.redact_pair("", text, known=[])[1:]
+        self.assertEqual((out, counts), ("[REDACTED-RANDOM-1]", {"RANDOM": 1}))
 
     def test_masking_twice_changes_nothing_more(self):
         once = clean(" ".join(secret(k, 40) for k in sample.SECRET_KINDS) + f"\nCookie: a={secret(n=3)}")
