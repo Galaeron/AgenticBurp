@@ -32,11 +32,15 @@ from fastapi.testclient import TestClient
 from harness import server_admission, store
 from harness.test_orchestrator_split_guard import files_with_tests
 from harness.testing_fixtures.server_app import app_server
+from harness.testing_fixtures.fake_store import module_temp_store
 
 HARNESS = Path(__file__).resolve().parent
 _HOST = "captured.example"
 # How tests name the server module when they patch it.
 _SERVER_ALIAS = re.compile(r"(^|\.)(server|server_module|server_mod|srv|harness_server)$")
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class _ServerFixture(unittest.TestCase):

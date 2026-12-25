@@ -18,7 +18,7 @@ from harness.models import AnalysisRequest, AnalysisResponse
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.run_context import RunContext
 from harness.testing_fixtures.fake_model import FakeModel
-from harness.testing_fixtures.fake_store import temp_store
+from harness.testing_fixtures.fake_store import module_temp_store, temp_store
 from harness.testing_fixtures.polling import wait_until
 from harness.testing_fixtures.server_app import auth_client, endpoint, make_app, server_of
 
@@ -30,6 +30,9 @@ _BODY = {"exchange": {"url": _URL, "method": "GET", "response_status": 200,
 _FINDING = {"findings": [{"vulnerability_class": "business_logic", "confidence": 0.9,
                           "summary": "price is client-supplied", "severity": "high",
                           "evidence": '{"id": 1}', "suggested_test": "", "basis": "observed"}]}
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class _HangingModel(FakeModel):

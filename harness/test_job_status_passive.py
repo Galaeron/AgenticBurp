@@ -18,6 +18,10 @@ from harness.server_routes_investigate import InvestigateRequest
 from harness.test_pairing_contract import PairingCallerTests
 from harness.testing_fixtures.server_app import endpoint, set_section
 from harness.testing_fixtures.fake_run import stub_marker_start_check
+from harness.testing_fixtures.fake_store import module_temp_store
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class DurableJobCallerTests(unittest.TestCase):
