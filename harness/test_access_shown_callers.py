@@ -232,6 +232,69 @@ class JwtForgeryTests(_CallerCase):
                               "jwt_forge")
 
 
+
+class AccountTests(_CallerCase):
+    MUTATING = {"allow_mutating_replay": True}
+    BODY = '{"username": "alice", "password": "Str0ng-Pw-7731"}'
+
+    def run_case(self, path, cls, app, login=True):
+        from unittest.mock import patch
+        from harness.run_context import RunContext
+        real = RunContext.__init__
+
+        def with_login(run, *a, **kw):   # the run has seen this application's login
+            real(run, *a, **kw)
+            run.experiment_context = {"captured": [
+                {"url": app.base + "/login", "method": "POST", "request_body": self.BODY,
+                 "request_headers": {"Content-Type": "application/json"}}] if login else []}
+        with patch.object(RunContext, "__init__", with_login):
+            return self.analyze(app, path, cls, token="", keep=("auth_sequence",), method="POST",
+                                body=self.BODY, settings=self.MUTATING)
+
+    def test_a_request_id_is_no_enumeration(self):
+        app = self.app()
+        self.assert_not_confirmed(self.run_case("/login", "username_enumeration", app), "auth_sequence")
+        self.assertLessEqual(len(app.sent), 3)
+
+    def test_the_enumerating_twin_still_confirms(self):
+        app = self.app(vulnerable=True)
+        self.assert_confirmed(self.run_case("/login", "username_enumeration", app), "auth_sequence")
+
+    def test_a_password_refused_with_a_200_is_not_accepted(self):
+        for wording in (*_WORDINGS, "Passwort zu kurz"):
+            with self.subTest(wording=wording):
+                self.assert_not_confirmed(
+                    self.run_case("/register", "weak_password", self.app(wording=wording)), "auth_sequence")
+
+    def test_the_weak_twin_still_confirms(self):
+        self.assert_confirmed(
+            self.run_case("/register", "weak_password", self.app(vulnerable=True)), "auth_sequence")
+
+    def test_a_page_that_does_not_say_created_needs_the_login(self):
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+        for accepts in (True, False):
+            for login in (True, False):
+                accounts = {}
+
+                def handler(method, path, headers, body, _known=accounts, _accepts=accepts):
+                    fields = json.loads(body or "{}")
+                    user, password = fields.get("username"), fields.get("password")
+                    if path == "/register":
+                        if _accepts:
+                            _known[user] = password
+                        return 200, {}, "<p>Vielen Dank</p>" if _accepts else "<p>Passwort zu kurz</p>"
+                    if _known.get(user) == password:
+                        return 200, {"Set-Cookie": "session=abcdef0123456789"}, "Willkommen"
+                    return 200, {}, "Falsch"
+                app = LoopbackApp(handler)
+                app.__enter__()
+                self.addCleanup(app.__exit__)
+                with self.subTest(accepts=accepts, login=login):
+                    resp = self.run_case("/register", "weak_password", app, login=login)
+                    (self.assert_confirmed if accepts and login else self.assert_not_confirmed)(
+                        resp, "auth_sequence")
+
+
 class RuleTests(unittest.TestCase):
     def test_refusals(self):
         for body in ('{"success": false}', '{"error": "x", "requestId": "1"}', '{"status": "denied", "id": 4}',
