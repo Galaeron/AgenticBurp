@@ -66,6 +66,7 @@ harness.random_strings
 harness.replay_dedupe
 harness.rate_limiter
 harness.read_bodies
+harness.record_ids
 harness.retry_policy
 harness.risk_allocator
 harness.route_globs

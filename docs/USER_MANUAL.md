@@ -432,6 +432,7 @@ The second setting keeps what the agents reason with:
 | Kept | Example |
 |---|---|
 | UUIDs, and numbers that fit in 64 bits | `/orders/3f2504e0-4f89-41d3-9a0c-0305e82c3301` |
+| MongoDB ids, ULIDs, CUIDs and KSUIDs with a creation time from 2009 to 2040, where a record id stands: a path segment, a field whose name ends in `id`, `uuid`, `guid` or `ref`, a list such as `orderIds`. Not when that name, or the path segment before it, speaks of a secret | `/orders/<id>`, `"_id": "<id>"`; masked: `session_id=<id>`, `/reset-password/<id>` |
 | Advisory ids | `GHSA-jfh8-c2jp-5v3q` |
 | A content hash in the name of a script, style, font or image | `main.9f86d081884c7d659a2f.js` |
 | An ETag's value, and a digest that names itself | `ETag: "9f86d081..."`, `sha384-...`, `sha256:...` |
@@ -441,13 +442,17 @@ The second setting keeps what the agents reason with:
 
 It is a filter with known gaps, not a guarantee, and **no privacy filter: names, e-mail addresses, card numbers and
 other personal data are still sent**. Also sent: secrets shorter than 20 characters or made of words
-(`correct-horse-battery`), a secret in the form of a UUID, and one in compressed data. Masked although harmless: other long
-random ids, such as a 24-digit MongoDB id, which the model can then tell apart but not write out. On this
+(`correct-horse-battery`), a secret in the form of a UUID, and one in compressed data. In the place
+of a record id, about 24 in 100 random 24-digit hex secrets look like a MongoDB id and are sent, 11 in 100 of 27 letters and digits
+(KSUID) and 1 in 100 of 25 (CUID); elsewhere none. Masked although harmless: other long
+random ids, which the model can then tell apart but not write out. On this
 repository's own text fewer than 1 token in 1,000 was masked wrongly.
 
 A model may repeat a placeholder in a payload, a path or a header it proposes. Such a request is **not sent**: it
 is refused as blocked, before it uses budget, and the unsafe agent is told to replay the stored exchange, which
-holds the real value.
+holds the real value. The placeholder `[REDACTED-SECRET]`, which every model sees, is refused in the same way when a
+model proposes it, on this machine too. The harness itself still replays stored captures that contain it, for example in
+a retest of a known issue.
 
 The deterministic `POST /scan/confidential` is a separate scan that reports
 secrets and PII in captured traffic; it does not redact anything.

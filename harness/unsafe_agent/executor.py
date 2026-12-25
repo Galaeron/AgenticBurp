@@ -262,7 +262,7 @@ class Executor:
         spec = toolbox.SPECS.get(tool)
         sends = (tool == "http_send" or tool in SHELL_TOOLS
                  or (spec is not None and spec.kind in (toolbox.RECON_SENDS, toolbox.ACTIVE_SENDS)))
-        if not sends or not masked_values.carried(json.dumps(args, default=str)):
+        if not sends or not masked_values.proposed(json.dumps(args, default=str)):
             return ""
         return (f"refused: {masked_values.REASON}. Replay the exchange by its base_ref and leave "
                 "that part as it is: the harness sends the stored value")

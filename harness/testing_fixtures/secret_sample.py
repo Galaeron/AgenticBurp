@@ -8,6 +8,7 @@ A third of both is held back: a token by its own hash, a generated secret by its
 and its table were fitted on the other two thirds only.
 
     python -m harness.testing_fixtures.secret_sample report      caught and wrongly masked, per kind
+    python -m harness.testing_fixtures.secret_sample ids         random secrets that pass as a record id
     python -m harness.testing_fixtures.secret_sample table       the bigram table of random_strings
 """
 from __future__ import annotations
@@ -127,6 +128,56 @@ def kept_samples(kind: str, count: int, *, held: bool) -> list[str]:
     return [KEPT[kind](rng) for _ in range(count)]
 
 
+# -- record ids (record_ids.py) ---------------------------------------------------
+
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def _digits(number: int, alphabet: str, size: int) -> str:
+    out = ""
+    for _ in range(size):
+        number, rest = divmod(number, len(alphabet))
+        out = alphabet[rest] + out
+    return out
+
+
+def record_id(kind: str, rng: random.Random, at: int = 0) -> str:
+    """A record id made at `at` (seconds; a time from 2012 to 2030 when 0)."""
+    at = at or rng.randint(1_325_376_000, 1_893_456_000)
+    ms = at * 1000 + rng.randrange(1000)
+    if kind == "ObjectId":
+        return f"{at:08x}" + _hex(rng, 16)
+    if kind in ("ULID", "ULID, lower case"):
+        value = _digits(ms, CROCKFORD, 10) + "".join(rng.choice(CROCKFORD) for _ in range(16))
+        return value if kind == "ULID" else value.lower()
+    if kind == "CUID":
+        return "c" + _digits(ms, DIGITS + LOWER, 8) + "".join(rng.choice(DIGITS + LOWER) for _ in range(16))
+    return _digits(((at - 1_400_000_000) << 128) + rng.getrandbits(128), DIGITS + UPPER + LOWER, 27)
+
+
+ID_KINDS = ("ObjectId", "ULID", "ULID, lower case", "CUID", "KSUID")
+ID_PLACES = {"path segment": "GET /orders/{}/items", "query or form value": "?page=2&order_id={}&x=1",
+             "JSON value": '{{"orderId": "{}", "qty": 2}}', "JSON array": '{{"orderIds": ["{}"], "qty": 2}}',
+             "anywhere else": "the code is {} today"}
+# Random strings with the length and alphabet of each format.
+ID_LOOKALIKES = {"24 hex digits": ("0123456789abcdef", 24), "26 of base32 (ULID)": (CROCKFORD, 26),
+                 "25 lower-case letters and digits (CUID)": (LOWER + DIGITS, 25),
+                 "27 letters and digits (KSUID)": (BASE62, 27)}
+
+
+def id_report(count: int = 4000) -> list[tuple[str, str, int, int]]:
+    """(look-alike, place, still readable, total): random secrets that pass as a record id."""
+    from harness.cloud_redaction import redact_pair
+    rows = []
+    for name, (alphabet, size) in ID_LOOKALIKES.items():
+        rng = random.Random(f"p03:ids:{name}")   # noqa: S311
+        values = ["".join(rng.choice(alphabet) for _ in range(size)) for _ in range(count)]
+        for place, text in ID_PLACES.items():
+            left = sum(v in redact_pair("", text.format(v), known=[])[1] for v in values)
+            rows.append((name, place, left, count))
+    return rows
+
+
 # -- the table -------------------------------------------------------------------
 
 CLASSES = "aA0-_/+"      # lower case, upper case, digit, then the four separators
@@ -196,6 +247,10 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["table"]:
         for rows in table():
             print("\n".join(repr(r) for r in rows), end="\n\n")
+        return 0
+    if argv[:1] == ["ids"]:
+        for name, place, left, total in id_report():
+            print(f"  {name:42} {place:20} {left:5} of {total:5}  {100 * left / total:6.2f} %")
         return 0
     for held in (False, True):
         print("held back" if held else "tuning part")

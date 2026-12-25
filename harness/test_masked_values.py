@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 from urllib.parse import quote
 
-from harness import browser_driver, masked_values, wire_raw
+from harness import browser_driver, issue_retest, masked_values, store, wire_raw
 from harness.browser_driver_policy import evaluate_browser_request
 from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
@@ -27,6 +27,7 @@ from harness.unsafe_agent.traffic import TrafficLog, stored_doc
 setUpModule, tearDownModule = module_temp_store()
 
 MASKED = "[REDACTED-JWT-1]"
+WITHHELD = "[REDACTED-SECRET]"      # what every model sees, a local one too
 GATE = {"active_enabled": True, "allow_mutating_replay": True}
 # The page builds the placeholder itself, as a payload rendered on it would.
 PAGE = """<script>const v = '[REDACT' + 'ED-RANDOM-2]';
@@ -56,6 +57,17 @@ class CarriedTests(unittest.TestCase):
                       "%", "100%", base64.b64encode(b"an ordinary value").decode()):
             with self.subTest(value=value):
                 self.assertFalse(masked_values.carried(value))
+
+
+class ProposedTests(unittest.TestCase):
+    def test_what_every_model_is_shown_for_a_secret(self):
+        from harness import security
+        for value in (security.SECRET_VALUE_PLACEHOLDER, security.REDACTED_PLACEHOLDER, WITHHELD, quote(WITHHELD),
+                      security.redact_headers({"Authorization": "Bearer eyJhbGciOiJub25lIn0.eyJhIjoxfQ.x"})[
+                          "Authorization"], MASKED):
+            self.assertTrue(masked_values.proposed(json.dumps({"value": value})), value)
+        for value in ("x", "", None, "[REDACTED]", "redacted -- see note", "REDACTED-SECRETS"):
+            self.assertFalse(masked_values.proposed(value), value)
 
 
 class _Sends(unittest.IsolatedAsyncioTestCase):
@@ -130,6 +142,18 @@ class TransportTests(_Sends):
             self.assertEqual(decision.allow, allowed)
 
 
+class RetestTests(_Sends):
+    async def test_a_sanitised_capture_is_still_replayed(self):
+        """issue_retest replays a stored capture as it is kept, with `[REDACTED-SECRET]` in it. That is
+        the harness's own request, not a model's: refusing it would end such retests."""
+        captured = HttpExchange(url=self.url + "?q=a&csrf=page-token-1", method="GET", response_status=200)
+        stored = store.record_observation(captured)
+        exchange, why = issue_retest.recorded_exchange({"url": captured.url, "exchange_id": stored["exchange_id"]})
+        self.assertEqual(why, "")
+        out = await self.run_context.target_transport().send(exchange.method, exchange.url, capability="t")
+        self.assertEqual((out.outcome, self.paths), ("ok", ["/item?q=a&csrf=" + WITHHELD]))
+
+
 class UnsafeAgentTests(_Sends):
     def executor(self, launcher=None) -> Executor:
         target = precondition.PinnedTarget.from_url(self.site.base + "/")
@@ -149,12 +173,12 @@ class UnsafeAgentTests(_Sends):
                            ("http_send", {"path": "/x", "body": "a={}", "method": "GET"}),
                            ("fuzz", {"base_ref": ref, "location": "query", "name": "q", "values": ["{}"]}),
                            ("crawl", {"path": "/item", "query": {"q": "{}"}})):
-            for value in (MASKED, "plain"):
+            for value in (MASKED, WITHHELD, "plain"):
                 before = len(self.site.sent)
                 filled = json.loads(json.dumps(args).replace("{}", value))
                 result = (await ex.execute(tool, filled)).result
                 with self.subTest(tool=tool, args=filled):
-                    if value == MASKED:
+                    if value != "plain":
                         self.assertIn("base_ref", result["refused"])
                         self.assertEqual(len(self.site.sent), before)
                     else:
@@ -201,7 +225,7 @@ class IterativeAgentTests(_Sends):
     async def test_a_payload_the_model_proposes(self):
         exchange = HttpExchange(url=self.url + "?q=widget", method="GET", request_headers={}, request_body="",
                                 response_status=200, response_body="ok")
-        for value, sent in ((MASKED, 0), ("' OR 1=1 --", 1)):
+        for value, sent in ((MASKED, 0), (WITHHELD, 0), ("' OR 1=1 --", 1)):
             agent = IterativeAgent(_Scripted(value), "m", ["127.0.0.1"], run_context=self.run_context)
             result = await agent.run(exchange, "SQLi", "sqli", step_budget=2)
             with self.subTest(value=value):

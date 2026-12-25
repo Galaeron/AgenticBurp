@@ -10,6 +10,7 @@ cloud_redaction masks by name and by the run's own values; `mask` adds what neit
 What stays readable, because the agents reason with it (`_kept`, `_readable`):
 
 - UUIDs, and numbers that fit in 64 bits:                /orders/3f2504e0-4f89-41d3-9a0c-0305e82c3301
+- MongoDB ids, ULIDs, CUIDs and KSUIDs where a record id stands (record_ids):  "orderId": "..."
 - advisory ids:                                          GHSA-jfh8-c2jp-5v3q
 - a hash in the name of a script, style, font or image:  main.9f86d081884c7d659a2f.js
 - an ETag's value, and a digest that says so:            ETag: "9f86d0...", sha384-oqVuAf...
@@ -30,7 +31,7 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
-from harness import random_strings
+from harness import random_strings, record_ids
 
 RANDOM, PRIVATE_KEY, API_KEY, JWT = "RANDOM", "PRIVATEKEY", "APIKEY", "JWT"
 MIN_LENGTH = 20
@@ -172,6 +173,7 @@ def _strings(data: str) -> list[tuple[int, int]]:
 class _Masker:
     def __init__(self, place: Place, inner: Callable[[str], str], depth: int):
         self.place, self.inner, self.depth = place, inner, depth
+        self.ids = record_ids.RecordIds()
 
     # -- encoded text and objects
 
@@ -285,7 +287,8 @@ class _Masker:
             for start, end in self._parts(plain):
                 value = plain[start:end]
                 first, last = (places[start], places[end]) if places else (start, end)
-                if _kept(text, at + first, at + last, value):
+                if (self.ids.holds(text, at + first, at + last, value)
+                        or _kept(text, at + first, at + last, value)):
                     continue
                 head = next((len(h) for h in _FILE_HEAD if value.startswith(h)), 0)
                 add(start + head, end, self.place(value[head:], RANDOM))
@@ -304,6 +307,7 @@ class _Masker:
         cut, both = len(first), first + second
         if (match.start() == 0 or len(both) < MIN_LENGTH or min(cut, len(second)) >= MIN_LENGTH
                 or first.startswith("REDACTED-")
+                or record_ids.RecordIds().holds(match.string, match.start(1), match.end(1), first)
                 or _kept(match.string, match.start(1), match.end(1), first)):
             return match[0]
         for start, end, score in random_strings.spans(both):
@@ -414,8 +418,7 @@ def _value(plain: str, start: int, end: int, score: int) -> tuple[int, int] | No
     value = plain[start:end]
     if len(set(value)) < _MIN_DISTINCT:
         return None
-    lower = any(c.islower() for c in value)
-    upper = any(c.isupper() for c in value)
+    lower, upper = value != value.upper(), value != value.lower()
     size = end - start
     if lower and upper and start and plain[start - 1] in "/-_+":
         # "ab/" may open a base64 value or be a name before it: it counts for the length, and stays.

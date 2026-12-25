@@ -5,6 +5,11 @@ A model on another machine sees `[REDACTED-JWT-1]` where a prompt held a secret
 would get the placeholder instead of the value: a wasted, misleading request. `refusal` is asked
 by every way out: the run's transport and its bursts, wire sends, the safety gate, the browser's
 router, and the unsafe agent's tools before a container starts.
+
+Every model, one on this machine too, sees `[REDACTED-SECRET]` for a field with a secret name
+(security.sanitize_for_inference). `proposed` covers that one as well and is asked only about what a
+model wrote: the harness itself replays sanitised captures that hold it (issue_retest), so the
+transport lets it through.
 """
 from __future__ import annotations
 
@@ -20,6 +25,9 @@ REASON = ("the request carries a masked value ([REDACTED-...]): the real one was
 
 # Without the brackets, which an encoding or a model may change; any case.
 _PLACEHOLDER = re.compile(rf"REDACTED-(?:{'|'.join(KINDS)})-[0-9]", re.I)
+
+# What security.py leaves of a secret-named field and of a credential header.
+_WITHHELD = re.compile(r"REDACTED(?:-SECRET\b| -- (?:header present|payload and signature))", re.I)
 
 
 def _encoded_heads() -> tuple[str, ...]:
@@ -52,6 +60,12 @@ def carried(*parts: object) -> bool:
                 break
             part = unquote_plus(part)
     return False
+
+
+def proposed(*parts: object) -> bool:
+    """Whether something a model wrote repeats any placeholder it may have been shown."""
+    return carried(*parts) or any(
+        _WITHHELD.search(unquote_plus(p if isinstance(p, str) else str(p))) for p in parts if p)
 
 
 def refusal(*parts: object) -> str:
