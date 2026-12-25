@@ -265,6 +265,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             ref, headers = run.sessions.bind_headers(restored["request_headers"])
             out = await run.target_transport().execute(TypedRequest("GET", restored["url"], headers=headers),
                                                        capability="replay", session_ref=ref or "alice")
+            self.ref = ref
             return target, out, run.withheld_refusals
 
     async def test_a_withheld_header_takes_the_roles_value_after_the_resume(self):
@@ -272,6 +273,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             {"X-Api-Key": "old-key-1234"}, {"Authorization": "Bearer live-alice", "X-Api-Key": "live-key-1234"})
         self.assertEqual((out.status, refusals), (200, []))
         self.assertEqual(target.received[0][1]["x-api-key"], "live-key-1234")
+        self.assertEqual(self.ref, "alice")   # the restored capture is recognised as alice's own request
 
     async def test_without_one_the_capture_is_not_sent(self):
         target, out, refusals = await self._resumed({"X-Api-Key": "old-key-1234"}, {"Authorization": "Bearer live-alice"})

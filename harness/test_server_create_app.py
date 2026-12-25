@@ -127,6 +127,8 @@ WEB_UI_ROUTES = [
     ('GET', '/ui', 'server_routes_ui', 'ui_index_html'),
     ('GET', '/ui/app.css', 'server_routes_ui', 'ui_app_css'),
     ('GET', '/ui/app.js', 'server_routes_ui', 'ui_app_js'),
+    ('GET', '/ui/refresh.js', 'server_routes_ui', 'ui_refresh_js'),
+    ('GET', '/ui/run_reports.js', 'server_routes_ui', 'ui_run_reports_js'),
     ('GET', '/ui/runs.js', 'server_routes_ui', 'ui_runs_js'),
     ('GET', '/ui/start.js', 'server_routes_ui', 'ui_start_js'),
     ('GET', '/ui/agents.js', 'server_routes_ui', 'ui_agents_js'),

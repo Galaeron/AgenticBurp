@@ -170,6 +170,8 @@ class JobStoreSchemaTests(unittest.TestCase):
             self.store.create(job)
             self.store.update({**job, "status": "incomplete", "finished_at": time.time(), "result": {"findings": []}})
         self.store.delete_host("x.test")
+        with closing(self.store._connect()) as conn:
+            self.assertEqual([r[0] for r in conn.execute("SELECT job_id FROM job_summaries ORDER BY job_id")], ["b", "c"])
         self.store.max_terminal = 1
         self.store.prune()
         with closing(self.store._connect()) as conn:

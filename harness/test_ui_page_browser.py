@@ -135,8 +135,11 @@ class PageTests(unittest.TestCase):
         page.click("#run-body tr.click >> text=step")
         event = self.text("#run-body pre")
         before = page.locator("#run-body tr.click").count()
+        page.evaluate("() => { document.querySelector('#run-body tr.click.sel').kept = true; }")
         self.refreshes()
         self.assertEqual(self.text("#run-body pre"), event)
+        # Its row is the same element, though newer rows were put above it.
+        self.assertTrue(page.evaluate("() => document.querySelector('#run-body tr.click.sel').kept === true"))
         # Control: the refreshes did bring news, so the page was really redrawn.
         self.assertGreater(page.locator("#run-body tr.click").count(), before)
         self.assertEqual(self.errors, [])
@@ -148,6 +151,7 @@ class PageTests(unittest.TestCase):
         self.assertTrue(page.locator("#conn-banner").is_hidden())   # control: no banner while it answers
         self.server.kill()
         self.wait_text("#conn-banner", "No connection to the harness")
+        self.assertTrue(page.locator("#conn-banner").is_visible())
         self.assertRegex(self.text("#conn-banner"), r"Last answer: \d+:\d\d")
         for shown in (self.text(f"tr[data-key='{job}']"), self.text("#run-detail")):
             self.assertRegex(shown, r"was running at \d+:\d\d")
@@ -171,6 +175,8 @@ class PageTests(unittest.TestCase):
             page.click("#tabs >> text=New run")
             page.wait_for_selector("#view-start select")
             return page.locator("#view-start select").first, page.locator("#view-start input[type=text]").first
+        form()
+        self.assertEqual(page.locator("#view-start input[type=text]").first.input_value(), "https://captured.example/")
         started = {"captured.example": "https://captured.example/", "127.0.0.1:3000": "http://127.0.0.1:3000/",
                    "[::1]:8443": "http://[::1]:8443/", "::1": "https://[::1]/", "secure.example:443": "https://secure.example:443/"}
         for entry, url in started.items():

@@ -410,6 +410,13 @@ def latest_for_host(host: str, output_dir: Path | str) -> dict:
             "changes": changes}
 
 
+def _review_lines(handoff: dict) -> list[str]:
+    """What the run's model review left out; [] when it was complete or is not recorded."""
+    from harness import review_outcome
+    review = review_outcome.line(handoff.get("model_review"))
+    return [f"**{_md_escape(review)}**", ""] if review else []
+
+
 def run_state_line(handoff: dict | None) -> str:
     """What the newest run on a host did, when it is not a completed run that got
     answers: never ran, stopped after N of M phases, still open, or sent nothing. ""
@@ -469,11 +476,7 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
         lines.append(f"Latest run `{_md_escape(handoff.get('run_id'))}`: status "
                      f"**{_md_escape(handoff.get('status'))}**, "
                      f"{'completed every phase' if phases.get('run_completed') else 'did not complete'}.")
-        lines.append("")
-        from harness import review_outcome
-        review = review_outcome.line(handoff.get("model_review"))
-        if review:
-            lines.extend([f"**{_md_escape(review)}**", ""])
+        lines.extend(["", *_review_lines(handoff)])
         not_run = phases.get("not_run") or []
         if not_run:
             lines.append("**Phases not run:** " + ", ".join(
