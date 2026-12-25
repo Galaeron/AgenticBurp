@@ -92,6 +92,8 @@ class LimitTests(_Base):
         self.assertEqual(self.service.most_in_flight, 1)
         self.assertAlmostEqual(self.billed, 0.6)            # one call past 0.5
         self.assertEqual(self.spent(r)["spent_usd"], 0.6)
+        # The calls refused while they waited are no outage.
+        self.assertFalse(circuit_breaker.ollama_breaker_for(None).is_open)
 
     async def test_control_without_a_limit_nothing_waits_or_stops(self):
         self.bill(5.0, delay=0.1)
