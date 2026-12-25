@@ -357,9 +357,6 @@ class NosqlValidator(Validator):
 
     @classmethod
     def readiness(cls, q):
-        if q.method == "DELETE":
-            return Refusal("unsupported", "unsupported_method",
-                           "an operator in a DELETE could remove other objects")
         if _login_boundary(q.exchange):
             q.mechanism = "nosql.login_operator"
         elif operator_targets(q.exchange) or path_id_segments(q.exchange):
@@ -368,6 +365,9 @@ class NosqlValidator(Validator):
         else:
             return Refusal("needs_prerequisite", "missing_parameter",
                            "a captured query or body parameter is required")
+        if q.method == "DELETE":
+            return Refusal("unsupported", "unsupported_method",
+                           "an operator in a DELETE could remove other objects")
         if q.method not in {"GET", "HEAD"} and q.writes_refused_by_run:
             return Refusal("policy_denied", "mutating_policy_denied",
                            "this procedure needs explicit mutating replay permission")

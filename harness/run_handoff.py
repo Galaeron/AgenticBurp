@@ -402,6 +402,14 @@ def _md_escape(text) -> str:
     return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ")
 
 
+def _restore_cell(change: dict):
+    """A write's restore status in the change table; for one left in place, also why."""
+    status, detail = change.get("restore_status"), change.get("restore_detail")
+    if status == RESTORE_FAILED:
+        return "**" + RESTORE_FAILED.upper() + "**"
+    return f"{status}: {detail}" if status == RESTORE_NONE and detail else status
+
+
 def render_markdown(bundle: dict, *, limit: int = 25) -> str:
     handoff = bundle.get("handoff")
     changes = bundle.get("changes") or []
@@ -460,10 +468,7 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
             lines.append("| " + " | ".join(_md_escape(v) for v in (
                 c.get("run_id"), c.get("method"), c.get("path"), c.get("object_ref"),
                 c.get("capability"), c.get("status"),
-                ("**" + RESTORE_FAILED.upper() + "**") if c.get("restore_status") == RESTORE_FAILED
-                else f"{c.get('restore_status')}: {c['restore_detail']}"
-                if c.get("restore_status") == RESTORE_NONE and c.get("restore_detail")
-                else c.get("restore_status"))) + " |")
+                _restore_cell(c))) + " |")
         lines.append("")
     elif handoff is not None:
         lines.append("_No writes recorded on the target._")
