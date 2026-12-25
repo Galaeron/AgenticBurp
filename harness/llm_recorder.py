@@ -536,6 +536,15 @@ class RecordingProvider:
         return RecordingProvider(self._inner, self._recorder, label,
                                  breaker or self._staged_breaker)
 
+    @property
+    def cost(self):
+        return getattr(self._inner, "cost", None)
+
+    def with_spend(self, spend) -> "RecordingProvider":
+        """This provider with its calls charged to a run's ledger (model_cost.with_run)."""
+        return RecordingProvider(self._inner.with_spend(spend), self._recorder,
+                                 self._staged_label, self._staged_breaker)
+
     async def chat_json(self, model, system_prompt, user_prompt, temperature=0.1, **kw):
         with call_slot(self._recorder, provider=self.name, api=self.name, model=model,
                        stage=self._staged_label,

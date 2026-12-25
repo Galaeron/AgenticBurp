@@ -65,6 +65,15 @@ class OllamaProvider:
         from harness.ollama_client import staged
         return OllamaProvider(staged(self._client, label))
 
+    @property
+    def cost(self):
+        """The client's cost policy (model_cost.with_run reads it)."""
+        return getattr(self._client, "cost", None)
+
+    def with_spend(self, spend) -> "OllamaProvider":
+        """This provider with its calls charged to a run's ledger (model_cost.with_run)."""
+        return OllamaProvider(getattr(self._client, "with_spend")(spend))
+
     async def chat_json(
         self, model: str, system_prompt: str, user_prompt: str,
         temperature: float = 0.1, **kw,
@@ -141,7 +150,7 @@ def build_provider(role_config, *, ollama_client: OllamaClient) -> Provider:
     if provider_name == "ollama":
         # The client records its own calls (ollama.record), so no wrapper here.
         return OllamaProvider(ollama_client)
-    provider = _build_remote(provider_name, role_config)
+    provider = _build_remote(provider_name, role_config, ollama_client)
     # ollama.record covers a remote role too: its calls never pass OllamaClient,
     # so the client's recorder (None when recording is off) wraps the provider.
     from harness.llm_recorder import Recorder, RecordingProvider
@@ -151,7 +160,24 @@ def build_provider(role_config, *, ollama_client: OllamaClient) -> Provider:
     return provider
 
 
-def _build_remote(provider_name: str, role_config) -> Provider:
+def _shared_rules(provider_name: str, base_url: str, ollama_client) -> tuple[Any, bool]:
+    """(cost policy, private routing) a remote role shares with the model client: the run's
+    money limit covers both. A key goes over https, or plain http to this machine."""
+    from harness import model_access, model_cost
+    refused = model_access.key_transport_refusal(base_url)
+    if refused:
+        raise ProviderConfigError(f"provider={provider_name!r}: {refused}")
+    access, policy = (getattr(ollama_client, name, None) for name in ("access", "cost"))
+    private = access.private_routing if isinstance(access, model_access.ModelAccess) else True
+    if not isinstance(policy, model_cost.CostPolicy):
+        policy = model_cost.CostPolicy()
+    try:
+        return policy.for_service(base_url, _API_KEY_ENV_VAR[provider_name]), private
+    except ValueError as e:
+        raise ProviderConfigError(str(e)) from None
+
+
+def _build_remote(provider_name: str, role_config, ollama_client=None) -> Provider:
     role = _role(role_config)
     # A remote base_url that IS a link-local or metadata address is refused here;
     # a name resolving there is refused at run start (model_egress).
@@ -161,14 +187,17 @@ def _build_remote(provider_name: str, role_config) -> Provider:
         raise ProviderConfigError(refusal)
 
     if provider_name == "openai":
-        from harness.openai_provider import OpenAiProvider
+        from harness.openai_provider import _DEFAULT_BASE_URL, OpenAiProvider
         api_key = _require_env("OPENAI_API_KEY", "openai")
-        return OpenAiProvider(api_key=api_key, base_url=role.base_url)
+        cost, private = _shared_rules(provider_name, role.base_url or _DEFAULT_BASE_URL, ollama_client)
+        return OpenAiProvider(api_key=api_key, base_url=role.base_url, cost=cost,
+                              private_routing=private)
 
     if provider_name == "anthropic":
-        from harness.anthropic_provider import AnthropicProvider
+        from harness.anthropic_provider import _DEFAULT_BASE_URL as ANTHROPIC_URL, AnthropicProvider
         api_key = _require_env("ANTHROPIC_API_KEY", "anthropic")
-        return AnthropicProvider(api_key=api_key, base_url=role.base_url)
+        cost, _ = _shared_rules(provider_name, role.base_url or ANTHROPIC_URL, ollama_client)
+        return AnthropicProvider(api_key=api_key, base_url=role.base_url, cost=cost)
 
     raise ProviderConfigError(
         f"unknown provider {provider_name!r} -- expected 'ollama', 'openai', or 'anthropic'")

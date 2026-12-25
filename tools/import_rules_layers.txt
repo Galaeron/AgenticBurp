@@ -101,6 +101,8 @@ harness.activity_feed
 harness.anthropic_provider
 harness.circuit_breaker
 harness.llm_provider
+harness.model_access
+harness.model_cost
 harness.model_egress
 harness.ollama_client*
 harness.openai_provider

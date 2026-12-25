@@ -328,6 +328,12 @@ class OllamaSettings(BaseModel):
     timeout_seconds: int
     transient_retries: int
     allow_cloud_models: bool
+    own_hosts: list[str]
+    forwards_remote: bool
+    api_key_env: str | None
+    private_routing: bool
+    max_cost_usd: int | float | None
+    price_per_million: dict[str, int | float] | None
     rate_limit: OllamaRateLimitSettings
     record: OllamaRecordSettings
     num_ctx: int | None

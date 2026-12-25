@@ -46,7 +46,7 @@ class _RecorderCase(_FreshBreaker, unittest.TestCase):
         fake = fake or FakeOllama(prompt_eval_count=120, eval_count=30,
                                   content=json.dumps({"verdict": "none", "note": "reply-text"}))
         _install(self, fake)
-        ollama = {**_default_ollama(), "base_url": "http://fake-ollama:11434"}
+        ollama = {**_default_ollama(), "base_url": "http://fake-ollama.localhost:11434"}
         if record is not None:
             ollama["record"] = {**ollama["record"], "directory": str(self.dir), **record}
         return OllamaClient(base_url=ollama["base_url"], transient_retries=0,

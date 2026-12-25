@@ -97,7 +97,7 @@ def _static_payload(action_class: str, target_path: str) -> str | None:
 
 
 async def _propose_payload(provider, action_class: str, target_path: str,
-                            syntax_hint: str) -> str | None:
+                            syntax_hint: str, run=None) -> str | None:
     """Ask the harness's LLM provider to draft the completion payload. Purely
     advisory: `_validate_proposal` is what actually decides what gets sent."""
     if provider is None:
@@ -116,7 +116,7 @@ async def _propose_payload(provider, action_class: str, target_path: str,
     )
     try:
         from harness.ollama_client import staged
-        result = await staged(provider, "objective_completion").chat_json("", system, user, temperature=0.0)
+        result = await staged(provider, "objective_completion", run=run).chat_json("", system, user, temperature=0.0)
         data = getattr(result, "data", None) or {}
         payload = data.get("payload")
         return payload if isinstance(payload, str) and payload.strip() else None
@@ -200,7 +200,7 @@ async def attempt_completion(task: ObjectiveTask | None, finding: Finding,
 
     nonce = secrets.token_hex(3)
     proposed = await _propose_payload(provider, profile.action_class, task.target_path,
-                                       syntax_hint="<%= ... %>")
+                                       syntax_hint="<%= ... %>", run=run_context)
     inner = _validate_proposal(profile.action_class, task.target_path, proposed)
     payload = f"{nonce}{inner}{nonce}"
 

@@ -220,6 +220,9 @@ class RunManifest:
                           # E9: per-stage model usage and phase walls, read from the
                           # run's own instrumentation block (None when it has none).
                           "model_metrics": _counters(instrumentation.get("model_metrics")),
+                          # What the run's model calls cost, and why they stopped
+                          # (model_cost.RunSpend; None: not tracked).
+                          "model_cost": redact(result.get("model_cost")),
                           "phase_timings": _counters(instrumentation.get("phase_timings")),
                           # sqlmap's held targets per endpoint family and the
                           # transport endpoints it skipped (None: sqlmap never asked).

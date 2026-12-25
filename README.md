@@ -133,8 +133,8 @@ These steps are still **unverified** by a newcomer on a clean computer; the goal
 
 ## Your data
 
-- **Your traffic stays local by default.** The model runs on your computer. Ollama's cloud models are
-  refused unless you turn on `allow_cloud_models`.
+- **Your traffic stays local by default.** The model runs on your computer. Ollama's cloud models and
+  model servers elsewhere are refused unless you turn on `allow_cloud_models`.
 - **Software names are looked up online.** To find known vulnerabilities, it sends the names and versions of
   software it spots to public databases. Set `privacy.external_lookups: false` to stop that.
 - **Hiding secrets isn't perfect.** Known password and token fields are hidden from the model, but personal

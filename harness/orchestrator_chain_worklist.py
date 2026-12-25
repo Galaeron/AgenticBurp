@@ -356,6 +356,8 @@ class ChainWorklistMixin:
         _context_error = context_window_error(self.ollama, disc._truncated_before)
         if _context_error:
             disc._errors.append(_context_error)
+        from harness import model_cost
+        disc._errors.extend(model_cost.errors_of(args.run_context))
         return {
             "experiment_preflight": task_dispositions(disc.state,args.run_context,
                 enabled=self._experiments_config().enabled,
@@ -380,6 +382,7 @@ class ChainWorklistMixin:
             "idor_candidates": disc.rc.idor_candidates,
             "idor_findings": disc.rc.idor_findings,
             "errors": disc._errors,
+            **model_cost.result_of(args.run_context),
             "review_stats": disc._review_stats,
             "degraded": bool(disc._errors),
             "stopped_on_confirmation": stopped,
