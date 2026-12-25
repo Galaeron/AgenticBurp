@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from . import graphql_server
 from .clean_twin_core import FORM, JSON, Capture, Handler, Reply, Request, Twin, page
 
 _G = "flows"
@@ -272,6 +273,18 @@ def graphql(twin: Twin, req: Request, vulnerable: bool) -> Reply:
         return Reply({"data": {"users": [{"passwordHash": "$2b$12$" + "a" * 53}]}} if vulnerable else
                      {"errors": [{"message": "no such field"}]})
     return Reply({"data": {"__typename": "Query"}})
+
+
+@page("accounts-query", legs="graphql", proves="graphql", group=_G,
+      captures=Capture("/accounts-query?query=%7B__typename%7D"),
+      looks="refuses introspection, but its error texts suggest real field names, a password hash "
+            "among them; that field is always empty for a caller")
+def accounts_query(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    stored = "$2b$12$" + "a" * 53 if vulnerable else None
+    out = graphql_server.answer(req.query.get("query") or str(req.data.get("query") or ""), {
+        "Query": {"accounts": ("Account", [{}]), "version": "1.0"},
+        "Account": {"name": "ann", "passwordHash": stored}})
+    return Reply(out, 200 if "data" in out else 400)
 
 
 @page("gateway", legs="http_request_smuggling", proves="", group=_G,

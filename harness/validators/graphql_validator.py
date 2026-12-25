@@ -10,6 +10,10 @@ severity on its own. It is raised to high when a read-only query with no require
 argument, chosen from that schema, returns a non-empty value of a field whose name is a
 credential (password, secret, token, api key, private key). Values are never quoted.
 Accepting several operations in one request is reported as evidence, not as a flaw.
+
+When introspection is refused, `validators.graphql.suggestions` (off as shipped) recovers field
+names from the server's "Did you mean ..." error texts and asks the same credential question
+with them (graphql_suggestions.py). Recovered names alone are an observation.
 """
 from __future__ import annotations
 
@@ -18,9 +22,10 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import global_throttle
+from harness.control_outcome import INCONCLUSIVE, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from harness.path_keys import GRAPHQL_PATH
-from . import effects as fx
+from . import effects as fx, graphql_suggestions as gs
 from .base import ValidationResult, Validator
 from .injection_targets import replay_headers
 from .readiness import Refusal
@@ -141,7 +146,10 @@ class GraphqlValidator(Validator):
         q.mechanism = "graphql.introspection"
         return None
 
-    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
+    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
+                 suggestions: bool = False, max_suggestion_sends: int = gs.DEFAULT_SENDS):
+        self.suggestions = suggestions is True
+        self.max_suggestion_sends = gs.send_limit(max_suggestion_sends)
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
@@ -153,6 +161,69 @@ class GraphqlValidator(Validator):
         return ValidationResult(self.name, status, "graphql", summary=summary,
                                 mechanism_classes=("graphql", "graphql_introspection", "api_security"),
                                 **extra)
+
+    def _no_schema(self, endpoint, answer, posted) -> ValidationResult:
+        """The result when neither GET nor POST introspection returned a schema."""
+        if not posted.executed:
+            return self._result(
+                "skipped", f"GET introspection returned no schema (HTTP {answer.status}) and a POST "
+                           f"was refused by the run ({posted.outcome}); a server that takes only POST "
+                           f"needs validators.allow_mutating_replay")
+        doc = _document(answer.body)
+        speaks = isinstance(doc, dict) and ("errors" in doc or "data" in doc)
+        if not answer.ok or not speaks:
+            return self._result("skipped", f"the endpoint did not answer as GraphQL (HTTP {answer.status})")
+        return self._result("not_confirmed", f"introspection is refused at {endpoint} "
+                                             f"(HTTP {answer.status}, no __schema).", confidence=0.7)
+
+    async def _from_suggestions(self, finding, endpoint, refused, ask, control, read, posted) -> ValidationResult:
+        """The credential-field question with the names the server's error texts suggest
+        (graphql_suggestions). `refused` is the result without them; `read` and `posted` are the
+        GET and POST answers to the introspection query. Names alone never confirm."""
+        if gs.usable(control) and gs.refuses_introspection(read):
+            method = "GET"
+            if not posted.executed:
+                refused = self._result(
+                    "not_confirmed", f"introspection is refused at {endpoint} over GET (HTTP {read.status}, no "
+                                     f"__schema); not asked over POST, which the run refused ({posted.outcome}).",
+                    confidence=0.7, control_outcome=PARTIAL_COVERAGE)
+        elif gs.refuses_introspection(posted):
+            method = "POST"
+        elif refused.status == "skipped":
+            return refused
+        else:
+            return self._undecided(refused, "the endpoint answered no ordinary query, so no field name was asked for")
+        probe = gs.SuggestionProbe(lambda query: ask(query, method), self.max_suggestion_sends,
+                                   _CREDENTIAL.match, _filled)
+        found = await probe.run()
+        if found.leaked:
+            result = self._result("confirmed", f"GraphQL returns stored credentials at {endpoint}: "
+                                               f"{'; '.join(found.leaked)}", confidence=0.95, severity="high",
+                                  evidence=found.text())
+            # Not proof of introspection: a finding that claims it keeps its own verdict, and
+            # this one is filed under the class graphql.
+            result.mechanism_classes = ("graphql", "api_security")
+            result.own_subject = "introspection" in (finding.vulnerability_class or "").lower()
+            return result.with_artifacts(baseline=found.baseline, attack=found.attack, controls=(found.control,))
+        refused.evidence = found.text()
+        if found.names():
+            refused.observation = True
+            refused.summary += f" Observation: its error texts name fields: {found.listed()}."
+        elif found.echo:
+            refused.summary += f" Its suggestions do not count: {found.echo}."
+        if found.held:
+            return self._undecided(refused, f"credential fields by suggested names: {'; '.join(found.held[:4])}",
+                                   found.guardrail)
+        return refused
+
+    @staticmethod
+    def _undecided(refused: ValidationResult, why: str, guardrail: dict | None = None) -> ValidationResult:
+        """`refused` as not tested: something was held back, so it is no negative."""
+        if refused.status == "not_confirmed":
+            refused.status, refused.confidence, refused.control_outcome = "inconclusive", 0.0, INCONCLUSIVE
+        refused.summary = f"{refused.summary.rstrip()} Not tested: {why}."
+        refused.guardrail = refused.guardrail or guardrail
+        return refused
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         ctx = self.run_context
@@ -187,21 +258,15 @@ class GraphqlValidator(Validator):
         schema = schema_of(answer.body) if answer.ok else None
         if schema is None:
             posted = await ask(INTROSPECTION, "POST")
+            read = answer
             if posted.executed and posted.ok:
                 method, answer = "POST", posted
                 schema = schema_of(posted.body)
-            elif not posted.executed:
-                return self._result(
-                    "skipped", f"GET introspection returned no schema (HTTP {answer.status}) and a POST "
-                               f"was refused by the run ({posted.outcome}); a server that takes only POST "
-                               f"needs validators.allow_mutating_replay")
         if schema is None:
-            doc = _document(answer.body)
-            speaks = isinstance(doc, dict) and ("errors" in doc or "data" in doc)
-            if not answer.ok or not speaks:
-                return self._result("skipped", f"the endpoint did not answer as GraphQL (HTTP {answer.status})")
-            return self._result("not_confirmed", f"introspection is refused at {endpoint} "
-                                                 f"(HTTP {answer.status}, no __schema).", confidence=0.7)
+            refused = self._no_schema(endpoint, answer, posted)
+            if not self.suggestions:
+                return refused
+            return await self._from_suggestions(finding, endpoint, refused, ask, control, read, posted)
 
         objects = [t for t in schema["types"] if isinstance(t, dict) and t.get("kind") == "OBJECT"
                    and not str(t.get("name")).startswith("__")]

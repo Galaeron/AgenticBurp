@@ -56,6 +56,7 @@ These are absence-of-signal negatives:
 - `deserialization`, `deserialization_oob`
 - `browser_xss`, `dom_xss`, `stored_xss`, `idor_read`
 - `inband_injection`, `graphql`, `access_bypass`: every negative (no differential, no schema, no spelling served)
+  (`graphql` with `suggestions` on: `partial_coverage` when the run refused the POST, `inconclusive` when a query was held back)
 - `nosql`: the operator differential, which keeps its coverage marker, and an operator login that is not admin
 - `file_upload`: rejected (4xx), not retrievable, or marker absent
 - `auth_sequence`:

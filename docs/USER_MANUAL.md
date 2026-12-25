@@ -220,6 +220,16 @@ The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
 
+**GraphQL with introspection switched off.** `validators.graphql.suggestions: true` (off as
+shipped) lets the GraphQL check go on when the endpoint refuses its schema: it asks for
+misspelt field names, reads the real ones in error texts such as `Did you mean "users"?`, and
+asks for credential-named fields with them. It sends read-only queries, never a mutation, at
+most `validators.graphql.max_suggestion_sends` per check (30; hard cap 60). Only a returned
+credential value confirms. The names alone are listed as an observation (at most 20), and a
+page that merely repeats what it is sent gives none. Queries go as GET; a server that takes only
+POST also needs `validators.allow_mutating_replay` and a raised
+`validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
+
 ### Reading what was not tested
 
 A check a safety setting held back was **not tested**. That is not a negative
