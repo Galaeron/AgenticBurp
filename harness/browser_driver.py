@@ -347,6 +347,16 @@ def available(cdp_endpoint: str | None = None) -> tuple[bool, str]:
     return False, f"no headless browser engine available -- install one, e.g. {hint}"
 
 
+class BrowserNotUsed(RuntimeError):
+    """The run's target policy rules this browser out; nothing was opened or sent."""
+
+
+CDP_RESTRICTED = (
+    "browser check skipped: exclusions, engagement terms or captured-only mode are set, and a "
+    "browser connected through browser_xss.cdp_endpoint cannot be held to them; clear "
+    "cdp_endpoint to use a locally launched browser")
+
+
 def default_driver(cdp_endpoint: str | None = None) -> "BrowserDriver | None":
     """The best available real driver, or None when the Playwright client is not
     installed. Pass `cdp_endpoint` (e.g. ws://127.0.0.1:3000 from a browser
@@ -479,8 +489,14 @@ class PlaywrightDriver:
     async def _open_browser(self, p, router):
         """Connect to a containerised browser over CDP, or launch one locally with the
         router's launch arguments. Only what was opened is ever closed: for a connected
-        (shared) browser that means the context, never the remote process."""
+        (shared) browser that means the context, never the remote process.
+
+        A connected browser cannot be given launch arguments, so a request it makes on its
+        own (a prefetch) never meets the run's target policy. Under a policy that can refuse
+        an in-scope URL it is therefore not used at all: raises before connecting."""
         if self.cdp_endpoint:
+            if router.target_policy.restricts:
+                raise BrowserNotUsed(CDP_RESTRICTED)
             return await p.chromium.connect_over_cdp(
                 self.cdp_endpoint, timeout=self.launch_timeout_ms)
         return await p.chromium.launch(headless=True, args=await router.launch_args())
@@ -535,13 +551,7 @@ class PlaywrightDriver:
                                  label="browser_driver.capture_requests", run_context=run_context)
         try:
             async with async_playwright() as p:
-                connected = bool(self.cdp_endpoint)
-                if connected:
-                    browser = await p.chromium.connect_over_cdp(
-                        self.cdp_endpoint, timeout=self.launch_timeout_ms)
-                else:
-                    browser = await p.chromium.launch(headless=True,
-                                                      args=await router.launch_args())
+                browser = await self._open_browser(p, router)
                 context = None
                 try:
                     # Service-worker fetches bypass Playwright route interception.

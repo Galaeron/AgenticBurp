@@ -49,7 +49,7 @@ log = logging.getLogger("harness.browser_driver")
 # (prefetches the route never sees) and refuses special-purpose answers; under a
 # target policy that can refuse an in-scope URL it resolves none at all. A
 # browser connected over CDP cannot take launch flags, so it has the routed
-# boundary only.
+# boundary only, and is not used at all under such a policy (_open_browser).
 # ---------------------------------------------------------------------------
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})

@@ -14,9 +14,10 @@ import ast
 import asyncio
 import json
 import socket
+import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -27,6 +28,7 @@ from harness.browser_driver import PlaywrightDriver, playwright_available
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext, ScopePolicy, TypedRequest
 from harness.target_request_policy import TargetRequestPolicy
+from harness.test_browser_driver import _fake_playwright
 from harness.test_browser_credential_isolation_callers import _html, _Origin, _redirect
 from harness.test_unsent_not_negative_rvp import _RvpBase
 from harness.validators.browser_xss_validator import BrowserXssValidator
@@ -129,6 +131,65 @@ class BrowserTargetPolicyTests(unittest.TestCase):
         self.assertEqual(self.origin.paths(), [])
         asyncio.run(validate("/search"))
         self.assertIn("/search", self.origin.paths())
+
+
+class ConnectedBrowserPolicyTests(unittest.TestCase):
+    """A browser connected over CDP cannot be held to a restricting policy, so it is not used."""
+
+    ENDPOINT = "ws://127.0.0.1:3000"
+
+    def _drive(self, method, config):
+        """(times the endpoint was connected to, the reported error) for one driver call."""
+        fake, chromium = _fake_playwright()
+        chromium.connect_over_cdp.side_effect = RuntimeError("connected")
+
+        async def go():
+            async with _run(config) as run:
+                kw = dict(wait_ms=0, scope=run.scope, gate=run.gate, budget=run.budget,
+                          run_context=run)
+                url = f"http://{HOST}/"
+                if method == "crawl_spa":
+                    return "; ".join((await driver_capture.crawl_spa(
+                        url, cdp_endpoint=self.ENDPOINT, **kw)).errors)
+                driver = PlaywrightDriver(cdp_endpoint=self.ENDPOINT)
+                return (await getattr(driver, method)(url, **kw)).load_error
+        modules = {"playwright": ModuleType("playwright"),
+                   "playwright.async_api": SimpleNamespace(async_playwright=fake)}
+        with patch.dict(sys.modules, modules), \
+                patch("harness.browser_driver.playwright_available", return_value=True):
+            error = asyncio.run(go())
+        chromium.launch.assert_not_called()
+        return chromium.connect_over_cdp.await_count, error
+
+    def test_not_connected_under_a_restricting_policy_and_the_reason_is_reported(self):
+        for method in ("visit", "capture_requests", "crawl_spa"):
+            for name, config in {"excluded path": EXCLUDED_PATH, **REFUSING}.items():
+                with self.subTest(method, policy=name):
+                    connections, error = self._drive(method, config)
+                    self.assertEqual(connections, 0)
+                    self.assertIn("browser check skipped", error)
+            with self.subTest(method, policy="none (control)"):
+                connections, error = self._drive(method, {})
+                self.assertEqual(connections, 1)
+                self.assertIn("RuntimeError: connected", error)
+
+    def test_the_xss_leg_reports_the_skip_and_never_a_clean_result(self):
+        fake, chromium = _fake_playwright()
+
+        async def go():
+            async with _run(EXCLUDED_PATH) as run:
+                leg = BrowserXssValidator(allowed_hosts=[HOST], cdp_endpoint=self.ENDPOINT)
+                leg.run_context = run
+                return await leg.validate(_finding("xss"), HttpExchange(
+                    url=f"http://{HOST}/search?q=1", method="GET", response_status=200))
+        modules = {"playwright": ModuleType("playwright"),
+                   "playwright.async_api": SimpleNamespace(async_playwright=fake)}
+        with patch.dict(sys.modules, modules), \
+                patch("harness.browser_driver.playwright_available", return_value=True):
+            result = asyncio.run(go())
+        chromium.connect_over_cdp.assert_not_called()
+        self.assertEqual((result.status, result.tested_parameters), ("error", ()))
+        self.assertIn("browser check skipped", result.evidence)
 
 
 class CrossSitePocPolicyTests(unittest.TestCase):

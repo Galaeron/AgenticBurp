@@ -399,7 +399,9 @@ browser_xss:
   # a browser container, e.g. `docker run -p 3000:3000 browserless/chrome` then
   # set: cdp_endpoint: "ws://127.0.0.1:3000". Empty/unset => launch locally
   # (needs `playwright install chromium`). Only the Playwright client lib is
-  # needed on the host in CDP mode.
+  # needed on the host in CDP mode. While excluded paths, engagement_terms or
+  # captured_only are set, browser checks in CDP mode are skipped and say so:
+  # a connected browser cannot be held to them.
   cdp_endpoint: ""
 
 # Driver-based request capture -- LB-2 (harness/driver_capture.py). Loads a
