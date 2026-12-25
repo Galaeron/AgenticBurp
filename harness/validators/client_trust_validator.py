@@ -136,10 +136,11 @@ def _refused_price(body: str, amount: str) -> str:
 
 def _unclear_price(body: str, amount: str, case: "_ValueCase", *, own_answer: bool) -> str:
     """Why a page that shows the smaller amount does not settle whether it was
-    accepted, or "". On a later read, a total that carries it settles it."""
-    if not own_answer and _payable(body, amount):
-        return ""
+    accepted, or "". On a later read, a total that carries it settles it, unless the
+    page names the captured amount as payable too (a line total and an order total)."""
     original = _formats(_numeric(case.original) or 0)[0]
+    if not own_answer and _payable(body, amount) and not _payable(body, original):
+        return ""
     if _shows_amount(body, original):
         return f"the captured amount ${original} is still shown beside it"
     captured = case.exchange.response_body or ""

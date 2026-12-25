@@ -138,6 +138,13 @@ class ClientTrustTests(_CallerCase, unittest.TestCase):
             ("a line price beside the smaller total", "confirmed"):
                 lambda new: f"<td>Lamp $19.99</td><td>Order total</td><td>{new}</td>",
             ("JSON total", "confirmed"): lambda new: f'{{"list": "$19.99", "amount_due": "{new}"}}',
+            ("a line total below the captured order total", "inconclusive"):
+                lambda new: f"<p>Line total: {new}</p><p>Order total: $19.99</p>",
+            ("a subtotal below the captured total", "inconclusive"):
+                lambda new: f"<p>Subtotal {new}</p><p>Total $19.99</p>",
+            ("both are named as payable", "inconclusive"):
+                lambda new: f"<p>Total: $19.99</p><p>You pay {new}</p>",
+            ("the page as a whole refuses", "not_confirmed"): lambda new: f"<h1>Not allowed</h1><p>{new}</p>",
             ("the offer is noted, the total stands", "inconclusive"):
                 lambda new: f"<p>Your offer: {new}</p><p>Cart total: $19.99</p>",
             ("savings are no total", "inconclusive"):
@@ -164,6 +171,20 @@ class ClientTrustTests(_CallerCase, unittest.TestCase):
                                     body='{"price": 1999}', settings={"allow_mutating_replay": True})
                 _leg, _finding, said = self.outcome(resp, "client_trust")
                 self.assertEqual({s[0] for s in said}, {status}, said)
+
+    def test_a_total_only_in_the_answer_to_the_write_is_unclear(self):
+        def handler(method, path, headers, sent):
+            cents = int(json.loads(sent)["price"]) if method == "POST" else 1999
+            if cents == 1999:
+                return 200, {}, "<p>Welcome</p>"
+            return 200, {}, f"<p>Total ${cents // 100}.{cents % 100:02d}</p>"
+        app = LoopbackApp(handler)
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        resp = self.analyze(app, "/cart/add", "business_logic", keep=("client_trust",), method="POST",
+                            body='{"price": 1999}', settings={"allow_mutating_replay": True})
+        said = self.assert_not_confirmed(resp, "client_trust")
+        self.assertEqual({s[0] for s in said}, {"inconclusive"}, said)
 
     def test_a_server_priced_cart_does_not_confirm(self):
         resp, _posts = self.run_case('{"item": 1, "price": 500}', trusts=False)

@@ -16,11 +16,11 @@ Branch `claude/r2a-false-confirms`, base `2ee3f959`. No setting, default or ceil
 | Second-order SQL injection | both plants are stored, every read is a 2xx answer, the FALSE plant takes content away, and three more reads stay the same | not decided |
 | Second-order object access | a declaration says the reader is not entitled, and the page is refused without a credential | a lead |
 | Stored template injection | the product stands alone on the page for two reads and is gone once the original value is back | inconclusive |
-| A proof on the agent route, or for a lead | the validator's class is the finding's class; a label that names one mechanism (`harness/mechanism_labels.py`) needs a validator that declares it | the proof becomes a finding of its own class (a lead stays a lead); a negative of another class refutes nothing |
+| A proof on the agent route, or for a lead | the validator's class is the finding's class; a label that names one mechanism (`harness/mechanism_labels.py`) needs a validator that declares it; the API security leg also names which of its checks proved the result | the proof becomes a finding of its own class (a lead stays a lead); a negative of another class refutes nothing |
 | Race by read-back | a duplicate entry, a counter past a limit the object names, or a stock below zero | a lead that says which limit would prove it |
 | Expansion parameters (`authz_reads`) | the expanded read names an account that the plain read does not name | held |
 | TOCTOU | one single write left the field alone and the burst after it flipped it | a field the single write flips is reported as such, with what was left changed |
-| Client trust | a page shows the smaller amount, did not before the write, does not name it in a refusal, and no longer shows the captured amount | `amount` or `value` alone: no write is sent |
+| Client trust | a page newly shows the smaller amount and not the captured one, or a later page names the smaller one, and only it, as total or due | a refusal is the negative; both amounts, or the amount only in the write's own answer: inconclusive with a manual check; `amount` or `value` alone: no write is sent |
 
 `harness/access_shown.py` holds the shared rule, `harness/body_similarity.py` the similarity it uses.
 `harness/testing_fixtures/noisy_denials.py` is the application whose denials are all 200s with a fresh request id.
@@ -62,7 +62,7 @@ Each check has a safe look-alike and a vulnerable twin.
 - A real TOCTOU race needs `max_burst_size` 3 or more.
 - A free-text lead class that the taxonomy cannot read no longer confirms through a leg picked by URL shape.
 - An enumeration that shows only in a number (an error code) is inconclusive.
-- A price accepted on a page that still shows the captured amount too is not confirmed.
+- A price accepted on a page that also names the captured amount as payable is an inconclusive lead.
 - A weak password behind e-mail activation is inconclusive.
 
 ## For the owner
@@ -83,19 +83,18 @@ A too-short `state` is treated like a missing one. The decision named only the m
 
 ## Verification
 
-At `be328b0c` (includes the base fix `eaea0aec`), Linux, Python 3.14.6, locked dependencies, fresh checkout:
+Full suite at `a81795de` (includes the base fix `eaea0aec`), Linux, Python 3.14.6, locked dependencies, fresh checkout:
+`python -m harness.suite full`: exit 0. 637 modules, 9,994 tests, 10 skipped, 0 modules failed; pytest-native 38 passed;
+testing 453 (18 skipped); evaluation 60. The commit after it changes only `client_trust_validator.py` and
+`test_race_and_trust_callers.py`: eight touched modules, ruff, mypy and import rules pass; the full suite was not repeated there.
 
-- `python -m harness.suite full`: exit 0. 637 modules, 9,991 tests, 10 skipped, 0 modules failed; pytest-native 38 passed;
-  testing 453 (18 skipped); evaluation 60.
-- ruff, mypy, import rules: exit 0. At `9fc8e4f5` also smoke (302 tests), the precondition module (74), error policy,
-  history refs, settings stub and `--real-state-empty`: exit 0.
-- Clean twin (branch `claude/p01-clean-twin-pending` merged in a scratch worktree): the noisy group passed 8 of 8 runs, two or more
-  at a time. All other groups passed except `flows`: its vulnerable `voucher` page shows a counter and no limit, which is
-  now a lead. With `maxRedemptions: 1` on that page the group passes; the page belongs to the other batch.
-- Break it on purpose, first round: 22 conditions removed one at a time; a test fails each time. Not repeated for the
-  conditions of the second round.
-- The safe look-alikes were run against the base commit for each item and confirmed there.
+- Error policy, history refs and settings stub: exit 0 at `169bacb`. Smoke (302), precondition (74) and `--real-state-empty`:
+  exit 0 at `9fc8e4f5`.
+- Clean twin merged in a scratch worktree at `f6152134`: noisy (twice at a time), writes and exposure groups pass. The other
+  groups were last run at `c60add7a` and passed, `flows` with a visible limit on its `voucher` page.
+- Break it on purpose: 22 conditions of the first round and 15 of the later ones removed one at a time; a test fails each time.
+- The first-round look-alikes were run against the base commit for each item and confirmed there.
 
 Not tested: Windows, a live target, the Java side of the Burp plane, a real model.
 
-Next step: the `voucher` page needs a visible limit when the two branches are combined.
+Next step: none open in this batch.
