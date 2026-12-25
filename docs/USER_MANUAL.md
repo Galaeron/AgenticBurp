@@ -11,7 +11,7 @@ done (**unverified**; it is an owner step, recorded per release).
 
 ### 1. Python
 
-Python 3.11 or newer (`requires-python` in `pyproject.toml`). CI runs **Python 3.14**
+Python 3.12 or newer (`requires-python` in `pyproject.toml`). CI runs **Python 3.14**
 and the lock file is frozen from it, so prefer 3.14 (see §8).
 
 ### 2. Install from the lock
@@ -152,6 +152,9 @@ Load the resulting `*-all.jar` in Burp Suite → Extensions.
 python -m harness.server     # start the harness on 127.0.0.1:8787
 ```
 
+It says in six lines where the page and the token file are, whether active checks are on, which hosts
+are in scope, where this manual is and, a moment later, whether the model server answers and what to do if not.
+
 `$HARNESS_TOKEN` is the pairing token the Burp extension uses: your
 `server.auth_token` or `HARNESS_BEARER_TOKEN` if you set one, else the ephemeral
 token the server writes to `harness/.harness_token.lock` at every start. Every
@@ -228,6 +231,40 @@ nothing to the target.) Known limitation: scope is matched by **hostname only**
 — the port is not part of the check, so anything else on the same host is
 technically in scope. This is **not** Burp's own target scope; you must set it
 here separately. See [LIMITATIONS.md](LIMITATIONS.md).
+
+### Rules of engagement
+
+What you agreed with the owner of the target goes into `harness/config.local.yaml`, so that the harness
+keeps to it. Leave out what you do not need; every key is empty as shipped. Restart the server after a change.
+
+```yaml
+engagement_terms:
+  start: 2027-01-11                 # a date, or a date with a time: "2027-01-11T09:00:00+01:00"
+  end: 2027-01-22                   # this day still counts
+  daily_hours: "08:00-18:00"        # "22:00-06:00" runs past midnight
+  timezone: "+01:00"                # "UTC" or a fixed offset; no summer time
+  excluded_hosts: ["pay.example.com", "*.partner.example.com"]
+  forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
+  max_phase: "scanning"             # "recon", "scanning" or "exploitation"
+transport:
+  excluded_path_prefixes: ["/logout", "/admin/delete"]
+  # captured_only: true             # no request to the target at all
+```
+
+| Setting | What it stops | What it does not stop |
+|---|---|---|
+| `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
+| `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
+| `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
+| `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect or in another spelling (`/%6cogout`). **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/Logout` (whole path parts, exact case); an action named in the query, such as `/?do=logout` |
+| `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
+
+These settings bind the requests the harness sends. They do not bind what you send yourself, in your browser or
+in Burp (a test plan that Burp runs included), nor calls to the model server or to the
+[public lookups](#5-data-handling-important-for-client-engagements). For the
+[unsafe agent](UNSAFE_MODE_GUIDE.md), repeat excluded paths as `deny` rules with a `path_prefix` in its approvals file.
+Terms the harness cannot read (a wrong date, an unknown phase) stop the server at the start.
 
 ## 3. Enabling active testing
 
@@ -674,9 +711,9 @@ validation against that host.
 ## 8. Supported Python
 
 Developed and CI-tested on **Python 3.14** (Windows); the lockfile
-(`harness/requirements.lock`) is frozen from that environment. The core harness
-also runs on 3.11–3.13. On **3.12**, installing the optional proxy extra
-(`harness/requirements-proxy.txt`, `mitmproxy`) can hit a `typing-extensions`
+(`harness/requirements.lock`) is frozen from that environment. Python 3.12 is the oldest
+version the lock installs on; 3.12 and 3.13 are not tested in CI. On **3.12**, installing the
+optional proxy extra (`harness/requirements-proxy.txt`, `mitmproxy`) can hit a `typing-extensions`
 conflict — the core install (no proxy extra) is unaffected; skip the proxy extra
 or use a different interpreter for it. See [TESTING.md](TESTING.md).
 

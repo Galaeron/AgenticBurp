@@ -26,6 +26,7 @@ import sys
 import time
 from typing import NamedTuple
 
+from harness import suite_skips
 from harness.suite import PYTEST_NATIVE, ROOT
 
 MODULE_TIMEOUT_SECONDS = 1800
@@ -62,7 +63,7 @@ class ModuleResult(NamedTuple):
 
     @property
     def skipped(self) -> int:
-        return sum(int(n) for n in _SKIPPED.findall(self.output)[-1:])
+        return sum(int(n) for n in _SKIPPED.findall(self.output[self.output.rfind('\nRan '):])[-1:])
 
 
 def unit_modules(root: Path = ROOT) -> list[str]:
@@ -81,7 +82,7 @@ def default_workers() -> int:
 def run_module(module: str, timeout: float = MODULE_TIMEOUT_SECONDS) -> ModuleResult:
     started = time.monotonic()
     try:
-        done = subprocess.run([sys.executable, '-m', 'unittest', module], cwd=ROOT,
+        done = subprocess.run([sys.executable, *suite_skips.unittest_command([module])], cwd=ROOT,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               stdin=subprocess.DEVNULL, timeout=timeout)
         code, raw = done.returncode, done.stdout

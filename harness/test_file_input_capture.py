@@ -46,6 +46,7 @@ from harness import cache, engagement_builder, store, upload_files
 from harness.role_crawl import RoleSession
 from harness.browser_driver import UPLOAD_CAPABILITY, view_key
 from harness.spa_navigation import crawl_views
+from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 from harness.testing_fixtures.fake_run import enclosed_case
 
 # An active leg sends only through a run; each test runs in one.
@@ -248,20 +249,6 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _chromium_available() -> bool:
-    try:
-        from playwright.async_api import async_playwright
-
-        async def probe():
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                await browser.close()
-        asyncio.run(probe())
-        return True
-    except Exception:
-        return False
-
-
 def _config(*, writes: bool) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
@@ -280,7 +267,7 @@ def _attached() -> list:
             if p == "/api/avatar-preview" and n.startswith("harness-upload-")]
 
 
-@unittest.skipUnless(_chromium_available(), "Chromium (playwright) not available")
+@unittest.skipUnless(chromium_available(), NOT_INSTALLED)
 class BuildEngagementFileInputsTest(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -9,7 +9,7 @@ targets from the shell, a workspace kept between commands). An automatic safety 
 **Only use targets you own or have written permission to test.** The examples use a throwaway Juice Shop
 on your own machine.
 
-You need: git, Python 3.11 or newer (CI uses 3.14), Docker running, and Ollama with `qwen3:8b` pulled.
+You need: git, Python 3.12 or newer (CI uses 3.14), Docker running, and Ollama with `qwen3:8b` pulled.
 
 ## Part 1. Get the code and check it
 

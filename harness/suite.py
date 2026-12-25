@@ -5,7 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import uuid
+
+from harness import suite_skips
 
 ROOT = Path(__file__).resolve().parent.parent
 SMOKE_MODULES = (
@@ -86,6 +89,8 @@ def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
     ]
     if tier == 'unit':
         return [unit]
+    if tier == 'discover':   # the unit tests in one process: shows state a module leaves for the next
+        return [['-m', 'unittest', 'discover', '-t', '.', '-s', 'harness', '-p', 'test_*.py']]
     if tier == 'native':
         return [native]
     if tier == 'evaluation':
@@ -99,11 +104,35 @@ def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
     raise ValueError(f'Unknown test tier: {tier}')
 
 
+def skip_report(folder: str, command: list[str], strict: bool) -> bool:
+    """Print each test `command` skipped; with `strict`, whether the skips are acceptable
+    (suite_skips.problems). A command that runs no tests has none to report."""
+    if not {'unittest', 'pytest', 'harness.suite_parallel'} & set(command):
+        return True
+    report = suite_skips.read_reports(folder)
+    if report is None:
+        if strict:
+            print('no skip report: the tests ended before they could write one', file=sys.stderr)
+        return not strict
+    tests, skips = report
+    for test, reason in skips:
+        print(f'skipped: {test} ({reason})')
+    if not strict:
+        return True
+    found = suite_skips.problems(tests, skips, suite_skips.load_allowlist(), root=ROOT)
+    for problem in found:
+        print(f'skip check: {problem}', file=sys.stderr)
+    return not found
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tier', nargs='?', choices=('smoke', 'unit', 'native', 'evaluation', 'full', 'modules'))
+    parser.add_argument('tier', nargs='?', choices=('smoke', 'unit', 'discover', 'native', 'evaluation', 'full', 'modules'))
     parser.add_argument('modules', nargs='*', help="Test modules for the 'modules' tier")
     parser.add_argument('--list', action='store_true', help='Print commands without running tests')
+    parser.add_argument('--strict-skips', action='store_true',
+                        help='Fail on a skipped test that harness/skip_allowlist.toml does not '
+                             'hold for this platform, and on an entry whose test is gone')
     parser.add_argument('--real-state-empty', action='store_true',
                         help='Only check that no file a real run writes exists (harness/run-output, '
                              'the harness databases, engagement stores): a fresh CI checkout after '
@@ -137,8 +166,11 @@ def main(argv=None) -> int:
         print(line, flush=True)
         if not args.list:
             before = real_state()
-            result = subprocess.run([sys.executable, *command], cwd=ROOT, env=env)
-            failed |= result.returncode != 0
+            with tempfile.TemporaryDirectory(prefix='harness-skips-') as folder:
+                result = subprocess.run([sys.executable, *suite_skips.reporting(command)], cwd=ROOT,
+                                        env={**env, suite_skips.REPORT_DIR_ENV: folder})
+                failed |= result.returncode != 0
+                failed |= not skip_report(folder, command, args.strict_skips)
             problem = real_state_problem(before, real_state(), line)
             if problem:
                 print(problem, file=sys.stderr)

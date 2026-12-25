@@ -222,11 +222,11 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   doc map, ARCHITECTURE and testing READMEs removed/repointed; the `config.yaml`
   reference to an uncommitted `ab_routing_recall.py` softened.
 - **[open] CI cannot run the real-model gate.** The scored tier needs a GPU /
-  self-hosted runner and a locally-built fixture, so it only runs on manual/
-  scheduled dispatch; PR CI runs the scoring *math* and component tests. The
+  self-hosted runner and a locally-built fixture, so it runs only when
+  started by hand; PR CI runs the scoring *math* and component tests. The
   stubbed root `SCORECARD.md` is not an accuracy artifact and is git-ignored.
-- **[open] Supported-Python matrix is informal.** CI pins 3.14; core runs on
-  3.11–3.13; the 3.12 proxy-extra `typing-extensions` conflict is fenced in
+- **[open] Supported-Python matrix is informal.** CI pins 3.14; 3.12 is the
+  oldest version the lock installs on, and 3.12 and 3.13 are not run in CI; the 3.12 proxy-extra `typing-extensions` conflict is fenced in
   USER_MANUAL §8.
 
 ## Architecture debt (roadmap, not bugs)

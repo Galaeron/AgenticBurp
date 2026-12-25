@@ -66,7 +66,7 @@ Mode 4 has [its own setup guide](docs/UNSAFE_MODE_GUIDE.md) and is best kept to 
 
 | | Needed for |
 |---|---|
-| **Python 3.14** (recommended) | Everything. The core works with Python 3.11 or newer, but the tested package list needs at least 3.12. |
+| **Python 3.14** (recommended) | Everything. Python 3.12 or newer works; the project is tested on 3.14. |
 | **[Ollama](https://ollama.com)** and a model, such as `qwen3:8b` | The AI part. A graphics card helps a lot. |
 | **Burp Suite**, Community or Professional | Capturing traffic and sending it from Burp |
 | **JDK 17** (optional) | Building the Burp extension |

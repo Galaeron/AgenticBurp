@@ -120,6 +120,8 @@ class ResultTests(unittest.TestCase):
         text = 'Ran 9 tests in 1s\n\nOK\nnoise\nRan 3 tests in 0.1s\n\nFAILED (failures=1, skipped=2)\n'
         result = ModuleResult('m', 1, 0.0, text)
         self.assertEqual((result.tests, result.skipped), (3, 2))
+        text = 'Ran 9 tests in 1s\n\nOK (skipped=2)\n.\nRan 3 tests in 0.1s\n\nOK\n'   # a runner inside a test
+        self.assertEqual(ModuleResult('m', 0, 0.0, text).skipped, 0)
 
 
 if __name__ == '__main__':

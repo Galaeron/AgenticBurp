@@ -15,7 +15,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from harness.test_browser_context_close import _chromium_available
+from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST, TOKEN = "captured.example", "synthetic-page-token"
@@ -75,7 +75,7 @@ class PageServer:
         temporary.replace(self.folder / ending)
 
 
-@unittest.skipUnless(_chromium_available(), "headless Chromium is not installed")
+@unittest.skipUnless(chromium_available(), NOT_INSTALLED)
 class PageTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp(prefix="ui_page_"))
