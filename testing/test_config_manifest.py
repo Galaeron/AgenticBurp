@@ -18,7 +18,7 @@ if str(_TESTING_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTING_DIR))
 
 import config_manifest as cm  # noqa: E402
-from reconcile_benchmark import UNAVAILABLE  # noqa: E402
+from config_manifest import UNAVAILABLE  # noqa: E402
 
 
 class SnapshotDriftTests(unittest.TestCase):

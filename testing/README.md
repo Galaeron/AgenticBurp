@@ -53,7 +53,7 @@ Same rules as `test-target/`: **never open, read, or grep `app.py` or
 app used for the strict/exact-class benchmark runs (see below), captured and
 scored the same way as the other blind runs.
 
-## `labels/` + `score.py`/`pool_strict_runs.py`/`reconcile_benchmark.py` — multi-target strict scoring
+## `labels/` + `score.py`/`strict_benchmark.py` — multi-target strict scoring
 
 A ground-truth manifest per target (`labels/*.labels.json` — currently
 `pixelmart`, `dvwa`, `juiceshop`, `webgoat`, `blindtarget2`), loaded and
