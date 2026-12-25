@@ -259,9 +259,20 @@ async def _reserve(ctx: "RunContext", sends: list[_Send]) -> None:
         raise _Refused("cancelled", "run cancelled")
     n = len(sends)
     label = sends[0].capability
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:       # an unsafe agent run: each request is admitted as it leaves
+        for i, send in enumerate(sends):
+            refused = await admission.admit(send.request.method, send.request.url, send.headers,
+                                            send.request.body, capability=send.capability,
+                                            identity=send.session_ref or "")
+            if refused is not None:
+                admission.give_back(i)
+                raise _Refused(refused.outcome, refused.reason, "not_admitted")
     ok = (ctx.budget.reserve(n, label=label) if hasattr(ctx.budget, "by_label")
           else ctx.budget.reserve(n))
     if not ok:
+        if admission is not None:
+            admission.give_back(n)
         raise _Refused("budget_exhausted", f"request budget cannot cover {n} request(s)")
 
 

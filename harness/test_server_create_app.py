@@ -110,6 +110,8 @@ ROUTES_ADDED_SINCE = sorted([
     ('POST', '/analyze/jobs/{job_id}/cancel', 'server_routes_analysis_jobs', 'analysis_job_cancel'),
     ('GET', '/unsafe-agent/runs/{run_id}', 'server_routes_unsafe_agent', 'unsafe_agent_status'),
     ('GET', '/unsafe-agent/runs/{run_id}/approvals', 'server_routes_unsafe_agent', 'unsafe_agent_approvals'),
+    ('GET', '/unsafe-agent/runs/{run_id}/approvals/{request_id}', 'server_routes_unsafe_agent',
+     'unsafe_agent_approval'),
     ('POST', '/unsafe-agent/runs', 'server_routes_unsafe_agent', 'unsafe_agent_start'),
     ('POST', '/unsafe-agent/runs/{run_id}/approvals/{request_id}', 'server_routes_unsafe_agent',
      'unsafe_agent_answer'),

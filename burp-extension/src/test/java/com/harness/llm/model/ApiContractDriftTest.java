@@ -189,7 +189,7 @@ class ApiContractDriftTest {
             if (!paths.has(parts[1]) || !paths.getAsJsonObject(parts[1]).has(parts[0])) missing.add(route);
         }
         assertEquals(List.of(), missing, "HarnessClient calls unsafe-agent routes the server does not have");
-        assertEquals(8, com.harness.llm.HarnessClient.UNSAFE_AGENT_ROUTES.size());
+        assertEquals(9, com.harness.llm.HarnessClient.UNSAFE_AGENT_ROUTES.size());
         // Negative control: a route the server does not have is reported.
         assertFalse(paths.has("/unsafe-agent/runs/{run_id}/approve-all"));
     }

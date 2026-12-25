@@ -70,6 +70,13 @@ def open_socket(ctx: Any, url: str, *, capability: str, timeout: float,
         address = ctx.address_pins.address_now(host) if ctx.address_pins is not None else host
     except DestinationBlocked as e:
         raise SocketRefused(str(e)) from e
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:       # an unsafe agent run: a socket cannot wait for an answer
+        refused = admission.admit_now("GET", url, capability=capability)
+        if refused is not None:
+            raise SocketRefused(refused.reason)
     if not ctx.budget.reserve(1):
+        if admission is not None:
+            admission.give_back()
         raise SocketRefused("request budget exhausted")
     return (connect or socket.create_connection)((address, port), timeout=timeout)

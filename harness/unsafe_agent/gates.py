@@ -7,7 +7,7 @@ by `advance`, and only when the run's live safety gate has
 phase; the prompt saying so is not the control.
 
 Dangerous tools. A tool call in the dangerous set (an http_send, a fuzz or a
-coded check with a writing method, a bash command that asks to send writes) goes through a three-state gate: ALLOW (not dangerous),
+coded check that would write, a bash command that asks to send writes) goes through a three-state gate: ALLOW (not dangerous),
 CONFIRM (needs the operator's yes: the harness asks its approver, and no answer
 or no approver is a refusal), DENY (unknown tool). A lead proof that would
 replay writes is a CONFIRM too, asked once per lead (`decide_proof`). The
@@ -38,6 +38,16 @@ PHASES = (RECON, ACTIVE)
 # The budgets the settings (`unsafe_agent.limits.*`) and a run's start body set;
 # the wrap-up reserve stays the agent's own.
 SETTABLE_LIMITS = ("max_turns", "max_tokens", "max_sends", "wall_clock_seconds", "recon_steps")
+
+
+def question_args(request: Any) -> dict:
+    """What a callable approver(tool, args) gets about a question on built requests."""
+    first = request.requests[0]
+    args = {"method": request.method, "url": request.url or first.url, "body": first.body,
+            "headers": dict(first.headers), "sends": request.sends}
+    if request.lead_id:
+        args.update(lead_id=request.lead_id, proof_replay=True)
+    return args
 
 
 # An approver: an object with `ask(request)` (approvals.CliApprover,
@@ -97,13 +107,57 @@ class ToolGate:
             probe["method"] = base_method
         return ToolDecision.CONFIRM if self.dangerous(tool, probe) else ToolDecision.ALLOW
 
+    async def decide_requests(self, tool: str, requests: list, *, agent: str,
+                              step: Any = None) -> str:
+        """`decide` for a call whose requests are built: the question shows them, and a yes
+        covers exactly them (kept on `step`)."""
+        writes = sum(1 for r in requests if r.writes)
+        question = approvals.request_shown(tool, requests, agent=agent,
+                                           sends=len(requests) if tool == "fuzz" else 0)
+        state = ToolDecision.CONFIRM if writes else ToolDecision.ALLOW
+        rule = self.rule_for(question)
+        reason = await self.settle(question, state)
+        asked = writes or (rule is not None and rule.decision is ToolDecision.CONFIRM)
+        if not reason and step is not None and asked:
+            step.allow(requests)
+            if rule is not None:
+                step.rules.add(rule)
+        return reason
+
+    def rule_for(self, request: Any) -> Any:
+        return self.rules.match(request) if self.rules is not None else None
+
+    def deny_by_rule(self, tool: str, agent: str, request: Any, rule: Any) -> None:
+        """Log a request that a rule denied as it was about to leave."""
+        self._record(approvals.request_shown(tool, [request], agent=agent), rule.decision,
+                     "operator-rule", False, rule.label, "deny")
+
+    def asks(self, tool: str, request: Any, agent: str) -> bool:
+        """Whether a rule wants the operator asked about this built request."""
+        rule = self.rule_for(approvals.request_shown(tool, [request], agent=agent))
+        return rule is not None and rule.decision is ToolDecision.CONFIRM
+
+    def denied(self, tool: str, requests: list, *, agent: str) -> str:
+        """"" unless a rule denies one of these built requests; asks nothing."""
+        for request in requests:
+            rule = self.rule_for(approvals.request_shown(tool, [request], agent=agent))
+            if rule is not None and rule.decision is ToolDecision.DENY:
+                self.deny_by_rule(tool, agent, request, rule)
+                return f"refused: the operator's approval rule {rule.label!r} denies this call"
+        return ""
+
     async def decide(self, tool: str, args: dict, *, agent: str, base_method: str = "",
-                     base_url: str = "") -> str:
+                     base_url: str = "", step: Any = None) -> str:
         """"" when the call may run, else the refusal."""
         state = self.classify(tool, args, base_method=base_method)
         request = approvals.request_of(tool, args, agent=agent, base_method=base_method,
                                        base_url=base_url)
-        return await self._settle(request, state, dict(args or {}))
+        reason = await self.settle(request, state, dict(args or {}))
+        rule = self.rule_for(request)
+        if not reason and step is not None and rule is not None \
+                and rule.decision is ToolDecision.CONFIRM:
+            step.rules.add(rule)        # the pages this call reads under it were approved
+        return reason
 
     def sends_under(self, tool: str, args: dict, *, agent: str) -> Callable[[str, str], str]:
         """For a tool that picks requests of its own (a page's reads, a fuzzed path): a
@@ -127,17 +181,17 @@ class ToolGate:
             return f"refused: the operator's approval rule {rule.label!r} {how} {request.path}"
         return refusal
 
-    async def decide_proof(self, *, lead_id: str, method: str, url: str, sends: int) -> str:
-        """"" when a lead proof may replay its writes, else the refusal. One
-        question per lead, a CONFIRM like an agent's own write: the operator's
-        rules may only make it stricter, no answer or no approver refuses."""
-        request = approvals.proof_request_of(lead_id=lead_id, method=method, url=url,
-                                             sends=sends)
-        return await self._settle(request, ToolDecision.CONFIRM,
-                                  {"method": request.method, "url": request.url,
-                                   "lead_id": lead_id, "sends": sends, "proof_replay": True})
+    async def decide_proof(self, *, lead_id: str, requests: list) -> str:
+        """"" when a lead's replay may send `requests` (all it may send, in order), else
+        the refusal. One question per lead, a CONFIRM like an agent's own write: the
+        operator's rules may only make it stricter, no answer or no approver refuses."""
+        return await self.settle(approvals.proof_question(
+            requests, lead_id=lead_id, sends=sum(1 for r in requests if r.writes)),
+            ToolDecision.CONFIRM)
 
-    async def _settle(self, request: Any, state: ToolDecision, args: dict) -> str:
+    async def settle(self, request: Any, state: ToolDecision, args: dict | None = None) -> str:
+        """The rules, then the operator when it takes a yes: "" or the refusal."""
+        args = question_args(request) if args is None else args
         tool = request.tool
         rule = self.rules.match(request) if self.rules is not None else None
         if rule is not None:
@@ -177,7 +231,7 @@ class ToolGate:
                 rule: str, answer: str) -> None:
         entry = {"tool": request.tool, "agent": request.agent, "state": state.value,
                  "actor": actor, "approved": approved, "rule": rule,
-                 "request": request.summary, "answer": answer, "at": time.time()}
+                 "request": request.ledger_line, "answer": answer, "at": time.time()}
         self.log.append(entry)
         if self.sink is not None:
             self.sink(dict(entry))

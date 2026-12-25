@@ -66,6 +66,7 @@ harness.prompts
 harness.protected_routes
 harness.random_strings
 harness.replay_dedupe
+harness.request_meaning
 harness.rate_limiter
 harness.read_bodies
 harness.record_ids

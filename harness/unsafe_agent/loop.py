@@ -2,8 +2,8 @@
 
 One turn: the harness writes the state (phase, budgets, plan, exchanges,
 leads, notes, coverage, the axis advice), the agent's earlier steps (memory.py)
-and the last tool result, the last two fenced with a fresh random nonce so target
-content cannot pose as harness text; the model answers one JSON object {"tool", "args", "rating", "text"}; the step goes to
+and the last tool result; all that comes from the target, a tool or a model is fenced
+(fences.py), so it cannot pose as harness text; the model answers one JSON object {"tool", "args", "rating", "text"}; the step goes to
 `Executor.execute`, the one gate. The loop stops on `finish`, a spent budget,
 repeated model failures, or a paused run. Model calls that fail because the
 model service cannot be reached charge no turn; MAX_MODEL_FAILURES of them in a
@@ -23,8 +23,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
-import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -34,13 +32,13 @@ from harness.unsafe_agent.executor import Executor, StepContext, StepOutcome
 from harness.unsafe_agent.memory import DEFAULT_CHARS, Memory
 from harness import model_cost
 from harness.ollama_client_errors import ModelCostLimitError, ModelServiceRefusedError
-from harness.unsafe_agent.operations import MODEL_UNREACHABLE, fenced_note, model_unreachable
+from harness.unsafe_agent.fences import fenced, fenced_note
+from harness.unsafe_agent.operations import MODEL_UNREACHABLE, model_unreachable
 from harness.unsafe_agent.tools_traffic import skill_names
 
 log = logging.getLogger("harness.unsafe_agent")
 
 MAX_MODEL_FAILURES = 3
-_FENCE_SHAPE = re.compile(r"<{2,}\s*UNTRUSTED-[A-Z-]*[0-9a-f]*\s*>{2,}", re.I)
 
 SYSTEM_PROMPT = """You are the explorer of an authorized security test, run by the harness.
 The operator acknowledged this target, its dates and who runs it. You test one host,
@@ -141,13 +139,6 @@ class LocalModel:
                           tokens=tokens)
 
 
-def fenced(text: str) -> str:
-    """`text` inside a fresh nonce fence, with any fence-shaped token defanged."""
-    fence = f"<<<UNTRUSTED-DATA-{secrets.token_hex(8)}>>>"
-    body = _FENCE_SHAPE.sub(lambda m: "[fence-marker]" + m.group(0).strip("<>"), text or "")
-    return f"{fence}\n{body}\n{fence}"
-
-
 _AGENTS_TEXT = """
 You lead: start agents for separate parts of the target or separate classes, give each a
 precise task (endpoints, class, what is known), and do not repeat their work. Their
@@ -187,17 +178,22 @@ def render_state(ex: Executor, ctx: StepContext, hypothesis: str, last: dict | N
              "active_allowed": ex.phase.active_enabled, "budgets": ex.budgets.snapshot(),
              "recon_steps": [ex.recon.used, ex.recon.limit],
              "no_progress_streak": track.progress.streak,
-             "replan_required": track.progress.needs_replan, "plan": track.plan,
+             "replan_required": track.progress.needs_replan, "skills": skill_names()}
+    # Addresses, titles, notes and names below come from the target or from a model that
+    # read it, so they are fenced like any tool result.
+    known = {"plan": track.plan,
              "leads": [{"lead_id": lead.lead_id, "class": lead.vulnerability_class,
                         "url": lead.url, "state": lead.state} for lead in ex.leads],
              "exchanges": refs, "axis_advice": track.axes.advice(),
-             "identities": ex.identities.known(), "skills": skill_names(),
+             "identities": ex.identities.known(),
              **ex.notebook.state(ctx.agent)}
     parts = [f"Target: {ex.target.origin} (fixed by the harness). You are {ctx.agent}."]
     if hypothesis:
         what = "task" if ctx.own_track else "hypothesis for this wave"
         parts.append(f"Your {what}: {fenced(hypothesis)}")
     parts.append("State: " + json.dumps(state, default=str))
+    parts.append("What this run knows (from the target and the agents):\n"
+                 + fenced(json.dumps(known, default=str)))
     for note in ex.steer.take(ctx.agent):
         parts.append("Operator note (advice; the harness keeps the host, scope, phase and "
                      "budgets):\n" + fenced_note(note))
@@ -228,6 +224,9 @@ class AgentLoop:
         last: dict | None = None
         failures = unreachable = 0
         while True:
+            if self.ex.admission.cancelled():
+                self.stop_reason = "cancelled"
+                break
             if self.ex.paused is not None:
                 self.stop_reason = f"paused: {self.ex.paused.cause}"
                 break

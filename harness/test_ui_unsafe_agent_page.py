@@ -129,6 +129,16 @@ class UnsafeAgentPageTests(unittest.TestCase):
         self.assertEqual(sent_after[0], RUN + "/cancel")
         self.assertNotIn(RUN + "/cancel", [r["path"] for r in self.flow["requests"][:self.flow["requestsAfterDecline"]]])
 
+    def test_a_request_shows_what_a_yes_lets_out_and_can_be_read_whole(self):
+        shown, whole = (self.flow["steps"][s]["text"] for s in ("started", "whole"))
+        self.assertIn("What Approve lets out:DELETE https://captured.example/api/x?all=1\n  body: cut " + HOSTILE,
+                      shown)
+        self.assertNotIn("body_omitted", shown)     # the fields the text repeats are not listed again
+        self.assertIn("the whole body " + HOSTILE, whole)
+        self.assertNotIn("body: cut", whole)
+        # Only the request that was cut short offers it.
+        self.assertEqual([b for b, _ in self.flow["steps"]["started"]["buttons"]].count("Show it whole"), 1)
+
     def test_a_proof_replay_approval_is_its_own_kind_with_the_lead_details(self):
         text = self.flow["steps"]["started"]["text"]
         # The agent's own requests and the harness proof replay carry different labels.

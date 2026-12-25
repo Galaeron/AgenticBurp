@@ -14,14 +14,15 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
-import re
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlsplit
 
 from harness import security, unlabelled_secrets
+from harness.unsafe_agent.patterns import first_matches
 
 _EXCERPT = 600
 _SEARCH_LIMIT = 20
+_DIFF_LINES = 5_000
 _FIELDS = ("url", "request_headers", "request_body", "response_headers", "response_body")
 
 
@@ -105,27 +106,22 @@ class TrafficLog:
 
     def search(self, pattern: str, *, field_name: str = "", limit: int = _SEARCH_LIMIT) -> dict:
         """Exchanges whose `field_name` (or any field) matches `pattern`, a
-        case-insensitive regular expression or, when it does not compile, text."""
+        case-insensitive regular expression or, when it does not compile, text.
+        PatternRefused when the pattern does not finish (patterns.py)."""
         if field_name and field_name not in _FIELDS:
             return {"error": f"unknown field {field_name!r}; one of {list(_FIELDS)}"}
-        try:
-            rx = re.compile(pattern or "", re.I)
-        except re.error:
-            rx = re.compile(re.escape(pattern or ""), re.I)
-        hits = []
-        for ref in self._order:
-            doc = self.get(ref) or {}
-            for name in ([field_name] if field_name else _FIELDS):
-                text = _text(doc.get(name))
-                m = rx.search(text)
-                if m:
-                    a = max(0, m.start() - 80)
-                    hits.append({**self.summary(ref), "field": name,
-                                 "match": text[a:m.end() + 80]})
-                    break
+        refs = list(self._order)
+        rows = [(ref, name, _text((self.get(ref) or {}).get(name))) for ref in refs
+                for name in ([field_name] if field_name else _FIELDS)]
+        hits: dict[str, dict] = {}
+        for (ref, name, text), m in zip(rows, first_matches(pattern or "", [r[2] for r in rows])):
+            if m is None or ref in hits:
+                continue
             if len(hits) >= max(1, min(limit, _SEARCH_LIMIT)):
                 break
-        return {"hits": hits, "searched": len(self._order)}
+            hits[ref] = {**self.summary(ref), "field": name,
+                         "match": excerpt(text[max(0, m[0] - 80):m[1] + 80])}
+        return {"hits": list(hits.values()), "searched": len(refs)}
 
     def parameters(self) -> dict:
         """Every query, form and top-level JSON parameter name seen, by method and path."""
@@ -150,8 +146,8 @@ class TrafficLog:
         if a is None or b is None:
             return {"error": "unknown exchange reference"}
         lines = list(difflib.unified_diff(
-            str(a.get("response_body") or "").splitlines(),
-            str(b.get("response_body") or "").splitlines(), lineterm="", n=1))
+            str(a.get("response_body") or "").splitlines()[:_DIFF_LINES],
+            str(b.get("response_body") or "").splitlines()[:_DIFF_LINES], lineterm="", n=1))
         ha, hb = set(a.get("response_headers") or {}), set(b.get("response_headers") or {})
         return {"status": [a.get("response_status"), b.get("response_status")],
                 "headers_only_in_a": sorted(ha - hb), "headers_only_in_b": sorted(hb - ha),

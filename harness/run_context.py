@@ -35,7 +35,7 @@ import time
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpcore
@@ -82,7 +82,7 @@ from harness.run_context_send import (  # noqa: E402
     SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome,
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
-    _session_expired_message,
+    _session_expired_message, _take_send,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -109,9 +109,12 @@ class RequestBudget:
     """A per-run ceiling on real network sends. `reserve` is atomic and reserves
     BEFORE the send; a denied reservation does NOT count as an executed request."""
 
+    admission: Any = None     # RunContext.admission, for a browser given only the budget
+
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
         self._used = 0
+        self._over = 0
         self._denied = 0
         self._by_label: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -121,13 +124,18 @@ class RequestBudget:
         capability), so the count can be attributed afterwards; callers that do
         not know theirs leave it blank and are counted as "unlabelled"."""
         with self._lock:
-            if self._max is not None and self._used + n > self._max:
+            if self._max is not None and self._used + n > self._max + self._over:
                 self._denied += n
                 return False
             self._used += n
             key = label or "unlabelled"
             self._by_label[key] = self._by_label.get(key, 0) + n
             return True
+
+    def allow_over(self) -> None:
+        """Let one more send out above the ceiling: the clean-up of an approved write."""
+        with self._lock:
+            self._over += 1
 
     @property
     def used(self) -> int:
@@ -141,7 +149,7 @@ class RequestBudget:
 
     @property
     def remaining(self) -> int | None:
-        return None if self._max is None else max(0, self._max - self._used)
+        return None if self._max is None else max(0, self._max + self._over - self._used)
 
     def state(self) -> dict:
         """The ceiling's outcome for the run manifest. `exhausted` once a
@@ -762,6 +770,9 @@ class RunContext:
     # route_feed.RouteFeed, installed by an engagement with engagement.recrawl on;
     # the transport offers it every route it first sees. None: nothing is offered.
     route_feed: object = field(default=None, repr=False, compare=False)
+    # unsafe_agent.admission.Admission of an unsafe agent run: every path to the target
+    # asks it just before a request leaves. None for every other run.
+    admission: Any = field(default=None, repr=False, compare=False)
     # client_routes.ClientRouteMap of the engagement this run is investigating, set
     # once discovery is built or restored. The XSS legs read it to load the page
     # route that issued an API call (routes_for_api). None: no route is known.

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from harness import identity_headers
+from harness import identity_headers, tool_runner_tags
 from harness.unsafe_agent.precondition import UnsafeAgentRefused
 
 __all__ = ["AgentResult", "UnsafeAgentRefused", "run_unsafe_agent"]
@@ -156,6 +156,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     if run_context is None:
         owned = run_context = _owned_context(run)
     run.run_context = run_context
+    tag = tool_runner_tags.bind_run_tag(run_context.run_id)     # a cancel ends its tools by it
     try:
         await _session(run, traffic, notes, _Controls(
             clock=clock, decision_sink=decision_sink, session_ref=session_ref,
@@ -163,6 +164,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
             max_waves=max_waves, turns_per_agent=turns_per_agent, registry=registry),
             run_context=run_context)
     finally:
+        tool_runner_tags.unbind_run_tag(tag)
         if owned is not None:
             await owned.aclose()
     if run.sink is not None and run.sink.failures:
@@ -262,7 +264,12 @@ def _owned_context(run: _AgentRun) -> Any:
     config = run.loaded.data
     return RunContext.create(
         allowed_hosts=[run.target.host], gate_config=(config or {}).get("validators"),
-        config=config, max_requests=run.limits.max_sends)
+        config=config, max_requests=max(0, run.limits.max_sends - _spent_sends(run.resume)))
+
+
+def _spent_sends(resume: Any) -> int:
+    """The sends a paused run had made: they stay spent."""
+    return max(0, int(((resume.spent if resume is not None else None) or {}).get("sends") or 0))
 
 
 @identity_headers.leased
@@ -300,6 +307,9 @@ def _build_executor(run: _AgentRun, traffic: Any, notes: list[str], ctl: _Contro
     executor.steer = ctl.steer if ctl.steer is not None else executor.steer
     if ctl.handle is not None:
         ctl.handle.attach(executor, run_context)
+    if executor.shell is not None:
+        executor.shell.stopped = lambda: executor.admission.held() is not None
+        executor.shell.rules = ctl.rules.for_proxy() if ctl.rules is not None else []
     run.runner = _team(executor, run.model, run.mode, ctl.wave_size, ctl.max_waves,
                        ctl.turns_per_agent)
     if run.resume is not None:
@@ -330,13 +340,13 @@ async def _drive(run: _AgentRun) -> None:
     run.workspace = {"notebook": executor.notebook.to_dict(),
                      "surface": sorted(executor.surface), "steps": loop.memory.lines()}
     run.paused = executor.paused
-    if run.paused is None:
+    if run.paused is None and not executor.admission.cancelled():
         run.proven = await executor.prove_all(registry=executor.registry, run_context=run.run_context,
                                               run_id=run.run_context.run_id,
                                               unsafe_on=unsafe_mode.switch_on(run.loaded))
         run.paused = executor.paused   # a sandbox refusal during the proofs
     else:
-        run.proven = list(executor.leads)   # nothing is proved against a failed environment
+        run.proven = list(executor.leads)   # a failed environment or a cancelled run proves nothing
 
 
 def _pause_row(run: _AgentRun, where: Path | str | None) -> dict | None:
@@ -450,7 +460,7 @@ def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -
     spent = state.spent or {}
     b = executor.budgets
     b.turns, b.tokens, b.sends = (int(spent.get("turns") or 0), int(spent.get("tokens") or 0),
-                                  int(spent.get("sends") or 0))
+                                  _spent_sends(state))
     b.started = b.clock() - float(spent.get("seconds") or 0.0)
     executor.recon.used = int(state.recon_used or 0)
     executor.plan = state.plan if isinstance(state.plan, dict) else None

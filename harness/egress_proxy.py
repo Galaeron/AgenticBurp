@@ -25,8 +25,10 @@ CONNECT tunnel, and only to a destination on the run's allowlist:
   GET/HEAD/OPTIONS is refused unless the operator approved writes for this
   command; at most `max_requests` requests are let through (the run's send budget
   for the command); the run's traffic marker replaces any copy the request carries.
+  The operator's path rules hold for each request too, and a method override counts as
+  the method it asks for (request_meaning).
 
-Stdlib plus harness.address_ranges only, so the same file runs in the proxy
+Stdlib plus harness.address_ranges and harness.request_meaning only, so the same file runs in the proxy
 container (`python -m harness.egress_proxy`, configured by the
 HARNESS_EGRESS_CONFIG environment variable, decisions on stdout).
 """
@@ -43,6 +45,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Iterable
 
+from harness import request_meaning
 from harness.address_ranges import special_purpose_reason
 
 CONFIG_ENV = "HARNESS_EGRESS_CONFIG"
@@ -51,7 +54,9 @@ _MAX_HEAD_BYTES = 64 * 1024
 _HEAD_TIMEOUT_SECONDS = 30.0
 _CONNECT_TIMEOUT_SECONDS = 10.0
 _MAX_AGENT_BODY_BYTES = 1024 * 1024
-SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# What this proxy's agent mode enforces; its ready line says it, and the launcher refuses
+# an older image, which would let through what a rule denies.
+AGENT_POLICY = 2
 _HOP_BY_HOP = {"proxy-connection", "proxy-authorization", "proxy-authenticate",
                "connection", "keep-alive"}
 
@@ -165,13 +170,26 @@ class AgentPolicy:
     max_requests: int
     allow_writes: bool = False
     used: int = 0
+    # The operator's path rules (request_meaning.strictest), and whether the operator was
+    # shown this command and approved it, which answers the rules that ask.
+    rules: tuple[dict, ...] = ()
+    approved: bool = False
 
-    def refusal(self, method: str) -> str:
+    def refusal(self, method: str, url: str = "", headers: Iterable[tuple[str, str]] = (),
+                body: bytes = b"") -> str:
         """Why this request may not go out, or "" (nothing is counted here)."""
         if method == "CONNECT":
             return "tunnel_refused: agent shell requests must be plain http"
-        if method not in SAFE_METHODS and not self.allow_writes:
+        headers = list(headers)
+        methods = request_meaning.asked_methods(method, url, headers, body)
+        ruled = request_meaning.strictest(self.rules, methods,
+                                          request_meaning.asked_paths(url, headers))
+        if ruled == request_meaning.DENY:
+            return "rule_denied"
+        if request_meaning.writes(methods) and not self.allow_writes:
             return "write_needs_approval"
+        if ruled == request_meaning.CONFIRM and not self.approved:
+            return "rule_needs_approval"
         if self.used >= self.max_requests:
             return "send_budget_spent"
         return ""
@@ -181,7 +199,22 @@ class AgentPolicy:
         if not isinstance(raw, dict):
             return None
         return cls(max_requests=max(0, int(raw.get("max_requests", 0))),
-                   allow_writes=raw.get("allow_writes") is True)
+                   allow_writes=raw.get("allow_writes") is True,
+                   rules=tuple({k: str(r[k]) for k in ("method", "path_prefix", "decision")}
+                               for r in raw.get("rules") or ()),
+                   approved=raw.get("approved") is True)
+
+
+def read_agent_head(head: bytes) -> tuple[str, list[tuple[str, str]]]:
+    """(the request's URL, its header pairs), as the agent policy judges them. A line that
+    a server could split where this proxy does not raises ValueError."""
+    text = head.decode("latin-1")
+    if "\n" in text.replace("\r\n", "") or "\r" in text.replace("\r\n", ""):
+        raise ValueError("a line break inside a header")
+    first, *lines = text.split("\r\n")
+    pairs = [(name, value.strip()) for name, _, value in
+             (line.partition(":") for line in lines if line)]
+    return first.split(" ")[1], pairs
 
 
 def body_length(head: bytes) -> int:
@@ -365,8 +398,14 @@ class EgressProxy:
                 raise ValueError("request head too large")
             method, host, port, upstream_head = parse_request_head(
                 head, marker=self.marker, replace_marker=self.agent is not None)
-            body_size = body_length(head) if self.agent is not None and method != "CONNECT" \
-                else 0
+            asked_headers: list[tuple[str, str]] = []
+            body, asked_url = b"", ""
+            if self.agent is not None and method != "CONNECT":
+                asked_url, asked_headers = read_agent_head(head)
+                body_size = body_length(head)
+                # Read before the decision: a method override can stand in the body.
+                body = await asyncio.wait_for(reader.readexactly(body_size),
+                                              _HEAD_TIMEOUT_SECONDS) if body_size else b""
         except (ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             self.log.write(method="?", host="", port=None, address="",
                            decision="refused", reason=f"bad_request: {exc}")
@@ -375,7 +414,8 @@ class EgressProxy:
             return
         decision = self.allowlist.decide(host, port)
         reason = decision.reason if not decision.allowed else (
-            self.agent.refusal(method) if self.agent is not None else "")
+            self.agent.refusal(method, asked_url, asked_headers, body)
+            if self.agent is not None else "")
         if reason:
             self.log.write(method=method, host=decision.host, port=port,
                            address=decision.address, decision="refused", reason=reason)
@@ -404,8 +444,6 @@ class EgressProxy:
             await writer.drain()
         elif self.agent is not None:
             # One request per connection: its body, then only the answer flows back.
-            body = await asyncio.wait_for(reader.readexactly(body_size),
-                                          _HEAD_TIMEOUT_SECONDS) if body_size else b""
             up_writer.write(upstream_head + body)
             await up_writer.drain()
             try:
@@ -447,7 +485,8 @@ async def _pipe_both(c_reader, c_writer, u_reader, u_writer) -> None:
 def config_from_env(raw: str) -> dict:
     """The container's settings: {"destinations": [[host, port], ...], "run_id",
     "tool_tag", "port", "min_interval", "marker": [header, value] or absent,
-    "agent": {"max_requests", "allow_writes"} or absent (agent-shell mode)}."""
+    "agent": {"max_requests", "allow_writes", "rules", "approved"} or absent (agent-shell
+    mode)}."""
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("destinations"), list):
         raise ValueError(f"{CONFIG_ENV} needs a destinations list")
@@ -465,7 +504,8 @@ async def _serve_forever(config: dict) -> None:
                               marker=(str(marker[0]), str(marker[1])) if marker else None,
                               agent=AgentPolicy.from_config(config.get("agent"))).start()
     log.write(method="START", host="", port=proxy.port, address="", decision="ready",
-              reason=json.dumps(allowlist.describe(), sort_keys=True))
+              reason=json.dumps({**allowlist.describe(), "agent_policy": AGENT_POLICY},
+                                sort_keys=True))
     await asyncio.Event().wait()
 
 
