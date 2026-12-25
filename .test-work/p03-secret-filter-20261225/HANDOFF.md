@@ -1,0 +1,97 @@
+# HANDOFF: unlabelled secrets are masked before a model on another machine sees them (P03)
+
+Branch `claude/p03-secret-filter`, base `ffad865a` (it contains P02). Not merged. No new target traffic: this
+batch only changes what a hosted model receives, and refuses some requests.
+
+## Per requirement
+
+1. **Where.** `cloud_redaction.redact_pair`, reached only for an off-machine destination, for every role and for a
+   coordinator on its own `provider:`. A prompt to this machine or to `own_hosts` is byte for byte the same (test).
+2. **What.** `unlabelled_secrets.mask`: PEM private keys (`PRIVATEKEY`), issuers' key formats (`APIKEY`), and strings
+   of 20 or more characters that look random (`RANDOM`), scored by `random_strings.py`. Numbered as before; a value
+   that is percent-encoded, escaped or split by a line break gets the placeholder of the plain value.
+3. **What stays.** The rules with examples: the docstring of `unlabelled_secrets.py` and USER_MANUAL section 5.
+4. **Measured.** Below. Reproduce: `python -m harness.testing_fixtures.secret_sample report` (5 s).
+5. **Switch.** `ollama.mask_unlabelled_secrets: true`. Off gives the earlier masking. Counts per kind:
+   `cloud_redacted_by_kind` in the run's model metrics, beside `cloud_redacted`.
+6. **Speed.** 1 MB: the manual's text 0.29 s, API JSON 0.29 s, a prompt of nothing but secrets 0.95 s. 24 hostile
+   inputs are tested. Three older patterns were rewritten so that they read the text once; a test compares them with
+   the originals on random text.
+7. **Placeholders.** Before: `http_send` with `[REDACTED-JWT-1]` in a query and a header sent both to the target (run on
+   the base commit). Now `masked_values.refusal` blocks it, before budget is used, in the run's transport and its
+   bursts, wire sends, the safety gate, the browser's router and the unsafe agent's sending and shell tools. Also
+   percent-encoded, in base64 or in hex. The refusal tells the agent to replay by `base_ref`, which has the real value.
+8. **Docs.** USER_MANUAL section 5, SECURITY, LIMITATIONS, the setting's comment, the stub.
+
+## Measured: caught and wrongly masked
+
+Generated secrets of 20 to 64 characters, 2,000 per kind and part; "caught" means no 8 characters in a row are left.
+
+| Kind | Tuning part | Held back |
+|---|---|---|
+| hex, lower and upper case | 4000 of 4000 | 4000 of 4000 |
+| letters and digits; one case and digits; base32 | 8000 of 8000 | 8000 of 8000 |
+| mixed-case letters | 1999 of 2000 | 2000 of 2000 |
+| lower-case letters | 2000 of 2000 | 2000 of 2000 |
+| base64 | 2000 of 2000 | 1999 of 2000 |
+| base64url | 2000 of 2000 | 1999 of 2000 |
+
+| Must stay readable | Tuning part, changed | Held back, changed |
+|---|---|---|
+| 15 kinds (ids, hashes in names, ETags, classes, encoded objects, markers), 500 each | 0 of 7500 | 0 of 7500 |
+| Repository tokens, all | 279 of 69030 (0.40 %) | 127 of 35235 (0.36 %) |
+| Repository tokens of 20 or more characters | 279 of 20427 (1.37 %) | 127 of 10387 (1.22 %) |
+
+**The first target is missed by a hair**: 3 of 40,000 were not caught whole (0.0075 %), so not "every" one. The second is met.
+Most repository tokens counted as masked are really random (digests, test keys, certificate lines). Read by hand, 6 of the
+127 held-back ones were ordinary, for example `__requestverificationtoken` and `repositoryformatversion`.
+
+The rule was final before the held-back part was first looked at, with one exception: that look showed GitHub advisory
+ids in a URL being masked. They now stay. The table was measured again after that; no other rule or threshold changed.
+
+## Trade-offs
+
+- Long random ids that are neither a UUID nor a number are masked: a 24-digit MongoDB id cannot be told from a secret. An
+  agent on a hosted model can compare such ids, not write them out.
+- Not found: secrets under 20 characters, made of words, in the form of a UUID, in compressed data, raw bytes in a
+  serialised object, and one wrapped over lines when its first half stands alone on its line.
+- PNG, GIF, JPEG, ZIP and GZIP data in base64 keep their first bytes, which name the type; the rest is masked.
+
+## Deviations
+
+- The checkout was behind its remote branch and lacked the brief and P02; it was fast-forwarded to `ffad865a`.
+- The refusal of requirement 7 is not behind the switch: placeholders exist without it too.
+- `[REDACTED-SECRET]`, which local models see as well, is not refused: the brief speaks of this filter's placeholders.
+- A shell command that builds a placeholder at run time is not recognised; the command's text is checked.
+- Playwright 1.63.0, as CI installs it: `requirements.lock` does not contain it.
+
+## Files
+
+New: `random_strings.py`, `unlabelled_secrets.py`, `masked_values.py`, `testing_fixtures/secret_sample.py`,
+`test_unlabelled_secrets.py`, `test_unlabelled_secrets_wire.py`, `test_masked_values.py`. Changed: `cloud_redaction`,
+`model_access`, `ollama_client`, `ollama_client_metrics`, both providers, `llm_provider`, `run_context_send`, `wire_raw`,
+`safety_gate`, `browser_driver_policy`, `browser_driver_router`, `unsafe_agent/executor`, `unsafe_agent/traffic`,
+`config.yaml`, the stub, the import layers.
+
+## Proposed changelog lines
+
+- Added: a prompt that leaves this machine no longer carries unlabelled secrets: private keys, more issuers' key formats and
+  random-looking strings of 20 or more characters are masked (`ollama.mask_unlabelled_secrets`, on). Personal data is
+  still sent.
+- Changed: a request that repeats a masked value (`[REDACTED-...-1]`) is refused instead of sent to the target.
+- Fixed: masking a prompt takes time in proportion to its length, whatever the page in it holds.
+
+## Verification
+
+Final suite run in progress; results follow in the next commit.
+
+## Not tested
+
+A real hosted model, and how masking changes what it finds; Windows; the sandbox container (the shell refusal was
+tested with a stand-in launcher).
+
+## Questions for the owner
+
+1. MongoDB ids: keep them readable, although about 1 in 8 random 24-digit hex secrets would then pass as one?
+   Recommended: no, until a target needs it.
+2. Refuse `[REDACTED-SECRET]` in requests too? Recommended: yes, as a separate small change for local models as well.
