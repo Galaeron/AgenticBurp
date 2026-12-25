@@ -6,6 +6,7 @@ by the caller (already validated).
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -14,9 +15,9 @@ import time
 import httpx
 
 from harness.ollama_client import OllamaResult, model_client_options
-from harness.openai_provider import ProviderCallError
+from harness.openai_provider import ProviderCallError, refuse_status
 from harness import cancel_guard
-from harness import cloud_redaction, llm_recorder, security
+from harness import cloud_redaction, llm_recorder, model_access, model_cost, security
 
 log = logging.getLogger("harness.anthropic_provider")
 
@@ -36,12 +37,23 @@ def _extract_json(text: str) -> dict:
 class AnthropicProvider:
     name = "anthropic"
 
-    def __init__(self, *, api_key: str, base_url: str = "", timeout: float = _DEFAULT_TIMEOUT):
+    def __init__(self, *, api_key: str, base_url: str = "", timeout: float = _DEFAULT_TIMEOUT,
+                 cost: model_cost.CostPolicy | None = None):
         if not api_key:
             raise ValueError("AnthropicProvider requires a non-empty api_key")
         self._api_key = api_key
-        self._base_url = (base_url or _DEFAULT_BASE_URL).rstrip("/")
+        address = (base_url or _DEFAULT_BASE_URL).rstrip("/")
+        # Requested and shown without a `user:password@`, which goes as a header.
+        self._base_url, self._basic = model_access.shown_url(address), model_access.basic_login(address)
         self._timeout = timeout
+        self.cost = cost or model_cost.CostPolicy()     # the run's money limit
+        self._spend: model_cost.RunSpend | None = None
+
+    def with_spend(self, spend: model_cost.RunSpend) -> "AnthropicProvider":
+        """This provider with its calls charged to a run's ledger (model_cost.with_run)."""
+        bound = copy.copy(self)
+        bound._spend = spend
+        return bound
 
     async def chat_json(
         self, model: str, system_prompt: str, user_prompt: str,
@@ -65,26 +77,32 @@ class AnthropicProvider:
             "x-api-key": self._api_key,
             "anthropic-version": _ANTHROPIC_VERSION,
             "Content-Type": "application/json",
+            **({"Authorization": self._basic} if self._basic else {}),
         }
+        ticket = await model_cost.admit(self.cost, self._spend, payload)
         try:
             # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).
-            with cancel_guard.keep_cancel():
+            with ticket, cancel_guard.keep_cancel():
                 async with httpx.AsyncClient(timeout=self._timeout, **model_client_options(self._base_url)) as client:
                     resp = await client.post(f"{self._base_url}/messages", headers=headers, json=payload)
+                    refuse_status(resp.status_code, ticket, self._base_url, "ANTHROPIC_API_KEY")
                     resp.raise_for_status()
                     body = resp.json()
+                    usage = body.get("usage") or {}
+                    charged = ticket.settle(self.cost.cost(
+                        None, usage.get("input_tokens"), usage.get("output_tokens")))
         except httpx.TimeoutException as e:
             raise ProviderCallError(f"anthropic call timed out after {self._timeout}s") from None
         except httpx.HTTPError as e:
             raise ProviderCallError(f"anthropic call failed: {security.safe_error_summary(e)}") from None
 
-        usage = body.get("usage") or {}
         def count(key):
             value = usage.get(key)
             return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
         receipt = {"attempted": True, "completed": True, "usable": False,
                    "prompt_tokens": count("input_tokens"), "completion_tokens": count("output_tokens"),
-                   "outcome": "error", "wall_ms": (time.monotonic() - started) * 1000.0}
+                   "outcome": "error", "wall_ms": (time.monotonic() - started) * 1000.0,
+                   **({"cost_usd": charged} if self.cost.tracked else {})}
         try:
             text = "".join(
                 block.get("text", "") for block in body.get("content", [])

@@ -110,6 +110,10 @@ class FakeTargetTests(unittest.TestCase):
         self.assertEqual(target.sends, [])
 
 
+# The fake server stands for one of the operator's own.
+_OWN = {"own_hosts": ["fake-ollama"]}
+
+
 class FakeModelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from harness import circuit_breaker as cb
@@ -123,7 +127,7 @@ class FakeModelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scripted_replies_in_order_then_the_default(self):
         model = FakeModel([{"findings": [1]}, {"verdict": "x"}])
-        client = model.client(self)
+        client = model.client(self, access=_OWN)
         self.assertEqual(await client.chat_json("m1", "sys", "first"), {"findings": [1]})
         self.assertEqual(await client.chat_json("m2", "sys", "second"), {"verdict": "x"})
         self.assertEqual(await client.chat_json("m1", "sys", "third"), {"findings": []})
@@ -133,7 +137,7 @@ class FakeModelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_counts_tokens_as_the_client_does(self):
         model = FakeModel(prompt_tokens=7, completion_tokens=3)
-        client = model.client(self)
+        client = model.client(self, access=_OWN)
         await client.chat_json("m", "sys", "a")
         await client.chat_json("m", "sys", "b")
         self.assertEqual((model.prompt_tokens, model.completion_tokens), (14, 6))
@@ -144,7 +148,7 @@ class FakeModelTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_transport_fault_fails_the_call(self):
         from harness.ollama_client import OllamaError
         model = FakeModel([lambda request, body: httpx.ConnectError("down", request=request)] * 9)
-        client = model.client(self, transient_retries=1)
+        client = model.client(self, access=_OWN, transient_retries=1)
         with self.assertRaises(OllamaError):
             await client.chat_json("m", "sys", "u")
         self.assertEqual(model.calls, 2, "one attempt plus one retry")
@@ -152,7 +156,7 @@ class FakeModelTests(unittest.IsolatedAsyncioTestCase):
     async def test_unparseable_content_is_the_clients_problem(self):
         from harness.ollama_client import OllamaError
         model = FakeModel(["not json"] * 9)
-        client = model.client(self, transient_retries=0)
+        client = model.client(self, access=_OWN, transient_retries=0)
         with self.assertRaises(OllamaError):
             await client.chat_json("m", "sys", "u")
 
@@ -160,7 +164,7 @@ class FakeModelTests(unittest.IsolatedAsyncioTestCase):
         from harness import ollama_client as oc
         scope = _Cleanups()
         real = httpx.AsyncClient
-        FakeModel().client(scope)
+        FakeModel().client(scope, access=_OWN)
         self.assertIsNot(oc.httpx, httpx)
         self.assertIs(httpx.AsyncClient, real, "other modules' httpx is untouched")
         scope.run()

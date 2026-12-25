@@ -474,7 +474,8 @@ class RateLimitUnsentTests(_RvpBase):
 
 # ------------------------------------------------------------------- P5 toctou
 def _account(sent, *, vulnerable=True, fail=lambda method, i: False):
-    state = {"id": 1, "name": "bob", "role": "user"}
+    """The write sets the role only while another write is in progress."""
+    state, writing = {"id": 1, "name": "bob", "role": "user"}, []
 
     async def request(client, method, url, **kwargs):
         u = str(url)
@@ -483,8 +484,11 @@ def _account(sent, *, vulnerable=True, fail=lambda method, i: False):
             raise _connect_error(method, u)
         if method == "GET":
             return _response(method, u, text=json.dumps(state), headers={"content-type": "application/json"})
-        if vulnerable:
+        writing.append(1)
+        await asyncio.sleep(0.05)
+        if vulnerable and len(writing) > 1:
             state.update(json.loads(_body(kwargs) or "{}"))
+        asyncio.get_running_loop().call_later(0.05, writing.pop)
         return _response(method, u, text='{"saved": true}')
     return request
 
@@ -502,6 +506,15 @@ class ToctouUnsentTests(_RvpBase):
     def test_every_burst_send_failing_is_not_a_negative(self):
         sent = []
         reports = self._run(_account(sent, fail=lambda m, i: m == "PUT"))
+        # The single write before the burst never answered, so no burst follows it.
+        self.assertEqual(sum(1 for m, _ in sent if m == "PUT"), 1)
+        self._assert_not_negative(reports, "inconclusive")
+        self.assertIn("ConnectError", _text(reports))
+
+    def test_every_send_of_the_burst_itself_failing_is_not_a_negative(self):
+        # Sends: read, single write, read, then the burst of two.
+        sent = []
+        reports = self._run(_account(sent, fail=lambda m, i: m == "PUT" and i > 3))
         self.assertEqual(sum(1 for m, _ in sent if m == "PUT"), 3)
         self._assert_not_negative(reports, "inconclusive")
         self.assertIn("ConnectError", _text(reports))
@@ -512,17 +525,17 @@ class ToctouUnsentTests(_RvpBase):
         self._assert_not_negative(reports, "blocked")
 
     def test_verify_read_refused_is_not_a_negative(self):
-        # Baseline + 3 burst sends spend the budget; the verify read is refused.
-        reports = self._run(_account([]), max_requests=4)
+        # Two reads, one single write and two burst sends spend the budget; the verify read is refused.
+        reports = self._run(_account([]), max_requests=5)
         self._assert_not_negative(reports, "inconclusive")
         self.assertIn("verify read", _text(reports))
 
     def test_burst_partly_failing_is_not_a_negative(self):
-        reports = self._run(_account([], vulnerable=False, fail=lambda m, i: m == "PUT" and i > 2))
+        reports = self._run(_account([], vulnerable=False, fail=lambda m, i: m == "PUT" and i > 4))
         self._assert_not_negative(reports, "inconclusive")
 
     def test_flip_with_failed_burst_sends_is_not_called_a_plain_mass_assignment(self):
-        reports = self._run(_account([], fail=lambda m, i: m == "PUT" and i > 2))
+        reports = self._run(_account([], fail=lambda m, i: m == "PUT" and i > 4))
         self._assert_not_negative(reports, "inconclusive")
 
     # -- controls

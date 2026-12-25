@@ -185,7 +185,7 @@ class ModelBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
     def _client(self, captured):
         fresh_model_pacer(self)
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
 
         def handler(request: httpx.Request) -> httpx.Response:
             captured.append(request.content.decode("utf-8"))

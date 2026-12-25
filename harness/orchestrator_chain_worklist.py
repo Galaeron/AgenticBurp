@@ -21,6 +21,7 @@ from harness import (
     run_queue,
     scope_discovery,
 )
+from harness.intermediary_block import intermediary_block, throttled
 from harness.models import HttpExchange
 from harness.orchestrator_chain_support import _fold_worklist_summary
 from harness.orchestrator_helpers import log, second_order_identities, shape_precondition_legs
@@ -355,6 +356,8 @@ class ChainWorklistMixin:
         _context_error = context_window_error(self.ollama, disc._truncated_before)
         if _context_error:
             disc._errors.append(_context_error)
+        from harness import model_cost
+        disc._errors.extend(model_cost.errors_of(args.run_context))
         return {
             "experiment_preflight": task_dispositions(disc.state,args.run_context,
                 enabled=self._experiments_config().enabled,
@@ -379,6 +382,7 @@ class ChainWorklistMixin:
             "idor_candidates": disc.rc.idor_candidates,
             "idor_findings": disc.rc.idor_findings,
             "errors": disc._errors,
+            **model_cost.result_of(args.run_context),
             "review_stats": disc._review_stats,
             "degraded": bool(disc._errors),
             "stopped_on_confirmation": stopped,
@@ -684,9 +688,12 @@ class _SecondOrderOracles:
                 self.args.run_context, "GET", b_url, allowed_hosts=self.orch.allowed_hosts,
                 config=self.orch.config, capability="second_order_read",
                 headers=hdrs, case_ref=case_ref)
-            return (out.body or "") if out.ok else ""
+            # Only the application's own successful answer is a reading: a rate
+            # limiter's 429, an error page or a login redirect says nothing about SQL.
+            answered = out.ok and out.status is not None and 200 <= out.status < 300
+            return (out.body or "") if answered and not intermediary_block(out.body or "") else None
         except Exception:  # boundary: read error = no evidence; the candidate stays unconfirmed, never cleared
-            return ""
+            return None
 
     async def confirm_sqli(self, a_url, b_url):
         import harness.second_order as _so
@@ -710,4 +717,37 @@ class _SecondOrderOracles:
         cr = f"second_order_idor:{a_url}=>{b_url}"
         return await _so.confirm_second_order_idor(
             plant=lambda m: self.plant(a_url, m, case_ref=cr),
-            read_as_other=lambda: self.read(b_url, self.other_headers, case_ref=cr))
+            read_as_other=lambda: self.read(b_url, self.other_headers, case_ref=cr),
+            read_anonymous=lambda: self.read_denied(b_url, case_ref=cr),
+            entitled=self._other_entitled(b_url))
+
+    async def read_denied(self, b_url, case_ref=""):
+        """The read without a credential: its text, "" when it was refused, None when
+        it was not answered (never sent, or a rate limiter)."""
+        import harness.second_order as _so
+        await global_throttle.acquire()
+        try:
+            out = await _so.send_through_run(
+                self.args.run_context, "GET", b_url, allowed_hosts=self.orch.allowed_hosts,
+                config=self.orch.config, capability="second_order_read", headers={}, case_ref=case_ref)
+        except Exception:  # boundary: no control, so nothing confirms
+            return None
+        if not out.ok or out.status is None or throttled(out.status):
+            return None
+        return (out.body or "") if 200 <= out.status < 300 else ""
+
+    def _other_entitled(self, b_url) -> bool | None:
+        """What the declared ownership says about the second identity reading `b_url`."""
+        import harness.principals as _pr
+        from harness.validators.cross_identity_fields import _principal_for
+        ledger = getattr(self.orch.validator_registry, "ownership", None)
+        role = next((r for r in self.args.roles or [] if dict(getattr(r, "headers", None) or {})
+                     == self.other_headers), None)
+        if ledger is None or role is None:
+            return None
+        principal = _principal_for({"name": role.principal_id(), "role": role.role})
+        run_id = getattr(self.args.run_context, "run_id", "") or ""
+        decision = ledger.authorization(principal, _pr.object_reference(b_url, run_id=run_id), "GET")
+        if decision == _pr.AuthzDecision.UNAUTHORIZED and not principal.provisional:
+            return False
+        return True if decision == _pr.AuthzDecision.AUTHORIZED else None

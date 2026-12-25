@@ -149,8 +149,11 @@ class _Admin(BaseHTTPRequestHandler):
             status, doc = 401, {"error": "unauthorized"}
         elif role == "admin" or (self.mode == "trust" and (
                 h.get("x-role") == "admin" or h.get("x-user-role") == "admin")) or (
-                self.mode == "any" and "x-role" in h):
+                self.mode == "any" and "x-role" in h) or (
+                self.mode == "soft" and h.get("x-role") == "admin"):
             status, doc = 200, _USERS
+            if self.mode == "soft" and role != "admin":
+                doc = {"success": False, "message": "You are not an administrator, so nothing is shown"}
         else:
             status, doc = 403, {"error": "forbidden"}
         raw = json.dumps(doc).encode()
@@ -239,6 +242,12 @@ class RoleHeaderTests(unittest.TestCase):
         result, hits, _u, _r = self.run_xid(variant=True)
         self.assertFalse(result.confirmed, result.summary)
         self.assertTrue([h for h in hits if h[2] == "user" and h[3].get("x-role", "admin") != "admin"])
+
+    def test_a_200_that_refuses_the_header_is_not_confirmed(self):
+        _Admin.mode = "soft"
+        result, hits, _u, _r = self.run_xid(variant=True)
+        self.assertTrue([h for h in hits if h[2] == "user" and h[3].get("x-role") == "admin"])
+        self.assertFalse(result.confirmed, result.summary)
 
     def test_off_sends_no_role_header_and_names_the_flag(self):
         for variant in (None, False):   # the default, and the switch written off

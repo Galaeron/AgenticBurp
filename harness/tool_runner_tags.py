@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 
+from harness.model_key_env import without_model_keys
+
 _POLL_SECONDS = 0.05   # as tool_runner_tree's process-tree poll
 
 RUN_TAG_ENV = "HARNESS_RUN"
@@ -44,8 +46,9 @@ def new_launch_tags() -> tuple[str, str]:
 
 
 def child_env(env=None, *, run_tag: str | None = None, tool_tag: str = "") -> dict:
-    """`env` (default: this process's environment) with the run and launch tags set."""
-    out = dict(os.environ if env is None else env)
+    """`env` (default: this process's environment) with the run and launch tags set and
+    without any model provider key (model_key_env)."""
+    out = without_model_keys(env)
     out[RUN_TAG_ENV] = run_tag or current_run_tag()
     if tool_tag:
         out[TOOL_TAG_ENV] = tool_tag

@@ -70,6 +70,7 @@ and a clean lockfile installation still need their own verification.
 | Does shape-driven XXE confirmation run? | `test_smoke_shape_precondition` | Silent model, XXE-only registry, stubbed transport/callback; unexpected shared collaborator is forbidden |
 | Does shape-driven JWT confirmation run? | `test_smoke_investigate` | Discovery and HTTP responders are supplied |
 | Does discovery actually feed confirmation? | `test_pipeline_gate` | Silent model; local advertised fixture, not arbitrary websites; ffuf disabled |
+| Does a safe look-alike stay unconfirmed when the model claims every flaw? | `test_clean_twin*` (one module per page group; register and instructions in `testing_fixtures/clean_twin.py`) | Over-claiming model; a loopback shop of our own, not arbitrary websites. A small stand-in renders pages outside the browser group |
 | Can the pipeline gate detect a broken pipeline? | Defect-injection cases in `test_pipeline_gate` | Deliberately starved discovery, dropped methods, suppressed leg must fail the gate |
 | Are scope/budget enforced on validator transport? | `test_validator_transport`, `test_offscope_host_lock`, `test_run_context` | Loopback/denied sends; does not establish oracle soundness |
 | Does a leg distinguish vulnerable and secure behavior? | `test_leg_live_verification`, class-specific validator tests | Owned loopback fixture; optional browser/tool dependencies |

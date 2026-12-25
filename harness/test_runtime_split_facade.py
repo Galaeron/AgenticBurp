@@ -46,7 +46,7 @@ FACADES = {
     "run_context": (None, ("run_context_scope", "run_context_sessions", "run_context_requests",
                            "run_context_destination", "run_context_send")),
     "ollama_client": (None, ("ollama_client_errors", "ollama_client_context", "ollama_client_wire",
-                                       "ollama_client_window_guard")),
+                                       "ollama_client_metrics", "ollama_client_window_guard")),
     "browser_driver": (None, ("browser_driver_policy", "browser_driver_router", "browser_driver_uploads",
                               "browser_driver_clicks")),
 }

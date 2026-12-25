@@ -154,7 +154,7 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
 
     def _client(self, fake, **kw):
         _install(self, fake)
-        return OllamaClient(base_url="http://fake-ollama:11434", **kw)
+        return OllamaClient(base_url="http://fake-ollama.localhost:11434", **kw)
 
     async def test_r3_shaped_cut_prompt_is_counted_and_not_returned(self):
         fake = FakeOllama(prompt_eval_count=2051, eval_count=600, loaded={"qwen3:8b": 4096})
@@ -273,7 +273,7 @@ class BreakerClassificationTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
 
     def _client(self, handler, **kw):
         _install(self, handler)
-        return OllamaClient(base_url="http://fake-ollama:11434", **kw)
+        return OllamaClient(base_url="http://fake-ollama.localhost:11434", **kw)
 
     async def test_empty_body_does_not_open_the_breaker(self):
         from harness.ollama_client import OllamaEmptyResponseError, OllamaError
@@ -365,7 +365,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
 
     def _client(self, fake, **kw):
         _install(self, fake)
-        return OllamaClient(base_url="http://fake-ollama:11434", **kw)
+        return OllamaClient(base_url="http://fake-ollama.localhost:11434", **kw)
 
     async def test_small_loaded_window_warns_with_the_fix(self):
         fake = FakeOllama(prompt_eval_count=0, loaded={"qwen3:8b": 4096})
@@ -435,7 +435,7 @@ class SurfacedInRunRecordTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from harness.instrumentation import RunInstrumentation
         _install(self, fake)
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         instr = RunInstrumentation(SimpleNamespace(ollama=client))
         self.before = mod.context_truncated_count(client)
         instr.context_preflight = await mod.run_context_preflight(client, ["qwen3:8b"])

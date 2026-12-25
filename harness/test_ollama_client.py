@@ -21,7 +21,7 @@ def _make_client(testcase: unittest.TestCase, handler) -> OllamaClient:
     # Its own model-call pacer: every client in the process shares one, and the
     # earlier tests' calls would pace this test's (up to 6 s a call).
     fresh_model_pacer(testcase)
-    client = OllamaClient(base_url="http://fake-ollama:11434")
+    client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
 
     class PatchedAsyncClient(_REAL_ASYNC_CLIENT):
         def __init__(self, *args, **kwargs):
@@ -42,7 +42,7 @@ def _seed_capture_client(testcase, captured, *, seed=None) -> OllamaClient:
     records every outgoing request payload into `captured` so a test can assert
     exactly what reached Ollama's options."""
     fresh_model_pacer(testcase)
-    client = OllamaClient(base_url="http://fake-ollama:11434", seed=seed)
+    client = OllamaClient(base_url="http://fake-ollama.localhost:11434", seed=seed)
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(json.loads(request.content))
@@ -225,7 +225,7 @@ class NumCtxOptInTests(unittest.IsolatedAsyncioTestCase):
                 "done": True,
             })
         fresh_model_pacer(self)
-        client = OllamaClient(base_url="http://fake-ollama:11434", num_ctx=num_ctx)
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434", num_ctx=num_ctx)
 
         class PatchedAsyncClient(_REAL_ASYNC_CLIENT):
             def __init__(self, *args, **kwargs):

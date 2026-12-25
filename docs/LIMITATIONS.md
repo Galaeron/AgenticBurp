@@ -157,8 +157,9 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   prose reach the model as captured. The exact classes are in USER_MANUAL §5, and
   `harness/test_data_handling_docs.py` checks them against `security.py`.
 - **[mitigated] Cloud egress is opt-in and refused by default (SEC-1).**
-  `cloud_reasoning` sends the real, name-redacted content off-host, and an Ollama
-  cloud model (`*-cloud`, `*:cloud`) is refused unless `ollama.allow_cloud_models`
+  `cloud_reasoning` sends the real, name-redacted content off-host, and a model server
+  that is not on this machine or in `ollama.own_hosts`, or an Ollama cloud model
+  (`*-cloud`, `*:cloud`), is refused unless `ollama.allow_cloud_models`
   is true; the flag does not cover a role routed to another provider. A client
   data-handling statement still needs the policy decision (USER_MANUAL §5).
 - **[open] "Passive" analysis looks up components at third-party services.**

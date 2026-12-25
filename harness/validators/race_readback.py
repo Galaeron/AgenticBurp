@@ -248,6 +248,27 @@ def state_effects(before: dict, after: dict, limit: int) -> list[tuple[str, int,
     return out
 
 
+_BOUND = re.compile(r"max|limit|quota|capacity|allowed|allowance|cap(?![a-z])", re.IGNORECASE)
+
+
+def _beyond_bound(before: dict, after: dict, name: str) -> str:
+    """How counter or array `name` left a limit the object itself shows: below zero, or
+    above a sibling field named as one that did not move; "" when it did not."""
+    def size(value):
+        return len(value) if isinstance(value, list) else value
+    old, new = size(before.get(name)), size(after.get(name))
+    if old is None or new is None:
+        return ""
+    if new < 0 <= old:
+        return f"`{name}` fell below zero"
+    prefix = name.rpartition(".")[0]
+    for key, bound in after.items():
+        if (key != name and key.rpartition(".")[0] == prefix and _BOUND.search(key.rpartition(".")[2])
+                and not isinstance(bound, list) and before.get(key) == bound and old <= bound < new):
+            return f"`{name}` passed the object's own `{key}` of {bound}"
+    return ""
+
+
 def _assigned_names(exchange) -> set[str]:
     """Lower-cased key names a JSON or form request body assigns (two levels)."""
     body = (exchange.request_body or "").strip()

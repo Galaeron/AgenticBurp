@@ -14,11 +14,14 @@ The distinction from the two legs it sits between:
 This leg is the interleaved-check-then-write differential:
   1. BASELINE read   -- GET the resource, record the authority fields (reusing the
                         sequence leg's authority-field detection so the two agree).
-  2. CONCURRENT burst -- fire N genuinely-overlapping copies of the captured
+  2. SINGLE write    -- the racing write once, alone, then a read. A field that flips
+                        now needs no race: reported as such, and no burst is sent.
+                        It is one of the copies max_burst_size allows.
+  3. CONCURRENT burst -- fire N genuinely-overlapping copies of the captured
                         state-changing request: one HTTP/2 single-packet send when
                         the target speaks h2 (harness/wire_raw.py), else an
                         asyncio.gather burst (like race_condition).
-  3. VERIFY read     -- GET again; CONFIRM only when a privileged/authority field
+  4. VERIFY read     -- GET again; CONFIRM only when a privileged/authority field
                         FLIPPED to a privileged value that the baseline did not have
                         AND >= 2 of the concurrent requests came back a clean success.
 
@@ -235,6 +238,9 @@ class ToctouValidator(Validator):
         refused = self._race_authorize(race)
         if refused is not None:
             return refused
+        single = await self._race_single_write(race)
+        if single is not None:
+            return single
         responses, burst_how = await self._race_burst(race)
         clean = self._race_clean(race, responses)
         failed = race.refusals + race.unanswered
@@ -279,10 +285,44 @@ class ToctouValidator(Validator):
             return self._skip(f"burst not authorized by safety gate: {decision.reason}",
                               burst_guardrail(decision, self.burst_size))
         race.n = n = decision.allowed_burst_size
-        if n < 2:
-            return self._skip(f"burst ceiling {n} < 2 -- raise validators.max_burst_size to test a "
-                              f"check-then-write race (inconclusive)", burst_guardrail(decision, self.burst_size))
+        if n < 3:
+            return self._skip(f"burst ceiling {n} < 3 leaves no room for one single write and a burst of two "
+                              f"after it -- raise validators.max_burst_size to test a check-then-write race "
+                              f"(inconclusive)", burst_guardrail(decision, self.burst_size))
+        race.n = n - 1   # the single write is one of the allowed copies
         return None
+
+    async def _race_single_write(self, race: _Race) -> ValidationResult | None:
+        """The racing write once, alone, then a read. None when the authority fields
+        stayed: only then can a burst show that concurrency makes the difference."""
+        response = await self._race_fire_one(race, 0)
+        failed = race.refusals + race.unanswered
+        limited = throttled(response.status_code) if response is not None else ""
+        if response is None or limited:
+            return ValidationResult(
+                self.name, "blocked" if race.refusals else "inconclusive", "toctou", confidence=0.0,
+                summary=f"TOCTOU check incomplete: the single write before the burst got no answer from the "
+                        f"application ({limited or '; '.join(failed)}); no burst was sent; not a negative result")
+        after = await self._race_verify(race, "a flip under the single write")
+        if isinstance(after, ValidationResult):
+            return after
+        flipped = self._flipped(race, after)
+        if not flipped:
+            return None
+        return self._not_confirmed(
+            f"a single {race.method} already made field(s) {flipped} privileged, so concurrency is not the "
+            f"cause: a plain mass-assignment (the sequence leg's case), and no burst was sent. "
+            + self._left_changed(race, flipped))
+
+    @staticmethod
+    def _flipped(race: _Race, after: dict) -> list[str]:
+        return [f for f, v in race.cands.items()
+                if _present_privileged(after, f, v) and not _present_privileged(race.baseline, f, v)]
+
+    @staticmethod
+    def _left_changed(race: _Race, flipped: list[str]) -> str:
+        return (f"LEFT CHANGED: {', '.join(flipped)} on {race.exchange.url} still hold(s) the privileged "
+                f"value; put it back by hand.")
 
     @staticmethod
     def _race_clean(race: _Race, responses) -> int:
@@ -338,7 +378,7 @@ class ToctouValidator(Validator):
             race.unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
             return None
 
-    async def _race_verify(self, race: _Race):
+    async def _race_verify(self, race: _Race, what: str = ""):
         """The authority state after the burst, or the incomplete/not-confirmed result."""
         try:
             v_status, after = await self._get_json(race.exchange.url, race.headers)
@@ -346,8 +386,8 @@ class ToctouValidator(Validator):
             why = str(e) if isinstance(e, _NoResponse) else e.__class__.__name__
             return ValidationResult(
                 self.name, "inconclusive", "toctou", confidence=0.0,
-                summary=f"TOCTOU check incomplete: the verify read got no response ({why}), so a "
-                        f"flip under the {race.n}-way burst could not be read back; not a negative result")
+                summary=f"TOCTOU check incomplete: the verify read got no response ({why}), so "
+                        f"{what or f'a flip under the {race.n}-way burst'} could not be read back; not a negative result")
         if not isinstance(after, dict):
             return self._not_confirmed(f"verify read returned no JSON object (GET -> {v_status})")
         return after
@@ -356,8 +396,7 @@ class ToctouValidator(Validator):
         """Confirmed only when an authority field flipped and >= 2 burst sends succeeded cleanly."""
         n, method = race.n, race.method
         failed = race.refusals + race.unanswered
-        flipped = [f for f, v in race.cands.items()
-                   if _present_privileged(after, f, v) and not _present_privileged(race.baseline, f, v)]
+        flipped = self._flipped(race, after)
 
         dispatch, sync_note = race.dispatch, self._sync_note(race.dispatch)
         if flipped and clean >= 2:
@@ -366,11 +405,11 @@ class ToctouValidator(Validator):
                 summary=f"TOCTOU privilege escalation: field(s) {flipped} became privileged under a "
                         f"{n}-way concurrent burst ({clean} clean successes), confirmed by an "
                         f"independent re-read.",
-                evidence=f"Baseline showed {flipped} not privileged; {n} genuinely-concurrent "
+                evidence=f"Baseline showed {flipped} not privileged, and one single {method} left it so; "
+                         f"then {n} genuinely-concurrent "
                          f"{method}s were fired {burst_how}, {clean} returned a clean success, and "
-                         f"a fresh GET shows the privileged value set. A single serialized write is the "
-                         f"sequence leg's case; requiring concurrency + a state re-read isolates a "
-                         f"check-then-write atomicity failure on a privilege boundary.",
+                         f"a fresh GET shows the privileged value set: a check-then-write atomicity "
+                         f"failure on a privilege boundary. {self._left_changed(race, flipped)}",
                 impact_hits=clean, impact_trials=n, impact_unit=IMPACT_CONCURRENT_CLEAN))
         if failed:
             return self._with_sync(dispatch, sync_note, ValidationResult(

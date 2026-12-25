@@ -5,18 +5,19 @@ harness.ollama_client.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import math
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
+from harness import model_access
+from harness import model_cost
 from harness import ollama_client_errors
 from harness import rate_limiter
+from harness.model_access import serves_locally
 
 
 @dataclass
@@ -214,7 +215,11 @@ def backend_options(ollama_config) -> dict:
             "allow_cloud_models": cfg.allow_cloud_models,
             "rate_limit": cfg.rate_limit.model_dump(),
             # The opt-in model-call recorder (harness/llm_recorder.py).
-            "record": cfg.record.model_dump()}
+            "record": cfg.record.model_dump(),
+            # Where the server is (harness/model_access.py).
+            "access": model_access.access_settings(cfg),
+            # What its calls cost and the limit on it (harness/model_cost.py).
+            "cost": model_cost.cost_settings(cfg)}
 
 
 def backend_setting(ollama_config) -> dict:
@@ -230,35 +235,22 @@ def _number(value) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def serves_locally(base_url: str) -> bool:
-    """Whether the model server at `base_url` is on this machine: a loopback address,
-    0.0.0.0 or :: (a connect to either reaches this machine), `localhost` or
-    `*.localhost` (RFC 6761). Any other name is not looked up and counts
-    as remote."""
-    try:
-        host = (urlsplit(str(base_url or "")).hostname or "").lower().rstrip(".")
-    except ValueError:
-        return False
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_loopback or address.is_unspecified
-
-
-def model_client_options(base_url: str) -> dict[str, Any]:
+def model_client_options(base_url: str, access: model_access.ModelAccess | None = None) -> dict[str, Any]:
     """The httpx client arguments every client of a model server must be built with:
     `httpx.AsyncClient(timeout=..., **model_client_options(base_url))`.
 
     For a server on this machine (serves_locally) the client takes no proxy from the
     environment: HTTP_PROXY / HTTPS_PROXY / ALL_PROXY would otherwise carry the prompt,
     captured traffic included, to the proxy. SSL_CERT_FILE still applies to it (the
-    transport reads it). A remote server keeps the environment's proxies."""
-    if not serves_locally(base_url):
-        return {}
-    return {"trust_env": False, "transport": httpx.AsyncHTTPTransport()}
+    transport reads it). A remote server keeps the environment's proxies.
+
+    `access` adds the server's login header, when it has one and `base_url` is on its
+    origin. httpx follows no redirect unless asked to, and no model client asks."""
+    login = access.headers_for(base_url) if access is not None else {}
+    options: dict[str, Any] = {"headers": login} if login else {}
+    if serves_locally(base_url):
+        options.update(trust_env=False, transport=httpx.AsyncHTTPTransport())
+    return options
 
 
 def parse_rate_limit(section) -> rate_limiter.RateLimitConfig | None:
@@ -312,7 +304,8 @@ def _openai_envelope(data: dict) -> dict:
     message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
     content = message.get("content")
     out_message = {"role": "assistant", "content": content if isinstance(content, str) else ""}
-    reasoning = message.get("reasoning_content")
+    # The trace's field: llama-server's reasoning_content, OpenRouter's reasoning.
+    reasoning = message.get("reasoning_content") or message.get("reasoning")
     if isinstance(reasoning, str) and reasoning:
         out_message["thinking"] = reasoning
     envelope = {"model": data.get("model"), "message": out_message, "done": True,
@@ -321,6 +314,9 @@ def _openai_envelope(data: dict) -> dict:
     for src, dst in (("prompt_tokens", "prompt_eval_count"), ("completion_tokens", "eval_count")):
         if type(usage.get(src)) is int and usage[src] >= 0:
             envelope[dst] = usage[src]
+    cost = model_cost.stated_cost(usage)
+    if cost is not None:
+        envelope["cost_usd"] = cost
     timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
     for src, dst in (("prompt_ms", "prompt_eval_duration"), ("predicted_ms", "eval_duration")):
         value = timings.get(src)
@@ -331,7 +327,8 @@ def _openai_envelope(data: dict) -> dict:
 
 def _openai_context_error(resp) -> bool:
     """True for llama-server's HTTP 400 "the request exceeds the available context
-    size" (error.type exceed_context_size_error): a prompt too large for the
+    size" (error.type exceed_context_size_error), or a hosted service's "maximum context
+    length": a prompt too large for the
     server's window, which llama-server refuses instead of cutting silently."""
     try:
         err = resp.json().get("error") or {}
@@ -339,7 +336,8 @@ def _openai_context_error(resp) -> bool:
         return False
     return isinstance(err, dict) and (
         err.get("type") == "exceed_context_size_error"
-        or "context size" in str(err.get("message") or "").lower())
+        or any(words in str(err.get("message") or "").lower()
+               for words in ("context size", "context length")))
 
 
 def _chat_options(temperature, num_ctx, seed, num_predict=None) -> dict:

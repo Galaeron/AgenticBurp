@@ -73,7 +73,7 @@ class OwnedLogin:
                 if name == self.cookie and value:
                     fresh["Cookie"] = f"{name}={value}"
         if not self.token_pointer and not self.cookie:
-            from .auth_sequence_validator import _login_token
+            from .auth_sequence_support import _login_token
             import httpx
             minted = _login_token(SimpleNamespace(text=body or "",
                                                   headers=httpx.Headers(headers or {})))

@@ -295,6 +295,7 @@ class DetectFindingsMixin(DetectHost):
     def _detect_step_respond(self, args: AnalyzeArgs, ctx: AnalyzeContext, inf: InferenceOut,
                              val: ValidationOut, fnd: FindingsOut,
                              summ: SummaryOut) -> AnalysisResponse:
+        from harness import model_cost
         run_context, inference = args.run_context, ctx.inference
         # The shared circuit breaker's OPEN state, read-only, so a breaker-starved run is
         # distinguishable from a healthy clean one.
@@ -330,7 +331,9 @@ class DetectFindingsMixin(DetectHost):
             stage_outcomes=inf.stage_outcomes,
             degraded=degraded,
             partial_inference=summ.partial_inference,
-            agent_errors=summ.errors,
+            agent_errors=summ.errors + [
+                f"{row['phase']}: {row['error']}" for row in model_cost.errors_of(run_context)],
+            model_cost=model_cost.result_of(run_context).get("model_cost", {}),
             observation_context=ctx.observation_context,
         )
 

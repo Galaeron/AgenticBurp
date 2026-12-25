@@ -68,6 +68,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from harness import scope_lock
+from harness.model_key_env import without_model_keys
 
 PROXY_IMAGE = "harness/egress-proxy:1"
 PROXY_ALIAS = "egress-proxy"
@@ -358,7 +359,8 @@ class ProxyNetwork:
 
     def _step(self, argv: list[str]) -> subprocess.CompletedProcess:
         return subprocess.run(argv, capture_output=True, text=True,
-                              timeout=_DOCKER_STEP_TIMEOUT, stdin=subprocess.DEVNULL)
+                              timeout=_DOCKER_STEP_TIMEOUT, stdin=subprocess.DEVNULL,
+                              env=without_model_keys())
 
     def up(self) -> "ProxyNetwork":
         cmds = self.commands()
@@ -487,7 +489,8 @@ def proxy_image_id(docker: str, image: str = PROXY_IMAGE) -> str:
     try:
         done = subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}", image],
                               capture_output=True, text=True, timeout=_DOCKER_STEP_TIMEOUT,
-                              stdin=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL,
+                              env=without_model_keys())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return (done.stdout or "").strip() if done.returncode == 0 else ""
