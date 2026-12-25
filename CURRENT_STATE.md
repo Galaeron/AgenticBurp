@@ -1,11 +1,10 @@
-# Current state — 2026-12-24 (earlier states: git history of this file)
+# Current state — 2026-12-25 (earlier states: git history of this file)
 
 ## Branch and base
-- `main` (`1dd89fe6`, 2026-12-24) holds every live branch: PRs #37 to #44, the detection legs taken from
-  OpenHack, ARTEX, Strix and RedAmon, the backlog batches of `claude/web-ui-runs` and the autonomous unsafe
-  agent (mode `auto`). It carries #40's one-way database migration: back up `harness/harness_state.db` first.
-  Newer work (the owner's 16 answers, BN-1 to BN-3, BN-5 to BN-7, the opt-in checks) is on
-  `claude/practical-volta-vn0xcu`, not yet on `main`: see NOTES.md.
+- `main` holds every live branch: PRs #37 to #44, the owner's 16 answers, BN-1 to BN-3 and BN-5 to BN-7, the
+  dependency updates of 2026-12-25 and the short README. It carries #40's one-way database migration: back up
+  `harness/harness_state.db` first. The five fix groups of 2026-12-25 (safer active testing, strict settings) are on
+  `claude/tender-darwin-8xspa9` until their Windows run passes: see NOTES.md.
 - Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
   notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - In neither: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
@@ -34,10 +33,8 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- The approved-list branch with `main` merged in, 2026-12-24, cloud container, Python 3.14.6 with the lock:
-  `harness.suite unit` 624 modules, 9,803 tests, none failed; native 38, evaluation 453 + 60, coverage gate, ruff,
-  mypy, import rules, error policy and manifests OK.
-- `main` at `75792cf2`, Windows CI run 51596993436: every job that ran passes.
+- The combined fix branch, 2026-12-25: see NOTES.md for how it was checked. `main` at `eac82ad9`, Windows CI run 51742406830,
+  and the dependency update `bc31498c`, run 51742405140: every job that ran passes.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
   Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle
@@ -53,15 +50,14 @@
 
 ## Open work (priority order)
 0. Owner: STATE-1 (move the root to `main`; its local-only files are in `pc-snapshot-20261223`); the decisions #33-#35 list;
-   drop the tornado allowlist entries once mitmproxy allows tornado>=6.6.1 (expiry 2027-01-31 fails main's
-   audit). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
+   Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
 0b. PR #38 owner: review the cookie design (per-session jars gone; test_run_context's cookie test changed);
    injection legs still read 429 as not_confirmed; `cross_identity._blocked` is string-based.
 1. Decisions the audit batches left (each HANDOFF has its own): validators' no-run fallbacks and the no-run
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
    (c3); smoke policy for slow loopback modules (d3); tag audit `needs: full` and an allowlist lifetime (b3).
-2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-5 needs a mail sink. BN-4: not built. R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
+2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-5 needs a mail sink. BN-4 (prove attack chains): approved, not built. R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
 3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (coverage-drive time, end-of-run accounting, passive proofs with artifact ids;
    the T1-T6 briefs are owner-local notes); sqlmap rows keep confirmed=True
    for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
@@ -89,6 +85,10 @@
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
 - VG-2 (2026-12-08): the ARC-9 ceilings it raised are gone: no module is over 1,200 lines. VG-5 to VG-9 built as the guide's decisions say. 2026-12-09:
   `oracle.read_only_default` ships on; 429/503 is inconclusive; no client keeps a target-set cookie.
+- 2026-12-24/25: discovery never guesses state-changing addresses unless `engagement.discovery_state_changing` is on;
+  the stored-XSS check keeps its default ceiling of 1 and reports a plant it left; `reporting.severity_calibration`
+  stays off; a missing OAuth `state` alone is an observation; second-order SQLi keeps its 2 writes; no browser over
+  CDP while exclusions, engagement terms or captured-only mode are set.
 - Government and military hosts are never tested, whatever the scope says (2026-12-24, docs/SCOPE_POLICY.md).
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).

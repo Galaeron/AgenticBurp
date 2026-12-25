@@ -18,6 +18,11 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   second block used to replace the first); the error names the key, the file and the lines.
 - Settings: an unknown validator, agent, per-check ceiling, run phase or trigger category name is refused, with the
   closest real name. Ceilings are keyed by the check's own name, for example `race_condition_validator`.
+- Discovery, the crawler and the access matrix no longer request addresses that look state-changing (logout, delete,
+  disable, approve, ...), by path or query. Those the application reveals are listed under `withheld_operations`.
+  `engagement.discovery_state_changing` (off by default) lets discovery guess and request action addresses; these
+  reads are entered in the run's change log unless the target refused them. Logout and delete stay unrequested.
+- A crawl reports a session that was served a route and later refused it, so missing routes are not read as access control.
 - Browser checks obey `transport.excluded_path_prefixes`, `transport.captured_only` and `engagement_terms` on every
   request, redirect hops included. While such a restriction is set, crawls open no WebSockets, the cross-site CSRF
   PoC is not attempted, and a browser connected through `browser_xss.cdp_endpoint` is not used: its checks say so.
