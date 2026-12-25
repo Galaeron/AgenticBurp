@@ -201,8 +201,9 @@ def local_switch_on() -> bool:
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _LOCAL_CACHE:
         import yaml     # here, so harness.supply_chain runs with the standard library alone (CI)
+        from harness import config_yaml
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            data = config_yaml.load(path.read_text(encoding="utf-8")) or {}
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             return True
         section = data.get("unsafe_mode") if isinstance(data, dict) else None

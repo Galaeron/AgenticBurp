@@ -259,8 +259,10 @@ class RuleSet:
     @classmethod
     def load(cls, path: Path | str) -> "RuleSet":
         import yaml
+
+        from harness import config_yaml
         try:
-            raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+            raw = config_yaml.load(Path(path).read_text(encoding="utf-8"))
         except yaml.YAMLError as e:
             raise ApprovalsError(f"approvals file {path} is not YAML or JSON: {e}") from e
         return cls.from_mapping(raw)

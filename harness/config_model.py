@@ -7,6 +7,9 @@ shipped; their types are declared below. `config.local.yaml` is deep-merged over
 config.yaml and the MERGED result is parsed:
 
   - an unknown key (a typo such as `validators.activ_enabled`) is an error;
+  - a key written twice in one mapping of either file is an error (config_yaml.py);
+  - a validator, agent, check, run phase or category name no registry holds is an
+    error, with the closest real name (config_names.py);
   - a value of the wrong type (`active_enabled: "false"`, `port: "8787"`) is an error;
   - a config.local.yaml that is not valid YAML or not a mapping is an error;
   - the cross-field errors of config_schema.validate_config are errors.
@@ -22,7 +25,8 @@ the server's startup load makes one.
 Open maps (keys chosen by the operator) are typed per value: `agents.<name>`,
 `engagement.phase_slices.<phase>`, `authz.*.<host>`, and validator sections that
 config.yaml does not ship (`validators.<name>`: `enabled`/`timeout` are typed,
-validator-specific keys are accepted until each validator declares its own; code
+validator-specific keys are accepted until each validator declares its own, except
+one that is a near miss of a key the validator reads; code
 reaches one through validator_section(), never as an attribute).
 
 Removed features: a `critique:` section, an `agents.<name>`
@@ -42,6 +46,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Optional, cast
 import yaml
 from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr,
                       ValidationError, create_model)
+
+from harness import config_names, config_yaml
 
 log = logging.getLogger("harness.config_model")
 
@@ -387,9 +393,18 @@ def _model_for(path: str, shipped: dict, model_name: str) -> type[BaseModel]:
     return create_model(model_name, __base__=base, **fields)
 
 
+def _parse_yaml(text: str, source: str) -> Any:
+    try:
+        return config_yaml.load(text)
+    except config_yaml.DuplicateKeyError as e:
+        raise ConfigError(e.problems, source=source) from None
+    except yaml.YAMLError as e:
+        raise ConfigError([f"not valid YAML: {e}"], source=source) from None
+
+
 @functools.lru_cache(maxsize=4)
 def _model_from_text(text: str) -> type[BaseModel]:
-    shipped = yaml.safe_load(text) or {}
+    shipped = _parse_yaml(text, "config.yaml") or {}
     if not isinstance(shipped, dict):
         raise ConfigError(["config.yaml must be a mapping"], source="config.yaml")
     return _model_for("", shipped, "HarnessConfig")
@@ -419,7 +434,8 @@ def _problems(error: ValidationError) -> list[str]:
 
 def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
     """The typed model of a MERGED config dict; ConfigError on any problem,
-    including config_schema.validate_config's cross-field errors."""
+    including a name no registry holds and config_schema.validate_config's
+    cross-field errors."""
     if not isinstance(cfg, dict):
         raise ConfigError([f"the config must be a mapping, got {type(cfg).__name__}"])
     try:
@@ -427,9 +443,11 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
     from harness import config_schema
-    result = config_schema.validate_config(cfg)
-    if result.errors:
-        raise ConfigError(result.errors)
+    shipped_agents = shipped_config(config_path).get("agents") or {}
+    errors = [*config_schema.validate_config(cfg).errors,
+              *config_names.name_problems(typed, shipped_agents, REMOVED_AGENTS)]
+    if errors:
+        raise ConfigError(errors)
     return typed
 
 
@@ -445,9 +463,7 @@ def deep_merge(base: dict, overlay: dict) -> dict:
 
 def _read_yaml(path: Path, source: str) -> dict:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
-        raise ConfigError([f"not valid YAML: {e}"], source=source) from None
+        data = _parse_yaml(path.read_text(encoding="utf-8"), source)
     except OSError as e:
         raise ConfigError([f"cannot be read: {type(e).__name__}: {e}"], source=source) from None
     if data is None:
@@ -545,7 +561,7 @@ implementations return it; for mypy each helper names the section's own class
 
 @functools.lru_cache(maxsize=4)
 def _shipped_from_text(text: str) -> dict:
-    shipped = yaml.safe_load(text) or {}
+    shipped = _parse_yaml(text, "config.yaml") or {}
     if not isinstance(shipped, dict):
         raise ConfigError(["config.yaml must be a mapping"], source="config.yaml")
     return shipped
