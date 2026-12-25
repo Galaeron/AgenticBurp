@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from harness.model_key_env import add_key_variable
+
 THIS_MACHINE = "this_machine"
 OWN_HOST = "own_host"
 OFF_MACHINE = "off_machine"
@@ -222,15 +224,6 @@ class ApiKey:
         return (self._value,)
 
 
-# The variables model keys were read from: tool processes do not inherit them
-# (tool_runner_tags.child_env).
-_KEY_VARIABLES: set[str] = set()
-
-
-def key_variables() -> frozenset[str]:
-    return frozenset(_KEY_VARIABLES)
-
-
 def key_transport_refusal(base_url: str) -> str:
     """Why no key may be sent to `base_url`, or "": it goes over https, and over plain
     http only to this machine."""
@@ -259,7 +252,7 @@ def read_key(env_name, base_url: str) -> ApiKey | None:
                          "environment that starts the harness")
     if not re.fullmatch(r"[!-~]+", value):
         raise ValueError(f"the key in ${env_name} holds a space or a character a header cannot carry")
-    _KEY_VARIABLES.add(env_name)
+    add_key_variable(env_name)      # no process the harness starts inherits it
     return ApiKey(env_name, value)
 
 

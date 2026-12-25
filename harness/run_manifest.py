@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from harness import model_access
+from harness.model_key_env import without_model_keys
 
 SCHEMA_VERSION = 1
 _SECRET_PARTS = ("authorization", "cookie", "password", "passwd", "secret", "token", "api_key", "apikey")
@@ -63,10 +64,12 @@ def _git_state(repo_root: Path) -> tuple[str | None, bool | None]:
         return None, None
     try:
         revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo_root, check=True,
-                                  capture_output=True, text=True, timeout=5).stdout.strip()
+                                  capture_output=True, text=True, timeout=5,
+                                  env=without_model_keys()).stdout.strip()
         dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                     cwd=repo_root, check=True, capture_output=True,
-                                    text=True, timeout=5).stdout.strip())
+                                    text=True, timeout=5,
+                                    env=without_model_keys()).stdout.strip())
         return revision or None, dirty
     except (OSError, subprocess.SubprocessError):
         return None, None

@@ -19,6 +19,8 @@ from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, unquote_plus, quote
 
+from harness.model_key_env import without_model_keys
+
 
 # Header names whose VALUES are session-identifying secrets (bearer
 # tokens, session cookies, API keys) and must never reach the model --
@@ -621,7 +623,7 @@ def _restrict_windows_file_acl(path: Path) -> None:
         throw 'Unexpected credential file DACL'
     }
     """
-    environment = os.environ.copy()
+    environment = without_model_keys()
     # Use Windows PowerShell's built-in .NET Framework ACL methods; no module
     # dependency or inherited custom module lookup is needed.
     environment.pop("PSModulePath", None)

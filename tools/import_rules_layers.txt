@@ -48,6 +48,7 @@ harness.identity*
 harness.js_endpoint_extractor
 harness.lock_preflight
 harness.model_activity
+harness.model_key_env
 harness.models
 harness.naming
 harness.objective_profiles
