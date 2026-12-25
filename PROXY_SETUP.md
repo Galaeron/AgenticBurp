@@ -1,8 +1,9 @@
 # Safety proxy setup: CA trust, per-client configuration, and what's actually verified
 
 This covers getting `harness/safety_proxy_addon.py` running and pointed
-at by every client that needs to go through it: Python's httpx clients,
-sqlmap's subprocess, and Burp's JVM. Read `safety_proxy_addon.py`'s own
+at by the clients that can go through it: Burp's JVM, and tools you start
+by hand (curl, sqlmap). The harness's own target traffic does **not** go
+through it, whatever the environment says: see §2. Read `safety_proxy_addon.py`'s own
 module docstring first if you haven't -- it explains the fail-closed
 design decisions this setup guide assumes.
 
@@ -35,7 +36,7 @@ The proxy reads the same policy as the harness: `config.yaml` with
 `config.local.yaml` merged over it. At startup it logs the files it read
 and the effective `validators.active_enabled`, `allow_mutating_replay` and
 `server.allowed_hosts`. An overlay that is not valid YAML, not a mapping,
-or has a misspelt or wrong-typed key stops it from starting.
+or has a repeated, misspelt or wrong-typed key stops it from starting.
 
 If `running()` logs `refusing to start` and raises `ProxyConfigurationError`,
 mitmproxy has been given `--set ignore_hosts=...`, `allow_hosts=...`,
@@ -44,47 +45,37 @@ Remove it. The addon treats this as fatal on purpose -- see its docstring.
 
 ---
 
-## 2. Trust the CA -- Python (httpx)
+## 2. The harness itself -- which of its traffic follows `HTTP_PROXY`
 
-**Source-verified this session** (read `httpx/_config.py` directly,
-installed version 0.28.1, and confirmed no `httpx.AsyncClient(...)`
-construction anywhere in this codebase overrides `verify` or `trust_env`
--- both stay at their defaults everywhere):
+**Source-verified**, and held by the tests named below. Setting
+`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` before starting `server.py` does
+**not** route target traffic through the safety proxy:
 
-```python
-# httpx._config.create_ssl_context(), the actual code path:
-if verify is True:
-    if trust_env and os.environ.get("SSL_CERT_FILE"):
-        ctx = ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])
-    ...
-```
+| Traffic | Environment proxy | Where it is decided |
+|---|---|---|
+| Target requests of a run | never used | `run_context_destination._target_client` (`trust_env=False`); `test_target_proxy_env.py` |
+| sqlmap and ffuf inside a run | never used for the target | the tool talks to the run's own loopback proxy (`tool_proxy.py`), which resends through the run |
+| Model server on this machine | never used | `ollama_client_wire.model_client_options`; `test_model_proxy_env.py` |
+| Remote model server or provider | used | httpx's default |
+| Public lookups (GitHub advisories, npm, PyPI, CISA KEV) | used | httpx's default |
 
-This means, concretely, for this codebase specifically (not httpx in
-general -- other projects may set `verify=False` somewhere and this
-wouldn't apply to those clients):
-
-```bash
-export SSL_CERT_FILE=~/.mitmproxy/mitmproxy-ca-cert.pem
-export HTTPS_PROXY=http://127.0.0.1:8888
-export HTTP_PROXY=http://127.0.0.1:8888
-```
-
-`HTTPS_PROXY`/`HTTP_PROXY` are picked up for the same reason
-(`trust_env=True` is httpx's default and is never overridden in this
-codebase -- also source-verified this session, in `httpx/_client.py`).
-Set both env vars before starting `server.py` (or whatever process runs
-`orchestrator.py`) so every httpx client the harness constructs inherits
-them -- there is no per-client config needed in this codebase for this
-to work, precisely because nothing here already overrides the defaults.
-
-**If you ever add an httpx client anywhere in this codebase that passes
-`verify=...` or `trust_env=False` explicitly, this stops applying to
-that client specifically** -- grep for `httpx.AsyncClient(` /
-`httpx.Client(` before assuming the env vars cover a new call site.
+- **Target requests** connect to the address the run checked against its scope,
+  so a proxy cannot take over resolving the target. The run's own transport
+  applies `safety_gate.py` to each of them. There is no setting for an upstream
+  proxy, and `SSL_CERT_FILE` does not apply to them; to trust a private CA use
+  `transport.tls.ca_bundle` ([HTTPS_TRUST_POLICY.md](docs/HTTPS_TRUST_POLICY.md)).
+- **A model server on this machine** is one whose `base_url` host is `localhost`,
+  `*.localhost`, a loopback address (127.0.0.0/8, ::1) or 0.0.0.0 / ::. Its prompts
+  hold captured traffic, so they go straight to it. Any other host counts as
+  remote, this machine's own LAN address or name included: use a loopback
+  address, or list the host in `NO_PROXY`, to keep those prompts off a proxy.
+- If a **remote** model server or the public lookups are to go through this proxy
+  (they are then subject to its policy, which refuses a POST by default), it must
+  also be trusted: `export SSL_CERT_FILE=~/.mitmproxy/mitmproxy-ca-cert.pem`.
 
 ---
 
-## 3. Trust the CA -- sqlmap
+## 3. Trust the CA -- sqlmap started by hand
 
 **Source-verified this session** (cloned sqlmap's own repository and
 read `lib/request/httpshandler.py` and `lib/request/connect.py`
@@ -104,13 +95,9 @@ directly, rather than assuming):
 sqlmap -u "https://target.test/vulnerable?id=1" --proxy=http://127.0.0.1:8888
 ```
 
-`validators/sqlmap.py` builds its own sqlmap command line -- confirm
-(or add, if not already present) `--proxy=http://127.0.0.1:8888` in that
-command construction if you want sqlmap's traffic specifically routed
-through the safety proxy rather than direct. This is a real, disclosed
-gap: **as of this session, `validators/sqlmap.py`'s command construction
-was not modified to add this flag** -- wiring it in is a small, separate
-follow-up, not done as part of this proxy's initial build.
+The sqlmap that `validators/sqlmap.py` starts inside a run is not affected by
+this: it is pointed at the run's own loopback proxy, which replays each request
+through the run's transport and its gate, and no `--proxy` is added.
 
 ---
 
@@ -183,9 +170,9 @@ engagement:
    blocking them itself, independent of whether `safety_gate.py`'s
    in-process ceiling would have allowed it.
 6. Point Burp at the proxy per §4, and confirm Burp's own traffic
-   (not just Python's) is visible in the proxy's log.
-7. Point sqlmap at it per §3, and confirm sqlmap's traffic is visible
-   too.
+   (not just curl's) is visible in the proxy's log.
+7. Point a sqlmap you start by hand at it per §3, and confirm its traffic
+   is visible too.
 
 Steps 6 and 7 in particular are the ones this sandbox structurally
 cannot do (no real Burp, no real sqlmap binary, no real network target)

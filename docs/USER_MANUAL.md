@@ -43,6 +43,14 @@ ollama:
   # allow_cloud_models: true # only for an engagement that permits sending content to Ollama's cloud
 ```
 
+- **Mistakes in this file stop the server.** It refuses to start, naming the setting,
+  on an unknown key, a wrong type, a key written twice in one section (with every line
+  it is on: merge the two blocks), and a validator, agent, check, run phase or category
+  name that does not exist (with the closest real one).
+- **A model on this machine is never reached through a proxy.** `HTTP_PROXY`,
+  `HTTPS_PROXY` and `ALL_PROXY` are ignored when `ollama.base_url` is `localhost` or a
+  loopback address; a model server on any other host still uses them
+  ([PROXY_SETUP.md](../PROXY_SETUP.md)).
 - **`ollama.num_ctx`.** Ollama loads a model at its own default window and truncates
   a longer prompt, which cuts off the agent's instructions. The harness detects a
   cut call, discards its reply and marks the run `degraded`, so set the window up

@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from harness.ollama_client import OllamaResult
+from harness.ollama_client import OllamaResult, model_client_options
 from harness.openai_provider import ProviderCallError
 from harness import cancel_guard
 from harness import cloud_redaction, llm_recorder, security
@@ -69,7 +69,7 @@ class AnthropicProvider:
         try:
             # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).
             with cancel_guard.keep_cancel():
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(timeout=self._timeout, **model_client_options(self._base_url)) as client:
                     resp = await client.post(f"{self._base_url}/messages", headers=headers, json=payload)
                     resp.raise_for_status()
                     body = resp.json()
