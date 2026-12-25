@@ -661,6 +661,24 @@ engagement:
   # request the target did not refuse is in the run's change log. Addresses that end the
   # session or delete are not requested either way. Active testing must be on as well.
   discovery_state_changing: false
+  # Inputs a page accepts but never shows (harness/hidden_inputs.py), looked for after
+  # discovery; what is found becomes a request the existing checks get, never a finding.
+  # enabled: parameters of GET endpoints. Names from a built-in list and from the run's own
+  # answers are tried in groups; a name counts only when it changes the answer in 12 of 12
+  # requests and random names in 0 of 12. Names that read as an act are never sent.
+  # bodies: the JSON body of POST/PUT/PATCH routes found without one, learned from the
+  # server's own error messages. A WRITE: also needs validators.active_enabled and
+  # allow_mutating_replay; at most 6 per route (validators.mutating_ceiling_by_check:
+  # {hidden_bodies: 6}). A PUT or PATCH only where the object can be read and put back.
+  # vhosts: other sites at the same address, asked for by Host header. Only names in the
+  # scope list, or that the target itself named and that are in scope.
+  # max_requests bounds the three together. DEFAULT OFF: they send active traffic.
+  hidden_inputs:
+    enabled: false
+    max_requests_per_endpoint: 150
+    max_requests: 3000
+    bodies: false
+    vhosts: false
   coverage_leg_budget: 80
   # Case-granular driving (coverage_drive_cases) dispatches ssti, command injection
   # and sqlmap once per parameter; coverage_parameter_field_cap caps how many

@@ -291,6 +291,27 @@ page that merely repeats what it is sent gives none. Queries go as GET; a server
 POST also needs `validators.allow_mutating_replay` and a raised
 `validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
 
+### Inputs a page accepts but never shows (off by default)
+
+```yaml
+engagement:
+  hidden_inputs:
+    enabled: true        # parameters of GET endpoints; also the switch for the two below
+    bodies: true         # writes: also needs validators.allow_mutating_replay
+    vhosts: true
+```
+
+After discovery the run looks for parameters no page mentions, for the JSON body of a write route found without one, and
+for other sites at the same address. What it finds is an input, not a finding: the existing checks then test it. The
+result lists it under `crawl_loop.hidden_inputs`, with the proof, the request count and why a search ended early.
+A parameter costs about 75 requests, an endpoint without one about 20 (`max_requests_per_endpoint`, `max_requests`).
+
+- A POST the server accepts while its body is being learned may have created something. It is not deleted; the change log names it.
+- A PUT or PATCH is tried only on an object that can be read and wholly written back, and is written back.
+- Fields about money, credentials, roles or recipients are never filled, so a route that insists on one stays without a body.
+- Other host names must be in `server.allowed_hosts`, one entry each. A site found this way is only reported: start an
+  engagement on it (your machine must resolve the name).
+
 ### Reading what was not tested
 
 A check a safety setting held back was **not tested**. That is not a negative

@@ -191,6 +191,10 @@ class SafeDefaultGuardTests(unittest.TestCase):
          lambda cfg: cfg.get("engagement", {}).get("form_templates", {}).get("enabled", False) is False),
         ("engagement.form_templates.baseline",
          lambda cfg: cfg.get("engagement", {}).get("form_templates", {}).get("baseline", False) is False),
+        # Hidden parameters, learned bodies (writes) and virtual hosts.
+        *((f"engagement.hidden_inputs.{part}",
+           lambda cfg, part=part: cfg.get("engagement", {}).get("hidden_inputs", {}).get(part, False) is False)
+          for part in ("enabled", "bodies", "vhosts")),
         ("driver_capture.file_uploads",
          lambda cfg: cfg.get("driver_capture", {}).get("file_uploads", False) is False),
     ]
@@ -262,6 +266,9 @@ class SafeDefaultGuardTests(unittest.TestCase):
         "engagement.server_errors.max_lead_confirmations": 2,
         "engagement.form_templates.enabled": True,
         "engagement.form_templates.baseline": True,
+        "engagement.hidden_inputs.enabled": True,
+        "engagement.hidden_inputs.bodies": True,
+        "engagement.hidden_inputs.vhosts": True,
         "driver_capture.file_uploads": True,
     }
 

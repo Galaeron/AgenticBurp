@@ -74,8 +74,10 @@ HARD_MAX_MUTATING_REQUESTS_PER_FINDING = 20
 # differential plants a TRUE and a FALSE marker under one case reference; with a
 # ceiling of 1 its second plant was always refused, so it could never confirm.
 # `sequence` (2026-12-24) writes a privilege field and then writes the object back.
+# `hidden_bodies` (engagement.hidden_inputs.bodies, off) sends at most 6 writes to learn one
+# route's body, the write that puts an object back included.
 # Operators can lower an entry (e.g. back to 1) via validators.mutating_ceiling_by_check.
-DEFAULT_MUTATING_CEILING_BY_CHECK = {"second_order_plant": 2, "sequence": 2}
+DEFAULT_MUTATING_CEILING_BY_CHECK = {"second_order_plant": 2, "sequence": 2, "hidden_bodies": 6}
 
 # graphql-authz-20261201: the ONE capability whose POST may be read as a read, and only
 # with validators.graphql_authz.query_as_read: true (off by default, an open owner

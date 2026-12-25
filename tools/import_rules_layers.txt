@@ -182,6 +182,12 @@ harness.credential_endpoint_detector
 harness.driver_capture
 harness.feature_workflow
 harness.form_capture
+harness.answer_difference
+harness.hidden_inputs
+harness.hidden_names
+harness.hidden_params
+harness.learned_bodies
+harness.virtual_hosts
 harness.missing_auth_probe
 harness.role_crawl
 harness.role_crawl_candidates

@@ -457,6 +457,8 @@ class TargetTransport:
             return call
         method, url = (request.method or "GET").upper(), request.url
         headers, body = dict(request.headers or {}), request.body
+        if call.host_name:
+            max_redirects = 0       # the name belongs to this address only
         for _hop in range(max_redirects + 1):
             hop = await admit_hop(self, call, method, url, headers, body)
             if isinstance(hop, ExecutionOutcome):

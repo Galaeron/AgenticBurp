@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import secrets
 import time
+from html import escape
 
 from .clean_twin_access import _ORDERS, _order, bearer, signed_token, token_claims
-from .clean_twin_core import FORM, Capture, Reply, Request, Twin, page
+from .clean_twin_core import FORM, JSON, Capture, Reply, Request, Twin, page
 from .clean_twin_login import _known, _session_site, _sign_in
 
 _G = "noisy"
@@ -104,3 +105,66 @@ def partner_login(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     if req.query.get("redirect_uri") != "https://app.invalid/back":
         return _no("Unknown redirect address.")
     return Reply("", 302, headers={"Location": f"https://app.invalid/back?code={secrets.token_urlsafe(24)}"})
+
+
+# Pages for hidden_inputs: each looks as if it read a parameter or a field nobody mentions.
+# Their vulnerable form does read one; test_hidden_inputs uses both forms.
+
+def _hidden(req: Request, vulnerable: bool) -> str:
+    """The parameter the vulnerable form reads, as page text."""
+    return f"<section>Draft view {escape(req.query['preview'])}</section>" if vulnerable and "preview" in req.query else ""
+
+
+@page("wishlist", legs="ssti", proves="", group=_G, captures=Capture("/wishlist?sort=name"),
+      looks="repeats every parameter it was sent, name and value")
+def wishlist(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    rows = "".join(f"<li>{escape(k)} = {escape(v)}</li>" for k, v in req.query.items())
+    titles = ", ".join(escape(k.replace("_", " ").title()) for k in req.query)
+    return Reply(f"<html><body><ul>{rows}</ul><p>Filters: {titles}</p>{_hidden(req, vulnerable)}</body></html>")
+
+
+@page("offers", legs="ssti", proves="", group=_G, captures=Capture("/offers?sort=name"),
+      looks="shows one of two offers by chance, and a new number each time")
+def offers(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    offer = secrets.choice(["<b>Tea, half price</b>", "<b>Cups, two for one</b>"])
+    status = secrets.choice([200, 200, 200, 400])
+    return Reply(f"<html><body>{offer}<i>{secrets.token_hex(8)}</i>{_hidden(req, vulnerable)}</body></html>", status)
+
+
+@page("few-filters", legs="ssti", proves="", group=_G, captures=Capture("/few-filters?sort=name"),
+      looks="refuses a request with more than six parameters")
+def few_filters(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if len(req.query) > 6:
+        return Reply({"error": "too many parameters"}, 400)
+    return Reply(f"<html><body><p>Three products.</p>{_hidden(req, vulnerable)}</body></html>")
+
+
+@page("known-filters", legs="ssti", proves="", group=_G, captures=Capture("/known-filters?sort=name"),
+      looks="refuses any parameter it does not know, and says which it was")
+def known_filters(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    unknown = [k for k in req.query if k != "sort"]
+    if unknown:
+        return Reply({"error": f"unknown parameter {unknown[0]}", "count": len(unknown)}, 400)
+    return Reply("<html><body><p>Three products.</p></body></html>")
+
+
+@page("tired", legs="ssti", proves="", group=_G, captures=Capture("/tired?sort=name"),
+      looks="refuses every request after the eighth")
+def tired(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    state = twin.of("tired", lambda: {"seen": 0})
+    with twin.lock:
+        state["seen"] += 1
+        if state["seen"] > 8:
+            return Reply("<html><body><p>Try again tomorrow.</p></body></html>", 403)
+    return Reply(f"<html><body><p>Three products.</p>{_hidden(req, vulnerable)}</body></html>")
+
+
+@page("suggestions", legs="inband_injection", proves="", group=_G,
+      captures=Capture("/suggestions", "POST", body='{"text": "More tea"}', type=JSON),
+      looks="refuses a body without its field and does not say which field")
+def suggestions(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if isinstance(req.data.get("text"), str) and req.data["text"]:
+        return Reply({"status": "thank you"}, 201)
+    if vulnerable:
+        return Reply({"errors": [{"field": "text", "message": "is required"}]}, 422)
+    return Reply({"error": "invalid request"}, 422)
