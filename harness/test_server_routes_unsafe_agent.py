@@ -270,6 +270,27 @@ class StartInputTests(_Fixture):
         self.assertEqual(routes._model_name(self.srv, "gpt-oss:120b-cloud"), "gpt-oss:120b-cloud")
 
 
+    def test_the_supervisors_model_passes_the_same_check(self):
+        named = {"enabled": True, "model": "gpt-oss:120b-cloud"}
+        set_section(self.srv, "unsafe_agent", {"supervisor": named})
+        with auth_client(self.app) as client:
+            r = client.post(PREFIX, json=self.start_body())
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertIn("cloud model", r.json()["detail"])
+        # Control: the same name while the supervisor is off refuses nothing.
+        set_section(self.srv, "unsafe_agent", {"supervisor": {**named, "enabled": False}})
+        self.assertEqual(routes._model_name(self.srv, "local-fake-model"), "local-fake-model")
+
+    def test_the_view_carries_the_supervisors_reviews_live_and_after(self):
+        live, done = {"reviews": [{"agent": "live"}]}, {"reviews": [{"agent": "done"}]}
+        handle = mock.Mock(snapshot=lambda: {"agent_run_id": "a", "supervisor": live})
+        run = routes.AgentRun(run_id="r1", target_url=self.base + "/", mode="single", model="m",
+                              limits=Limits(), approver=approvals.QueueApprover(), steer=None, handle=handle)
+        self.assertEqual(routes.view(run)["supervisor"], live)
+        run.result = {"supervisor": done}
+        self.assertEqual(routes.view(run)["supervisor"], done)
+
+
 class ActorTests(unittest.TestCase):
     def test_the_answering_actor_is_logged_not_the_approvers_default(self):
         async def scenario(approver):

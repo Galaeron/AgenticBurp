@@ -120,7 +120,7 @@
         (r.limit_changes || []).length ? ["Server limit changes while running (this run keeps its own)", UL.changesTable(r.limit_changes)] : null,
         ["Pending approvals", r.pending_approvals ?? 0], ["Stop reason", r.stop_reason ?? "—"],
         r.error ? ["Error", r.error] : null, ["Started", fmtTime(r.started_at)], ["Finished", fmtTime(r.finished_at)]]),
-      agentsTable(r.agents), h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
+      agentsTable(r.agents), supervisorTable(r.supervisor), h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
   }
   // Mode auto: the sub-agents, their task and what they reported (their own words, not findings).
   function agentsTable(agents) {
@@ -129,6 +129,21 @@
       h("thead", {}, h("tr", {}, ["Agent", "Started by", "Status", "Task", "Report"].map((t) => h("th", { text: t })))),
       h("tbody", {}, agents.map((a) => h("tr", {},
         [a.agent, a.started_by, a.status, a.task, a.report].map((v) => h("td", { text: String(v ?? "") })))))));
+  }
+  // The supervisor's reviews of agents the harness measured as stuck, and what each agent did next.
+  function supervisorTable(s) {
+    if (!s || !Array.isArray(s.reviews)) return null;
+    const advice = (v) => [v.why, v.error].concat((v.suggestions || []).map((x, i) =>
+      (i + 1) + ". " + x.approach + " Probe: " + x.probe + " What would tell: " + x.tells)).filter(Boolean).join("\n");
+    const next = (n) => !n ? "—" : n.ended !== undefined ? "none: " + n.ended
+      : n.tool + " " + n.args + (n.refused ? " → " + n.refused : "");
+    return h("div", {}, h("h3", { text: "Supervisor reviews (" + s.reviews.length + " of at most " + s.max_reviews + ")" }),
+      h("p", { class: "note", text: "Model " + s.model + "; " + s.turns + " turns and " + s.tokens
+        + " tokens of this run's budgets. Advice only: it proves nothing and changes no rule or budget." }),
+      s.reviews.length ? h("table", {},
+        h("thead", {}, h("tr", {}, ["Agent", "At turn", "Reason", "Answer", "Advice", "Next step"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, s.reviews.map((v) => h("tr", {},
+          [v.agent, v.turn, v.reason, v.decision, advice(v), next(v.next_step)].map((x) => h("td", { text: String(x ?? "") })))))) : null);
   }
   // A lead proof's replay asks once before it sends writes (agent PROOF_AGENT, with the lead,
   // the first write's method and URL, and how many writing sends it may make); every other

@@ -86,6 +86,9 @@ A run's budgets come from `unsafe_agent.limits` (`max_turns` 40, `max_tokens` 40
 body's `limits` override them for that run. `unsafe_agent.shell_tools` (default false) adds a `bash` and a `browser`
 tool, run in the sandbox container behind the egress proxy only, after a passing live egress proof on this machine
 (`python tools/egress_proxy_live_proof.py --build`); see [docs/TOOL_SANDBOX.md](TOOL_SANDBOX.md).
+With `unsafe_agent.supervisor.enabled` the run view's `supervisor` is `{model, max_reviews, turns, tokens, reviews}`
+(`{}` while off); each review holds `agent`, `turn`, `reason`, `decision` (`keep`, `change`, `failed`, or `asking` while
+the call runs), `why`, `suggestions` (`approach`, `probe`, `tells`), `error` and `next_step`.
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns

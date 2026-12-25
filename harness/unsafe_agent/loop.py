@@ -8,7 +8,9 @@ and the last tool result; all that comes from the target, a tool or a model is f
 repeated model failures, or a paused run. Model calls that fail because the
 model service cannot be reached charge no turn; MAX_MODEL_FAILURES of them in a
 row pause the run (model_unreachable). An operator note waiting in the steer
-box enters the turn in its own fence, as operator text.
+box enters the turn in its own fence, as operator text. With the supervisor on
+(supervisor.py), an agent that the harness measures as stuck is reviewed between two
+turns, and the advice stands in its next prompts.
 
 Waves. In wave and parallel modes the top agent may call `run_wave` with
 hypotheses; `WaveRunner` runs one agent per hypothesis, at most `wave_size` per
@@ -27,7 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from harness.unsafe_agent import toolbox
+from harness.unsafe_agent import supervisor, toolbox
 from harness.unsafe_agent.executor import Executor, StepContext, StepOutcome
 from harness.unsafe_agent.memory import DEFAULT_CHARS, Memory
 from harness import model_cost
@@ -107,7 +109,8 @@ class LocalModel:
     model, or a cloud model when the client allows them (`allow_cloud_models`,
     the client's copy of `ollama.allow_cloud_models`)."""
 
-    def __init__(self, client: Any, name: str, temperature: float = 0.2):
+    def __init__(self, client: Any, name: str, temperature: float = 0.2, *,
+                 stage: str = "unsafe_agent"):
         from harness.ollama_client import OllamaClient
         from harness.unsafe_agent.precondition import UnsafeAgentRefused, model_refusal
         reason = model_refusal(name, getattr(client, "allow_cloud_models", False) is True)
@@ -116,12 +119,17 @@ class LocalModel:
         if reason:
             raise UnsafeAgentRefused(reason)
         self.client, self.name, self.temperature = client, name, temperature
+        self.stage = stage
         self._run: Any = None
         # Half of the context window for the agent's earlier steps (about three
         # characters a token); the default when the window is not configured.
         window = getattr(client, "num_ctx", None)
         self.history_chars = int(window * 3 / 2) if isinstance(window, int) and window > 0 \
             else DEFAULT_CHARS
+
+    def sibling(self, name: str, *, stage: str) -> "LocalModel":
+        """The model `name` on the same client, after the same checks, its calls under `stage`."""
+        return LocalModel(self.client, name, self.temperature, stage=stage)
 
     def bind_run(self, run: Any, *, spent_usd: Any = None) -> None:
         """Charge the calls to `run` (model_cost); `spent_usd` is what it spent before a pause."""
@@ -133,7 +141,7 @@ class LocalModel:
     async def complete(self, system: str, user: str) -> ModelReply:
         result = await model_cost.with_run(self.client, self._run).chat_json_metered(self.name, system, user,
                                                      temperature=self.temperature,
-                                                     stage="unsafe_agent")
+                                                     stage=self.stage)
         tokens = (result.prompt_tokens or 0) + (result.completion_tokens or 0)
         return ModelReply(data=result.data if isinstance(result.data, dict) else {},
                           tokens=tokens)
@@ -156,6 +164,8 @@ def system_prompt(ex: Executor, ctx: StepContext) -> str:
         text += "\n" + (_TASK_TEXT if ctx.own_track else _AGENTS_TEXT)
     if ex.shell:
         text += ex.shell.prompt()
+    if ex.supervisor is not None:
+        text += "\n" + supervisor.AGENT_TEXT
     guides = ex.skills.get(ctx.agent) or {}
     if guides:
         text += "\n\nGuides you loaded:\n\n" + "\n\n".join(guides.values())
@@ -219,8 +229,21 @@ class AgentLoop:
         self.report = ""        # the summary the agent finished with
         self.memory = memory or Memory(
             chars=int(getattr(model, "history_chars", 0) or DEFAULT_CHARS))
+        self.watch = supervisor.Watch(executor.supervisor, executor, self.ctx, task=hypothesis,
+                                      turn_cap=max_turns) if executor.supervisor else None
+
+    def _prompt(self, last: dict | None) -> str:
+        text = render_state(self.ex, self.ctx, self.hypothesis, last, self.memory)
+        return text if self.watch is None else self.watch.prompt(text, self.turns)
 
     async def run(self) -> str:
+        try:
+            return await self._turns()
+        finally:
+            if self.watch is not None:
+                self.watch.ended(self.stop_reason or "stopped with the run")
+
+    async def _turns(self) -> str:
         last: dict | None = None
         failures = unreachable = 0
         while True:
@@ -237,10 +260,11 @@ class AgentLoop:
             if self.max_turns is not None and self.turns >= self.max_turns:
                 self.stop_reason = f"agent turn cap reached ({self.max_turns})"
                 break
+            if self.watch is not None and await self.watch.review(self.turns):
+                continue        # the budgets and the pause again: a review takes time and tokens
             try:
-                reply = await self.model.complete(
-                    system_prompt(self.ex, self.ctx),
-                    render_state(self.ex, self.ctx, self.hypothesis, last, self.memory))
+                reply = await self.model.complete(system_prompt(self.ex, self.ctx),
+                                                  self._prompt(last))
             except Exception as e:  # boundary: a model failure is counted, not raised
                 if isinstance(e, (ModelCostLimitError, ModelServiceRefusedError)):
                     self.stop_reason = str(e)     # no later call would be sent either
@@ -269,6 +293,9 @@ class AgentLoop:
             self.ex.budgets.charge_turn(reply.tokens)
             self.turns += 1
             outcome = await self._step(reply.data)
+            if self.watch is not None:
+                self.watch.record(outcome.tool, reply.data.get("args")
+                                  if isinstance(reply.data, dict) else None, outcome)
             last = outcome.result
             if outcome.finished:
                 self.report = str((reply.data.get("args") or {}).get("summary")

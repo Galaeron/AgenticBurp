@@ -34,10 +34,47 @@ public final class UnsafeAgentModels {
         // Lead count by tier: "confirmed", "unsafe-reproduced", "lead" (others shown verbatim).
         public Map<String, Integer> leads_by_tier;
         public int pending_approvals;
+        /** The supervisor's reviews; without a `reviews` list while it is off. */
+        public Supervisor supervisor;
         public String stop_reason;
         public String error;
         public Double started_at;
         public Double finished_at;
+    }
+
+    /** The second prompt that reviews a stuck agent: what it took of the run's budgets. */
+    public static class Supervisor {
+        public String model;
+        public Integer max_reviews;
+        public Integer turns;
+        public Integer tokens;
+        public List<Review> reviews;
+    }
+
+    /** One review: why the harness asked, the answer, and the agent's next step. */
+    public static class Review {
+        public String agent;
+        public Integer turn;
+        public String reason;
+        public String decision;        // keep | change | failed | asking
+        public String why;
+        public String error;
+        public List<Suggestion> suggestions;
+        public NextStep next_step;
+    }
+
+    public static class Suggestion {
+        public String approach;
+        public String probe;
+        public String tells;
+    }
+
+    /** The agent's step after a review, or why there was none (`ended`). */
+    public static class NextStep {
+        public String tool;
+        public String args;
+        public String refused;
+        public String ended;
     }
 
     public static class Pause {

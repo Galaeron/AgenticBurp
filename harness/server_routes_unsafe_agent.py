@@ -263,11 +263,15 @@ def _captured(srv: HarnessServer, req: UnsafeAgentStartRequest) -> list[dict]:
 
 
 def _model_name(srv: HarnessServer, requested: str) -> str:
+    """The run's model; 403 when it, or the supervisor's named one, may not be used."""
     from harness import model_egress
     from harness.unsafe_agent import precondition
     name = requested or srv.settings.coordinator.model
     allowed = precondition.cloud_allowed(srv.settings)
     reason = precondition.model_refusal(name, allowed)
+    reviewer = srv.settings.unsafe_agent.supervisor
+    if not reason and reviewer.enabled and reviewer.model.strip():
+        reason = precondition.model_refusal(reviewer.model, allowed)
     if not reason and (refused := model_egress.access_of(srv.settings).refusal(allowed)):
         reason = f"refused: {refused}"
     if reason:
@@ -364,8 +368,8 @@ def _settle_cancel(run: AgentRun) -> None:
 
 
 def view(run: AgentRun) -> dict:
-    """The run's status: phase, budgets, pause cause, sub-agents and leads by tier, live
-    while it runs and from its result after."""
+    """The run's status: phase, budgets, pause cause, sub-agents, the supervisor's reviews
+    and leads by tier, live while it runs and from its result after."""
     live = run.handle.snapshot()
     result = run.result or {}
     tiers = dict(live.get("leads_by_tier") or {})
@@ -382,6 +386,7 @@ def view(run: AgentRun) -> dict:
             "pause": live.get("pause") if run.status in (_RUNNING, "paused") else None,
             "pause_file": run.pause_file, "leads_by_tier": tiers,
             "agents": [a for a in result.get("agents") or () if a.get("started_by")] or live.get("agents") or [],
+            "supervisor": result.get("supervisor") or live.get("supervisor") or {},
             "pending_approvals": len(run.approver.pending()),
             "stop_reason": result.get("stop_reason"), "error": run.error,
             "started_at": run.started_at, "finished_at": run.finished_at}

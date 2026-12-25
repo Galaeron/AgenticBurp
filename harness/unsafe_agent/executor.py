@@ -138,6 +138,7 @@ class Executor:
         self.callbacks: dict[str, str] = {}
         self.check_lock = asyncio.Lock()
         self.pool: Any = None                         # agents.AgentPool in mode auto
+        self.supervisor: Any = None                   # supervisor.Supervisor when it is on
         self.main = Track()
         self._tracks: dict[str, Track] = {}
         self.productivity = Productivity()

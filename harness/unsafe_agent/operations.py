@@ -186,7 +186,7 @@ class RunHandle:
 
     def snapshot(self) -> dict:
         """{} before the run attached; else its phase, budgets, pause, leads and (mode
-        auto) sub-agents."""
+        auto) sub-agents, and the supervisor's reviews."""
         ex = self.executor
         if ex is None:
             return {}
@@ -197,7 +197,8 @@ class RunHandle:
         return {"agent_run_id": self.run_id, "phase": ex.phase.phase,
                 "budgets": ex.budgets.snapshot(),
                 "pause": {"cause": paused.cause, "detail": paused.detail} if paused else None,
-                "leads_by_tier": tiers, "agents": ex.pool.view()["agents"] if ex.pool else []}
+                "leads_by_tier": tiers, "agents": ex.pool.view()["agents"] if ex.pool else [],
+                "supervisor": ex.supervisor.view(ex.budgets) if ex.supervisor else {}}
 
 
 @dataclass

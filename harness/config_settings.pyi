@@ -517,6 +517,14 @@ class UnsafeAgentLimitsSettings(BaseModel):
 class UnsafeAgentSettings(BaseModel):
     limits: UnsafeAgentLimitsSettings
     shell_tools: bool
+    supervisor: UnsafeAgentSupervisorSettings
+
+
+class UnsafeAgentSupervisorSettings(BaseModel):
+    enabled: bool
+    model: str
+    max_reviews: int
+    min_turns_between: int
 
 
 class UnsafeModeSettings(BaseModel):
