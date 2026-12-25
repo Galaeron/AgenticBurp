@@ -46,6 +46,24 @@ def maintenance_plan() -> dict:
                          "quiesced sealed backup for restore", "manual external-artifact inventory"]}
 
 
+_RENAME_TRIES, _RENAME_WAIT_S = 20, 0.1
+
+
+def _rename_when_free(source: Path, destination: Path) -> None:
+    """Rename a file this process has just written and closed. On Windows a scanner or
+    indexer can hold such a file for a moment, and the rename is then refused, so a
+    PermissionError is tried again for about two seconds. An existing destination
+    (FileExistsError) and any other error are raised at once."""
+    for left in reversed(range(_RENAME_TRIES)):
+        try:
+            os.rename(source, destination)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(_RENAME_WAIT_S)
+
+
 def _open_readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
 
@@ -130,7 +148,7 @@ def snapshot(source: Path, destination: Path, *, expected_sha256: str | None = N
         report["sha256"] = hashlib.sha256(temporary.read_bytes()).hexdigest()
         # Atomic publication without overwrite, including a racing destination.
         if os.name == "nt":
-            os.rename(temporary, destination)  # Windows fails if destination exists.
+            _rename_when_free(temporary, destination)  # Windows fails if destination exists.
         else:
             os.link(temporary, destination)
         return report
@@ -280,7 +298,7 @@ def _publish(temporary: Path, destination: Path) -> None:
     with temporary.open("r+b") as stream:
         os.fsync(stream.fileno())
     if os.name == "nt":
-        os.rename(temporary, destination)  # Windows fails if destination exists.
+        _rename_when_free(temporary, destination)  # Windows fails if destination exists.
     else:
         os.link(temporary, destination)
         temporary.unlink()
