@@ -1,6 +1,7 @@
 # P01 handoff: clean-twin false-positive test
 
-Branch `claude/p01-clean-twin`, from `2ee3f959`. No product code changed.
+Branch `claude/p01-clean-twin`, from `2ee3f959`, with `eaea0aec` (a test's temporary store) merged. No product
+code changed.
 
 ## What is there
 - `harness/testing_fixtures/clean_twin.py`: how to add a page (15 lines), the register, `NO_PAGE` with a reason
@@ -35,9 +36,18 @@ everything on takes 30 to 850 requests, the pages with a path-shaped value about
 `cart-200`, `partner-login`. `test_clean_twin_noisy` fails there until the running fix batch is combined.
 
 ## Checks
-Linux, Python 3.13, Chromium present. Ruff, mypy and the import rules pass. Each clean-twin module passed in its
-own process (18 to 234 s with several running side by side). `python -m harness.suite full`: still running when
-this was committed; the result follows in the next commit.
+Linux, Python 3.13.18, Chromium present, 4 CPUs, on `9d6d65dd`:
+- `python -m harness.suite full`: exit 0 in 1,126 s. Unit tier 643 modules, 9,967 tests, 10 skipped, 0 failed;
+  native 38 passed; evaluation 453 (18 skipped) and 60 passed.
+- Before this batch, on `2ee3f959`: 633 modules, 9,925 tests, 0 failed, 1,133 s.
+- `python -m unittest harness.test_orchestrator_precondition harness.test_onboarding_state
+  harness.test_bm2_secure_twin_callers`: 88 tests, OK.
+- `python -m harness.suite smoke`: exit 0, 300 tests.
+- `ruff check .`, `mypy` and `tools/import_rules.py`: no findings.
+- Time of the twin's modules inside the full suite: links 222 s, flows 177, login 170, exposure 141, access 136,
+  injection 130, the others less. That is over the two-minute aim, but the whole suite takes no longer than before.
+
+Not tested: Windows, a machine without Playwright, and a live target.
 
 ## Proposed changelog lines
 - Test: a clean-twin shop (62 safe look-alike pages, 53 with a vulnerable form) and an over-claiming model.
@@ -46,4 +56,4 @@ this was committed; the result follows in the next commit.
 
 ## Questions for the owner
 1. Run an engagement over the twin as well, nightly? Recommended: yes, as its own batch.
-2. Give each off-by-default leg its page in the batch that switches it on? Recommended: yes; the guard asks for it.
+2. Give each off-by-default leg its page in the batch that switches it on? Recommended: yes. The guard does not force it: `NO_PAGE` already excuses these legs.
