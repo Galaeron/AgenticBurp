@@ -83,7 +83,21 @@ New: `random_strings.py`, `unlabelled_secrets.py`, `masked_values.py`, `testing_
 
 ## Verification
 
-Final suite run in progress; results follow in the next commit.
+Linux, Python 3.14.6, `requirements.lock` plus Playwright 1.63.0, a new worktree of `b3192cdd` (later commits change
+this file only).
+
+- `python -m harness.suite full`: **exit 0**. 655 modules, 10162 tests, 10 skipped, 0 failed; the coverage gate; 38
+  native tests; 453 evaluation tests (18 skipped); 60 evaluation-integrity tests.
+- `python -m harness.suite smoke`: exit 0, 302 tests. `python -m unittest harness.test_orchestrator_precondition`: exit 0,
+  74 tests. Both on `a780a177`, one test-only commit earlier.
+- ruff, mypy, import rules, error policy, history references, the settings stub: pass.
+- The full suite ran three times to the end. The first failed two size limits (`SafetyGate.authorize`, `_grown`; both made
+  smaller). The second passed every module but exited 1: `test_masked_values` opened the real store. It has a
+  temporary one now.
+- Deliberate breaks: 54, one at a time, each of the three new modules run after it. The first pass caught 45, one of them
+  only because the break itself was invalid. The nine others got a test or a direct check, the invalid one was
+  redone, and all 54 are caught now. They cover the switch per client, each refusal, each keep-rule, each masking rule,
+  local prompts being masked, and the counts.
 
 ## Not tested
 
