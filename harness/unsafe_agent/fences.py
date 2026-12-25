@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 import secrets
 
-_SHAPE = re.compile(r"<{2,}[^<>\n]{0,20}?(?:UNTRUSTED|OPERATOR)[^<>\n]{0,80}>{2,}", re.I)
+# Linear on any text: a run of "<" is tried once, from its start, and never given back.
+_SHAPE = re.compile(r"(?<!<)<{2,}+[^<>\n]{0,20}?(?:UNTRUSTED|OPERATOR)[^<>\n]{0,80}+>{2,}", re.I)
 
 
 def _wrap(kind: str, text: str) -> str:

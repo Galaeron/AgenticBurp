@@ -647,13 +647,16 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
         self.assertIn("body:email", result.summary)
-        # Three more of each payload, in the order the case draws; then the run
+        # Three more of each payload, in the order the case draws, and all of it once
+        # more with a new marker; then the run
         # replays the original value as the proof baseline (Ticket 6). Active mode
         # then compares the remaining parameter (password, hashed: no flip) for the
         # measured impact only.
         statuses = [status for _, status in login.answers]
-        self.assertEqual((statuses[:2], sorted(statuses[2:8]), statuses[8:]),
-                         ([200, 401], [200] * 3 + [401] * 3, [200, 401, 401]))
+        for start in (0, 8):
+            self.assertEqual((statuses[start:start + 2], sorted(statuses[start + 2:start + 8])),
+                             ([200, 401], [200] * 3 + [401] * 3))
+        self.assertEqual(statuses[16:], [200, 401, 401])
         self.assertEqual((result.impact_hits, result.impact_trials), (1, 2))
 
     async def test_control_a_parameterized_login_with_the_same_accounts_is_not_confirmed(self):
