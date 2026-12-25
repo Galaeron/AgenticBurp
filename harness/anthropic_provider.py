@@ -17,7 +17,7 @@ import httpx
 from harness.ollama_client import OllamaResult, model_client_options
 from harness.openai_provider import ProviderCallError, refuse_status
 from harness import cancel_guard
-from harness import cloud_redaction, llm_recorder, model_cost, security
+from harness import cloud_redaction, llm_recorder, model_access, model_cost, security
 
 log = logging.getLogger("harness.anthropic_provider")
 
@@ -42,7 +42,9 @@ class AnthropicProvider:
         if not api_key:
             raise ValueError("AnthropicProvider requires a non-empty api_key")
         self._api_key = api_key
-        self._base_url = (base_url or _DEFAULT_BASE_URL).rstrip("/")
+        address = (base_url or _DEFAULT_BASE_URL).rstrip("/")
+        # Requested and shown without a `user:password@`, which goes as a header.
+        self._base_url, self._basic = model_access.shown_url(address), model_access.basic_login(address)
         self._timeout = timeout
         self.cost = cost or model_cost.CostPolicy()     # the run's money limit
         self._spend: model_cost.RunSpend | None = None
@@ -75,6 +77,7 @@ class AnthropicProvider:
             "x-api-key": self._api_key,
             "anthropic-version": _ANTHROPIC_VERSION,
             "Content-Type": "application/json",
+            **({"Authorization": self._basic} if self._basic else {}),
         }
         ticket = await model_cost.admit(self.cost, self._spend, payload)
         try:

@@ -180,10 +180,12 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
                  allow_cloud_models: bool | None = None, rate_limit: dict | None = None,
                  record: dict | None = None, access: dict | None = None,
                  cost: dict | None = None):
-        self.base_url = base_url.rstrip("/")
+        address = base_url.rstrip("/")
         # Whether this server is off this machine (`ollama.forwards_remote`,
         # `ollama.own_hosts`), its login and private routing (harness/model_access.py).
-        self.access = access_for(self.base_url, access)
+        self.access = access_for(address, access)
+        # Requested and shown without a `user:password@`, which goes as a header.
+        self.base_url = self.access.base_url
         # `ollama.max_cost_usd` and `ollama.price_per_million` (harness/model_cost.py).
         self.cost = model_cost.policy_for(cost, self.access)
         # (run id, model) whose service rejected response_format: sent without it.
@@ -191,8 +193,8 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
         # A base_url that IS a link-local or metadata address is refused on every
         # model call (_chat); a name resolving there is refused at run start
         # (model_egress.refuse_model_endpoints).
-        self.endpoint_refusal = model_endpoint_refusal(self.base_url)
-        self.serves_locally = serves_locally(self.base_url)
+        self.endpoint_refusal = model_endpoint_refusal(address)
+        self.serves_locally = serves_locally(address)
         # `ollama.record` (harness/llm_recorder.py): None (the default) records nothing.
         self.recorder = llm_recorder.from_config(record)
         # `ollama.rate_limit` (see parse_rate_limit), validated before anything else

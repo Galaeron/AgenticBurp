@@ -50,7 +50,9 @@ class OpenAiProvider:
         if not api_key:
             raise ValueError("OpenAiProvider requires a non-empty api_key")
         self._api_key = api_key
-        self._base_url = (base_url or _DEFAULT_BASE_URL).rstrip("/")
+        address = (base_url or _DEFAULT_BASE_URL).rstrip("/")
+        # Requested and shown without a `user:password@`, which goes as the login instead.
+        self._base_url, self._basic = model_access.shown_url(address), model_access.basic_login(address)
         self._timeout = timeout
         # The run's money limit and private routing, as for the model client.
         self.cost = cost or model_cost.CostPolicy()
@@ -83,7 +85,7 @@ class OpenAiProvider:
             **self._routing,
         }
         llm_recorder.note(messages=payload["messages"])   # no-op unless recorded
-        headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
+        headers = {"Authorization": self._basic or f"Bearer {self._api_key}", "Content-Type": "application/json"}
         ticket = await model_cost.admit(self.cost, self._spend, payload)
         try:
             # A cancel anyio swallowed during the call is raised (harness/cancel_guard.py).

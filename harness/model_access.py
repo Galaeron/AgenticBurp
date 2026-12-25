@@ -22,12 +22,13 @@ keep them (`routing_fields`).
 """
 from __future__ import annotations
 
+import base64
 import ipaddress
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 THIS_MACHINE = "this_machine"
 OWN_HOST = "own_host"
@@ -66,6 +67,37 @@ def serves_locally(base_url: str) -> bool:
     except ValueError:
         return False
     return address.is_loopback or address.is_unspecified
+
+
+_USER_INFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)?[^/?#]*@")
+UNREADABLE = "(unreadable address)"
+
+
+def shown_url(url) -> str:
+    """`url` without its `user:password@`: the form every log, error, status page and
+    manifest shows, and the one the clients request. An address with a login that cannot
+    be read apart is not shown at all."""
+    text = str(url or "")
+    if "@" not in text:
+        return text
+    bare = _USER_INFO.sub(r"\1", text, count=1)
+    try:
+        _ = urlsplit(bare if "://" in bare else f"//{bare}").port
+    except ValueError:
+        return UNREADABLE
+    return bare
+
+
+def basic_login(url: str) -> str:
+    """The Basic Authorization header value for the `user:password@` in `url`, or ""."""
+    try:
+        parts = urlsplit(str(url or ""))
+        user, password = unquote(parts.username or ""), unquote(parts.password or "")
+    except ValueError:
+        return ""
+    if not user and not password:
+        return ""
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
 
 
 # -- the opt-in and the refusals -----------------------------------------------
@@ -124,7 +156,7 @@ def model_endpoint_refusal(base_url: str, resolver=None) -> str:
         why = metadata_reason(address)
         if why:
             where = host if address == host else f"{host} (resolves to {address})"
-            return (f"model endpoint {base_url} refused: {where} is {why}, not a model "
+            return (f"model endpoint {shown_url(base_url)} refused: {where} is {why}, not a model "
                     "server; prompts sent there would reach the host's metadata service. "
                     "Point the base_url at the model server.")
     return ""
@@ -233,12 +265,14 @@ def read_key(env_name, base_url: str) -> ApiKey | None:
 
 @dataclass(frozen=True)
 class ModelAccess:
-    """The access rule for the one model server at `base_url`."""
+    """The access rule for the one model server at `base_url` (without a login: shown_url)."""
     base_url: str
     forwards_remote: bool = False
     own_hosts: frozenset[str] = frozenset()
     key: ApiKey | None = None
     private_routing: bool = True
+    # The header for a `user:password@` written in the configured address.
+    basic: str = field(default="", repr=False)
 
     @property
     def destination(self) -> str:
@@ -269,16 +303,20 @@ class ModelAccess:
 
 
     def headers_for(self, url: str) -> dict[str, str]:
-        """The login header for a request to `url`: {} unless a key is set and `url` is on
+        """The login header for a request to `url`: {} unless a login is set and `url` is on
         this server's own origin."""
-        if self.key is None or origin_of(url) != origin_of(self.base_url) \
-                or key_transport_refusal(url):
+        if origin_of(url) != origin_of(self.base_url):
+            return {}
+        if self.key is None:
+            return {"Authorization": self.basic} if self.basic else {}
+        if key_transport_refusal(url):
             return {}
         return {"Authorization": self.key.bearer}
 
     @property
     def secret_values(self) -> tuple[str, ...]:
-        return self.key.secret_values if self.key is not None else ()
+        basic = (self.basic, self.basic.removeprefix("Basic ")) if self.basic else ()
+        return (self.key.secret_values if self.key is not None else ()) + basic
 
     def routing_fields(self) -> dict[str, Any]:
         """The request fields that keep openrouter.ai to providers which neither train on
@@ -310,8 +348,12 @@ def access_for(base_url: str, settings: dict[str, Any] | None = None) -> ModelAc
     own = parse_own_hosts(values.pop("own_hosts", None))
     if values:
         raise ValueError(f"unknown model access setting(s) {sorted(values)}")
-    return ModelAccess(base_url=str(base_url or ""), forwards_remote=forwards, own_hosts=own,
-                       key=read_key(env_name, base_url), private_routing=private)
+    basic = basic_login(base_url)
+    if basic and env_name is not None:
+        raise ValueError("invalid ollama config: ollama.base_url holds a login (user:password@) and "
+                         "ollama.api_key_env names a key; a request carries one, so remove the other")
+    return ModelAccess(base_url=shown_url(base_url), forwards_remote=forwards, own_hosts=own,
+                       key=read_key(env_name, base_url), private_routing=private, basic=basic)
 
 
 def access_settings(ollama) -> dict[str, Any]:

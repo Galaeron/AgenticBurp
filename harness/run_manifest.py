@@ -11,6 +11,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from harness import model_access
+
 SCHEMA_VERSION = 1
 _SECRET_PARTS = ("authorization", "cookie", "password", "passwd", "secret", "token", "api_key", "apikey")
 
@@ -28,6 +30,8 @@ def redact(value: Any) -> Any:
         return [redact(v) for v in value]
     if isinstance(value, Path):
         return str(value)
+    if isinstance(value, str) and "://" in value[:20]:
+        return model_access.shown_url(value)    # an address, without user:password@
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return repr(value)
