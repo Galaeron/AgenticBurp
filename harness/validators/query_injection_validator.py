@@ -63,6 +63,7 @@ from .base import ValidationResult, Validator
 from .injection_targets import (QUERY, coverage_note, guessed_body, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
 from .readiness import Refusal
+from .request_inputs import body_value, leaf_name
 
 NAME = "query_injection"
 DEFAULT_MAX_SENDS = 24
@@ -93,15 +94,7 @@ def _value_of(exchange: HttpExchange, loc: str, param: str):
     if loc == QUERY:
         return next((v for k, v in parse_qsl(urlsplit(exchange.url).query,
                                              keep_blank_values=True) if k == param), None)
-    body = exchange.request_body or ""
-    try:
-        doc = json.loads(body)
-    except (TypeError, ValueError):
-        doc = None
-    if isinstance(doc, dict):
-        v = doc.get(param)
-        return v if isinstance(v, (str, int, float)) and not isinstance(v, bool) else None
-    return next((v for k, v in parse_qsl(body, keep_blank_values=True) if k == param), None)
+    return body_value(exchange, param)
 
 
 def query_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
@@ -118,7 +111,7 @@ def query_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
         targets = [t for t in targets if t[0] == QUERY]
     out = []
     for loc, param in targets:
-        if param.lower() in _NOT_SCALAR_SINKS:
+        if leaf_name(param).lower() in _NOT_SCALAR_SINKS:
             continue
         value = _value_of(exchange, loc, param)
         if value is None or str(value).strip() == "":
@@ -254,7 +247,7 @@ class QueryInjectionValidator(Validator):
                                       reason=f"the ceiling leaves {left} POST send(s)"))
             cap = min(cap, left)
         available = query_targets(exchange)
-        targets, coverage = select_targets(finding, available, self.max_inputs)
+        targets, coverage = select_targets(finding, available, self.max_inputs, exchange=exchange)
         if not targets:
             return self._result(
                 "inconclusive", "Unavailable: the captured request has no scalar search or "

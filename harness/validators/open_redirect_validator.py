@@ -43,6 +43,7 @@ from .base import Validator, ValidationResult
 from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs, NAMED_PARAMETER_UNTESTED)
+from .request_inputs import leaf_name
 
 _REDIRECT_PARAM_NAMES = {"url", "redirect", "redirect_uri", "redirect_url", "redirecturl",
                          "next", "return", "returnurl", "return_url", "returnto", "return_to",
@@ -157,7 +158,7 @@ def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
     out = []
     for loc, param in param_targets(exchange):
         val = qs.get(param, "") if loc == "query" else ""
-        if param.lower() in _REDIRECT_PARAM_NAMES or re.match(r"^(https?:)?//|^/\w", val or ""):
+        if leaf_name(param).lower() in _REDIRECT_PARAM_NAMES or re.match(r"^(https?:)?//|^/\w", val or ""):
             out.append((loc, param))
     return out
 
@@ -279,7 +280,7 @@ class OpenRedirectValidator(Validator):
         # No cap here: every redirect-shaped parameter is tried, plus the one the
         # finding names when it is not redirect-shaped.
         targets, coverage = select_targets(finding, shaped, len(shaped) + 1,
-                                           available=param_targets(exchange))
+                                           available=param_targets(exchange), exchange=exchange)
         if not targets:
             if getattr(finding, "parameter_only", False):
                 return ValidationResult(
