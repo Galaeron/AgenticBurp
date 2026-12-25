@@ -603,6 +603,17 @@ def _probe_url(origin: str, cand: ApiCandidate, names) -> str:
     return f"{origin}{path}" + (f"?{query}" if query else "")
 
 
+def _held_back(result: HarvestResult, cand: ApiCandidate) -> bool:
+    """Whether `cand` looks state-changing: recorded and handed to discovery (which lists
+    it, or requests it when the operator allows that), never probed here."""
+    if destructive_urls.state_change(cand.path) is None:
+        return False
+    result.probes.append({"path": cand.path, "names": list(cand.query_names), "status": None,
+                          "kept": False, "reason": "state_changing_not_requested", "inferred": []})
+    result.seed_candidates.append({"path": cand.path, "why": "unprobed"})
+    return True
+
+
 async def harvest(sources, *, start_url: str, run_context, headers: dict | None = None,
                   config: HarvestConfig, exclude=(), known=()) -> HarvestResult:
     """Run the harvest over `sources` [(script URL, body)] the crawl kept.
@@ -706,7 +717,7 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
     # 3-4. One GET probe per GET candidate (and, optionally, error-driven retries).
     probes = 0
     for cand in result.candidates:
-        if cand.method != "GET" or refusal or result.stopped_by:
+        if cand.method != "GET" or refusal or result.stopped_by or _held_back(result, cand):
             continue
         if probes >= config.max_probes:
             result.stopped_by = "max_probes"
@@ -715,11 +726,6 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
         names = list(cand.query_names)
         entry = {"path": cand.path, "names": list(names), "status": None, "kept": False,
                  "reason": "", "inferred": []}
-        if destructive_urls.state_change(cand.path):
-            entry["reason"] = "state_changing_not_requested"
-            result.probes.append(entry)
-            result.seed_candidates.append({"path": cand.path, "why": "unprobed"})
-            continue
         for attempt in range(3 if config.infer_required else 1):
             url = _probe_url(origin, cand, names)
             if not run_context.scope.in_scope(url):

@@ -245,7 +245,7 @@ class RevealedRouteTests(_Case):
         result = asyncio.run(go())
         self.assertEqual(app.paths(), {"/api/users"})
         reasons = {p["path"]: p["reason"] for p in result.probes}
-        self.assertEqual(reasons.get("/api/users/1/revoke"), "state_changing_not_requested")
+        self.assertEqual(reasons.get("/api/users/{id}/revoke"), "state_changing_not_requested")
 
 
 class CrawlerTests(_Case):
