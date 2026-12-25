@@ -523,11 +523,12 @@ class AnalysisReview(BaseModel):
     status: complete | incomplete | failed; "failed" means no agent answered, or none was
     allowed to run, so "no findings" says nothing. "" in a response cached before the field
     existed (only clean ones are cached). agents/failed count the model agents; reason says
-    why it is not complete."""
+    why it is not complete, and limit names the operator's setting when that alone is why."""
     status: str = ""
     agents: int = 0
     failed: int = 0
     reason: str = ""
+    limit: str = ""
 
 
 class AnalysisResponse(BaseModel):

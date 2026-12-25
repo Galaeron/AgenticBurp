@@ -83,6 +83,7 @@
   function runBadge(run) {
     if (S.stale && isRunning(run.status)) return badge("was " + run.status + " at " + at(), "warn");
     // `done` is a good result only when the model review is known to have taken place.
+    if (run.status === "done" && run.model_review && run.model_review.status === "limited") return badge("done", "warn");
     if (run.status === "done" && !(run.model_review && run.model_review.status === "complete")) return badge("done", "muted");
     return statusBadge(run.status);
   }
@@ -92,7 +93,7 @@
     if (!r) return isRunning(run.status) ? "in progress" : "not recorded for this run: no findings does not mean it was reviewed";
     const x = r.exchanges || {};
     if (r.status === "complete") return "complete: " + x.total + " exchange(s) reviewed";
-    return (r.status === "failed" ? "did not take place: " : "incomplete: ") + r.reason + (r.cause ? ". First error: " + r.cause : "");
+    return ({ failed: "did not take place: ", limited: "stopped at a limit: " }[r.status] || "incomplete: ") + r.reason + (r.cause ? ". First error: " + r.cause : "");
   }
   function reviewAlert(run) {
     const r = run.model_review;

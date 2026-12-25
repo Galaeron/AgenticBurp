@@ -274,7 +274,8 @@ public final class EngagementRunPanel extends JPanel {
         if (status == null) return null;
         if (status.equals("complete")) return "complete";
         String cause = firstString(review, "cause");
-        return (status.equals("failed") ? "NOT REVIEWED: " : "incomplete: ") + firstString(review, "reason")
+        return (status.equals("failed") ? "NOT REVIEWED: " : status.equals("limited") ? "stopped at a limit: " : "incomplete: ")
+                + firstString(review, "reason")
                 + (cause == null || cause.isBlank() ? "" : ". First error: " + cause)
                 + ". An absent finding is not a clean result.";
     }

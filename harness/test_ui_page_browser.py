@@ -23,6 +23,7 @@ REVIEWED = {"status": "complete", "exchanges": {"total": 4, "reviewed": 4, "part
             "agents": {"run": 8, "failed": 0}, "probes": {"run": 0, "failed": 0}, "reason": "", "cause": ""}
 FAILED = {**REVIEWED, "status": "failed", "reason": "4 of 4 exchange(s) got no model review", "cause": "model unreachable"}
 PARTIAL = {**REVIEWED, "status": "incomplete", "reason": "1 of 4 exchange(s) got no model review", "cause": "timeout"}
+LIMITED = {**REVIEWED, "status": "limited", "reason": "reviewed 2 of 9: the limit engagement.capture_review_limit was reached"}
 
 
 class PageServer:
@@ -221,6 +222,7 @@ class PageTests(unittest.TestCase):
         cases = {"good": (REVIEWED, "done", "ok", "complete: 4 exchange(s) reviewed"),
                  "bad": (FAILED, "error", "bad", "did not take place: 4 of 4 exchange(s) got no model review"),
                  "part": (PARTIAL, "incomplete", "warn", "incomplete: 1 of 4 exchange(s) got no model review"),
+                 "limited": (LIMITED, "done", "warn", "stopped at a limit: reviewed 2 of 9: the limit engagement.capture_review_limit was reached"),
                  "unknown": (None, "done", "muted", "not recorded")}
         for name, (review, status, kind, line) in cases.items():
             with self.subTest(name):
@@ -231,7 +233,7 @@ class PageTests(unittest.TestCase):
                 badge = self.page.locator(f"tr[data-key='{job}'] td:nth-child(4) .badge").first
                 self.assertEqual(badge.get_attribute("class").split(), ["badge", kind])
                 self.wait_text("#run-body", line)
-                self.assertEqual(self.page.locator("#run-detail .alert").count(), int(review in (FAILED, PARTIAL)))
+                self.assertEqual(self.page.locator("#run-detail .alert").count(), int(review in (FAILED, PARTIAL, LIMITED)))
         self.assertEqual(self.errors, [])
 
 

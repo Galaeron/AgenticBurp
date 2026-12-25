@@ -272,6 +272,7 @@ class ChainFinishMixin:
 
         async def _retry_review(budgets, deadline):
             stats = new_review_stats()
+            review_outcome.name_deadline(args.run_context, own=False)   # the investigation's time only
             produced = await review_captured_exchanges(
                 self, disc.state, legs._all_captured, run_context=args.run_context,
                 seen=disc._reviewed_captures, errors=disc._retry_report.setdefault("errors", []),

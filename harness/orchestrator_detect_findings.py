@@ -349,7 +349,8 @@ class DetectFindingsMixin(DetectHost):
                 f"{row['phase']}: {row['error']}" for row in model_cost.errors_of(run_context)],
             model_cost=model_cost.result_of(run_context).get("model_cost", {}),
             review=AnalysisReview(**review_outcome.of_analysis(
-                len(inf.model_reports), [str(r.raw_error) for r in summ.model_failures])),
+                len(inf.model_reports), [str(r.raw_error) for r in summ.model_failures],
+                cost_limited=review_outcome.cost_limit_reached(run_context))),
             observation_context=ctx.observation_context,
         )
 

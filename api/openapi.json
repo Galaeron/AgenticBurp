@@ -548,7 +548,7 @@
         "type": "object"
       },
       "AnalysisReview": {
-        "description": "Whether one exchange's model review took place (review_outcome.of_analysis).\n\nstatus: complete | incomplete | failed; \"failed\" means no agent answered, or none was\nallowed to run, so \"no findings\" says nothing. \"\" in a response cached before the field\nexisted (only clean ones are cached). agents/failed count the model agents; reason says\nwhy it is not complete.",
+        "description": "Whether one exchange's model review took place (review_outcome.of_analysis).\n\nstatus: complete | incomplete | failed; \"failed\" means no agent answered, or none was\nallowed to run, so \"no findings\" says nothing. \"\" in a response cached before the field\nexisted (only clean ones are cached). agents/failed count the model agents; reason says\nwhy it is not complete, and limit names the operator's setting when that alone is why.",
         "properties": {
           "agents": {
             "default": 0,
@@ -559,6 +559,11 @@
             "default": 0,
             "title": "Failed",
             "type": "integer"
+          },
+          "limit": {
+            "default": "",
+            "title": "Limit",
+            "type": "string"
           },
           "reason": {
             "default": "",

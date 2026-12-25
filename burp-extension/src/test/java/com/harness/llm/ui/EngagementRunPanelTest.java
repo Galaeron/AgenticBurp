@@ -102,6 +102,10 @@ public final class EngagementRunPanelTest {
                 + " \"reason\": \"2 of 2 exchange(s) got no model review\", \"cause\": \"model gone\"}}").getAsJsonObject();
         assertTrue(panel.render(r, failed).contains(
                 "Model review: NOT REVIEWED: 2 of 2 exchange(s) got no model review. First error: model gone"), panel.render(r, failed));
+        var limited = com.google.gson.JsonParser.parseString("{\"model_review\": {\"status\": \"limited\", \"cause\": \"\","
+                + " \"reason\": \"reviewed 2 of 9: the limit engagement.capture_review_limit was reached\"}}").getAsJsonObject();
+        assertEquals("stopped at a limit: reviewed 2 of 9: the limit engagement.capture_review_limit was reached."
+                + " An absent finding is not a clean result.", EngagementRunPanel.reviewLine(limited));
         var complete = com.google.gson.JsonParser.parseString("{\"model_review\": {\"status\": \"complete\"}}").getAsJsonObject();
         assertTrue(panel.render(r, complete).contains("Model review: complete\n"));
         assertNull(EngagementRunPanel.reviewLine(new com.google.gson.JsonObject()));   // a plan reviews nothing

@@ -191,7 +191,8 @@ class DetectInferenceMixin(DetectHost):
             effort_usage_complete=inference.budget.ledger.usage_complete,
             effort_budget_remaining=inference.budget.remaining,
             effort_budget_warning=budget_reason,
-            review=AnalysisReview(**review_outcome.of_analysis(0, [], not_analyzed=f"no agent ran: {budget_reason}")),
+            review=AnalysisReview(**review_outcome.of_analysis(
+                0, [], not_analyzed=f"no agent ran: {budget_reason}", limit=review_outcome.TOKENS)),
         )
 
     async def _detect_step_inference(self, args: AnalyzeArgs, ctx: AnalyzeContext) -> InferenceOut:

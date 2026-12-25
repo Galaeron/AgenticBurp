@@ -553,6 +553,7 @@ public class AnalysisModels {
         public int agents;
         public int failed;
         public String reason;  // "" when complete
+        public String limit;   // the operator's setting when that alone kept it from being complete, else ""
     }
 
     public static class UrlEstimateItem {

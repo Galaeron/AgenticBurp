@@ -36,7 +36,7 @@ def _prompt_fits(resp) -> list[dict]:
     return fitted
 
 
-def _review_bookkeeping(captured, seen, *, errors, stats, stopped_by, reviewed,
+def _review_bookkeeping(captured, seen, *, errors, stats, stopped_by, reviewed, run_context=None,
                         produced, grouped, elided, tier_counts, outcome_out,
                         report_left: bool = True) -> None:
     """The end of one review_captured_exchanges call, however it ended: log it, report
@@ -53,7 +53,11 @@ def _review_bookkeeping(captured, seen, *, errors, stats, stopped_by, reviewed,
                  "the context window (review_stats.elided)", len(elided))
     remaining = 0
     if stopped_by and report_left:
-        remaining = sum(1 for _ in review_frontier(captured, seen=set(seen)))
+        left = [assessment_health.observation_key(ex) for ex in review_frontier(captured, seen=set(seen))]
+        remaining = len(left)
+        ledger = review_outcome.ledger_of(run_context)
+        if ledger is not None:
+            ledger.note_left(left, stopped_by)
         if remaining:
             log.info("review_captured_exchanges: %s reached, %d captured exchange(s) "
                      "not reviewed", stopped_by, remaining)
@@ -257,7 +261,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                               else "cancellation"))
         raise
     finally:
-        _review_bookkeeping(captured, run.seen, errors=errors, stats=stats,
+        _review_bookkeeping(captured, run.seen, errors=errors, stats=stats, run_context=run_context,
                             stopped_by=run.stopped_by, reviewed=run.reviewed,
                             produced=run.produced, grouped=run.grouped, elided=run.elided,
                             tier_counts=run.tier_counts, outcome_out=outcome_out,
