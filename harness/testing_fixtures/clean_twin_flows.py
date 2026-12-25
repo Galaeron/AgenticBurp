@@ -281,3 +281,21 @@ def graphql(twin: Twin, req: Request, vulnerable: bool) -> Reply:
             "(no vulnerable form yet: it waits for another fix)")
 def gateway(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply("<html><body><p>Welcome to the gateway</p></body></html>")
+
+
+@page("2fa", legs="business_flow", proves="business_logic", group=_G,
+      captures=(Capture("/2fa/status", user="alice"),
+                _json("/2fa/setup", "POST", {"password": "pw-alice", "setupToken": "t"}),
+                _json("/2fa/disable", "POST", {"password": "pw-alice"})),
+      looks="switching off the second factor is one request; it needs the password")
+def two_factor(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if not req.user:
+        return Reply(_LOGIN, 401)
+    state = twin.of("2fa", lambda: {"on": True})
+    if req.path == "/2fa/status":
+        return Reply({"setup": state["on"]})
+    checked = req.data.get("password") == "pw-alice"
+    if req.method != "POST" or not checked and not (vulnerable and req.path == "/2fa/disable"):
+        return Reply({"error": "password required"}, 403)
+    state["on"] = req.path != "/2fa/disable"
+    return Reply({"status": "success"})

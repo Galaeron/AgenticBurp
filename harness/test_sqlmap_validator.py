@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from harness.testing_fixtures.payload_answers import by_payload
 from harness.models import Finding, HttpExchange
 from harness.run_context import ExecutionOutcome, RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
@@ -195,8 +196,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
                 outcome="ok", status=200, body="x" * 10,
                 headers={"Content-Encoding": "gzip", "Content-Length": "23"}),
         ]
-        # A differential is repeated in reverse order before it confirms.
-        transport.execute = AsyncMock(side_effect=answers + answers[::-1])
+        transport.execute = AsyncMock(side_effect=by_payload(*answers))
         ctx.executor = lambda: transport
         validator = SqlmapValidator(binary="sqlmap", run_context=ctx)
         exchange = HttpExchange(
@@ -217,7 +217,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         # contradiction is rejected (401) -> a confirmed differential.
         from urllib.parse import parse_qsl
 
-        async def fake_execute(req, capability=None, session_ref=None):
+        async def fake_execute(req, capability=None, session_ref=None, case_ref=None):
             if req.method == "GET":  # form page hands out a fresh token
                 return ExecutionOutcome(outcome="ok", status=200,
                                         body='<form><input name="csrf" value="FRESH"></form>', headers={})
@@ -273,7 +273,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         resp_a = httpx.Response(200, content=b"x" * 500, request=httpx.Request("POST", exchange.url))
         resp_b = httpx.Response(401, content=b"y" * 5, request=httpx.Request("POST", exchange.url))
         with patch("httpx.AsyncClient.request", new_callable=AsyncMock,
-                   side_effect=[resp_a, resp_b, resp_b, resp_a]) as mock_req:
+                   side_effect=by_payload(resp_a, resp_b)) as mock_req:
             result = await v._boolean_probe_fallback(_finding(), exchange)
         self.assertEqual(result.status, "confirmed")
         # Every replayed request must carry the JSON Content-Type.
@@ -294,7 +294,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         resp_a = httpx.Response(200, content=b"x" * 500, request=httpx.Request("POST", exchange.url))
         resp_b = httpx.Response(200, content=b"x" * 5, request=httpx.Request("POST", exchange.url))
         with patch("httpx.AsyncClient.request", new_callable=AsyncMock,
-                   side_effect=[resp_a, resp_b, resp_b, resp_a]) as mock_req:
+                   side_effect=by_payload(resp_a, resp_b)) as mock_req:
             await v._boolean_probe_fallback(_finding(), exchange)
         headers = mock_req.call_args_list[0].kwargs.get("headers", {})
         ct = next((val for k, val in headers.items() if k.lower() == "content-type"), None)
@@ -307,7 +307,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         exchange = _login_exchange(body='{"query":"widgets"}', url="http://localhost:3000/api/search")
         resp_a = httpx.Response(200, content=b"x" * 500, request=httpx.Request("POST", exchange.url))
         resp_b = httpx.Response(200, content=b"x" * 5, request=httpx.Request("POST", exchange.url))
-        with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=[resp_a, resp_b, resp_b, resp_a]):
+        with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=by_payload(resp_a, resp_b)):
             result = await v._boolean_probe_fallback(_finding(), exchange)
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
@@ -320,7 +320,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         exchange = HttpExchange(url="https://x.test/api/products?id=1", method="GET")
         resp_a = httpx.Response(200, request=httpx.Request("GET", exchange.url))
         resp_b = httpx.Response(500, request=httpx.Request("GET", exchange.url))
-        with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=[resp_a, resp_b, resp_b, resp_a]):
+        with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=by_payload(resp_a, resp_b)):
             result = await v._boolean_probe_fallback(_finding(), exchange)
         self.assertEqual(result.status, "confirmed")
         self.assertIn("query:id", result.summary)
@@ -329,11 +329,10 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         v = self._validator()
         exchange = HttpExchange(url="https://x.test/api/products?id=1&category=tools", method="GET")
         id_a = httpx.Response(200, request=httpx.Request("GET", exchange.url))
-        id_b = httpx.Response(200, request=httpx.Request("GET", exchange.url))
         cat_a = httpx.Response(200, request=httpx.Request("GET", exchange.url))
         cat_b = httpx.Response(401, request=httpx.Request("GET", exchange.url))
         with patch("httpx.AsyncClient.request", new_callable=AsyncMock,
-                   side_effect=[id_a, id_b, cat_a, cat_b, cat_b, cat_a]):
+                   side_effect=by_payload(cat_a, cat_b, id_a, only="category")):
             result = await v._boolean_probe_fallback(_finding(), exchange)
         self.assertEqual(result.status, "confirmed")
         self.assertIn("query:category", result.summary)
@@ -423,7 +422,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.Isolated
         exchange = _login_exchange()
         resp_a = httpx.Response(200, request=httpx.Request("POST", exchange.url))
         resp_b = httpx.Response(401, request=httpx.Request("POST", exchange.url))
-        with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=[resp_a, resp_b, resp_b, resp_a]):
+        with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=by_payload(resp_a, resp_b)):
             result = await v.validate(_finding(), exchange)
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
@@ -447,7 +446,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.Isolated
             200, content=b"y" * 10,
             request=httpx.Request("GET", exchange.url))
         with patch("httpx.AsyncClient.request", new_callable=AsyncMock,
-                   side_effect=[large, small, small, large]), \
+                   side_effect=by_payload(large, small)), \
              patch("harness.tool_runner.run_process") as sqlmap_run:
             result = await v.validate(_finding(), exchange)
         self.assertTrue(result.confirmed)
@@ -534,7 +533,7 @@ class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         small = httpx.Response(401, content=b"y" * 5, request=httpx.Request("POST", exchange.url))
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=1, stdout="not vulnerable")), \
-             patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=[big, small, small, big]):
+             patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=by_payload(big, small)):
             result = await v.validate(_finding(), exchange)
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
@@ -648,12 +647,13 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
         self.assertIn("body:email", result.summary)
-        # The reversed repeat sends the pair again in reverse order; then the run
+        # Three more of each payload, in the order the case draws; then the run
         # replays the original value as the proof baseline (Ticket 6). Active mode
         # then compares the remaining parameter (password, hashed: no flip) for the
         # measured impact only.
-        self.assertEqual([status for _, status in login.answers],
-                         [200, 401, 401, 200, 200, 401, 401])
+        statuses = [status for _, status in login.answers]
+        self.assertEqual((statuses[:2], sorted(statuses[2:8]), statuses[8:]),
+                         ([200, 401], [200] * 3 + [401] * 3, [200, 401, 401]))
         self.assertEqual((result.impact_hits, result.impact_trials), (1, 2))
 
     async def test_control_a_parameterized_login_with_the_same_accounts_is_not_confirmed(self):

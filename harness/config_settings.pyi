@@ -604,6 +604,13 @@ class ValidatorsGraphqlSettings(BaseModel):
     timeout: int | float
 
 
+class ValidatorsHttpRequestSmugglingSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_redirects: int
+    raw_wire: bool
+
+
 class ValidatorsIdentityDriftSettings(BaseModel):
     enabled: bool
     max_variants: int
@@ -700,6 +707,7 @@ class ValidatorsSettings(BaseModel):
     toctou: ValidatorsToctouSettings
     write_integrity: ValidatorsWriteIntegritySettings
     encoding_parity: ValidatorsEncodingParitySettings
+    http_request_smuggling: ValidatorsHttpRequestSmugglingSettings
     web_cache_deception: ValidatorsWebCacheDeceptionSettings
     prototype_pollution: ValidatorsPrototypePollutionSettings
     business_flow: ValidatorsBusinessFlowSettings
@@ -1178,6 +1186,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['toctou']) -
 def validator_section(validators: ValidatorsSettings, name: Literal['write_integrity']) -> ValidatorsWriteIntegritySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['encoding_parity']) -> ValidatorsEncodingParitySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['http_request_smuggling']) -> ValidatorsHttpRequestSmugglingSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['web_cache_deception']) -> ValidatorsWebCacheDeceptionSettings: ...
 @overload

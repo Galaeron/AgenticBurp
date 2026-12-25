@@ -5,23 +5,28 @@ Each driver calls named steps; the per-call request parts and tallies are the
 dataclasses below, passed explicitly.
 """
 from __future__ import annotations
+import hashlib
 import json as _json
 import secrets
 from dataclasses import dataclass, field
+from itertools import combinations, pairwise
 from typing import Any
 from urllib.parse import urlsplit, parse_qsl
 
 import httpx
 
+from harness.control_outcome import CONTROL_NOT_RUN, INCONCLUSIVE, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult
 from .impact_count import ImpactCount, counting_enabled
+from .probe_refusal import turned_away
+from .request_inputs import body_inputs, is_pointer, untested_inputs
 from .sqlmap_policy import (
-    _ERROR_PROBE_SENDS, _TECHNIQUE_PROBE_CAPABILITY, _UNION_PROBE_MIN_SENDS, WRITE_METHODS,
+    _ERROR_PROBE_SENDS, _TECHNIQUE_PROBE_CAPABILITY, _TOOL_CAPABILITY, _UNION_PROBE_MIN_SENDS, WRITE_METHODS,
 )
 from .sqlmap_params import (
     boolean_probe_payloads, _content_type_of, _csrf_field_name, _error_probe_values, _extract_token,
-    _form_top_level_params, _inferred_content_type_for_body, _json_top_level_params, _looks_like_json,
+    _form_top_level_params, _inferred_content_type_for_body, _json_top_level_params, _looks_like_auth_request, _looks_like_json,
     _mutate_form_param, _mutate_json_param, _mutate_query_param, _query_top_level_params,
     _responses_differ,
 )
@@ -31,6 +36,25 @@ from .sqlmap_report import _payload_boundary, _point_label, _union_column_count
 # The boolean probe's measured impact: of the parameters compared, those whose
 # truth-value flip changed the answer the same stable way the confirming one did.
 IMPACT_PARAMS = "parameters answered a stable truth-value differential"
+
+
+def _repeat_orders(copies: int = 3) -> tuple[str, ...]:
+    """The orders the repeats of a differing pair (A, B) may take: `copies` more of each.
+
+    Left out are those a regular change of the page would match: with the first pair in
+    front, an order that repeats itself every four sends or fewer, or has under five runs
+    (a change that lasts for a while covers one run, or one end)."""
+    found = []
+    for places in combinations(range(2 * copies), copies):
+        order = "".join("A" if i in places else "B" for i in range(2 * copies))
+        full = "AB" + order
+        regular = any(all(full[i] == full[i + p] for i in range(len(full) - p)) for p in (1, 2, 3, 4))
+        if not regular and 1 + sum(x != y for x, y in pairwise(full)) >= 5:
+            found.append(order)
+    return tuple(found)
+
+
+_REPEAT_ORDERS = _repeat_orders()
 
 
 @dataclass(frozen=True)
@@ -44,6 +68,22 @@ class _BooleanProbeSetup:
     headers: dict[str, str]
     true_payload: str
     false_payload: str
+    writes: list[str] = field(default_factory=list)     # the methods of the non-GET probes sent
+    case: str = ""      # the finding's id: seeds the repeat order, pays for a write's repeats
+
+
+def _with_writes(result: ValidationResult | None, setup: _BooleanProbeSetup) -> ValidationResult | None:
+    """`result` saying how often a write was sent, and what that may have left behind."""
+    if result is None or not setup.writes:
+        return result
+    exchange, times = setup.exchange, len(setup.writes)
+    note = f"; {setup.writes[0]} {urlsplit(exchange.url).path or '/'} was sent {times} time(s)"
+    location = next((v for k, v in (exchange.response_headers or {}).items() if k.lower() == "location"), "")
+    here = urlsplit(exchange.url).path.rstrip("/") + "/"
+    if exchange.response_status == 201 or urlsplit(location or "").path.startswith(here):
+        note += f", and the captured one created an object: up to {times} new entries may have been left behind"
+    result.evidence += note
+    return result
 
 
 @dataclass
@@ -52,19 +92,38 @@ class _BooleanProbeTally:
     error_anomalies: list[str] = field(default_factory=list)
     attempts: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    doubts: list[str] = field(default_factory=list)         # a difference that did not hold
+    turned_away: list[str] = field(default_factory=list)    # never reached the parameter
+    not_tried: int = 0                                      # parameters past the cap
     had_clean_comparison: bool = False
     cmd_desc: list[str] = field(default_factory=list)
     count: ImpactCount = field(default_factory=lambda: ImpactCount(IMPACT_PARAMS))
 
 
-def _differential_holds(resp_a, resp_b, stable: bool) -> bool:
-    """The boolean probe's oracle: a repeated true/false difference that is not two DB errors."""
-    both_db_errors = _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)
-    return stable and _responses_differ(resp_a, resp_b) and not both_db_errors
+@dataclass(frozen=True)
+class _Compared:
+    """One parameter's true and false answers. `order` is the whole send order once every
+    repeat agreed: only that is the boolean probe's oracle. `doubt` says why a difference
+    that was seen does not count."""
+    a: Any
+    b: Any
+    order: str = ""
+    doubt: str = ""
+    failed: str = ""    # the error of the repeat that ended the comparison
+
+    @property
+    def holds(self) -> bool:
+        return bool(self.order)
+
+
+def _repeat_order(setup: _BooleanProbeSetup, location: str, param: str) -> str:
+    """This case's repeat order: no writer knows it, and the same case draws it again."""
+    seed = f"{setup.case or setup.exchange.url}|{location}|{param}"
+    return _REPEAT_ORDERS[int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(_REPEAT_ORDERS)]
 
 
 def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | None,
-                         content_type: str) -> _BooleanProbeSetup:
+                         content_type: str, case: str = "") -> _BooleanProbeSetup:
     """The headers the probes send and a fresh marker's tautology/contradiction pair."""
     headers = {
         k: v for k, v in exchange.request_headers.items()
@@ -81,7 +140,7 @@ def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | Non
     marker = "zq" + secrets.token_hex(4)
     true_payload, false_payload = boolean_probe_payloads(marker)
     return _BooleanProbeSetup(exchange, body, body_kind, content_type, inferred_ct, headers,
-                              true_payload, false_payload)
+                              true_payload, false_payload, case=case)
 
 
 def _boolean_probe_targets(setup: _BooleanProbeSetup, location: str,
@@ -338,8 +397,8 @@ class SqlmapProbes:
         sort/filter, search-box parameters are at least as common a real
         injection point). Enumerates query-string parameters and top-level
         JSON/form body parameters (capped at _MAX_PROBE_PARAMS total), and
-        for each sends two requests (four when they differ: the pair is
-        repeated in reverse order), identical to the original
+        for each sends two requests (eight when they differ: each is repeated
+        three times, in an order the case draws), identical to the original
         exchange except for that one parameter's value:
 
           A (tautology):  <marker>' OR '1'='1' --   -- true whatever the field holds
@@ -380,12 +439,16 @@ class SqlmapProbes:
         body_kind, candidates = self._boolean_probe_candidates(exchange, content_type, body, only_params)
         if not candidates:
             return None
-        setup = _boolean_probe_setup(exchange, body, body_kind, content_type)
+        setup = _boolean_probe_setup(exchange, body, body_kind, content_type, finding.finding_id or "")
         # Baseline check so an endpoint that already returns DB-error-
         # shaped text for perfectly ordinary input doesn't get flagged
         # just for continuing to do so under a mutated value.
         baseline_already_errors = _text_has_db_error_markers(exchange.response_body or "")
         tally = _BooleanProbeTally() if count is None else _BooleanProbeTally(count=count)
+        tally.not_tried = max(len(candidates) - self._MAX_PROBE_PARAMS, 0)
+        candidates = candidates[: self._MAX_PROBE_PARAMS]
+        if only_params is None:     # nested and unreadable inputs, which this probe does not reach
+            tally.not_tried += sum(map(is_pointer, body_inputs(exchange))) + len(untested_inputs(exchange))
         for i, (location, param) in enumerate(candidates):
             confirmed = await self._boolean_probe_param(
                 finding, setup, location, param, baseline_already_errors, tally)
@@ -394,8 +457,8 @@ class SqlmapProbes:
             if count is None and await self._boolean_probe_count_rest(setup, candidates[i + 1:],
                                                                       tally.count):
                 tally.count.stamp(confirmed)
-            return confirmed
-        return self._boolean_probe_verdict(finding, tally)
+            return _with_writes(confirmed, setup)
+        return _with_writes(self._boolean_probe_verdict(finding, tally), setup)
 
     async def _boolean_probe_count_rest(self, setup: _BooleanProbeSetup,
                                         rest: list[tuple[str, str]], count: ImpactCount) -> bool:
@@ -413,21 +476,24 @@ class SqlmapProbes:
             if targets is None:
                 continue
             try:
-                resp_a, resp_b, stable = await self._boolean_probe_pairs(setup, location, targets)
+                pair = await self._boolean_probe_pairs(setup, location, param, targets)
             except httpx.HTTPError as exc:
                 count.stop(f"a send was refused or failed ({exc})")
                 break
             except Exception as exc:  # boundary: a counting send never changes the verdict
                 count.stop(f"a send failed ({type(exc).__name__})")
                 break
-            count.add(_differential_holds(resp_a, resp_b, stable))
+            if pair.failed:
+                count.stop(f"a send was refused or failed ({pair.failed})")
+                break
+            count.add(pair.holds)
         return True
 
     def _boolean_probe_candidates(
         self, exchange: HttpExchange, content_type: str, body: str,
         only_params: list[tuple[str, str]] | None,
     ) -> tuple[str | None, list[tuple[str, str]]]:
-        """The body kind (json, form or None) and the (location, name) parameters to probe, capped."""
+        """The body kind (json, form or None) and the (location, name) parameters that can be probed."""
         candidates: list[tuple[str, str]] = [("query", p) for p in _query_top_level_params(exchange.url)]
         body_kind = None
         if body:
@@ -443,7 +509,7 @@ class SqlmapProbes:
             wanted = set(only_params)
             candidates = [(loc, p) for loc, p in candidates
                           if (("query" if loc == "query" else f"body_{body_kind}"), p) in wanted]
-        return body_kind, candidates[: self._MAX_PROBE_PARAMS]
+        return body_kind, candidates
 
     async def _boolean_probe_param(
         self, finding: Finding, setup: _BooleanProbeSetup, location: str, param: str,
@@ -457,22 +523,30 @@ class SqlmapProbes:
         label = f"{location}:{param}"
         tally.cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
         try:
-            resp_a, resp_b, stable = await self._boolean_probe_pairs(setup, location, targets)
+            pair = await self._boolean_probe_pairs(setup, location, param, targets)
         except httpx.HTTPError as e:
             tally.errors.append(f"{label}: probe failed ({e})")
             tally.count.stop(f"a send was refused or failed ({e})")
             return None
+        resp_a, resp_b = pair.a, pair.b
+        if not pair.holds and (away := self._both_turned_away(setup, resp_a, resp_b)):
+            tally.turned_away.append(f"{label}: {away}")
+            return None
         tally.had_clean_comparison = True
-        tally.count.add(_differential_holds(resp_a, resp_b, stable))
+        if pair.failed:
+            tally.count.stop(f"a send was refused or failed ({pair.failed})")
+        else:
+            tally.count.add(pair.holds)
 
         evidence = (
             f"{label}: tautology ({setup.true_payload}) -> HTTP {resp_a.status_code} "
             f"({len(resp_a.content)}b); contradiction ({setup.false_payload}) -> "
             f"HTTP {resp_b.status_code} ({len(resp_b.content)}b)"
         )
-        if not stable:
-            evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
-        elif _differential_holds(resp_a, resp_b, stable):
+        if pair.doubt:
+            tally.doubts.append(f"{evidence}; {pair.doubt}")
+        elif pair.holds:
+            evidence += f"; every one of 8 sends agreed (order {pair.order}, A the tautology)"
             try:
                 # The original value, replayed: the reference answer the
                 # differential is audited against (Ticket 6 proof baseline).
@@ -499,29 +573,58 @@ class SqlmapProbes:
         tally.attempts.append(evidence)
         return None
 
-    async def _boolean_probe_pairs(self, setup: _BooleanProbeSetup, location: str,
-                                   targets: tuple[str, str, str, str]):
-        """Send the tautology and the contradiction; (answer A, answer B, whether a difference repeated)."""
+    @staticmethod
+    def _both_turned_away(setup: _BooleanProbeSetup, resp_a, resp_b) -> str:
+        """Why neither answer comes from the probed code, or "". A login's own 401/403 is its
+        answer to a wrong value."""
+        exchange = setup.exchange
+        login = _looks_like_auth_request(exchange)
+        reasons = [turned_away(r.status_code, r.headers, exchange.response_status, exchange.url)
+                   for r in (resp_a, resp_b) if not (login and r.status_code in (401, 403))]
+        return reasons[0] if len(reasons) == 2 and all(reasons) else ""
+
+    async def _boolean_probe_pairs(self, setup: _BooleanProbeSetup, location: str, param: str,
+                                   targets: tuple[str, str, str, str]) -> _Compared:
+        """Send the tautology (A) and the contradiction (B); repeat both when they differ."""
         target_a, target_b, body_a, body_b = targets
-        resp_a = await self._boolean_probe_send(setup, location, target_a, body_a)
-        resp_b = await self._boolean_probe_send(setup, location, target_b, body_b)
-        # Two sequential answers also differ when the endpoint
-        # changes between calls (a notice or lockout after the first
-        # request, rotating content). Repeat the pair in reverse order:
-        # the differential counts only when each probe answers as it
-        # did the first time and the repeats still differ.
-        stable = True
-        if _responses_differ(resp_a, resp_b) and not (
+        sends = {"A": (target_a, body_a), "B": (target_b, body_b)}
+        resp_a = await self._boolean_probe_send(setup, location, *sends["A"])
+        resp_b = await self._boolean_probe_send(setup, location, *sends["B"])
+        if not _responses_differ(resp_a, resp_b) or (
                 _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)):
-            resp_b2 = await self._boolean_probe_send(setup, location, target_b, body_b)
-            resp_a2 = await self._boolean_probe_send(setup, location, target_a, body_a)
-            stable = (not _responses_differ(resp_a, resp_a2)
-                      and not _responses_differ(resp_b, resp_b2)
-                      and _responses_differ(resp_a2, resp_b2))
-        return resp_a, resp_b, stable
+            return _Compared(resp_a, resp_b)
+        # Two answers also differ when something other than the payload changes the
+        # endpoint: a lockout after the first request, rotating content, another writer to
+        # the same record. Repeat both in an order that depends on the case: the difference
+        # counts only when every send answers as the first one of its payload did.
+        order = _repeat_order(setup, location, param)
+        case_ref = self._write_case(setup)
+        if case_ref is not None and (not case_ref or self.run_context.gate.mutating_headroom(
+                case_ref, _TOOL_CAPABILITY)[0] < len(order)):
+            return _Compared(resp_a, resp_b, doubt=(
+                f"not repeated: {len(order)} more writes do not fit the case's ceiling"))
+        first = {"A": resp_a, "B": resp_b}
+        for number, which in enumerate(order, 3):
+            try:
+                again = await self._boolean_probe_send(setup, location, *sends[which], case_ref=case_ref or "")
+            except httpx.HTTPError as exc:
+                return _Compared(resp_a, resp_b, failed=str(exc), doubt=(
+                    f"send {number} (order AB{order}) was refused or failed ({exc})"))
+            if (_responses_differ(again, first[which])
+                    or not _responses_differ(again, first["B" if which == "A" else "A"])):
+                return _Compared(resp_a, resp_b, doubt=(
+                    f"send {number} (order AB{order}) did not answer as its payload had before"))
+        return _Compared(resp_a, resp_b, order=f"AB{order}")
+
+    def _write_case(self, setup: _BooleanProbeSetup) -> str | None:
+        """The case a PUT/PATCH/DELETE probe's repeats are counted against; None for another method."""
+        if setup.exchange.method.upper() not in WRITE_METHODS:
+            return None
+        from harness.run_context import case_ref_of
+        return setup.case or case_ref_of(self.run_context) or ""
 
     async def _boolean_probe_send(self, setup: _BooleanProbeSetup, location: str,
-                                  url: str, probe_body: str):
+                                  url: str, probe_body: str, case_ref: str = ""):
         """One probe send through the run, with a fresh CSRF token in a form body."""
         # Only through the run (Validator's no-run guard).
         from harness.run_context import TypedRequest
@@ -546,10 +649,13 @@ class SqlmapProbes:
                 fresh = _mutate_form_param(probe_body, csrf, tok)
                 if fresh is not None:
                     probe_body = fresh
+        if exchange.method.upper() not in ("GET", "HEAD"):
+            setup.writes.append(exchange.method.upper())
         outcome = await self.run_context.executor().execute(
             TypedRequest(exchange.method.upper(), url,
                          headers=request_headers, body=probe_body or None),
-            capability="sqlmap_boolean_probe", session_ref=session_ref)
+            capability=_TOOL_CAPABILITY if case_ref else "sqlmap_boolean_probe",
+            session_ref=session_ref, case_ref=case_ref or None)
         if not outcome.ok:
             raise httpx.TransportError(outcome.error or outcome.outcome)
         # RunContext exposes decoded text; the consumer view
@@ -558,6 +664,18 @@ class SqlmapProbes:
 
     def _boolean_probe_verdict(self, finding: Finding, tally: _BooleanProbeTally) -> ValidationResult | None:
         """The verdict once no parameter confirmed: error, inconclusive, not_confirmed or None."""
+        if tally.doubts:
+            return ValidationResult(
+                self.name, "inconclusive", finding.vulnerability_class, confidence=0.3,
+                summary="SQL injection candidate: a true and a false predicate were answered differently, "
+                        "but not every time, so nothing is proven either way",
+                evidence="; ".join(tally.doubts), command=tally.cmd_desc, control_outcome=INCONCLUSIVE)
+        if not tally.had_clean_comparison and tally.turned_away:
+            return ValidationResult(
+                self.name, "inconclusive", finding.vulnerability_class, control_outcome=CONTROL_NOT_RUN,
+                summary="SQL injection not tested: every probe was turned away before it reached a "
+                        "parameter -- not a negative result",
+                evidence="; ".join(tally.turned_away + tally.errors), command=tally.cmd_desc)
         if not tally.had_clean_comparison:
             if not tally.errors:
                 return None  # every candidate param turned out not to be mutable after all
@@ -584,5 +702,7 @@ class SqlmapProbes:
             summary="Boolean-differential probe did not establish SQL injection "
                     f"(no truth-value-dependent response difference observed across "
                     f"{len(tally.attempts)} parameter(s) tested)",
-            evidence="; ".join(tally.attempts) if tally.attempts else "; ".join(tally.errors),
+            evidence="; ".join(tally.attempts + tally.turned_away + tally.errors),
+            # Some parameters were not tested: no negative for the endpoint.
+            control_outcome=PARTIAL_COVERAGE if tally.turned_away or tally.errors or tally.not_tried else "",
         )

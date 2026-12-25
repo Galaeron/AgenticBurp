@@ -408,16 +408,16 @@ class SqliCountTests(_CountCase, unittest.TestCase):
         self.assertEqual(_counts(result), (2, 4, IMPACT_PARAMS))
         self.assertEqual(_proof(result).measured_impact,
                          "2 of 4 parameters answered a stable truth-value differential")
-        # 4 + baseline for p0; then p1 (2), p2 (4), p3 (2).
-        self.assertEqual(len(sent), 13)
+        # 8 + baseline for p0; then p1 (2), p2 (8), p3 (2).
+        self.assertEqual(len(sent), 21)
 
     def test_verdict_and_first_sends_are_unchanged(self):
         counted, sent = self._run({"p0", "p2"})
         before, sent_before = self._run({"p0", "p2"}, counting=False)
         self.assertEqual(_verdict(counted), _verdict(before))
         self.assertEqual(_counts(before), (0, 0, ""))
-        self.assertEqual(len(sent_before), 5)
-        self.assertEqual([re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent[:5]],
+        self.assertEqual(len(sent_before), 9)
+        self.assertEqual([re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent[:9]],
                          [re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent_before])
 
     def test_hits_before_the_first_are_counted_as_misses(self):
@@ -430,13 +430,13 @@ class SqliCountTests(_CountCase, unittest.TestCase):
         self.assertEqual(_counts(result), (5, 5, IMPACT_PARAMS))   # _MAX_PROBE_PARAMS
 
     def test_a_budget_refusal_ends_the_count_not_the_verdict(self):
-        run = run_for(self, ["t.test"], max_requests=7)
+        run = run_for(self, ["t.test"], max_requests=11)
         result, sent = self._run({"p0", "p1", "p2"}, run=run)
         self.assertEqual(result.status, "confirmed", result.summary)
         hits, trials, unit = _counts(result)
         self.assertEqual((hits, trials), (1, 1))
         self.assertIn("counted until a send was refused or failed", unit)
-        self.assertEqual(len(sent), 7)
+        self.assertEqual(len(sent), 11)
 
     def test_negative_measures_nothing(self):
         result, _sent = self._run(set())

@@ -1367,6 +1367,16 @@ validators:
   # entry (client_trust with no entry: 2 more writes than its captured attempt used).
   encoding_parity:
     enabled: false
+  # HTTP request smuggling. raw_wire: true sends the probes with their exact framing on a socket
+  # of their own (Content-Length and Transfer-Encoding as written) and can confirm; false keeps
+  # the probes on the ordinary client, which can only name a candidate. Off by default: on a
+  # vulnerable front end the smuggled prefix can reach another user's request. Use it on a
+  # target nobody else is using. At most 13 requests, and 15 more for a probe that looks like a hit.
+  http_request_smuggling:
+    enabled: true
+    timeout: 30.0
+    max_redirects: 0
+    raw_wire: false
   # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
   # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
   # identity, then with no credentials, plus a control URL nobody opened. Confirms only when

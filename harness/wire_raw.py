@@ -126,13 +126,15 @@ class WireRequest:
 # ---------------------------------------------------------------------------
 
 def real_network(ctx: "RunContext") -> bool:
-    """True when `ctx` is a RunContext whose HTTP clients reach the network
+    """True when `ctx` is a RunContext (or a dispatched check's view of one) whose HTTP clients reach the network
     themselves. Another run object (its own executor), or a run whose client
     factory or httpx send was replaced (a recorded, replayed or fake transport),
     keeps every send on that path: a wire send would go around it."""
     import httpx
     from harness import run_context, run_context_destination
     factory = run_context_destination._target_client
+    if isinstance(ctx, run_context.CaseRun):
+        ctx = ctx.run       # a dispatched check's view of the run: it sends through the same clients
     return (isinstance(ctx, run_context.RunContext)
             and getattr(factory, "__module__", "") == "harness.run_context_destination"
             and getattr(factory, "__qualname__", "") == "_target_client"
@@ -172,6 +174,7 @@ class _Send:
     session_ref: str | None
     case_ref: str
     finding_ref: str
+    mutation_key: str       # the caller's own case_ref: what the per-finding ceiling counts by
     transport: TargetTransport
     headers: list[tuple[str, str]] = field(default_factory=list)
 
@@ -229,7 +232,7 @@ def _admit(send: _Send) -> None:
     body_text = req.body.decode("utf-8", errors="replace") if req.body else None
     decision = ctx.gate.authorize(validator_name=send.capability, method=req.method.upper(),
                                   url=req.url, body=body_text,
-                                  finding_id=send.finding_ref or None)
+                                  finding_id=send.mutation_key or None)
     if not decision.allowed:
         raise _Refused("blocked", decision.reason)
     try:
@@ -293,7 +296,7 @@ def _sends(ctx, requests, *, capability, session_ref, case_ref) -> list[_Send]:
     mutation_key = case_ref
     case = case_ref_of(ctx) or case_ref
     transport = ctx.target_transport()
-    return [_Send(ctx, r, capability, session_ref, case, mutation_key or case, transport)
+    return [_Send(ctx, r, capability, session_ref, case, mutation_key or case, mutation_key, transport)
             for r in requests]
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import re
 import secrets
@@ -206,3 +207,20 @@ def live(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply("", 101, reason="Switching Protocols", headers={
         "Upgrade": "websocket", "Sec-WebSocket-Accept": accept.decode()})
 
+
+@page("profile-email", legs="csrf", proves="", group=_G,
+      captures=Capture("/profile-email", "POST", body="email=a%40shop.invalid&csrf=6b1f0c9d72e84a35", type=FORM,
+                       headers=(("Cookie", f"sid={_SID}"),)),
+      looks="a cookie-authenticated form write that shows the stored value, escaped")
+def profile_email(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    state = twin.of("profile-email", lambda: {"email": "a@shop.invalid"})
+    if req.cookies.get("sid") != _SID:
+        return Reply("<html><body><p>Sign in first.</p></body></html>", 401)
+    if req.method == "POST":
+        if req.form.get("csrf") != "6b1f0c9d72e84a35":
+            return Reply("<html><body><p>The form has expired.</p></body></html>", 403)
+        state["email"] = req.form.get("email", "")
+        return Reply("", 302, headers={"Location": "/profile-email"})
+    return Reply("<html><body><form action='/profile-email' method='post'>"
+                 "<input type='hidden' name='csrf' value='6b1f0c9d72e84a35'>"
+                 f"<input name='email' value='{html.escape(state['email'], True)}'></form></body></html>")

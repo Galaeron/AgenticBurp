@@ -155,7 +155,7 @@ class CommandInjectionValidator(Validator):
         if self.allowed_hosts and not host_in_scope(exchange.url, self.allowed_hosts, active_mode=True):
             return self._skip("target origin is out of scope",
                               guardrails.make("scope", reason="target origin is out of scope"))
-        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
+        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS, exchange=exchange)
         if not targets:
             return self._skip("no parameter to inject a shell payload into")
         collab = self.collab() if self.oob_callbacks_enabled else None
@@ -303,7 +303,7 @@ class CommandInjectionValidator(Validator):
             summary="No out-of-band callback observed -- parameters do not appear to reach a shell",
             evidence=f"Tried {len(targets)} parameter(s) x {len(_TEMPLATES)} shell payloads; "
                      f"no collaborator hit within the window. Waited once for {len(probes)} "
-                     f"callback(s) (timeout {self.timeout:g} s)." + coverage_note(run.coverage, finding),
+                     f"callback(s) (timeout {self.timeout:g} s)." + coverage_note(run.coverage, finding, run.exchange),
             control_outcome=run.coverage, tested_parameters=tested_inputs(finding, targets))
 
     def _cmdi_collaborator_unusable(self, run: _CmdiRun, collab) -> ValidationResult | None:

@@ -10,14 +10,34 @@ from __future__ import annotations
 import re
 import secrets
 import string
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from harness.access_shown import refusal
 from harness.flow_kinds import (_leaves, _like, _MFA_OFF_PATH, _MFA_PATH, _parse, _STEP_UP,
                                 _WRITE_METHODS)
 from .base import ValidationResult
-from .business_flow_support import (_Case, _doc, _encode, _get, _MFA_ON_PATH, _origin, _OTP_FIELD,
+from .business_flow_support import (_Case, _doc, _encode, _get, _MFA_ON_PATH, _ok, _origin, _OTP_FIELD,
                                     _path, _read_state, _TOTP_SECRET_KEYS, _with, totp_code)
 from .client_trust_validator import _flat
+
+
+@dataclass
+class _MfaTrace:
+    """What the disable attempts of one case showed so far."""
+    tried: list[tuple[str, Any, bool | None]] = field(default_factory=list)     # label, answer, status read
+    hit: tuple[str, Any] | None = None      # the variant that switched 2FA off, and its answer
+    repeated: bool = False                  # it did so again from the restored state
+    undecided: str = ""                     # why no variant decides the case
+    restore: str = ""                       # how 2FA was turned back on
+
+
+def _accepted(outcome) -> bool:
+    """The application took the write: a 2xx that does not say otherwise, or a redirect."""
+    if _ok(outcome):
+        return not refusal(outcome.status, outcome.body or "")
+    status = getattr(outcome, "status", None)
+    return bool(getattr(outcome, "ok", False)) and status in (302, 303)
 
 
 class _MfaDisableMixin:
@@ -81,53 +101,95 @@ class _MfaDisableMixin:
         variants = [("the step-up field(s) " + ", ".join(".".join(map(str, p)) for p in steps) + " dropped",
                      self._without(case.fields, steps, drop=True)),
                     ("wrong step-up value(s)", self._without(case.fields, steps, drop=False))]
-        if self._headroom(case) < 2:
+        # A disable and its re-enable, twice: the repeat starts from the restored state.
+        # Without an enable request nothing can be restored, so there is no repeat to pay for.
+        need = 4 if self._enable_request(case) is not None else 2
+        if self._headroom(case) < need:
             return self._skip(case.finding.vulnerability_class,
-                              "the business_flow ceiling does not pay for a disable attempt and its "
-                              "re-enable (2 writes)", self._ceiling(case, 2, None))
+                              f"the business_flow ceiling does not pay for a disable attempt, its "
+                              f"re-enable and the repeat ({need} writes)", self._ceiling(case, need, None))
         status, read_url = await self._mfa_status(case)
         if status is not True:
             return self._result("inconclusive", case,
                                 f"business_flow not decided: the status read does not show 2FA enabled on "
                                 f"{who} ({'unreadable' if status is None else 'disabled'}); enabling it "
                                 f"needs a secret, so nothing was written")
-        tried, hit = [], None
+        trace = _MfaTrace()
         for label, fields in variants:
-            if self._headroom(case) < 2:
-                case.notes.append(f"{label} not sent: the ceiling keeps one write for the re-enable")
-                self._ceiling(case, 2, "the remaining disable variants")
+            if self._headroom(case) < need:
+                case.notes.append(f"{label} not sent: the ceiling does not pay for it and its repeat")
+                self._ceiling(case, need, "the remaining disable variants")
                 break
-            outcome = await self._send(case, case.exchange.method, case.exchange.url,
-                                       _encode(fields, case.body_kind))
-            now, _u = await self._mfa_status(case)
-            tried.append((label, outcome, now))
-            if now is False:
-                hit = (label, outcome)
+            await self._mfa_variant(case, who, label, fields, trace)
+            if trace.hit is not None or trace.undecided:
                 break
-        restore = ""
-        if hit is not None:
-            restore = await self._mfa_restore(case, who)
+        return self._mfa_verdict(case, who, read_url, trace)
+
+    async def _mfa_attempt(self, case: _Case, label: str, fields: dict, trace: _MfaTrace) -> str:
+        """One tampered disable and the status read after it: "off" when the application
+        accepted it and 2FA is off, "other" when 2FA is off although this request was not
+        accepted (something else switched it off), "held" when it is still on, else "unread"."""
+        outcome = await self._send(case, case.exchange.method, case.exchange.url,
+                                   _encode(fields, case.body_kind))
+        now, _u = await self._mfa_status(case)
+        trace.tried.append((label, outcome, now))
+        if now is None:
+            return "unread"
+        if now:
+            return "held"
+        return "off" if _accepted(outcome) else "other"
+
+    async def _mfa_variant(self, case: _Case, who: str, label: str, fields: dict, trace: _MfaTrace) -> None:
+        """Try one variant; a status that reads "disabled" is restored and the variant repeated."""
+        first = await self._mfa_attempt(case, label, fields, trace)
+        if first == "held":
+            return
+        if first == "unread":
+            trace.undecided = "a disable attempt or its status read got no answer"
+            return
+        outcome = trace.tried[-1][1]
+        trace.restore = await self._mfa_restore(case, who)
+        if not trace.restore:
+            if first == "off":
+                trace.hit, trace.repeated = (label, outcome), False
+            else:
+                trace.undecided = "2FA went off although the disable request was not accepted"
+            return
+        second = await self._mfa_attempt(case, label, fields, trace)
+        if second in ("off", "other"):
+            trace.restore = await self._mfa_restore(case, who)
+        if first == second == "off":
+            trace.hit, trace.repeated = (label, outcome), True
+        elif not (first == "other" and second == "held"):
+            trace.undecided = ("the disable attempt and its repeat from the restored state did not agree, "
+                               "so something else may be changing this account's 2FA")
+
+    def _mfa_verdict(self, case: _Case, who: str, read_url: str, trace: _MfaTrace) -> ValidationResult:
         sent = "; ".join(f"{label} -> " + (f"HTTP {o.status}" if o is not None and o.status is not None
                                            else getattr(o, "outcome", "not sent"))
                          + f", status read {'disabled' if now is False else 'enabled' if now else 'unreadable'}"
-                         for label, o, now in tried)
+                         for label, o, now in trace.tried)
         evidence = (f"{case.exchange.method.upper()} {_path(case.exchange.url)} as {who}; status read "
                     f"{_path(read_url)} showed 2FA enabled first: {sent}."
                     + (" " + "; ".join(case.notes) if case.notes else ""))
-        if hit is not None:
-            label, outcome = hit
+        if trace.hit is not None:
+            label, outcome = trace.hit
+            again = ("The repeat from the restored state did the same. " if trace.repeated else
+                     "It could not be repeated, because 2FA could not be turned back on. ")
             return self._result("confirmed", case,
                                 f"2FA disabled without the step-up secret: the disable request with {label} "
                                 f"was accepted (HTTP {outcome.status}) and the status read-back shows 2FA "
-                                f"off for {who}. {restore}" + self._residue_text(case), confidence=0.9,
+                                f"off for {who}. {again}{trace.restore}" + self._residue_text(case),
+                                confidence=0.9 if trace.repeated else 0.75,
                                 evidence=evidence).with_artifacts(attack=outcome)
-        if tried and all(now is True for _l, _o, now in tried):
-            return self._result("not_confirmed", case,
-                                f"The 2FA disable requires its step-up secret: with it dropped or wrong, "
-                                f"the status read-back still shows 2FA enabled for {who}.",
-                                evidence=evidence).with_artifacts(attack=tried[0][1])
-        return self._result("inconclusive", case, "business_flow incomplete: a disable attempt or its "
-                                                  "status read got no answer", evidence=evidence)
+        if trace.undecided or not trace.tried:
+            return self._result("inconclusive", case,
+                                f"business_flow not decided: {trace.undecided or 'nothing was sent'}. "
+                                f"{trace.restore}" + self._residue_text(case), evidence=evidence)
+        return self._result("not_confirmed", case,
+                            f"The 2FA disable requires its step-up secret: with it dropped or wrong, "
+                            f"the status read-back still shows 2FA enabled for {who}.",
+                            evidence=evidence).with_artifacts(attack=trace.tried[0][1])
 
     @staticmethod
     def _without(fields: dict, steps, *, drop: bool) -> dict:

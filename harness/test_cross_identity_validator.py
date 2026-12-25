@@ -132,13 +132,22 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
 
         def responder(headers):
-            return (403, "Forbidden")
+            return (403, "Forbidden") if headers else (401, "Login required")
 
         v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
         self.assertEqual(getattr(r, "control_outcome", ""), "control_held")  # clean denial => control held
+
+    def test_a_refusal_like_the_anonymous_one_is_not_a_held_control(self):
+        identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"}, role="user")
+        for cls, exchange in (("idor", _exchange()),
+                              ("broken_access_control", _exchange(url="http://localhost/api/admin/users", body=""))):
+            with self.subTest(cls):
+                v = self.leg(_StubbedValidator(lambda _h: (403, "Forbidden"), allowed_hosts=["localhost"]))
+                r = asyncio.run(v.validate(_finding(cls), exchange))
+                self.assertEqual((r.status, r.control_outcome), ("inconclusive", "inconclusive"))
 
     def test_errored_probe_is_inconclusive_not_restricted(self):
         # REGRESSION: one identity's probe ERRORS (network/scope
@@ -370,7 +379,8 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
 
         def responder(headers):
-            return (403, "Forbidden")  # everyone denied, incl. carol + anon
+            # everyone denied, incl. carol + anon, who is asked to log in
+            return (403, "Forbidden") if headers else (401, "Login required")
 
         v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/users", body="")

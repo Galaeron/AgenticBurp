@@ -7,6 +7,8 @@ import httpx
 import re
 
 from .base import ValidationResult
+from .probe_refusal import turned_away
+from .sqlmap_params import _looks_like_auth_request
 
 
 # General-purpose parameter enumeration/mutation for the boolean-probe
@@ -103,6 +105,24 @@ def _connection_failure(output: str, proxy) -> str:
         return found.group(0).replace("[CRITICAL]", "").strip()[:160]
     if proxy is not None and proxy.forwarded and proxy.refused.get("error", 0) >= proxy.forwarded:
         return f"all {proxy.forwarded} request(s) sqlmap sent failed at the transport"
+    return ""
+
+
+def _nothing_tested(exchange, proxy, output: str) -> str:
+    """Why sqlmap's miss says nothing, or "": none of its requests reached the target, or
+    the target turned every one of them away (a login's own 401/403 is its answer)."""
+    if proxy is None:
+        return ""
+    answers = getattr(proxy, "answers", None) or {}
+    if not proxy.forwarded:
+        if proxy.refused:
+            return "the run refused every request sqlmap made (" + ", ".join(sorted(proxy.refused)) + ")"
+        return "" if _PARAMETER_VERDICT_RE.search(output or "") else "sqlmap sent no request"
+    login = _looks_like_auth_request(exchange)
+    reasons = [turned_away(status, {"location": path}, exchange.response_status, exchange.url)
+               for status, path in answers if not (login and status in (401, 403))]
+    if answers and len(reasons) == len(answers) and all(reasons):
+        return f"the target turned away all {sum(answers.values())} request(s) ({reasons[0]})"
     return ""
 
 

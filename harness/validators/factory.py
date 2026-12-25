@@ -96,7 +96,7 @@ SPECS: dict[str, _Spec] = {
         "timeout": _t(s, 15.0), "max_redirects": _redirects(10)(s),
         "max_depth": int(setting(s, "max_depth", 5)), "allowed_hosts": f.allowed_hosts}),
     "http_request_smuggling": (".http_request_smuggling_validator:HttpRequestSmugglingValidator",
-                               lambda s, f: {"timeout": _t(s, 30.0),
+                               lambda s, f: {"timeout": _t(s, 30.0), "raw_wire": s.raw_wire,
                                              "max_redirects": _redirects(0)(s),
                                              "allowed_hosts": f.allowed_hosts}),
     "web_cache_poisoning": (".web_cache_poisoning_validator:WebCachePoisoningValidator",

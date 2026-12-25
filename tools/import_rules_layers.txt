@@ -26,6 +26,7 @@ harness.categories
 harness.config_*
 harness.control_outcome
 harness.destructive_urls
+harness.document_base
 harness.coverage_manifest
 harness.coverage_model*
 harness.coverage_summary

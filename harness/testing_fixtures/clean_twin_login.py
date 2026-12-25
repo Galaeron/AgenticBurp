@@ -8,7 +8,6 @@ import html
 import json
 import re
 import secrets
-import string
 from urllib.parse import urlencode
 
 from .clean_twin_access import bearer, signed_token, token_claims
@@ -158,8 +157,8 @@ def signin_limit(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     if not _known(req):
         state["wrong"] += 1
         return Reply({"error": _REFUSED}, 401)
-    # Letters only, so that no token holds a status code by chance.
-    return Reply({"token": "limit-" + "".join(secrets.choice(string.ascii_lowercase) for _ in range(24))})
+    # A token may hold any digits: these are no throttle.
+    return Reply({"token": "limit-4290" + secrets.token_hex(10) + "429"})
 
 
 @page("password", legs="password_change_session", proves="session_after_password_change", group=_G,

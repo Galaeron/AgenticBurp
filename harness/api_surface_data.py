@@ -277,7 +277,9 @@ def _extract_html_links(html: str, base_url: str) -> list[str]:
     from html.parser import HTMLParser
     from urllib.parse import urljoin
 
+    from harness.document_base import document_base
     links: list[str] = []
+    base_url = document_base(html, base_url)
 
     class _P(HTMLParser):
         def handle_starttag(self, tag, attrs):

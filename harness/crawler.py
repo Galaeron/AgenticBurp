@@ -37,6 +37,7 @@ import httpx
 from harness import destructive_urls, discovery_seeds, global_throttle
 from harness import source_maps as _source_maps
 from harness.client_routes import ClientRouteMap
+from harness.document_base import document_base
 from harness.feature_workflow import FormAction, extract_forms
 from harness.js_endpoint_extractor import extract_endpoints, extract_call_shapes, CallShape
 
@@ -374,13 +375,14 @@ def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
     result.pages_fetched += 1
     _record_forms(result, scope, body, final_url)
     _record_redirect_query(result, scope, final_url)
-    _record_resources(result, scope, body, norm_url)
-    _queue_page_links(result, scope, body, norm_url, depth, queue, seen)
+    base = document_base(body, final_url)
+    _record_resources(result, scope, body, base)
+    _queue_page_links(result, scope, body, base, depth, queue, seen)
     if norm_url in seeds.listed:
         # What a listed page (an advisory folder) links to: recorded with its real path for
         # the role probe, never fetched here.
         for m in _HREF.finditer(body):
-            _seed_page_url(result, scope, urljoin(final_url, m.group(1)), "well_known", [], seen)
+            _seed_page_url(result, scope, urljoin(base, m.group(1)), "well_known", [], seen)
     _seed_next_data(result, scope, seeds, body, queue, seen)
 
 
@@ -685,37 +687,38 @@ def _record_redirect_query(result: CrawlResult, scope: _CrawlScope, final_url: s
             result.endpoints.add(final_endpoint)
 
 
-def _record_resources(result: CrawlResult, scope: _CrawlScope, body: str, norm_url: str) -> None:
+def _record_resources(result: CrawlResult, scope: _CrawlScope, body: str, base: str) -> None:
     # Record dynamic resource handlers with their observed query. Do not
     # enqueue/fetch them as crawl pages; role_crawl owns the one bounded
     # access-matrix request. A static path such as /logo.png?rev=1 is
     # rejected by extract_endpoints, while /image?filename=25.jpg keeps
     # /image because the asset extension belongs to the parameter value.
     for m in _RESOURCE_SRC.finditer(body):
-        resource = urljoin(norm_url, m.group(1))
+        resource = urljoin(base, m.group(1))
         parts = urlsplit(resource)
         if (resource.startswith(scope.origin_prefix) and parts.query):
             if _held(result, f"{parts.path or '/'}?{parts.query}"):
                 continue
-            mined = extract_endpoints(f'"{parts.path or "/"}"', norm_url)
+            mined = extract_endpoints(f'"{parts.path or "/"}"', base)
             result.endpoints |= {
                 f"{path}?{parts.query}"
                 for path in mined.same_origin_paths
             }
 
 
-def _queue_page_links(result: CrawlResult, scope: _CrawlScope, body: str, norm_url: str,
+def _queue_page_links(result: CrawlResult, scope: _CrawlScope, body: str, base: str,
                       depth: int, queue: list, seen: set) -> None:
     """From an HTML page: enqueue its script bundles (always mined) and,
-    up to depth, its same-origin anchor links."""
+    up to depth, its same-origin anchor links. `base` resolves the relative ones
+    (document_base)."""
     origin_prefix = scope.origin_prefix
     for m in (*_SCRIPT_SRC.finditer(body), *_MODULE_PRELOAD.finditer(body)):
-        src = urljoin(norm_url, m.group(1))
+        src = urljoin(base, m.group(1))
         if src.startswith(origin_prefix) and src.split("#", 1)[0] not in seen:
             queue.append((src, depth, True))
     if depth < scope.max_depth:
         for m in _HREF.finditer(body):
-            link = urljoin(norm_url, m.group(1))
+            link = urljoin(base, m.group(1))
             if link.startswith(origin_prefix):
                 # Navigation links are application surface too. Previously
                 # they were followed but never recorded, so a conventional
@@ -729,7 +732,7 @@ def _queue_page_links(result: CrawlResult, scope: _CrawlScope, body: str, norm_u
                     rendered_link += "?" + linked_parts.query
                 if _held(result, rendered_link):
                     continue
-                mined = extract_endpoints(f'"{linked_path}"', norm_url)
+                mined = extract_endpoints(f'"{linked_path}"', base)
                 if linked_parts.query:
                     # Keep the observed input shape with the sitemap
                     # endpoint. The role crawl separates the query back

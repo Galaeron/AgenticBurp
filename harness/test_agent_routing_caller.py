@@ -39,7 +39,8 @@ class AgentRoutingCallerTests(unittest.TestCase):
                 self.assertEqual(launched.hostname, "127.0.0.1")
                 self.assertEqual(launched.path, urlsplit(exchange.url).path)
                 commands.append(command)
-                return subprocess.CompletedProcess(command, 0, "[INFO] no injectable parameter identified", "")
+                return subprocess.CompletedProcess(
+                    command, 0, "[CRITICAL] all tested parameters do not appear to be injectable", "")
             try:
                 with ExitStack() as stack:
                     for target in ("subprocess.Popen", "socket.create_connection",
