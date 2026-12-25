@@ -140,6 +140,23 @@ def _limit_text(settings) -> str:
             else f"the limits {', '.join(names[:-1])} and {names[-1]} were reached")
 
 
+def _failures(broken: list[dict], total: int, agents: int, unexplained: int) -> list[str]:
+    """What went wrong by itself, apart from what a limit stopped: the `broken` blocks and
+    the captures left without one of the operator's limits behind it."""
+    lost, partly = (sum(1 for b in broken if b.get("status") == s) for s in (FAILED, INCOMPLETE))
+    broken_agents = sum(int(b.get("failed") or 0) for b in broken)
+    parts = []
+    if lost:
+        parts.append(f"{lost} of {total} exchange(s) got no model review")
+    if partly:
+        parts.append(f"{partly} of {total} exchange(s) were reviewed by only some of their agents")
+    if broken_agents:
+        parts.append(f"{broken_agents} of {agents} agent review(s) failed")
+    if unexplained:
+        parts.append(f"{unexplained} of {total} exchange(s) were not reviewed before the review ended")
+    return parts
+
+
 def summary(blocks, *, unreviewed: int = 0, limits: dict | None = None, outcomes=None,
             cost_limited: bool = False) -> dict:
     """The `model_review` block over the per-exchange `blocks`, the captures left
@@ -158,19 +175,8 @@ def summary(blocks, *, unreviewed: int = 0, limits: dict | None = None, outcomes
             stopped[b["limit"]] = stopped.get(b["limit"], 0) + 1
     if probes_limited:
         stopped.setdefault(COST, 0)
-    # What went wrong by itself, apart from what a limit stopped.
     broken = [b for b in blocks if b.get("status") != COMPLETE and not b.get("limit")]
-    lost, partly = (sum(1 for b in broken if b.get("status") == s) for s in (FAILED, INCOMPLETE))
-    broken_agents = sum(int(b.get("failed") or 0) for b in broken)
-    parts = []
-    if lost:
-        parts.append(f"{lost} of {total} exchange(s) got no model review")
-    if partly:
-        parts.append(f"{partly} of {total} exchange(s) were reviewed by only some of their agents")
-    if broken_agents:
-        parts.append(f"{broken_agents} of {agents} agent review(s) failed")
-    if unexplained:
-        parts.append(f"{unexplained} of {total} exchange(s) were not reviewed before the review ended")
+    parts = _failures(broken, total, agents, unexplained)
     if probes_failed > probes_limited:
         parts.append(f"{probes_failed - probes_limited} of {probes} agent probe(s) failed")
     if not total:

@@ -57,10 +57,13 @@ Longest event-loop block: 6.8 s while the run ended and 2.3 s per poll of the fi
   download its dependencies here: `gradle test shadowJar` is unverified, and the jar was not loaded in Burp.
 - 40 deliberate breaks, one per new condition: a test fails for each.
 - The page was looked at in Chromium at 1280 and 400 px, light and dark.
+- After that suite, for items 10, 11 and `limited`: the touched test modules, one process each; ruff, mypy (548 files), import
+  rules; Java 308 tests; 50 more deliberate breaks, each caught. The full suite was not run on this state.
 - Not run: Windows, a live target, a real model, IPv6 on the wire (this machine has none).
 
 ## Existing tests changed
 - `test_masked_values`: a sanitised capture goes out with the live value or not at all (it was sent as stored).
+- `test_store_persistence`: the done path's reads are now in `_add_accounting`, awaited in a thread; the test names that.
 - `test_server_create_app`: the two new page scripts in the route table.
 - `ApiContractDriftTest`: the new `AnalysisReview` schema. `FakeMontoya`: `withUpdatedHeader` no longer adds a header.
 

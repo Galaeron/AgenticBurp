@@ -344,8 +344,10 @@ class InvestigateAccountingOffLoopTests(_TempStore):
         import inspect
         from harness import server_routes_investigate as routes
         source = inspect.getsource(routes)
-        self.assertIn("await asyncio.to_thread(srv._attempt_findings", source)
-        self.assertIn("srv._attempt_accounting, attempts, [*rows", source)
+        # Behaviour through the routes: test_run_end_off_loop. A cancelled job's reads go the same way.
+        self.assertIn("await asyncio.to_thread(self._add_accounting, result)", source)
+        self.assertIn('await self._finish("cancelled", self._cancelled_result)', source)
+        self.assertEqual(source.count("srv._attempt_findings("), 2)   # one in each of the two
 
     def test_the_accounting_helpers_trip_the_guard_when_called_on_the_loop(self):
         # Negative control for the change above: called directly in a coroutine,
