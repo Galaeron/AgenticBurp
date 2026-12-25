@@ -4,8 +4,8 @@
 - Holds `main` at `5cbd308a` plus: no unasked state-changing requests (A), exclusions on every channel (B), checks that
   write to the target (C), proof-grade confirmations (D), settings files and local model clients (E). Detail:
   CHANGELOG.md, "Safer active testing, and settings that cannot fail silently".
-- The owner approved merging exactly `60f0d34d` into `main` once its Windows run passes. Later commits here are plan
-  files only.
+- The owner approved merging the five groups into `main` once their Windows run passes. `60f0d34d` passed every test but
+  one created the real store file; the merge is `60f0d34d` plus that test's fix. Later commits here are plan files.
 - New: `harness/destructive_urls.py`, `admitted_socket.py`, `config_yaml.py`, `config_names.py`; docs/API.md and
   docs/HOW_IT_WORKS.md (moved out of the README). New setting, off: `engagement.discovery_state_changing`.
 
