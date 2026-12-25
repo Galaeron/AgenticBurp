@@ -8,8 +8,8 @@ router, and the unsafe agent's tools before a container starts.
 
 Every model, one on this machine too, sees `[REDACTED-SECRET]` for a field with a secret name
 (security.sanitize_for_inference). `proposed` covers that one as well and is asked only about what a
-model wrote: the harness itself replays sanitised captures that hold it (issue_retest), so the
-transport lets it through.
+model wrote. In a request the harness builds from a sanitised capture that one marks a field
+whose live value the sending session may have: withheld_values fills it in, or refuses the send.
 """
 from __future__ import annotations
 

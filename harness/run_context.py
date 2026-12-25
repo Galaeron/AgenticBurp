@@ -465,8 +465,8 @@ class TargetTransport:
             started = time.perf_counter()
             try:
                 async with transport_politeness.in_flight(self.ctx, url, capability):
-                    resp = await client.request(method, url, headers=hop.send_headers or None,
-                                                content=body if isinstance(body, str) else None)
+                    resp = await client.request(method, hop.url, headers=hop.send_headers or None,
+                                                content=hop.body if isinstance(hop.body, str) else None)
             except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)
             elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -756,6 +756,10 @@ class RunContext:
     # E7: the run's durable journal of finished units (run_journal.RunJournal), set by the
     # server when runs.journal is on; None means the run is not journaled or resumed.
     run_journal: object = field(default=None, repr=False, compare=False)
+    # The model review outcome of each captured exchange (review_outcome.ReviewLedger).
+    review_ledger: object = field(default=None, repr=False, compare=False)
+    # Why a request was not sent for want of a withheld value (withheld_values.fill).
+    withheld_refusals: list = field(default_factory=list, repr=False, compare=False)
     # R11-4b: the instrumentation.RunInstrumentation of the engagement that owns this
     # run, set by investigate_engagement, so a job cancelled before the engagement
     # returned still reports its phase_timings. None: no engagement started.

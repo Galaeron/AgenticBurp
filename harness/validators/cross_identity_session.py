@@ -32,9 +32,14 @@ _ABOUT_ACCOUNT = re.compile(r"\b(?:another|different|other) (?:user|customer|acc
                             r"\binsufficient[ _](?:role|scope|privileges?)\b", re.I)
 
 
+def speaks_of_login(body: str) -> bool:
+    """Whether the visible text of an answer is about logging in, or a session that ended."""
+    return bool(_ABOUT_LOGIN.search(visible_text(body)[:2000]))
+
+
 def _speaks_of_login(probe: Any) -> bool:
     return (probe.status in (401, 407) or bool(login_redirect(probe.status, getattr(probe, "headers", None)))
-            or bool(_ABOUT_LOGIN.search(visible_text(probe.body)[:2000])))
+            or speaks_of_login(probe.body))
 
 
 async def _recognised(leg: Any, url: str, ident: dict, refused: Any, anon: Any) -> bool:

@@ -73,6 +73,12 @@ public final class PlanePolicy {
         return null;
     }
 
+    /**
+     * Stop the run for a reason the caller found (an out-of-scope request, a probe the
+     * request does not carry). Like any refusal it refuses every later send.
+     */
+    public String stop(String reason) { return refuse(reason); }
+
     /** The first refusal, or null when nothing was refused. */
     public String refusal() { return refusal.get(); }
 

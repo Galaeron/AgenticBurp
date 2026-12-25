@@ -14,8 +14,8 @@ import json
 import time as _time
 from urllib.parse import urlparse
 
-from harness import cache, run_inference, scope_discovery, store
-from harness.models import AgentReport, AnalysisResponse, StageOutcome
+from harness import cache, review_outcome, run_inference, scope_discovery, store
+from harness.models import AgentReport, AnalysisResponse, AnalysisReview, StageOutcome
 from harness.orchestrator_detect_stages import (
     AnalyzeArgs,
     AnalyzeContext,
@@ -191,6 +191,8 @@ class DetectInferenceMixin(DetectHost):
             effort_usage_complete=inference.budget.ledger.usage_complete,
             effort_budget_remaining=inference.budget.remaining,
             effort_budget_warning=budget_reason,
+            review=AnalysisReview(**review_outcome.of_analysis(
+                0, [], not_analyzed=f"no agent ran: {budget_reason}", limit=review_outcome.TOKENS)),
         )
 
     async def _detect_step_inference(self, args: AnalyzeArgs, ctx: AnalyzeContext) -> InferenceOut:

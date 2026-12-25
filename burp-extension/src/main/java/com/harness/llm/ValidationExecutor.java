@@ -102,6 +102,15 @@ public final class ValidationExecutor {
     // The plans whose running dispatch has already submitted a result.
     private final Set<String> submitted = ConcurrentHashMap.newKeySet();
 
+    /** The operator's choice of a captured exchange: an index into `labels`, negative to cancel. */
+    interface Picker { int pick(String message, String title, String[] labels); }
+
+    private Picker picker = (message, title, labels) -> JOptionPane.showOptionDialog(null, message, title,
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
+
+    /** Tests answer the dialog. */
+    void setPicker(Picker picker) { this.picker = picker; }
+
     public ValidationExecutor(MontoyaApi api, HarnessClient client) {
         this.api = api;
         this.client = client;
@@ -201,22 +210,53 @@ public final class ValidationExecutor {
                 .withAddedHeader(dispatch.markerHeader, dispatch.markerValue);
     }
 
-    /** A send the plan's live policy refused. */
+    /** A send the plan's live policy, the target scope or a missing probe refused. */
     private static final class PlaneRefusedException extends RuntimeException {
-        PlaneRefusedException(String reason) { super("Refused by the live plane policy: " + reason); }
+        PlaneRefusedException(String reason) { super(refusalLine(reason)); }
+    }
+
+    private static final String OUT_OF_SCOPE = "Out of scope: ";
+    private static final String NOT_TESTED = "Not tested: ";
+
+    /** The line a refused run shows: a scope or probe refusal is worded as itself. */
+    private static String refusalLine(String reason) {
+        return reason.startsWith(OUT_OF_SCOPE) || reason.startsWith(NOT_TESTED) ? reason
+                : "Refused by the live plane policy: " + reason;
     }
 
     /**
-     * The one way an executor sends. The plan's dispatch policy decides
-     * each request (mutating methods need active_enabled and
-     * allow_mutating_replay; every send counts against the request budget).
+     * The one way an executor sends. The request must be in Burp's target scope at this
+     * moment, whichever exchange it was built from (an arm may replay one the operator picked
+     * from the pool); then the plan's dispatch policy decides (mutating methods need
+     * active_enabled and allow_mutating_replay; every send counts against the request
+     * budget). A redirect is returned, never followed, so no cookie leaves for another host.
      */
     private HttpRequestResponse send(TestPlan plan, HttpRequest request) {
         HarnessClient.PlaneDispatch dispatch = plan == null ? null : dispatches.get(plan.id);
         if (dispatch == null) throw new PlaneRefusedException("the plan was not dispatched");
+        if (!request.isInScope()) {
+            throw new PlaneRefusedException(dispatch.policy.stop(OUT_OF_SCOPE + netloc(request.url())
+                    + " is not in Burp's target scope; the request to it was not sent."));
+        }
         String refusal = dispatch.policy.authorize(request.method());
         if (refusal != null) throw new PlaneRefusedException(refusal);
         return api.http().sendRequest(withMarker(dispatch, request));
+    }
+
+    /**
+     * `request` with the header `name: value`, added when it is missing and replacing every
+     * copy it had. A request that then does not carry exactly that header ends the run as not
+     * tested: an answer to it would say nothing about the probe.
+     */
+    private HttpRequest withProbeHeader(TestPlan plan, HttpRequest request, String name, String value) {
+        HttpRequest probe = request.withRemovedHeader(name).withAddedHeader(name, value);
+        List<String> carried = new ArrayList<>();
+        for (HttpHeader h : probe.headers()) if (h.name() != null && h.name().equalsIgnoreCase(name)) carried.add(h.value());
+        if (carried.equals(List.of(value))) return probe;
+        HarnessClient.PlaneDispatch dispatch = dispatches.get(plan.id);
+        String reason = NOT_TESTED + "the request could not be given the header " + name + ": " + value
+                + "; the probe was not sent.";
+        throw new PlaneRefusedException(dispatch == null ? reason : dispatch.policy.stop(reason));
     }
 
     /** reflection_context_validation posts at most this much response body in all. */
@@ -374,10 +414,10 @@ public final class ValidationExecutor {
                 }
                 final int[] selected = {-1};
                 try {
-                    selected[0] = JOptionPane.showOptionDialog(null,
+                    selected[0] = picker.pick(
                             "Select the captured request made as the comparison identity (identity B).\n\n" +
                                     "This assertion is analyst-controlled; the harness will not invent credentials or session state.",
-                            "Select comparison identity", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
+                            "Select comparison identity", labels);
                 } catch (Exception e) {
                     poolUnavailable(plan, source, "cancelled");
                     return;
@@ -470,11 +510,11 @@ public final class ValidationExecutor {
                 }
                 int selected;
                 try {
-                    selected = JOptionPane.showOptionDialog(null,
+                    selected = picker.pick(
                             "Select the OTHER captured exchange to compare session cookies against\n"
                                     + "(pick the pre-login response if 'source' is post-login, or vice versa).\n\n"
                                     + "This assertion is analyst-controlled; the harness will not guess which is which.",
-                            "Select comparison exchange", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
+                            "Select comparison exchange", labels);
                 } catch (Exception e) {
                     poolUnavailable(plan, source, "cancelled");
                     return;
@@ -537,11 +577,11 @@ public final class ValidationExecutor {
                 }
                 int selected;
                 try {
-                    selected = JOptionPane.showOptionDialog(null,
+                    selected = picker.pick(
                             "Select the pre-logout request to a PROTECTED resource, made with the SAME session "
                                     + "as the logout request being validated.\n\n"
                                     + "This assertion is analyst-controlled; the harness will not guess which request that is.",
-                            "Select pre-logout protected request", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
+                            "Select pre-logout protected request", labels);
                 } catch (Exception e) {
                     poolUnavailable(plan, source, "cancelled");
                     return;
@@ -860,7 +900,7 @@ public final class ValidationExecutor {
     private static final String CORS_PROBE_ORIGIN = "https://evil-harness-probe.example";
 
     private void corsMisconfig(TestPlan plan, HttpRequestResponse source) {
-        HttpRequest probeReq = source.request().withUpdatedHeader("Origin", CORS_PROBE_ORIGIN);
+        HttpRequest probeReq = withProbeHeader(plan, source.request(), "Origin", CORS_PROBE_ORIGIN);
         var resp = send(plan, probeReq).response();
         CorsObservation o = new CorsObservation();
         o.probe_origin = CORS_PROBE_ORIGIN;
@@ -1148,7 +1188,7 @@ public final class ValidationExecutor {
         SmugglingObservation o = new SmugglingObservation();
         o.original_status = source.response() == null ? null : (int) source.response().statusCode();
         try {
-            var rr = send(plan, req.withUpdatedHeader("Transfer-Encoding", "chunked"));
+            var rr = send(plan, withProbeHeader(plan, req, "Transfer-Encoding", "chunked"));
             o.status_code = status(rr);
             o.response_received = rr != null && rr.response() != null;
             if (o.response_received) o.body = capText(rr.response().bodyToString(), RACE_BODY_LIMIT);
@@ -1425,7 +1465,7 @@ public final class ValidationExecutor {
         }
         HttpRequest req = withCacheBuster(source.request());
         // 1) poison attempt with an unkeyed header.
-        var probe = send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
+        var probe = send(plan, withProbeHeader(plan, req, "X-Forwarded-Host", CACHE_POISON_HOST));
         // 2) clean follow-up (does NOT carry the header) -- did the marker persist?
         var rr = send(plan, req);
         var resp = rr == null ? null : rr.response();
@@ -1462,7 +1502,7 @@ public final class ValidationExecutor {
         o.probe_origin = WS_FOREIGN_ORIGIN;
         if (o.is_websocket_upgrade) {
             try {
-                o.status_code = status(send(plan, req.withUpdatedHeader("Origin", WS_FOREIGN_ORIGIN)));
+                o.status_code = status(send(plan, withProbeHeader(plan, req, "Origin", WS_FOREIGN_ORIGIN)));
             } catch (Exception e) {
                 o.status_code = -1;
             }
@@ -2083,9 +2123,10 @@ public final class ValidationExecutor {
             // failed send). The refusal is reported instead, as "error", which
             // the coverage report shows as blocked, never as tested clean.
             status = "error";
-            summary = "Refused by the live plane policy: " + refusal;
+            summary = refusalLine(refusal);
             evidence = dispatch.policy.sent() + " request(s) sent before the refusal";
-            Outcome o = new Outcome(); o.status = "refused"; o.detail = summary;
+            Outcome o = new Outcome(); o.detail = summary;
+            o.status = refusal.startsWith(NOT_TESTED) ? "not tested" : "refused";
             outcomes.put(p.id, o);
         }
         ValidationSubmission v=new ValidationSubmission(); v.plan_id=p.id; v.status=status; v.confidence=0; v.confirmed=false;

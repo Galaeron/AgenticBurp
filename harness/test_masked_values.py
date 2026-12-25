@@ -143,15 +143,21 @@ class TransportTests(_Sends):
 
 
 class RetestTests(_Sends):
-    async def test_a_sanitised_capture_is_still_replayed(self):
-        """issue_retest replays a stored capture as it is kept, with `[REDACTED-SECRET]` in it. That is
-        the harness's own request, not a model's: refusing it would end such retests."""
+    async def test_a_sanitised_capture_goes_out_with_the_live_value_or_not_at_all(self):
+        """issue_retest replays a stored capture, kept with `[REDACTED-SECRET]` in it. That is the
+        harness's own request, not a model's: the session's live value stands in (withheld_values)."""
         captured = HttpExchange(url=self.url + "?q=a&csrf=page-token-1", method="GET", response_status=200)
         stored = store.record_observation(captured)
         exchange, why = issue_retest.recorded_exchange({"url": captured.url, "exchange_id": stored["exchange_id"]})
         self.assertEqual(why, "")
+        self.assertIn(WITHHELD, exchange.url)
         out = await self.run_context.target_transport().send(exchange.method, exchange.url, capability="t")
-        self.assertEqual((out.outcome, self.paths), ("ok", ["/item?q=a&csrf=" + WITHHELD]))
+        self.assertEqual((out.outcome, self.paths), ("blocked", []))
+        self.assertIn("URL parameter csrf", out.error)
+        self.run_context.sessions.register("alice", "alice", {"Cookie": "csrf=live-1"}, allowed_origins=[self.site.base])
+        out = await self.run_context.target_transport().send(exchange.method, exchange.url, capability="t",
+                                                             session_ref="alice")
+        self.assertEqual((out.outcome, self.paths), ("ok", ["/item?q=a&csrf=live-1"]))
 
 
 class UnsafeAgentTests(_Sends):

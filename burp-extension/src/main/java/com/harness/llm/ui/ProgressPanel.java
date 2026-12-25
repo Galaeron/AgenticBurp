@@ -105,12 +105,18 @@ public class ProgressPanel extends JPanel {
     private void updateStatusLabel() {
         int activeCount = tracker.getActiveCount();
         int completedCount = tracker.getCompletedCount();
+        long notReviewed = tracker.getCompletedAnalyses().stream()
+                .filter(a -> a.getStatus() == AnalysisStatus.Status.NOT_REVIEWED
+                        || a.getStatus() == AnalysisStatus.Status.DEGRADED
+                        || a.getStatus() == AnalysisStatus.Status.ERROR).count();
+        String gaps = notReviewed == 0 ? "" : ", " + notReviewed + " failed or not fully reviewed";
         
         if (activeCount > 0) {
-            statusLabel.setText(String.format("%d analysis(es) in progress, %d completed", 
-                    activeCount, completedCount));
+            statusLabel.setText(String.format("%d analysis(es) in progress, %d ended%s",
+                    activeCount, completedCount, gaps));
         } else if (completedCount > 0) {
-            statusLabel.setText(String.format("All analyses complete (%d total)", completedCount));
+            statusLabel.setText(String.format("%s (%d total%s)",
+                    notReviewed == 0 ? "All analyses complete" : "All analyses ended", completedCount, gaps));
         } else {
             statusLabel.setText("No analyses yet");
         }
@@ -165,7 +171,8 @@ public class ProgressPanel extends JPanel {
             progressBar.setString(String.format("%d%%", status.getProgress()));
             
             // Color based on status
-            if (status.getStatus() == AnalysisStatus.Status.ERROR) {
+            if (status.getStatus() == AnalysisStatus.Status.ERROR
+                    || status.getStatus() == AnalysisStatus.Status.NOT_REVIEWED) {
                 progressBar.setForeground(Color.RED);
             } else if (status.getStatus() == AnalysisStatus.Status.CANCELLED
                     || status.getStatus() == AnalysisStatus.Status.CANCELLING) {
@@ -218,7 +225,7 @@ public class ProgressPanel extends JPanel {
                 case QUEUED -> "⏳";
                 case ANALYZING -> "🔄";
                 case COMPLETED -> "✅";
-                case DEGRADED -> "⚠️";
+                case DEGRADED, NOT_REVIEWED -> "⚠️";
                 case ERROR -> "❌";
                 case CANCELLING, CANCELLED -> "⏹️";
             };

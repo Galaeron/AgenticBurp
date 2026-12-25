@@ -100,6 +100,7 @@ class RunHandoff:
             "note": "Slot for the manual checks HU-2's leads recommend "
                     "(GET /engagement/{host}/leads); not filled by this run.",
             "items": []}
+        self._model_review: dict | None = None
         self._last_write = 0.0
 
     # -- events -------------------------------------------------------------
@@ -202,6 +203,7 @@ class RunHandoff:
     def finish(self, status: str, result: dict | None = None, *, requests_sent: int | None = None) -> None:
         with self._lock:
             self.status = status
+            self._model_review = (result or {}).get("model_review") or None
             self._requests_sent = requests_sent
             summary = (result or {}).get("worklist_summary") or {}
             self._worklist_skipped = [
@@ -274,6 +276,7 @@ class RunHandoff:
             worklist_skipped = list(self._worklist_skipped)
             gap_feedback = self._gap_feedback
             preflight = dict(self._guardrail_preflight) if self._guardrail_preflight else None
+            model_review = self._model_review
         changes = self.change_log.summary()
         failed = self.change_log.failed_restores()
         guardrails = self.guardrail_groups()
@@ -284,6 +287,8 @@ class RunHandoff:
             # requests sent: null until the run ends (or when its budget is unknown).
             "requests_sent": self._requests_sent, "requests_answered": self._answered,
             "phases": phases,
+            # Whether the model reviewed the run's exchanges (review_outcome.summary).
+            "model_review": model_review,
             # Ranked by value, highest first within each list; the lists themselves are
             # in the order a tester should pick up the work.
             "untested": {
@@ -405,6 +410,13 @@ def latest_for_host(host: str, output_dir: Path | str) -> dict:
             "changes": changes}
 
 
+def _review_lines(handoff: dict) -> list[str]:
+    """What the run's model review left out; [] when it was complete or is not recorded."""
+    from harness import review_outcome
+    review = review_outcome.line(handoff.get("model_review"))
+    return [f"**{_md_escape(review)}**", ""] if review else []
+
+
 def run_state_line(handoff: dict | None) -> str:
     """What the newest run on a host did, when it is not a completed run that got
     answers: never ran, stopped after N of M phases, still open, or sent nothing. ""
@@ -418,7 +430,7 @@ def run_state_line(handoff: dict | None) -> str:
     sent, answered = handoff.get("requests_sent"), handoff.get("requests_answered")
     parts = []
     if not phases.get("run_completed") or status != "done":
-        how = {"cancelled": "was cancelled", "error": "ended with an error",
+        how = {"incomplete": "ended with its model review incomplete", "cancelled": "was cancelled", "error": "ended with an error",
                "running": "has not finished (it is running, or it was interrupted without a final record)",
                "done": "ended early"}.get(status, f"ended with status {_md_escape(status or 'unknown')}")
         parts.append(f"{how} before its first phase" if not begun
@@ -464,7 +476,7 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
         lines.append(f"Latest run `{_md_escape(handoff.get('run_id'))}`: status "
                      f"**{_md_escape(handoff.get('status'))}**, "
                      f"{'completed every phase' if phases.get('run_completed') else 'did not complete'}.")
-        lines.append("")
+        lines.extend(["", *_review_lines(handoff)])
         not_run = phases.get("not_run") or []
         if not_run:
             lines.append("**Phases not run:** " + ", ".join(

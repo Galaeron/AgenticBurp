@@ -295,6 +295,30 @@ def host_in_scope(url: str, allowed_hosts, *, active_mode: bool = False) -> bool
     return scope_matches(url, allowed_hosts, allow_unset=not active_mode)
 
 
+def refusal_reason(url: str, allowed_hosts) -> str:
+    """Why an active run on `url` is refused, for the person who typed it; "" when it is in
+    scope. Says what is different when an entry names the same host with another port."""
+    if host_in_scope(url, allowed_hosts, active_mode=True):
+        return ""
+    target = parse_scope_url(url)
+    if target is None:
+        return (f"{url!r} is not an http(s) URL with a valid host name, IP address (IPv6 in brackets) "
+                "and port, and without a user name")
+    if is_protected_host(target.host):
+        return f"host {target.host!r} is a government or military name; this harness never tests one"
+    entries = configured_entries(allowed_hosts)
+    if not entries:
+        return "server.allowed_hosts is empty: no host is in scope"
+    ports = sorted(e.port for e in map(parse_scope_entry, entries) if e is not None and e.host == target.host and e.port)
+    if ports:
+        named = ", ".join(str(p) for p in ports)
+        has = f"the URL's port is {target.port}" if target.explicit_port else "the URL names no port"
+        return f"server.allowed_hosts has {target.host!r} only on port {named}, written out in the URL; {has}"
+    problems = "".join(f"; {problem}" for problem in scope_problems(allowed_hosts))
+    return (f"host {target.host!r} is not in server.allowed_hosts "
+            f"({', '.join(sorted(str(e) for e in entries))}){problems}")
+
+
 def out_of_scope_reason(url: str, allowed_hosts) -> str:
     if is_protected_host(host_of(url)):
         return f"host {host_of(url)!r} is a government or military name; this harness never tests one"

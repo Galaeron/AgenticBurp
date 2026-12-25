@@ -11,10 +11,10 @@ from __future__ import annotations
 import asyncio
 import time as _time
 
-from harness import cache, chaining, coordinator, scope_discovery, store, telemetry
+from harness import cache, chaining, coordinator, review_outcome, scope_discovery, store, telemetry
 from harness.agents.base_agent import AgentReplySchemaError
 from harness.circuit_breaker import ollama_breaker_for
-from harness.models import AgentReport, AnalysisResponse
+from harness.models import AgentReport, AnalysisResponse, AnalysisReview
 from harness.orchestrator_detect_stages import (
     AnalyzeArgs,
     AnalyzeContext,
@@ -348,6 +348,9 @@ class DetectFindingsMixin(DetectHost):
             agent_errors=summ.errors + [
                 f"{row['phase']}: {row['error']}" for row in model_cost.errors_of(run_context)],
             model_cost=model_cost.result_of(run_context).get("model_cost", {}),
+            review=AnalysisReview(**review_outcome.of_analysis(
+                len(inf.model_reports), [str(r.raw_error) for r in summ.model_failures],
+                cost_limited=review_outcome.cost_limit_reached(run_context))),
             observation_context=ctx.observation_context,
         )
 

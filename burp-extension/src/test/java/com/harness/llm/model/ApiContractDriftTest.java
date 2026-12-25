@@ -48,6 +48,7 @@ class ApiContractDriftTest {
         SCHEMA_OF.put(AnalysisModels.TestPlan.class, "TestPlan");
         SCHEMA_OF.put(AnalysisModels.ValidationSubmission.class, "PlaneValidationSubmission");
         SCHEMA_OF.put(AnalysisModels.AnalysisResponse.class, "AnalysisResponse");
+        SCHEMA_OF.put(AnalysisModels.AnalysisReview.class, "AnalysisReview");
         SCHEMA_OF.put(AnalysisModels.UrlEstimateItem.class, "UrlEstimateItem");
         SCHEMA_OF.put(AnalysisModels.EstimateRequest.class, "EstimateRequest");
         SCHEMA_OF.put(AnalysisModels.EstimateResponse.class, "EstimateResponse");

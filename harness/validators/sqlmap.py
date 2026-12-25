@@ -15,7 +15,7 @@ from .routing import LabelRule
 from .base import TOOL_REPORTED, Validator, ValidationResult
 # These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
-from harness import guardrails
+from harness import guardrails, withheld_values
 from .sqlmap_policy import (
     ceiling_guardrail, create_endpoint_reason, DEFAULT_CREATE_ENDPOINT_MAX_REQUESTS, _ERROR_PROBE_SENDS, _light_note,
     LIGHT_TECHNIQUES, NO_SCAN_WRITE_METHODS, _TECHNIQUE_PROBE_CAPABILITY, _TOOL_CAPABILITY,
@@ -272,6 +272,11 @@ class SqlmapValidator(SqlmapProbes, Validator):
                                 only: list[tuple[str, str]] | None,
                                 light: dict) -> ValidationResult:
         """Gate, bounded preflight, launch limits, then one bounded sqlmap scan of the captured request."""
+        withheld = withheld_values.withheld_reason(exchange.url, exchange.request_headers, exchange.request_body)
+        if withheld:
+            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
+                                    summary=f"sqlmap not launched: {withheld}",
+                                    limitation=f"skipped: {withheld}; not a negative result")
         stop = self._request_step_gate(finding, exchange)
         if stop is None and exchange.method.upper() == "GET":
             stop, light["lead"] = await self._request_step_preflight(finding, exchange, only)

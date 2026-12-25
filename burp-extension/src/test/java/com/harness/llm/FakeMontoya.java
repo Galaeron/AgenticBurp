@@ -185,6 +185,29 @@ final class FakeMontoya {
         return h;
     }
 
+    /** Headers withAddedHeader silently loses, for a test of a probe that never gets on. */
+    static final java.util.Set<String> DROPPED_HEADERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** `request` at another origin, in scope while `inScope` says so (asked at every isInScope call). */
+    static HttpRequest at(String origin, java.util.function.BooleanSupplier inScope, HttpRequest request) {
+        return proxy(HttpRequest.class, (m, a) -> {
+            if (m.equals("url")) return origin + request.path();
+            if (m.equals("isInScope")) return inScope.getAsBoolean();
+            try {
+                for (var method : HttpRequest.class.getMethods()) {
+                    if (method.getName().equals(m) && method.getParameterCount() == a.length
+                            && (a.length == 0 || method.getParameterTypes()[0].isInstance(a[0]))) {
+                        Object out = method.invoke(request, a);
+                        return out instanceof HttpRequest copy ? at(origin, inScope, copy) : out;
+                    }
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new UnsupportedOperationException("HttpRequest." + m, e);
+            }
+            throw new UnsupportedOperationException("HttpRequest." + m);
+        });
+    }
+
     static HttpRequest request(String method, String path, String body, Map<String, String> headers) {
         return request(method, path, body, headers, Map.of());
     }
@@ -217,7 +240,14 @@ final class FakeMontoya {
                 nh.keySet().removeIf(k -> k.equalsIgnoreCase((String) a[0]));
                 yield request(method, path, body, nh, p);
             }
-            case "withUpdatedHeader", "withAddedHeader" -> {
+            case "withUpdatedHeader" -> {
+                // Updates a header the request has; a missing one is not added.
+                Map<String, String> nh = new LinkedHashMap<>(h);
+                nh.replaceAll((k, v) -> k.equalsIgnoreCase((String) a[0]) ? (String) a[1] : v);
+                yield request(method, path, body, nh, p);
+            }
+            case "withAddedHeader" -> {
+                if (DROPPED_HEADERS.contains((String) a[0])) yield request(method, path, body, h, p);
                 Map<String, String> nh = new LinkedHashMap<>(h);
                 nh.keySet().removeIf(k -> k.equalsIgnoreCase((String) a[0]));
                 nh.put((String) a[0], (String) a[1]);
@@ -296,6 +326,12 @@ final class FakeMontoya {
     /** As executeUnder(), with the harness's answer to the submission given by `submitter`. */
     static Run executeUnder(Dispatcher dispatcher, Submitter submitter, String capability, HttpRequest request,
                             Reply capturedReply, Function<HttpRequest, Reply> responder) throws Exception {
+        return executeWithPool(List.of(), dispatcher, submitter, capability, request, capturedReply, responder);
+    }
+
+    /** As executeUnder(), with `pool` already captured: the exchanges an arm can pick from. */
+    static Run executeWithPool(List<HttpRequestResponse> pool, Dispatcher dispatcher, Submitter submitter, String capability,
+                               HttpRequest request, Reply capturedReply, Function<HttpRequest, Reply> responder) throws Exception {
         List<HttpRequest> sent = new CopyOnWriteArrayList<>();
         List<ValidationSubmission> submissions = new CopyOnWriteArrayList<>();
         List<ObservationSubmission> observations = new CopyOnWriteArrayList<>();
@@ -335,6 +371,8 @@ final class FakeMontoya {
         plan.capability = capability;
         plan.execution_plane = "burp";
         plan.source_exchange_hash = ValidationExecutor.exchangeFingerprint(source);
+        for (HttpRequestResponse captured : pool) executor.registerExchange(captured);
+        if (!pool.isEmpty()) executor.setPicker((message, title, labels) -> 0);
         executor.registerSources(source, List.of(plan));
 
         CountDownLatch done = new CountDownLatch(1);

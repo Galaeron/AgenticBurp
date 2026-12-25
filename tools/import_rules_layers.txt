@@ -77,6 +77,7 @@ harness.route_templates
 harness.run_observations
 harness.scope_lock
 harness.security
+harness.withheld_values
 harness.source_identity
 harness.task_graph
 harness.telemetry
@@ -253,11 +254,13 @@ harness.leads
 harness.objective_completion
 harness.orchestrator*
 harness.pattern_memory
+harness.retest_session
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
 harness.report_negatives
 harness.report_sections
+harness.review_outcome
 harness.run_handoff
 harness.run_manifest
 harness.traffic_marker_check

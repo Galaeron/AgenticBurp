@@ -439,6 +439,17 @@ concurrency:
   max_parallel_agents: 3        # watch `ollama ps` / VRAM under load
 ```
 
+**Retesting a known issue.** `python -m harness.issue_retest --target URL --issue ID` runs the
+issue's validator again on its recorded request. Stored requests hold no credentials, so give
+the live session of the user the issue was found as with `--session-headers FILE` (one
+`Name: value` per line). A field that no session has a value for is named in the answer,
+which is then "could not test", never "fixed". When the issue needed a session, one request
+first checks that the session still works (`session_check` and `session_check_requests` in the
+answer): a refused session or a login page gives "could not test: the session no longer works".
+Set `transport.session_probe.path` to a page only a logged-in user gets. Without it the recorded
+address itself is read, and a 403 there, or a recorded write, cannot tell a fixed issue from an
+ended session: the answer is then "could not test" too.
+
 The Burp extension waits up to 1800 s for one analysis (raised from 600 s so a
 slow serial dispatch does not time out mid-run); change it in the panel's "Analysis
 timeout (s)" field. It sends each analysis as a job (`POST /analyze/jobs`) and polls
@@ -659,7 +670,14 @@ tab only), and use:
   `runs.output_dir` (the newest 300 files, including runs of earlier server
   processes), with status, target, profile, start and end time, duration,
   requests and counts (finding records, unproven records, confirmed issues as
-  the run recorded them). Filter by text and status. Open one for its summary
+  the run recorded them). `done` is green only when the model review took place, and amber
+  when only a limit you set ended it ("reviewed 200 of 412: the limit
+  engagement.capture_review_limit was reached"); a run
+  that is `incomplete` or `error` says how many exchanges or agents were not reviewed and
+  why, and its count of findings is marked. When the server stops answering, a banner
+  gives the time of the last answer and running runs read "was running at"; after a
+  restart the list shows the stored state, with **resumable** where a run can be
+  continued. Filter by text and status. Open one for its summary
   and phases, **Findings** (each record's CONFIRMED / SUSPECTED / LEAD state
   and proof status exactly as the findings API gives them, with counts),
   **Coverage**, **Reports**, **Events** (the run's full event log, redacted;
@@ -671,7 +689,8 @@ tab only), and use:
   write-ups, the run's findings and result JSON, and the run's own manifest,
   handoff and target change log. The report, SARIF, leads and write-ups cover
   every stored finding on the host, not only that run. There is no HTML report.
-- **New run**: an in-scope host (`server.allowed_hosts`), budget (nodes, steps,
+- **New run**: an entry of `server.allowed_hosts` (a host, `host:port`, or IPv6, in
+  brackets when it has a port) and the base URL it fills in, budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
   that request only), declarations, resume and seed exchanges. Active discovery
   starts **off** here (the API's own default is on). **Operating profile**:

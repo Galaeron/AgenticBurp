@@ -18,6 +18,7 @@ from harness import run_context as _run_context_mod
 from harness import (
     global_throttle,
     objective_completion as _objective_completion_mod,
+    review_outcome,
     run_queue,
     scope_discovery,
 )
@@ -405,11 +406,12 @@ class ChainWorklistMixin:
             if review_seconds > 0:
                 review_seconds = max(0.0, review_seconds - idle_review.busy_seconds)
         # One review time budget covers this pass and every chain round's pass.
-        deadline = (time.monotonic() + review_seconds
-                    if self.capture_review_seconds > 0 else None)
+        deadline = review_seconds_end = (time.monotonic() + review_seconds
+                                         if self.capture_review_seconds > 0 else None)
         if disc._investigation_deadline is not None:
             deadline = min(deadline or disc._investigation_deadline, disc._investigation_deadline)
         review_budget = deadline
+        own_deadline = deadline is not None and deadline == review_seconds_end
         # phase_slices: review gets its share of what is left, so the chain rounds
         # after it are not starved; an explicit capture_review_seconds still binds.
         deadline = disc._queue.deadline_for("capture_review", deadline)
@@ -422,8 +424,10 @@ class ChainWorklistMixin:
                 and (review_budget is None or deadline < review_budget)
                 and run_queue.review_overlap_enabled(self.config)
                 and run_queue.review_uses_model(self)):
+            review_outcome.name_deadline(args.run_context, own=own_deadline)
             return deadline, await self._worklist_review_overlap(
                 args, disc, legs, deadline, review_budget, main_limit, review_groups)
+        review_outcome.name_deadline(args.run_context, own=own_deadline and deadline == review_budget)
         await review_captured_exchanges(
             self, disc.state, legs._all_captured, run_context=args.run_context,
             seen=disc._reviewed_captures, errors=disc._errors, stats=disc._review_stats,
