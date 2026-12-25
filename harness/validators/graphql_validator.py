@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from harness import global_throttle
+from harness import global_throttle, security
 from harness.control_outcome import INCONCLUSIVE, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from harness.path_keys import GRAPHQL_PATH
@@ -293,8 +293,13 @@ class GraphqlValidator(Validator):
                               exchange.request_body or "",
                               *map(str, (session.headers if session else {}).values())])
 
+        # What the leg sends carries no credential: no session, no credential header, no login in
+        # the address, no session id in the path. The captured query and body are not sent.
+        anonymous = (session_ref is None and not any(security.is_credential_header(name) for name in headers)
+                     and "@" not in parts.netloc and ";" not in parts.path)
+
         def judge(root, value, names):
-            return gc.judge(root, value, names, carried)
+            return gc.judge(root, value, names, carried, anonymous=anonymous)
 
         control = await ask("{__typename}", "GET")
         method, answer = "GET", await ask(INTROSPECTION, "GET")

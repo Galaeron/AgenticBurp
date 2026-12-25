@@ -100,10 +100,13 @@ class Judged:
     notes: list[str] = field(default_factory=list)      # "passwordHash: <rule>"; never a value
 
 
-def judge(root: str, value: Any, names: tuple[str, ...], carried: Container[str] = ()) -> Judged:
+def judge(root: str, value: Any, names: tuple[str, ...], carried: Container[str] = (), *,
+          anonymous: bool = False) -> Judged:
     """Read the credential fields `names` in what the root field `root` returned. A token counts
     only in a list that holds two different ones, so at least one belongs to someone else; a
-    single object is never shown to be another account's."""
+    single object is never shown to be another account's. A list under a root field about the
+    caller may be one account's own tokens, unless the request was `anonymous`: then the caller
+    has no account to own them."""
     found, records = Judged(), list(_records(value))
     for name in names:
         filled = [r[name] for r in records if isinstance(r.get(name), str) and r[name].strip()]
@@ -116,7 +119,8 @@ def judge(root: str, value: Any, names: tuple[str, ...], carried: Container[str]
             rule = SAME_WORD
         elif all(v in carried for v in real):
             rule = CARRIED
-        elif _TOKEN.search(name) and (len(set(real)) < 2 or _about_caller(root)):
+        elif _TOKEN.search(name) and (
+                len(set(real)) < 2 or (_about_caller(root) and not anonymous)):
             rule = OWN_TOKEN
         else:
             found.proved.add(name)

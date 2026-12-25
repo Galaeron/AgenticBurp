@@ -83,7 +83,8 @@ class SuggestionLegTests(unittest.TestCase):
         quick.start()
         self.addCleanup(quick.stop)
 
-    def run_leg(self, target, *, on=True, sends=30, mutating=False, ceiling=None, label="graphql", headers=None):
+    def run_leg(self, target, *, on=True, sends=30, mutating=False, ceiling=None, label="graphql", headers=None,
+                login=""):
         gate = {"active_enabled": True, "allow_mutating_replay": mutating}
         if ceiling is not None:
             gate["mutating_ceiling_by_check"] = {"graphql": ceiling}
@@ -97,7 +98,8 @@ class SuggestionLegTests(unittest.TestCase):
                                    evidence="e", suggested_test="t", basis="derived", finding_id="f")
             self.leg = GraphqlValidator(run_context=self.ctx, suggestions=on, max_suggestion_sends=sends)
             result = asyncio.run(self.leg.validate(
-                self.finding, HttpExchange(url=target.base + "/graphql", method="GET", request_headers=headers or {})))
+                self.finding, HttpExchange(
+                    url=target.base.replace("//", "//" + login) + "/graphql", method="GET", request_headers=headers or {})))
         for query in queries(target):
             self.assertTrue(document_is_query_only(query)[0], query)
         return result
@@ -141,7 +143,7 @@ class SuggestionLegTests(unittest.TestCase):
             return {"Query": {root: ("User", list(records))}, "User": {"name": "x", "token": None, "password": None}}
         mine, other = {"token": "tok-ann-81b2"}, {"token": "tok-bob-77c3"}
         cases = ((schema("users", mine, other), True), (schema("me", mine), False), (schema("viewer", mine), False),
-                 (schema("users", mine), False), (schema("sessions", mine, other), False),
+                 (schema("users", mine), False),
                  (schema("me", {"password": "hunter2"}), True))
         for types_, proved in cases:
             for on, make in ((True, app), (False, open_app)):
@@ -150,6 +152,24 @@ class SuggestionLegTests(unittest.TestCase):
                     self.assertEqual("high" if proved else "" if on else "low", result.severity, result.summary)
                     self.assertEqual(not proved, gc.OWN_TOKEN in result.evidence, result.evidence)
                     self.assertNotIn("tok-", result.summary + result.evidence)
+
+    def test_an_anonymous_caller_owns_no_list_of_sessions(self):
+        def schema(*tokens):
+            return {"Query": {"sessions": ("Session", [{"token": t} for t in tokens])}, "Session": {"token": None}}
+        both = ("tok-ann-81b2", "tok-bob-77c3")
+        cases = (("no credential", both, None, True), ("a cookie", both, {"Cookie": "sid=1f2e"}, False),
+                 ("a key header", both, {"X-Api-Key": "k-1f2e"}, False),
+                 ("one guest token", both[:1], None, False))
+        for name, tokens, headers, proved in cases:
+            for on, make in ((True, app), (False, open_app)):
+                with self.subTest(name, suggestions=on):
+                    result = self.run_leg(make(schema(*tokens)), on=on, headers=headers)
+                    self.assertEqual("high" if proved else "" if on else "low", result.severity, result.summary)
+                    self.assertEqual(not proved, gc.OWN_TOKEN in result.evidence, result.evidence)
+        # A login in the address is refused by the run's transport before anything is sent.
+        target = app(schema(*both))
+        self.assertFalse(self.run_leg(target, login="ann:pw@").confirmed)
+        self.assertEqual([], target.sent)
 
     def test_a_value_the_request_carried_is_no_proof(self):
         headers = {"Authorization": "Bearer hunter2-of-ann"}

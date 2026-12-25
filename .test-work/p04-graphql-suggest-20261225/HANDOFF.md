@@ -40,7 +40,8 @@ queries when those are refused together. A POST counts toward the leg's write ce
   masked wholly or partly, bracketed, a word such as "hidden", the field's own name, or one plain word in every record.
   The evidence names the field and the rule, never the value.
 - A token or API key counts only in a list with two different ones, and not from a root field about the caller (`me`,
-  `viewer`, `sessions`, `myTokens`). A single object is never shown to be another account's, so it stays an observation.
+  `viewer`, `sessions`, `myTokens`) unless the request sent carries no credential at all: then the caller has no account
+  to own them. A single object is never shown to be another account's, so it stays an observation.
   Bare `token`, `apiKey` and `resetToken` follow this rule; passwords, hashes, `secret`, client and OTP secrets and
   private keys count in any object. A value the request carried (header, address, body, Basic login) never counts.
 - 401, 403, 429, 5xx or a login error as the deciding introspection answer is `inconclusive`, not `not_confirmed`. When GET
