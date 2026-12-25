@@ -108,6 +108,24 @@ class ClientTrustTests(_CallerCase, unittest.TestCase):
                 self.assert_not_confirmed(resp, "client_trust")
                 self.assertEqual(posts, [])
 
+    def test_a_price_that_is_named_but_not_accepted_does_not_confirm(self):
+        def money(cents):
+            return f"${cents // 100}.{cents % 100:02d}"
+        pages = {"a refusal": lambda c: f"<p>We cannot sell this for {money(c)}.</p>",
+                 "an unchanged total": lambda c: f"<p>Sie boten {money(c)}</p><p>Summe {money(1999)}</p>",
+                 "an echo of a new kind": lambda c: f"<p>Preis {money(c)} stimmt nicht</p>"}
+        for label, page in pages.items():
+            with self.subTest(label):
+                def handler(method, path, headers, sent, _page=page):
+                    cents = int(json.loads(sent)["price"]) if method == "POST" else 1999
+                    return 200, {}, _page(cents) if cents != 1999 else "<p>Warenkorb</p>"
+                app = LoopbackApp(handler)
+                app.__enter__()
+                self.addCleanup(app.__exit__)
+                resp = self.analyze(app, "/cart/add", "business_logic", keep=("client_trust",), method="POST",
+                                    body='{"price": 1999}', settings={"allow_mutating_replay": True})
+                self.assert_not_confirmed(resp, "client_trust")
+
     def test_a_server_priced_cart_does_not_confirm(self):
         resp, _posts = self.run_case('{"item": 1, "price": 500}', trusts=False)
         self.assert_not_confirmed(resp, "client_trust")

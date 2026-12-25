@@ -57,6 +57,7 @@ from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from harness.access_shown import refusal
 from .readiness import Refusal, needs_writes
 from .injection_targets import replay_headers
 from . import effects as fx
@@ -107,6 +108,29 @@ def _smaller_amount(original: str, shown: str) -> int:
 
 def _shows_amount(text: str, amount: str) -> bool:
     return re.search(rf"(?<![\d.,]){re.escape(amount)}(?!\d|[.,]\d)", text or "") is not None
+
+
+_TURNED_DOWN = re.compile(
+    r"\b(?:cannot|can't|can not|could not|couldn't|unable|not (?:valid|allowed|accepted|possible|available|correct)|"
+    r"invalid|incorrect|wrong|reject\w*|refus\w*|declin\w*|denied|mismatch|does not match|error|failed)\b", re.I)
+
+
+def _not_accepted(body: str, amount: str, case: "_ValueCase", *, own_answer: bool) -> str:
+    """Why a page that shows the smaller amount does not show that it was accepted, or "":
+    the amount stands in a refusal, or the captured amount is still shown beside it, or
+    the write's own answer names it where the captured answer named no amount."""
+    original = _formats(_numeric(case.original) or 0)[0]
+    for piece in re.split(r"<[^>]+>|\n", body or ""):
+        if _shows_amount(piece, amount) and _TURNED_DOWN.search(piece):
+            return "the page names it in a refusal"
+    if refusal(200, body or ""):
+        return "the page is a refusal"
+    if _shows_amount(body, original):
+        return f"the captured amount ${original} is still shown beside it"
+    captured = case.exchange.response_body or ""
+    if own_answer and captured and not _shows_amount(captured, original):
+        return "only the answer to the write repeats it, where the captured answer showed no amount"
+    return ""
 
 
 def exchange_path(exchange: HttpExchange) -> str:
@@ -600,6 +624,7 @@ class ClientTrustValidator(Validator):
         """Confirmed when a page shows the sentinel amount and did not before the write."""
         vkey, sentinel, wanted, pages, refused, errors = (
             case.vkey, case.sentinel, case.wanted, case.pages, case.refused, case.errors)
+        errors_seen = ""
         for where, body in zip(case.read_from, pages):
             if _shows_amount(body, wanted[0]):  # the $DDD.CC rendering of the sentinel
                 if where and where not in case.before:
@@ -607,6 +632,9 @@ class ClientTrustValidator(Validator):
                     continue
                 if _shows_amount(case.before.get(where) or case.exchange.response_body or "", wanted[0]):
                     continue   # it was there before the write
+                if why := _not_accepted(body, wanted[0], case, own_answer=not where):
+                    errors_seen = why
+                    continue
                 page = (f"{where}, which did not show it before the write," if where
                         else "the answer to that write")
                 return ValidationResult(
@@ -619,6 +647,11 @@ class ClientTrustValidator(Validator):
                               f"sent to {exchange_path(case.exchange)}, and no other write: if that "
                               f"request itself places an order or a payment, one was made for the smaller "
                               f"amount. It was not undone."))
+        if errors_seen:
+            return ValidationResult(
+                self.name, "not_confirmed", "business_logic", confidence=0.0,
+                summary=f"The tampered {vkey} was named but not accepted: {errors_seen}.",
+                evidence=f"Set {vkey}={sentinel}; ${wanted[0]} was shown, and {errors_seen}.")
         answered = len(pages) - 1
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
