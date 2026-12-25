@@ -45,6 +45,8 @@ dispatcher), `testing_fixtures/payload_answers.py`.
 - `test_validators`: a scan that sent nothing is inconclusive.
 - Not asked separately: `test_smuggling_wire` switches `raw_wire` on, and its request count went from 4 to 6 (the
   control). `test_safety_gate` lists `request_inputs.py` as reviewed: it only reads the method.
+  `test_agent_routing_caller` lets its fake sqlmap print the real negative verdict, and `test_writeups` keeps the 403 for
+  strangers; no assertion changed in either.
 
 ## New tests
 
@@ -69,7 +71,27 @@ hold the digits 429.
 
 ## Checks
 
-The full suite is running on the merge with `a81795de`; its exit code and counts follow in the next commit.
+Linux, Python 3.13.18, Chromium present, 4 CPUs, on the merge with `a81795de` (`1079598`):
+- `python -m harness.suite smoke`: exit 0, 302 tests.
+- `python -m harness.suite full`: **exit 1**. Unit tier 654 modules, 10,115 tests, 12 skipped, 5 modules failed,
+  1,115 s; native 38 passed; evaluation 453 (18 skipped) and 60 passed.
+  - `test_clean_twin_flows`, page `voucher`: open here. It fails the same way without this batch's changes; the
+    coordinating session has the change for it on the combined tree.
+  - `test_sqlmap_steps`, `test_agent_routing_caller`, `test_writeups`: caused by this batch, fixed after the run.
+  - `test_cancel_lost`: failed with an unlocked anyio 4.16.0, with and without this batch; passes with the locked
+    4.14.2.
+- After the fixes: those four modules and five more SQL and structure modules pass, each in its own process. The full
+  suite was not run again.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, the settings stub and the API contract: no findings. Locally `mypy`
+  stops on `read_bodies.py:50` (a comment that begins with `# type:`, there before this batch); it was run with
+  that one comment reworded in a copy.
+- New safe pages `2fa` and `profile-email`: 6 runs each, two at a time, nothing confirmed.
+- 34 conditions removed one at a time: 33 fail a test. The other, the refusal check on the identity's own page, is
+  covered by a second guard (`access_shown`) that refuses the same answers.
+- The `*` handling was tried against sqlmap 1.10.12 on a loopback page: without it the named parameter got no
+  request, with it all of them.
+
+Not tested: Windows, a live target, a real model, HTTP/2 over TLS.
 
 ## Proposed CHANGELOG lines (Unreleased, Fixed)
 

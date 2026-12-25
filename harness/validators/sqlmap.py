@@ -259,6 +259,9 @@ class SqlmapValidator(SqlmapProbes, Validator):
                                         limitation=f"skipped: {why}; not a negative result")
             only = [("query", q) for q in queries]
         result = await self._validate_request(finding, exchange, only, light)
+        # The preflight saw a true and a false predicate differ: sqlmap's miss does not undo it.
+        lead = light.get("lead")
+        result = lead if lead is not None and result.status == "not_confirmed" else result
         if only and result is not None:
             # Every send below targets `only` (-p and the probes' only_params).
             from .injection_targets import tested_inputs
@@ -269,18 +272,11 @@ class SqlmapValidator(SqlmapProbes, Validator):
                                 only: list[tuple[str, str]] | None,
                                 light: dict) -> ValidationResult:
         """Gate, bounded preflight, launch limits, then one bounded sqlmap scan of the captured request."""
-        stop, lead = self._request_step_gate(finding, exchange), None
+        stop = self._request_step_gate(finding, exchange)
         if stop is None and exchange.method.upper() == "GET":
-            stop, lead = await self._request_step_preflight(finding, exchange, only)
+            stop, light["lead"] = await self._request_step_preflight(finding, exchange, only)
         if stop is not None:
             return stop
-        result = await self._request_step_scan(finding, exchange, only, light)
-        # The preflight saw a true and a false predicate differ: sqlmap's miss does not undo it.
-        return lead if lead is not None and result.status == "not_confirmed" else result
-
-    async def _request_step_scan(self, finding: Finding, exchange: HttpExchange,
-                                 only: list[tuple[str, str]] | None, light: dict) -> ValidationResult:
-        """The launch limits, then one bounded sqlmap scan."""
         limits = self._request_step_limits(finding, exchange)
         if isinstance(limits, ValidationResult):
             return limits
