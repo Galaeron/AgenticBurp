@@ -111,10 +111,11 @@ class ClientTrustTests(_CallerCase, unittest.TestCase):
     def test_a_price_that_is_named_but_not_accepted_does_not_confirm(self):
         def money(cents):
             return f"${cents // 100}.{cents % 100:02d}"
-        pages = {"a refusal": lambda c: f"<p>We cannot sell this for {money(c)}.</p>",
-                 "an unchanged total": lambda c: f"<p>Sie boten {money(c)}</p><p>Summe {money(1999)}</p>",
-                 "an echo of a new kind": lambda c: f"<p>Preis {money(c)} stimmt nicht</p>"}
-        for label, page in pages.items():
+        pages = {"a refusal": (lambda c: f"<p>We cannot sell this for {money(c)}.</p>", "not_confirmed"),
+                 "an unchanged total": (lambda c: f"<p>Sie boten {money(c)}</p><p>Summe {money(1999)}</p>",
+                                        "inconclusive"),
+                 "an echo of a new kind": (lambda c: f"<p>Preis {money(c)} stimmt nicht</p>", "inconclusive")}
+        for label, (page, status) in pages.items():
             with self.subTest(label):
                 def handler(method, path, headers, sent, _page=page):
                     cents = int(json.loads(sent)["price"]) if method == "POST" else 1999
@@ -124,7 +125,45 @@ class ClientTrustTests(_CallerCase, unittest.TestCase):
                 self.addCleanup(app.__exit__)
                 resp = self.analyze(app, "/cart/add", "business_logic", keep=("client_trust",), method="POST",
                                     body='{"price": 1999}', settings={"allow_mutating_replay": True})
-                self.assert_not_confirmed(resp, "client_trust")
+                said = self.assert_not_confirmed(resp, "client_trust")
+                self.assertEqual({s[0] for s in said}, {status}, said)
+                manual = [v.manual_verification for v in resp.validation_reports if v.validator == "client_trust"]
+                self.assertEqual(all(manual), status == "inconclusive")
+
+    def test_a_smaller_amount_beside_the_captured_one(self):
+        """A later page that shows both amounts: the one it names as due decides."""
+        cases = {
+            ("list price kept, the client's price is due", "confirmed"):
+                lambda new: f"<p>List price $19.99</p><p>You pay: <b>{new}</b></p>",
+            ("a line price beside the smaller total", "confirmed"):
+                lambda new: f"<td>Lamp $19.99</td><td>Order total</td><td>{new}</td>",
+            ("JSON total", "confirmed"): lambda new: f'{{"list": "$19.99", "amount_due": "{new}"}}',
+            ("the offer is noted, the total stands", "inconclusive"):
+                lambda new: f"<p>Your offer: {new}</p><p>Cart total: $19.99</p>",
+            ("savings are no total", "inconclusive"):
+                lambda new: f"<p>Total savings: {new}</p><p>You pay: $19.99</p>",
+            ("neither is named", "inconclusive"): lambda new: f"<p>Lamp $19.99 {new}</p>",
+            ("a refusal beside a total", "not_confirmed"):
+                lambda new: f"<p>Invalid price {new}</p><p>Cart total: $19.99</p>",
+        }
+        for (label, status), page in cases.items():
+            with self.subTest(label):
+                state = {"cents": 1999}
+
+                def handler(method, path, headers, sent, _state=state, _page=page):
+                    if method == "POST":
+                        _state["cents"] = int(json.loads(sent)["price"])
+                        return 200, {}, "added"
+                    if path != "/cart" or _state["cents"] == 1999:
+                        return 200, {}, "<p>Cart total: $19.99</p>"
+                    return 200, {}, _page(f"${_state['cents'] // 100}.{_state['cents'] % 100:02d}")
+                app = LoopbackApp(handler)
+                app.__enter__()
+                self.addCleanup(app.__exit__)
+                resp = self.analyze(app, "/cart/add", "business_logic", keep=("client_trust",), method="POST",
+                                    body='{"price": 1999}', settings={"allow_mutating_replay": True})
+                _leg, _finding, said = self.outcome(resp, "client_trust")
+                self.assertEqual({s[0] for s in said}, {status}, said)
 
     def test_a_server_priced_cart_does_not_confirm(self):
         resp, _posts = self.run_case('{"item": 1, "price": 500}', trusts=False)

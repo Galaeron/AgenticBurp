@@ -139,16 +139,25 @@ _PAIRS = {
                      ("business_logic", "price_manipulation", "Business Logic Flaw")),
     "filter_bypass": (("2fa_bypass", "saml_signature_bypass", "captcha_bypass", "web_cache_poisoning"),
                       ("path_traversal", "filter_bypass")),
-    "listing_exposure": (("missing_headers", "error_handling", "file_upload"),
+    "listing_exposure": (("missing_headers", "error_handling", "file_upload", "stack trace", "poison_null_byte",
+                          "exposed_metrics_endpoint", "recon"),
                          ("info_disclosure", "directory_listing")),
-    "metrics_exposure": (("missing_headers", "error_handling", "broken_authentication"),
+    "metrics_exposure": (("missing_headers", "error_handling", "broken_authentication", "stack trace",
+                          "poison_null_byte", "exposed_directory_listing", "recon"),
                          ("metrics_exposure", "exposed_metrics_endpoint")),
-    "oauth": (("saml_signature_bypass",), ("oauth",)),
+    "sensitive_file": (("missing_headers", "error_handling", "stack trace", "poison_null_byte", "file_upload",
+                        "exposed_directory_listing", "exposed_metrics_endpoint", "recon"),
+                       ("info_disclosure", "sensitive_file_exposure")),
+    "oauth": (("saml_signature_bypass", "account_identity_confusion"), ("oauth",)),
+    "sequence": (("excessive data exposure",), ("mass_assignment", "api_security")),
+    "graphql": (("graphql_idor",), ("graphql",)),
+    "stored_xss": (("dom_xss",), ("stored_xss", "xss")),
+    "browser_xss": (("stored_xss",), ("xss",)),
     "api_security": (("verb_tamper",), ("api_security", "mass_assignment")),
-    "nosql": (("prototype_pollution",), ("nosql", "NoSQL Injection")),
+    "nosql": (("prototype_pollution", "query_language_injection"), ("nosql", "NoSQL Injection")),
     "challenge_echo": (("price_manipulation", "2fa_bypass"), ("captcha_bypass", "challenge_echo")),
     "business_flow": (("price_manipulation", "captcha_bypass"), ("mfa_disable_stepup", "coupon_misuse")),
-    "write_integrity": (("mfa_disable_stepup", "price_manipulation"), ("business_rule_tamper",)),
+    "write_integrity": (("mfa_disable_stepup", "price_manipulation", "captcha_bypass", "challenge_echo"), ("business_rule_tamper",)),
     "auth_sequence": (("captcha_bypass", "saml_signature_bypass"), ("2fa_bypass", "username_enumeration")),
 }
 
@@ -187,6 +196,16 @@ class MechanismPairTests(unittest.TestCase):
                 with self.subTest(leg=name, label=label, own=True):
                     # The other two routes also ask some legs for the response evidence they read.
                     self.assertTrue(self._routes(name, label)["engagement"])
+
+    def test_a_leg_with_several_checks_proves_the_one_that_confirmed(self):
+        from harness.validators.base import ValidationResult, binds_routed_class, proves_finding_class
+        leg = self.legs["api_security"]
+        limit = ValidationResult(leg.name, "confirmed", "x", mechanism_classes=("unbounded resource consumption",))
+        for label, proven in (("mass_assignment", False), ("excessive data exposure", False),
+                              ("unbounded resource consumption", True), ("api_security", True)):
+            with self.subTest(label):
+                self.assertEqual(proves_finding_class(leg, limit, _finding(label), None), proven)
+                self.assertEqual(binds_routed_class(leg, limit, _finding(label), None), proven)
 
     def test_every_declared_label_is_a_class_or_listed(self):
         from harness.categories import finding_class, is_known_class

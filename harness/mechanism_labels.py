@@ -15,6 +15,7 @@ from __future__ import annotations
 from harness.categories import _lead_split, _normalize, fold_label
 
 MECHANISM_LABELS = frozenset("""
+    mass_assignment excessive_data_exposure unbounded_resource_consumption stored_xss
     2fa_bypass 2fa_disable 2fa_disable_without_password account_enumeration account_lockout
     account_takeover_via_email_normalization algorithm_confusion anti_automation_bypass author_spoofing
     authorship_forgery authz_reads authz_reads_expansion authz_reads_owner_filters backup_file_exposure

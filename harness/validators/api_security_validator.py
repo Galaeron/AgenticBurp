@@ -103,6 +103,10 @@ class ApiSecurityTestResult:
         }
 
 
+# What a vulnerable probe proves.
+_PROVES = {"Mass Assignment Probe": "mass_assignment", "Unbounded Limit Probe": "unbounded resource consumption"}
+
+
 def _incomplete(test_name: str, kind: str, detail: str, guardrail=None) -> ApiSecurityTestResult:
     return ApiSecurityTestResult(test_name, False, "low", detail, "", checked=False, incomplete=kind,
                                  guardrail=guardrail)
@@ -249,6 +253,7 @@ class ApiSecurityValidator(Validator):
     name = "api_security_validator"
     finding_classes = {"api_security", "api security", "mass assignment", "mass_assignment",
                         "excessive data exposure", "unbounded resource consumption"}
+    results_name_mechanism = True
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
@@ -321,6 +326,8 @@ class ApiSecurityValidator(Validator):
         res = await seq.validate_from_read(exchange)
         res.validator = self.get_name()
         res.finding_class = finding.vulnerability_class
+        if res.confirmed:
+            res.mechanism_classes = ("mass_assignment",)
         return res
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
@@ -414,6 +421,7 @@ class ApiSecurityValidator(Validator):
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
                 guardrail=held.to_dict() if held else None,
+                mechanism_classes=tuple(dict.fromkeys(_PROVES[t.test_name] for t in vulnerable_tests)),
             )
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"API security validation error: {e}")
