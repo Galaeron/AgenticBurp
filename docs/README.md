@@ -4,6 +4,8 @@
 |---|---|
 | Start a coding task | [AGENTS.md](../AGENTS.md), then [CURRENT_STATE.md](../CURRENT_STATE.md) |
 | Install/use the copilot | [README.md](../README.md) |
+| Pipelines, agents, validators and profiles in detail | [HOW_IT_WORKS.md](HOW_IT_WORKS.md) |
+| Every HTTP route and refusal code | [API.md](API.md) |
 | Run it safely (first run, scope, speed, data handling, benchmark) | [USER_MANUAL.md](USER_MANUAL.md) |
 | Known issues, gaps and roadmap (read before trusting results) | [LIMITATIONS.md](LIMITATIONS.md) |
 | Declare protected routes for missing-auth confirmation | [PROTECTED_ROUTES.md](PROTECTED_ROUTES.md) |

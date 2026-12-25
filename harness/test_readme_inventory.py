@@ -1,5 +1,5 @@
-"""The README and LIMITATIONS carry no hard inventory counts, and the inventory they do list
-(the agent families) is the one the code defines.
+"""The README, API, HOW_IT_WORKS and LIMITATIONS pages carry no hard inventory counts, and the
+inventory HOW_IT_WORKS does list (the agent families) is the one the code defines.
 
 The audit found the README's counts wrong in every row (routes "about 50" vs 65, agents 36 vs 37,
 validators 35 vs 44). The fix removes the counts instead of generating them, so the guard is a
@@ -14,7 +14,7 @@ from pathlib import Path
 from harness import agent_families
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ("README.md", "docs/LIMITATIONS.md")
+DOCS = ("README.md", "docs/API.md", "docs/HOW_IT_WORKS.md", "docs/LIMITATIONS.md")
 
 _NUMBER_WORDS = r"(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 _NOUNS = r"(?:agents?|validators?|endpoints?|routes?|tests?|test modules?|modules?|mixins?|families)"
@@ -57,7 +57,7 @@ PRE_FIX_LINES = (
 
 
 def readme_family_table(text: str) -> dict[str, list[str]]:
-    """`| family | a, b, c |` rows under the README's family routing paragraph."""
+    """`| family | a, b, c |` rows under the family routing paragraph of docs/HOW_IT_WORKS.md."""
     start = text.index("| Family | Members |")
     families = {}
     for line in text[start:].splitlines()[2:]:
@@ -90,11 +90,11 @@ class InventoryCountTests(unittest.TestCase):
 
 class FamilyTableTests(unittest.TestCase):
     def test_the_readme_family_table_is_the_one_the_code_defines(self):
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs/HOW_IT_WORKS.md").read_text(encoding="utf-8")
         self.assertEqual(readme_family_table(text), agent_families.DEFAULT_FAMILIES)
 
     def test_the_guard_notices_a_member_the_code_does_not_group(self):
-        text = (ROOT / "README.md").read_text(encoding="utf-8").replace("sqli, nosql,", "sqli,", 1)
+        text = (ROOT / "docs/HOW_IT_WORKS.md").read_text(encoding="utf-8").replace("sqli, nosql,", "sqli,", 1)
         self.assertNotEqual(readme_family_table(text), agent_families.DEFAULT_FAMILIES)
 
 

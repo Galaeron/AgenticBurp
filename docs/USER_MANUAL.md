@@ -362,7 +362,11 @@ secrets and PII in captured traffic; it does not redact anything.
   rejected before its first call (HTTP 409), and `/health/details` and the run
   manifest record the state under `model_egress`. That flag covers Ollama cloud
   models only; a role you route to another provider with a `provider:` key gets
-  the same redacted prompts and is its own egress decision. Many testing
+  the same redacted prompts and is its own egress decision. Every prompt to a cloud
+  model or a remote provider also has its cookies, credential headers, bearer tokens,
+  JWTs, API-key-shaped strings and the run's session and identity secrets replaced by
+  numbered placeholders (`harness/cloud_redaction.py`); the run manifest and
+  `/health/details` record it as `cloud_redaction: true`. Many testing
   contracts forbid off-host egress, so confirm before enabling either.
 - **Third-party lookups.** Passive analysis also looks up component names at
   third-party services unless `privacy.external_lookups` is false (see
