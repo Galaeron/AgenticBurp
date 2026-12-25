@@ -19,6 +19,7 @@ from harness.testing_fixtures.loopback_app import LoopbackApp
 
 USERS = {"alice-token": ("alice", "user"), "bob-token": ("bob", "user"), "carol-token": ("carol", "user"),
          "root-token": ("root", "admin")}
+_Answer = tuple[int, dict[str, str], str]
 JWT_KEY = b"noisy-denials-fixture-key-not-guessable-91c2"
 _NAV = "".join(f"<li><a href='/section/{i}'>Section {name}</a></li>" for i, name in enumerate(
     ("Overview", "Deliveries", "Returns", "Catalogue", "Suppliers", "Warehouse", "Statistics", "Support",
@@ -30,7 +31,7 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def sign(claims: dict, key: bytes = JWT_KEY) -> str:
+def sign(claims: dict[str, object], key: bytes = JWT_KEY) -> str:
     head = _b64(b'{"alg":"HS256","typ":"JWT"}') + "." + _b64(json.dumps(claims).encode())
     return head + "." + _b64(hmac.new(key, head.encode(), hashlib.sha256).digest())
 
@@ -43,23 +44,23 @@ class NoisyDenials(LoopbackApp):
         super().__init__(self._handle)
 
     # -- answers ---------------------------------------------------------------
-    def _noise(self) -> dict:
+    def _noise(self) -> dict[str, str]:
         n = next(self._ids)
         at = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=n)
         return {"requestId": f"r-{hashlib.md5(str(n).encode()).hexdigest()[:12]}", "timestamp": at.isoformat()}
 
-    def _json(self, doc: dict):
+    def _json(self, doc: dict[str, object]) -> _Answer:
         return 200, {"Content-Type": "application/json"}, json.dumps({**doc, **self._noise()})
 
-    def _deny(self, message: str | None = None):
+    def _deny(self, message: str | None = None) -> _Answer:
         return self._json({"success": False, "message": message or self.wording})
 
-    def _page(self, who: str, main: str):
+    def _page(self, who: str, main: str) -> _Answer:
         return 200, {}, (f"<html><head><title>Shop</title></head><body><ul>{_NAV}</ul><p>Signed in as {who}</p>"
                          f"<main>{main}</main><footer>Shop Ltd. ref {self._noise()['requestId']}</footer></body></html>")
 
     # -- routes ----------------------------------------------------------------
-    def _handle(self, method, path, headers, body):
+    def _handle(self, method: str, path: str, headers: dict[str, str], body: str) -> _Answer:
         route = urlsplit(path).path
         token = headers.get("authorization", "").removeprefix("Bearer ")
         who, role = USERS.get(token, ("", ""))
@@ -81,7 +82,7 @@ class NoisyDenials(LoopbackApp):
             return self._register(fields)
         return self._page(who, "<p>No such page</p>") if who else self._deny("Not found")
 
-    def _order_json(self, route, who):
+    def _order_json(self, route: str, who: str) -> _Answer:
         if not who:
             return self._deny("Please log in")
         if route != "/api/orders/7":
@@ -91,14 +92,14 @@ class NoisyDenials(LoopbackApp):
                                                           "address": "12 Orchard Lane", "items": ["lamp", "desk"]}})
         return self._deny()
 
-    def _order_page(self, route, who):
+    def _order_page(self, route: str, who: str) -> _Answer:
         if not who:
             return self._deny("Please log in")
         if route == "/orders/7" and (who == "alice" or self.vulnerable):
             return self._page(who, "<h2>Order 7</h2><p>12 Orchard Lane, lamp and desk, total 912.40</p>")
         return self._page(who, f"<p>{self.wording if route == '/orders/7' else 'No such order'}</p>")
 
-    def _account(self, token):
+    def _account(self, token: str) -> _Answer:
         parts = token.split(".")
         if len(parts) != 3:
             return self._deny("Please log in")
@@ -110,7 +111,7 @@ class NoisyDenials(LoopbackApp):
             return self._deny(self.wording)
         return self._json({"success": True, "account": {"name": "alice", "iban": "DE44 5001", "balance": 311}})
 
-    def _login(self, fields):
+    def _login(self, fields: dict[str, object]) -> _Answer:
         user, password = str(fields.get("username", "")), str(fields.get("password", ""))
         if user in self.accounts and self.accounts[user] == password:
             return self._json({"success": True, "token": f"session-{user}", "user": user})
@@ -118,7 +119,7 @@ class NoisyDenials(LoopbackApp):
             return self._deny("Wrong password")
         return self._deny("The name or the password is wrong")
 
-    def _register(self, fields):
+    def _register(self, fields: dict[str, object]) -> _Answer:
         user, password = str(fields.get("username", "")), str(fields.get("password", ""))
         if not self.vulnerable and len(password) < 10:
             return self._deny(self.wording)

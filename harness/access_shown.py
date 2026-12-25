@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from harness.body_similarity import MATCH_THRESHOLD, similarity
 from harness.intermediary_block import intermediary_block, throttled
 
 _SCAN = 200_000
@@ -182,7 +183,6 @@ def access_shown(answer: tuple, granted: tuple, refusals: Iterable[tuple] = ()) 
     """Whether `answer` shows what `granted` shows. Each argument is (status, body);
     `refusals` are answers to requests that must not be granted (no credential, an
     object that does not exist, an invalid token). An unsent one (None) is ignored."""
-    from harness.identity_compare import MATCH_THRESHOLD, similarity
     (status, body), (g_status, g_body) = answer, granted
     if why := refusal(g_status, g_body or ""):
         return Shown(False, f"the reference answer is itself not a grant: {why}")

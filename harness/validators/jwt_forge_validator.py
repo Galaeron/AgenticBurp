@@ -822,7 +822,7 @@ class JwtForgeValidator(Validator):
             return True
         masked = (f_sent[0], mask_volatile(f_sent[1]))
         if any(_answers_materially_same(masked, (s[0], mask_volatile(s[1]))) for s in refused) \
-                or refusal(*f_sent, r_sent[1] if r_sent[0] is not None else None):
+                or refusal(f_sent[0], f_sent[1], r_sent[1] if r_sent[0] is not None else None):
             return False
         return True if not 200 <= g_sent[0] < 300 else None
 
