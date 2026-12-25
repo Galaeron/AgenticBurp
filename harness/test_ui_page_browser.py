@@ -151,11 +151,11 @@ class PageTests(unittest.TestCase):
             const { h, update } = window.HarnessUI, box = document.body.appendChild(h("div"));
             const item = (key, text) => h("details", { "data-key": key }, h("summary", { text }), h("input", { type: "text" }));
             update(box, item("a", "a1"), item("b", "b1"), item("c", "c1"));
-            const b = box.children[1];
-            b.open = true;
+            const c = box.children[2];   // the last one becomes the first
+            c.open = true;
             update(box, item("c", "c2"), item("b", "b2"), item("d", "d2"));
-            return { same: box.children[1] === b, open: b.open, keys: [...box.children].map((n) => n.dataset.key),
-                     text: [...box.children].map((n) => n.firstChild.textContent), othersOpen: box.children[0].open || box.children[2].open };
+            return { same: box.children[0] === c, open: c.open, keys: [...box.children].map((n) => n.dataset.key),
+                     text: [...box.children].map((n) => n.firstChild.textContent), othersOpen: box.children[1].open || box.children[2].open };
         }""")
         self.assertEqual(state, {"same": True, "open": True, "keys": ["c", "b", "d"], "text": ["c2", "b2", "d2"], "othersOpen": False})
 
