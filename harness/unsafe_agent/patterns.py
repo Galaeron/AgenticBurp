@@ -14,6 +14,8 @@ import subprocess
 import sys
 import threading
 
+from harness.model_key_env import without_model_keys
+
 START_SECONDS = 15.0       # to start the process and hand it the text, on a busy machine
 TIMEOUT_SECONDS = 2.0      # to match, from the moment it says it is ready
 MAX_PATTERN_CHARS = 500
@@ -69,7 +71,8 @@ def _in_child(work: bytes) -> object:
     reading the work, and the matching itself have a limit each."""
     try:
         proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", _CHILD], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=without_model_keys())
     except OSError:
         return None
     assert proc.stdin is not None and proc.stdout is not None

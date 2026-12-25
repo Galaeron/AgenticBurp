@@ -21,7 +21,11 @@ from pathlib import Path
 
 from harness import test_job_status_passive as _durable
 from harness.instrumentation import RunInstrumentation
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.polling import wait_until
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class CancelledJobInstrumentationTests(_durable.DurableJobCallerTests, unittest.TestCase):
