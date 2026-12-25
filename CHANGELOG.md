@@ -11,6 +11,14 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Inputs no page shows
+
+- With `engagement.hidden_inputs` (off), a run looks for parameters no page shows, learns the JSON body of write routes
+  from the server's error messages, and asks for other sites at the same address by name. What it finds is tested by the
+  existing checks. A name counts only when it changes the answer 12 of 12 times and random names never do.
+- Learning a body is a write: at most 6 per route, never a field about money, credentials, roles or recipients. PUT and
+  PATCH are undone; an accepted POST is named in the change log and left in place.
+
 ### Checks and reports that say what was not tested
 
 - **Before upgrading: stop the harness and copy `harness/harness_state.db`.** Its schema moves to version 6, one way.
@@ -130,6 +138,13 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 ### Everyday use, packaging and CI
 
+- **Python 3.12 is the oldest supported version.** `pip install -e ".[dev]"` is used with `-c harness/requirements.lock`.
+- The server says at start, in six lines, where the page and the token file are, whether active checks are on, what is in
+  scope, and whether the model server answers.
+- User manual: one section on rules of engagement (time window, excluded hosts and paths, tools, phase), with what each
+  setting stops and what it does not.
+- CI: a failed unit test no longer hides the other results; an unexpected skip fails; every job has a time limit; the scored
+  tier runs only when started by hand.
 - The README is a short front page: how it works, the four modes, what you need, first steps. The route table moved
   to [docs/API.md](docs/API.md), the pipelines, agents, validators and profiles to [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 - Burp: analyses wait on the extension's own threads, at most 4 at once, the rest queued. They used Swing's
