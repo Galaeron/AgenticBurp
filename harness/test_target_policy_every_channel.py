@@ -31,10 +31,13 @@ from harness.target_request_policy import TargetRequestPolicy
 from harness.test_browser_driver import _fake_playwright
 from harness.test_browser_credential_isolation_callers import _html, _Origin, _redirect
 from harness.test_unsent_not_negative_rvp import _RvpBase
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.crypto_validator import CryptoValidator
 from harness.validators.csrf_validator import CsrfValidator
 from harness.validators.websocket_validator import WebsocketValidator
+
+setUpModule, tearDownModule = module_temp_store()
 
 HOST = "127.0.0.1"
 ACTIVE = {"active_enabled": True, "allow_mutating_replay": True}
