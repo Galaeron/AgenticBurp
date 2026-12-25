@@ -25,6 +25,7 @@ dependencies = [
   "uvicorn[standard]==0.52.4",
   "dnspython==2.9.2",
   "httpx==0.28.1",
+  "idna==3.19",
   "pydantic==2.14.4",
   "pyyaml==6.0.3",
 ]
