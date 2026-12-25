@@ -107,6 +107,10 @@ class ApiSecurityTestResult:
 _PROVES = {"Mass Assignment Probe": "mass_assignment", "Unbounded Limit Probe": "unbounded resource consumption"}
 
 
+def _proved_by(tests: list[ApiSecurityTestResult]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(_PROVES[t.test_name] for t in tests))
+
+
 def _incomplete(test_name: str, kind: str, detail: str, guardrail=None) -> ApiSecurityTestResult:
     return ApiSecurityTestResult(test_name, False, "low", detail, "", checked=False, incomplete=kind,
                                  guardrail=guardrail)
@@ -415,13 +419,12 @@ class ApiSecurityValidator(Validator):
             return ValidationResult(
                 validator=self.get_name(),
                 status=status,
-                finding_class=finding.vulnerability_class,
-                confidence=confidence,
+                finding_class=finding.vulnerability_class, confidence=confidence,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
                 guardrail=held.to_dict() if held else None,
-                mechanism_classes=tuple(dict.fromkeys(_PROVES[t.test_name] for t in vulnerable_tests)),
+                mechanism_classes=_proved_by(vulnerable_tests),
             )
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"API security validation error: {e}")
