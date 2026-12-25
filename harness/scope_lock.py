@@ -38,8 +38,6 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-import idna
-
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
@@ -56,8 +54,12 @@ def canonical_host(value: str) -> str | None:
     except ValueError:
         pass
     try:
-        host = value.lower() if value.isascii() else idna.encode(value.lower()).decode("ascii")
-    except UnicodeError:
+        if value.isascii():
+            host = value.lower()
+        else:   # imported here: tools that run without the dependencies load this module
+            import idna
+            host = idna.encode(value.lower()).decode("ascii")
+    except (UnicodeError, ImportError):
         return None
     labels = host[:-1].split(".") if host.endswith(".") else host.split(".")
     if len(host) > 254 or not all(_LABEL.fullmatch(label) for label in labels):

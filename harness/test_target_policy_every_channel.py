@@ -298,6 +298,24 @@ class InternationalisedHostTests(unittest.TestCase):
         self.assertNotEqual(self._send("strasse.test", "stra\u00dfe.test"), "ok")
         self.assertEqual((self.origin.got, self.asked), ([], []))
 
+    def test_a_redirect_to_such_a_name_is_not_followed_with_credentials(self):
+        port = self.origin.port
+        self.origin.pages = lambda path: (
+            _redirect(f"http://stra\u00dfe.test:{port}/look-alike") if path == "/" else
+            _redirect(f"http://strasse.test:{port}/end") if path == "/own" else None)
+
+        async def go(path):
+            async with _run(hosts=["strasse.test"]) as run:
+                run.sessions.register("u", "u", {"Authorization": "Bearer T"}, name="u",
+                                      allowed_origins=[f"http://strasse.test:{port}"])
+                return await run.target_transport().execute(
+                    TypedRequest("GET", f"http://strasse.test:{port}{path}"), capability="t",
+                    session_ref="u", max_redirects=3)
+        asyncio.run(go("/"))
+        self.assertEqual((self.origin.paths(), set(self.asked)), (["/"], {"strasse.test"}))
+        asyncio.run(go("/own"))
+        self.assertIn(("GET /end", "Bearer T", ""), self.origin.got, "control: its own redirect")
+
     def test_control_listed_names_are_reached_as_themselves(self):
         for name, contacted in (("stra\u00dfe.test", "xn--strae-oqa.test"),
                                 ("b\u00fccher.test", "xn--bcher-kva.test"),
