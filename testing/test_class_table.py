@@ -37,6 +37,14 @@ class OneTableTests(unittest.TestCase):
         self.assertEqual(score.classify("Cross-Site Request Forgery"), "A01:Broken-Access-Control")
         self.assertEqual(score.classify("Server-Side Request Forgery"), "A10:SSRF")
 
+    def test_an_authentication_bypass_satisfies_its_label(self):
+        for text in ("Authentication Bypass", "auth bypass"):
+            self.assertEqual(class_table.product_class(text), class_table.label_class("auth_bypass"))
+
+    def test_nosql_and_dom_xss_are_not_the_sqli_and_xss_labels(self):
+        self.assertEqual(class_table.product_class("NoSQL Injection"), "nosql")
+        self.assertEqual(class_table.product_class("DOM XSS"), "dom_xss")
+
     def test_an_unknown_text_is_named_unmapped_and_never_dropped(self):
         self.assertIsNone(class_table.product_class("Quantum Header Leak"))
         self.assertEqual(class_table.prediction_key("Quantum_Header-Leak"), "unmapped:quantum header leak")

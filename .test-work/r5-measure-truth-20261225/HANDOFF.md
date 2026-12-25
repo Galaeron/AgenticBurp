@@ -1,7 +1,7 @@
 # R5 handoff: the benchmark measures what it says
 
-Branch `claude/r5-measure-truth`, base `6c4c493`. No product module under `harness/` changed. No live model,
-no live target; every test runs on scripted models and 127.0.0.1.
+Branch `claude/r5-measure-truth`, base `6c4c493`. One product module changed, on the verifier's word:
+`harness/categories.py` (last section of "What changed"). No live model, no live target; every test runs on scripted models and 127.0.0.1.
 
 ## What changed, by requirement
 1. **No model, no certificate.** `run_blind_eval.py` carries `degraded`, `partial_inference` and `agent_errors` per
@@ -23,6 +23,16 @@ no live target; every test runs on scripted models and 127.0.0.1.
    server's model list, calls and tokens from the call ledger, else `unknown`. Repeats whose digest changed are
    not repeats (`same_inputs`).
 7. **LIMITATIONS**, `testing/README.md` and the acceptance spec section 4.5 say it. No historic report changed.
+
+**"Authentication bypass" is a class.** `categories.py` reads "authentication bypass" and "auth bypass" as `auth`.
+Beside a named class the phrase is a qualifier: "Authentication Bypass / SQL Injection" (a label real runs filed)
+stays `sqli`; adding the phrase alone would have made it two classes, so none. "JWT authentication bypass" stays `jwt`.
+"Authentication bypass via SQL injection" had no class before and has none now (exact matching). The stored fingerprint
+does not change (pinned in a test). **The issue id does** for a finding labelled with the bare phrase: its key held
+the raw label and a per-finding part, now `auth` and neither, so several such findings on one endpoint become one issue.
+
+**What the web-objective result shows** is said in one sentence in `docs/OWNER_RUNBOOK.md` Priority 1, in the
+driver's `summary.md` and in `scorecard.json` (`scope`).
 
 Two faults found on the way and fixed: the driver subtracted the previous exchange's tokens from a count that is per
 call, so equal exchanges recorded 0 tokens; a rescore stamped its own clock time and a hash-dependent order into the
@@ -53,13 +63,13 @@ made the candidate "better".
 The benchmark sends no target traffic. New: one GET of the model server's own model list per run.
 
 ## Breaks tried
-39 conditions broken one at a time: 38 made a test fail. The other (a set instead of a dict for `predictions` in
+43 conditions broken one at a time: 42 made a test fail. The other (a set instead of a dict for `predictions` in
 `eval_adapter.attribute_findings`) changes no output. One test first passed for the wrong reason (changed digest) and
 was rewritten.
 
 ## Item 8: the deletion list
-A commit of its own, `a2753c6`: reverting it leaves everything else as it is (one small fix with its test came
-after it). Tracked files only.
+A commit of its own, `a2753c6`: reverting it leaves everything else as it is (later commits touch
+none of these files). Tracked files only.
 
 | Deleted | Lines | Replaced by | Imported by |
 |---|---|---|---|
@@ -97,12 +107,11 @@ needs: the runbook section, the `verification_snapshot.py` list, `EfficacyCaller
 ## Not tested
 A real model server's model list, a real benchmark run, Windows.
 
-## Questions for the owner
-1. Delete the web-objective drivers too (table above)?
-2. The product's table does not know "authentication bypass" (nor "auth bypass"), so such a finding does not satisfy an
-   `auth_bypass` label, and in the product no proof binds to it by class. Add the phrase to `categories.py`?
-3. "NoSQL injection" and "DOM XSS" are classes of their own in the product, so they no longer satisfy an `sqli` or `xss`
-   label. Is that what the labels mean?
+## Question for the owner
+Delete the web-objective drivers too (table above)? The verifier brings it to the owner; until then they stay.
+
+Settled by the verifier: "authentication bypass" reads as `auth`; NoSQL injection and DOM XSS stay classes of their own,
+because a label names the exact class (stated in `class_table.py` and `testing/README.md`).
 
 ## Changelog lines
 - Benchmark: a run in which a model call failed is not eligible and says why; failed answers are never cached or scored.
@@ -115,3 +124,6 @@ A real model server's model list, a real benchmark run, Windows.
   token counts, or `unknown`.
 - Docs: LIMITATIONS says recall was measured on traffic that already held the attack and cannot be recomputed here.
 - Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`.
+- Classes: "authentication bypass" and "auth bypass" read as `auth`; such findings on one endpoint now form one issue, so
+  their issue ids change once.
+- Evaluation: the web-objective report says that it shows whether a named flaw can be proven, not whether it would be found.

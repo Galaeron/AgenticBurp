@@ -3,7 +3,8 @@
 `harness/categories.py` decides what a finding's free-text class means everywhere in
 the harness. The scorers read a finding the same way, so a finding cannot be one class
 in the product and another in the benchmark. Nothing here guesses: a class text the
-product does not know is *unmapped*, and a scorer has to say so.
+product does not know is *unmapped*, and a scorer has to say so. A label names the exact
+class: NoSQL injection and DOM XSS are not `sqli` and `xss`.
 """
 from __future__ import annotations
 

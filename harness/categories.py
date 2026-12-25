@@ -342,6 +342,9 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "graphql introspection": "graphql", "graphql security": "graphql",
     "ldap injection": "ldap_injection", "ldap filter injection": "ldap_injection",
     "xpath injection": "xpath_injection", "xml path injection": "xpath_injection",
+    # The bare outcome names no mechanism; beside a named class it is a qualifier
+    # (_QUALIFIER_PARTS).
+    "authentication bypass": "auth", "auth bypass": "auth",
     # access_bypass: a refused read reached by another spelling of the same request.
     "access control bypass": "bfla", "403 bypass": "bfla", "path normalization bypass": "bfla",
     "url rewrite bypass": "bfla",
@@ -428,6 +431,9 @@ def _lookup_current(key: str) -> str | None:
 # Umbrella terms left unmapped on purpose (see _DEDUP_SYNONYMS): as one part of a
 # compound label they make the whole label ambiguous, not a qualifier.
 _AMBIGUOUS_PARTS = frozenset({"broken access control"})
+# Outcomes any class can have: as one part of a compound label they say what the other
+# part led to ("Authentication Bypass / SQL Injection" is sqli).
+_QUALIFIER_PARTS = frozenset({"authentication bypass", "auth bypass"})
 
 
 def canonicalize(raw: str | None) -> str | None:
@@ -454,7 +460,9 @@ def canonicalize(raw: str | None) -> str | None:
     parts = [part.strip() for part in key.split("/") if part.strip()]
     if any(_spaced(_normalize(part)) in _AMBIGUOUS_PARTS for part in parts):
         return None
-    mapped = {c for c in (_lookup_current(part) for part in parts) if c}
+    named = [part for part in parts if _spaced(_normalize(part)) not in _QUALIFIER_PARTS]
+    mapped = ({c for c in (_lookup_current(part) for part in named) if c}
+              or {c for c in (_lookup_current(part) for part in parts) if c})
     return next(iter(mapped)) if len(mapped) == 1 else None
 
 

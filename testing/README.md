@@ -73,7 +73,8 @@ each — none is bundled or auto-started by this repo.
 What a strict run says, and what it refuses to say:
 
 - A class is read by the product's table (`class_table.py` over `harness/categories.py`), here and in
-  `score.py`. On a clean page every finding is a false positive, one of an unknown class too
+  `score.py`. A label names the exact class: NoSQL injection and DOM XSS are classes of their own and do not
+  satisfy an `sqli` or `xss` label. On a clean page every finding is a false positive, one of an unknown class too
   (`n_unmapped`). On a vulnerable page a finding the labels cannot name is counted apart
   (`n_unjudged_on_positives`).
 - `strict_benchmark.py` loads what a run loads (`config.yaml` + `config.local.yaml`), with target
