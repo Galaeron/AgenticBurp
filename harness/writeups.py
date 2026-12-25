@@ -237,8 +237,8 @@ def _flatten_keys(value, prefix: str = "", out: dict | None = None) -> dict:
             key = f"{prefix}.{k}" if prefix else str(k)
             if isinstance(v, (dict, list)) and v:
                 _flatten_keys(v, key, out)
-            else:
-                out.setdefault(key, v)
+            elif key not in out or (_is_redacted(v) and not _is_redacted(out[key])):
+                out[key] = v          # one record with a real secret outweighs an empty one
     elif isinstance(value, list):
         for item in value[:3]:
             _flatten_keys(item, prefix, out)
@@ -258,8 +258,24 @@ def _response_fields(doc: dict | None) -> dict:
     return _flatten_keys(parsed) if isinstance(parsed, (dict, list)) else {}
 
 
+def _received_fields(attack_fields: dict, base_fields: dict) -> list[str]:
+    """The fields the attack received: those equal to the baseline's when any are, less the
+    secret-named ones that held no secret."""
+    shared = [k for k, v in attack_fields.items() if k in base_fields and base_fields[k] == v]
+    return [k for k in shared or attack_fields if _discloses(k, attack_fields[k])][:_MAX_FIELDS]
+
+
 def _is_redacted(value) -> bool:
-    return isinstance(value, str) and "REDACTED" in value.upper()
+    """A secret stood here: not null, empty or a placeholder (security.withheld_value)."""
+    from harness import security
+    return isinstance(value, str) and "REDACTED" in value.upper() and value != security.SECRET_STAND_IN
+
+
+def _discloses(name: str, value) -> bool:
+    """False for a secret-named field that came back without a secret in it."""
+    from harness import security
+    return _is_redacted(value) or not (security._is_secret_field_name(name.rsplit(".", 1)[-1])
+                                       and (value is None or value in ("", security.SECRET_STAND_IN)))
 
 
 def _executions(refs: list[str], *, engagement_id: str, captured_principal: str | None) -> dict:
@@ -330,8 +346,7 @@ def _proof_facts(export: dict, proof: dict, *, engagement_id: str = "",
 
     attack_fields = _response_fields(attack["response"])
     base_fields = _response_fields(baseline["response"]) if baseline else {}
-    shared = [k for k, v in attack_fields.items() if k in base_fields and base_fields[k] == v]
-    fields = (shared or list(attack_fields))[:_MAX_FIELDS]
+    fields = _received_fields(attack_fields, base_fields)
     sensitive = [k for k in fields if _is_redacted(attack_fields.get(k))]
     parameter = export.get("affected_input") or ""
     parameter = "" if parameter.startswith("(") else parameter

@@ -419,8 +419,8 @@ not a guarantee that no secret or personal datum reaches the model.
 
 | Class | Treatment | What it covers |
 |---|---|---|
-| `header-values` | withheld | The values of the Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token and Proxy-Authorization headers. A JWT-shaped `Authorization: Bearer` token keeps only its `alg` and `typ`, never its payload or signature. |
-| `secret-named-fields` | withheld | The value of a JSON (including nested), form or `key: value` field whose name is a secret name: `password`, `token`, `secret`, `api_key`, `session`, `csrf` and the rest of `security.SECRET_FIELD_NAMES`. |
+| `header-values` | withheld | The values of the Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token and Proxy-Authorization headers, and of any header whose name ends in a token, key or secret word: X-CSRF-Token, X-Amz-Security-Token, X-Goog-Api-Key, Api-Key, Private-Token, X-Session-Id and the like (`security.is_secret_header_name`). A JWT-shaped `Authorization: Bearer` token keeps only its `alg` and `typ`, never its payload or signature. |
+| `secret-named-fields` | withheld | The value of a JSON (including nested), form, multipart/form-data or `key: value` field whose name is a secret name: `password`, `token`, `secret`, `api_key`, `session`, `csrf` and the rest of `security.SECRET_FIELD_NAMES`. A null or empty value stays as it is. In stored evidence a masked or stand-in value is marked as a placeholder, so a write-up does not call it disclosed; a model is not told. |
 | `url-secrets` | withheld | `user:password@` in a URL and the values of secret-named query and fragment parameters, including URLs inside text. |
 | `inline-assignments` | withheld | `name=value` and `"name": "value"` assignments in free text, and `Authorization:`-style header lines, for the same names (written with or without `_`, `-` or a space: `accessToken=...`). |
 | `known-values` | withheld | Opaque values a caller passes explicitly for one call. There is no global registry of secrets. |
@@ -502,8 +502,9 @@ secrets and PII in captured traffic; it does not redact anything.
   `engagement_store/llm-recordings/` in the export, listed with its SHA-256 in
   `export_manifest.json`) and then deletes it with the engagement's other data. Without an
   engagement it goes to `ollama.record.directory` (default `harness/llm-recordings/`), which
-  nothing deletes for you: remove it with the engagement's other data. The host-keyed
-  evidence wipe (`DELETE /engagement/{host}/evidence`) does not touch recordings. The texts
+  nothing deletes by age: remove it with the engagement's other data. The host-keyed
+  evidence wipe (`DELETE /engagement/{host}/evidence`) removes the recordings of the host's
+  finished runs. The texts
   are the redacted prompts above, redacted again when written (the export does not redact
   them a second time); no request header is written, but personal data and unlisted secrets
   the model saw are in the file.
@@ -533,7 +534,12 @@ secrets and PII in captured traffic; it does not redact anything.
   written for that many days (`--days N` overrides the config), and `--apply`
   closes them, export first. Nothing runs it automatically. The per-host
   `DELETE /engagement/{host}/evidence` wipe (also behind
-  `server.enable_wipe_endpoint`) still acts on the current store only.
+  `server.enable_wipe_endpoint`) acts on the current store only. It removes every row about
+  the host, including cases that left no finding, the evidence no other host names, and what
+  the host's finished runs wrote beside the store: handoff, change log, recording, leads,
+  journal and cached analyses (with cached analyses from before the host was recorded). The
+  answer lists what went, what could not be removed and what is kept: run manifests, the
+  unsafe-run index and the audit log. Another port is another host.
   Active file-upload / stored-XSS tests may **leave artifacts on the target** and
   nothing removes them automatically. The run's change log (`<run_id>.changes.json`
   beside the run manifest) lists every non-read request the target accepted; use it

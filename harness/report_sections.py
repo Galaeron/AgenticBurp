@@ -185,40 +185,33 @@ def headline_lines(host: str, generated_at: datetime, routed: RoutedFindings,
 
 def confirmed_lines(confirmed: list[ReportFinding], recon_map: dict,
     severity_options=None) -> list[str]:
-    """The Confirmed Findings section, exploits apart from observations."""
-    lines: list[str] = []
+    """The Confirmed Findings section, split by the proof linked to each finding
+    (finding_triage.proof_kind): an attack the harness sent, something it read in a
+    response, or no linked live exchange. No subheadings when all are live attacks."""
+    from harness.finding_triage import PROOF_NONE, PROOF_OBSERVATION
     if not confirmed:
-        return lines
-    # Step 4 (2026-09-17 coverage-recovery plan): an exploit a deterministic
-    # leg actually confirmed (SQLi, IDOR, RCE, ...) is a different kind of
-    # claim than a passive header/content OBSERVATION (CORS, CSP,
-    # verbose-error, ...) that happens to also set confirmed=True -- split
-    # them so the reader (and anyone counting "N confirmed") can tell which
-    # is which, without changing the overall confirmed count or heading any
-    # existing caller already relies on.
-    confirmed_exploits = [f for f in confirmed if not f.is_observation]
-    confirmed_observations = [f for f in confirmed if f.is_observation]
-    lines.append("## Confirmed Findings")
-    lines.append("")
-    if confirmed_observations:
-        lines.append(f"Of these, **{len(confirmed_exploits)}** are confirmed EXPLOITS "
-                    f"(a deterministic leg actively proved the vulnerability) and "
-                    f"**{len(confirmed_observations)}** are confirmed OBSERVATIONS "
-                    f"(a passive header/content check, not a live exploit).")
-        lines.append("")
-    if confirmed_exploits:
-        if confirmed_observations:
-            lines.append("### Confirmed Exploits")
-            lines.append("")
-        for f in confirmed_exploits:
-            lines.extend(rg._render_finding(f, recon_map, severity_options))
-    if confirmed_observations:
-        lines.append("### Confirmed Observations")
-        lines.append("")
-        lines.append("_Passive header/content checks (CORS, CSP, verbose errors, ...) -- real "
-                    "findings, but not live-exploited the way the findings above were._")
-        lines.append("")
-        for f in confirmed_observations:
+        return []
+    observed = [f for f in confirmed if f.proof_kind == PROOF_OBSERVATION]
+    unlinked = [f for f in confirmed if f.proof_kind == PROOF_NONE]
+    exploits = [f for f in confirmed if f not in observed and f not in unlinked]
+    lines = ["## Confirmed Findings", ""]
+    if observed or unlinked:
+        counts = [f"**{len(exploits)}** are confirmed EXPLOITS (the harness sent the attack and proved it)",
+                  f"**{len(observed)}** are confirmed OBSERVATIONS (read from a response, nothing was exploited)"]
+        if unlinked:
+            counts.append(f"**{len(unlinked)}** were confirmed by a check but have no live exchange linked")
+        lines += ["Of these, " + ", ".join(counts[:-1]) + " and " + counts[-1] + ".", ""]
+    for heading, note, group in (
+            ("### Confirmed Exploits", "", exploits),
+            ("### Confirmed Observations",
+             "_Read from the application's responses (headers, configuration, exposed content). "
+             "These are real findings; the check did not exploit anything._", observed),
+            ("### Confirmed Without a Linked Exchange",
+             "_A check confirmed these, but the stored proof names no attack request the harness sent. "
+             "Reproduce one before reporting it._", unlinked)):
+        if group and (observed or unlinked):
+            lines += [heading, ""] + ([note, ""] if note else [])
+        for f in group:
             lines.extend(rg._render_finding(f, recon_map, severity_options))
     return lines
 
@@ -290,17 +283,20 @@ def leads_lines(leads_bucket: list[ReportFinding], recon_map: dict,
         "as real findings._", leads_bucket, recon_map, severity_options)
 
 
-def closing_lines(routed: RoutedFindings, tested_clean: list[dict] | None) -> list[str]:
-    """The empty-report line, the Tested Clean section and the scanner appendix."""
+def closing_lines(routed: RoutedFindings, tested_clean: list[dict] | None,
+                  partly_tested: list[dict] | None = None, run_state: str = "") -> list[str]:
+    """The empty-report line, what the latest run did, the Tested Clean and Not Fully
+    Tested sections and the scanner appendix."""
     r = routed
     lines: list[str] = []
     if not r.individual and not r.chains and not r.leads_bucket and not r.appendix:
         lines.append("_No findings recorded for this host._")
         lines.append("")
     if tested_clean is not None:
-        from harness.report_negatives import render_tested_clean
+        from harness.report_negatives import render_partly_tested, render_tested_clean
         lines.extend(render_tested_clean(tested_clean, findings_count=len(r.individual) + len(r.chains)
-                                         + len(r.leads_bucket) + len(r.appendix)))
+                                         + len(r.leads_bucket) + len(r.appendix), run_state=run_state))
+        lines.extend(render_partly_tested(partly_tested or []))
     if r.appendix:
         lines.extend(rg._render_scanner_appendix(r.appendix))
     return lines

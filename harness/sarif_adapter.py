@@ -54,10 +54,9 @@ def _observation_type(issue_export: dict) -> str:
     just the legacy `confirmed` flag -- so an oracle-verified finding and a
     merely leg-confirmed one are no longer indistinguishable on export.
 
-    A confirmed finding whose class has NO deterministic leg (a passive
-    header/content check such as CORS/CSP) is a confirmed OBSERVATION -- the
-    same distinction the Markdown report draws ("Confirmed Observations" vs
-    "Confirmed Exploits") -- not a "confirmed_exploit"."""
+    A finding confirmed by a leg that reads a response (a header or content check such
+    as CORS/CSP) is a confirmed OBSERVATION, not a "confirmed_exploit" -- the
+    distinction the Markdown report draws. `proofKind` says what is linked."""
     if issue_export.get("oracle_verified") or issue_export.get("verification_state") == "verified":
         return "oracle_verified"
     if issue_export.get("confirmed"):
@@ -188,6 +187,10 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
             # scanner-overlap appendix moved it), so a consumer can make the split.
             props.update({"reportSection": exp["report_section"],
                           "scannerOverlapClass": exp.get("scanner_overlap_class", "")})
+        if exp.get("unconfirmed_claims"):
+            props["unconfirmedClaims"] = exp["unconfirmed_claims"]
+        if exp.get("previous_issue_id"):
+            props["previousIssueId"] = exp["previous_issue_id"]
         results.append({
             "ruleId": rule_id,
             "level": _LEVEL_BY_SEVERITY.get(severity_calibration.sarif_level_label(exp), "note"),
@@ -200,6 +203,7 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
                 "issue_id": exp.get("issue_id", ""),
                 "captured_auth_contexts": exp.get("captured_auth_contexts", []),
                 "observation_type": _observation_type(exp),
+                "proofKind": exp.get("proof_kind", "none"),
                 "evidence_refs": exp.get("proof_references", []),
                 "sourceRevision": source_revision,
                 # Fields SARIF's own result schema has no first-class slot

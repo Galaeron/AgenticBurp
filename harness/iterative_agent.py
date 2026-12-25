@@ -48,7 +48,7 @@ from harness.iterative_fence import ProbeFence
 from harness.models import (Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding,
                             session_principal_ids)
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
-from harness.security import SECRET_HEADER_NAMES  # the one classifier behind redact_headers
+from harness.security import is_secret_header_name  # the one classifier behind redact_headers
 from harness.security import is_identity_credential_header
 from harness.run_context import transport_for  # The single TargetTransport
 from harness.run_context import is_transport_controlled_header
@@ -165,10 +165,10 @@ def _set_header_denial(name: str, value: str) -> str | None:
 
 def _header_value_view(name: object, value: object) -> str:
     """How a header value the model set is shown in a prompt line: an excerpt,
-    except for names security.SECRET_HEADER_NAMES treats as secret (Authorization,
+    except for names security.is_secret_header_name treats as secret (Authorization,
     Cookie, X-API-Key, ...), which show only a fingerprint of the value so two
     different tokens still read as two different attempts."""
-    if str(name).lower() in SECRET_HEADER_NAMES:
+    if is_secret_header_name(str(name)):
         return "<redacted #" + hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()[:8] + ">"
     return _excerpt(value)
 

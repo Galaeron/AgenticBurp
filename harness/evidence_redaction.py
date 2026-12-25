@@ -39,7 +39,7 @@ def _is_placeholder(value) -> bool:
     if not isinstance(value, str):
         return False
     return (value in (security.REDACTED_PLACEHOLDER, security.SECRET_VALUE_PLACEHOLDER,
-                      "<REDACTED>", "")
+                      security.SECRET_STAND_IN, "<REDACTED>", "")
             or security._safe_redacted_header(value))
 
 
@@ -56,7 +56,8 @@ def _walk(node, path: str, out: list, depth: int) -> None:
             name = str(key)
             child = f"{path}.{name}" if path else name
             secret_named = (security._is_secret_field_name(name)
-                            or name.strip().lower() in security.SECRET_HEADER_NAMES)
+                            or name.strip().lower() in security.SECRET_HEADER_NAMES
+                            or (path.endswith("headers") and security.is_secret_header_name(name)))
             if secret_named:
                 if not _is_placeholder(value) and not _is_metric(name, value):
                     out.append((SECRET_FIELD, child))

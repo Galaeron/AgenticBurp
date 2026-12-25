@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException, Query
@@ -62,7 +63,11 @@ def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
         table-by-table scope and the blob-sharing guard, and of the host's
         finished investigation jobs and results (`investigation_jobs` in the
         counts; a running job keeps its row) and finished analysis jobs
-        (`analysis_jobs`). Ships OFF
+        (`analysis_jobs`). It also removes what those runs left beside the store:
+        handoff and change-log files, recordings, leads, journal rows and cached
+        analyses (harness.host_wipe). The answer names it all: `wiped` (rows per
+        table), `files` (names removed), `not_removed` (files that could not be, and
+        runs still going, whose files stay) and `kept`. Ships OFF
         (server.enable_wipe_endpoint: false); an operator must deliberately
         flip it (git-ignored config.local.yaml overlay) to arm this endpoint.
         No scheduler or retention policy runs here: this is a single explicit,
@@ -79,11 +84,25 @@ def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_auth(authorization)
         if not srv._WIPE_ENDPOINT_ENABLED:
             raise HTTPException(status_code=403, detail="wipe endpoint disabled (set server.enable_wipe_endpoint)")
-        counts = await asyncio.to_thread(store.wipe_engagement, host)
+        from harness import host_wipe
+        from harness.job_status import host_matches
+        output_dir = Path(srv.settings.runs.output_dir or srv.harness_dir / "run-output")
+        jobs = [*await asyncio.to_thread(srv._job_store().list, host), *srv._INVESTIGATE_JOBS.values()]
+        jobs = [job for job in jobs if host_matches(job.get("host"), host)]
+        going = sorted({job["job_id"] for job in jobs if job.get("status") in srv._RUNNING_STATUSES})
+        run_ids = await asyncio.to_thread(
+            lambda: host_wipe.finished_run_ids(host, output_dir, live=going, jobs=jobs))
+        counts = await asyncio.to_thread(store.wipe_engagement, host, run_ids)
+        files = await asyncio.to_thread(
+            lambda: host_wipe.wipe_files(host, run_ids, output_dir=output_dir,
+                                         journal_path=srv._run_journal_path(), config=srv.config))
+        counts.update({key: files[key] for key in ("indexed_leads", "journal_units", "cache_entries")})
         counts["investigation_jobs"] = await asyncio.to_thread(srv._delete_host_jobs, host)
         counts["analysis_jobs"] = srv._delete_host_analyses(host)
         # The wipe acts on the store this process uses ('' = legacy single store).
-        return {"host": host, "wiped": counts, "engagement_store": store.active_engagement()}
+        return {"host": host, "wiped": counts, "engagement_store": store.active_engagement(),
+                "files": files["files"], "not_removed": {"files": files["failed"], "running_jobs": going},
+                "kept": host_wipe.KEPT}
 
     @router.post("/engagements/close")
     async def close_engagement_store(req: CloseEngagementRequest, authorization: str | None = Header(default=None)):
