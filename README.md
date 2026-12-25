@@ -128,6 +128,7 @@ These steps are still **unverified** by a newcomer on a clean computer; the goal
 | Almost no findings | Normal in passive mode. Also check that the model is running (next row). |
 | `degraded: true` in a result | The AI didn't answer. Run `ollama list`, and check `num_ctx` in step 3. |
 | "active operations are disabled" | You're in passive mode. See [Choose a mode](#choose-a-mode). |
+| The server won't start and names a setting | A name is misspelt, or a section appears twice in `config.local.yaml`. The message says which. |
 | Burp can't connect | The token changes at every start. Paste the new one. |
 
 ## Your data
