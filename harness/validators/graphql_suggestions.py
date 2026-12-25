@@ -193,6 +193,23 @@ def _needs_login(doc: dict) -> None:
             raise _Held("the server asks for a login", final=False)
 
 
+def undecided(answer) -> str:
+    """Why an answer says nothing about the endpoint (denied, throttled, failing, or it asks
+    for a login), or "" for an ordinary one. An unsent query is the caller's to judge."""
+    status = answer.status or 0
+    if status in (401, 403, 429) or status >= 500:
+        return f"HTTP {status}"
+    try:
+        doc = json.loads(answer.body or "")
+        if isinstance(doc, dict):
+            _needs_login(doc)
+    except ValueError:
+        pass
+    except _Held as held:
+        return held.why
+    return ""
+
+
 @dataclass
 class Recovered:
     """What the suggestions gave, and what the credential question with them returned."""

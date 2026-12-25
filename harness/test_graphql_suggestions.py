@@ -258,6 +258,32 @@ class SuggestionLegTests(unittest.TestCase):
                 self.assert_not_tested(self.run_leg(
                     LoopbackApp(lambda *a, s=status: (s, JSON, body)), mutating=mutating, ceiling=20))
 
+    def test_an_undecided_introspection_answer_is_no_negative_on_or_off(self):
+        def says(message, **extra):
+            return {"errors": [{"message": message, **extra}]}
+        cases = {(401, "no"): False, (403, "no"): False, (429, "slow down"): False, (503, "down"): False,
+                 (200, "Session has expired"): False, (200, "GraphQL introspection is not allowed"): True,
+                 (400, 'Cannot query field "__schema" on type "Query".'): True}
+        for (status, message), negative in cases.items():
+            for on in (False, True):
+                with self.subTest(status=status, message=message, on=on):
+                    result = self.run_leg(LoopbackApp(
+                        lambda *a, s=status, m=message: (s, JSON, json.dumps(says(m)))),
+                        on=on, mutating=True, ceiling=20)
+                    if negative and not on:
+                        self.assertEqual("not_confirmed", result.status, result.summary)
+                    elif not negative:
+                        self.assertEqual("inconclusive", result.status, result.summary)
+                        self.assertNotIn("is refused at", result.summary)
+        self.assertEqual("not_confirmed", self.run_leg(app(types(None)), mutating=True, ceiling=20).status)
+
+    def test_a_schema_query_that_was_held_is_not_called_empty(self):
+        target = open_app(types(), reply=lambda q, out: (429, JSON, '{"errors":[{"message":"slow"}]}')
+                          if q == "{users{passwordHash}}" else out)
+        result = self.run_leg(target, on=False)
+        self.assertEqual("low", result.severity)
+        self.assertIn("not decided: users: HTTP 429", result.evidence)
+
     def test_one_refused_field_does_not_hide_another(self):
         schema = types(currentUser=("Admin", [{}]))
         schema["Admin"] = {"password": PermissionError("Unauthorized")}

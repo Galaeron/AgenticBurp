@@ -124,13 +124,16 @@ class _Asked:
     attack: Any = None
     notes: list[str] = field(default_factory=list)      # filled fields that do not count, and why
 
+    held: list[str] = field(default_factory=list)       # queries that decided nothing, and why
+
     def text(self) -> str:
         if not self.tried:
             return ""
         out = (f" {self.tried} read-only credential-field quer{'y' if self.tried == 1 else 'ies'} sent; "
                + (f"values returned by {'; '.join(self.leaked)} (withheld)" if self.leaked
                   else "none returned a value that counts" if self.notes else "none returned a value"))
-        return out + (f"; not counted: {'; '.join(self.notes[:6])}" if self.notes else "") + "."
+        out += f"; not counted: {'; '.join(self.notes[:6])}" if self.notes else ""
+        return out + (f"; not decided: {'; '.join(self.held)}" if self.held else "") + "."
 
 
 class GraphqlValidator(Validator):
@@ -174,12 +177,19 @@ class GraphqlValidator(Validator):
                 "skipped", f"GET introspection returned no schema (HTTP {answer.status}) and a POST "
                            f"was refused by the run ({posted.outcome}); a server that takes only POST "
                            f"needs validators.allow_mutating_replay")
+        why = gs.undecided(answer) if answer.ok else ""
+        if why:
+            return self._unanswered(endpoint, why)
         doc = _document(answer.body)
         speaks = isinstance(doc, dict) and ("errors" in doc or "data" in doc)
         if not answer.ok or not speaks:
             return self._result("skipped", f"the endpoint did not answer as GraphQL (HTTP {answer.status})")
         return self._result("not_confirmed", f"introspection is refused at {endpoint} "
                                              f"(HTTP {answer.status}, no __schema).", confidence=0.7)
+
+    def _unanswered(self, endpoint: str, why: str) -> ValidationResult:
+        return self._result("inconclusive", f"the introspection query at {endpoint} was not decided ({why}); "
+                                            f"not a negative result.", control_outcome=INCONCLUSIVE)
 
     async def _credential_fields(self, schema, ask) -> _Asked:
         """Ask the schema's credential-named fields that need no argument."""
@@ -191,7 +201,10 @@ class GraphqlValidator(Validator):
             data = doc.get("data") if isinstance(doc, dict) else None
             read = gc.judge(root, data.get(root) if isinstance(data, dict) else None, names)
             asked.notes += read.notes
-            if read.proved:
+            if not read.proved:
+                why = gs.undecided(out) if out.ok else f"not answered ({out.outcome})"
+                asked.held += [f"{root}: {why}"] if why else []
+            else:
                 asked.leaked.append(f"{root}{{{', '.join(sorted(read.proved))}}}")
                 asked.attack = out
         return asked
@@ -208,7 +221,8 @@ class GraphqlValidator(Validator):
             return refused if refused.status == "skipped" else self._undecided(
                 refused, "the endpoint answered no ordinary query, so no field name was asked for")
         if method == "GET" and not posted.executed:
-            refused = self._result(
+            why = gs.undecided(read)
+            refused = self._unanswered(endpoint, why) if why else self._result(
                 "not_confirmed", f"introspection is refused at {endpoint} over GET (HTTP {read.status}, no "
                                  f"__schema); not asked over POST, which the run refused ({posted.outcome}).",
                 confidence=0.7, control_outcome=PARTIAL_COVERAGE)
