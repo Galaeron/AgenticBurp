@@ -405,8 +405,8 @@ class CloseCliTests(_StoreFixture):
                 raise PermissionError(13, "in use")
             return real(source, destination)
 
-        with mock.patch.object(data_maintenance.os, "rename", rename), \
-                mock.patch.object(data_maintenance, "_RENAME_WAIT_S", 0):
+        # The real pause between tries: a scanner may hold the file for a moment here too.
+        with mock.patch.object(data_maintenance.os, "rename", rename):
             code, result = self._main("close-engagement", "--engagement-id", _A, "--confirm", _A,
                                       "--export-dir", str(self.root / "operator_exports"))
         self.assertEqual((code, result["status"]), (0, "closed"), result)
