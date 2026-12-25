@@ -83,6 +83,7 @@ from .cross_identity_fields import (
     _choose_write_field, _mutation_for, _object_body, _principal_for,
     _protected_field as _protected_field, _stable,
 )
+from .cross_identity_session import refusal_doubt
 from .cross_identity_verdicts import _ReadTally, _VerdictSteps
 from .object_id_location import _locate_id
 
@@ -328,6 +329,7 @@ class _WriteCase:
         self.attack: Any = None
         self.after: Any = None
         self.attack_sent = False
+        self.no_session = ""    # why the other principal's refusal may be an ended session's
 
     async def send(self, verb, ident, body=None, cleanup=False, restore_ref=""):
         return await self.run.executor().execute(
@@ -615,7 +617,7 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
                         lambda who, read: self._reached(read) and self._bfla_match(
                             fc, exchange, who, read, anon, baseline, tally) is not None)
             else:
-                tally.rejects += 1
+                await self._count_refusal(exchange.url, ident, attempt, anon, tally)
         return self._bfla_verdict(fc, exchange, tally, have_admin_baseline)
 
     async def _count_identities(self, url: str, rest: list, tally: "_ReadTally",
@@ -835,6 +837,8 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
             wc.attack_sent = True
             wc.attack = await wc.send(wc.method, wc.other, None if wc.method == "DELETE" else wc.attack_body)
             wc.after = await wc.send("GET", wc.owner)
+            if wc.attack.ok and wc.attack.status in (401, 403):
+                wc.no_session = await self._write_refusal_doubt(wc)
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
@@ -855,6 +859,12 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
                 restore_sent = True   # unknown: report it as a failed restore
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
         return undo, restored, restore_sent, failure, cancelled
+
+    async def _write_refusal_doubt(self, wc: "_WriteCase") -> str:
+        """Why the other principal's refused write shows no access control, or ""."""
+        refused = identity_compare.Probe(wc.attack.status, wc.attack.body or "")
+        # What a write without a login gets: known only as "asks for a login".
+        return await refusal_doubt(self, wc.url, wc.other, refused, identity_compare.Probe(401, ""))
 
     def _record_restore(self, attack, restore_sent: bool, restore_ok: bool, undo, url: str) -> None:
         """Record the write leg's restore outcome on the run's change log
@@ -1050,9 +1060,18 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
             hit = await _id_variants.cross_identity(self, read.fc, read.exchange, ident, candidate, attempt)
             if hit is not None:
                 return hit
-            if ev.verdict == identity_compare.Verdict.REJECTED:
-                tally.rejects += 1
+            # A known account is often refused in other words than a stranger (403 against 401).
+            if ev.verdict == identity_compare.Verdict.REJECTED or attempt.status in (401, 403):
+                await self._count_refusal(read.exchange.url, ident, attempt, anon, tally)
         return None
+
+    async def _count_refusal(self, url: str, ident: dict, attempt, anon, tally: "_ReadTally") -> None:
+        """Count `ident`'s refusal as a rejection once its session is shown to work."""
+        doubt = await refusal_doubt(self, url, ident, attempt, anon)
+        if doubt:
+            tally.no_session.append(doubt)
+        else:
+            tally.rejects += 1
 
     def _bola_hit(self, read: "_ReadCase", anon, ident: dict, attempt, tally: "_ReadTally") -> bool:
         """`ident`'s read matches the capture, anonymous denied, and ownership does not entitle it."""

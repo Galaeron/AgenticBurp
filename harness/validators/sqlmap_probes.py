@@ -67,7 +67,22 @@ class _BooleanProbeSetup:
     headers: dict[str, str]
     true_payload: str
     false_payload: str
+    writes: list[str] = field(default_factory=list)     # the methods of the non-GET probes sent
     case: str = ""      # the finding's id: seeds the repeat order, pays for a write's repeats
+
+
+def _with_writes(result: ValidationResult | None, setup: _BooleanProbeSetup) -> ValidationResult | None:
+    """`result` saying how often a write was sent, and what that may have left behind."""
+    if result is None or not setup.writes:
+        return result
+    exchange, times = setup.exchange, len(setup.writes)
+    note = f"; {setup.writes[0]} {urlsplit(exchange.url).path or '/'} was sent {times} time(s)"
+    location = next((v for k, v in (exchange.response_headers or {}).items() if k.lower() == "location"), "")
+    here = urlsplit(exchange.url).path.rstrip("/") + "/"
+    if exchange.response_status == 201 or urlsplit(location or "").path.startswith(here):
+        note += f", and the captured one created an object: up to {times} new entries may have been left behind"
+    result.evidence += note
+    return result
 
 
 @dataclass
@@ -124,7 +139,7 @@ def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | Non
     marker = "zq" + secrets.token_hex(4)
     true_payload, false_payload = boolean_probe_payloads(marker)
     return _BooleanProbeSetup(exchange, body, body_kind, content_type, inferred_ct, headers,
-                              true_payload, false_payload, case)
+                              true_payload, false_payload, case=case)
 
 
 def _boolean_probe_targets(setup: _BooleanProbeSetup, location: str,
@@ -439,8 +454,8 @@ class SqlmapProbes:
             if count is None and await self._boolean_probe_count_rest(setup, candidates[i + 1:],
                                                                       tally.count):
                 tally.count.stamp(confirmed)
-            return confirmed
-        return self._boolean_probe_verdict(finding, tally)
+            return _with_writes(confirmed, setup)
+        return _with_writes(self._boolean_probe_verdict(finding, tally), setup)
 
     async def _boolean_probe_count_rest(self, setup: _BooleanProbeSetup,
                                         rest: list[tuple[str, str]], count: ImpactCount) -> bool:
@@ -631,6 +646,8 @@ class SqlmapProbes:
                 fresh = _mutate_form_param(probe_body, csrf, tok)
                 if fresh is not None:
                     probe_body = fresh
+        if exchange.method.upper() not in ("GET", "HEAD"):
+            setup.writes.append(exchange.method.upper())
         outcome = await self.run_context.executor().execute(
             TypedRequest(exchange.method.upper(), url,
                          headers=request_headers, body=probe_body or None),

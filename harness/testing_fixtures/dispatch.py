@@ -69,7 +69,10 @@ class DispatchCase(unittest.TestCase):
         for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
             config.setdefault(name, {})["enabled"] = False
         config["server"]["allowed_hosts"] = [HOST]
-        config["validators"].update({"active_enabled": True, "allow_mutating_replay": True, **(settings or {})})
+        checks = config["validators"]
+        for key, value in {"active_enabled": True, "allow_mutating_replay": True, **(settings or {})}.items():
+            # A check's own section is merged over the shipped one.
+            checks[key] = {**checks[key], **value} if isinstance(checks.get(key), dict) else value
         orch = Orchestrator(config)
         registry = orch.validator_registry
         registry.validators = {k: v for k, v in registry.validators.items() if k in set(keep)}

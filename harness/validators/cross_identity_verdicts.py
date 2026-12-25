@@ -8,7 +8,7 @@ what came back."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from harness.intermediary_block import throttled
@@ -41,6 +41,7 @@ class _ReadTally:
     absent_tried: bool = False
     no_reference: tuple | None = None   # first match between two readers neither of whom is entitled
     absent_why: str = ""
+    no_session: list[str] = field(default_factory=list)    # refusals that may be an ended session's
     reached_unproven: dict | None = None   # BFLA: reached, but not proven a real bypass
 
 
@@ -219,6 +220,8 @@ class _VerdictSteps:
                          f"{self._last_error_note(errored, tally.last_error)}. An errored or unsent probe "
                          f"is an unknown, not a denial, so this is NOT reported as a held control.",
                 control_outcome="inconclusive")
+        if tally.no_session:
+            return self._no_session_verdict(fc, exchange, tally)
         if rejects == considered:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8,
@@ -228,6 +231,18 @@ class _VerdictSteps:
                          f"all denied.",
                 control_outcome="control_held")
         return self._skip(fc, "function-level comparison inconclusive")
+
+    def _no_session_verdict(self, fc: str, exchange: HttpExchange, tally: "_ReadTally") -> ValidationResult:
+        """No held control: some refusals may come from a session that has ended."""
+        return ValidationResult(
+            validator=self.name, status="inconclusive", finding_class=fc, confidence=0.0,
+            summary=f"Cross-identity access control NOT decided at {exchange.url}: "
+                    f"{len(tally.no_session)} of {tally.considered} identities were refused, but nothing shows "
+                    f"that their sessions still work -- not a negative result.",
+            evidence="; ".join(tally.no_session), control_outcome="inconclusive",
+            manual_verification="Declare a session probe for that identity, a page that only its login gets "
+                                "(session_probe in its login, or transport.session_probe for every identity), "
+                                "or renew its session, and re-run.")
 
     def _write_judgement(self, wc, exchange, evidence: str, restore_sent: bool,
                          restored, failure: str, AuthzDecision) -> ValidationResult:
@@ -240,6 +255,11 @@ class _VerdictSteps:
             return ValidationResult(self.name, "inconclusive" if limited and not failure else "error", fc,
                                     summary=f"Write probe incomplete; {undone}. " + (failure or limited),
                                     evidence=evidence)
+        if attack.status in {401, 403} and wc.no_session:
+            return ValidationResult(self.name, "inconclusive", fc,
+                                    summary=f"Other principal's {method} was refused (HTTP {attack.status}), but "
+                                            f"nothing shows that its session still works; {undone}",
+                                    evidence=evidence + "; " + wc.no_session, control_outcome="inconclusive")
         if attack.status in {401, 403}:
             return ValidationResult(self.name, "not_confirmed", fc,
                                     summary=f"Other principal's {method} was denied "
@@ -341,6 +361,8 @@ class _VerdictSteps:
                          f"probe is an unknown, not a denial, so this is NOT reported as a "
                          f"restricted/held control.",
                 control_outcome="inconclusive")
+        if tally.no_session:
+            return self._no_session_verdict(fc, exchange, tally)
         if rejects == considered:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8,
