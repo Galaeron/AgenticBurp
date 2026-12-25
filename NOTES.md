@@ -4,8 +4,8 @@
 - Holds `main` at `5cbd308a` plus: no unasked state-changing requests (A), exclusions on every channel (B), checks that
   write to the target (C), proof-grade confirmations (D), settings files and local model clients (E). Detail:
   CHANGELOG.md, "Safer active testing, and settings that cannot fail silently".
-- The owner approved merging it into `main` once the combined Windows run passes. Nothing is pushed here after that
-  run's commit.
+- The owner approved merging exactly `60f0d34d` into `main` once its Windows run passes. Later commits here are plan
+  files only.
 - New: `harness/destructive_urls.py`, `admitted_socket.py`, `config_yaml.py`, `config_names.py`; docs/API.md and
   docs/HOW_IT_WORKS.md (moved out of the README). New setting, off: `engagement.discovery_state_changing`.
 
@@ -23,5 +23,7 @@
 4. Then the later batches of the 2026-12-24 review (owner-local notes) and the five approved ideas: the clean-twin
    false-positive test, BN-4, a stuck-agent supervisor (off), an unlabelled-secret filter, GraphQL suggestions.
    Merging them needs the owner's approval again.
-5. `function_level` stays off until a live trial. WG-5 waits for a test mailbox. `blind-target-2` is no longer blind:
+5. The full borrow plan (requested 2026-12-25): [PLAN.md](.test-work/full-borrow-20261225/PLAN.md), 53 batches, rules in its
+   CONTRACT.md. It includes the five ideas. No batch is started; the first two briefs exist.
+6. `function_level` stays off until a live trial. WG-5 waits for a test mailbox. `blind-target-2` is no longer blind:
    make a new target before the next blind benchmark.
