@@ -38,10 +38,14 @@ from harness.issues_header_policy import (  # noqa: F401
     _ABSENCE_RE, _CSP_OBSERVED_RE, _CSP_TEST_RE, _CSP_TEST_HEADER, _AUDIT_RE, _label_words,
     _named_headers, _header_label_class, _recorded_texts, _policy_identity, _shown, _csp_policy,
     _audit_policy, header_policy, issue_class)
-from harness import cwe_ids, security
-from harness.finding_triage import finding_triage
+from harness import cwe_ids, issues_mechanism, security
+from harness.finding_triage import finding_triage, proof_kind
 
 _ISSUE_VERSION = 2   # 2: csp/cors issues group by host + header_fingerprint (E2)
+# 3: a proven finding that names no input is keyed by the flaw it proves, where that is not
+# its class's usual one (issues_mechanism). Only those issues take version 3; every other
+# id is unchanged. Issue.previous_id is the version-2 id, which merges and retests accept.
+_FLAW_ISSUE_VERSION = 3
 
 # Method -> the authorization boundary it crosses. A safe method reads; a
 # body/state method writes. Kept explicit (not merely implied by the method) so
@@ -163,7 +167,25 @@ class Issue:
     members: list[dict] = field(default_factory=list)   # the raw finding dicts, ALL kept
     version: int = _ISSUE_VERSION
 
+    previous_id: str = ""             # its id before version 3, when that differs
+    flaw: str = ""                    # the proven flaw that tells it from its class's usual one
+
     # --- aggregates over members (a proven member floats the issue up) ---
+
+    def deciding_members(self, proofs_by_case: dict | None = None) -> list[dict]:
+        """The members the issue's severity and confidence come from: those the harness
+        proved, else those a tool reported, else every member. An unproven member never
+        raises a proven issue (see `unproven_claims`)."""
+        proven = [m for m in self.members if m.get("confirmed")]
+        own = [m for m in proven if not _member_tool_reported(m, proofs_by_case or {})]
+        return own or proven or self.members
+
+    def unproven_claims(self, proofs_by_case: dict | None = None) -> list[dict]:
+        """The other members that claim a higher severity than the issue has."""
+        deciding = self.deciding_members(proofs_by_case)
+        top = _SEV_ORDER.get(_strongest_severity(deciding).lower(), 99)
+        return [m for m in self.members if not any(m is d for d in deciding)
+                and _SEV_ORDER.get((m.get("severity") or "info").lower(), 99) < top]
 
     @property
     def confirmed(self) -> bool:
@@ -198,12 +220,11 @@ class Issue:
 
     @property
     def severity(self) -> str:
-        return min((m.get("severity", "info") or "info" for m in self.members),
-                   key=lambda s: _SEV_ORDER.get(s.lower(), 99), default="info")
+        return _strongest_severity(self.deciding_members())
 
     @property
     def confidence(self) -> float:
-        return max((float(m.get("confidence", 0.0) or 0.0) for m in self.members), default=0.0)
+        return _highest_confidence(self.deciding_members())
 
     @property
     def case_ids(self) -> list[str]:
@@ -252,10 +273,22 @@ class Issue:
                             next((p.observed for p in policies if p.observed), ()))
 
 
+def _strongest_severity(members: list[dict]) -> str:
+    return min((m.get("severity", "info") or "info" for m in members),
+               key=lambda s: _SEV_ORDER.get(s.lower(), 99), default="info")
+
+
+def _highest_confidence(members: list[dict]) -> float:
+    return max((float(m.get("confidence", 0.0) or 0.0) for m in members), default=0.0)
+
+
 def verdict_rank(m: dict) -> tuple:
-    """Order observations strongest-verdict first, then severity, then confidence."""
+    """Order observations strongest-verdict first (a harness proof before a tool's report),
+    then severity, then confidence."""
+    from harness.evidence import is_tool_reported
     from harness.finding_lifecycle import STATE_LEAD, finding_lifecycle_state
     return (1 if m.get("confirmed") else 0,
+            0 if is_tool_reported(m) else 1,
             1 if m.get("oracle_verified") else 0,
             0 if finding_lifecycle_state(m) == STATE_LEAD else 1,
             -_SEV_ORDER.get((m.get("severity") or "info").lower(), 99),
@@ -320,7 +353,12 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     `ROUTE_INDEPENDENT_MECHANISMS`) with a known policy groups by host + class +
     affected input (the carrier) + read/write boundary + `_route_independent_identity`
     (mechanism, policy, principal, workflow state), with no endpoint family or method.
-    The read/write boundary is kept so a read and a write never merge."""
+    The read/write boundary is kept so a read and a write never merge.
+
+    Flaw exception: a confirmed finding of a canonical class that names no input carries
+    the flaw its proof shows (issues_mechanism.flaw_token) when that is not the class's
+    usual one. This is the key of one row on its own; `issue_keys` places the unproven
+    rows of a set beside the proven ones."""
     url = finding.get("url", "")
     host = _host_of(url)
     method = (finding.get("method") or "").upper()
@@ -353,9 +391,23 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     elif canon in _CANONICAL_SET:
         disambiguator = (finding.get("fingerprint") or "") if (
             canon in _INPUT_BEARING_CLASSES and finding.get("input_recorded") is False) else ""
+        flaw = issues_mechanism.flaw_token(finding, canon, _usual_legs(canon))
+        if flaw and not disambiguator:
+            disambiguator = issues_mechanism.FLAW_PREFIX + flaw
     else:
         disambiguator = finding.get("finding_id") or finding.get("fingerprint") or ""
     return (host, family, method, canon, affected, _boundary_for(method), disambiguator)
+
+
+def _usual_legs(canon: str) -> frozenset[str]:
+    return frozenset(leg for leg, classes in ROOT_CAUSE_MECHANISMS.items() if canon in classes)
+
+
+def issue_keys(findings: list[dict]) -> list[tuple]:
+    """The issue key of each finding within the set: an unproven finding joins the one
+    issue proven on its route and class (issues_mechanism.settle)."""
+    return issues_mechanism.settle([issue_key(f) for f in findings],
+                                   [bool(f.get("confirmed")) for f in findings])
 
 
 from harness.categories import CANONICAL_CATEGORIES as _CANONICAL_CATEGORIES  # noqa: E402
@@ -373,7 +425,7 @@ _INPUT_BEARING_CLASSES = frozenset({
 def issue_id_for(key: tuple) -> str:
     """Deterministic, run-independent id for a grouping key, so a retest maps to
     the same issue. Versioned so the scheme can evolve without silently colliding."""
-    return _short(_ISSUE_VERSION, *key)
+    return _short(_FLAW_ISSUE_VERSION if issues_mechanism.has_flaw(key) else _ISSUE_VERSION, *key)
 
 
 def group_findings_into_issues(findings: list[dict]) -> list[Issue]:
@@ -382,16 +434,19 @@ def group_findings_into_issues(findings: list[dict]) -> list[Issue]:
     own chain section and skipped here. Order-stable on first appearance."""
     by_key: dict[tuple, Issue] = {}
     order: list[tuple] = []
-    for f in findings:
-        if (f.get("vulnerability_class", "") or "").startswith("potential-attack-chain:"):
-            continue
-        key = issue_key(f)
+    rows = [f for f in findings
+            if not (f.get("vulnerability_class", "") or "").startswith("potential-attack-chain:")]
+    for f, key in zip(rows, issue_keys(rows)):
         issue = by_key.get(key)
         if issue is None:
             host, family, method, canon, ainput, boundary, _disambig = key
             issue = Issue(issue_id=issue_id_for(key), endpoint_family=family, method=method,
                           vulnerability_class=canon, affected_input=ainput,
                           authorization_boundary=boundary, host=host)
+            if issues_mechanism.has_flaw(key):
+                issue.version = _FLAW_ISSUE_VERSION
+                issue.flaw = key[-1].removeprefix(issues_mechanism.FLAW_PREFIX)
+                issue.previous_id = issue_id_for(issues_mechanism.base_key(key))
             by_key[key] = issue
             order.append(key)
         issue.members.append(f)
@@ -416,8 +471,18 @@ def apply_merge_overrides(issues: list[Issue], merges: dict[str, str]) -> list[I
     (see store.record_issue_merge/remove_issue_merge) applied on top of
     `group_findings_into_issues`'s deterministic output -- it never mutates
     a finding or an Issue. Removing an entry and recomputing from the SAME
-    `issues` restores the pre-merge grouping exactly; no history is lost."""
+    `issues` restores the pre-merge grouping exactly; no history is lost.
+
+    An entry recorded under an issue's id from before version 3 still applies: as a
+    source to every issue that had that id, as a target when only one did."""
     by_id = {iss.issue_id: iss for iss in issues}
+    renamed: dict[str, list[str]] = {}
+    for iss in issues:
+        if iss.previous_id and iss.previous_id not in by_id:
+            renamed.setdefault(iss.previous_id, []).append(iss.issue_id)
+    if renamed:
+        merges = {new: (renamed[target][0] if len(renamed.get(target, ())) == 1 else target)
+                  for source, target in merges.items() for new in renamed.get(source, [source])}
 
     def _resolve(issue_id: str, seen: frozenset[str] = frozenset()) -> str:
         target = merges.get(issue_id)
@@ -439,7 +504,8 @@ def apply_merge_overrides(issues: list[Issue], merges: dict[str, str]) -> list[I
                 vulnerability_class=canonical_source.vulnerability_class,
                 affected_input=canonical_source.affected_input,
                 authorization_boundary=canonical_source.authorization_boundary,
-                host=canonical_source.host,
+                host=canonical_source.host, version=canonical_source.version,
+                previous_id=canonical_source.previous_id, flaw=canonical_source.flaw,
             )
             merged[final_id] = canonical
             order.append(final_id)
@@ -544,7 +610,7 @@ _CROSSING_PRINCIPAL_RES = (re.compile(r"^Cross-identity \(([^)]+)\):"),
 ISSUE_UNITS = {
     "occurrences": "finding records: every stored or in-run row, repeats included",
     "issues": "issue groups by issues.issue_key: host, endpoint family, method, class, "
-              "affected input and read/write boundary",
+              "affected input (or, when none is named, the proven flaw) and read/write boundary",
     "root_causes": "root-cause groups by issues.root_cause_key: one per host policy, "
                    "injectable parameter, authorization check or endpoint flaw",
 }
@@ -665,7 +731,7 @@ def count_units(findings: list[dict]) -> dict:
     rows = [f for f in findings
             if not (f.get("vulnerability_class", "") or "").startswith("potential-attack-chain:")]
     return {"occurrences": len(rows),
-            "issues": len({issue_key(f) for f in rows}),
+            "issues": len(set(issue_keys(rows))),
             "root_causes": len({root_cause_key(f) for f in rows}),
             "units": dict(ISSUE_UNITS)}
 
@@ -840,6 +906,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     exact proof id and the full attempt history is preserved."""
     proofs_by_case = proofs_by_case or {}
     best = issue.best_member
+    deciding, claims = issue.deciding_members(proofs_by_case), issue.unproven_claims(proofs_by_case)
     aliases = _principal_aliases(issue)
     proof_refs = _proof_references(issue, proofs_by_case)
     has_proof = any(r.get("proof_id") and r.get("availability") != "unavailable" for r in proof_refs)
@@ -863,15 +930,23 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     return security.sanitize_data({
         "issue_id": issue.issue_id,
         "version": issue.version,
+        **({"previous_issue_id": issue.previous_id, "proven_flaw": issue.flaw} if issue.previous_id else {}),
         "title": f"{issue.vulnerability_class} on {redact_url(issue.host)}{issue.endpoint_family or '/'}"
-                 + (f" [{issue.affected_input}]" if issue.affected_input else ""),
+                 + (f" [{issue.affected_input}]" if issue.affected_input else "")
+                 + (f" ({issue.flaw})" if issue.flaw else ""),
         "vulnerability_class": issue.vulnerability_class,
         **cwe_ids.cwe_fields(issue.vulnerability_class, best),   # by class, else its proof
-        "severity": issue.severity,
-        "confidence": round(issue.confidence, 3),
+        # Of the proven members only, when there is one.
+        "severity": _strongest_severity(deciding),
+        "confidence": round(_highest_confidence(deciding), 3),
+        "unconfirmed_claims": [{"member_id": m.get("finding_id") or m.get("fingerprint") or "",
+                                "url": redact_url(m.get("url", "")), "severity": m.get("severity") or "info",
+                                "confidence": round(float(m.get("confidence") or 0.0), 3)} for m in claims],
         "confirmed": confirmed,
         # "confirmed" | "tool_reported" | "candidate" (see evidence_state).
         "evidence_state": state,
+        # What the best member's proof is (finding_triage.proof_kind); "none" when unproven.
+        "proof_kind": proof_kind(best) if best.get("confirmed") else "none",
         **finding_triage(
             {**best, "confirmed": confirmed}),
         # Oracle verification state must survive export, distinct
@@ -923,7 +998,10 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "captured_auth_contexts": sorted({member.get("captured_principal_id") for member in issue.members
                                           if member.get("captured_principal_id")}),
         "artifacts": {"replayable": has_proof, "missing": missing_artifacts},
-        "limitations": _limitations(issue, state),
+        "limitations": _limitations(issue, state) + (
+            [f"{len(claims)} unproven observation(s) of this issue claim a higher severity (up to "
+             f"{_strongest_severity(claims)}); that claim is not confirmed and does not set the severity."]
+            if claims else []),
         "retest": (
             f"Re-run the same {issue.method or 'captured'} request on a patched build; "
             f"a fix means the {boundary_word} attempt no longer succeeds. This retest "

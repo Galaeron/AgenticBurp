@@ -4,7 +4,7 @@ store.coverage_report reads the rows; this module decides the status. Pure: no
 database, no network. The rules:
 
 - One stored run holds one or more LEGS: one check of one input of one request
-  (`leg_of`; validation_runs.tested_json). A row written before legs were stored is one
+  (`leg_of`; the validation_run_legs table). A row written before legs were stored is one
   leg whose control is unknown.
 - Only the newest leg of an input counts, so an older clean result never hides a newer
   error or inconclusive one. A skipped leg tested nothing and replaces nothing.
@@ -43,7 +43,7 @@ class RunRow(NamedTuple):
     status: str
     confirmed: bool
     summary: str
-    tested_json: str
+    legs_json: str
     note: str = ""
 
 
@@ -58,7 +58,7 @@ def leg_of(result: Any, *, method: str = "", parameter: str = "", location: str 
 
 def _legs(row: RunRow) -> list[dict]:
     try:
-        stored = json.loads(row.tested_json or "[]")
+        stored = json.loads(row.legs_json or "[]")
     except ValueError:
         stored = []
     legs = [leg for leg in stored if isinstance(leg, dict)] if isinstance(stored, list) else []
@@ -77,7 +77,7 @@ def _why_not_clean(leg: dict) -> str:
 
 def _entry(row: RunRow, leg: dict) -> dict:
     target = " ".join(p for p in (str(leg.get("method") or ""), row.url) if p)
-    return {"target": target, "parameter": str(leg.get("parameter") or ""),
+    return {"target": target, "url": row.url, "parameter": str(leg.get("parameter") or ""),
             "principal_id": str(leg.get("principal_id") or ""), "capability": row.capability,
             "plan_id": row.plan_id, "validation_run_id": row.run_id,
             "detail": str(leg.get("summary") or "")[:_DETAIL_LIMIT]}

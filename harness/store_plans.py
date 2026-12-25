@@ -210,6 +210,12 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
     return ""
 
 
+def _record_legs(conn, run_id: int | None, tested: Sequence[dict]) -> None:
+    """Keep the inputs of validation run `run_id` (coverage_status.leg_of), if it named any."""
+    if tested:
+        conn.execute("INSERT INTO validation_run_legs VALUES (?, ?)", (run_id, json.dumps(list(tested))))
+
+
 def persist_validation_submission(submission: ValidationSubmission, *,
                                   tested: Sequence[dict] = ()) -> tuple[bool, str]:
     """Record an in-process result against its plan. `tested`: the inputs it tested and
@@ -233,13 +239,13 @@ def persist_validation_submission(submission: ValidationSubmission, *,
         # Any other status is stored as given: "observed" is a capability that
         # cannot confirm reporting what it saw (confirmed is False, so the
         # coverage ledger reads it as supported evidence, never confirmed/refuted).
-        conn.execute(
+        _record_legs(conn, conn.execute(
             """INSERT INTO validation_runs
-               (plan_id, status, confidence, confirmed, summary, evidence, created_at, tested_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               (plan_id, status, confidence, confirmed, summary, evidence, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (submission.plan_id, submission.status, submission.confidence, int(submission.confirmed),
-             submission.summary, submission.evidence, time.time(), json.dumps(list(tested))),
-        )
+             submission.summary, submission.evidence, time.time()),
+        ).lastrowid, tested)
         conn.execute("UPDATE test_plans SET status = ? WHERE plan_id = ?", (submission.status, submission.plan_id))
         conn.commit()
         return True, "accepted"
@@ -400,13 +406,12 @@ def record_plan_dispatch(plan_id: str, *, status: str, validator: str, summary: 
             return False, "confirmed result has invalid status"
         out_status = "observed" if observed else status
         note = f"dispatched by the harness via {validator}"
-        conn.execute(
+        _record_legs(conn, conn.execute(
             """INSERT INTO validation_runs
-               (plan_id, status, confidence, confirmed, summary, evidence, created_at, tested_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               (plan_id, status, confidence, confirmed, summary, evidence, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (plan_id, out_status, confidence, int(bool(confirmed) and not observed),
-             f"{note}: {summary}" if summary else note, evidence or "", time.time(),
-             json.dumps(list(tested))))
+             f"{note}: {summary}" if summary else note, evidence or "", time.time())).lastrowid, tested)
         conn.execute("UPDATE test_plans SET status = ? WHERE plan_id = ?", (out_status, plan_id))
         conn.execute("INSERT OR REPLACE INTO plan_dispatch_notes VALUES (?, ?, ?)",
                      (plan_id, note, time.time()))

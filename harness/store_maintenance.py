@@ -308,6 +308,8 @@ def _wipe_plans(conn: sqlite3.Connection, host: str, counts: dict[str, int]) -> 
     via its plan_id FK into test_plans BEFORE test_plans is deleted --
     otherwise the subquery finds no plan_ids and the rows orphan. The
     correlated subquery makes an unknown/empty host a clean 0-row no-op."""
+    conn.execute("DELETE FROM validation_run_legs WHERE run_id IN (SELECT vr.id FROM validation_runs vr "
+                 "JOIN test_plans tp ON tp.plan_id = vr.plan_id WHERE tp.host = ?)", (host,))
     counts["validation_runs"] = conn.execute(
         "DELETE FROM validation_runs WHERE plan_id IN "
         "(SELECT plan_id FROM test_plans WHERE host = ?)",

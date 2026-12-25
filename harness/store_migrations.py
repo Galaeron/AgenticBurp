@@ -385,11 +385,10 @@ def _m5_finding_severity(conn: sqlite3.Connection) -> None:
 
 
 def _m6_validation_run_legs(conn: sqlite3.Connection) -> None:
-    """validation_runs.tested_json: which inputs a run tested and what each control said
-    (coverage_status.leg_of). An earlier row reads as one leg with no recorded control."""
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(validation_runs)")}
-    if "tested_json" not in columns:
-        conn.execute("ALTER TABLE validation_runs ADD COLUMN tested_json TEXT NOT NULL DEFAULT '[]'")
+    """The validation_run_legs side table: which inputs a run tested and what each control
+    said (coverage_status.leg_of). Additive: an earlier run has no row and reads as one
+    leg with no recorded control."""
+    _run_script(conn, store_ddl._VALIDATION_LEGS_SCHEMA)
 
 
 # (number, name, function): the function is looked up on the facade by name when

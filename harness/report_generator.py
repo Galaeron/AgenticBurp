@@ -89,14 +89,10 @@ class ReportFinding:
     # "candidate". Orthogonal to lifecycle_state -- a CONFIRMED finding (a leg
     # fired once) can still be a candidate until an oracle reproduces it.
     verification_state: str = "candidate"
-    # Step 4 (2026-09-17 coverage-recovery plan): True for a class with NO
-    # deterministic exploit-confirmation leg at all (leg_tier == "none" --
-    # cors, csp, verbose_error, info_disclosure, ...). These validators are
-    # passive header/content checks, not live exploitation, so a "confirmed"
-    # CORS misconfiguration and a "confirmed" SQL injection are not the same
-    # kind of claim; bundling them under one "confirmed" count inflated the
-    # headline number without the reader being able to tell which is which.
-    is_observation: bool = False
+    # What proves a confirmed row (finding_triage.proof_kind): an attack the harness
+    # sent, something read in a response, a tool's report, or no linked live exchange.
+    # The Confirmed section is split on it, so no count mixes unlike claims.
+    proof_kind: str = "none"
     # The EvidenceLedger's finding_ref -- lets the report point the
     # reader at the full request/response/why-concluded reconstruction for
     # this exact finding instead of only the summarized evidence above.
@@ -129,11 +125,13 @@ class ReportFinding:
     proof_observed_result: str = ""
     proof_impact_facts: dict | None = None     # the proof's structured impact (cvss_profiles)
     confirmed_locations: list[str] = field(default_factory=list)
+    # The higher severity an unproven collapsed member claims for a proven finding, or "".
+    unconfirmed_claim: str = ""
 
 
 def _from_store_dict(d: dict) -> ReportFinding:
     from harness import issues
-    from harness.finding_triage import finding_triage, leg_tier
+    from harness.finding_triage import finding_triage, proof_kind
     vc = d.get("vulnerability_class", "")
     from harness.finding_lifecycle import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
     state = d.get("lifecycle_state") or finding_lifecycle_state(d)
@@ -159,7 +157,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
         lifecycle_state=state,
         lead_reason=((d.get("lead_reason") or finding_lead_reason(d))
                      if state == STATE_LEAD else ""),
-        is_observation=(leg_tier(vc) == "none"),
+        proof_kind=proof_kind(d),
         verification_state=oracle_framework.derive_verification_state(d),
         finding_id=d.get("finding_id", "") or "",
         captured_principal_id=d.get("captured_principal_id", "") or "",
@@ -261,16 +259,16 @@ def _rank_unconfirmed_by_value_density(
     return [unconfirmed[i] for i in order]
 
 
-def _dedup_key(f: "ReportFinding") -> tuple:
+def _dedup_keys(findings: list["ReportFinding"]) -> list[tuple]:
     """The identity a duplicate shares (conservative): endpoint FAMILY (object
     ids collapsed to {id}, so /tickets/1 and /tickets/2 are one family), method,
     canonical class, affected input, and authorization boundary. This is what makes
     the same IDOR proven on ticket 1..8 collapse to one issue about /tickets/{id},
     while keeping two SQLi inputs on one endpoint -- and a read vs a write -- as
-    distinct issues. It is exactly `issues.issue_key`, so the report's collapse and
+    distinct issues. It is exactly `issues.issue_keys`, so the report's collapse and
     the issue export agree by construction."""
     from harness import issues
-    return issues.issue_key(_issue_view(f))
+    return issues.issue_keys([_issue_view(f) for f in findings])
 
 
 def _issue_view(f: "ReportFinding") -> dict:
@@ -278,7 +276,7 @@ def _issue_view(f: "ReportFinding") -> dict:
     return {
         "url": f.url, "method": f.method, "vulnerability_class": f.vulnerability_class,
         "parameter_location": f.parameter_location, "parameter_name": f.parameter_name,
-        "validator": f.validator, "policy_fingerprint": f.policy_fingerprint,
+        "confirmed": f.confirmed, "validator": f.validator, "policy_fingerprint": f.policy_fingerprint,
         "principal_id": f.principal_id, "workflow_state_id": f.workflow_state_id,
         "fingerprint": f.fingerprint, "input_recorded": f.input_recorded,
         "agent": f.agent, "evidence": f.evidence, "proof_observed_result": f.proof_observed_result}
@@ -310,9 +308,9 @@ def _collapse_duplicates(findings: list["ReportFinding"]) -> tuple[list["ReportF
     from harness import issues
     groups: dict[tuple[str, str], "ReportFinding"] = {}
     order: list[tuple[str, str]] = []
-    for f in findings:
+    for f, key in zip(findings, _dedup_keys(findings)):
         view = _issue_view(f)
-        key = issues.issue_key(view)
+        f.issue_id = issues.issue_id_for(key)
         # A header policy is the response headers' fact, keyed on its recorded value: one
         # issue whichever captured user fetched it, as in the issue export.
         shared = key[3] in _PRINCIPAL_INDEPENDENT_CLASSES or issues.header_policy(view) is not None
@@ -337,7 +335,13 @@ def _collapse_duplicates(findings: list["ReportFinding"]) -> tuple[list["ReportF
             principals = cur.principals + (
                 [f.captured_principal_id]
                 if f.captured_principal_id and f.captured_principal_id not in cur.principals else [])
-            winner = f if _rank_tuple(f) > _rank_tuple(cur) else cur
+            winner, other = (f, cur) if _rank_tuple(f) > _rank_tuple(cur) else (cur, f)
+            claims = [winner.unconfirmed_claim, other.unconfirmed_claim]
+            if winner.confirmed and (not other.confirmed or other.tool_reported and not winner.tool_reported):
+                claims.append(other.severity)
+            strongest = min(claims, key=lambda s: _SEVERITY_ORDER.get(s, 99))
+            winner.unconfirmed_claim = strongest if (_SEVERITY_ORDER.get(strongest, 99)
+                                                     < _SEVERITY_ORDER.get(winner.severity, 99)) else ""
             winner.duplicate_count = total
             winner.locations = locations
             winner.confirmed_locations = confirmed_locations
@@ -403,13 +407,10 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     (scanner_overlap.is_proven_exception, e.g. a credentialed CORS read). Nothing
     is dropped. SHIPPED OFF (False): the report is byte-for-byte unchanged.
 
-    `tested_clean`: the precise negatives (report_negatives.tested_clean_entries).
-    When given, a "Tested Clean" section lists them, and a report with zero
-    findings states that as its result. None (the default) renders neither.
-    With it, `partly_tested` (report_negatives.partly_tested_entries) lists what was left
-    open and `run_state` (run_handoff.run_state_line) says what an unfinished run did.
+    `tested_clean` (report_negatives.tested_clean_entries): a "Tested Clean" section and a
+    zero-findings result; None (the default) renders neither. With it,
+    `partly_tested` (partly_tested_entries) and `run_state` (run_handoff.run_state_line).
     `gap_feedback`: the run's coverage gap feed (report_sections.gap_feedback_lines).
-
     `severity_options` (severity_calibration.Options): the CVSS vector and basis
     (reporting.cvss) and the calibrated label or the CVSS band
     (reporting.severity_calibration) of each finding. None (the default) renders neither.
@@ -422,12 +423,11 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     routed = rs.route_findings(findings, opts)
     recon_map = rs.reconstruct_evidence(routed, engagement_id, captured_principal)
     lines = rs.headline_lines(host, generated_at, routed, suppressed_count)
-    lines.extend(rs.confirmed_lines(routed.confirmed, recon_map, severity_options))
-    lines.extend(rs.tool_reported_lines(routed.tool_reported, recon_map, severity_options))
-    lines.extend(rs.unconfirmed_lines(routed.unconfirmed, recon_map, severity_options))
-    lines.extend(rs.chain_lines(routed.chains))
-    lines.extend(rs.leads_lines(routed.leads_bucket, recon_map, severity_options))
-    lines.extend(rs.closing_lines(routed, tested_clean, partly_tested, run_state)
+    for section, rows in ((rs.confirmed_lines, routed.confirmed), (rs.tool_reported_lines, routed.tool_reported),
+                          (rs.unconfirmed_lines, routed.unconfirmed)):
+        lines.extend(section(rows, recon_map, severity_options))
+    lines.extend(rs.chain_lines(routed.chains)
+                 + rs.leads_lines(routed.leads_bucket, recon_map, severity_options) + rs.closing_lines(routed, tested_clean, partly_tested, run_state)
                  + rs.gap_feedback_lines(gap_feedback))
 
     # Include metadata/headlines and chain sections in the shared export policy.
@@ -657,6 +657,9 @@ def _finding_context_lines(f: ReportFinding, severity_options=None) -> list[str]
         lines.append(f"**Captured auth context:** `{f.captured_principal_id}` (pseudonymous capture label; not verified identity)")
     if f.duplicate_count > 1 and f.member_ids:
         lines.append("**Member findings:** " + ", ".join(f"`{m}`" for m in f.member_ids))
+    if f.unconfirmed_claim:
+        lines.append(f"**Unconfirmed claim:** an unproven observation of this issue claims severity "
+                     f"{f.unconfirmed_claim}. That claim is not confirmed and does not set the severity.")
     basis_note = _basis_note(f.basis)
     if basis_note and f.basis != "derived":
         lines.append(f"> ⚠️ {basis_note}")
@@ -790,7 +793,8 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     host = store.host_of(url)
     reporting = _reporting(config)
     from harness import report_negatives, run_handoff
-    coverage = store.coverage_report(host)
+    coverage = report_negatives.within_scope(
+        store.coverage_report(host), {security.redact_secrets_in_url(f["url"]) for f in all_including_suppressed})
     handoff = _latest_handoff(host, config)
     report = generate_markdown_report(
         host, findings, effort_ledger=effort_ledger, suppressed_count=suppressed_count,

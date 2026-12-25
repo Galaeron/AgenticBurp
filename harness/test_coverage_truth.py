@@ -121,6 +121,14 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(cell["status"], "partly_tested")
                 self.assertEqual((len(cell["tested"]), len(cell["not_tested"])), (1, 1))
                 self.assertEqual(cell["not_tested"][0]["why"], "the attempt failed")
+                # Plans carry no engagement: a URL no finding of this report lies on is not named.
+                report = report_generator.generate_report_for_host(BASE)
+                self.assertIn("**sqli** tested on `an input outside this report's findings`", report)
+                self.assertNotIn(BASE + "/a", report)
+                for path in ("/a?id=1", other.get("path", "/a?id=1")):
+                    store.persist_findings(HttpExchange(url=BASE + path, method="GET"), "sqli", [Finding(
+                        vulnerability_class="sqli", confidence=0.6, summary="s", evidence="e",
+                        suggested_test="t", basis="derived")])
                 report = report_generator.generate_report_for_host(BASE)
                 self.assertIn(f"**sqli** tested on `GET {BASE}/a?id=1, parameter id`", report)
                 self.assertIn("## Not Fully Tested", report)
@@ -155,7 +163,7 @@ class LedgerTests(unittest.TestCase):
         _confirm("not_confirmed", CONTROL_HELD)
         conn = store._connect()
         try:
-            conn.execute("UPDATE validation_runs SET tested_json = '[]'")
+            conn.execute("DELETE FROM validation_run_legs")
             conn.commit()
         finally:
             conn.close()

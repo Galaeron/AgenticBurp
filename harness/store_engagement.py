@@ -304,9 +304,10 @@ def coverage_report(host: str) -> list[dict]:
         }
         rows = conn.execute(
             """SELECT tp.category, tp.plan_id, tp.url, tp.capability, vr.id, vr.status, vr.confirmed,
-                      vr.summary, vr.tested_json, n.note
+                      vr.summary, l.legs_json, n.note
                FROM test_plans tp
                LEFT JOIN validation_runs vr ON vr.plan_id = tp.plan_id
+               LEFT JOIN validation_run_legs l ON l.run_id = vr.id
                LEFT JOIN plan_dispatch_notes n ON n.plan_id = tp.plan_id
                WHERE tp.host = ? AND tp.category != ''
                ORDER BY vr.created_at DESC, vr.id DESC, tp.created_at DESC""",

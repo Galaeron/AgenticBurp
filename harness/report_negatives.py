@@ -24,6 +24,19 @@ def _proven_by(proof: dict) -> str:
     return proven_by_of_dict(proof)
 
 
+def within_scope(coverage: list[dict], urls: set[str]) -> list[dict]:
+    """`coverage` for a report whose findings lie on `urls`. The plans behind it are stored
+    per host, so an input on another URL may belong to another engagement or captured
+    user: it is still counted, without its URL, parameter, principal or detail."""
+    def shown(leg: dict) -> dict:
+        if leg.get("url") in urls:
+            return leg
+        return {"target": "an input outside this report's findings", "why": leg.get("why") or "",
+                "validation_run_id": leg.get("validation_run_id")}
+    return [{**cell, **{side: [shown(leg) for leg in cell.get(side) or ()]
+                        for side in ("tested", "not_tested") if side in cell}} for cell in coverage]
+
+
 def tested_clean_entries(findings: list[dict], proofs_by_case: dict | None = None,
                          coverage: list[dict] | None = None) -> list[dict]:
     """The precise negatives, one dict per (class, target, tested_with):
