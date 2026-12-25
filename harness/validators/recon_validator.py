@@ -655,8 +655,10 @@ class ReconValidator(Validator):
     
     def _extract_links_from_html(self, html: str, base_url: str) -> list[str]:
         """Extract links from HTML content."""
+        from harness.document_base import document_base
         links = []
-        
+        base_url = document_base(html, base_url)
+
         # Simple regex for href and src attributes
         patterns = [
             r'href=["\']([^"\']+)["\']',

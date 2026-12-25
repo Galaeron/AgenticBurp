@@ -181,6 +181,13 @@
             "title": "Components",
             "type": "array"
           },
+          "dropped_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped Items",
+            "type": "array"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/Finding"
