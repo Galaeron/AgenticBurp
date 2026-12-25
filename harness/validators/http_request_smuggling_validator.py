@@ -104,6 +104,10 @@ def is_unexpected_response(status: int, body: str | None, original_status: int |
 # would match (test_smuggling_wire works them out).
 _CONTROL_ORDERS = tuple(sorted({"".join(o) for o in permutations("PPPCCC")} - {"CPCPCP", "PCCCPP", "PCCPPC", "PCPCPC"}))
 
+# Plain reads of the page before a bare 404 confirms. A page that is missing a third of the
+# time fits the rounds about three times in a thousand checks; all of these too, never in 100,000.
+_STEADY_READS = 16
+
 
 @dataclass
 class _Round:
@@ -349,7 +353,8 @@ class HttpRequestSmugglingValidator(Validator):
         body, one correct Content-Length and no Transfer-Encoding, so nothing is left over on
         any connection. It must not show the change. An answer that names the random /<nonce>
         needs one control. A bare 404 may be a stray one: then the probe must give it four
-        times out of four, and three controls not once, in an order drawn for this check."""
+        times out of four, and three controls not once, in an order drawn for this check; then
+        the page alone must answer as before every time (_STEADY_READS)."""
         order = "C" if first.nonce_seen else secrets.choice(_CONTROL_ORDERS)
         for number, which in enumerate(order, 2):
             nonce = "hrs" + secrets.token_hex(6)
@@ -364,6 +369,11 @@ class HttpRequestSmugglingValidator(Validator):
                         f"round {number} of {len(order) + 1})")
             if which == "P" and not (seen.hit and seen.settled):
                 return f"the probe did not do it again (HTTP {seen.follow.status}, round {number} of {len(order) + 1})"
+        for number in range(0 if first.nonce_seen else _STEADY_READS):
+            read = (await self._wire("GET", url, failures=failures)).response
+            if read is None or read.status != baseline:
+                said = "gave no answer" if read is None else f"answered {read.status}"
+                return f"the page alone {said} as well (read {number + 1} of {_STEADY_READS})"
         return ""
 
     async def _validate_on_the_wire(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -448,7 +458,7 @@ class HttpRequestSmugglingValidator(Validator):
                                            f"{evidence}; {why}", 0.4)
             held = ("one round with a well-formed POST of the same bytes did not show it" if seen.nonce_seen
                     else "four probes of four showed it, three rounds with a well-formed POST of the same "
-                         "bytes did not")
+                         f"bytes did not, and {_STEADY_READS} plain reads answered as before")
             return SmugglingTestResult(
                 name, True, "critical", f"{label} desync confirmed: a different connection's request was "
                 f"answered as the smuggled one", f"{evidence}; control: {held}", 0.95)
