@@ -560,6 +560,15 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
                 return hit[1]
         return fact.provenance if fact else "no ownership provenance"
 
+    def _ownership_known(self, exchange) -> bool:
+        """Whether a declaration or an observation names who may read the object."""
+        if self.ownership is None:
+            return False
+        if self.ownership.lookup(self._object_ref(exchange.url), exchange.method) is not None:
+            return True
+        observed = getattr(self.ownership, "self_observed", None)
+        return observed is not None and observed.fact_for(exchange.url) is not None
+
     def _ownership_kind(self, exchange) -> str:
         if getattr(self.ownership, "self_observed", None) is not None \
                 and not self.ownership.has_declaration(self._object_ref(exchange.url), exchange.method):
@@ -1079,7 +1088,7 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
         source = _principal_for(source_ident) if source_ident is not None else None
         source_barred = source is not None and self._ownership_decision(
             source, exchange.url, exchange.method) == _pr.AuthzDecision.UNAUTHORIZED
-        if decision == _pr.AuthzDecision.UNAUTHORIZED and source_barred and not source.provisional:
+        if decision == _pr.AuthzDecision.UNAUTHORIZED and source_barred and self._ownership_known(exchange):
             # Neither reader may see the object, so nothing shows what a granted
             # answer looks like: two refusals match each other just as well.
             if tally.no_reference is None:

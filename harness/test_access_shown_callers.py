@@ -292,6 +292,23 @@ class JwtForgeryTests(_CallerCase):
         self.assert_not_confirmed(self.analyze(app, "/api/account", "jwt", token=good, keep=("jwt_forge",)),
                                   "jwt_forge")
 
+    def test_a_bad_token_page_in_the_layout_is_not_the_account_page(self):
+        # No token: 401. A bad token: 200, the account page's layout and an unknown wording.
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+        good = sign(self.TOKEN)
+        layout = " ".join(f"Bereich{i} Verweis{i * 7}" for i in range(60))
+
+        def handler(method, path, headers, body):
+            token = headers.get("authorization", "").removeprefix("Bearer ")
+            if not token:
+                return 401, {}, layout + " Bitte anmelden"
+            return 200, {}, layout + (" Konto Alice, IBAN DE44" if token == good else " Unterschrift passt nicht")
+        app = LoopbackApp(handler)
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        self.assert_not_confirmed(self.analyze(app, "/api/account", "jwt", token=good, keep=("jwt_forge",)),
+                                  "jwt_forge")
+
     def test_the_vulnerable_twin_still_confirms(self):
         self.assert_confirmed(self.run_case(vulnerable=True), "jwt_forge")
 
@@ -341,6 +358,18 @@ class AccountTests(_CallerCase):
     def test_the_weak_twin_still_confirms(self):
         self.assert_confirmed(
             self.run_case("/register", "weak_password", self.app(vulnerable=True)), "auth_sequence")
+
+    def test_a_session_that_anyone_gets_is_no_login(self):
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+
+        def handler(method, path, headers, body):
+            if path == "/register":
+                return 200, {}, "<p>Vielen Dank</p>"
+            return 200, {"Set-Cookie": "session=abcdef0123456789"}, "Seite"
+        app = LoopbackApp(handler)
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        self.assert_not_confirmed(self.run_case("/register", "weak_password", app), "auth_sequence")
 
     def test_a_page_that_does_not_say_created_needs_the_login(self):
         from harness.testing_fixtures.loopback_app import LoopbackApp
@@ -470,6 +499,10 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(access_shown((200, granted), (200, granted), [(200, missing)]))
         self.assertFalse(access_shown((200, denied), (200, granted), [(200, missing)]))
         self.assertFalse(access_shown((200, missing), (200, missing), [(200, missing)]))
+
+    def test_a_reference_that_is_a_refusal_shows_nothing(self):
+        for granted in ((403, "Order 7 for alice"), (200, '{"success": false, "id": 7}'), (429, "Order 7 for alice")):
+            self.assertFalse(access_shown((200, granted[1].replace("false", "true")), granted), granted)
 
     def test_agrees_with_pair(self):
         def body(n, text="wrong"):

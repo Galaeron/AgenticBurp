@@ -76,6 +76,7 @@ class SecondOrderCallerTests(_EngagementCallerBase):
             "newest three": lambda stored, n, h: (200, {"rows": (
                 _ROWS + [{"author": "me", "text": s} for s in stored])[-3:]}),
             "rotating": lambda stored, n, h: (200, {"rows": _ROWS[n % 4:][:1 + n % 3]}),
+            "shorter on every second read": lambda stored, n, h: (200, {"rows": _ROWS if n % 2 else _ROWS[:1]}),
         }
         for label, view in cases.items():
             with self.subTest(label):
