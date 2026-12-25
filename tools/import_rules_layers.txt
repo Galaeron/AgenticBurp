@@ -25,6 +25,7 @@ harness.cancel_guard
 harness.categories
 harness.config_*
 harness.control_outcome
+harness.destructive_urls
 harness.coverage_manifest
 harness.coverage_model*
 harness.coverage_summary
@@ -129,6 +130,7 @@ harness.store*
 # The run's policy executor and every way it reaches the target.
 harness.tool_artifacts
 harness.adaptive_pacing
+harness.admitted_socket
 harness.browser_driver*
 harness.egress_proxy
 harness.ffuf_runner
@@ -168,6 +170,7 @@ harness.form_capture
 harness.missing_auth_probe
 harness.role_crawl
 harness.role_crawl_candidates
+harness.role_crawl_withheld
 harness.route_feed
 harness.scope_discovery
 harness.spa_navigation

@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from harness import global_throttle
+from harness.admitted_socket import connect_address
 from harness import traffic_marker
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
                                  TargetTransport, TypedRequest, _case_attribution,
@@ -242,16 +243,6 @@ def _admit(send: _Send) -> None:
     send.headers = marker.apply_pairs(headers)
 
 
-async def _address(ctx: "RunContext", url: str) -> tuple[str, str, int]:
-    """(host, connect address, port) for `url`, through the run's AddressPins."""
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
-    pins = ctx.address_pins
-    address = await pins.address_for(host) if pins is not None else host
-    return host, address, port
-
-
 async def _reserve(ctx: "RunContext", sends: list[_Send]) -> None:
     """Step 5: pace each request on its origin, then reserve the budget for all."""
     for send in sends:
@@ -350,13 +341,19 @@ async def _close(writer) -> None:
 # Byte-exact HTTP/1.1
 # ---------------------------------------------------------------------------
 
+def _authority(url: str) -> str:
+    """The URL's host and port as written; an internationalised name as it is contacted."""
+    netloc = urlsplit(url).netloc
+    return netloc if netloc.isascii() else urlsplit(ScopePolicy.origin_of(url)).netloc
+
+
 def build_h1(method: str, url: str, headers, body: bytes) -> bytes:
     """The exact HTTP/1.1 request bytes: request line and Host from `url`, then
     `headers` in order and spelling as given, a blank line, then `body`. No
     header is added, dropped, merged or re-framed."""
     parts = urlsplit(url)
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    lines = [f"{method} {target} HTTP/1.1", f"Host: {parts.netloc}"]
+    lines = [f"{method} {target} HTTP/1.1", f"Host: {_authority(url)}"]
     lines += [f"{k}: {v}" for k, v in headers]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + (body or b"")
 
@@ -447,7 +444,7 @@ async def send_raw_h1(ctx: "RunContext", method: str, url: str, *,
     _planned(send)
     try:
         _admit(send)
-        host, address, port = await _address(ctx, url)
+        host, address, port = await connect_address(ctx, url)
     except _Refused as r:
         return _refuse_all([send], r)
     except DestinationBlocked as e:
@@ -494,7 +491,7 @@ def _h2_headers(req: WireRequest, headers) -> list[tuple[str, str]]:
     parts = urlsplit(req.url)
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     out = [(":method", req.method.upper()), (":scheme", parts.scheme.lower()),
-           (":authority", parts.netloc), (":path", path)]
+           (":authority", _authority(req.url)), (":path", path)]
     out += [(k.lower(), v) for k, v in headers
             if k.lower() not in _H2_DROPPED and not is_transport_controlled_header(k)]
     if req.body:
@@ -552,7 +549,7 @@ async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], 
     try:
         for s in sends:
             _admit(s)
-        host, address, port = await _address(ctx, requests[0].url)
+        host, address, port = await connect_address(ctx, requests[0].url)
     except _Refused as r:
         return _refuse_all(sends, r)
     except DestinationBlocked as e:

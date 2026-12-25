@@ -42,8 +42,11 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
-def _host_name(value: str) -> str | None:
-    """Canonical spelling, without authorizing aliases or dropping a final dot."""
+def canonical_host(value: str) -> str | None:
+    """The host name as it is contacted, without authorizing aliases or dropping a final
+    dot; None for a name that cannot be. An internationalised name is encoded exactly as
+    httpx encodes it (the `idna` package), so the name scope checks is the name the
+    client connects to."""
     if not value or "%" in value:
         return None
     try:
@@ -51,8 +54,12 @@ def _host_name(value: str) -> str | None:
     except ValueError:
         pass
     try:
-        host = value.encode("idna").decode("ascii").lower()
-    except UnicodeError:
+        if value.isascii():
+            host = value.lower()
+        else:   # imported here: tools that run without the dependencies load this module
+            import idna
+            host = idna.encode(value.lower()).decode("ascii")
+    except (UnicodeError, ImportError):
         return None
     labels = host[:-1].split(".") if host.endswith(".") else host.split(".")
     if len(host) > 254 or not all(_LABEL.fullmatch(label) for label in labels):
@@ -86,7 +93,7 @@ def parse_scope_url(url: str) -> ScopeURL | None:
         # urlsplit accepts an empty explicit port, which is ambiguous at clients.
         if parsed.netloc.endswith(":"):
             return None
-        host = _host_name(parsed.hostname or "")
+        host = canonical_host(parsed.hostname or "")
         explicit_port = parsed.port is not None
         port = parsed.port if explicit_port else _DEFAULT_PORTS[scheme]
         if host is None or not 1 <= port <= 65535:
@@ -155,19 +162,19 @@ def parse_scope_entry(entry: str, *, extended: bool = False) -> ScopeEntry | Non
             raw_host, suffix = value[1:close], value[close + 1:]
             if not suffix.startswith(":") or not suffix[1:].isdigit():
                 return None
-            host = _host_name(raw_host)
+            host = canonical_host(raw_host)
             port = int(suffix[1:])
         elif value.count(":") == 1:
             raw_host, raw_port = value.rsplit(":", 1)
             if not raw_port.isdigit():
                 return None
-            host, port = _host_name(raw_host), int(raw_port)
+            host, port = canonical_host(raw_host), int(raw_port)
         elif ":" in value:
             # Bare IPv6 was handled above; do not guess whether a colon is a
             # port delimiter or part of a malformed address.
             return None
         else:
-            host, port = _host_name(value), None
+            host, port = canonical_host(value), None
         return ScopeEntry(host=host, port=port) if host and (port is None or 1 <= port <= 65535) else None
     if "[" in value or "]" in value:
         # The discovery adapter never supported bracketed IPv6 allow entries;
@@ -177,7 +184,7 @@ def parse_scope_entry(entry: str, *, extended: bool = False) -> ScopeEntry | Non
         parsed = urlsplit("//" + value)
         if parsed.path or parsed.query or parsed.fragment or parsed.username is not None or not parsed.netloc or parsed.netloc.endswith(":"):
             return None
-        host = _host_name(parsed.hostname or "")
+        host = canonical_host(parsed.hostname or "")
         port = parsed.port
         if not host or port is not None and not 1 <= port <= 65535:
             return None

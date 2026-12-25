@@ -260,14 +260,18 @@ class _MiningMixin:
         an /api/tickets/{id}/escalate seen in a spec (or found on any object)
         makes `escalate` worth trying on every other object, catching actions
         specific to this app that no built-in list would name. Verbs already in
-        the noun list are skipped -- sub-resource mining tried those already."""
+        the noun list are skipped -- sub-resource mining tried those already.
+
+        Without `state_changing` no action verb is probed: _check withholds the known
+        ones, and a harvested word is reused only when its own route is known to answer
+        GET (`history`), never when it is known for a write or with no method."""
         reps = self._representative_ids()
         if not reps:
             return
         harvested: set[str] = set()
         for p in list(self._seen):
             m = re.search(r"/(?:\d+|\{[^/]+\})/([A-Za-z][A-Za-z0-9_-]{1,29})$", p)
-            if m:
+            if m and (self.state_changing or "GET" in self._seen[p].methods):
                 harvested.add(m.group(1).lower())
         noun_set = set(self.nouns)
         actions = [a for a in dict.fromkeys(list(self.actions) + sorted(harvested))

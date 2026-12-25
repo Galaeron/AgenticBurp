@@ -7,6 +7,10 @@ shipped; their types are declared below. `config.local.yaml` is deep-merged over
 config.yaml and the MERGED result is parsed:
 
   - an unknown key (a typo such as `validators.activ_enabled`) is an error;
+  - a key written twice in one mapping of either file is an error (config_yaml.py);
+  - a validator, agent, check, run phase or category name no registry holds is an
+    error, with the closest real name (config_names.py; for a config dict built in
+    code, build_config logs it as a warning instead);
   - a value of the wrong type (`active_enabled: "false"`, `port: "8787"`) is an error;
   - a config.local.yaml that is not valid YAML or not a mapping is an error;
   - the cross-field errors of config_schema.validate_config are errors.
@@ -22,7 +26,8 @@ the server's startup load makes one.
 Open maps (keys chosen by the operator) are typed per value: `agents.<name>`,
 `engagement.phase_slices.<phase>`, `authz.*.<host>`, and validator sections that
 config.yaml does not ship (`validators.<name>`: `enabled`/`timeout` are typed,
-validator-specific keys are accepted until each validator declares its own; code
+validator-specific keys are accepted until each validator declares its own, except
+one that is a near miss of a key the validator reads; code
 reaches one through validator_section(), never as an attribute).
 
 Removed features: a `critique:` section, an `agents.<name>`
@@ -42,6 +47,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Optional, cast
 import yaml
 from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr,
                       ValidationError, create_model)
+
+from harness import config_names, config_yaml
 
 log = logging.getLogger("harness.config_model")
 
@@ -387,9 +394,18 @@ def _model_for(path: str, shipped: dict, model_name: str) -> type[BaseModel]:
     return create_model(model_name, __base__=base, **fields)
 
 
+def _parse_yaml(text: str, source: str) -> Any:
+    try:
+        return config_yaml.load(text)
+    except config_yaml.DuplicateKeyError as e:
+        raise ConfigError(e.problems, source=source) from None
+    except yaml.YAMLError as e:
+        raise ConfigError([f"not valid YAML: {e}"], source=source) from None
+
+
 @functools.lru_cache(maxsize=4)
 def _model_from_text(text: str) -> type[BaseModel]:
-    shipped = yaml.safe_load(text) or {}
+    shipped = _parse_yaml(text, "config.yaml") or {}
     if not isinstance(shipped, dict):
         raise ConfigError(["config.yaml must be a mapping"], source="config.yaml")
     return _model_for("", shipped, "HarnessConfig")
@@ -433,6 +449,12 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
     return typed
 
 
+def _name_problems(typed: Any, config_path: Path | None) -> list[str]:
+    """The names in the typed settings that no registry holds (config_names.py)."""
+    shipped_agents = shipped_config(config_path).get("agents") or {}
+    return config_names.name_problems(typed, shipped_agents, REMOVED_AGENTS)
+
+
 def deep_merge(base: dict, overlay: dict) -> dict:
     """Recursively merge overlay into base (overlay wins); returns base."""
     for k, v in overlay.items():
@@ -445,9 +467,7 @@ def deep_merge(base: dict, overlay: dict) -> dict:
 
 def _read_yaml(path: Path, source: str) -> dict:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
-        raise ConfigError([f"not valid YAML: {e}"], source=source) from None
+        data = _parse_yaml(path.read_text(encoding="utf-8"), source)
     except OSError as e:
         raise ConfigError([f"cannot be read: {type(e).__name__}: {e}"], source=source) from None
     if data is None:
@@ -502,6 +522,9 @@ def load_config(config_path: Path | None = None,
         cfg.pop(section, None)  # ignored: no consumer reads a removed section
     try:
         typed = parse_config(cfg, config_path=config_path)
+        unknown_names = _name_problems(typed, config_path)
+        if unknown_names:
+            raise ConfigError(unknown_names)
     except ConfigError as e:
         source = (f"config ({config_path.name} merged with {local_path.name})" if used_local
                   else f"config ({config_path.name})")
@@ -545,7 +568,7 @@ implementations return it; for mypy each helper names the section's own class
 
 @functools.lru_cache(maxsize=4)
 def _shipped_from_text(text: str) -> dict:
-    shipped = yaml.safe_load(text) or {}
+    shipped = _parse_yaml(text, "config.yaml") or {}
     if not isinstance(shipped, dict):
         raise ConfigError(["config.yaml must be a mapping"], source="config.yaml")
     return shipped
@@ -693,7 +716,8 @@ def build_config(cfg: LoadedConfig | dict | None = None, *,
 
     Use it wherever a config is built from a dict: the Orchestrator when given a
     dict, tests (`build_config({"server": {"port": 1}}).typed`), tools. Unknown
-    keys, wrong types and cross-field errors raise ConfigError, as at startup."""
+    keys, wrong types and cross-field errors raise ConfigError, as at startup. A name no
+    registry holds, which load_config refuses in the operator's files, is a warning here."""
     from harness import config_schema
     if isinstance(cfg, LoadedConfig):
         return cfg
@@ -707,8 +731,11 @@ def build_config(cfg: LoadedConfig | dict | None = None, *,
     for section in _DEPRECATED_SECTIONS:
         merged.pop(section, None)
     typed = parse_config(merged, config_path=config_path)
+    unknown_names = _name_problems(typed, config_path)
+    for problem in unknown_names:
+        log.warning("config: %s (the entry does nothing)", problem)
     return LoadedConfig(data=merged, typed=typed,
                         explicit_keys=frozenset(explicit_keys or ()),
-                        warnings=tuple(deprecated)
+                        warnings=tuple(deprecated) + tuple(unknown_names)
                         + tuple(config_schema.validate_config(merged).warnings),
                         fingerprint=config_schema.config_fingerprint(merged))

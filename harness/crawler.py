@@ -34,7 +34,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from harness import discovery_seeds, global_throttle
+from harness import destructive_urls, discovery_seeds, global_throttle
 from harness import source_maps as _source_maps
 from harness.client_routes import ClientRouteMap
 from harness.feature_workflow import FormAction, extract_forms
@@ -68,10 +68,27 @@ _ROBOTS_PATH = re.compile(r"^\s*(?:allow|disallow)\s*:\s*([^\s#]+)", re.IGNORECA
 # expose state changes as links (delete/logout/reset are common). Passive crawl
 # records these links separately but never fetches or promotes them into the
 # role-crawl probe list; an explicitly declared objective stage must execute one.
-_DESTRUCTIVE_NAVIGATION = re.compile(
-    r"(?:^|[-_/])(delete|remove|destroy|disable|revoke|logout|signout|reset|terminate|deactivate)(?:[-_/]|$)",
-    re.IGNORECASE,
-)
+# The rule is destructive_urls.state_change, read on the path and the query; the name and
+# its .search() stay for the validators that read it here.
+_DESTRUCTIVE_NAVIGATION = destructive_urls.NAVIGATION
+
+
+def state_changing_allowed(run_context) -> bool:
+    """engagement.discovery_state_changing of the run's config (off without a run)."""
+    from harness import config_model
+    config = getattr(run_context, "config", None)
+    return bool(config_model.section_of(config, "engagement").discovery_state_changing)
+
+
+def _held(result: CrawlResult, url: str, listed: str = "") -> bool:
+    """Whether the crawl must not GET `url`; when so, `listed` (default `url`) is
+    recorded as seen, not requested."""
+    found = _DESTRUCTIVE_NAVIGATION.search(url)
+    if not found or (result.state_changing_allowed
+                     and getattr(found, "kind", "") == destructive_urls.ACTION):
+        return False
+    result.suppress(listed or url, found)
+    return True
 
 
 @dataclass
@@ -86,6 +103,10 @@ class CrawlResult:
     forms: list[FormAction] = field(default_factory=list)       # observed request shapes; never submitted here
     call_shapes: list[CallShape] = field(default_factory=list)
     suppressed_navigation: set[str] = field(default_factory=set)  # observed state-changing-looking links
+    # The same addresses -> the word that made each look state-changing.
+    suppressed_reasons: dict[str, str] = field(default_factory=dict)
+    # engagement.discovery_state_changing, as this crawl reads it.
+    state_changing_allowed: bool = False
     errors: list[str] = field(default_factory=list)
     # Endpoint -> the discovery document that seeded it (robots, sitemap,
     # next_build_manifest, next_data).
@@ -100,6 +121,11 @@ class CrawlResult:
     client_routes: ClientRouteMap = field(default_factory=ClientRouteMap)
     # source_maps.exposure_record for every map found, referenced, inline or guessed.
     source_maps: list[dict] = field(default_factory=list)
+
+    def suppress(self, listed: str, found) -> None:
+        """Record an address the crawl saw and did not request, with why."""
+        self.suppressed_navigation.add(listed)
+        self.suppressed_reasons.setdefault(listed, getattr(found, "word", ""))
 
     def to_dict(self) -> dict:
         return {
@@ -117,6 +143,7 @@ class CrawlResult:
                 for f in self.forms
             ],
             "suppressed_navigation": sorted(self.suppressed_navigation),
+            "suppressed_reasons": dict(sorted(self.suppressed_reasons.items())),
             "external_urls": sorted(self.external_urls),
             "seed_sources": dict(sorted(self.seed_sources.items())),
             "route_templates": sorted(self.route_templates),
@@ -124,6 +151,12 @@ class CrawlResult:
             "source_maps": list(self.source_maps),
             "errors": self.errors,
         }
+
+
+def _rendered(url: str) -> str:
+    """A URL as the crawl lists it: its path and query."""
+    parts = urlsplit(url)
+    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
 
 
 def _host_allowed(url: str, allowed_hosts: list[str] | None) -> bool:
@@ -197,7 +230,8 @@ async def crawl(
     """BFS from `base_url`, fetching same-origin HTML pages (to depth) and every
     JavaScript bundle they load, mining each for endpoint references. Returns a
     CrawlResult; never raises for per-URL fetch failures (recorded in errors)."""
-    result = CrawlResult(base_url=base_url)
+    result = CrawlResult(base_url=base_url,
+                         state_changing_allowed=state_changing_allowed(run_context))
     refusal = _crawl_refusal(base_url, allowed_hosts)
     if refusal:
         result.errors.append(refusal)
@@ -240,6 +274,8 @@ async def crawl(
                 continue
             seen.add(norm_url)
             if not _host_allowed(norm_url, allowed_hosts):
+                continue
+            if norm_url != base_url and _held(result, norm_url, _rendered(norm_url)):
                 continue
             fetched = await _fetch(result, norm_url, headers, run_context, session_ref, _tt)
             _take(result, scope, seeds, (norm_url, depth, is_script), fetched, queue, seen)
@@ -408,24 +444,12 @@ def _mine_body(result: CrawlResult, body: str, norm_url: str, final_url: str,
     # suppression below. Filter them here too, otherwise `/logout` is
     # still promoted into role_crawl's probe list and destroys the very
     # authenticated session the later form probes depend on.
-    safe_paths = set()
-    for found_path in found.same_origin_paths:
-        candidate_path = urlsplit(found_path).path or "/"
-        if _DESTRUCTIVE_NAVIGATION.search(candidate_path):
-            result.suppressed_navigation.add(found_path)
-        else:
-            safe_paths.add(found_path)
-    result.endpoints |= safe_paths
+    result.endpoints |= {p for p in found.same_origin_paths if not _held(result, p)}
     # A query-bearing literal or link keeps its parameter names, so the role
     # crawl records the input shape (/redirect?to=, ...?current=) with the path.
-    result.endpoints |= {
-        p for p in found.paths_with_query
-        if not _DESTRUCTIVE_NAVIGATION.search(urlsplit(p).path or "/")}
+    result.endpoints |= {p for p in found.paths_with_query if not _held(result, p)}
     result.external_urls |= found.external_urls
-    result.from_request_calls |= {
-        p for p in found.from_request_calls
-        if not _DESTRUCTIVE_NAVIGATION.search(urlsplit(p).path or "/")
-    }
+    result.from_request_calls |= {p for p in found.from_request_calls if not _held(result, p)}
     try:
         if is_script:
             result.client_routes.mine_script(body)
@@ -436,9 +460,15 @@ def _mine_body(result: CrawlResult, body: str, norm_url: str, final_url: str,
         result.errors.append(f"{norm_url}: client route mining failed: {type(exc).__name__}")
     known_shapes = set(result.call_shapes)
     for shape in extract_call_shapes(body):
-        if shape not in known_shapes and not _DESTRUCTIVE_NAVIGATION.search(shape.path):
-            result.call_shapes.append(shape)
-            known_shapes.add(shape)
+        if shape in known_shapes:
+            continue
+        held = destructive_urls.withheld(shape.path, shape.method,
+                                         allow_actions=result.state_changing_allowed)
+        if held:
+            result.suppress(f"{shape.method.upper()} {shape.path}", held)
+            continue
+        result.call_shapes.append(shape)
+        known_shapes.add(shape)
 
 
 def _queue_module_dependencies(scope: _CrawlScope, body: str, final_url: str, depth: int,
@@ -485,8 +515,7 @@ def _seed_robots(result: CrawlResult, scope: _CrawlScope, body: str, queue: list
         # A robots directive is a URL source like a link;
         # a destructive-looking path (Disallow: /logout) is recorded
         # as suppressed, never fetched or promoted to the probe list.
-        if _DESTRUCTIVE_NAVIGATION.search(parts.path or "/"):
-            result.suppressed_navigation.add(rendered)
+        if _held(result, rendered):
             continue
         result.endpoints.add(rendered)
         result.seed_sources.setdefault(rendered, "robots")
@@ -505,8 +534,7 @@ def _seed_page_url(result: CrawlResult, scope: _CrawlScope, url: str, source: st
             or not _host_allowed(target, scope.allowed_hosts)):
         return False
     rendered = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    if _DESTRUCTIVE_NAVIGATION.search(parts.path or "/"):
-        result.suppressed_navigation.add(rendered)
+    if _held(result, rendered):
         return True
     result.endpoints.add(rendered)
     result.seed_sources.setdefault(rendered, source)
@@ -637,8 +665,9 @@ def _record_forms(result: CrawlResult, scope: _CrawlScope, body: str, final_url:
         if not (_host_allowed(form.action, scope.allowed_hosts)
                 and form.signature() not in known_forms):
             continue
-        if _DESTRUCTIVE_NAVIGATION.search(urlsplit(form.action).path or ""):
-            result.suppressed_navigation.add(form.action)
+        held = form.state_change(allow_actions=result.state_changing_allowed)
+        if held:
+            result.suppress(form.action, held)
             continue
         result.forms.append(form)
         known_forms.add(form.signature())
@@ -652,9 +681,7 @@ def _record_redirect_query(result: CrawlResult, scope: _CrawlScope, final_url: s
     final_parts = urlsplit(final_url)
     if final_url.startswith(scope.origin_prefix) and final_parts.query:
         final_endpoint = f"{final_parts.path or '/'}?{final_parts.query}"
-        if _DESTRUCTIVE_NAVIGATION.search(final_parts.path or "/"):
-            result.suppressed_navigation.add(final_endpoint)
-        else:
+        if not _held(result, final_endpoint):
             result.endpoints.add(final_endpoint)
 
 
@@ -668,8 +695,7 @@ def _record_resources(result: CrawlResult, scope: _CrawlScope, body: str, norm_u
         resource = urljoin(norm_url, m.group(1))
         parts = urlsplit(resource)
         if (resource.startswith(scope.origin_prefix) and parts.query):
-            if _DESTRUCTIVE_NAVIGATION.search(parts.path or "/"):
-                result.suppressed_navigation.add(f"{parts.path or '/'}?{parts.query}")
+            if _held(result, f"{parts.path or '/'}?{parts.query}"):
                 continue
             mined = extract_endpoints(f'"{parts.path or "/"}"', norm_url)
             result.endpoints |= {
@@ -701,8 +727,7 @@ def _queue_page_links(result: CrawlResult, scope: _CrawlScope, body: str, norm_u
                 rendered_link = linked_path
                 if linked_parts.query:
                     rendered_link += "?" + linked_parts.query
-                if _DESTRUCTIVE_NAVIGATION.search(linked_path):
-                    result.suppressed_navigation.add(rendered_link)
+                if _held(result, rendered_link):
                     continue
                 mined = extract_endpoints(f'"{linked_path}"', norm_url)
                 if linked_parts.query:

@@ -80,6 +80,8 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+import idna
+
 from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from . import effects as fx
@@ -123,7 +125,7 @@ def canonical_domain(domain: str) -> str:
     """The domain as a mail-routing comparison key: no trailing dot, lower case, A-label."""
     d = (domain or "").strip().rstrip(".").lower()
     try:
-        return d.encode("idna").decode("ascii")
+        return d if d.isascii() else idna.encode(d).decode("ascii")
     except UnicodeError:
         return d
 
@@ -178,9 +180,9 @@ def derive_variants(address: str, limit: int = MAX_VARIANTS_DEFAULT) -> list[Var
     if is_idn(domain):
         try:
             if any(ord(c) > 127 for c in domain):
-                add("the domain's IDNA A-label", f"{local}@{domain.encode('idna').decode('ascii')}")
+                add("the domain's IDNA A-label", f"{local}@{idna.encode(domain.lower()).decode('ascii')}")
             else:
-                add("the domain's IDNA U-label", f"{local}@{domain.encode('ascii').decode('idna')}")
+                add("the domain's IDNA U-label", f"{local}@{idna.decode(domain.lower())}")
         except UnicodeError:
             pass
     add("upper-case local part", f"{local.upper()}@{domain}")

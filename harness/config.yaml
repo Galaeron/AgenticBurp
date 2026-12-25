@@ -399,7 +399,9 @@ browser_xss:
   # a browser container, e.g. `docker run -p 3000:3000 browserless/chrome` then
   # set: cdp_endpoint: "ws://127.0.0.1:3000". Empty/unset => launch locally
   # (needs `playwright install chromium`). Only the Playwright client lib is
-  # needed on the host in CDP mode.
+  # needed on the host in CDP mode. While excluded paths, engagement_terms or
+  # captured_only are set, browser checks in CDP mode are skipped and say so:
+  # a connected browser cannot be held to them.
   cdp_endpoint: ""
 
 # Driver-based request capture -- LB-2 (harness/driver_capture.py). Loads a
@@ -600,6 +602,17 @@ engagement:
   # The recursion's own request cap, spent from the discovery probe budget and
   # shared evenly by the directories of a level. Only read when the depth is on.
   discovery_recursion_max_requests: 1500
+  # Requests to addresses that look state-changing (disable, revoke, lock, cancel,
+  # approve, ...; harness/destructive_urls.py). A GET can change data too.
+  # DEFAULT OFF: discovery never guesses such an address, by any method, and one the
+  # application itself reveals (a spec, a link, a script) is not requested by the
+  # crawler, discovery or the access matrix; it is listed in the run result's
+  # withheld_operations, so it is not read as covered.
+  # On: discovery guesses action verbs on the objects it finds and revealed actions are
+  # requested with the live sessions, which CAN CHANGE THE CLIENT'S DATA; every such
+  # request the target did not refuse is in the run's change log. Addresses that end the
+  # session or delete are not requested either way. Active testing must be on as well.
+  discovery_state_changing: false
   coverage_leg_budget: 80
   # Case-granular driving (coverage_drive_cases) dispatches ssti, command injection
   # and sqlmap once per parameter; coverage_parameter_field_cap caps how many

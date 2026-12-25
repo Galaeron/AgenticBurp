@@ -297,7 +297,12 @@ class StoredXssUnsentTests(_RvoBase):
 
     def test_every_plant_failing_is_not_a_negative(self):
         sent = []
-        reports = self._run(_refuse_all(sent))
+        # Every plant counts against the write ceiling, so three need an explicit one.
+        v = StoredXssValidator(allowed_hosts=["shop.invalid"], timeout=1.0)
+        reports = self._in_run("stored_xss", v, _finding("xss"),
+                               _json_exchange(self.URL, "POST", '{"note":"original"}'), max_requests=100,
+                               fake_request=_refuse_all(sent),
+                               extra_gate={"mutating_ceiling_by_check": {"stored_xss": 4}})
         self.assertEqual([m for m, _ in sent], ["POST"] * 3, "each payload's plant should be tried")
         self._assert_not_negative(reports, "inconclusive")
         self.assertIn("ConnectError", _text(reports))
@@ -352,8 +357,10 @@ class StoredXssUnsentTests(_RvoBase):
 
 # -------------------------------------------------------- O4 web cache poisoning
 def _cache_front(sent, *, reflect=False, fail=lambda url, headers: False):
-    """An origin behind a shared cache. reflect=True echoes X-Forwarded-Host
-    into the body, the unkeyed-input primitive."""
+    """An origin whose pages no shared cache may store: the header is only sent where
+    it cannot reach another visitor's entry (test_web_cache_poisoning_isolation has
+    the caches). reflect=True echoes X-Forwarded-Host into the body, the
+    unkeyed-input primitive."""
     async def request(client, method, url, **kwargs):
         headers = kwargs.get("headers") or {}
         sent.append((method, str(url)))
@@ -361,7 +368,7 @@ def _cache_front(sent, *, reflect=False, fail=lambda url, headers: False):
             raise _connect_error(method, url)
         xfh = headers.get("X-Forwarded-Host", "")
         body = f"<p>account</p>{xfh if reflect else ''}"
-        return _response(method, url, text=body, headers={"Cache-Control": "public, max-age=60"})
+        return _response(method, url, text=body, headers={"Cache-Control": "private, no-store"})
     return request
 
 

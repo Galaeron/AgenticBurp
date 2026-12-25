@@ -551,17 +551,20 @@ class GatedAsyncClient:
         return await self._client.__aexit__(*exc)
 
     async def request(self, method: str, url: str, *, content=None, headers=None,
-                      restore_ref: str = "", **kwargs):
+                      restore_ref: str = "", case_ref: str = "", **kwargs):
+        # `case_ref`, the finding this send belongs to, charges a mutating send to that
+        # finding's write ceiling. It can only add a refusal.
         # With a run, the request spends that run's budget under its scope,
         # cancellation, TLS trust and evidence policy.
         run = self._run_context
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
-                                                   headers=headers, restore_ref=restore_ref, **kwargs)
+                                                   headers=headers, restore_ref=restore_ref,
+                                                   case_ref=case_ref, **kwargs)
         headers = _with_outside_run_marker(method, headers)
         decision = self._gate.authorize(
             validator_name=self._validator_name, method=method, url=url,
-            body=content if isinstance(content, str) else None,
+            body=content if isinstance(content, str) else None, finding_id=case_ref or None,
         )
         if not decision.allowed:
             raise SafetyGateBlocked(decision)
@@ -574,7 +577,7 @@ class GatedAsyncClient:
         return await self.request("POST", url, **kwargs)
 
     async def _request_through_run(self, run, method, url, *, content=None, headers=None,
-                                   restore_ref: str = "", **kwargs):
+                                   restore_ref: str = "", case_ref: str = "", **kwargs):
         import httpx
         follow = kwargs.pop("follow_redirects", self._follow_redirects)
         built = self._client.build_request(method, url, content=content, headers=headers, **kwargs)
@@ -596,13 +599,14 @@ class GatedAsyncClient:
         # consulted once, by the transport, so its counters are not spent twice.
         if self._gate is not run.gate:
             decision = self._gate.authorize(validator_name=self._validator_name,
-                                            method=method, url=str(built.url), body=body)
+                                            method=method, url=str(built.url), body=body,
+                                            finding_id=case_ref or None)
             if not decision.allowed:
                 raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(
             method, str(built.url), capability=self._validator_name, headers=send_headers,
             body=body, max_redirects=self._max_redirects if follow else 0,
-            restore_ref=restore_ref)
+            restore_ref=restore_ref, case_ref=case_ref)
         request = httpx.Request(method, outcome.final_url or str(built.url))
         if outcome.ok:
             # The run's exchange artifact id lets a validator name this send as a

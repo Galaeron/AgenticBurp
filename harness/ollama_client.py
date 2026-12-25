@@ -41,7 +41,8 @@ from harness.ollama_client_wire import (  # noqa: E402
     _INLINE_THINK, _strip_inline_thinking, parse_think_setting, think_setting, API_OLLAMA,
     API_OPENAI, REASONING_EFFORTS, _MAX_OUTPUT_TOKENS_CEILING, _CAPPED_RETRY_FACTOR,
     _payload_cap, _with_cap, parse_backend_settings, backend_options, backend_setting, _number,
-    parse_rate_limit, serves_locally, _openai_envelope, _openai_context_error, _chat_options,
+    parse_rate_limit, serves_locally, model_client_options, _openai_envelope, _openai_context_error,
+    _chat_options,
 )
 from harness.ollama_client_window_guard import _ContextWindowGuard  # noqa: E402
 
@@ -467,7 +468,7 @@ class OllamaClient(_ContextWindowGuard):
             await self._probe_openai_window()
             return
         try:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT) as client:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
                 resp = await client.get(f"{self.base_url}/api/ps")
             resp.raise_for_status()
             data = resp.json()
@@ -489,7 +490,7 @@ class OllamaClient(_ContextWindowGuard):
         window of each slot, the most one request can use. Cached under one
         server key: the server answers for whatever model name a call carries."""
         try:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT) as client:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
                 resp = await client.get(f"{self.base_url}/props")
             resp.raise_for_status()
             data = resp.json()
@@ -505,7 +506,7 @@ class OllamaClient(_ContextWindowGuard):
         (`<architecture>.context_length`). Best-effort, short timeout; a failed
         lookup leaves the cache as it was."""
         try:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT) as client:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
                 resp = await client.post(f"{self.base_url}/api/show", json={"model": model})
             resp.raise_for_status()
             data = resp.json()
@@ -873,7 +874,7 @@ class OllamaClient(_ContextWindowGuard):
             # A cancel anyio swallowed during the call (harness/cancel_guard.py) is
             # raised here, not lost or retried as a transport fault.
             with cancel_guard.keep_cancel():
-                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                async with httpx.AsyncClient(timeout=self.timeout_seconds, **model_client_options(self.base_url)) as client:
                     resp = await client.post(url, json=payload)
         except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError,
                 *_DROPPED_CONNECTION_ERRORS) as e:
@@ -1093,7 +1094,7 @@ class OllamaClient(_ContextWindowGuard):
         those in from config (models.cloud); see server.py /models."""
         url = self._models_url()
         try:
-            async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 15.0)) as client:
+            async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 15.0), **model_client_options(self.base_url)) as client:
                 resp = await client.get(url)
             resp.raise_for_status()
             data = resp.json()
@@ -1122,7 +1123,7 @@ class OllamaClient(_ContextWindowGuard):
         case) resolves near-instantly; `error` carries a short reason otherwise."""
         url = self._models_url()
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=timeout, **model_client_options(self.base_url)) as client:
                 resp = await client.get(url)
             resp.raise_for_status()
             data = resp.json()

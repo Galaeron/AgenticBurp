@@ -4,6 +4,10 @@ debug headers in a response. Pure pattern matching on an exchange-shaped object
 
 verbose_error_validator judges findings with it; the run's target error ledger
 (target_errors) scans the 5xx answers to the run's own sends with it.
+
+`scan_exchange` lists hints: strings that error output contains and ordinary pages
+may contain too (a variable name, a path, an engine's name). `scan_proof` lists only
+output a failing application itself produces, and only proof may confirm a finding.
 """
 from __future__ import annotations
 
@@ -64,6 +68,53 @@ _PATTERNS: list[tuple[str, re.Pattern, str]] = [
                 r"\"debug\":\s*true)", re.I), "medium"),
 ]
 
+_QUOTE = r"(?:\\?\"|&quot;|&#34;)"
+_EOL = r"(?:\r|\n|\\r|\\n|<|$)"   # a line end, raw, JSON-escaped or HTML
+# Proof-grade shapes: (name, compiled regex, severity, only in an error response).
+# The last field marks text that documentation prints as readily as a failing
+# application does, so a successful page carrying it proves nothing.
+_PROOF: list[tuple[str, re.Pattern, str, bool]] = [
+    # The header with the indented block it introduces, not a mention of it.
+    ("python_traceback",
+     re.compile(r"Traceback \(most recent call last\):[ \t]*(?:\r?\n|(?:\\r)?\\n)(?:[ \t]|\\t)+\S"),
+     "medium", False),
+    ("python_exception_line",
+     re.compile(rf"\bFile {_QUOTE}[^\"&\r\n]{{1,300}}{_QUOTE}, line \d+, in \S"), "medium", False),
+    ("java_stacktrace",
+     re.compile(r"\bat [^\s()]{1,300}\([\w$]+\.(?:java|kt|scala|groovy):\d+\)"), "medium", False),
+    ("dotnet_stacktrace",
+     re.compile(r"\bat [^\s()]{1,300}\([^)\r\n]*\) in [^\r\n]{1,300}?:\s*line \d+"), "medium", False),
+    ("dotnet_system_frame",
+     re.compile(rf"(?:^|\\n|>)[ \t]*at System\.[\w.`]+\([^)\r\n]*\)[ \t]*{_EOL}", re.M), "medium", True),
+    ("php_error",
+     re.compile(r"(?:Fatal error|Parse error|Warning|Notice):\s.{0,400}? in (?:/|[A-Za-z]:\\)\S+\.php on line \d+"),
+     "medium", False),
+    ("node_error",
+     re.compile(r"\bat [^\r\n()]{1,200} \((?:node:[\w/]+|[^()\r\n]{1,300}\.(?:js|mjs|cjs|jsx|ts|tsx)):\d+:\d+\)"),
+     "medium", False),
+    ("ruby_stacktrace", re.compile(r"\.rb:\d+:in [`']"), "medium", False),
+    ("flask_debug", re.compile(r"<div class=\"(?:debugger|traceback)\">", re.I), "high", False),
+    ("django_debug",
+     re.compile(r"Django Version:\s*</th>|You(?:'|&#39;|&#x27;)re seeing this error because you have"),
+     "high", True),
+    ("rails_debug",
+     re.compile(r"#(?:<|&lt;|\\u003c)(?:ActionController|ActiveRecord)::\w+: |"
+                r"ActionController::RoutingError[^\w\r\n]{1,4}No route matches"), "medium", True),
+    ("spring_whitelabel",
+     re.compile(r"<h1>\s*Whitelabel Error Page\s*</h1>|There was an unexpected error \(type="), "low", True),
+    # MySQL's full message quotes the failing statement; the other engines' texts
+    # are also the titles of help pages.
+    ("sql_error_detail",
+     re.compile(r"error in your SQL syntax; check the manual that corresponds to your .{1,60} server "
+                r"version for the right syntax to use near "), "medium", False),
+    ("sql_error_detail",
+     re.compile(r"ORA-\d{5}: \S|PG::\w*Error: |SQLSTATE\[\w+\]|sqlite3\.OperationalError: |"
+                r"error in your SQL syntax; check the manual"), "medium", True),
+]
+# Media types that carry code or documentation source, never an application's error.
+_SOURCE_TYPES = ("javascript", "ecmascript", "css", "markdown")
+_QUOTING_TAG = re.compile(r"<(/?)(?:pre|code|samp|blockquote|textarea)\b[^<>]{0,500}>", re.I)
+
 # Headers that indicate debug/verbose-error mode.
 _DEBUG_HEADERS = {
     "x-debug-token": "Symfony debug toolbar token",
@@ -101,4 +152,43 @@ def scan_exchange(exchange: "HttpExchange") -> list[tuple[str, str, str]]:
             detail = desc or f"version info: {val}"
             matches.append((f"header_{hdr}", "low", f"{hdr}: {val} ({detail})"))
 
+    return matches
+
+
+def _without_quoted_blocks(body: str) -> str:
+    """`body` without its <pre>/<code> blocks: how a page quotes example output."""
+    kept, depth, pos = [], 0, 0
+    for tag in _QUOTING_TAG.finditer(body):
+        if depth == 0:
+            kept.append(body[pos:tag.start()])
+        depth = max(0, depth - 1) if tag.group(1) else depth + 1
+        pos = tag.end()
+    if depth == 0:
+        kept.append(body[pos:])
+    return " ".join(kept)
+
+
+def scan_proof(exchange: "HttpExchange") -> list[tuple[str, str, str]]:
+    """The proof-grade matches of an exchange, shaped as scan_exchange's.
+
+    An error response (status >= 400) is read whole. A successful one may be a page
+    about errors, so its quoted blocks are left out, script, style and markdown
+    sources are not read, and the shapes marked error-only do not count. A Symfony
+    profiler header is proof at any status: page content cannot set it."""
+    body = getattr(exchange, "response_body", "") or ""
+    status = getattr(exchange, "response_status", None)
+    headers = {str(k).lower(): str(v) for k, v in (getattr(exchange, "response_headers", None) or {}).items()}
+    is_error = isinstance(status, int) and status >= 400
+    if not is_error:
+        source = any(kind in headers.get("content-type", "").lower() for kind in _SOURCE_TYPES)
+        body = "" if source else _without_quoted_blocks(body)
+    matches: list[tuple[str, str, str]] = []
+    for name, pattern, severity, error_only in _PROOF:
+        if (error_only and not is_error) or any(name == found for found, _, _ in matches):
+            continue
+        m = pattern.search(body)
+        if m:
+            matches.append((name, severity, body[max(0, m.start() - 50):m.end() + 100].strip()))
+    matches.extend((f"header_{name}", "low", f"{name}: {headers[name]} ({_DEBUG_HEADERS[name]})")
+                   for name in ("x-debug-token", "x-debug-token-link") if headers.get(name))
     return matches

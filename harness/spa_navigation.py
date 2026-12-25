@@ -37,7 +37,7 @@ from harness.click_candidates import (CLICK_CANDIDATES_JS, click_hints, click_la
 from harness.intermediary_block import intermediary_block
 from harness.browser_driver import (UPLOAD_CAPABILITY, ScopePolicy, ViewRefused, is_cancelled,
                                     playwright_available, view_key)
-from harness.view_links import _DESTRUCTIVE, _DOWNLOAD, _hash_routed, resolve_view
+from harness.view_links import _DESTRUCTIVE, _DOWNLOAD, _STATE_CHANGING, _hash_routed, resolve_view
 
 __all__ = ["SpaCrawlResult", "ViewAdapter", "crawl_spa", "crawl_views", "describe_error"]
 
@@ -290,7 +290,8 @@ class _ViewWalk:
             result.skip("out_of_scope")
             return
         parts = urlsplit(url)
-        if _DESTRUCTIVE.search(parts.path) or _DESTRUCTIVE.search(parts.fragment):
+        if (_STATE_CHANGING.search(parts.path + (f"?{parts.query}" if parts.query else ""))
+                or _DESTRUCTIVE.search(parts.fragment)):
             result.skip("destructive")
             return
         if _DOWNLOAD.search(parts.path) or _DOWNLOAD.search(parts.fragment.split("?", 1)[0]):

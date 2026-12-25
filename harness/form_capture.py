@@ -111,7 +111,7 @@ def _refusal(form, method: str, origin: str, in_scope) -> str:
     if ScopePolicy.origin_of(form.action) != origin or (in_scope is not None
                                                          and not in_scope(form.action)):
         return "action outside the engagement origin or scope"
-    if feature_workflow._destructive_navigation(form.action):
+    if feature_workflow._destructive_navigation(form.action, method):
         return "destructive-looking action"
     if form.has_type("password"):
         return "credential form: a password value is never stored"

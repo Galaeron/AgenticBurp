@@ -75,6 +75,7 @@ class WebCachePoisoningObservation(BaseModel):
     followup_reflected: bool = False
     followup_cache_status: Optional[str] = None
     followup_age: Optional[str] = None
+    not_run: str = Field(default="", max_length=500)    # why the header was not sent; "" when it was
 
 
 class HeaderInjectionObservation(BaseModel):
@@ -367,14 +368,12 @@ def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -
 
 def _judge_info_disclosure(obs: InfoDisclosureObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.models import HttpExchange
-    from harness.error_disclosure import scan_exchange
-    from harness.validators.verbose_error_validator import claims_verbose_error_text, judge_scan
-    finding_class = plan.get("finding_class") or ""
-    matches = scan_exchange(HttpExchange(url=plan.get("url") or "", method="GET",
-                                         response_status=obs.response_status,
-                                         response_headers=obs.response_headers,
-                                         response_body=obs.response_body))
-    return _from_result(judge_scan(matches, finding_class, claims_verbose_error_text(finding_class)), can_confirm)
+    from harness.validators.verbose_error_validator import judge_scan
+    exchange = HttpExchange(url=plan.get("url") or "", method="GET",
+                            response_status=obs.response_status,
+                            response_headers=obs.response_headers,
+                            response_body=obs.response_body)
+    return _from_result(judge_scan(exchange, plan.get("finding_class") or ""), can_confirm)
 
 
 def _judge_crypto_transport(obs: CryptoTransportObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -394,6 +393,8 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
     from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
     if not obs.marker.strip():
         return PlaneVerdict("inconclusive", 0.0, "No probe marker was observed for the cache-poisoning check.", "")
+    if obs.not_run:
+        return PlaneVerdict("inconclusive", 0.0, f"Web cache poisoning check not run: {obs.not_run}.", "")
     test = judge_unkeyed_header(obs.marker, obs.probe_received and obs.probe_reflected,
                                 obs.followup_received and obs.followup_reflected,
                                 obs.followup_cache_status, obs.followup_age)

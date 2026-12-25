@@ -6,9 +6,10 @@
    confirms only when true and false split (true wider, false like a missing id),
    the neutral suffixes answer like the captured id, and both repeat.
 2. A write whose backend rejects `$eq` ("unrecognised operator") read as "plain
-   strings", although `$ne` widened the update to every object. `{"$in": [t]}` now
-   stands in for the equality control, and an operator that matched more objects
-   than the captured value did confirms when no equality control works.
+   strings". `{"$in": [v]}`, with the captured value v, proves the operator is
+   evaluated while no object but the captured one can match. A backend that accepts
+   only a negated operator is not detected on a write: showing it would change every
+   other object.
 
 Every probe goes through the run transport to a loopback fixture; controls: a
 plain-string route, a punctuation-stripping echo route, a write backend that
@@ -26,6 +27,7 @@ import harness.coverage_manifest as cm
 from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness import global_throttle
+from harness.control_outcome import PARTIAL_COVERAGE, covers_case
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.nosql_validator import NosqlValidator, path_id_segments
@@ -50,6 +52,7 @@ def _bool(left: bool, op: str, a: str, b: str) -> bool:
 
 class _Backend(BaseHTTPRequestHandler):
     sent: list = []
+    changed: set = set()    # the ids of the notes a PATCH updated
 
     def _reply(self, status, obj):
         body = json.dumps(obj).encode()
@@ -112,6 +115,7 @@ class _Backend(BaseHTTPRequestHandler):
                 return self._reply(500, {"error": f"Unrecognized operator: {op}"})
         else:
             hits = [n for n in _NOTES if n["id"] == key]
+        type(self).changed |= {n["id"] for n in hits}
         updated = [dict(n, message=message) for n in hits]
         return self._reply(200, {"modified": len(hits), "original": hits, "updated": updated})
 
@@ -147,7 +151,7 @@ class OracleGapNosqlTests(EvidenceCase):
                   "validators": {"enabled": True, "active_enabled": True}}
 
         async def run():
-            _Backend.sent = []
+            _Backend.sent, _Backend.changed = [], set()
             async with RunContext.create(allowed_hosts=["127.0.0.1"], config=config,
                                          gate_config=gate) as ctx:
                 leg = NosqlValidator(allowed_hosts=["127.0.0.1"], run_context=ctx)
@@ -197,31 +201,38 @@ class OracleGapNosqlTests(EvidenceCase):
 
     # -- writes whose backend rejects $eq ----------------------------------------
 
+    # Every PATCH below may change the captured note n-2 and nothing else.
     def test_patch_with_eq_rejected_confirms_through_in_control(self):
         body = json.dumps({"id": "n-2", "message": "mine"})
         captured = json.dumps({"modified": 1, "original": [_NOTES[1]], "updated": []})
         result, sent = self.run_leg("PATCH", "/api/notes", body=body, response=captured)
         self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertIn("{'$in': [t]}", result.summary)
-        self.assertIn("matched 3 objects", result.summary)
+        self.assertIn("{'$in': [v]}", result.summary)
+        self.assertEqual(_Backend.changed, {"n-2"})
+        self.assertFalse([b for _, _, b in sent if "$ne" in b])
         self.assertTrue(all(m == "PATCH" for m, _, _ in sent))
         self.assertLessEqual(len(sent), 6)
 
-    def test_patch_widening_confirms_when_no_equality_operator_works(self):
+    def test_a_patch_backend_that_takes_only_ne_is_not_widened_and_not_confirmed(self):
         body = json.dumps({"id": "n-2", "message": "mine"})
         captured = json.dumps({"modified": 1, "original": [_NOTES[1]], "updated": []})
-        result, _ = self.run_leg("PATCH", "/api/widen-only", body=body, response=captured)
-        self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertIn("matched 3 objects", result.summary)
-        self.assertEqual(result.confidence, 0.85)
+        result, sent = self.run_leg("PATCH", "/api/widen-only", body=body, response=captured)
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertEqual(_Backend.changed, {"n-2"})
+        self.assertEqual({json.dumps(json.loads(b)["id"]) for _, _, b in sent},
+                         {'"n-2"', '{"$in": ["n-2"]}', '{"$hx": ["n-2"]}'})
 
     def test_control_backend_rejecting_every_object_is_a_negative(self):
         body = json.dumps({"id": "n-2", "message": "mine"})
         captured = json.dumps({"modified": 1, "original": [_NOTES[1]], "updated": []})
         result, sent = self.run_leg("PATCH", "/api/rejecting", body=body, response=captured)
         self.assertTrue(sent)
-        self.assertEqual((result.status, result.control_outcome), ("not_confirmed", ""),
+        # `message` is a value the write stores, so it is not probed: not a clean negative.
+        self.assertEqual((result.status, result.control_outcome), ("not_confirmed", PARTIAL_COVERAGE),
                          result.summary)
+        self.assertFalse(covers_case(result.control_outcome))
+        self.assertIn("message not tested", result.summary)
+        self.assertEqual(_Backend.changed, {"n-2"})
 
     def test_control_write_ceiling_below_one_verdict_sends_nothing(self):
         body = json.dumps({"id": "n-2", "message": "mine"})

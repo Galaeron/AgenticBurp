@@ -9,6 +9,7 @@ import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.params.HttpParameter;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.http.message.responses.HttpResponse;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
@@ -81,6 +82,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 
 /**
  * Typed, policy-aware Burp execution plane. Each capability has its own
@@ -1314,8 +1316,114 @@ public final class ValidationExecutor {
         return loc != null && loc.contains(CACHE_POISON_HOST);
     }
 
+    // A cache that leaves the query out of its key would store the altered page for real
+    // visitors. So every request carries a random query value, and the header is sent only
+    // once our entry is shown to be a separate one, by the rule of the harness's own leg
+    // (web_cache_poisoning_validator._not_separate): the cache served our own address again
+    // and then held none of several fresh ones, or no cache shows itself and the page
+    // forbids shared caching.
+    private static final int CACHE_OWN_READS = 4;
+    private static final int CACHE_FRESH_READS = 3;
+    private static final long CACHE_SETTLE_MS = 1200;   // for the cache to store, and its Age to reach 1
+    private static final Pattern CACHE_VERDICT_HEADER =
+            Pattern.compile("(?:^|.*-)cache(?:-status|-hits|-lookup)?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CACHE_HELD =
+            Pattern.compile("hit|stale|expired|updating|revalidated", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CACHE_NOT_HELD =
+            Pattern.compile("miss|bypass|dynamic|pass|fwd=", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CACHE_FORBIDDEN =
+            Pattern.compile("\\b(?:no-store|private)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Set<String> CACHE_INDICATORS = Set.of("age", "x-varnish", "x-served-by", "surrogate-control");
+    private static final String CACHE_KEY_IGNORES_QUERY = "the cache answers a new query value from an entry it already "
+            + "held, so the query is not part of its key and an altered page would reach other visitors";
+
+    private static HttpRequest withCacheBuster(HttpRequest req) {
+        String path = req.path();
+        String own = "cachebuster=" + UUID.randomUUID().toString().replace("-", "");
+        return req.withPath(path + (path.contains("?") ? "&" : "?") + own);
+    }
+
+    private static boolean showsCache(HttpResponse resp) {
+        return resp.headers().stream().map(h -> h.name().toLowerCase(Locale.ROOT))
+                .anyMatch(n -> CACHE_INDICATORS.contains(n) || CACHE_VERDICT_HEADER.matcher(n).matches());
+    }
+
+    /** Whether a cache answered from an entry it already held; null when the headers do not say. */
+    private static Boolean heldInCache(HttpResponse resp) {
+        Boolean verdict = null;
+        for (var h : resp.headers()) {
+            String name = h.name().toLowerCase(Locale.ROOT);
+            String value = h.value() == null ? "" : h.value();
+            List<String> numbers = Pattern.compile("\\d+").matcher(value).results().map(m -> m.group()).toList();
+            Boolean held = null;
+            if (name.equals("age") || name.endsWith("cache-hits")) {
+                if (!numbers.isEmpty()) held = numbers.stream().anyMatch(n -> !n.matches("0+"));
+            } else if (name.equals("x-varnish")) {   // a second id names the request that stored the entry
+                held = numbers.size() > 1;
+            } else if (CACHE_VERDICT_HEADER.matcher(name).matches()) {
+                if (CACHE_HELD.matcher(value).find()) held = true;
+                else if (CACHE_NOT_HELD.matcher(value).find()) held = false;
+            }
+            if (Boolean.TRUE.equals(held)) return true;
+            if (held != null) verdict = false;
+        }
+        return verdict;
+    }
+
+    private HttpResponse cacheRead(TestPlan plan, HttpRequest req) {
+        var rr = send(plan, req);
+        return rr == null ? null : rr.response();
+    }
+
+    /** Why the unkeyed header must not be sent for this request, or "" when it may be. */
+    private String cacheEntryNotSeparate(TestPlan plan, HttpRequest req) {
+        String unanswered = "a read that checks the cache key got no response";
+        HttpRequest own = withCacheBuster(req);
+        HttpResponse first = cacheRead(plan, own);
+        if (first == null) return unanswered;
+        if (Boolean.TRUE.equals(heldInCache(first))) return CACHE_KEY_IGNORES_QUERY;
+        if (!showsCache(first)) {
+            String control = first.headerValue("Cache-Control");
+            return control != null && CACHE_FORBIDDEN.matcher(control).find() ? ""
+                    : "no response header tells whether a shared cache answers this page, so an entry of our own "
+                    + "cannot be told from the one other visitors get";
+        }
+        boolean hit = false;
+        for (int i = 1; i < CACHE_OWN_READS && !hit; i++) {
+            try {
+                Thread.sleep(CACHE_SETTLE_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "the check was stopped";
+            }
+            HttpResponse again = cacheRead(plan, own);
+            if (again == null) return unanswered;
+            hit = Boolean.TRUE.equals(heldInCache(again));
+        }
+        if (!hit) return "the cache in front of this page reported no hit in " + CACHE_OWN_READS
+                + " reads of one address, so it cannot be shown that the query is part of its key";
+        for (int i = 0; i < CACHE_FRESH_READS; i++) {
+            HttpResponse fresh = cacheRead(plan, withCacheBuster(req));
+            if (fresh == null) return unanswered;
+            Boolean held = heldInCache(fresh);
+            if (held == null) return "the cache in front of this page does not always say whether it answered";
+            if (held) return CACHE_KEY_IGNORES_QUERY;
+        }
+        return "";
+    }
+
     private void webCachePoisoning(TestPlan plan, HttpRequestResponse source) {
-        HttpRequest req = source.request();
+        String notRun = cacheEntryNotSeparate(plan, source.request());
+        if (!notRun.isEmpty()) {
+            WebCachePoisoningObservation skipped = new WebCachePoisoningObservation();
+            skipped.marker = CACHE_POISON_HOST;
+            skipped.not_run = notRun;
+            ObservationSubmission submission = new ObservationSubmission();
+            submission.web_cache_poisoning = skipped;
+            observe(plan, source, submission);
+            return;
+        }
+        HttpRequest req = withCacheBuster(source.request());
         // 1) poison attempt with an unkeyed header.
         var probe = send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
         // 2) clean follow-up (does NOT carry the header) -- did the marker persist?

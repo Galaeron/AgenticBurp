@@ -43,8 +43,11 @@ matched the soft-404 and none answered live is pruned. Everything else --
 200/401/403/405/400/3xx -- means the route is there, only the auth/method/shape differs.
 
 Scope-gated to allowed_hosts (an empty scope admits no host) and paced by the global
-throttle, exactly like the validators. Discovery is READ-ONLY: every probe is a GET or
-an OPTIONS; it never sends a mutating body.
+throttle, exactly like the validators. Every probe is a GET or an OPTIONS, never a
+mutating body. A GET can still change data, so an address that looks state-changing
+(destructive_urls) is neither guessed nor, when the application reveals it, requested,
+unless the operator sets engagement.discovery_state_changing; revealed ones are listed
+in SurfaceResult.not_requested.
 
 The module is split by seam. This module stays the import path and holds
 SurfaceDiscovery's state, `__init__`, `discover` and the spec-behind-UI probe (they read the
@@ -75,7 +78,7 @@ from harness.api_surface_data import (  # noqa: F401
     _paths_from_spec, _spec_base_path, _under_base,
 )
 from harness.api_surface_mining import _MiningMixin  # noqa: F401
-from harness.api_surface_probe import _ProbeMixin  # noqa: F401
+from harness.api_surface_probe import _REVEALED_SOURCES, _ProbeMixin  # noqa: F401
 from harness.api_surface_sensitive import (  # noqa: F401
     SensitiveFileVerdict, _DJANGO_SETTING, _DOTENV_LINE, _GIT_HEAD, _HTACCESS_DIRECTIVES,
     _HTML_ARTIFACT_CLASSES, _HTPASSWD_LINE, _INI_SECTION, _LOG_LINE, _NPMRC_KEYS, _NPMRC_LINE,
@@ -135,7 +138,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                  soft404_prune_after: int = 16, ffuf_in_runs: bool = False,
                  ffuf_wordlist: str = "harness", recursion_depth: int = 0,
                  recursion_max_requests: int = 0, prior_responses=None,
-                 route_templates=None):
+                 route_templates=None, state_changing: bool = False):
         self.base_url = base_url.rstrip("/")
         self.headers = headers or {}
         self.allowed_hosts = allowed_hosts or []
@@ -154,6 +157,13 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # through template_probe_paths, never with a value guessed for a name.
         self.route_templates = [t for t in (route_templates or [])
                                 if isinstance(t, str) and t.startswith("/")][:_MAX_ROUTE_TEMPLATES]
+        # engagement.discovery_state_changing: whether action addresses (disable, lock,
+        # approve, ...) may be guessed and requested. See _withhold.
+        self.state_changing = bool(state_changing)
+        self._not_requested: dict[str, str] = {}
+        self._guesses_withheld: set[str] = set()
+        self._served: set[str] = set()
+        self._denied_after_success: set[str] = set()
         self.timeout = timeout
         self.max_probes = max_probes
         self.use_ffuf = use_ffuf
@@ -399,6 +409,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         methods_by_path = openapi_ingest.methods_by_path(spec)
         base = _spec_base_path(spec, self.base_url)
         for path in _paths_from_spec(spec):
+            self._withhold(_under_base(base, path))   # listed, not requested
             self._seen.setdefault(_under_base(base, path), Route(
                 path=_under_base(base, path), status=0,
                 methods=methods_by_path.get(path, ()), source="spec"))
@@ -477,6 +488,8 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         for path, route in method_candidates:
             if route.methods not in ((), ("GET",)) or "?" in path:
                 continue
+            if self._withhold(path):
+                continue    # some servers run the handler whatever the method
             r = await self._raw("OPTIONS", path)
             if r and r[2]:
                 methods = tuple(x.strip().upper() for x in r[2].split(",") if x.strip())
@@ -495,6 +508,13 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         result.wildcard_candidates_suppressed = self._wildcard_suppressed
         result.soft404_pruned_prefixes = sorted(self._soft404_dead)
         result.soft404_candidates_pruned = self._soft404_pruned
+        result.not_requested = dict(self._not_requested)
+        result.state_changing_guesses_withheld = len(self._guesses_withheld)
+        if self._not_requested or self._guesses_withheld:
+            result.errors.append(
+                f"state-changing addresses: {len(self._not_requested)} revealed by the application "
+                f"and not requested, {len(self._guesses_withheld)} guess(es) not sent")
+        result.denied_after_success = sorted(self._denied_after_success)
         if self._send_errors:
             result.errors.append(f"{self._send_errors} probe(s) errored before a response; "
                                  "those paths are unknown, not absent")

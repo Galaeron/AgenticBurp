@@ -108,6 +108,12 @@ class TargetRequestPolicy:
             return 'target endpoint excluded by path policy; no request sent'
         return ''
 
+    @property
+    def restricts(self) -> bool:
+        """True when this policy can refuse a URL that is in scope."""
+        return bool(self.captured_only or self.excluded_path_prefixes
+                    or (self.terms is not None and self.terms.active))
+
     def status(self):
         return {'captured_only': self.captured_only,
                 'target_fetching': 'blocked' if self.captured_only else 'subject to scope/gate/endpoint policy',

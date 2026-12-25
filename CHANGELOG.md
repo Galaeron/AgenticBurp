@@ -11,6 +11,42 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Safer active testing, and settings that cannot fail silently
+
+- Upgrade the harness and the Burp jar together, and read the two settings lines below before you start the server.
+- Settings: the server refuses to start when `config.yaml` or `config.local.yaml` repeats a key in one section (the
+  second block used to replace the first); the error names the key, the file and the lines.
+- Settings: an unknown validator, agent, per-check ceiling, run phase or trigger category name is refused, with the
+  closest real name. Ceilings are keyed by the check's own name, for example `race_condition_validator`.
+- Discovery, the crawler and the access matrix no longer request addresses that look state-changing (logout, delete,
+  disable, approve, ...), by path or query. Those the application reveals are listed under `withheld_operations`.
+  `engagement.discovery_state_changing` (off by default) lets discovery guess and request action addresses; these
+  reads are entered in the run's change log unless the target refused them. Logout and delete stay unrequested.
+- Windows: exporting, backing up or closing an engagement waits up to two seconds when another program briefly holds the
+  file just written, instead of failing.
+- A crawl reports a session that was served a route and later refused it, so missing routes are not read as access control.
+- Browser checks obey `transport.excluded_path_prefixes`, `transport.captured_only` and `engagement_terms` on every
+  request, redirect hops included. While such a restriction is set, crawls open no WebSockets, the cross-site CSRF
+  PoC is not attempted, and a browser connected through `browser_xss.cdp_endpoint` is not used: its checks say so.
+- The TLS and WebSocket checks open their sockets under the run's full policy (engagement terms, captured-only,
+  address pin, budget). A TLS check now counts as one request.
+- Internationalised host names are checked in the spelling that is contacted. A scope entry containing ß means that
+  exact name, not its "ss" form; list both if both are meant. Names that cannot be encoded are refused.
+- NoSQL check: a write can match no object but the captured one, and a DELETE is never probed. Backends that accept
+  only a negated operator are not detected on writes.
+- Stored-XSS check: writes one harmless text field at a time, counts against the finding's write ceiling, and reports
+  the field and whether it was restored. At the default ceiling its one plant is left in place; set
+  `validators.mutating_ceiling_by_check.stored_xss` to 2 or more to have it restored.
+- Cache-poisoning check (harness and Burp): sends its header only to a cache entry shown to be its own; otherwise it
+  reports that it was not run.
+- Verbose-error findings are confirmed only on a real stack trace, database error or framework debug page, and only for
+  a claim that output is about. Weaker hints (paths, variable names, debug flags, version headers) are one unconfirmed
+  low observation.
+- A disclosed JWT signing secret is confirmed only when it signs a token the client sent or was issued in a response
+  header. A token printed only in the response body is an unconfirmed manual check.
+- Prompts for a model server on this machine no longer go through `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`; remote
+  model servers still use them. PROXY_SETUP.md states which traffic follows an environment proxy.
+
 ### Everyday use, packaging and CI
 
 - The README is a short front page: how it works, the four modes, what you need, first steps. The route table moved

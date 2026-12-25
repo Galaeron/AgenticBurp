@@ -67,6 +67,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from harness import scope_lock
+
 PROXY_IMAGE = "harness/egress-proxy:1"
 PROXY_ALIAS = "egress-proxy"
 PROXY_PORT = 3128
@@ -201,8 +203,9 @@ def local_switch_on() -> bool:
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _LOCAL_CACHE:
         import yaml     # here, so harness.supply_chain runs with the standard library alone (CI)
+        from harness import config_yaml
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            data = config_yaml.load(path.read_text(encoding="utf-8")) or {}
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             return True
         section = data.get("unsafe_mode") if isinstance(data, dict) else None
@@ -270,7 +273,7 @@ def destinations_from_args(args, allowed_hosts) -> list[tuple[str, int]]:
     Only these are in the proxy's allowlist: an allowed host on a port the target
     does not name (another service on the host) stays refused, and a URL elsewhere
     in the argv (a header, POST data, a script) never becomes a destination."""
-    allowed = {h.lower() for h in allowed_hosts}
+    allowed = {scope_lock.canonical_host(h) or "" for h in allowed_hosts} - {""}
     found: list[tuple[str, int]] = []
     for arg in _target_values(args):
         for url in _URL.findall(arg):
@@ -279,7 +282,7 @@ def destinations_from_args(args, allowed_hosts) -> list[tuple[str, int]]:
                 port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
             except ValueError:
                 continue
-            host = (parts.hostname or "").lower()
+            host = scope_lock.canonical_host(parts.hostname or "")
             if host in allowed and (host, port) not in found:
                 found.append((host, port))
     return found

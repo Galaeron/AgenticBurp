@@ -6,11 +6,15 @@ them unconfirmed -- it cannot tell a real live key from an example string. This
 closes that for the highest-value case: a leaked JWT SIGNING SECRET.
 
 If any string present in the response CRYPTOGRAPHICALLY VERIFIES the HMAC
-signature of a JWT the client is already using (from the request Authorization /
-Cookie), then that string IS the signing key -- proven, not guessed, with zero
+signature of a JWT the client is already using (it sent the token in this request, or
+this response issues it in a header such as Set-Cookie), then that string IS the signing key -- proven, not guessed, with zero
 false-positive risk (an HMAC match is exact). That directly confirms the
 admin/debug "signing secret leaked to the response" class: an attacker who reads
 that value can forge arbitrary (e.g. admin) tokens the server will accept.
+
+A token that appears only in the response body may be a documentation sample printed
+next to its sample secret. A match on one proves nothing about this application's key
+and stays an unconfirmed, low-severity observation for a manual check.
 
 Deterministic and OFFLINE -- pure crypto over the captured exchange, no network
 send at all (so it runs under the safe default config, like the passive
@@ -46,22 +50,23 @@ def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-def _jwts_in(exchange: HttpExchange) -> list[str]:
-    """JWTs the client is presenting -- from the request's Authorization/Cookie
-    headers and body, plus the response (a debug endpoint may echo the token)."""
-    blobs = list((exchange.request_headers or {}).values())
-    blobs.append(exchange.request_body or "")
-    blobs.append(exchange.response_body or "")
-    blobs.extend((exchange.response_headers or {}).values())
+def _jwts_in(blobs) -> list[str]:
+    """The distinct JWTs in some texts, in order, bounded."""
     seen: list[str] = []
     for blob in blobs:
         for m in _JWT_RE.finditer(blob or ""):
-            tok = m.group(0)
-            if tok not in seen:
-                seen.append(tok)
+            if m.group(0) not in seen:
+                seen.append(m.group(0))
                 if len(seen) >= _MAX_JWTS:
                     return seen
     return seen
+
+
+def _client_jwts(exchange: HttpExchange) -> list[str]:
+    """JWTs this client holds: sent in the request (URL, headers, body), or issued to
+    it in a response header."""
+    return _jwts_in([exchange.url, *(exchange.request_headers or {}).values(), exchange.request_body,
+                     *(exchange.response_headers or {}).values()])
 
 
 def _candidate_secrets(exchange: HttpExchange) -> list[str]:
@@ -123,35 +128,61 @@ def _redact(secret: str) -> str:
     return f"{secret[:3]}…{secret[-3:]} ({len(secret)} chars)"
 
 
+def _signing_secret(jwts: list[str], candidates: list[str]) -> str:
+    """The first candidate that signs one of the tokens; "" when none does."""
+    for jwt in jwts:
+        for secret in candidates:
+            # Don't count the JWT (or its own segments) as its own "secret".
+            if secret not in jwt and _secret_signs_jwt(jwt, secret):
+                return secret
+    return ""
+
+
 def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
     """A CONFIRMED finding when a response string is proven (by HMAC) to be the
-    JWT signing key the client's token uses. Empty otherwise."""
-    jwts = _jwts_in(exchange)
-    if not jwts:
+    JWT signing key the client's token uses; an unconfirmed one when it only signs a
+    token printed in the same body. Empty otherwise."""
+    client = _client_jwts(exchange)
+    printed = [t for t in _jwts_in([exchange.response_body]) if t not in client]
+    if not client and not printed:
         return []
     candidates = _candidate_secrets(exchange)
-    for jwt in jwts:
-        # Don't count the JWT (or its own segments) as its own "secret".
-        for secret in candidates:
-            if secret in jwt:
-                continue
-            if _secret_signs_jwt(jwt, secret):
-                finding = Finding(
-                    vulnerability_class="jwt",
-                    confidence=0.99,
-                    severity="critical",
-                    owasp_category="A02:2021-Cryptographic Failures",
-                    summary="Disclosed JWT signing secret CONFIRMED: a string in the response is the "
-                            "HMAC key that signs the session token.",
-                    evidence=f"A value in the response (redacted: {_redact(secret)}) verifies the "
-                             f"HS* signature of the JWT the client presents -- proven by recomputing "
-                             f"the HMAC, not guessed. Anyone who can read this response can forge "
-                             f"arbitrary tokens (e.g. an admin identity) the server will accept.",
-                    suggested_test="Rotate the signing secret immediately and stop returning it in any "
-                                   "response; the leak is exploitable as shown (HMAC match).",
-                    basis="derived",
-                    validation_hints=["secret_disclosure:jwt_signing_key"],
-                )
-                evidence.confirm_finding(finding, leg="jwt_secret_disclosure")
-                return [finding]
-    return []
+    secret = _signing_secret(client, candidates)
+    if secret:
+        finding = Finding(
+            vulnerability_class="jwt",
+            confidence=0.99,
+            severity="critical",
+            owasp_category="A02:2021-Cryptographic Failures",
+            summary="Disclosed JWT signing secret CONFIRMED: a string in the response is the "
+                    "HMAC key that signs the session token.",
+            evidence=f"A value in the response (redacted: {_redact(secret)}) verifies the "
+                     f"HS* signature of the JWT the client presents -- proven by recomputing "
+                     f"the HMAC, not guessed. Anyone who can read this response can forge "
+                     f"arbitrary tokens (e.g. an admin identity) the server will accept.",
+            suggested_test="Rotate the signing secret immediately and stop returning it in any "
+                           "response; the leak is exploitable as shown (HMAC match).",
+            basis="derived",
+            validation_hints=["secret_disclosure:jwt_signing_key"],
+        )
+        evidence.confirm_finding(finding, leg="jwt_secret_disclosure")
+        return [finding]
+    secret = _signing_secret(printed, candidates)
+    if not secret:
+        return []
+    check = ("Check whether the application accepts the printed token, or issues tokens "
+             "signed with the same secret. If neither, it is a documentation sample.")
+    return [Finding(
+        vulnerability_class="jwt",
+        confidence=0.3,
+        severity="low",
+        owasp_category="A02:2021-Cryptographic Failures",
+        summary="NEEDS MANUAL CHECK - the response prints a JWT together with the secret that "
+                "signs it; the client never sent this token, so it may be a sample.",
+        evidence=f"A value in the response (redacted: {_redact(secret)}) verifies the HS* "
+                 f"signature of a JWT in the same response body. Neither this request nor a "
+                 f"response header carries a token it signs.",
+        suggested_test=check,
+        basis="derived",
+        manual_verification=check,
+    )]

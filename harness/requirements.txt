@@ -4,6 +4,7 @@
 fastapi==0.168.4
 uvicorn[standard]==0.52.4
 httpx==0.28.1
+idna==3.19
 # HTTP/2 single-packet sends (harness/wire_raw.py); also in the lock via mitmproxy.
 h2==4.4.1
 pydantic==2.14.4

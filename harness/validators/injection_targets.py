@@ -11,6 +11,8 @@ the low-level primitives; this wraps them with enumeration and a body/URL rebuil
 """
 from __future__ import annotations
 
+import re
+
 from harness.models import HttpExchange
 from harness.validators.sqlmap_params import (
     _query_top_level_params, _json_top_level_params, _form_top_level_params,
@@ -48,6 +50,32 @@ def guessed_body(exchange: HttpExchange) -> bool:
         if fields and all(k in doc and doc[k] == v for k, v in fields.items()):
             return True
     return False
+
+
+# Words of a field name that mark a credential or an anti-forgery value, an identity,
+# or a contact address: overwriting one can lock its owner out or misdirect a message.
+_PROTECTED_WORDS = frozenset(
+    "pass password passwd passcode passphrase pwd pin secret token key apikey credential credentials otp mfa totp "
+    "csrf xsrf captcha nonce signature hash answer session auth authorization "
+    "user username login logon account role roles admin permission permissions owner firstname lastname fullname "
+    "surname nickname displayname realname ssn iban passport dob birthday birthdate "
+    "email mail phone telephone tel mobile cell fax address street zip postcode postal".split())
+_PROTECTED_PART = re.compile(r"passw|secret|token|csrf|xsrf|captcha|email|phone|username", re.I)
+
+
+def _name_words(name: str) -> list[str]:
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name or "").lower()
+    return [w.rstrip("0123456789") or w for w in re.split(r"[^a-z0-9]+", split) if w]
+
+
+def protected_fields(names) -> set[str]:
+    """The fields among a write's `names` no check may overwrite: credentials, identity
+    and contact fields. A personal name counts as identity: `first_name` and the like
+    always, a bare `name` when the same write carries another protected field."""
+    names = list(names)
+    found = {n for n in names if _PROTECTED_PART.search(n or "") or _PROTECTED_WORDS & set(_name_words(n))
+             or re.search(r"(?:first|last|full|middle|given|family|display|real|nick|legal)_?name", n or "", re.I)}
+    return found | ({n for n in names if _name_words(n) == ["name"]} if found else set())
 
 
 def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
