@@ -81,7 +81,7 @@ class _ClaimingModel(_CountingStubOllama):
         return {"findings": [dict(self.claim)] if self.claim else [], "components": []}
 
 
-class _AnalyzeCase(_HypothesisCacheTestBase):
+class _AnalyzeCase(_HypothesisCacheTestBase, unittest.IsolatedAsyncioTestCase):
     async def _analyze(self, exchange, claim=None):
         orch, _ = _build(HOST, hypothesis_cache_enabled=False)
         self.assertFalse(orch.config["validators"].get("active_enabled"))
@@ -91,7 +91,7 @@ class _AnalyzeCase(_HypothesisCacheTestBase):
         return [(r.agent, f) for r in response.agent_reports for f in r.findings]
 
 
-class VerboseErrorThroughAnalyzeTests(_AnalyzeCase):
+class VerboseErrorThroughAnalyzeTests(_AnalyzeCase, unittest.IsolatedAsyncioTestCase):
     async def test_ordinary_pages_confirm_nothing(self):
         for name, body in ORDINARY.items():
             with self.subTest(name):
@@ -200,7 +200,7 @@ class OtherCallerTests(unittest.TestCase):
         self.assertEqual(audit(_ex(TRACE, status=500)), (1, [True]))   # control
 
 
-class SigningSecretThroughAnalyzeTests(_AnalyzeCase):
+class SigningSecretThroughAnalyzeTests(_AnalyzeCase, unittest.IsolatedAsyncioTestCase):
     async def _found(self, exchange):
         return [f for a, f in await self._analyze(exchange) if a == "secret_disclosure"]
 
