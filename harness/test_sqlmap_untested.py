@@ -130,6 +130,17 @@ class VulnerableTests(_SqlCase, unittest.TestCase):
         # On a GET the scan follows: what it misses does not undo the difference that was seen.
         self.assertEqual(self.run_leg(self._search({4}), tool=_NOTHING), "inconclusive")
 
+    def test_a_third_kind_of_answer_on_a_repeat_is_a_lead(self):
+        # Unlike the other payload's answer, but unlike its own payload's first one too.
+        for odd in range(2, 8):
+            with self.subTest(odd=odd):
+                numbers, real = itertools.count(-1), self._search()
+
+                def handler(*request, odd=odd, numbers=numbers, real=real):
+                    return (200, {}, "<p>back in a minute</p>" * 15) if next(numbers) == odd else real(*request)
+                self.assertEqual(self.run_leg(handler, "/find", method="POST", body='{"q": "a"}'), "inconclusive")
+                self.assertIn(f"send {odd + 1} ", self.report.evidence)
+
     def test_a_write_pays_for_its_repeats_from_its_ceiling(self):
         for ceiling, status, writes in ((None, "inconclusive", 2), (5, "inconclusive", 2), (6, "confirmed", 9)):
             with self.subTest(ceiling=ceiling):

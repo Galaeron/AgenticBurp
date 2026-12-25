@@ -30,14 +30,14 @@ from __future__ import annotations
 from harness import scope_lock
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 
 from harness import destructive_urls, discovery_seeds, global_throttle
 from harness import source_maps as _source_maps
 from harness.client_routes import ClientRouteMap
-from harness.document_base import document_base
+from harness.document_base import document_base, resolve
 from harness.feature_workflow import FormAction, extract_forms
 from harness.js_endpoint_extractor import extract_endpoints, extract_call_shapes, CallShape
 
@@ -382,7 +382,7 @@ def _take(result: CrawlResult, scope: _CrawlScope, seeds: _Seeds,
         # What a listed page (an advisory folder) links to: recorded with its real path for
         # the role probe, never fetched here.
         for m in _HREF.finditer(body):
-            _seed_page_url(result, scope, urljoin(base, m.group(1)), "well_known", [], seen)
+            _seed_page_url(result, scope, resolve(base, m.group(1)), "well_known", [], seen)
     _seed_next_data(result, scope, seeds, body, queue, seen)
 
 
@@ -477,7 +477,7 @@ def _queue_module_dependencies(scope: _CrawlScope, body: str, final_url: str, de
                                queue: list, seen: set) -> None:
     """A script's literal same-origin module dependencies, queued as scripts."""
     for match in _MODULE_SRC.finditer(body):
-        dependency = urljoin(final_url, match.group(1))
+        dependency = resolve(final_url, match.group(1))
         parts = urlsplit(dependency)
         if ((parts.scheme, parts.netloc) == (scope.scheme, scope.netloc)
                 and dependency.split("#", 1)[0] not in seen):
@@ -507,7 +507,7 @@ def _seed_robots(result: CrawlResult, scope: _CrawlScope, body: str, queue: list
         path = match.group(1)
         if not path.startswith("/") or path == "/" or "*" in path:
             continue
-        target = urljoin(origin_prefix + "/", path)
+        target = resolve(origin_prefix + "/", path)
         if not target.startswith(origin_prefix):
             continue
         parts = urlsplit(target)
@@ -694,7 +694,7 @@ def _record_resources(result: CrawlResult, scope: _CrawlScope, body: str, base: 
     # rejected by extract_endpoints, while /image?filename=25.jpg keeps
     # /image because the asset extension belongs to the parameter value.
     for m in _RESOURCE_SRC.finditer(body):
-        resource = urljoin(base, m.group(1))
+        resource = resolve(base, m.group(1))
         parts = urlsplit(resource)
         if (resource.startswith(scope.origin_prefix) and parts.query):
             if _held(result, f"{parts.path or '/'}?{parts.query}"):
@@ -713,12 +713,12 @@ def _queue_page_links(result: CrawlResult, scope: _CrawlScope, body: str, base: 
     (document_base)."""
     origin_prefix = scope.origin_prefix
     for m in (*_SCRIPT_SRC.finditer(body), *_MODULE_PRELOAD.finditer(body)):
-        src = urljoin(base, m.group(1))
+        src = resolve(base, m.group(1))
         if src.startswith(origin_prefix) and src.split("#", 1)[0] not in seen:
             queue.append((src, depth, True))
     if depth < scope.max_depth:
         for m in _HREF.finditer(body):
-            link = urljoin(base, m.group(1))
+            link = resolve(base, m.group(1))
             if link.startswith(origin_prefix):
                 # Navigation links are application surface too. Previously
                 # they were followed but never recorded, so a conventional

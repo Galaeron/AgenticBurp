@@ -95,7 +95,7 @@ from harness.api_surface_sensitive import (  # noqa: F401
     sensitive_file_finding, sensitive_file_verdict,
 )
 from harness.api_surface_walk import _WalkMixin  # noqa: F401
-from harness.document_base import document_base
+from harness.document_base import document_base, resolve
 
 
 _MAX_ROUTE_TEMPLATES = 200
@@ -300,7 +300,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         page_url = self.base_url + page
         texts, scripts = [body], []
         for src in _UI_SCRIPT_SRC.findall(body):
-            target = self._origin_path(urljoin(document_base(body, page_url), src))
+            target = self._origin_path(resolve(document_base(body, page_url), src))
             if target and not _UI_LIBRARY_SCRIPT.search(target.split("?", 1)[0]) \
                     and target not in scripts:
                 scripts.append(target)
@@ -315,7 +315,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         tried: set[str] = set()
         for text in texts:
             for ref in _SPEC_URL_REF.findall(text[:2_000_000]):
-                target = self._origin_path(urljoin(page_url, ref))
+                target = self._origin_path(resolve(page_url, ref))
                 if not target or target in tried or target == page:
                     continue
                 if len(tried) >= _MAX_UI_SPEC_URLS:

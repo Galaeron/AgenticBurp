@@ -769,6 +769,9 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
             return ValidationResult(self.name, "error", wc.fc, summary=message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
+        # After the restore check, so that these reads never use up what it needs.
+        if wc.attack is not None and wc.attack.ok and wc.attack.status in (401, 403):
+            wc.no_session = await self._write_refusal_doubt(wc)
         return self._write_judgement(wc, exchange, evidence, restore_sent, restored, failure, AuthzDecision)
 
     async def _write_plan(self, wc: "_WriteCase", exchange) -> ValidationResult | None:
@@ -837,8 +840,6 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
             wc.attack_sent = True
             wc.attack = await wc.send(wc.method, wc.other, None if wc.method == "DELETE" else wc.attack_body)
             wc.after = await wc.send("GET", wc.owner)
-            if wc.attack.ok and wc.attack.status in (401, 403):
-                wc.no_session = await self._write_refusal_doubt(wc)
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
@@ -863,8 +864,7 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
     async def _write_refusal_doubt(self, wc: "_WriteCase") -> str:
         """Why the other principal's refused write shows no access control, or ""."""
         refused = identity_compare.Probe(wc.attack.status, wc.attack.body or "")
-        # What a write without a login gets: known only as "asks for a login".
-        return await refusal_doubt(self, wc.url, wc.other, refused, identity_compare.Probe(401, ""))
+        return await refusal_doubt(self, wc.url, wc.other, refused, None)     # no anonymous write is sent
 
     def _record_restore(self, attack, restore_sent: bool, restore_ok: bool, undo, url: str) -> None:
         """Record the write leg's restore outcome on the run's change log
