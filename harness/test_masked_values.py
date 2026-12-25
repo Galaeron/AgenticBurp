@@ -17,11 +17,14 @@ from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
 from harness.run_context import RunContext, TypedRequest
 from harness.safety_gate import SafetyGateBlocked
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.unsafe_agent import precondition, shell
 from harness.unsafe_agent.executor import TOOLS, Executor
 from harness.unsafe_agent.gates import Budgets, Limits, PhaseGate, ToolGate
 from harness.unsafe_agent.traffic import TrafficLog, stored_doc
+
+setUpModule, tearDownModule = module_temp_store()
 
 MASKED = "[REDACTED-JWT-1]"
 GATE = {"active_enabled": True, "allow_mutating_replay": True}
