@@ -123,7 +123,7 @@ from harness.store_engagement import (
 )
 from harness.store_maintenance import (
     purge_evidence_blobs_older_than, apply_retention_policy, apply_retention_from_config,
-    _ledger_blob_hashes, wipe_engagement, list_engagement_stores, close_engagement,
+    _URL_IN_TEXT, _event_host, _LedgerIndex, _blob_host, wipe_engagement, list_engagement_stores, close_engagement,
     engagement_retention_days, expired_engagement_stores, apply_engagement_retention,
     _in_list, _delete_in, _WipeTargets, _wipe_evidence, _wipe_proofs, _wipe_plans, _wipe_host_rows,
 )

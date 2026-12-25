@@ -104,8 +104,10 @@ _SECRET_PATTERNS = (
     (re.compile(r"(?i)\b(set-cookie|cookie|authorization)\s*:\s*[^\r\n]+"), r"\1: <REDACTED>"),
     # key=value in a form/query (secret keys only)
     (re.compile(r"(?i)\b(" + _SECRET_KEYS + r")=([^&\s;]+)"), r"\1=<REDACTED>"),
-    # JSON "key": "value" or "key": value (secret keys only)
-    (re.compile(r'(?i)("(?:' + _SECRET_KEYS + r')")(\s*:\s*)("[^"]*"|[^,}\s]+)'), r"\1\2<REDACTED>"),
+    # JSON "key": "value" or "key": value (secret keys only). null, "" and a marked
+    # placeholder hold no secret and stay, so a reader sees that none was there.
+    (re.compile(r'(?i)("(?:' + _SECRET_KEYS + r')")(\s*:\s*)(?!null\b|""|"'
+                + re.escape(security.SECRET_STAND_IN) + r'")("[^"]*"|[^,}\s]+)'), r"\1\2<REDACTED>"),
     # a bare JWT (three base64url segments)
     (re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), "<REDACTED-JWT>"),
 )

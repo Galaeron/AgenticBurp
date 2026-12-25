@@ -13,10 +13,13 @@ import sqlite3
 import time
 import json
 import os
+import re
 import secrets
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from harness import store_findings
 from harness import store_layout
 from harness import store_schema
 from harness import store_state
@@ -111,6 +114,9 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 #                                blob-guard comment below for why)
 #     ledger_chain           -- event_id of those ledger_events,
 #                                deleted just before them
+#                                Also the events of cases with no stored finding:
+#                                _case_owners reads the host off what they sent
+#     ownership_facts        -- the origin inside object_ref (`|app:<origin>|`)
 #     evidence_blobs         -- sha256, but ONLY the `candidate -
 #                                other_referenced` subset (see below); this
 #                                table has no host column at all -- it is
@@ -135,9 +141,6 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 #     identities       -- no host column; identities are not engagement-
 #                          scoped in this schema (an identity/session label
 #                          can outlive any one engagement).
-#     ownership_facts  -- keyed by `object_ref`, not host/finding_ref/case_id/
-#                          fingerprint; whether an object_ref belongs to one
-#                          host is not decidable from a confirmed column.
 #     knowledge_notes  -- its `fingerprint` is a DIFFERENT identity space
 #                          (sha256 of tags+note+engagement_id, computed in
 #                          save_knowledge_note -- see that function) than
@@ -153,42 +156,67 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 # target host's ledger_events reference would silently destroy evidence a
 # DIFFERENT, unrelated host still needs. So we compute, from a single
 # connection/transaction and BEFORE any DELETE below:
-#   candidate        = blob hashes referenced by the TARGET host's
-#                       ledger_events (finding_ref IN target case_ids UNION
-#                       target finding_ids)
-#   other_referenced = blob hashes referenced by ANY OTHER host's
-#                       ledger_events, from a SNAPSHOT of every other host's
-#                       case_ids/finding_ids taken before this call deletes
-#                       anything -- so the "other host" set can never be
-#                       corrupted mid-wipe by our own deletes.
+#   candidate        = blob hashes the TARGET host's ledger events and
+#                       observations reference, and request blobs that no
+#                       remaining event names but whose URL is on the host
+#   other_referenced = blob hashes ANY OTHER event or observation references,
+#                       read before this call deletes anything -- so it can
+#                       never be corrupted mid-wipe by our own deletes.
 # and only ever delete `candidate - other_referenced`. A blob shared by two
 # hosts therefore survives exactly as long as at least one host still
 # references it.
 # ---------------------------------------------------------------------------
 
-def _ledger_blob_hashes(conn: sqlite3.Connection, refs: set[str]) -> set[str]:
-    """The set of evidence_blobs sha256 hashes referenced (as `request_blob`
-    or `response_blob` inside data_json -- see run_context._artifact) by
-    ledger_events whose finding_ref is in `refs`. Empty `refs` short-circuits
-    to an empty set rather than issuing `IN ()`."""
-    if not refs:
-        return set()
-    placeholders = ",".join("?" for _ in refs)
-    rows = conn.execute(
-        f"SELECT data_json FROM ledger_events WHERE finding_ref IN ({placeholders})",
-        list(refs),
-    ).fetchall()
-    hashes: set[str] = set()
-    for (data_json,) in rows:
-        try:
-            data = json.loads(data_json or "{}")
-        except (json.JSONDecodeError, TypeError):
-            continue
-        for key in ("request_blob", "response_blob"):
-            h = data.get(key)
-            if h:
-                hashes.add(h)
-    return hashes
+_URL_IN_TEXT = re.compile(r"https?://[^\s'\"<>]+", re.I)
+
+
+def _event_host(summary: str, data: dict) -> str:
+    """The host an event's request went to or was about; "" when it names none."""
+    for value in (data.get("destination"), data.get("request"), data.get("url"), summary):
+        found = _URL_IN_TEXT.search(value) if isinstance(value, str) else None
+        if found:
+            return store_findings.host_of(found.group())
+    return str(data.get("host") or "")
+
+
+class _LedgerIndex:
+    """Every ledger reference with the hosts it is about and the blobs it names, in one read."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.blobs: dict[str, set[str]] = {}        # finding_ref -> blob hashes
+        self.artifacts: dict[str, set[str]] = {}    # finding_ref -> artifact ids
+        self.cases: dict[str, set[str]] = {}        # finding_ref -> the case refs beside it
+        self.first_host: dict[str, str] = {}
+        for ref, case_ref, summary, data_json in conn.execute(
+                "SELECT finding_ref, case_ref, summary, data_json FROM ledger_events ORDER BY created_at"):
+            try:
+                data = json.loads(data_json or "{}")
+            except (json.JSONDecodeError, TypeError):
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            self.blobs.setdefault(ref, set()).update(
+                h for h in (data.get("request_blob"), data.get("response_blob")) if h)
+            self.artifacts.setdefault(ref, set()).update({data["artifact_id"]} if data.get("artifact_id") else ())
+            self.cases.setdefault(ref, set()).update({case_ref} if case_ref else ())
+            host = _event_host(summary or "", data)
+            if host:
+                self.first_host.setdefault(ref, host)
+
+    def refs_of(self, host: str, known: set[str], others: set[str]) -> set[str]:
+        """The refs that belong to `host`: `known` (its findings' ids), those whose first
+        request went to it, and those tied to either by a case. Never one of `others`
+        (another host's finding ids): a case belongs to one host, and what a redirect
+        reached stays with the case that followed it."""
+        mine = known | {ref for ref, first in self.first_host.items() if first == host and ref not in others}
+        while True:
+            tied = set().union(*(self.cases.get(ref, set()) for ref in mine)) if mine else set()
+            grown = mine | {ref for ref, cases in self.cases.items()
+                            if ref in tied or (cases & mine and ref not in self.first_host)}
+            grown = {ref for ref in grown | tied if ref in known or (
+                ref not in others and self.first_host.get(ref, host) == host)}
+            if grown == mine:
+                return mine
+            mine = grown
 
 
 def _in_list(values: set[str]) -> str:
@@ -197,17 +225,28 @@ def _in_list(values: set[str]) -> str:
 
 
 def _delete_in(conn: sqlite3.Connection, sql: str, values: set[str]) -> int:
-    """Run `sql` (its `{}` is the IN list) over `values`; 0 without SQL when the set is empty."""
-    if not values:
-        return 0
-    return conn.execute(sql.format(_in_list(values)), list(values)).rowcount
+    """Run `sql` (its `{}` is the IN list) over `values`, in chunks SQLite's bound-value
+    limit admits; 0 without SQL when the set is empty."""
+    ordered = sorted(values)
+    return sum(conn.execute(sql.format(_in_list(set(chunk))), chunk).rowcount
+               for chunk in (ordered[i:i + 500] for i in range(0, len(ordered), 500)))
+
+
+def _blob_host(data: bytes) -> str:
+    """The host of a stored request record; "" for a response or anything else."""
+    try:
+        record = json.loads(bytes(data))
+    except ValueError:
+        return ""
+    url = record.get("url") if isinstance(record, dict) else None
+    return store_findings.host_of(url) if isinstance(url, str) and url else ""
 
 
 class _WipeTargets:
     """The target host's identity sets and the evidence blobs only it references, all read
     before any delete (see the blob-guard comment above)."""
 
-    def __init__(self, conn: sqlite3.Connection, host: str) -> None:
+    def __init__(self, conn: sqlite3.Connection, host: str, run_ids: set[str]) -> None:
         # (a) The target host's identity sets, read from `findings` -- the
         # only table where `host` is a directly-owned column tying every
         # other identity (case_id/finding_id/fingerprint/proof_id) back to
@@ -230,8 +269,17 @@ class _WipeTargets:
         ).fetchall()
         other_refs = {r[0] for r in other_rows if r[0]} | {r[1] for r in other_rows if r[1]}
 
-        candidate = _ledger_blob_hashes(conn, self.refs)
-        other_referenced = _ledger_blob_hashes(conn, other_refs)
+        ledger = _LedgerIndex(conn)
+        # What a run on this host alone recorded about itself, and the cases it proved on.
+        self.refs |= {ref for run_id in run_ids for ref in (run_id, f"unsafe-agent:{run_id}")} - other_refs
+        for case_id, finding_ref, run_id in conn.execute("SELECT case_id, finding_ref, run_id FROM proof_records"):
+            if run_id in run_ids and not {case_id, finding_ref} & other_refs:
+                self.refs |= {ref for ref in (case_id, finding_ref) if ref}
+        # Cases a run tried that left no finding are evidence of the host all the same.
+        self.refs = ledger.refs_of(host, self.refs, other_refs)
+        self.artifact_ids = {a for ref in self.refs for a in ledger.artifacts.get(ref, ())}
+        candidate = {h for ref in self.refs for h in ledger.blobs.get(ref, ())}
+        other_referenced = {h for ref, hashes in ledger.blobs.items() if ref not in self.refs for h in hashes}
         # Observation evidence follows the same shared-blob rule -- the
         # target host's observation blobs are candidates, and any blob another
         # host's observation names is protected.
@@ -243,6 +291,9 @@ class _WipeTargets:
         other_referenced |= {r[0] for r in conn.execute(
             "SELECT evidence_sha256 FROM exchange_observations WHERE host != ? AND evidence_sha256 != ''",
             (host,))}
+        for sha, data in conn.execute("SELECT sha256, data FROM evidence_blobs"):
+            if sha not in candidate and sha not in other_referenced and _blob_host(data) == host:
+                candidate.add(sha)
         self.blobs_to_delete = candidate - other_referenced
 
 
@@ -268,22 +319,10 @@ def _wipe_proofs(conn: sqlite3.Connection, t: _WipeTargets, counts: dict[str, in
     """(e) proof_records -- case_id, finding_ref, and proof_id are all
     real, confirmed columns on this table; a row matching any of them
     belongs to one of the target host's findings."""
-    if t.refs or t.proof_ids:
-        clauses = []
-        params: list[str] = []
-        if t.refs:
-            clauses.append(f"case_id IN ({_in_list(t.refs)})")
-            params.extend(t.refs)
-            clauses.append(f"finding_ref IN ({_in_list(t.refs)})")
-            params.extend(t.refs)
-        if t.proof_ids:
-            clauses.append(f"proof_id IN ({_in_list(t.proof_ids)})")
-            params.extend(t.proof_ids)
-        counts["proof_records"] = conn.execute(
-            f"DELETE FROM proof_records WHERE {' OR '.join(clauses)}", params
-        ).rowcount
-    else:
-        counts["proof_records"] = 0
+    counts["proof_records"] = sum(
+        _delete_in(conn, f"DELETE FROM proof_records WHERE {column} IN ({{}})", values)
+        for column, values in (("case_id", t.refs), ("finding_ref", t.refs), ("proof_id", t.proof_ids),
+                               ("attack_artifact_id", t.artifact_ids), ("baseline_artifact_id", t.artifact_ids)))
     # A proof's persisted fingerprint goes with the proof.
     counts["proof_identity"] = conn.execute(
         "DELETE FROM proof_identity WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)"
@@ -340,6 +379,11 @@ def _wipe_host_rows(conn: sqlite3.Connection, host: str, t: _WipeTargets, counts
     # (h) findings itself -- last, since (a) above already captured
     # every identity this call needs from it.
     counts["findings"] = conn.execute("DELETE FROM findings WHERE host = ?", (host,)).rowcount
+    # Who owns which object of the host: object_ref holds the origin it was seen on.
+    owned = {ref for (ref,) in conn.execute("SELECT object_ref FROM ownership_facts")
+             if (app := re.search(r"\|app:([^|]+)\|", ref or "")) and store_findings.host_of(app[1]) == host}
+    counts["ownership_facts"] = _delete_in(
+        conn, "DELETE FROM ownership_facts WHERE object_ref IN ({})", owned)
     # (i) engagement_state.
     for table in ("engagement_state", "scoped_engagement_state", "engagement_parts"):
         counts[table] = conn.execute(f"DELETE FROM {table} WHERE host = ?", (host,)).rowcount
@@ -359,13 +403,16 @@ def _wipe_host_rows(conn: sqlite3.Connection, host: str, t: _WipeTargets, counts
         counts["access_matrix_answers"] = 0
 
 
-def wipe_engagement(host: str) -> dict:
+def wipe_engagement(host: str, run_ids: Iterable[str] = ()) -> dict:
     """Explicit, callable-only "wipe engagement" action: permanently delete
     every row this store persisted for `host`, across every table where a
     CONFIRMED column ties a row back to it (see the table inventory in the
     module comment directly above this function). Nothing auto-invokes this;
-    it exists to be called deliberately (e.g. a future explicit operator
-    action), not wired to any server endpoint or startup path here.
+    DELETE /engagement/{host}/evidence calls it, and host_wipe removes the host's
+    files and cached analyses beside it.
+
+    `run_ids`: runs known to have targeted only this host; what they recorded goes too,
+    also where a row names no host.
 
     Returns {table_name: rows_deleted} for every table this function knows
     how to scope to a host -- including 0 for ones with nothing to delete,
@@ -383,7 +430,7 @@ def wipe_engagement(host: str) -> dict:
     store_writer.drain_deferred_writes()
     conn = store_schema._connect()
     try:
-        targets = _WipeTargets(conn, host)
+        targets = _WipeTargets(conn, host, set(run_ids))
         counts: dict[str, int] = {}
         _wipe_evidence(conn, host, targets, counts)
         _wipe_proofs(conn, targets, counts)

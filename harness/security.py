@@ -19,6 +19,8 @@ from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, unquote_plus, quote
 
+from harness.placeholder_values import is_placeholder
+
 
 # Header names whose VALUES are session-identifying secrets (bearer
 # tokens, session cookies, API keys) and must never reach the model --
@@ -34,6 +36,25 @@ SECRET_HEADER_NAMES: set[str] = {
     "x-auth-token",
     "proxy-authorization",
 }
+
+# Header names withheld besides those, by what the name says: a token, key, secret or
+# assertion that names or authorises the caller, or an anti-CSRF token. Apart from the set
+# above because store_layout keys a captured identity on that set, and an anti-CSRF token
+# changes on every page. Sec-* and Access-Control-* never carry a credential.
+_SECRET_HEADER_RE = re.compile(
+    r"(?:^|[-_])(?:[a-z]*token|jwt|jwt-assertion|bearer|authorization|password|passwd|passphrase|secret"
+    r"|session|session-?id|sid|x?csrf|xsrf|credentials?"
+    r"|(?:api|access|secret|private|subscription|functions?|auth|admin|master|account|app|license)[-_]?key)$")
+
+
+def is_secret_header_name(name) -> bool:
+    """True when the value of a header called `name` is withheld from a model."""
+    if not isinstance(name, str):
+        return False
+    lowered = name.strip().lower()
+    return lowered in SECRET_HEADER_NAMES or (
+        not lowered.startswith(("sec-", "access-control-")) and _SECRET_HEADER_RE.search(lowered) is not None)
+
 
 # The redaction placeholder text. Kept as a constant so it's the same
 # string everywhere, making it easier to search for in logs or model
@@ -87,7 +108,7 @@ def _decode_jwt_header_only(token: str) -> dict | None:
 
 
 def redact_headers(headers: dict[str, str]) -> dict[str, str]:
-    """Redact the values of any headers whose names match SECRET_HEADER_NAMES.
+    """Redact the values of any headers whose names is_secret_header_name matches.
     
     Returns a new dict with the same keys. Values for secret-bearing
     header names are replaced with REDACTED_PLACEHOLDER; all other
@@ -113,7 +134,7 @@ def redact_headers(headers: dict[str, str]) -> dict[str, str]:
                     f"JWT header only: {json.dumps(jwt_header, sort_keys=True)}]"
                 )
                 continue
-        result[k] = REDACTED_PLACEHOLDER if k.lower() in SECRET_HEADER_NAMES else v
+        result[k] = REDACTED_PLACEHOLDER if is_secret_header_name(k) else v
     return result
 
 
@@ -158,6 +179,20 @@ SECRET_FIELD_NAMES: set[str] = {
 # different string than REDACTED_PLACEHOLDER (header redaction) so it's
 # obvious from a prompt/log dump which code path withheld a given value.
 SECRET_VALUE_PLACEHOLDER = "[REDACTED-SECRET]"
+# The same for a value that stood for "not shown" already (placeholder_values): withheld
+# too, but a reader can tell that no secret was there.
+SECRET_STAND_IN = "[REDACTED-SECRET: placeholder value]"
+
+
+def withheld_value(name: str, value):
+    """What replaces `value` of the secret-named field `name`. None and "" hold no secret and
+    stay; a placeholder ("hidden", "****") becomes SECRET_STAND_IN."""
+    if value is None or value == "" or value in (SECRET_VALUE_PLACEHOLDER, SECRET_STAND_IN):
+        return value
+    if isinstance(value, bool) or (isinstance(value, str) and is_placeholder(name, value)
+                                   and value not in ("<REDACTED>", REDACTED_PLACEHOLDER)):
+        return SECRET_STAND_IN
+    return SECRET_VALUE_PLACEHOLDER
 
 
 def _is_secret_field_name(name: str) -> bool:
@@ -314,7 +349,7 @@ def _redact_json_value(value):
     sees the field existed."""
     if isinstance(value, dict):
         return {
-            k: (SECRET_VALUE_PLACEHOLDER if _is_secret_field_name(str(k)) else _redact_json_value(v))
+            k: (withheld_value(str(k), v) if _is_secret_field_name(str(k)) else _redact_json_value(v))
             for k, v in value.items()
         }
     if isinstance(value, list):
@@ -346,7 +381,8 @@ def _redact_kv_line(line: str) -> str:
         for seg in segments:
             if "=" in seg:
                 k, _, v = seg.partition("=")
-                out.append(f"{k}={SECRET_VALUE_PLACEHOLDER}" if _is_secret_field_name(unquote_plus(k.strip())) else seg)
+                name = unquote_plus(k.strip())
+                out.append(f"{k}={withheld_value(name, unquote_plus(v))}" if _is_secret_field_name(name) else seg)
             else:
                 out.append(seg)
         return "&".join(out)
@@ -356,7 +392,35 @@ def _redact_kv_line(line: str) -> str:
         return line
     key, sep = m.group("key"), m.group("sep")
     pad = " " if sep == ":" else ""
-    return f"{key}{sep}{pad}{SECRET_VALUE_PLACEHOLDER}"
+    if not m.group("value").strip():
+        return line
+    return f"{key}{sep}{pad}{withheld_value(key.strip(), m.group('value').strip())}"
+
+
+# One part of a multipart/form-data body: its boundary line, headers and content.
+_MULTIPART_PART_RE = re.compile(
+    r"^(?P<boundary>--[^\r\n]+)(?P<head>\r?\n(?:[^\r\n]+\r?\n)+)(?P<gap>\r?\n)"
+    r"(?P<value>.*?)(?=\r?\n(?P=boundary)|\Z)", re.MULTILINE | re.DOTALL)
+_MULTIPART_NAME_RE = re.compile(
+    r"^content-disposition:\s*form-data\b[^\r\n]*?;\s*name=(?:\"([^\"\r\n]*)\"|([^;\s]+))",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def _redact_multipart(body: str) -> str:
+    """Withhold the content of every multipart/form-data part with a secret name."""
+    if "form-data" not in body.lower():
+        return body
+
+    def part(match):
+        named = _MULTIPART_NAME_RE.search(match["head"])
+        name = (named[1] if named[1] is not None else named[2]) if named else ""
+        if not _is_secret_field_name(name) and not is_secret_header_name(name):
+            return match[0]
+        # Already withheld: what follows belongs to the text around a cut-off body.
+        if match["value"].startswith((SECRET_VALUE_PLACEHOLDER, SECRET_STAND_IN)):
+            return match[0]
+        return match["boundary"] + match["head"] + match["gap"] + withheld_value(name, match["value"])
+    return _MULTIPART_PART_RE.sub(part, body)
 
 
 def redact_secrets_in_body(body):
@@ -373,6 +437,7 @@ def redact_secrets_in_body(body):
         (whitespace, key order, number representation) is never altered
         when there is nothing to redact. Only when something WAS redacted
         is a fresh `json.dumps` of the result returned.
+      - a multipart/form-data body -- the content of each secret-named part.
       - anything else -- a conservative, line-by-line "key=value" /
         "key: value" fallback (see _redact_kv_line) that only ever
         touches a line matching that exact shape with a secret-shaped
@@ -401,7 +466,7 @@ def redact_secrets_in_body(body):
             if redacted == parsed:
                 return body
             return json.dumps(redacted)
-    return "\n".join(_redact_kv_line(line) for line in body.split("\n"))
+    return "\n".join(_redact_kv_line(line) for line in _redact_multipart(body).split("\n"))
 
 
 _TEXT_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -412,7 +477,14 @@ _QUOTED_SECRET_RE = re.compile(
 _INLINE_SECRET_RE = re.compile(
     rf"(?i)(\b(?:{_SECRET_TEXT_KEYS})\s*=\s*)(\[REDACTED-SECRET\]|[^\s&;,\"'\]}}]+)")
 _HEADER_LINE_RE = re.compile(
-    r"(?im)^(\s*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*)(.*)$")
+    r"(?m)^([ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*:[^\S\r\n]*)([^\r\n]*)")
+
+
+def _redact_header_line(match) -> str:
+    if (not is_secret_header_name(match[2]) or not match[3] or _safe_redacted_header(match[3])
+            or match[3] == SECRET_STAND_IN):
+        return match[0]
+    return match[1] + SECRET_VALUE_PLACEHOLDER
 
 
 def _safe_redacted_header(value):
@@ -465,12 +537,13 @@ def sanitize_text(text, *, known_values=()):
     for start, end, clean in reversed(replacements):
         result = result[:start] + clean + result[end:]
     result = _TEXT_URL_RE.sub(lambda match: redact_secrets_in_url(match.group()), result)
-    result = _QUOTED_SECRET_RE.sub(lambda match: match[1] + match[2] + SECRET_VALUE_PLACEHOLDER + match[4], result)
+    result = _QUOTED_SECRET_RE.sub(
+        lambda match: match[0] if match[3] in ("", SECRET_STAND_IN)
+        else match[1] + match[2] + SECRET_VALUE_PLACEHOLDER + match[4], result)
     result = _INLINE_SECRET_RE.sub(lambda match: match[0] if match[2] == "<REDACTED>"
                                   else match[1] + SECRET_VALUE_PLACEHOLDER, result)
     # Idempotence retains the restricted JWT metadata already emitted above.
-    result = _HEADER_LINE_RE.sub(lambda match: match[0] if _safe_redacted_header(match[2])
-                                 else match[1] + SECRET_VALUE_PLACEHOLDER, result)
+    result = _HEADER_LINE_RE.sub(_redact_header_line, result)
     for value in known_values:
         if isinstance(value, str) and value:
             result = result.replace(value, SECRET_VALUE_PLACEHOLDER)
@@ -494,7 +567,8 @@ def sanitize_data(value, *, known_values=(), _keep_metrics=True):
     """Return a sanitized structural copy; never mutate authoritative input."""
     if isinstance(value, dict):
         return {key: (child if _keep_metrics and _is_metric_value(key, child)
-                      else SECRET_VALUE_PLACEHOLDER) if _is_secret_field_name(str(key))
+                      else withheld_value(str(key), child))
+                if _is_secret_field_name(str(key)) or ("-" in str(key) and is_secret_header_name(str(key)))
                 else sanitize_data(child, known_values=known_values, _keep_metrics=_keep_metrics)
                 for key, child in value.items()}
     if isinstance(value, (list, tuple)):

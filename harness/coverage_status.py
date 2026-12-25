@@ -56,13 +56,16 @@ def leg_of(result: Any, *, method: str = "", parameter: str = "", location: str 
             "summary": str(getattr(result, "summary", "") or "")[:_DETAIL_LIMIT]}
 
 
-def _legs(row: RunRow) -> list[dict]:
+def _named(row: RunRow) -> list[dict]:
     try:
         stored = json.loads(row.legs_json or "[]")
     except ValueError:
-        stored = []
-    legs = [leg for leg in stored if isinstance(leg, dict)] if isinstance(stored, list) else []
-    return legs or [{"status": row.status, "summary": row.summary}]
+        return []
+    return [leg for leg in stored if isinstance(leg, dict)] if isinstance(stored, list) else []
+
+
+def _legs(row: RunRow) -> list[dict]:
+    return _named(row) or [{"status": row.status, "summary": row.summary}]
 
 
 def _why_not_clean(leg: dict) -> str:
@@ -87,9 +90,13 @@ def summarize(rows: list[RunRow]) -> dict | None:
     """The {status, reason, evidence, tested, not_tested} cell of a category with no
     confirmed or supported run; None when no row says anything. `rows` newest run first."""
     newest: dict[tuple, tuple[RunRow, dict]] = {}
+    seen: set[str] = set()
     for row in rows:
-        if row.run_id is None:
+        # A run that names no input is about the whole plan: any newer run of it replaces it.
+        if row.run_id is None or (row.plan_id in seen and not _named(row)):
             continue
+        if row.status != "skipped":
+            seen.add(row.plan_id)
         for leg in _legs(row):
             key = (row.plan_id, leg.get("location") or "", leg.get("parameter") or "",
                    leg.get("principal_id") or "")

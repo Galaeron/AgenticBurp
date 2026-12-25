@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from harness import plan_dispatch, planner, report_generator, run_handoff, store
 from harness.control_outcome import CONTROL_FAILED, CONTROL_HELD, PARTIAL_COVERAGE
@@ -168,6 +171,20 @@ class LedgerTests(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(_cell()["status"], "partly_tested")
+
+
+    def test_a_database_of_the_version_before_gains_the_table_and_keeps_its_runs(self):
+        _confirm("not_confirmed", CONTROL_HELD)
+        conn = sqlite3.connect(store._DB_PATH)
+        conn.execute("DROP TABLE validation_run_legs")
+        conn.execute("DELETE FROM schema_version WHERE version >= 6")
+        conn.commit()
+        conn.close()
+        older = Path(shutil.copy(store._DB_PATH, Path(store._DB_PATH).with_name("older.db")))
+        with mock.patch.object(store, "_DB_PATH", older):       # a file this process never set up
+            self.assertEqual(_cell()["status"], "partly_tested")
+            _confirm("not_confirmed", CONTROL_HELD)
+            self.assertEqual(_cell()["status"], "tested_clean")
 
 
 class ControlledNegativeOrderTests(unittest.TestCase):
