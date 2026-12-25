@@ -16,7 +16,7 @@ from unittest import mock
 
 from harness import plan_dispatch, planner, report_generator, run_handoff, store
 from harness.control_outcome import CONTROL_FAILED, CONTROL_HELD, PARTIAL_COVERAGE
-from harness.models import AgentReport, Finding, HttpExchange, TestPlan, ValidationReport
+from harness.models import AgentReport, Finding, HttpExchange, TestPlan, ValidationReport, ValidationSubmission
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.testing_fixtures.fake_store import module_temp_store, temp_store
@@ -113,6 +113,17 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(_cell()["status"], "tested_clean")
         _confirm("skipped")
         self.assertEqual(_cell()["status"], "tested_clean")
+
+    def test_a_newer_skip_that_names_no_input_does_not_replace_an_older_unnamed_error(self):
+        store.persist_test_plans(HttpExchange(url=BASE + "/a", method="GET"), [TestPlan(
+            id="p1", capability="sql_injection_validation", finding_class="sqli", category="sqli",
+            source_exchange_url=BASE + "/a", source_exchange_hash="h")])
+        for status, expected in (("error", "blocked"), ("skipped", "blocked"), ("inconclusive", "not_tested")):
+            ok, why = store.persist_validation_submission(ValidationSubmission(
+                plan_id="p1", status=status, summary=status, executor="burp:sql_injection_validation",
+                source_exchange_hash="h"))
+            self.assertTrue(ok, why)
+            self.assertEqual(_cell()["status"], expected, status)     # the last one is a real, newer result
 
     def test_one_error_does_not_hide_a_clean_run_of_another_endpoint_or_parameter(self):
         for other in ({"path": "/b?id=1"}, {"parameter": "sort"}):

@@ -61,7 +61,7 @@ Python 3.14.6 with `harness/requirements.lock`, Playwright 1.63.0, Linux, a clea
 The two: `test_clean_twin_flows` (voucher, known) and `test_write_integrity_update`
 (`test_checked_put_stays_not_confirmed_through_the_caller`), which fails the same way at `44a35cec` and is fixed on the integration branch.
 After that run the multipart redaction became one forward pass; its touched modules were run on their own.
-`ruff`, `mypy`, the import rules and the API contract check pass. 68 deliberate breaks, one at a time: each failed a test.
+`ruff`, `mypy`, the import rules and the API contract check pass. 69 deliberate breaks, one at a time: each failed a test.
 
 ## Not tested
 A live target, a real model, the Burp jar, Windows.
