@@ -38,7 +38,8 @@ def _config(host: str, *, feature_crawl: bool = False,
     config = yaml.safe_load((ROOT / "harness" / "config.yaml").read_text(encoding="utf-8")) or {}
     local_path = ROOT / "harness" / "config.local.yaml"
     if local_path.exists():
-        _merge(config, yaml.safe_load(local_path.read_text(encoding="utf-8")) or {})
+        from harness import config_yaml
+        _merge(config, config_yaml.load(local_path.read_text(encoding="utf-8")) or {})
     config.setdefault("server", {})["allowed_hosts"] = [host] + list(extra_allowed_hosts or [])
     config.setdefault("validators", {})["active_enabled"] = True
     config["validators"]["allow_mutating_replay"] = True

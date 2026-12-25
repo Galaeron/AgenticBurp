@@ -10,7 +10,10 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
+
+import httpx
 
 from harness import ollama_client_errors
 from harness import rate_limiter
@@ -229,7 +232,8 @@ def _number(value) -> bool:
 
 def serves_locally(base_url: str) -> bool:
     """Whether the model server at `base_url` is on this machine: a loopback address,
-    `localhost` or `*.localhost` (RFC 6761). Any other name is not looked up and counts
+    0.0.0.0 or :: (a connect to either reaches this machine), `localhost` or
+    `*.localhost` (RFC 6761). Any other name is not looked up and counts
     as remote."""
     try:
         host = (urlsplit(str(base_url or "")).hostname or "").lower().rstrip(".")
@@ -238,9 +242,23 @@ def serves_locally(base_url: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    return address.is_loopback or address.is_unspecified
+
+
+def model_client_options(base_url: str) -> dict[str, Any]:
+    """The httpx client arguments every client of a model server must be built with:
+    `httpx.AsyncClient(timeout=..., **model_client_options(base_url))`.
+
+    For a server on this machine (serves_locally) the client takes no proxy from the
+    environment: HTTP_PROXY / HTTPS_PROXY / ALL_PROXY would otherwise carry the prompt,
+    captured traffic included, to the proxy. SSL_CERT_FILE still applies to it (the
+    transport reads it). A remote server keeps the environment's proxies."""
+    if not serves_locally(base_url):
+        return {}
+    return {"trust_env": False, "transport": httpx.AsyncHTTPTransport()}
 
 
 def parse_rate_limit(section) -> rate_limiter.RateLimitConfig | None:

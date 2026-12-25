@@ -23,9 +23,10 @@ log = logging.getLogger("harness.agent_manager")
 
 def _agent_entry(name: str, values: dict) -> "AgentSection":
     """The typed agents.<name> entry for `values` (enabled/model/temperature),
-    parsed strictly: an unknown key or a wrong type raises ConfigError."""
+    parsed strictly: an unknown key or a wrong type raises ConfigError. `name` may be
+    an agent registered at run time, which the config file could not name."""
     from harness import config_model
-    return config_model.build_config({"agents": {name: dict(values)}}).typed.agents[name]
+    return config_model.section_types_only("agents", {name: dict(values)})[name]
 
 
 class AgentManager:

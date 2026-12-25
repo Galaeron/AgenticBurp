@@ -661,6 +661,8 @@ def main(argv=None) -> int:
     import argparse
     import json
     import yaml
+
+    from harness import config_yaml
     ap = argparse.ArgumentParser(description="Run the architecture ablation over a captured "
                                  "corpus with a real model; analysis is forced passive.")
     ap.add_argument("--corpus", required=True, help="capture JSON (capture_exchanges.py output)")
@@ -688,7 +690,7 @@ def main(argv=None) -> int:
         return 2
     harness_dir = Path(__file__).resolve().parents[1] / "harness"
     base = yaml.safe_load((harness_dir / "config.yaml").read_text(encoding="utf-8")) or {}
-    overlay = yaml.safe_load(Path(args.overlay).read_text(encoding="utf-8")) if args.overlay else {}
+    overlay = config_yaml.load(Path(args.overlay).read_text(encoding="utf-8")) if args.overlay else {}
     cfg = passive_config(base, overlay, corpus)
     problems = passive_problems(cfg)
     if problems:
