@@ -59,10 +59,10 @@ class SessionCheckTests(unittest.TestCase):
     def setUp(self):
         self.app = App(self)
 
-    def _retest(self, *, method="GET", headers=None, probe=None, url="/orders/7", seen="order 7"):
+    def _retest(self, *, method="GET", headers=None, probe=None, url="/orders/7", seen="order 7", capture="cap"):
         captured = HttpExchange(url=self.app.base + url, method=method, request_body="a=1" if method == "POST" else "",
                                 request_headers={"Cookie": "sid=old"} if headers is None else headers,
-                                response_status=200, response_body=seen, capture_id="cap")
+                                response_status=200, response_body=seen, capture_id=capture)
         recorded = store.record_observation(captured)
         member = {"url": captured.url, "method": method, "vulnerability_class": "idor", "severity": "high", "confidence": 0.9,
                   "summary": "s", "evidence": "e", "suggested_test": "", "basis": "derived", "confirmed": True,
@@ -110,6 +110,23 @@ class SessionCheckTests(unittest.TestCase):
         self.assertEqual(self.app.received, [("GET", "/orders/7"), ("POST", "/orders/7")])
         # What a GET shows says little about the write; the issue is still confirmed by it.
         self.assertEqual((out["outcome"], out["session_check"]), (issue_retest.STILL_PRESENT, "unclear"))
+
+    def test_an_address_that_acts_when_read_is_not_requested_for_the_check(self):
+        for method, url in (("POST", "/orders/7/delete"), ("POST", "/orders/approve"), ("GET", "/logout"),
+                            ("GET", "/orders/7/cancel"), ("POST", "/api?action=delete&id=7")):
+            with self.subTest(method=method, url=url):
+                self.app.vulnerable = True
+                out = self._retest(method=method, url=url, capture=f"cap {method} {url}")
+                self.assertEqual(self.app.received, [(method, url)])   # the validator's own, no other
+                self.assertEqual((out["outcome"], out["session_check"], out["session_check_requests"]),
+                                 (issue_retest.STILL_PRESENT, "unclear", 0))
+                self.app.vulnerable = False
+                out = self._retest(method=method, url=url, capture=f"cap {method} {url}")
+                self.assertEqual(out["outcome"], issue_retest.COULD_NOT_TEST)
+                self.assertIn("may change something", out["reason"])
+                # A named probe page is still read.
+                self._retest(method=method, url=url, capture=f"cap {method} {url}", probe={"path": "/me"})
+                self.assertEqual(self.app.received, [("GET", "/me"), (method, url)])
 
     def test_an_issue_that_needed_no_session_gets_no_check(self):
         out = self._retest(headers={})

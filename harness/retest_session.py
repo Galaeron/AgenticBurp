@@ -10,6 +10,9 @@ the recorded request's own address (a recorded write is never repeated for this)
   unclear   anything else. A 403 on the recorded address may be the very defence the retest
             looks for, and an answer to a GET says little about a recorded write, so a
             verdict that rests on a refusal needs a session_probe then.
+
+An address that looks as if reading it changes something (/orders/7/delete, /logout) is not
+requested for this: the check says `unclear` and sends nothing.
 """
 from __future__ import annotations
 
@@ -66,6 +69,7 @@ def _judge(status, headers, body: str, url: str, *, expected: tuple[int, ...] | 
 async def check(run_context, exchange, session_ref: str | None) -> SessionCheck:
     """Send the one request and judge its answer. `exchange` is the recorded request with
     its live values."""
+    from harness.destructive_urls import state_change
     from harness.run_context import ScopePolicy, TypedRequest
     from harness.run_context_send import _HEALTH_CAPABILITY   # its answers feed no session bookkeeping: no second request
     probe = run_context.transport_settings().session_probe
@@ -76,6 +80,11 @@ async def check(run_context, exchange, session_ref: str | None) -> SessionCheck:
         method = (probe.method or "GET").upper()
         url = (ScopePolicy.origin_of(exchange.url) or "") + probe.path
     else:
+        # A GET of a recorded write's address is the harness's own idea: every verb in it counts.
+        found = state_change(url, guessed=(exchange.method or "GET").upper() not in ("GET", "HEAD"))
+        if found is not None:
+            return SessionCheck(UNCLEAR, f"{urlsplit(url).path or '/'} was not requested to find out: "
+                                         f"reading it may change something ({found.word})")
         headers = {k: v for k, v in exchange.request_headers.items() if k.lower() != "content-type"}
     before = run_context.budget.used
     out = await run_context.target_transport().execute(

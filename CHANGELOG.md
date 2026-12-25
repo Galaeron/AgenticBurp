@@ -42,6 +42,28 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   random-looking strings of 20 or more characters are masked (`ollama.mask_unlabelled_secrets`, on), as are more token
   headers and multipart passwords. Personal data is still sent, and a secret shaped like a record id can pass.
 - A request or a model's proposal that repeats a masked value (`[REDACTED-...]`) is refused instead of sent.
+- A run whose model review did not take place, or only partly, ends as `error` or `incomplete` with counts and the reason,
+  not as `done`. One that only a limit you set stopped ends `done`, in amber, and names the setting.
+- A retest checks its session first and never calls an issue fixed on a session that ended. For a fixed access-control
+  issue or a recorded write to read "fixed", set `transport.session_probe.path`.
+- Retests and other replays of stored captures use a session's live credentials, or answer "not tested" and name the field.
+- The server keeps answering while a run with a large result ends and while that result is polled.
+- The page shows a lost connection and the time of the last answer, and keeps what you opened across refreshes. New run
+  accepts `host:port` and bracketed IPv6 scope entries and says why a target is refused.
+- Burp: every send is checked against the target scope; the analysis timeout is 1800 s everywhere; a header probe that is
+  not on the request is "not tested".
+- A finding called "authentication bypass" now belongs to the class `auth`.
+
+### Benchmarks
+
+- A run in which a model call failed, or none was made, is not eligible and says why; failed answers are never scored.
+- On clean pages findings of unknown classes count as false positives (`n_unmapped`), and both scorers read classes with
+  the product's table. Precision is lower than, and not comparable with, earlier scores.
+- Two models are compared case by case with an exact test and a 95 % interval (`evaluation/paired_comparison.py`); equal
+  models get a verdict at most 4 % of the time, before 43 to 49 %.
+- Runs use `config.local.yaml` as a normal run does, with target traffic off, and record the model's digest and token
+  counts, or `unknown`. LIMITATIONS says what the recorded recall was measured on.
+- Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`, which only recomputed past runs.
 
 ### Hosted models, and fewer false "confirmed" results
 

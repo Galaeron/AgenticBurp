@@ -448,7 +448,8 @@ first checks that the session still works (`session_check` and `session_check_re
 answer): a refused session or a login page gives "could not test: the session no longer works".
 Set `transport.session_probe.path` to a page only a logged-in user gets. Without it the recorded
 address itself is read, and a 403 there, or a recorded write, cannot tell a fixed issue from an
-ended session: the answer is then "could not test" too.
+ended session: the answer is then "could not test" too. An address that acts when read (a delete
+or logout link) is never requested for this check.
 
 The Burp extension waits up to 1800 s for one analysis (raised from 600 s so a
 slow serial dispatch does not time out mid-run); change it in the panel's "Analysis
