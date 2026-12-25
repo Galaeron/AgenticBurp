@@ -29,7 +29,8 @@ public class HarnessPanel extends JPanel {
     private final JTextField baseUrlField = new JTextField("http://localhost:8787", 24);
     private final JPasswordField bearerTokenField = new JPasswordField(18);
     private Runnable tokenClearHandler = () -> {};
-    private final JTextField analysisTimeoutField = new JTextField("600", 5);
+    private static final String DEFAULT_TIMEOUT = Integer.toString(HarnessClient.DEFAULT_ANALYSIS_TIMEOUT_SECONDS);
+    private final JTextField analysisTimeoutField = new JTextField(DEFAULT_TIMEOUT, 5);
     private final JTextArea validationResultArea = new JTextArea();
     private final JLabel statusLabel = new JLabel("Not connected");
     private final JCheckBox rediscoveryCheckbox = new JCheckBox("Attempt rediscovery of known vulnerabilities");
@@ -286,7 +287,7 @@ public class HarnessPanel extends JPanel {
         }
     }
 
-    /** Parses the analysis-timeout field; falls back to 600s (and
+    /** Parses the analysis-timeout field; falls back to the client's default (and
      * resets the field to show that) on anything unparseable rather
      * than silently using a stale or nonsensical value. */
     public int getAnalysisTimeoutSeconds() {
@@ -296,8 +297,8 @@ public class HarnessPanel extends JPanel {
         } catch (NumberFormatException ignored) {
             // fall through to default below
         }
-        analysisTimeoutField.setText("600");
-        return 600;
+        analysisTimeoutField.setText(DEFAULT_TIMEOUT);
+        return HarnessClient.DEFAULT_ANALYSIS_TIMEOUT_SECONDS;
     }
 
     public boolean getAttemptRediscovery() {

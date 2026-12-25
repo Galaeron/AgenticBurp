@@ -64,7 +64,9 @@ public class HarnessClient {
     // raise concurrency.max_parallel_agents on capable hardware to cut this
     // wall-clock time (see harness/config.yaml and docs/USER_MANUAL.md).
     // Runtime-adjustable via setAnalysisTimeoutSeconds (no rebuild needed).
-    private volatile int analysisTimeoutSeconds = 1800;
+    /** The one default; the panel's field starts with it. */
+    public static final int DEFAULT_ANALYSIS_TIMEOUT_SECONDS = 1800;
+    private volatile int analysisTimeoutSeconds = DEFAULT_ANALYSIS_TIMEOUT_SECONDS;
     private volatile String bearerToken;
 
     public HarnessClient(String baseUrl, int timeoutSeconds) {
