@@ -234,10 +234,11 @@ def public_client_shown(url: str, captured) -> str:
 
 
 def _as_observations(tests: list[OAuthTestResult], public: str) -> list[OAuthTestResult]:
-    """This leg's reading of the shared passive checks: a missing PKCE is a gap only
-    for a client shown to be public, otherwise an observation."""
+    """This leg's reading of the shared passive checks. A missing or short `state` is an
+    observation: PKCE or an OIDC nonce may bind the flow. A missing PKCE is a gap only for
+    a client shown to be public."""
     for t in tests:
-        if t.vulnerable and t.test_name == "PKCE" and not public:
+        if t.vulnerable and (t.test_name == "State Parameter" or (t.test_name == "PKCE" and not public)):
             t.vulnerable = False
             t.observation = True
         elif t.vulnerable and t.test_name == "PKCE":
@@ -335,7 +336,9 @@ class OAuthValidator(Validator):
                 return ValidationResult(
                     validator=self.get_name(), status="inconclusive" if failed else "not_confirmed",
                     finding_class=finding.vulnerability_class, confidence=0.3,
-                    summary=f"OBSERVATION (not confirmed): {notes}",
+                    summary=f"OBSERVATION (not confirmed): {notes}"
+                            + (f" The rest is incomplete ({'; '.join(t.failure for t in failed)}); not a negative "
+                               f"result." if failed else ""),
                     evidence=notes, control_outcome="inconclusive",
                     manual_verification="Check whether the client is public (it exchanges the code without a "
                                         "secret) and whether PKCE or an OIDC nonce binds the flow.",

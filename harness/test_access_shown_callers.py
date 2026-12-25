@@ -170,6 +170,74 @@ class ObjectAccessTests(_CallerCase):
                     (self.assert_confirmed if vulnerable else self.assert_not_confirmed)(resp, "cross_identity")
 
 
+class AbsentObjectControlTests(_CallerCase):
+    """The extra read of an object that does not exist, against a plain application."""
+    ORDER = "Order 7 for alice, 12 Orchard Lane, lamp and desk, total 912.40"
+
+    def run_case(self, absent, *, order=ORDER, settings=None):
+        """alice and bob both get `order` for /orders/7; `absent` is the answer (or the
+        exception) for any other order."""
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+
+        def handler(method, path, headers, body):
+            if not headers.get("authorization"):
+                return 401, {}, "Please log in"
+            if path == "/orders/7":
+                return 200, {}, order
+            if absent is None:
+                raise ConnectionError("dropped")
+            return absent[0], {}, absent[1]
+        app = LoopbackApp(handler)
+        app.server.handle_error = lambda *a: None
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        resp = self.analyze(app, "/orders/7", "idor", owner="alice",
+                            identities=(("bob", "bob-token", "user"),))
+        return resp, app
+
+    def test_a_page_that_ignores_the_id_does_not_confirm(self):
+        shell = "<html><head><title>Shop</title></head><body><div id='root'></div></body></html>"
+        resp, _app = self.run_case((200, shell), order=shell)
+        said = self.assert_not_confirmed(resp, "cross_identity")
+        self.assertNotIn("control_held", [s[1] for s in said])
+
+    def test_a_real_crossing_confirms_whatever_an_absent_object_answers(self):
+        for absent in ((404, "Not Found"), (403, "Forbidden"), (200, "Order not found"),
+                       (200, '{"success": false}'), (302, ""), (500, "Internal error")):
+            with self.subTest(absent=absent):
+                resp, _app = self.run_case(absent)
+                self.assert_confirmed(resp, "cross_identity")
+
+    def test_an_unanswered_control_is_inconclusive(self):
+        for absent in (None, (429, "Too many requests"), (503, "Unavailable")):
+            with self.subTest(absent=absent):
+                resp, _app = self.run_case(absent)
+                said = self.assert_not_confirmed(resp, "cross_identity")
+                self.assertNotIn("control_held", [s[1] for s in said])
+                self.assertIn("INCONCLUSIVE", said[0][2])
+
+    def test_the_control_spends_the_run_budget_and_its_refusal_is_inconclusive(self):
+        from harness.run_context import RunContext
+        for allowed, confirmed in ((2, False), (4, True)):
+            with self.subTest(allowed=allowed):
+                runs = []
+                real = RunContext.create
+
+                def create(*a, _n=allowed, **kw):
+                    runs.append(real(*a, **{**kw, "max_requests": _n}))
+                    return runs[-1]
+                with patch.object(RunContext, "create", side_effect=create):
+                    resp, app = self.run_case((404, "Not Found"))
+                self.assertEqual(sum(r.budget.used for r in runs), len(app.sent))
+                if confirmed:
+                    self.assert_confirmed(resp, "cross_identity")
+                    self.assertEqual(len([p for _m, p, _b in app.sent if p != "/orders/7"]), 1)
+                else:
+                    said = self.assert_not_confirmed(resp, "cross_identity")
+                    self.assertNotIn("control_held", [s[1] for s in said])
+                    self.assertIn("INCONCLUSIVE", said[0][2])
+
+
 class StatusRefusalTests(_CallerCase):
     def test_two_readers_refused_with_403_are_not_a_crossing(self):
         from harness.testing_fixtures.loopback_app import LoopbackApp
@@ -322,6 +390,16 @@ class OAuthPkceTests(_CallerCase):
             with self.subTest(label):
                 said = self.assert_not_confirmed(self.run_case(exchanges), "oauth_validator")
                 self.assertIn("PKCE", said[0][2])
+
+    def test_a_missing_or_short_state_is_an_observation(self):
+        for state in ("", "&state=abc"):
+            with self.subTest(state=state):
+                app = self.app()
+                path = self.PATH.replace("&state=abcdefgh1234", state) + "&code_challenge=x"
+                said = self.assert_not_confirmed(
+                    self.analyze(app, path, "oauth", token="", keep=("oauth",)), "oauth_validator")
+                self.assertTrue(said[0][2].startswith("OBSERVATION"), said)
+                self.assertIn("State Parameter", said[0][2])
 
     def test_missing_pkce_on_a_public_client_confirms(self):
         self.assert_confirmed(self.run_case([{"request_body": self.CODE}]), "oauth_validator")
