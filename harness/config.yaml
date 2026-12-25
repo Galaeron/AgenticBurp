@@ -1302,6 +1302,14 @@ validators:
   graphql:
     enabled: true
     timeout: 10.0
+    # OFF by default: more requests. When introspection is refused, ask for misspelt field
+    # names, read the real ones in the server's "Did you mean ..." error texts, and ask the
+    # same credential-field question with them. Read-only queries, never a mutation. Only a
+    # returned credential value confirms; recovered names alone are an observation.
+    suggestions: false
+    # Sends of that step per check (hard cap 60). POSTs also count toward
+    # mutating_ceiling_by_check.graphql, so a POST-only server needs that entry raised too.
+    max_suggestion_sends: 30
   # Rate-limit / lockout leg (V4): replays the captured auth request min_attempts
   # times via authorize_burst and confirms "no rate limiting" only if all reach
   # the server un-throttled. Needs validators.max_burst_size >= min_attempts to

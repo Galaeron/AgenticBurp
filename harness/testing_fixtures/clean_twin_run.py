@@ -111,6 +111,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators.update(active_enabled=True, allow_mutating_replay=True, max_burst_size=20,
                           mutating_ceiling_by_check={name: 20 for name in _WRITES})
         validators["write_integrity"]["restore_routes"] = [r for p in known for r in p.restore]
+        validators["graphql"]["suggestions"] = True
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):

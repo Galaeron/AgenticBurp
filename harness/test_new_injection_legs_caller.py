@@ -23,8 +23,9 @@ from harness.validators.access_bypass_validator import names_request_spelling_by
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_access_bypass import ADMIN, REPORT, USER, clean
-from harness.test_graphql_validator import SCHEMA
+from harness.test_graphql_validator import HASH, SCHEMA
 from harness.test_inband_injection import handler as query_handler
+from harness.testing_fixtures import graphql_server
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.validators.base import ValidationResult
 from harness.validators.graphql_validator import names_graphql
@@ -235,6 +236,78 @@ class DispatchTests(unittest.TestCase):
         # Everyone reads it, or nobody does: there is no refusal to compare with.
         for access in ({"user": 200, "admin": 200}, {"user": 403, "admin": 403}):
             self.assertEqual({}, self.engage("/admin/report", roles=roles, access=access))
+
+
+class GraphqlSuggestionEngagementTests(unittest.TestCase):
+    """The engagement with validators.graphql.suggestions on, storing what it proves: the server
+    refuses introspection, a model claims introspection, and the request's shape brings the leg."""
+    setUp = DispatchTests.setUp
+
+    def engage(self, stored, *, on=True):
+        fields = {"Query": {"users": ("User", [{}])}, "User": {"name": "ann", "passwordHash": stored}}
+
+        def serve(method, raw, headers, body):
+            parts = urlsplit(raw)
+            if parts.path != "/graphql":
+                return 404, {}, "not found"
+            return 200, {"Content-Type": "application/json"}, json.dumps(
+                graphql_server.answer(parse_qs(parts.query).get("query", ["{__typename}"])[0], fields))
+        cfg = config()
+        cfg["validators"]["graphql"]["suggestions"] = on
+        orch = Orchestrator(cfg)
+        node = {"method": "GET", "path": "/graphql", "reachable_roles": ["anonymous"],
+                "template": {"method": "GET", "query": "query=%7B__typename%7D", "body": "",
+                             "content_type": "", "object_id": None}}
+
+        async def build(base_url, roles, **kwargs):
+            state = EngagementState(host="127.0.0.1")
+            state.ingest_role_crawl({"endpoints": [{
+                "method": "GET", "path": "/graphql", "by_role": {"anonymous": 200},
+                "reachable_roles": ["anonymous"], "object_scoped": False, "template": node["template"]}]})
+            return state, role_crawl.RoleCrawlResult(base_url=base_url)
+
+        async def investigate(*args, **kwargs):
+            exchange = worklist_investigator._seed_exchange(app.base + "/", node, {}, "1")
+            claimed = {"vulnerability_class": "GraphQL Introspection", "confidence": 0.6, "severity": "high",
+                       "summary": "model hypothesis", "evidence": "", "suggested_test": "", "basis": "agent"}
+            await kwargs["confirm_fn"](claimed, exchange)
+            found = [claimed] + await kwargs["precondition_fn"](node, exchange)
+            return [{"path": "/graphql", "method": "GET", "findings_detail": found,
+                     "confirmed": any(f.get("confirmed") for f in found)}]
+
+        async def go():
+            async with RunContext.create(allowed_hosts=["127.0.0.1"], config=orch.config,
+                                         gate_config={"active_enabled": True}) as run:
+                run.sessions.register("anonymous", "anonymous", {}, allowed_origins=[app.base], role="anonymous")
+                result = await orch.investigate_engagement(
+                    app.base + "/", [RoleSession("anonymous", {})], max_nodes=1, max_chain_rounds=0,
+                    discovery_max_probes=1, run_context=run)
+                return result, store.proofs_for_run(run.run_id)
+        with LoopbackApp(serve) as app, \
+                patch.object(engagement_builder, "build_engagement", new=build), \
+                patch.object(worklist_investigator, "investigate_worklist", new=investigate), \
+                patch("harness.browser_driver.default_driver", return_value=None):
+            result, proofs = asyncio.run(go())
+            rows = store.all_host_findings(app.base)
+        return result["outcomes"][0]["findings_detail"], rows, proofs
+
+    def test_a_proof_is_stored_once_under_its_own_class(self):
+        detail, rows, proofs = self.engage(HASH)
+        self.assertEqual({"GraphQL Introspection": False, "graphql": True},
+                         {f["vulnerability_class"]: bool(f.get("confirmed")) for f in detail})
+        self.assertEqual([("graphql", True, "high")],
+                         [(r["vulnerability_class"], r["confirmed"], r["severity"]) for r in rows])
+        self.assertEqual([("graphql", "confirmed", rows[0]["proof_id"])],
+                         [(p["validator"], p["verdict"], p["proof_id"]) for p in proofs])
+        self.assertTrue(store.stored_proof_artifacts_resolve(proofs[0]))
+        self.assertNotIn(HASH, json.dumps([detail, rows, proofs], default=str))
+
+    def test_an_empty_field_and_the_switch_off_store_nothing(self):
+        for stored, on in ((None, True), ("[REDACTED]", True), (HASH, False)):
+            with self.subTest(stored=stored, on=on):
+                detail, rows, proofs = self.engage(stored, on=on)
+                self.assertFalse([f for f in detail if f.get("confirmed")])
+                self.assertEqual(([], []), (rows, proofs))
 
 
 class RoutingTests(unittest.TestCase):

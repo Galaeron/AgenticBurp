@@ -602,6 +602,8 @@ class ValidatorsGraphqlAuthzSettings(BaseModel):
 class ValidatorsGraphqlSettings(BaseModel):
     enabled: bool
     timeout: int | float
+    suggestions: bool
+    max_suggestion_sends: int
 
 
 class ValidatorsHttpRequestSmugglingSettings(BaseModel):

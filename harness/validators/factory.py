@@ -184,8 +184,10 @@ SPECS: dict[str, _Spec] = {
         **_scoped(10.0)(s, f), "older_api_versions": setting(s, "older_api_versions", False) is True,
         "duplicate_parameters": setting(s, "duplicate_parameters", False) is True}),
     # GraphQL introspection and credential fields; a POST-only server needs
-    # allow_mutating_replay.
-    "graphql": (".graphql_validator:GraphqlValidator", _scoped(10.0)),
+    # allow_mutating_replay. `suggestions` (off): field names from "Did you mean" errors.
+    "graphql": (".graphql_validator:GraphqlValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
+        "suggestions": s.suggestions, "max_suggestion_sends": s.max_suggestion_sends}),
     "file_upload": (".file_upload_validator:FileUploadValidator", _scoped(15.0)),
     "client_trust": (".client_trust_validator:ClientTrustValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0), "encoding_parity": _parity(f)}),
