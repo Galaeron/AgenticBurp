@@ -294,7 +294,7 @@ class FreezeThenScoreTests(_Base):
         hard_a = report["A1"]["hard_failures"]
         # The scorer reads what the freeze computed; L8 it takes from the audit itself.
         self.assertEqual(hard_a["criteria"], dict(EXPECTED_CLEAN, L8="pass"))
-        self.assertEqual(hard_a["overall"], "unknown")   # L9 is not exported yet
+        self.assertEqual(hard_a["overall"], "pass")   # L9, which no export states, decides nothing
         self.assertEqual(report["B1"]["hard_failures"]["criteria"]["L3"], "fail")
         self.assertEqual(report["B1"]["hard_failures"]["overall"], "fail")
         return report

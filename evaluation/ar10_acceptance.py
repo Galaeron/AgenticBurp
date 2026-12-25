@@ -4,7 +4,8 @@ Each hard criterion the sealed scorer takes from acceptance.json (L1-L5, L7, L9,
 L10; L8 the scorer computes from the replay audit itself) is computed here from the
 run directory's own artifacts. Nothing is asserted: a criterion whose input is
 missing, or not exported at all, is written as "unknown" with the reason, and the
-scorer never counts unknown as a pass. An artifact that is present but violates the
+scorer never counts unknown as a pass. L9 is unknown for every run (see
+l9_seed_binding), so the scorer reports it and decides nothing by it. An artifact that is present but violates the
 criterion is "fail".
 
 Run-directory layout read (the part-B live run writes it):

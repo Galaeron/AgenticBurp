@@ -292,12 +292,21 @@ Leakage controls:
 
 Pre-registered before repeat 1:
 
-- B is **better** than A only if B's median primary metric exceeds A's, B's worst repeat is ≥ A's
-  median, and B has no hard part-B failure (L1–L5, L7–L10) in any repeat.
-- B is **worse** under the mirror condition.
-- Anything else is **no difference shown**. With n=3 per arm this is a screening result, not a
-  significance claim. Report every repeat's values, the range, and any disagreement among the
-  secondary metrics.
+- The rule is paired over the available mechanisms (`evaluation/paired_comparison.py`, since 2026-12-25;
+  it replaces a rule on three medians that gave a verdict in 43 to 49 % of simulated comparisons of two
+  equal models). Both arms have the same number of repeats, at least 3. A mechanism B verifies in more
+  repeats than A is a win, in fewer a loss.
+- B is **better** or **worse** when the exact two-sided sign test on wins and losses is at or below 4 %.
+  Two equal models reach that at most 4 % of the time. The report states the wins, losses and ties and a
+  95 % interval of (wins - losses) / mechanisms; it excludes 0 exactly when there is a verdict.
+- Otherwise **no difference shown**: a finished comparison, not a claim that the models are equal.
+- A hard part-B failure or an unknown hard criterion (L1-L5, L7, L8, L10) in any repeat of either arm
+  makes the comparison **not eligible**, with the reason. L9 is reported and decides nothing: no export
+  states the seed-capture binding, so it is unknown for every run.
+- With one repeat, a 25-point gain is shown four times in five from 31 mechanisms if B never loses one that A
+  verifies, from 47 if it loses 5 %, and from 75 in the worst case (independent outcomes). Repeats help only
+  where the outcome of a mechanism varies. A smaller mapping can only show larger gains.
+- Report every repeat's values, the range, and any disagreement among the secondary metrics.
 - A model change in a committed default is a separate owner decision after the result. Part C
   changes no config default.
 - No claim about Gemma or any model's causal role is made from any other evidence (per

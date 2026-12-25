@@ -100,7 +100,8 @@ _TESTING_DIR = Path(__file__).resolve().parent
 if str(_TESTING_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTING_DIR))
 
-from strict_score import EvidenceGradeHook, Predictions, classify_exact, score  # noqa: E402
+from class_table import prediction_key  # noqa: E402
+from strict_score import EvidenceGradeHook, Predictions, score  # noqa: E402
 
 # `evaluation_integrity` is a proper top-level package (has __init__.py) next
 # to `testing/` at the repo root, so this import works whenever the process
@@ -250,8 +251,8 @@ def build_evidence_grade_hook(
     for finding in findings:
         exchange_id = str(finding.get("exchange_id") or "")
         raw = finding.get("vulnerability_class") or ""
-        exact_class = classify_exact(raw)
-        if not exchange_id or exact_class is None:
+        exact_class = prediction_key(raw)   # what strict_score calls the hook with
+        if not exchange_id:
             continue
         tier = graded.get(finding["finding_id"], {}).get("tier", "unsupported")
         key = (exchange_id, exact_class, raw)

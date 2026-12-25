@@ -33,7 +33,8 @@ on a target the model has never seen?
 
 Measurement knobs (env vars, all default to the precision-measurement
 setting), injected into the config dict at RUNTIME -- never baked into
-harness/config.yaml, which stays at its committed safe defaults:
+harness/config.yaml, which stays at its committed safe defaults (the base is
+what a run loads, config.local.yaml included, with REPLAY_ONLY forced):
   HARNESS_FAIL_OPEN_MODE        curated | all           (default: curated)
   HARNESS_QUARANTINE_LEADS      1 | 0                   (default: 1)
   HARNESS_CROSS_IDENTITY_REJECT 1 | 0                   (default: 0)
@@ -57,7 +58,7 @@ import os
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -78,6 +79,9 @@ DEFAULT_EXCHANGES_PATH = BLIND_DIR / "blind_eval_exchanges.json"
 DEFAULT_STATE_DB = os.environ.get("BLIND_EVAL_STATE_DB", str(_TMP / "blind_eval_state.db"))
 DEFAULT_CACHE_DB = os.environ.get("BLIND_EVAL_CACHE_DB", str(_TMP / "blind_eval_cache.db"))
 DEFAULT_OUT_PATH = os.environ.get("BLIND_EVAL_OUT", str(_TMP / "blind_eval_results.json"))
+
+# What a report says for a value nothing recorded; never 0, never a guess.
+UNKNOWN = "unknown"
 
 # Ground-truth labels (case-insensitive) treated as negative controls for
 # the controls_clean metric -- an exchange whose own findings leave a
@@ -107,6 +111,21 @@ _VULN_LABELS = frozenset({"confirmed_vuln"})
 # Config / exchange loading -- pure functions, no side effects.
 # ---------------------------------------------------------------------------
 
+# What a benchmark forces off after loading the configuration: it replays captured
+# exchanges, so an operator's live-run switches must not make it send target traffic.
+REPLAY_ONLY = {"validators": {"active_enabled": False, "allow_mutating_replay": False},
+               "autonomous_discovery": {"enabled": False}}
+
+
+def load_run_config(config_path=None, local_path=None) -> dict:
+    """The configuration a run would use: config.yaml with config.local.yaml merged over
+    it, read by the harness's own strict loader, then REPLAY_ONLY. A model or context
+    window set only in config.local.yaml is therefore the one that is measured."""
+    from harness import config_model
+    config = copy.deepcopy(config_model.load_config(config_path, local_path).data)
+    return config_model.deep_merge(config, copy.deepcopy(REPLAY_ONLY))
+
+
 def build_eval_config(
     *,
     fail_open_mode: str = "curated",
@@ -114,17 +133,14 @@ def build_eval_config(
     cross_identity_reject: bool = False,
     base_config: dict | None = None,
 ) -> dict:
-    """Load harness/config.yaml (or start from `base_config`) and inject the
-    measurement overrides explicitly, so the exact mode used is provable
-    from the manifest rather than depending on config.local.yaml reaching
-    this runner. `base_config` is deep-copied before overrides are applied
+    """Load the run's configuration (load_run_config, or start from
+    `base_config`) and inject the measurement overrides explicitly, so the
+    exact mode used is provable from the manifest. `base_config` is deep-copied before overrides are applied
     -- callers (including repeated test/multi-run invocations) never share
     or mutate a common dict.
     """
     if base_config is None:
-        import yaml
-        with open(HARNESS_DIR / "config.yaml") as f:
-            base_config = yaml.safe_load(f)
+        base_config = load_run_config()
     config = copy.deepcopy(base_config)
     config.setdefault("coordinator", {})["fail_open_mode"] = fail_open_mode
     config.setdefault("reporting", {})["quarantine_unverified_leads"] = quarantine_leads
@@ -183,8 +199,86 @@ class ExchangeOutcome:
     findings: list[dict]
     validation_reports: list[dict]
     elapsed_seconds: float
-    tokens_spent: int
+    tokens_spent: Optional[int]   # None: not known (a call reported no usage)
     error: Optional[str]
+    # What the analysis said about its own model calls (AnalysisResponse).
+    degraded: bool = False
+    partial_inference: bool = False
+    agent_errors: list[str] = field(default_factory=list)
+    # The model calls of this exchange, from the orchestrator's own call ledger.
+    model_calls: Optional[int] = None
+    prompt_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
+    model_digests: dict[str, str] = field(default_factory=dict)   # model -> digest or "unknown"
+
+
+def _call_records(orch) -> Optional[list]:
+    """The orchestrator's ledger of model calls (every run's), None when it has none."""
+    ledger = getattr(getattr(orch, "effort_budget", None), "ledger", None)
+    records = getattr(ledger, "records", None)
+    return records if isinstance(records, list) else None
+
+
+def _usage_since(orch, start: Optional[int]) -> dict:
+    """Calls, tokens and models of the ledger rows added since `start`. A count is None
+    when one call did not report it: a partial sum would read as the whole."""
+    records = _call_records(orch)
+    if records is None or start is None:
+        return {}
+    rows = records[start:]
+
+    def total(name):
+        values = [getattr(r, name) for r in rows]
+        return None if None in values else sum(values)
+    prompt, completion = total("prompt_tokens"), total("completion_tokens")
+    return {"model_calls": len(rows), "prompt_tokens": prompt, "completion_tokens": completion,
+            "tokens_spent": None if None in (prompt, completion) else prompt + completion,
+            "model_digests": {str(r.model): UNKNOWN for r in rows if r.model}}
+
+
+async def read_model_digests(client, models) -> dict[str, str]:
+    """{model: digest} as the model server lists them (Ollama's GET /api/tags), "unknown"
+    for a model it does not list, another kind of server, or one that does not answer."""
+    out = {m: UNKNOWN for m in sorted(models)}
+    refusal = getattr(client, "contact_refusal", None)
+    if not out or refusal is None or refusal() or getattr(client, "api", None) == "openai":
+        return out
+    from harness import ollama_client
+    try:
+        async with ollama_client.httpx.AsyncClient(
+                timeout=10.0,
+                **ollama_client.model_client_options(client.base_url, client.access)) as http:
+            reply = await http.get(f"{client.base_url}/api/tags")
+        reply.raise_for_status()
+        listed = {row.get("name"): row.get("digest") for row in reply.json()["models"]}
+    except Exception:  # boundary: an unreadable listing leaves every digest "unknown"
+        return out
+    for m in out:
+        digest = listed.get(m) or (listed.get(f"{m}:latest") if ":" not in m else None)
+        if isinstance(digest, str) and digest:
+            out[m] = digest
+    return out
+
+
+def model_failure_reasons(outcomes) -> list[str]:
+    """Why these outcomes do not measure the model: one line per kind of model failure.
+    Findings of deterministic checks survive a dead model, so only the analysis's own
+    flags show it. Empty when every exchange got its model answers."""
+    def flag(o, name):
+        return getattr(o, name, None)
+    partial = [o for o in outcomes if flag(o, "partial_inference")]
+    dead = [o for o in outcomes if flag(o, "degraded") and not flag(o, "partial_inference")]
+    other = [o for o in outcomes if flag(o, "agent_errors")
+             and not flag(o, "degraded") and not flag(o, "partial_inference")]
+    reasons = []
+    for group, what in ((dead, "degraded: the model answered none of the agents, or a stage failed"),
+                        (partial, "partial inference: some agents got no usable model answer"),
+                        (other, "agent errors")):
+        if group:
+            errors = [e for o in group for e in (flag(o, "agent_errors") or [])]
+            first = f" (first error: {str(errors[0])[:200]})" if errors else ""
+            reasons.append(f"{len(group)} exchange(s) {what}{first}")
+    return reasons
 
 
 async def run_exchanges(
@@ -205,9 +299,10 @@ async def run_exchanges(
     them.
     """
     outcomes: list[ExchangeOutcome] = []
-    prev_tokens = 0
     for idx, e in enumerate(exchanges):
         ex = exchange_from_dict(e, idx)
+        records = _call_records(orch)
+        start = None if records is None else len(records)
         t0 = time.monotonic()
         try:
             r = await orch.analyze(ex, force_agents=force_agents)
@@ -216,24 +311,29 @@ async def run_exchanges(
             for f in findings:
                 f.setdefault("url", ex.url)
             vrs = [v.model_dump() for v in r.validation_reports]
-            spent = max(r.effort_spent_tokens - prev_tokens, 0)
-            prev_tokens = r.effort_spent_tokens
             outcome = ExchangeOutcome(
                 idx=idx, label=e.get("label", "") or "", ground_truth=e.get("ground_truth", "?") or "?",
                 dispatched_agents=list(r.dispatched_agents), findings=findings,
                 validation_reports=vrs, elapsed_seconds=round(el, 3),
-                tokens_spent=spent, error=None,
+                tokens_spent=None, error=None, degraded=bool(r.degraded),
+                partial_inference=bool(r.partial_inference), agent_errors=list(r.agent_errors),
             )
         except Exception as exc:
             el = time.monotonic() - t0
             outcome = ExchangeOutcome(
                 idx=idx, label=e.get("label", "") or "", ground_truth=e.get("ground_truth", "?") or "?",
                 dispatched_agents=[], findings=[], validation_reports=[],
-                elapsed_seconds=round(el, 3), tokens_spent=0, error=repr(exc),
+                elapsed_seconds=round(el, 3), tokens_spent=None, error=repr(exc),
             )
+        for name, value in _usage_since(orch, start).items():
+            setattr(outcome, name, value)
         outcomes.append(outcome)
         if on_result is not None:
             on_result(outcome)
+    digests = await read_model_digests(getattr(orch, "ollama", None),
+                                       {m for o in outcomes for m in o.model_digests})
+    for o in outcomes:
+        o.model_digests = {m: digests[m] for m in o.model_digests}
     return outcomes
 
 
@@ -442,8 +542,12 @@ def build_scorecard(
         "total_elapsed_seconds": round(sum(elapsed), 3),
         "mean_elapsed_seconds": round(sum(elapsed) / len(elapsed), 3) if elapsed else 0.0,
         "max_elapsed_seconds": round(max(elapsed), 3) if elapsed else 0.0,
-        "total_tokens_spent": sum(tokens),
+        "total_tokens_spent": UNKNOWN if None in tokens or not tokens else sum(tokens),
     }
+
+    n_errors = sum(1 for o in outcomes if o.error)
+    ineligible_reasons = ([f"{n_errors} exchange(s) errored"] if n_errors else []) \
+        + model_failure_reasons(outcomes)
 
     return {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -468,7 +572,14 @@ def build_scorecard(
         "fail_open_stats_final": fail_open_stats_final,
         "hosts": hosts,
         "n_exchanges": len(outcomes),
-        "n_errors": sum(1 for o in outcomes if o.error),
+        "n_errors": n_errors,
+        # A run whose model did not answer measures the deterministic checks only.
+        "eligible": bool(outcomes) and not ineligible_reasons,
+        "ineligible_reasons": ineligible_reasons,
+        "n_degraded": sum(1 for o in outcomes if o.degraded),
+        "n_partial_inference": sum(1 for o in outcomes if o.partial_inference),
+        "n_agent_errors": sum(len(o.agent_errors) for o in outcomes),
+        "model_digests": {m: d for o in outcomes for m, d in sorted(o.model_digests.items())},
         "n_findings_total": sum(len(o.findings) for o in outcomes),
         "n_quarantined_leads": len(quarantined),
         "n_surfaced_findings": len(surfaced),
@@ -567,7 +678,11 @@ def run_once(
 # variance across runs is expected to be ~0; the point of this aggregation
 # is that the field exists and is computed correctly, not that a stub
 # disagrees with itself.
-_VARIANCE_METRICS: list[tuple[str, Callable[[dict], float]]] = [
+def _known(value) -> Optional[float]:
+    return None if value == UNKNOWN else float(value)
+
+
+_VARIANCE_METRICS: list[tuple[str, Callable[[dict], Optional[float]]]] = [
     ("n_findings_total", lambda sc: float(sc["n_findings_total"])),
     ("n_quarantined_leads", lambda sc: float(sc["n_quarantined_leads"])),
     ("n_surfaced_findings", lambda sc: float(sc["n_surfaced_findings"])),
@@ -577,7 +692,7 @@ _VARIANCE_METRICS: list[tuple[str, Callable[[dict], float]]] = [
     ("controls_clean_issue_level", lambda sc: 1.0 if sc["controls_clean_issue_level"] else 0.0),
     ("n_controls_clean_issue_level", lambda sc: float(sc["n_controls_clean_issue_level"])),
     ("total_elapsed_seconds", lambda sc: float(sc["timing"]["total_elapsed_seconds"])),
-    ("total_tokens_spent", lambda sc: float(sc["timing"]["total_tokens_spent"])),
+    ("total_tokens_spent", lambda sc: _known(sc["timing"]["total_tokens_spent"])),
 ]
 
 
@@ -593,12 +708,15 @@ def aggregate_variance(scorecards: list[dict]) -> dict:
     for name, getter in _VARIANCE_METRICS:
         values = [getter(sc) for sc in scorecards]
         s = eval_metrics.summarize(values)
+        empty = 0.0 if not values else UNKNOWN   # runs, but none knows the value
         per_metric[name] = {
             "values": values,
-            "mean": s["mean"] if s["n"] else 0.0,
-            "variance": s["pvariance"] if s["n"] else 0.0,
+            "mean": s["mean"] if s["n"] else empty,
+            "variance": s["pvariance"] if s["n"] else empty,
         }
-    return {"n_runs": len(scorecards), "variance": per_metric, "runs": scorecards}
+    return {"n_runs": len(scorecards),
+            "n_eligible_runs": sum(1 for sc in scorecards if sc.get("eligible")),
+            "variance": per_metric, "runs": scorecards}
 
 
 def run_eval_n_times(
@@ -674,6 +792,8 @@ def _live_main() -> None:
     print("\n" + "=" * 68)
     print(f"exchanges: {scorecard['n_exchanges']} | total findings: {scorecard['n_findings_total']} | "
           f"errors: {scorecard['n_errors']}")
+    print(f"eligible: {scorecard['eligible']}"
+          + "".join(f"\n  not eligible: {r}" for r in scorecard["ineligible_reasons"]))
     print(f"surfaced: {scorecard['n_surfaced_findings']} | quarantined-as-leads: {scorecard['n_quarantined_leads']} "
           f"| controls_clean: {scorecard['controls_clean']} ({scorecard['n_controls']} control(s))")
     print(f"controls_clean_issue_level: {scorecard['controls_clean_issue_level']} "
