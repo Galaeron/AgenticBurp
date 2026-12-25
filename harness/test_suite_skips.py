@@ -9,7 +9,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from harness import suite, suite_skips
 from harness.testing_fixtures import chromium
@@ -196,6 +197,15 @@ class ChromiumCheckTests(unittest.TestCase):
                       ModuleNotFoundError("No module named 'greenlet'", name="greenlet")):
             with self.subTest(error=error), self.assertRaises(chromium.ChromiumDoesNotStart):
                 self.check(error)
+
+    def test_a_page_that_does_not_load_is_a_failure(self):
+        """The real launch code, with a driver whose browser dies or whose page is not served."""
+        for error, status in (("Error: BrowserType.launch: Target closed", None), ("", 502)):
+            seen = SimpleNamespace(load_error=error, navigation_status=status)
+            with self.subTest(error=error, status=status), \
+                    patch("harness.browser_driver.PlaywrightDriver.visit", AsyncMock(return_value=seen)), \
+                    self.assertRaises(chromium.ChromiumDoesNotStart):
+                chromium.chromium_available.__wrapped__()
 
     def test_the_wording_is_what_playwright_says_of_a_missing_browser(self):
         """The real Playwright, pointed at a folder without browsers, in a process of its own."""
