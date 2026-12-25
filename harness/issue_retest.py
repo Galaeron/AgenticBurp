@@ -21,7 +21,9 @@ The recorded request is the sanitized capture: its credential, session and token
 fields are withheld. Each one takes its live value from the session of the principal
 the issue was found as (session headers given to the retest, else the identity of that
 name registered for the host, identity_headers); a request with a field no session has
-a value for is not sent, and the record names the field (withheld_values).
+a value for is not sent, and the record names the field (withheld_values). Before the
+validator runs, one request checks that this session still works (retest_session): a
+session that has ended would make every issue look fixed.
 
 CLI: python -m harness.issue_retest --target URL --issue ISSUE_ID [--engagement-id ID]
          [--session-headers FILE]
@@ -60,6 +62,10 @@ class RetestRecord:
     status: str = ""
     control_outcome: str = ""
     at: float = 0.0
+    # The check of the session before the validator ran (retest_session): works, refused,
+    # unclear, or "" when the recorded request carried none; and the requests it sent.
+    session_check: str = ""
+    session_check_requests: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -206,15 +212,18 @@ async def retest_issue(issue: issues.Issue, *, registry, allowed_hosts, config: 
     refusal = _send_refusal(issue, exchange.url, allowed_hosts)
     if refusal:
         return _could_not(issue, refusal, **fields)
-    exchange, why = with_live_values(issue, member, exchange, session_headers)
-    if exchange is None:
+    live, why = with_live_values(issue, member, exchange, session_headers)
+    if live is None:
         return _could_not(issue, why, **fields)
-    return await _run_validator(issue, validator, member, exchange, registry=registry,
-                                allowed_hosts=allowed_hosts, config=config or {}, fields=fields)
+    # A withheld header or URL field was the session; a body field alone is no login.
+    needs_session = (live.url, live.request_headers) != (exchange.url, exchange.request_headers)
+    return await _run_validator(issue, validator, member, live, registry=registry, allowed_hosts=allowed_hosts,
+                                config=config or {}, fields=fields, needs_session=needs_session)
 
 
 async def _run_validator(issue, validator, member, exchange, *, registry, allowed_hosts,
-                         config, fields) -> RetestRecord:
+                         config, fields, needs_session: bool = False) -> RetestRecord:
+    from harness import retest_session
     from harness.orchestrator_helpers import per_run_gate_config
     from harness.run_context import RunContext, ScopePolicy, bind_case
     from harness.security import is_credential_header
@@ -223,9 +232,16 @@ async def _run_validator(issue, validator, member, exchange, *, registry, allowe
     bind = getattr(registry, "bind_run_context", None)
     credentials = {k: v for k, v in exchange.request_headers.items() if is_credential_header(k)}
     async with run_context:
+        session_ref = "retest" if credentials else None
         if credentials:   # its live session, on the recorded request's own origin only
             run_context.sessions.register("retest", member.get("principal_id") or "captured", credentials,
                                           allowed_origins=[ScopePolicy.origin_of(exchange.url)])
+        if needs_session:
+            checked = await retest_session.check(run_context, exchange, session_ref)
+            fields = {**fields, "session_check": checked.verdict, "session_check_requests": checked.requests}
+            if checked.verdict == retest_session.REFUSED:
+                return _could_not(issue, f"could not test: the session no longer works ({checked.why})",
+                                  run_id=run_context.run_id, **fields)
         bound = bind([validator], run_context)[0] if bind is not None else validator
         if fields["case_id"]:
             bound = bind_case(bound, fields["case_id"])
@@ -237,6 +253,10 @@ async def _run_validator(issue, validator, member, exchange, *, registry, allowe
     if outcome == FIXED and run_context.withheld_refusals:
         # Part of the check was not sent: what held is not known to be the defence.
         outcome, reason = COULD_NOT_TEST, f"not tested: {run_context.withheld_refusals[0]}"
+    if outcome == FIXED and needs_session and checked.verdict != retest_session.WORKS:
+        outcome, reason = COULD_NOT_TEST, (
+            f"could not test: the check was refused, and whether the session still works is not known ({checked.why}); "
+            "name a page only a logged-in user gets in transport.session_probe.path")
     return RetestRecord(issue_id=issue.issue_id, outcome=outcome, reason=reason,
                         run_id=run_context.run_id, at=time.time(),
                         status=getattr(result, "status", "") or "",

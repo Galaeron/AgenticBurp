@@ -254,6 +254,7 @@ harness.leads
 harness.objective_completion
 harness.orchestrator*
 harness.pattern_memory
+harness.retest_session
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator

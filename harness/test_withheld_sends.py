@@ -54,8 +54,9 @@ class Target:
                 headers = {k.lower(): v for k, v in self.headers.items()}
                 target.received.append((self.path, headers, body))
                 known = headers.get("authorization") == LIVE["Authorization"] and "live-token" in body + self.path
-                out = b"ok" if known and not target.fixed else b"refused"
-                self.send_response(200 if known and not target.fixed else 403)
+                known = known and not target.fixed or (self.path == "/me" and headers.get("authorization") == LIVE["Authorization"])
+                out = b"ok" if known else b"refused"
+                self.send_response(200 if known else 403)
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
                 self.wfile.write(out)
@@ -115,7 +116,7 @@ class RetestTests(unittest.TestCase):
         self.assertEqual((record.outcome, self.target.received), (issue_retest.COULD_NOT_TEST, []))
         self.assertIn("body field csrf_token", record.reason)
 
-    def _retest(self, *, body='{"note": "x", "csrf_token": "old-token"}', principal="alice", **kwargs):
+    def _retest(self, *, body='{"note": "x", "csrf_token": "old-token"}', principal="alice", transport=None, **kwargs):
         captured = HttpExchange(url=f"{self.target.base}/note?session=old", method="POST", request_body=body,
                                 request_headers={"Authorization": "Bearer old-alice", "Content-Type": "application/json"},
                                 response_status=200, response_body="ok", capture_id="cap-1")
@@ -129,7 +130,8 @@ class RetestTests(unittest.TestCase):
         issue = issues.group_findings_into_issues([member])[0]
         return asyncio.run(issue_retest.retest_issue(
             issue, registry=registry, allowed_hosts=["127.0.0.1"],
-            config={"validators": {"active_enabled": True, "allow_mutating_replay": True}}, **kwargs))
+            config={"validators": {"active_enabled": True, "allow_mutating_replay": True},
+                    "transport": transport or {}}, **kwargs))
 
     LIVE = {**LIVE, "Cookie": LIVE["Cookie"] + "; session=live-session"}
 
@@ -144,12 +146,13 @@ class RetestTests(unittest.TestCase):
         identity_headers.set_identity(issues._host_of(self.target.base), "alice", self.LIVE)
         record = self._retest()
         self.assertEqual((record.outcome, record.reason), (issue_retest.STILL_PRESENT, "the validator confirmed it again"))
-        (path, headers, body), = self.target.received
+        checked, (path, headers, body) = self.target.received   # the session check, then the validator's request
+        self.assertEqual((checked[0], checked[1]["authorization"], checked[2]), (path, "Bearer live-alice", ""))
         self.assertEqual((path, headers["authorization"], json.loads(body)),
                          ("/note?session=live-session", "Bearer live-alice", {"note": "x", "csrf_token": "live-token"}))
-        # Really fixed: the same request, refused.
+        # Really fixed: the same request, refused to a session whose own page still answers.
         self.target.fixed = True
-        record = self._retest()
+        record = self._retest(transport={"session_probe": {"path": "/me"}})
         self.assertEqual((record.outcome, record.reason),
                          (issue_retest.FIXED, "the validator reached the case and its control held"))
         self.assertNotIn("REDACTED", self.target.carried())
