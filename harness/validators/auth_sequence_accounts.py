@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from harness import guardrails
 from harness.access_shown import agrees_with_pair, refusal
 from harness.control_outcome import CONTROL_HELD
 from harness.intermediary_block import throttled
@@ -158,6 +159,7 @@ async def judge_weak_password(leg, exchange, registration, resp) -> ValidationRe
         return leg._not(f"weak password rejected or not accepted (HTTP {status})", fc,
                         CONTROL_HELD if rejected else "")
     proof = "the answer says the account was created" if _says_created(status, body) else ""
+    held = None   # the guardrail that refused the login
     login = None if proof else _login_shape(leg.run_context, exchange)
     if login is not None and ukey:
         names = [str(probe[k]) for k in (ukey, ek) if k]
@@ -165,7 +167,9 @@ async def judge_weak_password(leg, exchange, registration, resp) -> ValidationRe
         name = next((n for n in names if ("@" in n) == wants_email), names[0])
         try:
             session = await _logs_in(leg, exchange, login, name)
-        except (SafetyGateBlocked, httpx.HTTPError):
+        except SafetyGateBlocked as e:
+            session, held = "", guardrails.from_authorization(e.decision)
+        except httpx.HTTPError:
             session = ""
         if session:
             proof = (f"the new account then logged in with it at {urlsplit(login.url).path} (it got {session}; "
@@ -183,4 +187,5 @@ async def judge_weak_password(leg, exchange, registration, resp) -> ValidationRe
                 + ("the throwaway account did not log in with that password (it may need activation)."
                    if login is not None else "nothing shows that the account was created."),
         evidence=json.dumps({"registration_status": status, "login_tried": login is not None}),
-        manual_verification=f"Register an account with the password '{_WEAK_PASSWORD}' and log in with it.")
+        manual_verification=f"Register an account with the password '{_WEAK_PASSWORD}' and log in with it.",
+        guardrail=held.to_dict() if held else None)

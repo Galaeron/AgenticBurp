@@ -14,7 +14,7 @@ from harness.testing_fixtures.loopback_app import LoopbackApp
 _JSON = {"Content-Type": "application/json"}
 
 
-class RaceTests(_CallerCase):
+class RaceTests(_CallerCase, unittest.TestCase):
     def run_case(self, *, stock, atomic, extra=None, fast=0):
         """POST /api/items/42/reserve takes one of `stock`; `atomic` checks and takes under
         a lock. The object is readable, with `extra` fields. Returns (response, app state)."""
@@ -70,7 +70,7 @@ class RaceTests(_CallerCase):
             self.assertEqual(_beyond_bound(before, after, next(iter(before))), "")
 
 
-class ClientTrustTests(_CallerCase):
+class ClientTrustTests(_CallerCase, unittest.TestCase):
     def run_case(self, body, *, trusts=True, page=lambda cents: f"Total ${cents // 100}.{cents % 100:02d}"):
         posts, state = [], {"cents": 52000}
 

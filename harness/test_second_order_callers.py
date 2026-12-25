@@ -50,7 +50,7 @@ def _injected(value: str) -> list:
     return _ROWS if value.endswith("'1'='1") else []
 
 
-class SecondOrderCallerTests(_EngagementCallerBase):
+class SecondOrderCallerTests(_EngagementCallerBase, unittest.TestCase):
     def _investigate(self, app, **kw):
         app.__enter__()
         self.addCleanup(app.__exit__)
@@ -96,7 +96,7 @@ class SecondOrderCallerTests(_EngagementCallerBase):
         self.assertFalse(self._investigate(app))
 
 
-class SecondOrderIdorTests(_EngagementCallerBase):
+class SecondOrderIdorTests(_EngagementCallerBase, unittest.TestCase):
     ROLES = [RoleSession(role="user", name="alice", headers={"Authorization": "Bearer alice"}),
              RoleSession(role="user", name="bob", headers={"Authorization": "Bearer bob"})]
 

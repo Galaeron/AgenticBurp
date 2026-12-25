@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
-from harness.access_shown import access_shown
+from harness.access_shown import Shown, access_shown
 from harness.body_similarity import MATCH_THRESHOLD, similarity
 
 """
@@ -76,6 +76,28 @@ def _not_shown(why: str, attempt: Probe, candidate: Probe) -> Evidence:
                    "attemptVsCandidate", similarity(attempt.body, candidate.body)))
 
 
+def _without_anonymous(shown: Shown, attempt: Probe, candidate: Probe) -> Evidence:
+    """The verdict when no unauthenticated baseline could be sent: supported at most."""
+    matches = _same_status(attempt, candidate) and similarity(attempt.body, candidate.body) >= MATCH_THRESHOLD
+    if matches and not shown:
+        return _not_shown(shown.why, attempt, candidate)
+    if matches:
+        return Evidence(
+            Verdict.SUPPORTED, 0.55, False,
+            "Identity A's credentials returned a response materially matching identity B's, "
+            "but no unauthenticated baseline could be captured, so a public/non-personalized "
+            "resource cannot be ruled out. Treat as supporting evidence only.",
+            _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
+                       "bodySimilarity", similarity(attempt.body, candidate.body)),
+        )
+    return Evidence(
+        Verdict.REJECTED, 0.6, False,
+        "Identity A's credentials did not reproduce identity B's response.",
+        _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
+                   "bodySimilarity", similarity(attempt.body, candidate.body)),
+    )
+
+
 def evaluate(
     capability: str,
     identifier_changed: bool,
@@ -112,24 +134,7 @@ def evaluate(
         )
 
     if anon is None:
-        matches = _same_status(attempt, candidate) and similarity(attempt.body, candidate.body) >= MATCH_THRESHOLD
-        if matches and not shown:
-            return _not_shown(shown.why, attempt, candidate)
-        if matches:
-            return Evidence(
-                Verdict.SUPPORTED, 0.55, False,
-                "Identity A's credentials returned a response materially matching identity B's, "
-                "but no unauthenticated baseline could be captured, so a public/non-personalized "
-                "resource cannot be ruled out. Treat as supporting evidence only.",
-                _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
-                           "bodySimilarity", similarity(attempt.body, candidate.body)),
-            )
-        return Evidence(
-            Verdict.REJECTED, 0.6, False,
-            "Identity A's credentials did not reproduce identity B's response.",
-            _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
-                       "bodySimilarity", similarity(attempt.body, candidate.body)),
-        )
+        return _without_anonymous(shown, attempt, candidate)
 
     anon_vs_candidate = similarity(anon.body, candidate.body)
     anon_looks_denied = (not _same_status(anon, candidate)) or anon_vs_candidate < MATCH_THRESHOLD

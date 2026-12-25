@@ -24,7 +24,7 @@ def _finding(cls: str) -> Finding:
                    evidence="fixture", suggested_test="verify", basis="derived")
 
 
-class AgentRouteTests(_CallerCase):
+class AgentRouteTests(_CallerCase, unittest.TestCase):
     def _orch(self, *keep):
         orch = Orchestrator(_config())
         orch.validator_registry.validators = {
@@ -132,7 +132,7 @@ class ShippedValidatorTests(unittest.TestCase):
         self.assertEqual(_declares_no_class({"undeclared": Undeclared(), "stub": Stub()}), {"undeclared", "stub"})
 
 
-class LeadRouteTests(_CallerCase):
+class LeadRouteTests(_CallerCase, unittest.TestCase):
     def _prove(self, cls, *, shape_routed):
         """A lead on a redirect endpoint, proven through the real registry."""
         from urllib.parse import parse_qs, urlsplit
