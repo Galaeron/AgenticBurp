@@ -80,8 +80,8 @@ def model_line(srv: "HarnessServer", probe: dict) -> str:
     from harness import model_egress
     from harness.ollama_client_wire import API_OPENAI
     client = srv.orchestrator.ollama
-    url = urlsplit(client.base_url)   # without a user name or key the address may carry
-    where = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
+    url = urlsplit(client.base_url)   # the client has taken a user name and key out of it
+    where = f"{url.scheme}://{url.netloc}"
     if not probe.get("reachable"):
         todo = ("check ollama.base_url, ollama.allow_cloud_models and the network"
                 if model_egress.access_of(srv.settings).off_machine else
