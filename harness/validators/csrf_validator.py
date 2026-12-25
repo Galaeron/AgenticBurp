@@ -416,6 +416,13 @@ class CsrfValidator(Validator):
             return None
         fields, submitted = fields_info
 
+        if self.run_context.target_policy.restricts:
+            # The browser follows this form's redirects itself, where no hop can be
+            # checked against excluded paths, hosts or the engagement window.
+            log.info("CSRF cross-site PoC not attempted: the run's target policy restricts "
+                     "destinations, and this PoC's redirects cannot be checked against it")
+            return None
+
         driver = browser_driver.default_driver()
         if driver is None:
             return None

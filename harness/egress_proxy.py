@@ -107,7 +107,9 @@ class Allowlist:
         for host, port in destinations:
             host = normalise_host(host)
             port = int(port)
-            if not host or not 0 < port < 65536:
+            # A name is listed in the ASCII form it is contacted by: the resolver would
+            # encode any other spelling itself, and could resolve another host.
+            if not host or not host.isascii() or not 0 < port < 65536:
                 raise ValueError(f"not a destination: {host!r}:{port!r}")
             entries.setdefault(host, set()).add(port)
         return cls({h: frozenset(p) for h, p in entries.items()},

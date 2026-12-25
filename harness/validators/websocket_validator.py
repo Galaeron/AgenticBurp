@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from harness import admitted_socket, scope_lock
 from .base import PROOF_CONTROLS_OFF, Validator, ValidationResult
 from . import effects as fx
 from .readiness import Refusal
@@ -147,7 +148,6 @@ class WebsocketValidator(Validator):
         )
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
-        from harness import scope_lock
         if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
@@ -277,8 +277,8 @@ class WebsocketValidator(Validator):
     def _attempt_handshake(self, ws_url: str, cookie_header: str | None, *,
                            origin: str = _SPOOFED_ORIGIN, version: str = "13") -> WebsocketTestResult:
         parsed = urlparse(ws_url)
-        host = parsed.hostname
-        port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+        http_url = "http" + ws_url[2:]   # ws:// or wss://, for the http(s) policy checks
+        host = scope_lock.host_of(http_url)
         path = parsed.path or "/"
         if parsed.query:
             path += "?" + parsed.query
@@ -300,19 +300,21 @@ class WebsocketValidator(Validator):
         raw_request = "\r\n".join(request_lines).encode()
 
         try:
-            policy_error = self._authorize_raw_handshake(ws_url, cookie_header)
-            if policy_error:
-                return WebsocketTestResult(
-                    "CSWSH Handshake Probe", True, "low",
-                    f"Handshake blocked before transport: {policy_error}", "",
-                    checked=False, vulnerable=False)
-            sock = socket.create_connection((host, port), timeout=self.timeout)
+            self._check_handshake_session(http_url, cookie_header)
+            sock = admitted_socket.open_socket(
+                self.run_context, http_url, capability=self.get_name(), timeout=self.timeout,
+                connect=socket.create_connection)
             if parsed.scheme == "wss":
                 ctx = ssl.create_default_context()
                 sock = ctx.wrap_socket(sock, server_hostname=host)
             sock.sendall(raw_request)
             response = sock.recv(4096).decode(errors="replace")
             sock.close()
+        except admitted_socket.SocketRefused as e:
+            return WebsocketTestResult(
+                "CSWSH Handshake Probe", True, "low",
+                f"Handshake blocked before transport: {e}", "",
+                checked=False, vulnerable=False)
         except Exception as e:  # boundary: logged at debug
             log.debug(f"WebSocket handshake attempt failed for {ws_url}: {e}")
             return WebsocketTestResult(
@@ -348,32 +350,20 @@ class WebsocketValidator(Validator):
             f"Response status line: {status_line}", vulnerable=False, **sent,
         )
 
-    def _authorize_raw_handshake(self, ws_url: str, cookie_header: str | None) -> str:
-        """Apply RunContext policy before the capability-specific raw socket send."""
-        if self.run_context is None:   # Nothing is sent outside a run
-            return "no run"
-        http_url = (ws_url.replace("ws://", "http://", 1)
-                    if ws_url.startswith("ws://")
-                    else ws_url.replace("wss://", "https://", 1))
+    def _check_handshake_session(self, http_url: str, cookie_header: str | None) -> None:
+        """A cookie goes out only as a registered session's, to that session's own
+        origins; admitted_socket applies the rest of the run's policy."""
         ctx = self.run_context
-        if ctx.cancel.cancelled:
-            return "run cancelled"
-        if not ctx.scope.in_scope(http_url):
-            return "destination is out of scope"
-        if cookie_header:
-            session_ref, _ = ctx.sessions.bind_headers({"Cookie": cookie_header})
-            session = ctx.sessions.get(session_ref)
-            if session is None:
-                return "credential-bearing handshake requires a registered session"
-            if ctx.scope.origin_of(http_url) not in session.allowed_origins:
-                return "session is not authorized for the requested destination"
-        decision = ctx.gate.authorize(
-            validator_name=self.get_name(), method="GET", url=http_url)
-        if not decision.allowed:
-            return decision.reason
-        if not ctx.budget.reserve(1):
-            return "request budget exhausted"
-        return ""
+        if ctx is None or not cookie_header:
+            return
+        session_ref, _ = ctx.sessions.bind_headers({"Cookie": cookie_header})
+        session = ctx.sessions.get(session_ref)
+        if session is None:
+            raise admitted_socket.SocketRefused(
+                "credential-bearing handshake requires a registered session")
+        if ctx.scope.origin_of(http_url) not in session.allowed_origins:
+            raise admitted_socket.SocketRefused(
+                "session is not authorized for the requested destination")
 
     def _build_raw_output(self, tests: list[WebsocketTestResult]) -> str:
         import json
