@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from harness.access_shown import access_shown, mask_volatile, refusal
 from harness import global_throttle, identity_compare
 import harness.missing_auth_probe as map_
 from harness.control_outcome import CONTROL_HELD
@@ -308,8 +309,9 @@ _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
 
 def token_accepted(status: int | None, body: str) -> bool:
     """True when a probe's answer is a real payload: the acceptance rule of this
-    validator's probes (missing_auth_probe._substantive). Status -1 = no answer."""
-    return status is not None and status >= 0 and map_._substantive(status, body)
+    validator's probes (missing_auth_probe._substantive), and not a refusal sent with
+    a 200. Status -1 = no answer."""
+    return status is not None and status >= 0 and map_._substantive(status, body) and not refusal(status, body)
 
 
 def judge_forged_token(variant: str, original_status: int, original_body_length: int,
@@ -335,7 +337,7 @@ def judge_forged_token(variant: str, original_status: int, original_body_length:
                                      "no response, so this cannot be told apart from a public resource; "
                                      "not a negative result.")
     n_status = no_token[0]
-    if map_._substantive(*no_token):
+    if token_accepted(*no_token):
         return ("rejected", 0.7, f"The resource also answers with no token at all (status {n_status}): it is "
                                  f"not token-gated, so the forged token ({variant}) being accepted says nothing "
                                  "about signature verification.")
@@ -581,10 +583,14 @@ class JwtForgeValidator(Validator):
         it was still accepted; outside a run it names nothing."""
         if self.run_context is None:
             return None
-        r_sent = case.r_sent
-        sent = r_sent if r_sent is not None and r_sent[0] is not None \
-            else await self._jwt_send(case, case.exchange.url, case.headers_with(case.token))
-        return sent if sent[0] is not None and map_._substantive(*sent) else None
+        sent = await self._jwt_replay(case)
+        return sent if token_accepted(*sent) else None
+
+    async def _jwt_replay(self, case: _JwtCase):
+        """The captured token's own answer now, sent once per check."""
+        if case.r_sent is None or case.r_sent[0] is None:
+            case.r_sent = await self._jwt_send(case, case.exchange.url, case.headers_with(case.token))
+        return case.r_sent
 
     async def _jwt_step_discriminator(self, case: _JwtCase) -> ValidationResult | None:
         """CHEAP DISCRIMINATOR FIRST: one tokenless request. When it already gets a
@@ -629,12 +635,14 @@ class JwtForgeValidator(Validator):
                 self.name, "inconclusive", "jwt", confidence=0.0,
                 summary=f"JWT check incomplete: the garbage-signature control was not answered by the "
                         f"application ({throttled(g_status)}); not a negative result"))
-        if map_._substantive(g_status, g_body):
+        if token_accepted(g_status, g_body):
             return await self._jwt_garbage_accepted(case)
         return None
 
-    async def _jwt_garbage_accepted(self, case: _JwtCase) -> ValidationResult:
-        """The endpoint accepts an INVALID-signature token. That is EITHER the
+    async def _jwt_garbage_accepted(self, case: _JwtCase) -> ValidationResult | None:
+        """The endpoint answers an INVALID-signature token with a real payload. None
+        when that payload is not what the captured token gets (a refusal sent with a
+        200): the forgeries are then judged against it. Otherwise it is EITHER the
         unverified-signature bug (the server never checks the signature) OR a
         public endpoint that ignores the token. Disambiguate with the TOKENLESS
         control: if removing the token is DENIED while the invalid-signature
@@ -656,18 +664,32 @@ class JwtForgeValidator(Validator):
                         f"from an endpoint that ignores the token; not a negative result",
                 evidence=f"invalid-signature token -> HTTP {g_status} at {exchange.url}; the "
                          f"same request with no token was never answered."))
-        if not map_._substantive(n_status, n_body):
+        if not token_accepted(n_status, n_body):
+            r_sent = await self._jwt_replay(case)
+            if r_sent[0] is None or not token_accepted(*r_sent):
+                return self._jwt_counted(case, ValidationResult(
+                    self.name, "inconclusive", "jwt", confidence=0.0,
+                    summary=f"JWT check incomplete: the captured token itself is not accepted now "
+                            f"({refusal(*r_sent) if r_sent[0] is not None else r_sent[1] or 'no response'}), so "
+                            f"nothing shows what an accepted token gets; not a negative result",
+                    evidence=f"invalid-signature token -> HTTP {g_status} at {exchange.url}; the captured token "
+                             f"got no granted answer to compare it with."))
+            if not access_shown(g_sent, r_sent, [n_sent]):
+                return None
             return self._jwt_counted(case, ValidationResult(
                 self.name, "confirmed", "jwt", confidence=0.9,
                 summary="JWT signature not verified: a token with an INVALID signature was accepted "
                         "for authenticated access that a tokenless request is denied -- the server "
                         "does not check the signature (authentication bypass / privilege escalation).",
                 evidence=(f"invalid-signature token returned a protected payload (HTTP {g_status}) at "
-                          f"{exchange.url}; the same request with NO token returned a non-authenticated "
+                          f"{exchange.url}, the same content the captured token gets; the same request with NO token returned a non-authenticated "
                           f"response (login page/redirect, HTTP {n_status}). Because the signature is "
                           f"unchecked, any claim (e.g. an admin identity) can be forged."),
                 raw_output=(g_body or "")[:600]).with_artifacts(
                     baseline=await self._jwt_baseline(case), attack=g_sent, controls=[n_sent]))
+        if case.r_sent is not None and case.r_sent[0] is not None and token_accepted(*case.r_sent) \
+                and not access_shown(g_sent, case.r_sent):
+            return None   # neither answer is what the captured token gets
         return self._jwt_counted(case, self._skip(
             "endpoint accepts a garbage-signature token AND a tokenless request -- it "
             "does not gate on the token at all (an access-control leg covers that, not a "
@@ -750,13 +772,18 @@ class JwtForgeValidator(Validator):
         """Send each forgery: the first one accepted confirms; else inconclusive or not_confirmed."""
         exchange = case.exchange
         g_status = case.g_sent[0]
+        unlike = ""
         for label, forged in plan.forgeries:
             f_sent = await self._jwt_send(case, exchange.url, case.headers_with(forged))
             f_status, f_body = f_sent
             if f_status is None or throttled(f_status):
                 plan.misses.append(f"{label}: {throttled(f_status) or f_body or 'no response'}")
                 continue
-            if f_status is not None and map_._substantive(f_status, f_body):
+            if token_accepted(f_status, f_body) and not (granted := await self._jwt_forged_granted(case, f_sent)):
+                if granted is None:
+                    unlike = unlike or label
+                continue
+            if token_accepted(f_status, f_body):
                 if label == WEAK_SECRET:
                     return await self._jwt_weak_secret_confirmed(case, f_sent)
                 kidnote = " (kid key-confusion)" if "kid" in label else ""
@@ -769,7 +796,35 @@ class JwtForgeValidator(Validator):
                               f"HTTP {f_status} (accepted) at {exchange.url}. The verifier honours the forged token."),
                     raw_output=(f_body or "")[:600]).with_artifacts(
                         baseline=await self._jwt_baseline(case), attack=f_sent, controls=[case.g_sent]))
+        if unlike and not plan.misses:
+            return self._jwt_counted(case, ValidationResult(
+                self.name, "not_confirmed", "jwt", confidence=0.4, control_outcome="inconclusive",
+                summary=f"OBSERVATION (not confirmed): a forged token ({unlike}) and a garbage-signature token "
+                        f"both got HTTP 200 answers that differ from each other, but the forged one's is not "
+                        f"what the captured token gets, so it may be another refusal.",
+                evidence=f"This application answers refused tokens with HTTP {g_status} at {exchange.url}.",
+                manual_verification="Read the forged token's answer: content only a signed-in account may see "
+                                    "means the signature is not verified."))
         return self._jwt_unconfirmed(case, plan)
+
+    async def _jwt_forged_granted(self, case: _JwtCase, f_sent) -> bool | None:
+        """Whether a forged token's 2xx answer is access. True: it shows what the
+        captured token gets, or this application refuses a bad token by status and
+        this answer is no refusal. False: it is the garbage token's (or the missing
+        token's) own answer. None: neither, where refusals are 200s too."""
+        g_sent, n_sent = case.g_sent, case.n_sent
+        r_sent = await self._jwt_replay(case)
+        refused = [g_sent]
+        if n_sent[0] is not None and not (token_accepted(*n_sent) and (
+                r_sent[0] is None or _answers_materially_same(n_sent, r_sent))):
+            refused.append(n_sent)   # a public view that the token does not change is no refusal
+        if r_sent[0] is not None and access_shown(f_sent, r_sent, refused):
+            return True
+        masked = (f_sent[0], mask_volatile(f_sent[1]))
+        if any(_answers_materially_same(masked, (s[0], mask_volatile(s[1]))) for s in refused) \
+                or refusal(f_sent[0], f_sent[1], r_sent[1] if r_sent[0] is not None else None):
+            return False
+        return True if not 200 <= g_sent[0] < 300 else None
 
     async def _jwt_weak_secret_confirmed(self, case: _JwtCase, f_sent) -> ValidationResult:
         """A token re-signed with the recovered key was accepted where garbage was refused."""
@@ -806,7 +861,8 @@ class JwtForgeValidator(Validator):
         # control and the gate reports the finding unverified, not refuted.
         r_sent = case.r_sent
         replay_accepted = (r_sent is not None and r_sent[0] is not None
-                           and map_._substantive(*r_sent))
+                           and token_accepted(*r_sent)
+                           and not _answers_materially_same(r_sent, case.g_sent))
         captured_key_forgeries = plan.captured_key_forgeries
         return self._jwt_counted(case, ValidationResult(
             self.name, "not_confirmed", "jwt", confidence=0.6,

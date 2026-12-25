@@ -226,7 +226,7 @@ class FacadeShapeTests(unittest.TestCase):
 
     def test_the_state_names_are_what_store_state_defines(self):
         defined = {n for n in top_level_definitions(_source("store_state")) if n[:1] == "_" and n.isupper()}
-        self.assertEqual(defined - {"_DB_SWITCH_HOOKS", "_MIRRORS"}, set(store_state.STATE_NAMES))
+        self.assertEqual(defined - {"_DB_SWITCH_HOOKS", "_WRITER_IDLE_HOOKS", "_MIRRORS"}, set(store_state.STATE_NAMES))
         typed = {a.name for n in ast.walk(ast.parse(_source("store"))) if isinstance(n, ast.ImportFrom)
                  and n.module == "harness.store_state" for a in n.names}
         self.assertEqual(typed, set(store_state.STATE_NAMES), "the facade's TYPE_CHECKING list")

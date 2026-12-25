@@ -138,14 +138,35 @@ class OllamaPacerTimeoutError(OllamaError):
         self.max_wait_seconds = max_wait_seconds
 
 
+class ModelCostLimitError(OllamaError):
+    """The run's model calls reached `ollama.max_cost_usd` (harness/model_cost.py), so this
+    one was not sent. Never retried and kept out of the circuit breaker."""
+
+
+class ModelServiceRefusedError(OllamaError):
+    """The model service will not serve this account or model as configured; `kind` is
+    key_refused (HTTP 401), out_of_credit (402) or no_private_provider (no provider of the
+    model honours the no-training, zero-retention request). The operator fixes it, so it
+    is never retried and kept out of the circuit breaker."""
+
+    def __init__(self, message: str = "", *, kind: str = ""):
+        super().__init__(message)
+        self.kind = kind
+
+
+class ResponseFormatRejectedError(OllamaError):
+    """The service rejected the request's response_format. OllamaClient asks once more
+    without it and leaves it out for the model from then on; never an outage."""
+
+
 # Exceptions that do not count as circuit-breaker failures: a config-level,
 # per-prompt or rate-limit fault, not a service outage. What still counts: a
 # transport failure, a timeout, a 5xx. Shared with RunContext's per-run breaker.
 BREAKER_EXCLUDED_ERRORS = (OllamaModelNotFoundError, OllamaInvalidJSONError,
                            OllamaContextTruncatedError, OllamaEmptyResponseError,
                            OllamaRateLimitedError, OllamaCloudModelRefusedError,
-                           ModelEndpointRefusedError,
-                           OllamaPacerTimeoutError)
+                           ModelEndpointRefusedError, ModelServiceRefusedError, ModelCostLimitError,
+                           ResponseFormatRejectedError, OllamaPacerTimeoutError)
 
 
 # Bounded transient retry (E6). Measured on job 383f0ebff8e8: 24 of 126

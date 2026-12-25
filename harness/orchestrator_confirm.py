@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from harness import confirmation_gate, evidence, scope_discovery, store
+from harness import access_control_gate, confirmation_gate, evidence, scope_discovery, store
 from harness.execution_registry import ExecutionRegistry
 from harness.models import (
     AgentReport,
@@ -32,6 +32,7 @@ from harness.orchestrator_helpers import (
 )
 from harness.validators.base import (
     ValidationResult,
+    answers_for_own_class,
     capped_severity,
     is_observation,
     mechanism_class_of,
@@ -175,7 +176,10 @@ def _bound_result(result, finding, validator, routed, exchange, out: _ConfirmOut
             )
         else:
             result = replace(result, finding_class=finding.vulnerability_class)
-    if result.confirmed and not proves_finding_class(validator, result, routed, exchange):
+    judged = finding if answers_for_own_class(validator, finding) else routed
+    if judged is not routed and not result.confirmed and not proves_finding_class(validator, result, finding, exchange):
+        result = replace(result, status="skipped", control_outcome="", confidence=0.0)   # another class's negative
+    if result.confirmed and not proves_finding_class(validator, result, judged, exchange):
         proved_class = mechanism_class_of(validator, result)
         out.split_offs.append((result, validator, finding, proved_class))
         result = replace(
@@ -237,7 +241,10 @@ def _downgrade_cross_identity_rejects(results, metas) -> None:
     control_outcome=="control_held" is the discriminator (getattr for older/foreign
     ValidationResult instances that predate the field)."""
     for result, meta in zip(results, metas):
-        finding, validator, _case, _routed = meta
+        finding, validator, _case, routed = meta
+        if routed is not finding and answers_for_own_class(validator, finding) \
+                and not access_control_gate._is_access_control_class(finding.vulnerability_class):
+            continue   # tested as the producing agent's class, not as the finding's own
         if (not isinstance(result, Exception)
                 and result.validator == "cross_identity"
                 and result.status == "not_confirmed"

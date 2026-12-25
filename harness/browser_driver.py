@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol, TYPE_CHECKING, runtime_checkable
 from urllib.parse import urljoin, urlsplit
 
+from harness.model_key_env import without_model_keys
 from harness.run_context import ScopePolicy
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import cost
@@ -499,7 +500,8 @@ class PlaywrightDriver:
                 raise BrowserNotUsed(CDP_RESTRICTED)
             return await p.chromium.connect_over_cdp(
                 self.cdp_endpoint, timeout=self.launch_timeout_ms)
-        return await p.chromium.launch(headless=True, args=await router.launch_args())
+        return await p.chromium.launch(headless=True, args=await router.launch_args(),
+                                        env=without_model_keys())
 
     async def capture_requests(self, url: str, *, wait_ms: int = 1500,
                                headers: dict | None = None,
@@ -705,7 +707,7 @@ class PlaywrightDriver:
                     browser = await p.chromium.connect_over_cdp(
                         self.cdp_endpoint, timeout=self.launch_timeout_ms)
                 else:
-                    browser = await p.chromium.launch(headless=True)
+                    browser = await p.chromium.launch(headless=True, env=without_model_keys())
                 context = None
                 try:
                     context = await browser.new_context()

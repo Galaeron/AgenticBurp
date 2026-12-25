@@ -748,6 +748,7 @@ class AuthzReadsValidator(Validator):
         theirs = [(s, self._keys_of(s, ids)) for s, ids in others]
         theirs = [(s, k) for s, k in theirs if k and not k & a_keys]
         before = {_canon(d) for _p, d in _nested(doc)}
+        keys_before = set().union(*(_record_keys(p, d) for p, d in _nested(doc)))
         exposed_before = _exposed(baseline.body)
         tried = []
         where = f"GET {urlsplit(exchange.url).path}"
@@ -763,7 +764,8 @@ class AuthzReadsValidator(Validator):
                 if _canon(d) in before:
                     continue
                 rk = _record_keys(parent, d)
-                owner = next((s for s, k in theirs if rk & k and not rk & a_keys), None)
+                owner = next((s for s, k in theirs if rk & k and not rk & a_keys
+                              and not k & keys_before), None)   # an account the plain read names already
                 if owner is None:
                     continue
                 name = owner.name or owner.principal_id

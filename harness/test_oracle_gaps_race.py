@@ -64,8 +64,9 @@ class _Shop(BaseHTTPRequestHandler):
             if item is not None:
                 type(self).views += 1
                 # Only the counter is exposed (claimers are private): no duplicate entries.
+                shown = {"maxClaims": item["maxClaims"]} if "maxClaims" in item else {}
                 return self._json(200, {"data": {"id": item["id"], "claims": item["claims"],
-                                                 "views": type(self).views}})
+                                                 "views": type(self).views, **shown}})
         return self._json(404, {"error": "no such route"})
 
     def do_POST(self):
@@ -126,7 +127,8 @@ class OracleGapRaceTests(EvidenceCase):
     def setUp(self):
         _Shop.reviews = {rid: {"likesCount": 2, "likedBy": ["someone", "other"]}
                          for rid in ("rev7a", "rev7b", "rev7c", "rev7d", "rev7e", "rev7f")}
-        _Shop.items = {"4242": {"id": 4242, "claims": 0, "claimedBy": []}}
+        _Shop.items = {"4242": {"id": 4242, "claims": 0, "claimedBy": [], "maxClaims": 1},
+                       "4343": {"id": 4343, "claims": 0, "claimedBy": []}}
         _Shop.views = 0
         _Shop.posts, _Shop.gets = [], []
 
@@ -210,6 +212,15 @@ class OracleGapRaceTests(EvidenceCase):
         self.assertIn("refused (HTTP 409)", result.summary)
         self.assertIn("Volatile fields ignored: views", result.evidence)
         self.assertNotIn("`views`", result.summary)
+        self.assertIn("passed the object's own `maxClaims` of 1", result.summary)
+
+    def test_the_same_run_without_a_visible_limit_is_a_lead_that_names_it(self):
+        result = self.run_leg("/api/items/4343/claim", {"note": "x"})
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertFalse(result.confirmed)
+        self.assertTrue(result.summary.startswith("Lead, not confirmed"), result.summary)
+        self.assertIn("A limit below 5 would prove the race", result.limitation)
+        self.assertIn("a maximum beside `claims`", result.limitation)
 
     @evidence_for(**cm.caller_evidence("race_control"))
     def test_control_operation_holding_its_limit_is_a_negative(self):

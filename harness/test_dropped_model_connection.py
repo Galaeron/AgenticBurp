@@ -222,14 +222,18 @@ class OllamaWireDropTests(_Base):
 
     # -- controls -----------------------------------------------------------
     async def test_control_a_permanent_4xx_is_not_retried(self):
-        self.fake.status = 401
-        client = self.client()
-        with self.assertRaises(OllamaError) as caught:
-            await self.call(client)
-        self.assertNotIsInstance(caught.exception, OllamaTransientError)
-        self.assertEqual(str(caught.exception), "Ollama returned HTTP 401")
-        self.assertEqual((self.fake.posts, self.delays, client.model_retry_count),
-                         ([self.PATH], [], 0))
+        for status, said in ((401, "key refused by the model service"),
+                             (403, "Ollama returned HTTP 403")):
+            with self.subTest(status=status):
+                self.fake.posts.clear()
+                self.fake.status = status
+                client = self.client()
+                with self.assertRaises(OllamaError) as caught:
+                    await self.call(client)
+                self.assertNotIsInstance(caught.exception, OllamaTransientError)
+                self.assertTrue(str(caught.exception).startswith(said), caught.exception)
+                self.assertEqual((self.fake.posts, self.delays, client.model_retry_count),
+                                 ([self.PATH], [], 0))
 
     async def test_control_zero_retries_surfaces_the_drop_as_a_transient_error(self):
         self.fake.drops = 1

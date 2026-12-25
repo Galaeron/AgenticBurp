@@ -48,6 +48,7 @@ class _App:
     def __init__(self, *, header="ignore", owner="ignore", ids="correct", expand="ignore",
                  bob_me="ok"):
         self.header, self.owner, self.ids, self.expand = header, owner, ids, expand
+        self.project = {"id": 5, "title": "alpha", "owner": 1, "author": 2}
         self.bob_me = bob_me   # owner answer 15: "refuse" -> bob's own plain /api/me is a 403
         self.received = []
         self.callers = []      # (path, caller account or None, any X- header sent)
@@ -133,7 +134,7 @@ class _App:
         if path == "/api/projects/5":
             if not caller:
                 return 401, {"error": "unauthorized"}
-            doc = {"id": 5, "title": "alpha", "owner": 1, "author": 2}
+            doc = dict(self.project)
             want = q.get("expand", q.get("include", ""))
             if self.expand == "nest" and want in ("author", "*"):
                 doc["author"] = dict(_ACCOUNTS["2"])
@@ -530,6 +531,15 @@ class ExpansionTests(_AuthzBase):
         self.assertTrue(r.summary.startswith("IDOR confirmed (expansion parameter): expand=*"),
                         r.summary)
         self.assert_no_secrets(reports)
+
+    def test_an_account_the_plain_read_names_already_is_no_new_record(self):
+        # A public author: the plain read shows bob by e-mail, the expanded one shows more of him.
+        app = self.app(expand="nest")
+        app.project = {"id": 5, "title": "alpha", "owner": 1, "author": {"id": 2, "name": "bob"}}
+        reports = self.run_leg(self.orch({"authz_reads"}), app,
+                               _get(app.origin + "/api/projects/5", response=app.project), "idor")
+        r = self.one(reports, "authz_reads")
+        self.assertFalse(r.confirmed, r.summary)
 
     def test_expansion_adding_a_password_hash_confirms_exposure(self):
         app = self.app(expand="hash")

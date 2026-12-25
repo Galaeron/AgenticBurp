@@ -102,8 +102,9 @@ class ModelEndpointTests(unittest.TestCase):
         for url, answer in (("http://localhost:11434", None), ("http://127.0.0.1:11434", None),
                             ("http://gpu.test:11434", "192.168.1.30")):
             with self.subTest(url=url):
-                state = model_egress.refuse_cloud_models({"ollama": {"base_url": url}},
-                                                         resolver=lambda h, a=answer: [a or "127.0.0.1"])
+                state = model_egress.refuse_cloud_models(
+                    {"ollama": {"base_url": url, "own_hosts": ["gpu.test"]}},
+                    resolver=lambda h, a=answer: [a or "127.0.0.1"])
                 self.assertFalse(state["refused"])
 
     def test_localhost_model_server_is_never_looked_up(self):

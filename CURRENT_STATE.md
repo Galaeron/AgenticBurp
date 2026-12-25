@@ -3,8 +3,8 @@
 ## Branch and base
 - `main` holds every live branch: PRs #37 to #44, the owner's 16 answers, BN-1 to BN-3 and BN-5 to BN-7, the
   dependency updates of 2026-12-25 and the short README. It carries #40's one-way database migration: back up
-  `harness/harness_state.db` first. The five fix groups of 2026-12-25 (safer active testing, strict settings) are on
-  `claude/tender-darwin-8xspa9` until their Windows run passes: see NOTES.md.
+  `harness/harness_state.db` first. The five fix groups of 2026-12-25 (safer active testing, strict settings) are in
+  since `93080c70`. Later rounds wait on `claude/tender-darwin-8xspa9` for the owner's approval: see NOTES.md.
 - Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
   notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - In neither: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
@@ -33,8 +33,7 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- The combined fix branch, 2026-12-25: see NOTES.md for how it was checked. `main` at `eac82ad9`, Windows CI run 51742406830,
-  and the dependency update `bc31498c`, run 51742405140: every job that ran passes.
+- `main` at `93080c70`: its content passed Windows CI run 51779768189 before the merge. Later rounds: see NOTES.md.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
   Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle

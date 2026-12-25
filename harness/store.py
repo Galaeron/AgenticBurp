@@ -39,8 +39,8 @@ if TYPE_CHECKING:   # bound at run time by _state.add_mirror below
     from harness.store_state import (
         _DB_PATH, _ACTIVE_ENGAGEMENT, _ACTIVE_STORE_PATH, _LEGACY_DB_PATH, _HELD_STORE_LOCK, _INITIALISED,
         _INIT_LOCK, _STATS_LOCK, _CONNECT_STATS, _SAVE_ENGAGEMENT_STATS, _ENGAGEMENT_WRITE, _LOOP_GUARD,
-        _LOOP_GUARD_HITS, _WRITE_BEHIND, _WRITE_BEHIND_LOCK, _DB_OVERRIDE, _DEFERRED_WRITE_STATS, _LOOP_WAITERS,
-        _UNREDACTED_BLOB_FLAGS,
+        _LOOP_GUARD_HITS, _WRITE_BEHIND, _WRITE_BEHIND_LOCK, _DB_OVERRIDE, _DEFERRED_WRITE_STATS, _DEFERRED_PENDING,
+        _KEPT_CONNECTION, _LOOP_WAITERS, _UNREDACTED_BLOB_FLAGS,
     )
 from harness.store_ddl import (
     _SCHEMA, _PLAN_SCHEMA, _CHAIN_SCHEMA, _COVERAGE_SCHEMA, _IDENTITY_SCHEMA, _EVIDENCE_SCHEMA,
@@ -57,11 +57,12 @@ from harness.store_rows import (
 )
 from harness.store_schema import (
     _CONNECT_MAX_ATTEMPTS, _CONNECT_RETRY_BASE_SLEEP, _db_identity, timing_snapshot, _connect,
+    _KeptConnection, _kept_connection, close_kept_connection, _keep,
     _connect_counted, _initialise_connection, StoreCallOnEventLoop, _check_loop_guard, _PROOF_COLUMNS,
     _PROOF_SELECT, _open_read_only,
 )
 from harness.store_writer import (
-    _WRITER_THREAD_NAME, on_event_loop, _db_path, _writer, _run_deferred, defer_write, _hold_loop_open,
+    _WRITER_THREAD_NAME, on_event_loop, _db_path, running_deferred, _finished, _writer, _run_deferred, defer_write, _hold_loop_open,
     _loop_waiter, drain_deferred_writes, write_or_defer, _drain_before_switch,
 )
 from harness.store_migrations import (
@@ -108,7 +109,7 @@ from harness.store_proofs import (
     BLOB_RESOLVED, BLOB_MISSING, BLOB_HASH_MISMATCH, read_evidence_blob,
 )
 from harness.store_ledger import (
-    persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,
+    _CHAIN_HEAD, persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,
     iter_ledger_chain_rows,
     ledger_events_for, ledger_events_for_many,
 )

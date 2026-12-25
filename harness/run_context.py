@@ -736,6 +736,8 @@ class RunContext:
     # use the shared breaker and counters.
     _ollama_breaker: object = field(default=None, repr=False, compare=False)
     fail_open_counters: object = field(default=None, repr=False, compare=False)
+    # What this run's model calls cost (model_cost.RunSpend), made by the first one.
+    _model_spend: object = field(default=None, repr=False, compare=False)
     # E4: the run's one validator-execution registry (execution_registry.py), set
     # by the engagement that owns the run; None means every path runs its own checks.
     execution_registry: object = field(default=None, repr=False, compare=False)

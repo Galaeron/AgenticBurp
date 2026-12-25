@@ -9,7 +9,7 @@ from harness.testing_fixtures.server_app import make_app, server_of
 
 class ListModelsClientTests(unittest.TestCase):
     def _list(self, *, json_data=None, raise_exc=None, status=200):
-        client = OllamaClient(base_url="http://ollama.test")
+        client = OllamaClient(base_url="http://ollama.localhost")
 
         class _Resp:
             def __init__(self):

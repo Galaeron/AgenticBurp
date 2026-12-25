@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import global_throttle
+from harness.access_shown import access_shown, refusal
 from harness.identity_compare import similarity
 from harness.models import Finding, HttpExchange
 from . import effects as fx
@@ -257,7 +258,8 @@ class AccessBypassValidator(Validator):
                 break
 
         def served(out) -> bool:
-            return out is not None and 200 <= out.status < 300 and len((out.body or "").strip()) > 10
+            return (out is not None and len((out.body or "").strip()) > 10
+                    and not refusal(out.status, out.body or ""))
 
         def alike(a, b) -> bool:
             return a is not None and b is not None and similarity(a.body, b.body) >= _SAME
@@ -277,7 +279,9 @@ class AccessBypassValidator(Validator):
             if not served(again) or not alike(again, hit):
                 continue
             shown = attack.shown()
-            if reference is not None and alike(hit, reference):
+            if reference is not None and alike(hit, reference) and access_shown(
+                    (hit.status, hit.body), (reference.status, reference.body),
+                    [(o.status, o.body) for o in (denied, check)]):
                 result = self._result(
                     "confirmed",
                     f"GET {exchange.url} is denied (HTTP {denied.status}) but the same principal reads it "

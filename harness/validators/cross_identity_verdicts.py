@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from harness.intermediary_block import throttled
 from harness import identity_compare
+from harness.access_shown import access_shown
 from harness.models import HttpExchange
 from .base import ValidationResult
 from .cross_identity_fields import _object_body, _principal_for
@@ -36,6 +37,10 @@ class _ReadTally:
     unsent: int = 0
     unsent_why: str = ""
     last_error: Exception | None = None
+    absent: identity_compare.Probe | None = None   # the read of an object that does not exist
+    absent_tried: bool = False
+    no_reference: tuple | None = None   # first match between two readers neither of whom is entitled
+    absent_why: str = ""
     reached_unproven: dict | None = None   # BFLA: reached, but not proven a real bypass
 
 
@@ -117,14 +122,16 @@ class _VerdictSteps:
         import harness.principals as _pr
         # Confirm ONLY when the non-admin's response materially MATCHES the
         # admin's -- i.e. it returned the same privileged data, not merely a
-        # 2xx on an admin-looking path -- AND a declaration says this identity
+        # 2xx on an admin-looking path or a refusal in the same layout -- AND a declaration says this identity
         # is not entitled to the function. The admin namespace is a
         # path-name lead, not a declaration of who may reach the function
         # (a label never declares a route protected); a management
         # view shared with all staff matches the admin's response identically.
         sim = identity_compare.similarity(attempt.body, admin_probe.body) \
             if admin_probe is not None else 0.0
-        if admin_probe is None or sim < identity_compare.MATCH_THRESHOLD:
+        if admin_probe is None or tally.absent is None or not access_shown(
+                (attempt.status, attempt.body), (admin_probe.status, admin_probe.body),
+                [(anon.status, anon.body), (tally.absent.status, tally.absent.body)]):
             tally.reached_unproven = ident  # reached, but not proven to be a real bypass
             return None
         detail = (f"Anonymous -> HTTP {anon.status} (denied); {ident['name']!r} -> HTTP "
@@ -288,6 +295,16 @@ class _VerdictSteps:
                 return self._skip(fc, f"no configured identity probe completed: every probe errored "
                                       f"({errored}; last: {tally.last_error}) -- cannot test access control")
             return self._skip(fc, "no configured identity probe could be sent")
+        if tally.no_reference is not None:
+            ident, detail = tally.no_reference
+            return ValidationResult(
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.3,
+                summary=f"OBSERVATION (not confirmed): {ident.get('name')!r} got the same answer as the "
+                        f"captured request at {exchange.url}, but neither account may see the object, so "
+                        f"both answers may be the same refusal.",
+                evidence=detail, control_outcome="inconclusive",
+                manual_verification="Register the owner's session and re-run: the check then compares "
+                                    "against an answer that is known to be granted.")
         if tally.undeclared is not None:
             # A crossing-shaped match with no ownership declared outranks the other
             # non-confirmations: it is the lead the analyst must resolve.

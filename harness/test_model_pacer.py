@@ -38,6 +38,8 @@ _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _REAL_SLEEP = asyncio.sleep
 _CONFIG = Path(__file__).parent / "config.yaml"
 _URL = "http://fake-ollama:11434"
+# The operator's own servers on other machines: paced like any server off this machine.
+_OWN = {"own_hosts": ["fake-ollama", "other-ollama"]}
 
 
 def _fresh_registries(testcase) -> None:
@@ -112,7 +114,7 @@ class DefaultPacingTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
     """The shipped values, which O11 keeps: a client with no `rate_limit`."""
 
     async def test_default_bucket_values(self):
-        cfg = OllamaClient(_URL).rate_limiter.config
+        cfg = OllamaClient(_URL, access=_OWN).rate_limiter.config
         self.assertEqual((cfg.enabled, cfg.max_tokens, cfg.tokens_per_request, cfg.max_wait_seconds),
                          (True, 1000, 100, 300.0))
         self.assertAlmostEqual(cfg.tokens_per_second, 1000.0 / 60.0)
@@ -123,7 +125,7 @@ class DefaultPacingTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
                           "max_wait_seconds": 300.0, "poll_seconds": 0.1, "local_models": False})
 
     async def test_ten_call_burst_then_one_call_every_six_seconds(self):
-        client = OllamaClient(_URL)
+        client = OllamaClient(_URL, access=_OWN)
         await self.call(client, 20)
         offsets = self.offsets()
         self.assertEqual(offsets[:10], [0.0] * 10)
@@ -135,8 +137,8 @@ class DefaultPacingTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(state["wait_seconds_total"], 60.0, delta=1.5)
 
     async def test_every_client_in_the_process_shares_one_bucket(self):
-        first = OllamaClient(_URL)
-        second = OllamaClient("http://other-ollama:11434", timeout_seconds=30)
+        first = OllamaClient(_URL, access=_OWN)
+        second = OllamaClient("http://other-ollama:11434", access=_OWN, timeout_seconds=30)
         self.assertIs(first.rate_limiter, second.rate_limiter)
         await self.call(first, 10)
         await self.call(second)
@@ -182,7 +184,7 @@ class LocalModelTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
     async def test_local_calls_leave_the_remote_models_burst_alone(self):
         await self.call(OllamaClient("http://localhost:11434"), 30)
         self.arrivals.clear()
-        await self.call(OllamaClient(_URL), 10)
+        await self.call(OllamaClient(_URL, access=_OWN), 10)
         self.assertEqual(self.offsets(), [0.0] * 10)
 
 
@@ -190,7 +192,7 @@ class WaitBoundTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
     """The wait for a token ends at max_wait_seconds (it had no bound before O11)."""
 
     async def _drain(self):
-        client = OllamaClient(_URL)
+        client = OllamaClient(_URL, access=_OWN)
         await self.call(client, 10)
         client.rate_limiter.config.tokens_per_second = 0.0   # a bucket that never refills
         return client
@@ -252,33 +254,33 @@ class RateLimitConfigTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(shipped.tokens_per_second, 1000.0 / 60.0)
 
     async def test_a_configured_pace_applies(self):
-        client = OllamaClient(_URL, rate_limit={"burst_calls": 2, "calls_per_minute": 60})
+        client = OllamaClient(_URL, access=_OWN, rate_limit={"burst_calls": 2, "calls_per_minute": 60})
         await self.call(client, 5)
         for got, want in zip(self.offsets(), [0.0, 0.0, 1.0, 2.0, 3.0]):
             self.assertAlmostEqual(got, want, delta=0.15)
 
     async def test_unconfigured_the_same_calls_all_start_at_once(self):
         # NEGATIVE CONTROL for the test above: the shipped 10-call burst.
-        await self.call(OllamaClient(_URL), 5)
+        await self.call(OllamaClient(_URL, access=_OWN), 5)
         self.assertEqual(self.offsets(), [0.0] * 5)
 
     async def test_disabled_admits_every_call(self):
-        client = OllamaClient(_URL, rate_limit={"enabled": False})
+        client = OllamaClient(_URL, access=_OWN, rate_limit={"enabled": False})
         await self.call(client, 30)
         self.assertEqual(self.offsets(), [0.0] * 30)
         state = rl.pacer_state()
         self.assertEqual((state["enabled"], state["waited"]), (False, 0))
 
     def test_the_last_configured_client_sets_the_pace_for_all(self):
-        first = OllamaClient(_URL, rate_limit={"burst_calls": 2, "calls_per_minute": 60})
-        second = OllamaClient(_URL, rate_limit={"burst_calls": 5})
-        OllamaClient(_URL)   # no rate_limit: leaves the pacer as it is
+        first = OllamaClient(_URL, access=_OWN, rate_limit={"burst_calls": 2, "calls_per_minute": 60})
+        second = OllamaClient(_URL, access=_OWN, rate_limit={"burst_calls": 5})
+        OllamaClient(_URL, access=_OWN)   # no rate_limit: leaves the pacer as it is
         self.assertIs(first.rate_limiter, second.rate_limiter)
         state = rl.pacer_state()
         self.assertEqual((state["burst_calls"], state["calls_per_minute"]), (5, 10))
 
     def test_bad_values_are_refused_and_leave_the_pacer_unchanged(self):
-        OllamaClient(_URL, rate_limit={"burst_calls": 4})
+        OllamaClient(_URL, access=_OWN, rate_limit={"burst_calls": 4})
         before = rl.pacer_state()
         for bad in ("fast", [], {"burst": 3}, {"enabled": "yes"}, {"burst_calls": 0},
                     {"burst_calls": 1.5}, {"burst_calls": True}, {"calls_per_minute": 0},
@@ -286,7 +288,7 @@ class RateLimitConfigTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
                     {"max_wait_seconds": -1}, {"max_wait_seconds": None},
                     {"max_wait_seconds": float("nan")}, {"local_models": "yes"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError) as ctx:
-                OllamaClient(_URL, rate_limit=bad)
+                OllamaClient(_URL, access=_OWN, rate_limit=bad)
             self.assertIn("ollama.rate_limit", str(ctx.exception))
         self.assertEqual(rl.pacer_state(), before)
 
@@ -355,7 +357,7 @@ class ManifestTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
 
     async def test_manifest_records_live_values_and_the_runs_counters(self):
         # The live pacer, not the config dict handed to the manifest.
-        client = OllamaClient(_URL, rate_limit={"burst_calls": 4, "calls_per_minute": 20,
+        client = OllamaClient(_URL, access=_OWN, rate_limit={"burst_calls": 4, "calls_per_minute": 20,
                                                 "max_wait_seconds": 60})
         await self.call(client, 2)          # before the run: 2 of the 4-call burst
         config = {"ollama": {"rate_limit": {"burst_calls": 10}}}
@@ -400,7 +402,7 @@ class FreshPacerFixtureTests(unittest.TestCase):
         # NEGATIVE CONTROL: no fixture, the next client gets the drained bucket.
         _fresh_registries(self)
         rl.get_token_limiter(rl.PACER_NAME)._limiter._tokens = 0
-        self.assertEqual(OllamaClient(_URL).rate_limiter._limiter._tokens, 0)
+        self.assertEqual(OllamaClient(_URL, access=_OWN).rate_limiter._limiter._tokens, 0)
 
 
 if __name__ == "__main__":

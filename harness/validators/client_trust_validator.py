@@ -57,6 +57,7 @@ from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from harness.access_shown import refusal, visible_text
 from .readiness import Refusal, needs_writes
 from .injection_targets import replay_headers
 from . import effects as fx
@@ -87,6 +88,69 @@ def _formats(cents: int) -> list[str]:
     """Distinctive renderings of a cents amount to look for in a summary page."""
     dollars = f"{cents // 100}.{cents % 100:02d}"
     return [dollars, str(cents)]
+
+
+# Flattened keys that name a sum the user may be meant to choose.
+_USER_CHOSEN = frozenset({"amount", "value"})
+
+
+def _smaller_amount(original: str, shown: str) -> int:
+    """A positive amount below the captured one whose rendering is not in `shown`; 0
+    when there is none. The upper nine tenths of the range, so it stays distinctive."""
+    top = _numeric(original) or 0
+    low = max(1, top // 10)
+    for _ in range(50 if top > 1 else 0):
+        pick = low + secrets.randbelow(top - low)
+        if not _shows_amount(shown, _formats(pick)[0]):
+            return pick
+    return 0
+
+
+def _shows_amount(text: str, amount: str) -> bool:
+    return re.search(rf"(?<![\d.,]){re.escape(amount)}(?!\d|[.,]\d)", text or "") is not None
+
+
+_TURNED_DOWN = re.compile(
+    r"\b(?:cannot|can't|can not|could not|couldn't|unable|not (?:valid|allowed|accepted|possible|available|correct)|"
+    r"invalid|incorrect|wrong|reject\w*|refus\w*|declin\w*|denied|mismatch|does not match|error|failed)\b", re.I)
+
+
+# A value named as what is to be paid, with its amount right after it.
+_PAYABLE = r"(?:total|amount[ _]?(?:due|charged|payable)|(?:you|to) pay|balance[ _]?due|charged)"
+_NOT_PAYABLE = r"(?:saving|saved|discount|off\b|before|was\b|offer|request|suggest|propos)"
+
+
+def _payable(body: str, amount: str) -> bool:
+    """Whether the page names `amount` as its total, amount due or amount charged."""
+    return re.search(rf"\b\w*{_PAYABLE}\b(?:(?!{_NOT_PAYABLE})[^\d]){{0,30}}{re.escape(amount)}(?!\d|[.,]\d)",
+                     visible_text(body), re.I) is not None
+
+
+def _refused_price(body: str, amount: str) -> str:
+    """Why a page that shows the smaller amount turns it down, or ""."""
+    for piece in re.split(r"<[^>]+>|\n", body or ""):
+        if _shows_amount(piece, amount) and _TURNED_DOWN.search(piece):
+            return "the page names it in a refusal"
+    return "the page is a refusal" if refusal(200, body or "") else ""
+
+
+def _unclear_price(body: str, amount: str, case: "_ValueCase", *, own_answer: bool) -> str:
+    """Why a page that shows the smaller amount does not settle whether it was
+    accepted, or "". On a later read, a total that carries it settles it, unless the
+    page names the captured amount as payable too (a line total and an order total)."""
+    original = _formats(_numeric(case.original) or 0)[0]
+    if not own_answer and _payable(body, amount) and not _payable(body, original):
+        return ""
+    if _shows_amount(body, original):
+        return f"the captured amount ${original} is still shown beside it"
+    captured = case.exchange.response_body or ""
+    if own_answer and captured and not _shows_amount(captured, original):
+        return "only the answer to the write repeats it, where the captured answer showed no amount"
+    return ""
+
+
+def exchange_path(exchange: HttpExchange) -> str:
+    return f"{(exchange.method or 'POST').upper()} {urlsplit(exchange.url).path}"
 
 
 # Claims and state fields that carry a principal's privilege, tier or standing.
@@ -303,6 +367,8 @@ class _ValueCase:
     resp: Any = None
     wanted: list[str] = dc_field(default_factory=list)
     pages: list[str] = dc_field(default_factory=list)
+    read_from: list[str] = dc_field(default_factory=list)   # the address of each page, "" for the write's answer
+    before: dict[str, str] = dc_field(default_factory=dict)  # address -> its text before the write
     targets: list[str] = dc_field(default_factory=list)
     refused: str = ""
     held: Any = None                 # the guardrail behind `refused`
@@ -445,6 +511,7 @@ class ClientTrustValidator(Validator):
         try:
             async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
+                await self._value_before(case, client)
                 rejected = await self._value_write(case, client)
                 if rejected is not None:
                     return rejected
@@ -475,16 +542,39 @@ class ClientTrustValidator(Validator):
         vkey = _value_field(fields)
         if vkey is None:
             return self._skip("no server-owned value field (price/amount/total) in the request body")
+        if _flat(vkey) in _USER_CHOSEN:
+            other = next((k for k in fields if _flat(k) not in _USER_CHOSEN
+                          and _value_field({k: fields[k]}) is not None), None)
+            if other is None:
+                return self._skip(f"{vkey!r} alone may be a sum the user is meant to choose (a transfer, a "
+                                  f"donation), so a changed one shows nothing; no write was sent")
+            vkey = other
         original = str(fields.get(vkey))
-        # A distinctive 5-digit sentinel amount (in cents) -> $DDD.CC, unlikely to
-        # appear by chance; kept well below the original so it also demonstrates the
-        # "buy for less" exploit direction without any purchase.
-        sentinel = secrets.randbelow(90000) + 1000
-        if str(sentinel) == original:
-            sentinel += 7
+        # Always below the captured amount: the check never moves more than the user did.
+        sentinel = _smaller_amount(original, exchange.response_body or "")
+        if not sentinel:
+            return self._skip(f"no smaller positive amount than the captured {vkey}={original} to try")
         method = (exchange.method or "POST").upper()
         p = urlsplit(exchange.url)
         return _ValueCase(exchange, fields, kind, vkey, original, sentinel, method, f"{p.scheme}://{p.netloc}")
+
+    async def _value_before(self, case: "_ValueCase", client) -> None:
+        """The summary pages before the write, when the run can afford them: a page may
+        show the smaller amount already. The amount is then picked to be on none."""
+        remaining = getattr(self.run_context.budget, "remaining", None)
+        targets = list(dict.fromkeys([case.exchange.url] + [case.origin + sp for sp in _SUMMARY_PATHS]))
+        if remaining is not None and remaining < 2 * len(targets) + 2:
+            return
+        headers = {k: v for k, v in self._headers(case.exchange).items() if k.lower() != "content-type"}
+        for t in targets:
+            try:
+                rr = await self._send(client, "GET", t, headers, None)
+            except httpx.HTTPError:
+                continue
+            if not throttled(rr.status_code):
+                case.before[t] = rr.text or ""
+        case.sentinel = _smaller_amount(
+            case.original, " ".join([case.exchange.response_body or "", *case.before.values()])) or case.sentinel
 
     async def _value_write(self, case: "_ValueCase", client) -> ValidationResult | None:
         """The write with the sentinel amount (on a refreshed CSRF token when the
@@ -528,7 +618,7 @@ class ClientTrustValidator(Validator):
         case.wanted = _formats(case.sentinel)
         read_headers = {k: v for k, v in self._headers(case.exchange).items()
                         if k.lower() != "content-type"}
-        case.pages = [resp.text or ""]
+        case.pages, case.read_from = [resp.text or ""], [""]
         case.targets = list(dict.fromkeys([str(resp.url)] + [case.origin + sp for sp in _SUMMARY_PATHS]))
         for t in case.targets:
             try:
@@ -537,6 +627,7 @@ class ClientTrustValidator(Validator):
                     case.errors.append(f"GET {t}: {throttled(rr.status_code)}")
                     continue
                 case.pages.append(rr.text or "")
+                case.read_from.append(t)
             except SafetyGateBlocked as e:
                 # Nothing more can send once the gate refuses (budget, scope).
                 case.refused, case.held = e.decision.reason, guardrails.from_authorization(e.decision)
@@ -546,19 +637,49 @@ class ClientTrustValidator(Validator):
                 continue
 
     def _value_verdict(self, case: "_ValueCase") -> ValidationResult:
-        """Confirmed when a read shows the sentinel amount."""
+        """Confirmed when a page shows the sentinel amount and did not before the write."""
         vkey, sentinel, wanted, pages, refused, errors = (
             case.vkey, case.sentinel, case.wanted, case.pages, case.refused, case.errors)
-        for body in pages:
-            if wanted[0] in body:  # the $DDD.CC rendering of the sentinel
+        turned_down = unclear = ""
+        for where, body in zip(case.read_from, pages):
+            if _shows_amount(body, wanted[0]):  # the $DDD.CC rendering of the sentinel
+                if where and where not in case.before:
+                    errors = errors + [f"{where} shows ${wanted[0]}, but was not read before the write"]
+                    continue
+                if _shows_amount(case.before.get(where) or case.exchange.response_body or "", wanted[0]):
+                    continue   # it was there before the write
+                if why := _refused_price(body, wanted[0]):
+                    turned_down = why
+                    continue
+                if why := _unclear_price(body, wanted[0], case, own_answer=not where):
+                    unclear = f"{where or 'the answer to the write'}: {why}"
+                    continue
+                page = (f"{where}, which did not show it before the write," if where
+                        else "the answer to that write")
                 return ValidationResult(
                     self.name, "confirmed", "business_logic", confidence=0.9,
                     summary=(f"Excessive trust in client-side controls confirmed: the server accepted a "
-                             f"client-supplied {vkey} and reflected it back on an independent read."),
+                             f"client-supplied {vkey} and shows it in {'a separate read' if where else 'its answer'}."),
                     evidence=(f"The captured request set {vkey}={case.original}; replaying it with "
-                              f"{vkey}={sentinel} caused the summary to show the attacker-chosen amount "
-                              f"(${wanted[0]}). The server trusts the client value instead of its own "
-                              f"authoritative price. No checkout/purchase was performed."))
+                              f"the smaller {vkey}={sentinel} made {page} show ${wanted[0]}. The server trusts the "
+                              f"client value instead of its own authoritative price. One such write was "
+                              f"sent to {exchange_path(case.exchange)}, and no other write: if that "
+                              f"request itself places an order or a payment, one was made for the smaller "
+                              f"amount. It was not undone."))
+        if unclear and not turned_down:
+            return ValidationResult(
+                self.name, "inconclusive", "business_logic", confidence=0.3,
+                summary=f"LEAD (not confirmed): the smaller {vkey} appeared after the write, but it is not clear "
+                        f"that it is what would be paid ({unclear}); not a negative result",
+                evidence=f"The captured request set {vkey}={case.original}; with {vkey}={sentinel}, "
+                         f"${wanted[0]} was newly shown. {unclear}.",
+                manual_verification=f"Open the cart or order after {exchange_path(case.exchange)} and check "
+                                    f"which amount is due: ${wanted[0]} means the client's price is trusted.")
+        if turned_down:
+            return ValidationResult(
+                self.name, "not_confirmed", "business_logic", confidence=0.0,
+                summary=f"The tampered {vkey} was named but not accepted: {turned_down}.",
+                evidence=f"Set {vkey}={sentinel}; ${wanted[0]} was shown, and {turned_down}.")
         answered = len(pages) - 1
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])

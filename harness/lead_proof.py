@@ -197,8 +197,8 @@ def _harness_confirmed(proof: ProofRecord) -> bool:
 
 async def _prove_by_validator(lead: leads.Lead, validators: list, exchange,
                               run_id: str) -> leads.Lead:
-    from harness.validators.base import (observed_result_of, proof_artifact_kwargs,
-                                         proof_limitation_of)
+    from harness.validators.base import (mechanism_class_of, observed_result_of, proof_artifact_kwargs,
+                                         proof_limitation_of, proves_finding_class)
     from harness.validators.registry import lead_finding
     finding = lead_finding(lead)
     attempts: list[dict] = []
@@ -220,6 +220,10 @@ async def _prove_by_validator(lead: leads.Lead, validators: list, exchange,
             **proof_artifact_kwargs(result, target_url=exchange.url))
         attempts.append({"step": "validator", "validator": name,
                          "outcome": proof.verdict.value, "proven_by": proof.proven_by})
+        if _harness_confirmed(proof) and not proves_finding_class(validator, result, finding, exchange):
+            attempts[-1]["detail"] = f"proved {mechanism_class_of(validator, result)}, not the lead's class"
+            against.append(f"{name}: {attempts[-1]['detail']} ({lead.vulnerability_class})")
+            continue
         if _harness_confirmed(proof):
             return _promote(lead, TIER_CONFIRMED, proof.to_dict(), attempts)
         if proof.confirmed:

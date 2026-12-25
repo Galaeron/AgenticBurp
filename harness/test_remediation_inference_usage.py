@@ -38,7 +38,7 @@ class RateGate(Gate):
 
 class UsageCallerTests(unittest.IsolatedAsyncioTestCase):
     def client(self, handler):
-        client = OllamaClient("http://provider.invalid")
+        client = OllamaClient("http://provider.invalid", access={"own_hosts": ["provider.invalid"]})
         client.audit_logger = Mock()
         client.rate_limiter = RateGate()
         real_client = httpx.AsyncClient

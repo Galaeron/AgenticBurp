@@ -48,6 +48,7 @@ harness.identity*
 harness.js_endpoint_extractor
 harness.lock_preflight
 harness.model_activity
+harness.model_key_env
 harness.models
 harness.naming
 harness.objective_profiles
@@ -87,6 +88,9 @@ harness.cwe_ids
 harness.graphql_document
 harness.guardrails
 harness.intermediary_block
+harness.body_similarity
+harness.access_shown
+harness.mechanism_labels
 harness.js_call_parser
 harness.policy_refusal
 harness.source_maps
@@ -99,6 +103,8 @@ harness.activity_feed
 harness.anthropic_provider
 harness.circuit_breaker
 harness.llm_provider
+harness.model_access
+harness.model_cost
 harness.model_egress
 harness.ollama_client*
 harness.openai_provider
