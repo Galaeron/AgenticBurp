@@ -11,6 +11,30 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Hosted models, and fewer false "confirmed" results
+
+- **If your model server runs on another machine, add its host to `ollama.own_hosts`**, or set
+  `ollama.allow_cloud_models: true` (its prompts are then masked). Before, only the model's name decided.
+- Every model role can use a hosted, OpenAI-compatible service. `ollama.api_key_env` names the environment variable
+  that holds the key; it is sent only to that service, over https. `ollama.forwards_remote` marks a local relay.
+- `ollama.max_cost_usd` limits what one run's model calls cost; the run's cost is shown in its result.
+  `ollama.private_routing` (on) asks OpenRouter for providers that neither train on nor keep prompts.
+- A login written in a model address is sent as a header and no longer shown in logs, errors, `/health/details` or run
+  manifests. Programs the harness starts no longer inherit model provider keys.
+- Access control, JWT, enumeration and weak-password checks confirm only when access, or the account, was really
+  shown. A refusal sent with a 200 no longer counts as access.
+- A proof confirms or refutes only a finding of its own class; a label that names one mechanism (a CAPTCHA bypass, a
+  price manipulation) needs a check that declares it.
+- OAuth: a missing or short `state`, and a missing PKCE on a client not shown to be public, are observations.
+- Second-order SQL injection and stored template injection confirm only when the change follows the write. The
+  second-order object check needs a declared owner.
+- Race: confirms on a duplicate entry, a passed limit or a negative stock; otherwise a lead that names the limit to
+  look for. TOCTOU sends one single write first and needs `max_burst_size` 3 or more.
+- Client trust: the tampered amount is always below the captured one. A price that is refused is not confirmed; one
+  that only appears beside the captured amount is a lead, unless the page names it as what is due.
+- Tests: a clean-twin shop (62 safe look-alike pages, 53 with a vulnerable form) and a model that claims every flaw. No
+  safe page may be confirmed or exported as proven; each vulnerable form must be. A new validator needs a page.
+
 ### Safer active testing, and settings that cannot fail silently
 
 - Upgrade the harness and the Burp jar together, and read the two settings lines below before you start the server.
