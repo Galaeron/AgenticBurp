@@ -13,7 +13,7 @@ from harness.run_context import CaseRun, RunContext
 from harness.testing_fixtures.dispatch import DispatchCase
 from harness.testing_fixtures.fake_run import make_run
 from harness.testing_fixtures.wire_servers import DesyncPair, H2Server, RawH1Server
-from harness.validators.http_request_smuggling_validator import _CONTROL_ORDERS, HttpRequestSmugglingValidator
+from harness.validators.http_request_smuggling_validator import _CONTROL_ORDERS, _STEADY_READS, HttpRequestSmugglingValidator
 
 
 def _finding():
@@ -159,23 +159,41 @@ class StrayNotFoundTests(unittest.TestCase):
         for _ in range(40):
             self.assertNotEqual(self.verdict(lambda i: i > 0 and rng.random() < 0.33).status, "confirmed")
 
-    def test_a_page_that_disappears_after_any_post_is_the_control_s_doing(self):
-        state = {"posted": False}
-
-        def status(path):       # the GET after a POST is a 404, then the page is back
-            was, state["posted"] = state["posted"], False
-            return 404 if was else 200
-        server = RawH1Server(status_for=status)
-        self.addCleanup(server.close)
-        serve = server.received
+    def after_posts(self, gone):
+        """The verdict on a page whose answer depends on the last POST: `gone(post, n)` says
+        whether the n-th GET after `post` (its bytes) gets a 404."""
+        state = {"post": b"", "gets": 0}
 
         class _Seen(list):
-            def append(self, raw):
-                state["posted"] = state["posted"] or raw.startswith(b"POST ")
-                super().append(raw)
-        server.received = _Seen(serve)
-        result = _validate(server.base + "/cart", max_requests=80)[0]
+            def __setitem__(self, index, raw):
+                if raw.startswith(b"POST ") and raw != state["post"]:
+                    state.update(post=raw, gets=0)
+                super().__setitem__(index, raw)
+        server = RawH1Server(status_for=lambda path: status())
+        self.addCleanup(server.close)
+        server.received = _Seen()
+
+        def status():
+            if server.received[-1].startswith(b"POST "):
+                return 200
+            state["gets"] += 1
+            return 404 if state["post"] and gone(state["post"], state["gets"]) else 200
+        return _validate(server.base + "/cart", max_requests=80)[0]
+
+    def test_a_page_that_disappears_after_any_post_is_the_control_s_doing(self):
+        result = self.after_posts(lambda post, n: n == 1)
         self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("a well-formed POST was followed by the same change", result.evidence)
+
+    def test_plain_reads_must_all_answer_as_before(self):
+        def desynced(post, n):
+            return b"transfer-encoding:" in post.lower() and n == 1
+        self.assertEqual(self.after_posts(desynced).status, "confirmed")
+        for read in (4, 11, _STEADY_READS + 1):     # the last round had one or two reads of its own
+            with self.subTest(read=read):
+                result = self.after_posts(lambda post, n, r=read: desynced(post, n) or n == r)
+                self.assertEqual(result.status, "not_confirmed", result.summary)
+                self.assertIn("the page alone answered 404 as well", result.evidence)
 
     def test_no_order_matches_back_ends_asked_in_turn(self):
         def confirms(order, n, lacking, offset):
