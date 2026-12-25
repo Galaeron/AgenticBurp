@@ -152,7 +152,8 @@ class Executor:
         self.admission = Admission(
             budgets=budgets, phase=phase_gate, tool_gate=self.tool_gate,
             paused=lambda: self.paused.cause if self.paused is not None else "",
-            cancelled=self._cancelled, gate=getattr(run_context, "gate", None))
+            cancelled=self._cancelled, gate=getattr(run_context, "gate", None),
+            run_budget=getattr(run_context, "budget", None))
         if isinstance(run_context, RunContext):
             run_context.admission = self.admission      # its transports ask before each send
             run_context.budget.admission = self.admission

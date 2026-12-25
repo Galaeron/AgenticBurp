@@ -21,14 +21,14 @@ rules there (shell.py, egress_proxy.AgentPolicy), with its share of the same bud
 What an answer covers:
   call    the requests that were shown, each once; nothing else is asked for later
           (http_send, fuzz, a lead's replay).
-  check   run_check: the shown request alone, up to the check's write ceiling of
-          copies. Any other write asks again; after a "no" the check writes no more.
-  proof   a lead's coded proof: writes to the shown method and path, with the values the
-          check picks, up to the stated number for the whole lead. Another method or path
-          asks again; after a "no" the proof writes no more.
+  check   run_check: writes to the shown method, origin and path, with the values the
+          check picks, up to the stated number (the check's write ceiling). Another
+          method, origin or path asks again; after a "no" the check writes no more.
+  proof   a lead's coded proof: the same, and the number is for the whole lead.
 The clean-up of a change that a check made (a send marked as a restore) follows from
 the approved write: it asks nothing more, there are never more of them than writes, and
-a pause or a cancel lets it finish.
+a pause, a cancel or a spent budget lets it finish. It is counted, so a run's sends can
+pass its cap by its clean-ups, at most one for each write; no new request does.
 """
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from harness import request_meaning
 from harness.security import is_identity_credential_header
@@ -61,8 +62,8 @@ class Step:
     exact: Counter = field(default_factory=Counter)      # request key -> copies left
     rules: set = field(default_factory=set)              # the asking rules a yes answered
     lead_id: str = ""
-    most_writes: int = 0                     # check: copies of one request; proof: of the lead
-    places: set = field(default_factory=set)             # proof: (method, path) answered yes
+    most_writes: int = 0                     # check, proof: writes in all
+    places: set = field(default_factory=set)             # their places answered yes (place_of)
     writes: int = 0
     cleanups: int = 0
     declined: str = ""
@@ -72,25 +73,30 @@ class Step:
         for request in requests:
             self.exact[request.key] += copies
 
+    def follows(self, cleanup: bool) -> bool:
+        """Whether this is the clean-up of a write that this step made."""
+        return cleanup and self.cleanups < self.writes
+
     def covers(self, request: SentRequest, *, cleanup: bool) -> bool:
-        if self.exact[request.key] > 0:
+        if self.exact[request.key] > 0 or self.follows(cleanup):
             return True
-        if cleanup and self.cleanups < self.writes:
-            return True
-        return self.kind == PROOF and self.writes < self.most_writes \
+        return self.kind != CALL and self.writes < self.most_writes \
             and place_of(request) in self.places
 
     def sent(self, request: SentRequest, *, cleanup: bool) -> None:
-        if self.exact[request.key] > 0:
-            self.exact[request.key] -= 1
-        elif cleanup:
+        if self.follows(cleanup):
             self.cleanups += 1
             return
+        if self.exact[request.key] > 0:
+            self.exact[request.key] -= 1
         self.writes += request.writes
 
 
 def place_of(request: SentRequest) -> tuple:
-    return (request.methods, tuple(request_meaning.plain_path(p) for p in request.paths))
+    """What a yes to one write of a check covers: its methods, its origin, its paths."""
+    parts = urlsplit(request.url)
+    port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    return (request.methods, (parts.scheme, parts.hostname, port), tuple(request_meaning.plain_path(p) for p in request.paths))
 
 
 _STEP: contextvars.ContextVar[Step | None] = contextvars.ContextVar("unsafe_agent_step",
@@ -127,6 +133,7 @@ class Admission:
     paused: Callable[[], str]
     cancelled: Callable[[], bool] = lambda: False
     gate: Any = None                         # the run's SafetyGate
+    run_budget: Any = None                   # the run's RequestBudget, reserved after this step
 
     # -- the step --------------------------------------------------------------
 
@@ -182,7 +189,7 @@ class Admission:
     def _judge(self, step: Step, request: SentRequest, capability: str, cleanup: bool
                ) -> tuple[Refusal | None, Any]:
         """(why it may not leave, None), (None, why it needs an answer) or (None, None)."""
-        held = self.held(cleanup=cleanup)
+        held = self.held(cleanup=step.follows(cleanup))
         if held is not None:
             return held, None
         writes = request.writes
@@ -207,9 +214,12 @@ class Admission:
             return None, None
         if step.kind != CALL and step.declined:
             return Refusal("blocked", step.declined), None
-        if step.kind == PROOF and step.writes >= step.most_writes:
-            return Refusal("blocked", f"refused: this proof has made the {step.most_writes} "
+        if step.kind != CALL and writes and step.writes >= step.most_writes:
+            return Refusal("blocked", f"refused: this {step.kind} has made the {step.most_writes} "
                                       "writing sends it may make"), None
+        spent = self.budgets.sends_spent()
+        if spent:       # a yes could not send it
+            return Refusal("budget_exhausted", spent), None
         return None, (rule if asks else "write")
 
     @staticmethod
@@ -230,19 +240,24 @@ class Admission:
                                                 check=capability)
         else:
             question = approvals.request_shown(step.tool, [request], agent=step.agent,
-                                               sends=max(1, step.most_writes), check=capability)
+                                               sends=step.most_writes - step.writes,
+                                               check=capability, values=request.writes)
         reason = await self.tool_gate.settle(question, ToolDecision.CONFIRM)
         if reason:
             step.declined = reason
             return Refusal("blocked", reason)
-        if step.kind == PROOF and request.writes:
+        if request.writes:
             step.places.add(place_of(request))
         else:
             step.allow([request], copies=max(1, step.most_writes))
         return None
 
     def _take(self, step: Step, request: SentRequest, ask: Any, cleanup: bool) -> Refusal | None:
-        reason = self.budgets.take_send()
+        reason = "" if step.follows(cleanup) else self.budgets.take_send()
+        if step.follows(cleanup):       # never left undone for want of budget, and counted
+            self.budgets.sends += 1
+            if getattr(self.run_budget, "remaining", None) == 0:
+                self.run_budget.allow_over()
         if reason:
             return Refusal("budget_exhausted", reason)
         step.sent(request, cleanup=cleanup)

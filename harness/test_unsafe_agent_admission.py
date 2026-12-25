@@ -76,11 +76,11 @@ class _Check:
 
     async def validate(self, finding, exchange):
         from harness.validators.base import ValidationResult
-        for method, path, body, headers in self.sends:
+        for method, path, body, headers, *restores in self.sends:
             origin = "/".join(exchange.url.split("/")[:3])
             self.outcomes.append(await self.run_context.target_transport().send(
                 method, origin + path, capability=self.name, headers=headers, body=body,
-                max_redirects=0))
+                max_redirects=0, restore_ref="made-by-this-check" if restores else ""))
         return ValidationResult(validator_name=self.name, status="not_confirmed", confirmed=False,
                                 summary="nothing found")
 
@@ -197,9 +197,28 @@ class CheckAdmissionTests(RouteCase):
         self.assertEqual(_Quiet.hits, ["POST /item"])
         self.assertEqual(check.outcomes[1].outcome, "blocked")
 
+    def test_one_question_covers_the_values_a_check_sends_up_to_its_ceiling(self):
+        check, _ = self.check([("POST", "/item", f"id={n}", FORM) for n in range(5)])
+        self.assertEqual((len(self.seen), self.seen[0]["body"], self.seen[0]["sends"]), (1, "id=0", 3))
+        self.assertIn("sends other values too, to this method, origin and path only: at most 3 writing",
+                      self.seen[0]["detail"])
+        self.assertEqual(_Quiet.bodies, ["id=0", "id=1", "id=2"])
+        self.assertIn("3 writing sends", check.outcomes[3].error)
+
     def test_control_a_check_that_only_reads_asks_nothing(self):
         self.check([("GET", "/item?id=2", None, {})])
         self.assertEqual((_Quiet.hits, self.seen), (["GET /item?id=2"], []))
+
+
+class CleanUpAtTheCapTests(RouteCase):
+    def test_the_last_clean_up_goes_out_and_no_new_request_does(self):
+        made, undone = ("POST", "/item", "id=1", FORM), ("DELETE", "/item/1", None, {}, True)
+        check = _Check([made, undone, made, undone, undone, ("GET", "/item", None, {})])
+        view = self.drive([ADVANCE, {"tool": "run_check", "args": {
+            "base_ref": self.read_ref, "class": "fixture_class"}}], registry=_Registry(check),
+            limits={"max_sends": 3})
+        self.assertEqual(_Quiet.hits, ["POST /item", "DELETE /item/1"] * 2)
+        self.assertEqual((view["budgets"]["sends"], len(self.seen)), ([4, 3], 1))
 
 
 class CodedProofTests(RouteCase):
@@ -280,14 +299,28 @@ class CleanUpTests(_StepCase):
 
     async def test_one_clean_up_for_each_write_even_while_paused(self):
         from harness.unsafe_agent.admission import CHECK, Step, step_scope
-        step, sent = self.admission(), []
+        step = self.admission()
         with step_scope(Step(kind=CHECK, tool="run_check", most_writes=1)):
-            sent.append(await step.admit("DELETE", "http://t/x/1", cleanup=True, body="0"))
+            self.assertIsNone(await step.admit("POST", "http://t/x"))
             self.paused = "operator_paused"
-            for n in range(3):
-                sent.append(await step.admit("DELETE", f"http://t/x/{n}", cleanup=True))
-        self.assertEqual(len(self.asked), 2)    # the first two had no write to follow from
-        self.assertEqual(step.budgets.sends, 4)
+            self.assertIsNone(await step.admit("DELETE", "http://t/x/1", cleanup=True))
+            self.assertIn("paused", (await step.admit("DELETE", "http://t/x/2", cleanup=True)).reason)
+        self.assertEqual((len(self.asked), step.budgets.sends), (1, 2))
+
+    async def test_a_clean_up_goes_out_and_is_counted_when_the_budgets_are_spent(self):
+        from harness.run_context import RequestBudget
+        from harness.unsafe_agent.admission import CHECK, Step, step_scope
+        from harness.unsafe_agent.gates import Budgets, Limits
+        run = RequestBudget(3)
+        step = self.admission(budgets=Budgets(limits=Limits(max_sends=3)), run_budget=run)
+        out = []
+        with step_scope(Step(kind=CHECK, tool="run_check", most_writes=9)):
+            for method, cleanup in (("POST", False), ("DELETE", True), ("POST", False), ("DELETE", True),
+                                    ("DELETE", True), ("POST", False), ("GET", False)):
+                got = await step.admit(method, "http://t/x", cleanup=cleanup)
+                out.append(got is None and run.reserve(1))
+        self.assertEqual(out, [True, True, True, True, False, False, False])
+        self.assertEqual((step.budgets.sends, run.used, run.reserve(1)), (4, 4, False))
 
     async def test_control_another_write_is_held_by_the_pause(self):
         from harness.unsafe_agent.admission import CHECK, Step, step_scope
@@ -354,6 +387,15 @@ class HeldTests(_StepCase):
                 self.assertIsNone(await step.admit(method, "http://t" + path, body=str(len(self.asked))))
                 self.assertEqual(len(self.asked), asked)
             self.assertIn("5 writing sends", (await step.admit("POST", "http://t/a")).reason)
+
+    async def test_a_yes_is_for_one_origin(self):
+        for kind in ("check", "proof"):
+            step = self.admission()
+            with self.subTest(kind=kind), self.step(kind):
+                for url, asked in (("http://h/x", 1), ("http://H:80/x", 1), ("http://other:81/x", 2),
+                                   ("http://h:81/x", 3), ("https://h/x", 4)):
+                    self.assertIsNone(await step.admit("POST", url))
+                    self.assertEqual(len(self.asked), asked, url)
 
     async def test_a_no_ends_the_writes_of_a_check(self):
         step = self.admission()
@@ -433,6 +475,27 @@ class PatternTests(RouteCase):
         self.assertLess(max(slow or [0]), 1.0)
         self.assertIn("did not finish", self.model.prompts[1])
         self.assertIn('\\"hits\\"', json.dumps(self.model.prompts[3]))
+
+
+class PatternClockTests(unittest.TestCase):
+    """A slow start is not the pattern's fault: the matching has a clock of its own."""
+
+    def slow(self, seconds: float):
+        from harness.unsafe_agent import patterns
+        return mock.patch.object(patterns, "_CHILD", f"import time; time.sleep({seconds})\n" + patterns._CHILD)
+
+    def test_a_slow_start_does_not_refuse_an_ordinary_pattern(self):
+        from harness.unsafe_agent import patterns
+        with self.slow(1.0), mock.patch.object(patterns, "TIMEOUT_SECONDS", 0.6):
+            self.assertEqual(patterns.first_matches("a+b", ["xaab", "c"]), [(1, 4), None])
+
+    def test_a_process_that_never_gets_ready_is_ended(self):
+        from harness.unsafe_agent import patterns
+        with self.slow(30), mock.patch.object(patterns, "START_SECONDS", 0.3):
+            started = time.monotonic()
+            with self.assertRaisesRegex(patterns.PatternRefused, "did not start"):
+                patterns.first_matches("a+b", ["xaab"])
+            self.assertLess(time.monotonic() - started, 5)
 
 
 class PauseTests(RouteCase):

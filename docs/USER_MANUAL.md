@@ -286,7 +286,7 @@ rules, your answer, one send of the budget. A shell command's requests pass the 
 | `crawl` | Reads the target's pages with GET | No redirect off the target or to a page such as `/logout` |
 | `browse` | Opens a page in a browser and lists its requests | A write the page makes is listed, never sent |
 | `fuzz` | One request with a list of values | One send per value; writes ask once, for the whole list |
-| `run_check` | Runs a coded check on one exchange | Stops at the send budget; asks for each write as it is about to send it |
+| `run_check` | Runs a coded check on one exchange | Stops at the send budget; asks at its first write, with the most it will send |
 | `callback_url`, `callback_check` | A URL that records a hit, for blind findings | Needs a listener and `validators.oob_callbacks_enabled` |
 | `adopt_session` | Keeps the session a login returned, under a name | The model never sees its value; your own identities cannot be replaced |
 | `site_map`, `read_exchange`, `note`, `todo`, `coverage`, `load_skill` | Read what is known and keep notes | Send nothing |
@@ -310,7 +310,9 @@ there is no upper bound. A change made at run time applies to the next run and i
 limits (the start form or body) override them for that run. In the Burp tab, Apply first lists each
 changed limit as `name old -> new` and asks; Cancel sends nothing.
 
-A resumed run keeps what it had spent: its sends and those before the pause never pass `max_sends` together.
+A resumed run keeps what it had spent: no new request goes out above `max_sends`, counted over the pause. Only the
+clean-up of a change that a check made goes out above it, so a target is not left changed: it is counted too, and
+there is at most one for each write the check made.
 
 In the Burp "Unsafe agent" tab each pending approval shows its kind. **Harness proof replay** (agent
 `harness:proof`) is the harness asking before a lead's proof sends writes: it shows the lead, the requests and
@@ -318,8 +320,10 @@ the most writing sends the proof may make (fewer go out when a round does not re
 
 - A lead without a coded check is replayed. One question shows every request of the replay; only those go out.
 - A lead with a coded check asks at its first write. The check picks the values it sends, so your yes covers
-  writes to the shown method and path, up to the stated number for the whole lead (the checks'
-  `mutating_ceiling_by_check`). Another method or path asks again.
+  writes to the shown method, origin and path, up to the stated number for the whole lead (the checks'
+  `mutating_ceiling_by_check`). Another method, origin or path asks again; after a no, nothing more is written.
+
+`run_check` asks the same way, as an agent tool call: one question with its first write and the most it will send.
 
 A proof sends writes in the active phase only. Denied or unanswered, it sends no write and the lead stays a lead.
 Every other request is an **Agent tool call**. Both are answered with Approve / Deny, one at a time.

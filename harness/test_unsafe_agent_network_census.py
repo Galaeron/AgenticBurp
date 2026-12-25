@@ -63,6 +63,7 @@ CHANNELS = {
                                        "PackageRegistryClient._check_pypi"],
         "leg_self_test.py": ["_reset", "_fixture_up"],              # its own loopback fixture
         "run_queue.py": ["ReviewOverlap.start", "IdleReview.start"],    # a task, not a channel
+        "unsafe_agent/patterns.py": ["_in_child"],                  # matches a pattern, sends nothing
         "server_routes_unsafe_agent.py": ["_add_start_routes", "_add_resume_routes"],
     }.items() for name in names},
 }
@@ -139,10 +140,11 @@ class CensusTests(unittest.TestCase):
                     asks.add((name, node.func.attr))
         self.assertEqual({name for name, _ in asks}, set(ASKS))
 
-    def test_the_agents_own_package_opens_nothing_but_the_sandbox(self):
+    def test_the_agents_own_package_opens_only_the_sandbox_and_the_pattern_process(self):
         mine = {(n, f) for n, s in self.sources.items() if n.startswith("unsafe_agent/")
                 for f in openers_in(s)}
-        self.assertEqual(mine, {("unsafe_agent/shell.py", "launch_in_sandbox")})
+        self.assertEqual(mine, {("unsafe_agent/shell.py", "launch_in_sandbox"),
+                                ("unsafe_agent/patterns.py", "_in_child")})
 
 
 class _Site(BaseHTTPRequestHandler):

@@ -114,6 +114,7 @@ class RequestBudget:
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
         self._used = 0
+        self._over = 0
         self._denied = 0
         self._by_label: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -123,13 +124,18 @@ class RequestBudget:
         capability), so the count can be attributed afterwards; callers that do
         not know theirs leave it blank and are counted as "unlabelled"."""
         with self._lock:
-            if self._max is not None and self._used + n > self._max:
+            if self._max is not None and self._used + n > self._max + self._over:
                 self._denied += n
                 return False
             self._used += n
             key = label or "unlabelled"
             self._by_label[key] = self._by_label.get(key, 0) + n
             return True
+
+    def allow_over(self) -> None:
+        """Let one more send out above the ceiling: the clean-up of an approved write."""
+        with self._lock:
+            self._over += 1
 
     @property
     def used(self) -> int:
@@ -143,7 +149,7 @@ class RequestBudget:
 
     @property
     def remaining(self) -> int | None:
-        return None if self._max is None else max(0, self._max - self._used)
+        return None if self._max is None else max(0, self._max + self._over - self._used)
 
     def state(self) -> dict:
         """The ceiling's outcome for the run manifest. `exhausted` once a

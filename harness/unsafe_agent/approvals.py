@@ -100,7 +100,7 @@ class ApprovalRequest:
     paths: tuple[str, ...] = ()
     command: str = ""
     check: str = ""          # the coded check that sends
-    values: bool = False     # the check picks further values for the same method and path
+    values: bool = False     # the check picks further values for the same place
 
     @property
     def ledger_line(self) -> str:
@@ -157,8 +157,9 @@ class ApprovalRequest:
             lines.append(f"... and {len(distinct) - MAX_SHOWN} more requests: open the whole "
                          "question to read them")
         if self.values:
-            lines.append(f"The check picks the values it sends to this method and path, in at most "
-                         f"{self.sends} writing sends. Another method or path asks again.")
+            lines.append("The check sends other values too, to this method, origin and path only: "
+                         f"at most {self.sends} writing send{'s' if self.sends != 1 else ''}. "
+                         "Another method, origin or path asks again.")
         elif self.check:
             lines.append(f"Only this request, at most {self.sends} "
                          f"time{'s' if self.sends != 1 else ''}. Any other write asks again.")
