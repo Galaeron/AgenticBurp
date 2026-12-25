@@ -196,8 +196,8 @@ ollama:
   #   surface_prioritization: {model: "<vendor>/<model>"}
   # Model-call pacer (O11): one token bucket shared by every call to a remote or
   # cloud model in the process (agents, routing, writeups). A model on this machine
-  # (loopback base_url, not a cloud tag) is not paced unless local_models is true: set
-  # that when the loopback port forwards to a remote or paid model. Up to burst_calls start back
+  # (loopback base_url, not a cloud tag) is not paced unless local_models is true, or
+  # forwards_remote says the port forwards to a remote model. Up to burst_calls start back
   # to back, then calls_per_minute. A call not admitted within max_wait_seconds
   # fails unsent (not retried, not a circuit-breaker failure). burst_calls and
   # calls_per_minute are the values the pacer always had; the wait bound is new.

@@ -60,13 +60,24 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   for the same name from changing. Mitigation: give model endpoints as loopback, LAN or IP
   literal addresses.
 - **Captured traffic reaches the model you configure.** Personal data in requests and
-  responses is not redacted from prompts. A prompt to a cloud model (an allowed `-cloud`
-  Ollama model, in safe or unsafe mode, or a remote provider) has its cookies, credential
+  responses is not redacted from prompts. A prompt that leaves this machine (to an allowed
+  model server elsewhere, a relay marked `ollama.forwards_remote`, a `-cloud` Ollama model or a
+  remote provider, in safe or unsafe mode) has its cookies, credential
   headers, bearer tokens, JWTs, API-key-shaped strings and the run's session and identity
   secrets replaced on the send path (`harness/cloud_redaction.py`); a secret in another
   shape (an opaque value under an unrecognised name) still leaves the host. Mitigation: a
   local model, or an egress policy you have confirmed (`ollama.allow_cloud_models` is off
   by default).
+- **A server you list as your own gets unmasked prompts.** `ollama.own_hosts` names model
+  servers on your network that are used without `ollama.allow_cloud_models` and without that
+  masking, over plain http if the address says so. The harness cannot see whether such a server,
+  or one on this machine, passes prompts on. Mitigation: list only servers you run, and set
+  `ollama.forwards_remote: true` for a relay.
+- **A hosted service holds your key and your prompts.** The key (`ollama.api_key_env`) is sent
+  only to the origin of `ollama.base_url`, over https; it stays in this process's environment,
+  which other programs of the same user can read. `ollama.private_routing` asks OpenRouter for
+  providers that neither train on prompts nor keep them; whether they comply is not something the
+  harness can check. Mitigation: a key with its own spending limit, revoked after the engagement.
 - **Tools on the host are not network-confined.** Docker's egress policy confines a tool only
   when it runs in its container. Inside a run, sqlmap is pointed at the run's loopback proxy,
   so its requests pass scope, budget and the gate; a tool run on the host outside a run has

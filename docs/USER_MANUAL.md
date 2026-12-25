@@ -66,21 +66,80 @@ ollama:
   capture in the job result's `review_stats.elided`. With no window known it
   fits to `prompt_budget.unknown_context_tokens` (4096): it never sends a prompt
   unfitted, but a small fallback means heavily cut prompts, so set `num_ctx`.
-- **`ollama.allow_cloud_models`** is `false`. A model named `*-cloud` or `*:cloud`
-  runs on Ollama's cloud, so its prompts leave this machine. With the flag off, a run
+- **`ollama.allow_cloud_models`** is `false`. Prompts leave this machine when
+  `ollama.base_url` is not on it, whatever the model is called, or when the model is named
+  `*-cloud` or `*:cloud` (Ollama's cloud). With the flag off, a run
   that would use one in any model slot is refused before its first call (HTTP 409 on
   `/analyze` and `/engagement/{host}/investigate`) and a direct call to one is refused
-  unsent. `/health/details` shows the state under `model_egress`.
+  unsent. `/health/details` shows the state under `model_egress`, with the
+  `destination` of the model server. Two settings say what an address cannot:
+  - `ollama.own_hosts: ["192.0.2.10", "models.lan"]` lists **your own** model servers on
+    your network (host names or addresses, no scheme or port). They need no flag and get
+    the prompts a server on this machine gets.
+  - `ollama.forwards_remote: true` says the server, even one on this machine, is a relay
+    that passes prompts on. It is then treated as off this machine.
 - **`ollama.rate_limit`** is one token bucket shared by every call to a remote or cloud
   model in the process. Shipped: `enabled: true`, `burst_calls: 10`, `calls_per_minute: 10`,
   `max_wait_seconds: 300`, `local_models: false`. Up to `burst_calls` calls start back
   to back, then `calls_per_minute`; a call that is not admitted within
   `max_wait_seconds` fails unsent (it is not retried and does not trip the circuit
   breaker). A model on this machine (a `localhost` or loopback `base_url`, not a
-  `-cloud` tag) is not paced; set `local_models: true` if that port forwards to a
-  remote or paid model. Raising the limit or setting `enabled: false` loosens a
+  `-cloud` tag) is not paced; set `ollama.forwards_remote: true` if that port forwards to
+  a remote model. Raising the limit or setting `enabled: false` loosens a
   safeguard, so do it in `config.local.yaml`. The run manifest records the values
   in force and the waits under `model_rate_limit`.
+
+#### Every model role on OpenRouter (or another hosted service)
+
+This sends captured content off this machine: read section 5 first. Set the key in the
+environment that starts the harness, never in a file:
+
+```bash
+export OPENROUTER_API_KEY=...            # PowerShell: $env:OPENROUTER_API_KEY = "..."
+```
+
+```yaml
+# harness/config.local.yaml
+ollama:
+  base_url: "https://openrouter.ai/api/v1"
+  api: "openai"
+  api_key_env: "OPENROUTER_API_KEY"      # the variable's name, not the key
+  allow_cloud_models: true
+  num_ctx: 32768                         # the smallest context window of the models you use
+  max_output_tokens: 4096
+  max_cost_usd: 5                        # per run, US dollars
+  price_per_million: {input: 1.0, output: 4.0}   # the dearest model's price
+coordinator: {model: "<vendor>/<model>"}
+agent_defaults: {model: "<vendor>/<model>"}
+surface_prioritization: {model: "<vendor>/<model>"}
+```
+
+- **Every slot needs a model the service has.** Also set `agents.<name>.model` and
+  `writeups.model` if you use them. The harness never falls back to another model or service.
+- **The key** is read once, at the start. A variable that is not set stops the server, by
+  name. The key goes only to `base_url`'s own origin, over https (plain http only to this
+  machine), for chat, the model list and the health check; no redirect is followed and tool
+  processes do not inherit the variable.
+- **`num_ctx` is needed**: a hosted service does not report its window, and without it
+  prompts are cut to fit 4096 tokens.
+- **`ollama.private_routing`** (`true`) asks OpenRouter for providers that neither train on
+  prompts nor keep them (`provider: {data_collection: "deny", zdr: true}`). A model none of
+  them serves fails with "no private provider". The fields are sent only when `base_url` is
+  at openrouter.ai, so not through a relay. Check your account's own privacy settings too.
+- **`ollama.max_cost_usd`** ends a run's model calls at that amount. The run finishes with
+  what it has, is marked `degraded` and says why; the run result, the manifest and an
+  analysis carry `model_cost` (`spent_usd`, `limit_usd`, `stopped`). A call's cost is what
+  the reply states, else its tokens at `price_per_million`; a limit with neither source is a
+  settings error. With `price_per_million` **and** `max_output_tokens`, each call's most
+  possible cost is set aside before it is sent, so the limit is not passed as long as the
+  price is right and the service keeps the cap; the run may stop a little early. Without
+  one of the two, calls run one at a time and the last may pass the limit by its own cost.
+  A resumed job is a new run with a new limit; calls made outside a run (`/prioritize`,
+  allocation ranking, write-ups, a plan's retry) share one more limit until the server
+  restarts. The limit covers a coordinator on its own `provider:` too.
+- **"key refused"** (HTTP 401) and **"out of credit"** (HTTP 402) are not retried, and end
+  the run's calls to that service.
+- **`rate_limit`** paces these calls at 10 a minute; raise it for a service that allows more.
 
 ### 4. Build the Burp extension (optional)
 
@@ -113,7 +172,7 @@ curl -s -H "Authorization: Bearer $HARNESS_TOKEN" http://127.0.0.1:8787/health/d
 
 `GET /health` is liveness only: it needs no token, contacts nothing and answers
 `{"status": "ok"}` while the server runs. `GET /health/details` caches its backend probe for 10 s
-(`probe_age_seconds`); `model_egress` lists any slot that holds a cloud model
+(`probe_age_seconds`); `model_egress` lists any slot whose prompts leave this machine
 and whether `ollama.allow_cloud_models` lets it run. Its `status` is `"ok"` only
 when Ollama is reachable **and** every configured local model is pulled. If it
 is `"degraded"`, the `ollama` block says why
@@ -365,13 +424,15 @@ secrets and PII in captured traffic; it does not redact anything.
   anonymized structural projection (method, path, parameter *names*, status,
   response shape). `coordinator.cloud_reasoning: true` sends the real exchange
   content, **after the redaction above**, so personal data and unlisted secrets
-  leave the machine. An Ollama cloud model (`*-cloud` or `*:cloud`) is refused
+  leave the machine. A model server that is not on this machine (and not listed in
+  `ollama.own_hosts`), a relay marked `ollama.forwards_remote` and an Ollama cloud model
+  (`*-cloud` or `*:cloud`) are refused
   unless `ollama.allow_cloud_models` is true (SEC-1): a run that would use one is
   rejected before its first call (HTTP 409), and `/health/details` and the run
-  manifest record the state under `model_egress`. That flag covers Ollama cloud
-  models only; a role you route to another provider with a `provider:` key gets
-  the same redacted prompts and is its own egress decision. Every prompt to a cloud
-  model or a remote provider also has its cookies, credential headers, bearer tokens,
+  manifest record the state under `model_egress`. That flag covers every role that uses
+  `ollama.base_url`; a coordinator you route to another provider with a `provider:` key gets
+  the same redacted prompts and is its own egress decision. Every prompt that leaves this
+  machine also has its cookies, credential headers, bearer tokens,
   JWTs, API-key-shaped strings and the run's session and identity secrets replaced by
   numbered placeholders (`harness/cloud_redaction.py`); the run manifest and
   `/health/details` record it as `cloud_redaction: true`. Many testing

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness import circuit_breaker, model_access, model_egress, rate_limiter
@@ -170,6 +171,56 @@ class UnsafeAgentSendTests(_Base):
         await LocalModel(client(HOSTED, allow_cloud_models=True), MODEL).complete("s", PROMPT)
         for secret in SECRETS:
             self.assertNotIn(secret, self.service.chats[0].text)
+
+
+class EveryRoleTests(_Base):
+    """Seeded secrets in the exchange and a live session, against what the service received."""
+    SESSION = "opaque-session-value-42"
+
+    async def _roles(self, base_url, **ollama):
+        from harness import cloud_redaction, surface_prioritizer
+        from harness.models import HttpExchange, PrioritizeRequestItem
+        from harness.orchestrator import Orchestrator
+        from harness.unsafe_agent.loop import LocalModel
+        session = SimpleNamespace(headers={"X-Auth-Token": self.SESSION})
+        manager = _Manager([session])
+        cloud_redaction.track(manager)
+        orch = Orchestrator(build_config({
+            "ollama": {"base_url": base_url, "api": "openai", "num_ctx": 32768, "transient_retries": 0,
+                       "rate_limit": {"enabled": False}, **ollama},
+            "agent_defaults": {"model": MODEL}, "coordinator": {"model": MODEL},
+            "privacy": {"external_lookups": False}, "server": {"allowed_hosts": ["127.0.0.1"]}}))
+        body = f"<p>state {JWT} seen {self.SESSION}</p>"
+        await orch.analyze(HttpExchange(
+            method="GET", url="http://127.0.0.1:9/items?id=1", request_body="",
+            request_headers={"Cookie": f"sid={COOKIE}", "Authorization": f"Bearer {BEARER}"},
+            response_status=200, response_headers={"Content-Type": "text/html"}, response_body=body),
+            bypass_cache=True)
+        await surface_prioritizer.prioritize(
+            [PrioritizeRequestItem(method="GET", url=f"http://127.0.0.1/{JWT}")], orch.ollama, MODEL)
+        await LocalModel(orch.ollama, MODEL).complete("unsafe agent", body)
+        return "\n".join(s.text for s in self.service.chats)
+
+    async def test_none_of_them_leaves_the_machine(self):
+        sent = await self._roles(HOSTED, allow_cloud_models=True)
+        self.assertGreaterEqual(len(self.service.chats), 4)
+        for secret in (*SECRETS, self.SESSION):
+            self.assertNotIn(secret, sent)
+
+    async def test_control_a_local_server_gets_what_the_page_held(self):
+        sent = await self._roles("http://127.0.0.1:8080")
+        self.assertIn(self.SESSION, sent)
+        self.assertIn(JWT, sent)
+
+
+class _Manager:
+    """A SessionManager's face to cloud_redaction."""
+
+    def __init__(self, sessions):
+        self._sessions = sessions
+
+    def all(self):
+        return self._sessions
 
 
 class WriteupTests(_Base):
