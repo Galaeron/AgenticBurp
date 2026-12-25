@@ -203,20 +203,29 @@ class ReasonTests(unittest.TestCase):
         tokens = rbe.aggregate_variance([card])["variance"]["total_tokens_spent"]
         self.assertEqual((tokens["mean"], tokens["values"]), ("unknown", [None]))
 
-    def test_repeats_with_another_model_digest_are_no_repeats(self):
-        digests = iter(["sha256:1", "sha256:2"])
+    def two_runs(self, *digests) -> dict:
+        """Two healthy runs, each with the given digest of the one model."""
+        from test_strict_benchmark_health import _healthy_one_run
+        left = iter(digests)
 
         async def one_run(exchanges, config, *, force_agents=None):
-            out = self.outcome()
-            out.model_digests = {"m": next(digests)}
-            return [out]
+            outcomes = await _healthy_one_run(exchanges, config)
+            digest = next(left)
+            for o in outcomes:
+                o.model_digests = {"m": digest}
+            return outcomes
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             corpus, manifest = _write_inputs(Path(d), 1)
             with mock.patch.object(strict_benchmark, "_one_run", one_run):
-                result = strict_benchmark.run_corpus_strict(
+                return strict_benchmark.run_corpus_strict(
                     corpus, manifest, config=_config(), n_runs=2, workdir=Path(d) / "w", git_revision="x")
-        self.assertFalse(result["same_inputs"])
-        self.assertFalse(result["all_runs_eligible"])
+
+    def test_repeats_with_another_model_digest_are_no_repeats(self):
+        same = self.two_runs("sha256:1", "sha256:1")
+        self.assertEqual((same["certified"], same["same_inputs"], same["all_runs_eligible"]), (2, True, True))
+        changed = self.two_runs("sha256:1", "sha256:2")
+        self.assertEqual((changed["certified"], changed["same_inputs"], changed["all_runs_eligible"]),
+                         (2, False, False))
 
 
 class ConfigurationTests(unittest.TestCase):
