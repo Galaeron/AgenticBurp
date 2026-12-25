@@ -54,7 +54,8 @@ Linux, Python 3.14.6, the lock file, Playwright 1.63.0, clean worktrees:
   `test_runtime_split_facade`: two new names not re-exported by `run_context`, fixed in `d86cd55d`.
   `test_unsafe_agent_admission` (`test_a_pause_holds_a_replay_between_its_sends`): a race in the test, which answers
   before it asks for the pause. Repeated under load it fails on the base `6c4c493a` too, 2 of 40; here 0 of 40. Not changed.
-- The same on `d86cd55d`, the final code: running when this was written.
+- The same on `d86cd55d`, the final code: exit 0, 936 s; 676 modules, 10,545 tests, 10 skipped, 0 failed; native 38 passed;
+  evaluation 453 (18 skipped) and 60 passed.
 - `python -m harness.suite smoke`: exit 0, 302 tests. `python -m unittest harness.test_orchestrator_precondition`: 74, OK.
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `python -m harness.config_settings_gen --check`: no findings.
 - 74 deliberate breaks, one at a time. 13 survived the first round; a test was added for each, and all are caught now.
