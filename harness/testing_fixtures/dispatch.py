@@ -62,9 +62,9 @@ class DispatchCase(unittest.TestCase):
     def dispatch(self, exchange: HttpExchange, label: str, keep: Iterable[str], *,
                  settings: Mapping[str, Any] | None = None, agent: str = "canned",
                  sessions: Callable[[RunContext], None] | None = None, max_requests: int | None = None,
-                 **finding: Any) -> list[ValidationReport]:
+                 transport: Mapping[str, Any] | None = None, **finding: Any) -> list[ValidationReport]:
         """The reports of the checks in `keep` on a finding of class `label`. `settings` go over
-        `validators:`; `sessions(run)` registers accounts; the run stays in `self.run_context`."""
+        `validators:`, `transport` over `transport:`; `sessions(run)` registers accounts; the run stays in `self.run_context`."""
         config = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
         for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
             config.setdefault(name, {})["enabled"] = False
@@ -73,6 +73,7 @@ class DispatchCase(unittest.TestCase):
         for key, value in {"active_enabled": True, "allow_mutating_replay": True, **(settings or {})}.items():
             # A check's own section is merged over the shipped one.
             checks[key] = {**checks[key], **value} if isinstance(checks.get(key), dict) else value
+        config["transport"].update(transport or {})
         orch = Orchestrator(config)
         registry = orch.validator_registry
         registry.validators = {k: v for k, v in registry.validators.items() if k in set(keep)}
