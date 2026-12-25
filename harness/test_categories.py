@@ -84,7 +84,7 @@ class AuthenticationBypassTests(unittest.TestCase):
             def claims_class(self, finding, exchange=None):
                 return finding_class(finding.vulnerability_class) == self.cls
         finding = Finding(vulnerability_class="Authentication Bypass", confidence=0.5, summary="s",
-                          evidence="e", suggested_test="t")
+                          evidence="e", suggested_test="t", basis="derived")
         result = ValidationResult(validator="leg", status="confirmed", finding_class="x")
         self.assertTrue(proves_finding_class(Leg("auth"), result, finding))
         for other in ("sqli", "idor", "jwt", "session_fixation"):

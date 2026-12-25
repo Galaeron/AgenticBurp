@@ -30,6 +30,9 @@ stays `sqli`; adding the phrase alone would have made it two classes, so none. "
 "Authentication bypass via SQL injection" had no class before and has none now (exact matching). The stored fingerprint
 does not change (pinned in a test). **The issue id does** for a finding labelled with the bare phrase: its key held
 the raw label and a per-finding part, now `auth` and neither, so several such findings on one endpoint become one issue.
+**Routing moves with the class:** with active checks on, a finding with the bare phrase now also reaches `jwt_forge` and
+`auth_sequence`, as "broken authentication" does. No route is lost, and nothing moves in the default configuration. The
+30 entries in `validator_routing_golden.json` were updated for that; no other label moved.
 
 **What the web-objective result shows** is said in one sentence in `docs/OWNER_RUNBOOK.md` Priority 1, in the
 driver's `summary.md` and in `scorecard.json` (`scope`).
@@ -60,7 +63,8 @@ criterion, in either arm, gives `not_eligible` with the reason. Before, only the
 made the candidate "better".
 
 ## Requests and writes
-The benchmark sends no target traffic. New: one GET of the model server's own model list per run.
+The benchmark sends no target traffic. With active checks on, a finding labelled "authentication bypass" can now start the
+two checks named above, within their own gates; off, nothing changes. New: one GET of the model server's own model list per run.
 
 ## Breaks tried
 43 conditions broken one at a time: 42 made a test fail. The other (a set instead of a dict for `predictions` in
@@ -125,5 +129,5 @@ because a label names the exact class (stated in `class_table.py` and `testing/R
 - Docs: LIMITATIONS says recall was measured on traffic that already held the attack and cannot be recomputed here.
 - Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`.
 - Classes: "authentication bypass" and "auth bypass" read as `auth`; such findings on one endpoint now form one issue, so
-  their issue ids change once.
+  their issue ids change once. With active checks on they also reach the JWT and session checks.
 - Evaluation: the web-objective report says that it shows whether a named flaw can be proven, not whether it would be found.
