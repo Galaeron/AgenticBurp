@@ -34,7 +34,7 @@ _WORD = re.compile(r"[^\W_][\w.@$-]*")
 _VOLATILE = re.compile(
     r"\d{4}-\d\d-\d\d[t ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:z|[+-]\d\d:?\d\d)?"
     r"|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
-    r"|\b[0-9a-f]{16,}\b|\b\d{10,13}\b", re.I)
+    r"|\b[0-9a-f]{16,}\b|\b\d{10,13}\b(?:\.\d+)?", re.I)
 
 # Words that refuse. Only text that is the answer's own message is read (see
 # `refusal`), so an object that merely mentions one of them is not a refusal.

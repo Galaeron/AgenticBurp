@@ -89,6 +89,7 @@ harness.guardrails
 harness.intermediary_block
 harness.body_similarity
 harness.access_shown
+harness.mechanism_labels
 harness.js_call_parser
 harness.policy_refusal
 harness.source_maps
