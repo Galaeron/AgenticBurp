@@ -50,7 +50,7 @@ is not provided by the core dependencies or the `dev` extra, and when an exact p
 `pyproject.toml` differs from the lock. That is a static check: a clean-virtualenv install
 of the extra followed by `harness.suite full` has not been run.
 
-Full discovery imports the proxy tests, which need `mitmproxy==12.3.1`, and
+Full discovery imports the proxy tests, which need `mitmproxy==12.3.2`, and
 `test_browser_experiments` fails without Playwright and Chromium (the guarded browser
 tests skip). Missing dependencies must be reported as errors/skips; never stub them
 merely to turn the suite green.

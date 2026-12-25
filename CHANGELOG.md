@@ -492,8 +492,10 @@ unless marked *on*.
 - OPS-1: a blocking `pip-audit` job runs on pushes to `main` and `v*` tags, with a reviewed allowlist.
 - OPS-1 follow-up: `harness/requirements.lock` moves past the known vulnerabilities in cryptography
   (50.0.2, with pyOpenSSL 26.4.0), h2, msgpack, pyasn1, tornado (6.5.10), urllib3, urwid (4.0.13) and
-  Werkzeug. Four tornado advisories fixed only in 6.6+ are allowlisted until 2027-01-31: mitmproxy
-  12.3.1 caps tornado at 6.5.10, and the harness runs no tornado server.
+  Werkzeug.
+- The blocking audit accepts no known vulnerability any more. mitmproxy 12.3.2 allows tornado 6.6.1, which fixes
+  the four advisories allowlisted until 2027-01-31. It also moves aioquic to 1.9.3 and pylsqpack to 1.1.3.
+  Reinstall with `pip install -r harness/requirements.lock`.
 - OPS-2: Gradle 8.7 wrapper with a pinned checksum and a Java 17 toolchain; CI builds with it.
 - OPS-3: `python -m harness.lock_preflight` and a startup warning when installed packages differ
   from `harness/requirements.lock`.
