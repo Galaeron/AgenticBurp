@@ -46,6 +46,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from harness import destructive_urls
+
 log = logging.getLogger("harness.js_api_harvest")
 
 CAPABILITY = "js_api_harvest"
@@ -713,6 +715,11 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
         names = list(cand.query_names)
         entry = {"path": cand.path, "names": list(names), "status": None, "kept": False,
                  "reason": "", "inferred": []}
+        if destructive_urls.state_change(cand.path):
+            entry["reason"] = "state_changing_not_requested"
+            result.probes.append(entry)
+            result.seed_candidates.append({"path": cand.path, "why": "unprobed"})
+            continue
         for attempt in range(3 if config.infer_required else 1):
             url = _probe_url(origin, cand, names)
             if not run_context.scope.in_scope(url):

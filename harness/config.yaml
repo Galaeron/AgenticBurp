@@ -600,6 +600,17 @@ engagement:
   # The recursion's own request cap, spent from the discovery probe budget and
   # shared evenly by the directories of a level. Only read when the depth is on.
   discovery_recursion_max_requests: 1500
+  # Requests to addresses that look state-changing (disable, revoke, lock, cancel,
+  # approve, ...; harness/destructive_urls.py). A GET can change data too.
+  # DEFAULT OFF: discovery never guesses such an address, by any method, and one the
+  # application itself reveals (a spec, a link, a script) is not requested by the
+  # crawler, discovery or the access matrix; it is listed in the run result's
+  # withheld_operations, so it is not read as covered.
+  # On: discovery guesses action verbs on the objects it finds and revealed actions are
+  # requested with the live sessions, which CAN CHANGE THE CLIENT'S DATA; every such
+  # request the target did not refuse is in the run's change log. Addresses that end the
+  # session or delete are not requested either way. Active testing must be on as well.
+  discovery_state_changing: false
   coverage_leg_budget: 80
   # Case-granular driving (coverage_drive_cases) dispatches ssti, command injection
   # and sqlmap once per parameter; coverage_parameter_field_cap caps how many

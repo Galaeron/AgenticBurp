@@ -37,6 +37,7 @@ from urllib.parse import urlsplit
 
 from harness import evidence
 from harness import crawler
+from harness import destructive_urls
 from harness import engagement as _engagement
 from harness import global_throttle
 import harness.missing_auth_probe as map_
@@ -180,6 +181,17 @@ def mutating_policy_reason(run_context=None) -> str:
     return ""
 
 
+def _withheld_address(url: str) -> str:
+    """A withheld address as listed: its path, with the (redacted) query only when it is
+    the query that looks state-changing, since the bare path may well be covered."""
+    parts = urlsplit(url)
+    path = parts.path or url
+    if not parts.query or destructive_urls.state_change(path):
+        return path
+    from harness import security
+    return security.redact_secrets_in_url(f"{path}?{parts.query}")
+
+
 def _suppressed_as_withheld(suppressed) -> list[dict]:
     """The destructive/session-setup guard's suppressions as withheld operations.
     An entry is "METHOD /path" (an operation) or a bare path/URL (a link, form or
@@ -191,8 +203,9 @@ def _suppressed_as_withheld(suppressed) -> list[dict]:
             path = rest
         else:
             method, path = "*", str(entry)
-        path = urlsplit(path).path or path
-        reason = ("destructive_path_guard" if crawler._DESTRUCTIVE_NAVIGATION.search(path)
+        path = _withheld_address(path)
+        reason = ("state_changing_not_requested" if method == "GET" else
+                  "destructive_path_guard" if crawler._DESTRUCTIVE_NAVIGATION.search(path)
                   or method == "*" else "session_setup_guard")
         out.append({"method": method, "path": path, "reason": reason})
     return out
@@ -724,6 +737,10 @@ class _SurfaceSeen:
     # js_api_harvest seeds discovery kept, and how many harvest answers it reused.
     harvest_kept: set = field(default_factory=set)
     harvest_reused: int = 0
+    # role index -> the paths that answered 2xx to that role's discovery sweep, and those
+    # the matrix then found denied (401/403): the session ended in between.
+    served: dict = field(default_factory=dict)
+    denied: dict = field(default_factory=dict)
     # Templated path -> the opaque ids (UUID / long hex) it was discovered
     # with, so templating such a path does not change the URL the matrix probes
     # (see _observed_slot_values). First observation wins, deterministically.
@@ -929,9 +946,16 @@ async def _discovery_sweep(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: 
                                 "recursion_max_requests":
                                     args.discovery_recursion_max_requests}
                                if args.discovery_recursion_depth > 0 else {}),
+                            state_changing=crawler.state_changing_allowed(args.run_context),
                             session_ref=args.session_ref(args.roles.index(sr)))
     sres = await disc.discover()
     route_paths = {rt.path for rt in sres.routes}
+    result.suppressed_navigation.update(f"GET {p}" for p in sres.not_requested)
+    if sr.norm_headers():
+        seen.served[args.roles.index(sr)] = {
+            rt.path.split("?", 1)[0] for rt in sres.routes if 200 <= rt.status < 300
+        } - {p.split("?", 1)[0] for p in sres.denied_after_success}
+        _note_session_end(result, sr, sres.denied_after_success, "later in the same sweep")
     seen.harvest_kept.update(p for p in args.harvest_seeds
                              if p.replace("{id}", "1") in route_paths)
     seen.harvest_reused += getattr(disc, "prior_responses_reused", 0)
@@ -951,8 +975,21 @@ async def _discovery_sweep(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: 
     # Expansion bounds are reported with the run, never silent.
     result.discovery_bounds.extend(
         e for e in sres.errors
-        if e.startswith(("backup suffixes", "recursive discovery"))
+        if e.startswith(("backup suffixes", "recursive discovery", "state-changing addresses"))
         and e not in result.discovery_bounds)
+
+
+def _note_session_end(result: RoleCrawlResult, role: RoleSession, paths, when: str) -> None:
+    """Report routes a session was served and then refused, so a dead session is not read
+    as access control. Listed with the run's errors and its discovery bounds."""
+    paths = sorted(paths)
+    if not paths:
+        return
+    note = (f"session of {role.name or role.role!r} may have ended during the run: {len(paths)} route(s) "
+            f"answered 2xx and were refused {when} ({', '.join(paths[:5])}); "
+            "routes missing or denied for it after that are not a result")
+    result.errors.append(note)
+    result.discovery_bounds.append(note)
 
 
 def _crawl_step_operations(args: _RoleCrawlArgs, result: RoleCrawlResult,
@@ -964,6 +1001,7 @@ def _crawl_step_operations(args: _RoleCrawlArgs, result: RoleCrawlResult,
     # surface via safe reads; it never needs to execute the destructive action.
     _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
     write_policy = mutating_policy_reason(args.run_context)
+    allow_actions = crawler.state_changing_allowed(args.run_context)
     # A script that only writes to a path proves that write, not that the path has no
     # read. Without the server's own method list, still read an item route known only
     # through PUT/PATCH/DELETE, and any route whose writes this run may not send.
@@ -974,7 +1012,8 @@ def _crawl_step_operations(args: _RoleCrawlArgs, result: RoleCrawlResult,
     operations = []
     for path in sorted(seen.discovered):
         for method in _resolve_probe_methods(seen.path_methods.get(path)):
-            if method.upper() in _MUTATING and crawler._DESTRUCTIVE_NAVIGATION.search(path):
+            # A GET that looks state-changing is a change too: seen, not requested.
+            if destructive_urls.withheld(path, method, allow_actions=allow_actions):
                 result.suppressed_navigation.add(f"{method} {path}")
                 continue
             if method.upper() in _MUTATING and _SESSION_SETUP_PATH.search(path):
@@ -1000,6 +1039,7 @@ async def _crawl_step_probe_matrix(args: _RoleCrawlArgs, result: RoleCrawlResult
     reachable_roles / fingerprints are the role view derived from the cells."""
     captured_keys: set[tuple] = set()   # (method, path, body-fp) -> dedup captures
     max_endpoints = args.max_endpoints
+    withheld: dict[tuple[str, str], None] = {}   # (method, path?query) not sent
     for path, probe_method in (operations[:max_endpoints] if max_endpoints > 0 else operations):
         # Use the endpoint's REAL accepted method (from discovery's Allow-header
         # introspection) rather than always GET -- a POST/PUT-only endpoint
@@ -1008,9 +1048,21 @@ async def _crawl_step_probe_matrix(args: _RoleCrawlArgs, result: RoleCrawlResult
         # actual logic. No method info (passive JS/HTML crawl only) -> GET.
         access = EndpointAccess(method=probe_method, path=path)
         probe_path = _fill_observed_ids(path, seen.observed_ids.get(path))
+        held_here = False
         for role_index, r in enumerate(args.roles):
-            await _probe_cell(args, result, seen, access, probe_path, role_index, r, captured_keys)
-        result.endpoints.append(access)
+            held = await _probe_cell(args, result, seen, access, probe_path, role_index, r,
+                                     captured_keys)
+            if held:
+                held_here = True
+                withheld.setdefault((probe_method, held), None)
+        # Every principal's request was withheld (a state-changing query): no row, which
+        # would read as "nobody reaches it".
+        if access.by_principal or not held_here:
+            result.endpoints.append(access)
+    result.withheld_operations.extend(
+        {"method": m, "path": _withheld_address(u), "reason": "state_changing_not_requested"} for m, u in withheld)
+    for role_index, paths in seen.denied.items():
+        _note_session_end(result, args.roles[role_index], paths, "by the access matrix")
 
 
 def _probe_request(seen: _SurfaceSeen, path: str, probe_method: str,
@@ -1046,22 +1098,29 @@ def _probe_request(seen: _SurfaceSeen, path: str, probe_method: str,
 
 async def _probe_cell(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: _SurfaceSeen,
                       access: EndpointAccess, probe_path: str, role_index: int, r: RoleSession,
-                      captured_keys: set) -> None:
-    """Probe one endpoint as one principal and record the cell (and its capture)."""
+                      captured_keys: set) -> str:
+    """Probe one endpoint as one principal and record the cell (and its capture).
+    Returns the address when its query makes it look state-changing: not sent."""
     path, probe_method = access.path, access.method
     req_body, req_ctype, query, body_note = _probe_request(seen, path, probe_method, role_index)
     url = map_._build_url(args.base_url, probe_path, args.id_fill)
     if query:
         url = f"{url}?{query}"
     if not map_._host_allowed(url, args.allowed_hosts):
-        return
+        return ""
     access.probed_path = urlsplit(url).path
+    if query and destructive_urls.withheld(
+            f"{access.probed_path}?{query}", probe_method,
+            allow_actions=crawler.state_changing_allowed(args.run_context)):
+        return f"{access.probed_path}?{query}"
     session_ref = args.session_ref(role_index)
     status, body, resp_headers = await _probe(
         probe_method, url, r.norm_headers(), args.timeout, run_context=args.run_context,
         session_ref=session_ref, body=req_body, content_type=req_ctype,
         allowed_hosts=args.allowed_hosts)
     substantive = map_._substantive(status, body)
+    if status in (401, 403) and access.probed_path in seen.served.get(role_index, ()):
+        seen.denied.setdefault(role_index, set()).add(access.probed_path)
     if status is not None:
         probe_headers = dict(r.norm_headers())
         if req_ctype and not any((k or "").lower() == "content-type" for k in probe_headers):
@@ -1107,6 +1166,7 @@ async def _probe_cell(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: _Surf
                 analyst_note=(f"role_crawl discovery capture as '{r.role}' (HTTP {status})"
                               f"{body_note}"),
             ).model_dump())
+    return ""
 
 
 async def _crawl_step_derive(args: _RoleCrawlArgs, result: RoleCrawlResult) -> None:

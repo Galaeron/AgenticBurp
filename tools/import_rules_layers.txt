@@ -25,6 +25,7 @@ harness.cancel_guard
 harness.categories
 harness.config_*
 harness.control_outcome
+harness.destructive_urls
 harness.coverage_manifest
 harness.coverage_model*
 harness.coverage_summary

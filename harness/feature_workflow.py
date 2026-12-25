@@ -31,12 +31,12 @@ from harness import scope_lock
 
 import json
 import logging
-import re
 from dataclasses import dataclass, field
 from typing import Any
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlencode, urlunsplit
 
+from harness import destructive_urls
 from harness.models import HttpExchange
 
 log = logging.getLogger("harness.feature_workflow")
@@ -49,15 +49,9 @@ _MARKER = "harness-workflow-probe"
 # A workflow crawl must preserve the authenticated state it is meant to inspect.
 # Following logout/signout links destroys that state before deeper privileged
 # links are reached; delete/remove/reset actions are unsafe speculative workflow
-# steps.  Keep this guard local because crawler.py imports this module.
-_DESTRUCTIVE_NAVIGATION = re.compile(
-    r"(?:^|/)(?:delete|remove|destroy|logout|log-out|signout|sign-out|reset)(?:[/?_-]|$)",
-    re.IGNORECASE,
-)
-
-
-def _destructive_navigation(url: str) -> bool:
-    return bool(_DESTRUCTIVE_NAVIGATION.search(urlsplit(url).path or "/"))
+# steps. The rule is the crawler's (destructive_urls).
+def _destructive_navigation(url: str, method: str = "GET") -> bool:
+    return destructive_urls.withheld(url, method) is not None
 
 
 @dataclass
@@ -96,6 +90,18 @@ class FormAction:
                 continue
             pairs.append((f.name, f.value if f.value else _default_value(f.name, f.type)))
         return urlencode(pairs)
+
+    def state_change(self, *, allow_actions: bool = False) -> "destructive_urls.StateChange | None":
+        """Why this form must not be submitted speculatively, or None: its action address,
+        or a control that names the act (`action=delete`, a submit button "Delete")."""
+        method = (self.method or "GET").upper()
+        named = urlencode([
+            (f.name if (f.type or "").lower() != "submit" else "submit", f.value)
+            for f in self.fields
+            if f.name and f.value and ((f.type or "").lower() == "submit"
+                                       or destructive_urls.is_action_name(f.name))])
+        return (destructive_urls.withheld(self.action, method, allow_actions=allow_actions)
+                or destructive_urls.withheld("/?" + named, method, allow_actions=allow_actions))
 
     def has_type(self, *types: str) -> bool:
         wanted = {t.lower() for t in types}
@@ -378,11 +384,14 @@ class FeatureCrawlResult:
     steps: int = 0
     forms_submitted: int = 0
     errors: list = field(default_factory=list)
+    # State-changing-looking links and forms seen and not requested.
+    suppressed_navigation: set = field(default_factory=set)
 
     def to_dict(self) -> dict:
         return {"base_url": self.base_url, "role": self.role,
                 "captured_count": len(self.captured), "steps": self.steps,
-                "forms_submitted": self.forms_submitted, "errors": self.errors}
+                "forms_submitted": self.forms_submitted, "errors": self.errors,
+                "suppressed_navigation": sorted(self.suppressed_navigation)}
 
 
 def _same_origin(url: str, base_url: str) -> bool:
@@ -438,6 +447,9 @@ async def crawl_features(
         url, depth = crawl.queue.pop(0)
         if url in crawl.seen_get or not _same_origin(url, base_url):
             continue
+        if _destructive_navigation(url):      # a caller's seed path
+            result.suppressed_navigation.add(url)
+            continue
         await _crawl_page(crawl, url, depth)
 
     log.info("feature_workflow: crawled %s as %r -- %d steps, %d forms submitted, %d captured",
@@ -491,6 +503,14 @@ def _crawl_capture(crawl: _FeatureCrawl, method, url, body, resp, extra_headers=
     ))
 
 
+def _enqueue(crawl: _FeatureCrawl, url: str, depth: int) -> None:
+    """Queue a page to read, or record it as seen and not requested."""
+    if _destructive_navigation(url):
+        crawl.result.suppressed_navigation.add(url)
+    else:
+        crawl.queue.append((url, depth + 1))
+
+
 async def _crawl_page(crawl: _FeatureCrawl, url: str, depth: int) -> None:
     """GET one node, capture it, enqueue its links and submit its forms."""
     crawl.seen_get.add(url)
@@ -507,14 +527,14 @@ async def _crawl_page(crawl: _FeatureCrawl, url: str, depth: int) -> None:
         links = extract_links(body, url) if _looks_html(resp_headers, body) else []
         links += extract_json_links(body, url)
         for link in links:
-            if (link.startswith(crawl.origin) and link not in crawl.seen_get
-                    and not _destructive_navigation(link)):
-                crawl.queue.append((link, depth + 1))
+            if link.startswith(crawl.origin) and link not in crawl.seen_get:
+                _enqueue(crawl, link, depth)
 
     # Submit forms found on this page (the workflow-driving step).
     if crawl.submit_forms and _looks_html(resp_headers, body):
         for form in extract_forms(body, url):
-            if _destructive_navigation(form.action):
+            if form.state_change():
+                crawl.result.suppressed_navigation.add(f"{form.method} {form.action}")
                 continue
             sig = form.signature()
             if sig in crawl.seen_form:
@@ -533,7 +553,7 @@ def _enqueue_get_form(crawl: _FeatureCrawl, form: FormAction, depth: int) -> Non
     if q:
         target = target + ("&" if "?" in target else "?") + q
     if depth < crawl.max_depth and target.startswith(crawl.origin):
-        crawl.queue.append((target, depth + 1))
+        _enqueue(crawl, target, depth)
 
 
 async def _submit_form(crawl: _FeatureCrawl, form: FormAction, depth: int) -> None:
@@ -559,7 +579,7 @@ async def _submit_form(crawl: _FeatureCrawl, form: FormAction, depth: int) -> No
     # follow the result page (a create usually redirects/renders the object)
     loc = _redirect_location(sub_resp, form.action)
     if loc and depth < crawl.max_depth and loc.startswith(crawl.origin) and loc not in crawl.seen_get:
-        crawl.queue.append((loc, depth + 1))
+        _enqueue(crawl, loc, depth)
 
 
 def _redirect_location(resp, fallback: str) -> str | None:

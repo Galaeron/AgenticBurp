@@ -1,6 +1,8 @@
 """The run's target change log: every non-read send (POST/PUT/PATCH/DELETE/...)
 whose exchange ended 2xx, with method, path, object ref, capability, case, and its
-restore status.
+restore status. A read the discovery steps sent to a state-changing-looking address
+(destructive_urls; engagement.discovery_state_changing) is a change as well: it is
+logged unless the target refused it (4xx).
 
 `TargetTransport.execute` records into the run's log (`RunContext.change_log`, always
 on, in memory); the workflow engine and the write legs mark a write `restored` or
@@ -118,11 +120,17 @@ class ChangeLog:
     def record_send(self, *, method: str, url: str, status: int | None, capability: str = "",
                     case_ref: str = "", artifact_id: str = "", principal: str = "",
                     final_url: str = "", response_body: str | None = None,
-                    restore_ref: str = "") -> dict | None:
-        """Record one answered send if it is a non-read method that ended 2xx.
+                    restore_ref: str = "", state_changing: str = "") -> dict | None:
+        """Record one answered send if it is a non-read method that ended 2xx, or a read
+        of an address whose word `state_changing` names a change, unless refused (4xx).
         A non-empty `restore_ref` marks it a cleanup send (`restore_send`)."""
         method = (method or "GET").upper()
-        if method in READ_METHODS or status is None or not 200 <= int(status) < 300:
+        if status is None:
+            return None
+        if method in READ_METHODS:
+            if not state_changing or 400 <= int(status) < 500:
+                return None
+        elif not 200 <= int(status) < 300:
             return None
         path = redacted_path(url)
         restoring = restore_ref
@@ -132,7 +140,9 @@ class ChangeLog:
             "capability": capability or "", "case_ref": case_ref or "",
             "artifact_id": artifact_id or "", "principal": principal or "", "status": int(status),
             "restore_status": RESTORE_SEND if restoring else RESTORE_NONE,
-            "restore_detail": restoring or "", "level": "info",
+            "restore_detail": restoring or (f"{method} of a state-changing address ({state_changing})"
+                                            if state_changing and method in READ_METHODS else ""),
+            "level": "info",
         }
         if final_url and final_url != url:
             entry["redirected_to"] = redacted_path(final_url)
@@ -217,6 +227,25 @@ class ChangeLog:
             log.warning("change log persistence failed (%s)", type(exc).__name__)
 
 
+# The steps that request addresses nobody captured: their reads can be changes.
+_DISCOVERY_CAPABILITIES = frozenset({"crawler", "surface_discovery", "surface_discovery_ffuf",
+                                     "role_crawl", "feature_workflow"})
+
+
+def _state_changing_read(ctx, method: str, url: str, final_url: str, capability: str) -> str:
+    """The word that makes a discovery read look state-changing, at its own address or the
+    one it was redirected to; "" for any other send. With engagement.discovery_state_changing
+    on, discovery's guesses are judged as guesses."""
+    if method not in READ_METHODS or capability not in _DISCOVERY_CAPABILITIES:
+        return ""
+    from harness import config_model, destructive_urls
+    found = destructive_urls.state_change(url) or destructive_urls.state_change(final_url)
+    if found is None and destructive_urls.state_change(url, guessed=True) and config_model.section_of(
+            getattr(ctx, "config", None), "engagement").discovery_state_changing:
+        found = destructive_urls.state_change(url, guessed=True)
+    return found.word if found is not None else ""
+
+
 def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str = "") -> None:
     """TargetTransport.execute's one hook: `ctx`'s change log + handoff. Never raises."""
     try:
@@ -236,7 +265,9 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
                 case_ref=case_ref, artifact_id=getattr(outcome.artifact, "artifact_id", "") or "",
                 principal=getattr(session, "principal_id", "") or "",
                 final_url=outcome.final_url or "", response_body=outcome.body,
-                restore_ref=getattr(request, "restore_ref", "") or "")
+                restore_ref=getattr(request, "restore_ref", "") or "",
+                state_changing=_state_changing_read(rc, method, url, outcome.final_url or "",
+                                                    capability))
         handoff = getattr(rc, "handoff", None)
         if handoff is not None:
             handoff.note_send(method=method, url=url, executed=executed,

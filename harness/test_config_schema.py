@@ -159,6 +159,9 @@ class SafeDefaultGuardTests(unittest.TestCase):
         # Recursive discovery below the first level: 0 (off) is the safe default.
         ("engagement.discovery_recursion_depth",
          lambda cfg: not cfg.get("engagement", {}).get("discovery_recursion_depth", 0)),
+        # Discovery requests to state-changing addresses.
+        ("engagement.discovery_state_changing",
+         lambda cfg: cfg.get("engagement", {}).get("discovery_state_changing", False) is False),
         ("coordinator.cloud_primary",
          lambda cfg: cfg.get("coordinator", {}).get("cloud_primary", False) is False),
         ("coordinator.cloud_reasoning",
@@ -247,6 +250,7 @@ class SafeDefaultGuardTests(unittest.TestCase):
         "engagement.coverage_drive_legs": True,
         "engagement.discovery_ffuf": True,
         "engagement.discovery_recursion_depth": 2,
+        "engagement.discovery_state_changing": True,
         "coordinator.cloud_primary": True,
         "coordinator.cloud_reasoning": True,
         "business_context.enabled": True,

@@ -311,6 +311,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Recursive discovery sends wordlist traffic below the first level (False
     # reads as depth 0: off).
     "engagement.discovery_recursion_depth",
+    # Guessed and revealed action addresses (disable, approve, ...) requested by discovery.
+    "engagement.discovery_state_changing",
     "coordinator.cloud_primary",
     "coordinator.cloud_reasoning",
     # The business-context planning pass re-ranks the worklist and proposes

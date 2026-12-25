@@ -58,7 +58,7 @@ class ToolProxy:
                  bind_host: str = "127.0.0.1",
                  client_timeout: float | None = None,
                  max_forwarded: int | None = None, cap_stops: bool = False,
-                 case_ref: str = ""):
+                 case_ref: str = "", withhold=None):
         self.run = run
         # The case the tool's sends belong to. Given, each mutating send is counted
         # against that case's mutating ceiling (SafetyGate._reserve_mutating, under
@@ -74,6 +74,9 @@ class ToolProxy:
         # tool whose every request may create state (sqlmap on a create endpoint);
         # without it the tool is answered 404 and finishes its list (ffuf).
         self.cap_stops = cap_stops
+        # withhold(url) -> True for an address the caller must not request (discovery's
+        # state-changing words): not sent, answered 404 so the tool goes on.
+        self.withhold = withhold
         # Paths whose response actually came back through the run (a transport
         # error or a refusal is not one): what the tool really saw.
         self.forwarded_paths: set[str] = set()
@@ -221,6 +224,9 @@ class ToolProxy:
             self._refuse("off_origin_redirect")
             return 403, {}, b"harness tool proxy: redirect target is outside the tool's origin"
         url = self.target_origin + (p.path or "/") + (f"?{p.query}" if p.query else "")
+        if self.withhold is not None and self.withhold(url):
+            self._refuse("state_changing")
+            return 404, {}, b"harness tool proxy: not sent, the address looks state-changing"
         if self.max_forwarded is not None and self.forwarded >= self.max_forwarded:
             # NOT sent. Answered as not-found, so the tool finishes its list with the
             # hits it has (it filters 404s) instead of being killed mid-scan -- or,
