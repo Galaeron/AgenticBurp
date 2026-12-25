@@ -33,3 +33,23 @@ old database fills in the summaries: 0.75 s in a worker thread, loop blocked at 
 - New run accepts `host:port` and bracketed IPv6 scope entries and says why a target is refused.
 - Burp: every send is checked against the target scope; the analysis timeout default is 1800 s everywhere; a header probe that is not on the request is "not tested".
 - Retests and other replays of stored captures use a session's live credentials or answer "not tested", naming the field.
+
+## Verification (Linux, Python 3.14.6, harness/requirements.lock, Playwright 1.63.0)
+- `python -m harness.suite full` in a clean worktree at `8e66a8e1`: exit 0. Unit 675 modules, 10,457 tests, 10 skipped, none
+  failed; native 38 passed; evaluation 453 (18 skipped) and 60. The coverage gate passes inside it.
+- ruff, mypy (546 files), import rules and the settings stub: clean.
+- Java: 307 tests pass, compiled with javac `--release 17` and run on JDK 21 with the JUnit console. Gradle could not
+  download its dependencies here: `gradle test shadowJar` is unverified, and the jar was not loaded in Burp.
+- 40 deliberate breaks, one per new condition: a test fails for each.
+- The page was looked at in Chromium at 1280 and 400 px, light and dark.
+- Not run: Windows, a live target, a real model, IPv6 on the wire (this machine has none).
+
+## Existing tests changed
+- `test_masked_values`: a sanitised capture goes out with the live value or not at all (it was sent as stored).
+- `test_server_create_app`: the two new page scripts in the route table.
+- `ApiContractDriftTest`: the new `AnalysisReview` schema. `FakeMontoya`: `withUpdatedHeader` no longer adds a header.
+
+## For the next reader
+- A retest or replay gets a value only under the field's own name; a double-submit token whose cookie has another
+  name answers "could not test". Whether the given session still works is not checked separately.
+- Saving a very large result when a run ends still happens on the event loop, once per run.
