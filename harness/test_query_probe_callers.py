@@ -15,7 +15,7 @@ _SESSION = {"Cookie": "sid=alice-1"}
 
 
 
-class HeaderInjectionTests(DispatchCase):
+class HeaderInjectionTests(DispatchCase, unittest.TestCase):
     def site(self, *, split=(), ended=False):
         """/go sets X-Lang from `lang` and X-Skin from `skin`; the ones in `split` let CR LF
         through. It needs the session cookie, which is `ended` right after the capture."""
@@ -78,7 +78,7 @@ class HeaderInjectionTests(DispatchCase):
         self.assertEqual((report.status, report.control_outcome), ("not_confirmed", "named_parameter_untested"))
 
 
-class ReflectedXssTests(DispatchCase):
+class ReflectedXssTests(DispatchCase, unittest.TestCase):
     def run_leg(self, path, raw=(), **finding):
         """A page that shows every parameter, those in `raw` as HTML."""
         def handler(method, path, headers, body):

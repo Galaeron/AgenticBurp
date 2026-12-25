@@ -88,7 +88,7 @@ class EnumerationTests(unittest.TestCase):
         self.assertEqual(untested_inputs(_exchange(inline, method="GET")), [])
 
 
-class TemplateCallerTests(DispatchCase):
+class TemplateCallerTests(DispatchCase, unittest.TestCase):
     """A template injection behind each kind of input, and the same page printing it as text."""
     KINDS = {"nested": ('{"filter": {"name": "hello", "size": 3}}', None, "/filter/name"),
              "graphql": (_GRAPHQL, None, "/variables/f/name"),

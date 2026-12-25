@@ -57,7 +57,7 @@ class _Case(unittest.TestCase):
                 for f in r.findings]
 
 
-class FamilySizeTests(_Case):
+class FamilySizeTests(_Case, unittest.TestCase):
     def test_every_family_at_full_size_keeps_every_claim(self):
         # The shipped fallback window, the one the manual asks for, and one that cuts nothing.
         page = "\n".join(f"<li>row {i}</li>" for i in range(3000))
@@ -91,7 +91,7 @@ class FamilySizeTests(_Case):
         self.assertEqual(_shorten_shares(text, len(text), heads), text)
 
 
-class MalformedItemTests(_Case):
+class MalformedItemTests(_Case, unittest.TestCase):
     members = DEFAULT_FAMILIES["injection"]
 
     def test_one_bad_item_costs_itself_and_is_named(self):

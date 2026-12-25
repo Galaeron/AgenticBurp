@@ -91,7 +91,7 @@ class SmugglingWireTests(unittest.TestCase):
         self.assertEqual(ctx.budget.used, 0)
 
 
-class _Dispatched(DispatchCase):
+class _Dispatched(DispatchCase, unittest.TestCase):
     """The leg as a run dispatches it, on the shipped settings but for the switch."""
     def run_leg(self, url, *, raw_wire=True):
         exchange = HttpExchange(url=url, method="GET", response_status=200, response_body="shop page")
@@ -106,7 +106,7 @@ async def _no_wait(*_a, **_kw):
     return None
 
 
-class DispatchedSmugglingTests(_Dispatched):
+class DispatchedSmugglingTests(_Dispatched, unittest.TestCase):
     def pair(self, **kw):
         pair = DesyncPair(**kw)
         self.addCleanup(pair.close)
@@ -197,7 +197,7 @@ class StrayNotFoundTests(unittest.TestCase):
                     self.assertFalse(any(confirms(order, n, {0, other}, o) for o in range(n)), (order, n, other))
 
 
-class SinglePacketDispatchTests(DispatchCase):
+class SinglePacketDispatchTests(DispatchCase, unittest.TestCase):
     def test_a_dispatched_check_reaches_the_wire(self):
         # A dispatched check holds a view of its run, not the run.
         for ctx in (make_run(), bind_case_view(make_run())):

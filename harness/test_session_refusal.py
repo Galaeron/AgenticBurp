@@ -14,7 +14,7 @@ _ORDER = json.dumps({"id": 7, "owner": "alice", "address": "12 Orchard Lane"})
 _NO = '{"error": "forbidden"}'
 
 
-class SessionRefusalTests(DispatchCase):
+class SessionRefusalTests(DispatchCase, unittest.TestCase):
     def shop(self, *, order, profile=None, anonymous=(403, _JSON, _NO)):
         """/orders/7 is alice's; `order()` is bob's answer to it, `profile(who)` the answer to
         /me for "bob" or "" (by default bob's own page, which others are refused)."""
@@ -77,6 +77,8 @@ class SessionRefusalTests(DispatchCase):
         numbers = itertools.count(100)
         for name, page in {"public": lambda who: (200, _JSON, '{"name": "Robert Miller"}'),
                            "with a counter": lambda who: (200, {}, f"Welcome to the shop, visit no{next(numbers)}x"),
+                           "ended": lambda who: ((200, {}, "<h1>Welcome back</h1> Your session has expired")
+                                                 if who else (403, _JSON, _NO)),
                            "login form": lambda who: (200, {}, "<h1>Sign in</h1><input name=user>")}.items():
             for how in ({"probe": "/me"}, {"own_capture": True}):
                 with self.subTest(name, **how):
@@ -92,7 +94,7 @@ class SessionRefusalTests(DispatchCase):
                 self.assertEqual(self.check(own_capture=True), self.OPEN, self.report.summary)
 
     def test_a_clock_an_id_or_the_echoed_name_does_not_tell_refusals_apart(self):
-        for said in (lambda n: f'{{"error": "forbidden", "time": "12:00:{n}"}}', lambda n: f'{{"error": "forbidden", "id": "r-{n}q7f"}}',
+        for said in (lambda n: f'{{"error": "forbidden", "time": "12:00:{n}"}}', lambda n: f'{{"error": "forbidden", "id": "ref-{chr(97 + n % 26) * 5}"}}',
                      lambda n: '{"error": "forbidden", "user": "bob"}'):
             numbers = itertools.count(10)
             self.shop(order=lambda s=said, n=numbers: (403, _JSON, s(next(n))))

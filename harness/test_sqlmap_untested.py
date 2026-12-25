@@ -30,7 +30,7 @@ class _Proc:
         self.stdout, self.stderr, self.returncode = stdout, "", returncode
 
 
-class _SqlCase(DispatchCase):
+class _SqlCase(DispatchCase, unittest.TestCase):
     def run_leg(self, handler, path="/find?q=a", *, tool=None, method="GET", body="", settings=None):
         """`handler(method, path, headers, body)`; the first call is the capture. Without
         `tool` (output of a fake sqlmap, which sends 5 requests first) none is installed."""
@@ -61,7 +61,7 @@ class _SqlCase(DispatchCase):
         self.assertIn(status, ("inconclusive", "skipped"), self.report.summary)
 
 
-class InterferenceTests(_SqlCase):
+class InterferenceTests(_SqlCase, unittest.TestCase):
     @staticmethod
     def _profile(interferes):
         """A form that shows the stored value; `interferes(n)` says when another writer
@@ -101,7 +101,7 @@ class InterferenceTests(_SqlCase):
         self.assertEqual(self._write(lambda n: False), "not_confirmed")
 
 
-class VulnerableTests(_SqlCase):
+class VulnerableTests(_SqlCase, unittest.TestCase):
     @staticmethod
     def _search(odd=()):
         numbers = itertools.count(-1)
@@ -141,7 +141,7 @@ class VulnerableTests(_SqlCase):
         self.assertIn("ceiling", self.report.evidence)
 
 
-class TurnedAwayTests(_SqlCase):
+class TurnedAwayTests(_SqlCase, unittest.TestCase):
     @staticmethod
     def _refuses(answer, *, from_send=1):
         numbers = itertools.count()
@@ -182,7 +182,7 @@ class TurnedAwayTests(_SqlCase):
             self.assert_open(self.run_leg(lambda *_a: (200, {}, _ROWS), "/find"))
 
 
-class StarTests(_SqlCase):
+class StarTests(_SqlCase, unittest.TestCase):
     def test_a_star_in_the_request_is_text_not_a_mark(self):
         page = lambda *_a: (200, {}, _ROWS)     # noqa: E731
         self.run_leg(page, "/find?q=a*b&id=5", tool=_NOTHING)

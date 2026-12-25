@@ -1331,7 +1331,7 @@ validators:
   # of their own (Content-Length and Transfer-Encoding as written) and can confirm; false keeps
   # the probes on the ordinary client, which can only name a candidate. Off by default: on a
   # vulnerable front end the smuggled prefix can reach another user's request. Use it on a
-  # target nobody else is using. At most 13 requests, and 18 more for a probe that looks like a hit.
+  # target nobody else is using. At most 13 requests, and 15 more for a probe that looks like a hit.
   http_request_smuggling:
     enabled: true
     timeout: 30.0
