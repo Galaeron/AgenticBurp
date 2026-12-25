@@ -142,8 +142,11 @@ class OrchestrateWithFakeRunnerTests(unittest.TestCase):
                 run_id="rX", runner_fn=fake_runner)
             self.assertEqual(len(calls), 3)  # one per attempt
             self.assertTrue(all(c["target"] == "https://lab.example/" for c in calls))
-            self.assertTrue((Path(tmp) / "scorecard.json").exists())
-            self.assertTrue((Path(tmp) / "summary.md").exists())
+            # Both outputs say what the numbers cannot show.
+            sentence = "shows whether a named flaw can be proven, not whether it would be found"
+            card = json.loads((Path(tmp) / "scorecard.json").read_text(encoding="utf-8"))
+            self.assertIn(sentence, card["scope"])
+            self.assertIn(sentence, (Path(tmp) / "summary.md").read_text(encoding="utf-8"))
             self.assertTrue(result["scorecard"]["eligible"])
 
     def test_missing_target_refused_before_any_run(self):  # negative control

@@ -155,6 +155,7 @@ def apply_strict_scorecard(
         "corpus": artifact["corpus"],
         "provenance": artifact["provenance"],
         "metrics": artifact["metrics"],
+        "attribution": artifact["attribution"],
         "report_cross_check": artifact["report_cross_check"],
         "baseline_controls": controls,
         "gates": {"precision": precision_gate, "recall": recall_gate},
@@ -222,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--git-revision", default="unknown", help="git revision to stamp in provenance")
     ap.add_argument("--precision-gate", type=float, default=DEFAULT_PRECISION_GATE)
     ap.add_argument("--recall-gate", type=float, default=DEFAULT_RECALL_GATE)
+    ap.add_argument("--json", metavar="PATH", help="also write the full scorecard as JSON")
     args = ap.parse_args(argv)
     try:
         scorecard = run_from_files(
@@ -231,6 +233,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
     print(format_scorecard(scorecard))
+    if args.json:
+        Path(args.json).write_text(json.dumps(scorecard, indent=2) + "\n", encoding="utf-8")
     return 0
 
 

@@ -26,6 +26,9 @@ repeatable, false-confirmation-free numbers on independent objectives.
   fixed controls, assembles the run record, and scores it via
   `testing/web_objective_benchmark.py`.
 
+**What it shows:** the harness is told which flaw to look for, so the result shows whether a named flaw
+can be proven, not whether it would be found.
+
 **Steps:**
 1. `ollama serve` (model `qwen3:8b` pulled). Grab **fresh, unsolved** lab URLs.
 2. One-off single attempt (sanity):

@@ -45,32 +45,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 import eval_metrics  # noqa: E402  (shared precision/recall/f1)
-
-# --- OWASP 2021 taxonomy -----------------------------------------------------
-# Ordered most-specific -> most-general: classify() returns the FIRST category
-# whose any keyword is a substring of the finding's vulnerability_class, so the
-# broad "injection" bucket (A03) is matched last. This mapping is deliberately
-# simple and TUNABLE -- calibrating it is part of finishing T2 (blind-target-2).
-_CATEGORY_KEYWORDS: list[tuple[str, list[str]]] = [
-    ("A10:SSRF", ["ssrf", "server-side request", "server side request", "request forgery"]),
-    ("A01:Broken-Access-Control", ["idor", "insecure direct object", "object-level", "object level",
-        "bola", "broken access control", "access control", "missing authorization", "unauthorized access",
-        "authorization", "authz", "path traversal", "traversal",
-        "directory traversal", "lfi", "file inclusion", "forced browsing", "privilege escalation"]),
-    ("A07:Auth-Failures", ["jwt", "auth bypass", "authentication bypass", "session fixation",
-        "weak password", "mfa", "alg none", "signature bypass", "credential stuffing"]),
-    ("A04:Insecure-Design", ["business logic", "business-logic", "workflow abuse", "insecure design"]),
-    ("A08:Integrity-Failures", ["deserialization", "insecure deserial", "supply chain", "integrity"]),
-    ("A06:Vulnerable-Components", ["vulnerable component", "outdated component", "known vulnerability",
-        "cve-", "ghsa-", "dependency"]),
-    ("A02:Cryptographic-Failures", ["cryptographic", "weak cipher", "cleartext", "weak hash", "tls"]),
-    ("A05:Security-Misconfiguration", ["misconfig", "cors", "csp", "security header", "default credential",
-        "directory listing", "verbose error", "open redirect", "sensitive exposure", "information disclosure"]),
-    ("A09:Logging-Failures", ["logging failure", "insufficient logging", "monitoring failure"]),
-    ("A03:Injection", ["sql", "sqli", "xss", "cross-site script", "cross site script", "scripting",
-        "command injection", "os command", "nosql", "ssti", "template injection", "ldap injection",
-        "header injection", "injection"]),
-]
+from class_table import OWASP_BY_CLASS, product_class  # noqa: E402
 
 # Ground-truth category per test-target label. Derived from bench.py's KEYWORDS
 # plus an explicit OWASP assignment. TP8 excluded (race condition, not provable
@@ -87,19 +62,10 @@ _LABEL_CATEGORY: dict[str, str] = {
 }
 
 
-def _norm(s: str) -> str:
-    """Lower-case and treat _ and - as spaces, so class names in any separator
-    style (sql_injection, business-logic, "SQL injection") match one keyword."""
-    return (s or "").lower().replace("_", " ").replace("-", " ")
-
-
 def classify(vulnerability_class: str) -> str | None:
-    """Map a finding's vulnerability_class to an OWASP category, or None."""
-    c = _norm(vulnerability_class)
-    for category, keywords in _CATEGORY_KEYWORDS:
-        if any(_norm(k) in c for k in keywords):
-            return category
-    return None
+    """The OWASP category of a finding's class, or None. The class is the product's own
+    reading (class_table over harness/categories.py); only the category is added here."""
+    return OWASP_BY_CLASS.get(product_class(vulnerability_class) or "")
 
 
 # This scorer answers ONE question -- did the harness produce a
@@ -166,6 +132,10 @@ def score(labeled_findings: dict[str, list[str]],
     micro_f1 = eval_metrics.f1(micro_p, micro_r)
     return {
         "metric_scope": METRIC_SCOPE,
+        # Findings with no category: not in any precision figure of this scorer
+        # (strict_score.py counts them), so they are stated, never silent.
+        "n_unmapped": sum(classify(c) is None for classes in labeled_findings.values()
+                          for c in set(classes)),
         "per_category": rows,
         "overall": {"precision": round(micro_p, 3), "recall": round(micro_r, 3),
                     "f1": round(micro_f1, 3), "tp": TP, "fp": FP, "fn": FN},
@@ -182,7 +152,13 @@ def format_table(report: dict, corpus: str, model: str) -> str:
     o = report["overall"]
     lines += ["", f"OVERALL (micro): precision={o['precision']:.3f} recall={o['recall']:.3f} "
               f"f1={o['f1']:.3f}  (tp={o['tp']} fp={o['fp']} fn={o['fn']})"]
+    if report.get("n_unmapped"):
+        lines.append(f"{report['n_unmapped']} finding class(es) map to no category and are in no figure above")
     return "\n".join(lines)
+
+
+class NoModelAnswer(RuntimeError):
+    """An agent's model call failed, so there is no complete set of findings to score."""
 
 
 _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -218,7 +194,11 @@ async def _collect_from_fixture(labels, refresh: bool, corpus: str,
         denied = status in acg._DENIAL_STATUSES
         classes: list[str] = []
         for agent in sorted(fx.dispatch_for(lab)):
-            for f in await fx.findings_for(agent, lab, refresh=refresh):
+            try:
+                found = await fx.findings_for(agent, lab, refresh=refresh)
+            except fx.AgentFailed as e:   # scored as "no finding" it would read as a miss
+                raise NoModelAnswer(f"{lab}: {e}") from e
+            for f in found:
                 c = f.get("confidence")
                 sev_name = (f.get("severity") or "info").lower()
                 if denied and acg._is_access_control_class(f["class"]):
@@ -232,9 +212,10 @@ async def _collect_from_fixture(labels, refresh: bool, corpus: str,
 
 
 def _model_from_config() -> str:
+    """The model a run would use: config.yaml with config.local.yaml over it."""
     try:
-        import yaml
-        cfg = yaml.safe_load(open(Path(__file__).resolve().parent.parent / "harness" / "config.yaml"))
+        from harness import config_model
+        cfg = config_model.load_config().data
         return (cfg.get("agent_defaults") or {}).get("model", "unknown")
     except Exception:
         return "unknown"
@@ -264,10 +245,8 @@ def _git_revision() -> str:
 
 
 def _ensure_harness_importable() -> None:
-    """score.py is deliberately harness-free at import time (kept cheap/GPU-
-    free for callers like testing/test_score.py that only need the pure
-    scoring math); the repo root is only added to sys.path lazily, right
-    before the one thing that needs evaluation.score_provenance."""
+    """The repository root on sys.path, for evaluation.score_provenance. (At import
+    score.py needs only harness/categories.py, the class table: no model, no GPU.)"""
     repo_root = str(Path(__file__).resolve().parent.parent)
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
@@ -333,7 +312,7 @@ def _score_provenance(*, corpus: str, conf: float, min_severity: str,
 
 def compute_inputs_hash(paths):
     """Lazily delegates to evaluation.score_provenance -- imported here (not at
-    module load) so score.py's own import stays GPU/harness-free for callers
+    module load) so score.py's own import stays cheap for callers
     that only need the pure scoring math (e.g. testing/test_score.py)."""
     _ensure_harness_importable()
     from evaluation.score_provenance import compute_inputs_hash as _cih
@@ -365,8 +344,12 @@ def main() -> int:
         return 2
 
     model = _model_from_config()
-    labeled, cache_path = asyncio.run(
-        _collect_from_fixture(None, args.refresh, args.corpus, args.conf, args.min_severity))
+    try:
+        labeled, cache_path = asyncio.run(
+            _collect_from_fixture(None, args.refresh, args.corpus, args.conf, args.min_severity))
+    except NoModelAnswer as e:
+        print(f"REFUSED: no score, a model call failed: {e}", file=sys.stderr)
+        return 2
     report = score(labeled)
     # `--from-cache` (the only wired mode) reads detection_fixture.py's
     # saved cache; `--refresh` forces a live re-run of every label through the

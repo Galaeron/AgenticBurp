@@ -53,7 +53,7 @@ Same rules as `test-target/`: **never open, read, or grep `app.py` or
 app used for the strict/exact-class benchmark runs (see below), captured and
 scored the same way as the other blind runs.
 
-## `labels/` + `score.py`/`pool_strict_runs.py`/`reconcile_benchmark.py` — multi-target strict scoring
+## `labels/` + `score.py`/`strict_benchmark.py` — multi-target strict scoring
 
 A ground-truth manifest per target (`labels/*.labels.json` — currently
 `pixelmart`, `dvwa`, `juiceshop`, `webgoat`, `blindtarget2`), loaded and
@@ -69,6 +69,21 @@ for the implementation path and current status, and `reviews/*/benchmark/`
 for dated run outputs. DVWA/Juice Shop/WebGoat are the standard public
 vulnerable apps (no answer-key secrecy concern); run your own instance of
 each — none is bundled or auto-started by this repo.
+
+What a strict run says, and what it refuses to say:
+
+- A class is read by the product's table (`class_table.py` over `harness/categories.py`), here and in
+  `score.py`. A label names the exact class: NoSQL injection and DOM XSS are classes of their own and do not
+  satisfy an `sqli` or `xss` label. On a clean page every finding is a false positive, one of an unknown class too
+  (`n_unmapped`). On a vulnerable page a finding the labels cannot name is counted apart
+  (`n_unjudged_on_positives`).
+- `strict_benchmark.py` loads what a run loads (`config.yaml` + `config.local.yaml`), with target
+  traffic forced off. A run in which one exchange got no complete model answer is not eligible: its
+  report names the reason, its numbers enter no mean, and the command exits with 2. The model's digest
+  and the token counts are recorded, or `unknown`.
+- To compare two models, use `evaluation/paired_comparison.py`: same cases, same number of runs,
+  one verdict (`better`, `worse`, `no_difference_shown`) with a 95 % interval. With one run per case, a
+  25-point gain needs 31 cases if the better model loses none, and up to 75 if outcomes are random.
 
 For fast agent/routing/gating iteration specifically on `test-target/`
 (PixelMart) without re-running the full ~2h LLM pass every time, see the

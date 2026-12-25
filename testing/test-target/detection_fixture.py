@@ -29,7 +29,7 @@ CLI:  python detection_fixture.py build            # pre-warm the default set
       python detection_fixture.py build --samples 2 # run each pair twice, flag flaky ones
       python detection_fixture.py stats             # show what's cached
 """
-import asyncio, json, os, sys, argparse, tempfile
+import asyncio, copy, json, os, sys, argparse, tempfile
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -46,7 +46,7 @@ store._DB_PATH = os.environ.get("DETBENCH_STATE_DB", str(_TMP / "detbench_state.
 from harness import cache
 cache.init_cache(db_path=os.environ.get("DETBENCH_CACHE_DB", str(_TMP / "detbench_cache.db")))
 
-import yaml
+from harness import config_model
 from harness import fast_path
 from harness.orchestrator import Orchestrator
 from harness.models import HttpExchange
@@ -68,7 +68,7 @@ MAX_BODY = 6000
 # Smoke set: one TP per major class + the two nastiest true negatives.
 SMOKE_LABELS = {"TP1", "TP3", "TP5", "TP7", "TP9", "TP10", "TN4", "TN5"}
 
-cfg = yaml.safe_load(open(HARNESS_DIR / "config.yaml"))
+cfg = copy.deepcopy(config_model.load_config().data)   # the layers a run loads
 cfg.setdefault("validators", {})["active_enabled"] = False
 cfg["validators"]["allow_mutating_replay"] = False
 cfg.setdefault("autonomous_discovery", {})["enabled"] = False
@@ -107,13 +107,23 @@ def _finding_dict(f):
     return {"class": f.vulnerability_class, "confidence": f.confidence,
             "severity": f.severity, "basis": f.basis, "summary": (f.summary or "")[:120]}
 
+class AgentFailed(RuntimeError):
+    """The agent's model call failed: there is no answer to score or to cache."""
+
+def _findings_of(rep):
+    if rep.raw_error:
+        raise AgentFailed(f"{rep.agent}: {rep.raw_error}")
+    return [_finding_dict(f) for f in rep.findings]
+
 def _key(label, agent, model, pver):
     return f"{label}||{agent}||{model}||{pver}"
 
 async def findings_for(agent_name, label, refresh=False):
     """Return this agent's findings on the exchange for `label`, from cache if
     the (agent, model, prompt) is unchanged, otherwise by running it live and
-    caching the result. The anomaly agent is always run live (never cached)."""
+    caching the result. The anomaly agent is always run live (never cached). A failed
+    run raises AgentFailed and is not cached; an entry an older version cached with an
+    error is no answer either and is run again."""
     e = EXCHANGES_BY_LABEL[label]
     ex = make_exchange(e)
     agent = orch.agent_manager.get_agent(agent_name)
@@ -122,14 +132,14 @@ async def findings_for(agent_name, label, refresh=False):
     rep = None
     if agent_name == "anomaly":
         rep = await agent.run(ex, MAX_BODY, "", None)
-        return [_finding_dict(f) for f in rep.findings]
+        return _findings_of(rep)
     model = getattr(agent, "model", "?")
     pver = agent._prompt_version()
     k = _key(label, agent_name, model, pver)
-    if not refresh and k in CACHE:
+    if not refresh and k in CACHE and not CACHE[k].get("error"):
         return CACHE[k]["findings"]
     rep = await agent.run(ex, MAX_BODY, "", None)
-    fnds = [_finding_dict(f) for f in rep.findings]
+    fnds = _findings_of(rep)
     CACHE[k] = {"findings": fnds, "model": model, "prompt_version": pver,
                 "error": rep.raw_error, "stable": None}
     _save_cache(CACHE)
@@ -148,11 +158,19 @@ async def build(labels, agents=None, samples=1):
     for label in labels:
         target_agents = agents if agents else sorted(dispatch_for(label) - {"anomaly"})
         for a in target_agents:
-            fnds = await findings_for(a, label, refresh=True)
+            try:
+                fnds = await findings_for(a, label, refresh=True)
+            except AgentFailed as e:
+                print(f"  {label:6} {a:20} FAILED, not cached: {e}")
+                continue
             classes1 = sorted(f["class"] for f in fnds)
             stable = None
             if samples >= 2:
-                fnds2 = await findings_for(a, label, refresh=True)
+                try:
+                    fnds2 = await findings_for(a, label, refresh=True)
+                except AgentFailed as e:
+                    print(f"  {label:6} {a:20} second sample FAILED: {e}")
+                    continue
                 classes2 = sorted(f["class"] for f in fnds2)
                 stable = (classes1 == classes2)
                 agent = orch.agent_manager.get_agent(a)
