@@ -488,6 +488,16 @@ def mechanism_class_of(validator, result) -> str:
     return own[0] if own else (getattr(validator, "name", "") or getattr(result, "validator", ""))
 
 
+def answers_for_own_class(validator, finding) -> bool:
+    """Whether a result for `finding`, reached through the producing agent's label, is
+    judged against the finding's own class: its label is a class this taxonomy knows, and the
+    validator says which classes it proves. A label that is free text, or a stub without
+    claims_class, leaves the routing as the only class there is."""
+    from harness.categories import finding_class, is_known_class
+    return getattr(validator, "claims_class", None) is not None \
+        and is_known_class(finding_class(finding.vulnerability_class or ""))
+
+
 def proves_finding_class(validator, result, finding, exchange=None) -> bool:
     """A confirmed result is the finding's proof only when the validator's
     mechanism is the finding's class -- the validator claims that class
