@@ -232,6 +232,78 @@ class CodedProofTests(RouteCase):
         self.assertEqual(_Quiet.hits, ["POST /item"])
 
 
+class ReplayRuleTests(RouteCase):
+    """The operator's rules hold for a lead's replay, whatever the spelling of its path."""
+    NO_CHECK = SimpleNamespace(collaborator=None, for_lead=lambda *a, **k: [])
+
+    def replay(self, path: str, rules: list, **kw):
+        self.write["url"] = self.attack["url"] = self.base + path
+        self.write_ref, self.attack_ref = (TrafficLog().add(stored_doc(source="captured", **c))
+                                           for c in (self.write, self.attack))
+        self.drive([ADVANCE, self.lead("no_such_class")], rules=rules, registry=self.NO_CHECK, **kw)
+        return self.run.result["leads"][0]["state"]
+
+    def test_a_denied_path_is_not_replayed_under_any_spelling(self):
+        for path in ("/admin/x", "/%61dmin/x", "/a/..;/admin/x", "/ADMIN/x"):
+            with self.subTest(path=path):
+                state = self.replay(path, [{"tool": "http_send", "path_prefix": "/admin",
+                                            "decision": "deny"}])
+                self.assertEqual((state, _Quiet.hits, self.seen), ("lead", [], []))
+
+    def test_control_another_path_is_replayed(self):
+        state = self.replay("/shop/x", [{"tool": "http_send", "path_prefix": "/admin",
+                                         "decision": "deny"}])
+        self.assertEqual((state, len(self.seen)), ("unsafe-reproduced", 1))
+
+    def test_a_replay_in_recon_sends_no_write(self):
+        self.drive([self.lead("no_such_class")], registry=self.NO_CHECK)
+        self.assertEqual((_Quiet.hits, self.seen), ([], []))
+
+
+class CleanUpTests(unittest.IsolatedAsyncioTestCase):
+    """A check's clean-up follows from its approved write, and only from it."""
+
+    def admission(self, **over):
+        from harness.unsafe_agent.admission import Admission
+        from harness.unsafe_agent.gates import ACTIVE, Budgets, PhaseGate, ToolGate
+        self.asked, self.paused = [], ""
+        return Admission(**{"budgets": Budgets(), "phase": PhaseGate(True, ACTIVE),
+                            "tool_gate": ToolGate(known=frozenset({"http_send"}),
+                                                  approver=lambda t, a: self.asked.append(a) or True),
+                            "paused": lambda: self.paused, **over})
+
+    async def test_one_clean_up_for_each_write_even_while_paused(self):
+        from harness.unsafe_agent.admission import CHECK, Step, step_scope
+        step, sent = self.admission(), []
+        with step_scope(Step(kind=CHECK, tool="run_check", most_writes=1)):
+            sent.append(await step.admit("DELETE", "http://t/x/1", cleanup=True, body="0"))
+            self.paused = "operator_paused"
+            for n in range(3):
+                sent.append(await step.admit("DELETE", f"http://t/x/{n}", cleanup=True))
+        self.assertEqual(len(self.asked), 2)    # the first two had no write to follow from
+        self.assertEqual(step.budgets.sends, 4)
+
+    async def test_control_another_write_is_held_by_the_pause(self):
+        from harness.unsafe_agent.admission import CHECK, Step, step_scope
+        step = self.admission()
+        with step_scope(Step(kind=CHECK, tool="run_check", most_writes=1)):
+            self.assertIsNone(await step.admit("POST", "http://t/x"))
+            self.paused = "operator_paused"
+            self.assertIn("paused", (await step.admit("POST", "http://t/x")).reason)
+
+    async def test_an_answer_that_comes_after_a_pause_sends_nothing(self):
+        from harness.unsafe_agent.admission import CHECK, Step, step_scope
+
+        def late(tool, args):
+            self.paused = "operator_paused"
+            return True
+        step = self.admission()
+        step.tool_gate.approver = late
+        with step_scope(Step(kind=CHECK, tool="run_check", most_writes=1)):
+            self.assertIn("paused", (await step.admit("POST", "http://t/x")).reason)
+        self.assertEqual(step.budgets.sends, 0)
+
+
 class PromptTests(RouteCase):
     def ask(self, args):
         self.drive([ADVANCE, {"tool": "http_send", "args": args}], answer=False)

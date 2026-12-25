@@ -32,8 +32,8 @@ answer, a refusal). `CliApprover` asks on the terminal and treats no answer
 within its timeout as None; `QueueApprover` holds the requests for a program
 (a future server route) to answer. Each request carries the agent that made
 it, and an answer applies to that request alone. A lead proof that would
-replay writes asks once per lead (`proof_request_of`), naming the lead, the
-method, the URL and how many writing sends the proof may make.
+send writes asks once per lead (`proof_question`), naming the lead, the
+requests and how many writing sends the proof may make.
 
 Ledger. Every decision the gate records (actor, rule, tool, agent, a request
 summary of method and path only, answer, time) can be written to the run's
@@ -215,7 +215,7 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
     method = str(args.get("method") or base_method or "").upper() if sending else ""
     path, sends = "", 0
     if tool == "fuzz":
-        from harness.unsafe_agent.tools_attack import MAX_VALUES, fuzz_values
+        from harness.unsafe_agent.fuzz_values import MAX_VALUES, fuzz_values
         sends = min(len(fuzz_values(args)), MAX_VALUES)
     if sending:
         raw = args.get("path")

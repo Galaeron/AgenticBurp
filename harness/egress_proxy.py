@@ -398,9 +398,10 @@ class EgressProxy:
                 raise ValueError("request head too large")
             method, host, port, upstream_head = parse_request_head(
                 head, marker=self.marker, replace_marker=self.agent is not None)
-            body, asked = b"", ()
+            asked_headers: list[tuple[str, str]] = []
+            body, asked_url = b"", ""
             if self.agent is not None and method != "CONNECT":
-                asked = read_agent_head(head)
+                asked_url, asked_headers = read_agent_head(head)
                 body_size = body_length(head)
                 # Read before the decision: a method override can stand in the body.
                 body = await asyncio.wait_for(reader.readexactly(body_size),
@@ -413,7 +414,8 @@ class EgressProxy:
             return
         decision = self.allowlist.decide(host, port)
         reason = decision.reason if not decision.allowed else (
-            self.agent.refusal(method, *asked, body) if self.agent is not None else "")
+            self.agent.refusal(method, asked_url, asked_headers, body)
+            if self.agent is not None else "")
         if reason:
             self.log.write(method=method, host=decision.host, port=port,
                            address=decision.address, decision="refused", reason=reason)

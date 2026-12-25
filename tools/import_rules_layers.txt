@@ -61,6 +61,7 @@ harness.prompt_validator
 harness.prompts
 harness.protected_routes
 harness.replay_dedupe
+harness.request_meaning
 harness.rate_limiter
 harness.read_bodies
 harness.retry_policy

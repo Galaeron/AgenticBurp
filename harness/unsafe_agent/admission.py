@@ -44,7 +44,7 @@ from harness import request_meaning
 from harness.security import is_identity_credential_header
 from harness.unsafe_agent import approvals
 from harness.unsafe_agent.approvals import ToolDecision
-from harness.unsafe_agent.gates import ACTIVE, Budgets, PhaseGate, ToolGate
+from harness.unsafe_agent.gates import Budgets, PhaseGate, ToolGate
 from harness.unsafe_agent.request_view import SentRequest
 
 CALL, CHECK, PROOF = "call", "check", "proof"
