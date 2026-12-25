@@ -11,6 +11,38 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Checks and reports that say what was not tested
+
+- **Before upgrading: stop the harness and copy `harness/harness_state.db`.** Its schema moves to version 6, one way.
+- A check that tested nothing no longer reads as "not detected": SQL injection, header injection, reflected XSS,
+  cross-identity access and the checks on request bodies say what was not tested. sqlmap without a verdict is one of them.
+- Injection checks reach nested JSON, GraphQL variables and multipart fields. A multipart probe sends the file again.
+- 2FA-disable and boolean SQL injection confirm only when the difference holds on every repeat; the SQL check compares
+  twice, in two orders. These repeats can send a harmless write up to 16 times; the result says how often.
+- Cross-identity: an expired second session no longer counts as access correctly restricted. Two identical refusals
+  need `transport.session_probe`, else the check is undecided.
+- Request smuggling needs a control to confirm, and a bare 404 confirms only when 16 plain reads of the page all
+  answer as before. Its exact framing is behind `validators.http_request_smuggling.raw_wire` (off).
+- Race and TOCTOU bursts use the single-packet send. Relative links follow `<base href>` and redirects.
+- Agent families: no member's findings are lost to the prompt's size; one malformed item of a reply costs only itself.
+- `graphql`: a placeholder, a value the request carried and a token that may be the caller's own no longer confirm as
+  stored credentials. A denied, throttled or login-refused introspection query ends as not tested.
+- `graphql`: with `validators.graphql.suggestions` (off), a server that refuses introspection is asked for misspelt
+  fields; the names in its "Did you mean" errors feed the credential-field question. Names alone are an observation.
+- Reports: "tested clean" needs a check whose control held; partly tested categories list what was and was not tested.
+  A run that never started, was stopped or sent nothing says so.
+- Reports group confirmed findings by their proof: live attack, observation, or no linked exchange.
+- Exports: an issue's severity and confidence come from its proven findings; higher unproven claims are listed apart.
+- Issues: two proven flaws of one class on one route are two issues. Their ids change once; see `previous_issue_id`.
+- Write-ups: null, empty and masked secrets are no longer listed as disclosed.
+- Routing: ordinary browser headers no longer select the CORS and XML agents.
+- `DELETE /engagement/{host}/evidence` also removes cases without findings, run files, cached analyses and the model-call
+  recordings of the host's finished runs. It lists what it removed and kept.
+- A prompt that leaves this machine no longer carries unlabelled secrets: private keys, more issuers' key formats and
+  random-looking strings of 20 or more characters are masked (`ollama.mask_unlabelled_secrets`, on), as are more token
+  headers and multipart passwords. Personal data is still sent, and a secret shaped like a record id can pass.
+- A request or a model's proposal that repeats a masked value (`[REDACTED-...]`) is refused instead of sent.
+
 ### Hosted models, and fewer false "confirmed" results
 
 - **If your model server runs on another machine, add its host to `ollama.own_hosts`**, or set
@@ -99,6 +131,14 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 ### Unsafe agent
 
+- **After upgrading, rebuild the egress proxy image:** `python tools/egress_proxy_live_proof.py --build`. An older image
+  is refused, and the shell tools with it. Upgrade the Burp jar and the server together.
+- Every request passes one admission step just before it leaves: pause and cancel, phase, your allow, ask and deny
+  rules, your answer, and one send of the budget. Rules ignore letter case and apply to shell requests too.
+- An approval shows the whole request or command. A cancel reports once the run's tools are proved ended; new statuses
+  are `cancelling` and `cancel_failed`. The reconnaissance phase refuses proof writes.
+- With `unsafe_agent.supervisor.enabled` (off), a second prompt reviews an agent the harness measures as stuck and suggests
+  another approach. Its advice changes no target, phase, rule, approval or budget and proves nothing.
 - New mode `auto`: agents may start sub-agents under one shared budget. New tools: crawl, browse, fuzz, coded
   checks on request, notes with a coverage list. A run may start without a capture. Budgets are unchanged.
 - `browse` never sends a write a page makes: it is held and listed, also when the run allows writes. Every read
