@@ -70,7 +70,8 @@ def avatar(twin: Twin, req: Request, vulnerable: bool) -> Reply:
 def voucher(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     if not req.user:
         return Reply(_LOGIN, 401)
-    state = twin.of("voucher", lambda: {"id": 5, "owner": "alice", "redemptions": 0, "used": False})
+    state = twin.of("voucher", lambda: {"id": 5, "owner": "alice", "redemptions": 0,
+                                      "maxRedemptions": 1, "used": False})
     if req.method == "GET":
         return Reply({k: v for k, v in state.items() if k != "used"})
     if vulnerable:
