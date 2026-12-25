@@ -15,16 +15,15 @@ rather than genuine reasoning. Use this when you're changing
 detection still work — you already know the answers, so this measures
 "did I break something," not "does this actually work."
 
-Three-phase methodology: `capture_exchanges.py` → `phase1_record.py`
-(real dispatch) → `phase2_answers.py` (genuine per-agent answers,
-already written) → `phase3_run.py` (real end-to-end pipeline). See
-`test-target/README.md` and `test-target/DISCOVERY_RUN_RESULTS.md` for
-the existing results and exact reproduction commands.
+`capture_exchanges.py` records the traffic; `detection_fixture.py` runs the real
+pipeline over it and `score.py` scores the result. See `test-target/README.md`, and
+`test-target/DISCOVERY_RUN_RESULTS.md` for the results of the first runs. The
+`phase*.py` drivers that made those runs are in the git history only.
 
 ## `blind-test-kit/` — for a genuine, uncontaminated measurement
 
 A package for a blind tester (a sanitized target with every hint
-stripped and a generalized version of the same three-phase driver,
+stripped and a generalized three-phase driver,
 which drives the real `harness` package) meant to be handed to a **different agent who did not build the
 target and does not have the answer key.** This is the only way to get
 a real signal on detection quality rather than a self-graded regression

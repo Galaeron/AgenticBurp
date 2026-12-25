@@ -63,7 +63,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   models get a verdict at most 4 % of the time, before 43 to 49 %.
 - Runs use `config.local.yaml` as a normal run does, with target traffic off, and record the model's digest and token
   counts, or `unknown`. LIMITATIONS says what the recorded recall was measured on.
-- Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`, which only recomputed past runs.
+- Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`, which only recomputed past runs;
+  `evaluation/eval_repeat.py` and the `testing/test-target/phase*.py` drivers, which nothing used.
 
 ### Hosted models, and fewer false "confirmed" results
 

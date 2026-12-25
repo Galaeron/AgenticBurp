@@ -15,15 +15,15 @@
   P06's advice with a real model, a clean-machine install.
 
 ## Next (exact)
-1. Newest Windows run of this branch. Red: fix first. Green: ask the owner to approve merging round 2. An approval covers
+1. Windows run 51858323608 of `0074c556` (round 2 ends there; later commits belong to round 3). Red: fix first. Green: ask the owner to approve merging round 2. An approval covers
    one round.
 2. Owner, after the merge: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.
 3. Owner: set `transport.session_probe.path` to a page only a logged-in user gets. Without it, fixed access-control issues
    and recorded writes answer "could not test" on a retest, and two identical refusals leave a check undecided.
-4. Owner: the two web-objective drivers in `testing/` are told which flaw to look for. Keep them (OWNER_RUNBOOK Priority 1)
-   or delete them (R5's HANDOFF.md lists what else goes)?
+4. Old evaluation code: the owner agreed to delete what is unused. Done for eleven files and their tests (round 2 and the
+   first commit of round 3). The web-objective drivers are in use (OWNER_RUNBOOK Priority 1) and stay.
 5. Verify P07 and R5b per CONTRACT.md (3 sessions at once at most), then start P08.
 6. Follow-ups: an engagement run over the clean twin, nightly; a page for each off-by-default leg in the batch that
    switches it on; enumeration can still agree by chance when a page varies among very few texts; one data
