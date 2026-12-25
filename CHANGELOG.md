@@ -22,6 +22,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   disable, approve, ...), by path or query. Those the application reveals are listed under `withheld_operations`.
   `engagement.discovery_state_changing` (off by default) lets discovery guess and request action addresses; these
   reads are entered in the run's change log unless the target refused them. Logout and delete stay unrequested.
+- Windows: exporting, backing up or closing an engagement waits up to two seconds when another program briefly holds the
+  file just written, instead of failing.
 - A crawl reports a session that was served a route and later refused it, so missing routes are not read as access control.
 - Browser checks obey `transport.excluded_path_prefixes`, `transport.captured_only` and `engagement_terms` on every
   request, redirect hops included. While such a restriction is set, crawls open no WebSockets, the cross-site CSRF
