@@ -132,6 +132,96 @@ class ShippedValidatorTests(unittest.TestCase):
         self.assertEqual(_declares_no_class({"undeclared": Undeclared(), "stub": Stub()}), {"undeclared", "stub"})
 
 
+# leg -> labels its proof must not confirm, and labels it may.
+_PAIRS = {
+    "client_trust": (("captcha_bypass", "challenge_echo", "business_rule_tamper", "mfa_disable_stepup",
+                      "coupon_misuse", "payment_tamper", "Potential CAPTCHA bypass"),
+                     ("business_logic", "price_manipulation", "Business Logic Flaw")),
+    "filter_bypass": (("2fa_bypass", "saml_signature_bypass", "captcha_bypass", "web_cache_poisoning"),
+                      ("path_traversal", "filter_bypass")),
+    "listing_exposure": (("missing_headers", "error_handling", "file_upload", "stack trace", "poison_null_byte",
+                          "exposed_metrics_endpoint", "recon"),
+                         ("info_disclosure", "directory_listing")),
+    "metrics_exposure": (("missing_headers", "error_handling", "broken_authentication", "stack trace",
+                          "poison_null_byte", "exposed_directory_listing", "recon"),
+                         ("metrics_exposure", "exposed_metrics_endpoint")),
+    "sensitive_file": (("missing_headers", "error_handling", "stack trace", "poison_null_byte", "file_upload",
+                        "exposed_directory_listing", "exposed_metrics_endpoint", "recon"),
+                       ("info_disclosure", "sensitive_file_exposure")),
+    "oauth": (("saml_signature_bypass", "account_identity_confusion"), ("oauth",)),
+    "sequence": (("excessive data exposure",), ("mass_assignment", "api_security")),
+    "graphql": (("graphql_idor",), ("graphql",)),
+    "stored_xss": (("dom_xss",), ("stored_xss", "xss")),
+    "browser_xss": (("stored_xss",), ("xss",)),
+    "api_security": (("verb_tamper",), ("api_security", "mass_assignment")),
+    "nosql": (("prototype_pollution", "query_language_injection"), ("nosql", "NoSQL Injection")),
+    "challenge_echo": (("price_manipulation", "2fa_bypass"), ("captcha_bypass", "challenge_echo")),
+    "business_flow": (("price_manipulation", "captcha_bypass"), ("mfa_disable_stepup", "coupon_misuse")),
+    "write_integrity": (("mfa_disable_stepup", "price_manipulation", "captcha_bypass", "challenge_echo"), ("business_rule_tamper",)),
+    "auth_sequence": (("captcha_bypass", "saml_signature_bypass"), ("2fa_bypass", "username_enumeration")),
+}
+
+
+class MechanismPairTests(unittest.TestCase):
+    """A proof stands for the mechanism its leg shows, on every route that binds one."""
+
+    @classmethod
+    def setUpClass(cls):
+        from harness.validators.registry import ValidatorRegistry
+        config = _config()
+        for name in _PAIRS:
+            config["validators"].setdefault(name, {})["enabled"] = True
+        cls.legs = ValidatorRegistry(config).validators
+
+    def _routes(self, name, label):
+        """Whether a confirmed result of leg `name` confirms a finding `label`: by the agent
+        route, a lead's gate and the engagement's gate."""
+        from harness.orchestrator_confirm import _bound_result, _ConfirmOutput
+        from harness.validators.base import ValidationResult, binds_routed_class, proves_finding_class
+        leg, finding = self.legs[name], _finding(label)
+        exchange = HttpExchange(url="http://127.0.0.1:9/items/1", method="POST", request_body="price=5",
+                                response_status=200, response_body="ok")
+        routed = finding.model_copy(update={"vulnerability_class": name})
+        result = ValidationResult(leg.name, "confirmed", name, confidence=0.9, summary="proof")
+        bound = _bound_result(result, finding, leg, routed, exchange, _ConfirmOutput())
+        return {"agent": bound.confirmed, "lead": proves_finding_class(leg, result, finding, exchange),
+                "engagement": binds_routed_class(leg, result, finding, exchange)}
+
+    def test_pairs(self):
+        for name, (others, own) in _PAIRS.items():
+            for label in others:
+                with self.subTest(leg=name, label=label):
+                    self.assertFalse(any(self._routes(name, label).values()), self._routes(name, label))
+            for label in own:
+                with self.subTest(leg=name, label=label, own=True):
+                    # The other two routes also ask some legs for the response evidence they read.
+                    self.assertTrue(self._routes(name, label)["engagement"])
+
+    def test_a_leg_with_several_checks_proves_the_one_that_confirmed(self):
+        from harness.validators.base import ValidationResult, binds_routed_class, proves_finding_class
+        leg = self.legs["api_security"]
+        limit = ValidationResult(leg.name, "confirmed", "x", mechanism_classes=("unbounded resource consumption",))
+        for label, proven in (("mass_assignment", False), ("excessive data exposure", False),
+                              ("unbounded resource consumption", True), ("api_security", True)):
+            with self.subTest(label):
+                self.assertEqual(proves_finding_class(leg, limit, _finding(label), None), proven)
+                self.assertEqual(binds_routed_class(leg, limit, _finding(label), None), proven)
+
+    def test_every_declared_label_is_a_class_or_listed(self):
+        from harness.categories import finding_class, is_known_class
+        from harness.mechanism_labels import GENERIC_LABELS, MECHANISM_LABELS
+        from harness.validators.base import class_key
+        from harness.validators.factory import SPECS, validator_class
+        missing = {}
+        for name in SPECS:
+            declared = {class_key(c) for c in getattr(validator_class(name), "finding_classes", ()) or ()
+                        if not is_known_class(finding_class(c))}
+            if unlisted := declared - MECHANISM_LABELS - GENERIC_LABELS:
+                missing[name] = sorted(unlisted)
+        self.assertEqual(missing, {})
+        self.assertEqual(MECHANISM_LABELS & GENERIC_LABELS, frozenset())
+
+
 class LeadRouteTests(_CallerCase, unittest.TestCase):
     def _prove(self, cls, *, shape_routed):
         """A lead on a redirect endpoint, proven through the real registry."""

@@ -57,6 +57,7 @@ from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from harness.access_shown import refusal, visible_text
 from .readiness import Refusal, needs_writes
 from .injection_targets import replay_headers
 from . import effects as fx
@@ -107,6 +108,44 @@ def _smaller_amount(original: str, shown: str) -> int:
 
 def _shows_amount(text: str, amount: str) -> bool:
     return re.search(rf"(?<![\d.,]){re.escape(amount)}(?!\d|[.,]\d)", text or "") is not None
+
+
+_TURNED_DOWN = re.compile(
+    r"\b(?:cannot|can't|can not|could not|couldn't|unable|not (?:valid|allowed|accepted|possible|available|correct)|"
+    r"invalid|incorrect|wrong|reject\w*|refus\w*|declin\w*|denied|mismatch|does not match|error|failed)\b", re.I)
+
+
+# A value named as what is to be paid, with its amount right after it.
+_PAYABLE = r"(?:total|amount[ _]?(?:due|charged|payable)|(?:you|to) pay|balance[ _]?due|charged)"
+_NOT_PAYABLE = r"(?:saving|saved|discount|off\b|before|was\b|offer|request|suggest|propos)"
+
+
+def _payable(body: str, amount: str) -> bool:
+    """Whether the page names `amount` as its total, amount due or amount charged."""
+    return re.search(rf"\b\w*{_PAYABLE}\b(?:(?!{_NOT_PAYABLE})[^\d]){{0,30}}{re.escape(amount)}(?!\d|[.,]\d)",
+                     visible_text(body), re.I) is not None
+
+
+def _refused_price(body: str, amount: str) -> str:
+    """Why a page that shows the smaller amount turns it down, or ""."""
+    for piece in re.split(r"<[^>]+>|\n", body or ""):
+        if _shows_amount(piece, amount) and _TURNED_DOWN.search(piece):
+            return "the page names it in a refusal"
+    return "the page is a refusal" if refusal(200, body or "") else ""
+
+
+def _unclear_price(body: str, amount: str, case: "_ValueCase", *, own_answer: bool) -> str:
+    """Why a page that shows the smaller amount does not settle whether it was
+    accepted, or "". On a later read, a total that carries it settles it."""
+    if not own_answer and _payable(body, amount):
+        return ""
+    original = _formats(_numeric(case.original) or 0)[0]
+    if _shows_amount(body, original):
+        return f"the captured amount ${original} is still shown beside it"
+    captured = case.exchange.response_body or ""
+    if own_answer and captured and not _shows_amount(captured, original):
+        return "only the answer to the write repeats it, where the captured answer showed no amount"
+    return ""
 
 
 def exchange_path(exchange: HttpExchange) -> str:
@@ -600,6 +639,7 @@ class ClientTrustValidator(Validator):
         """Confirmed when a page shows the sentinel amount and did not before the write."""
         vkey, sentinel, wanted, pages, refused, errors = (
             case.vkey, case.sentinel, case.wanted, case.pages, case.refused, case.errors)
+        turned_down = unclear = ""
         for where, body in zip(case.read_from, pages):
             if _shows_amount(body, wanted[0]):  # the $DDD.CC rendering of the sentinel
                 if where and where not in case.before:
@@ -607,6 +647,12 @@ class ClientTrustValidator(Validator):
                     continue
                 if _shows_amount(case.before.get(where) or case.exchange.response_body or "", wanted[0]):
                     continue   # it was there before the write
+                if why := _refused_price(body, wanted[0]):
+                    turned_down = why
+                    continue
+                if why := _unclear_price(body, wanted[0], case, own_answer=not where):
+                    unclear = f"{where or 'the answer to the write'}: {why}"
+                    continue
                 page = (f"{where}, which did not show it before the write," if where
                         else "the answer to that write")
                 return ValidationResult(
@@ -619,6 +665,20 @@ class ClientTrustValidator(Validator):
                               f"sent to {exchange_path(case.exchange)}, and no other write: if that "
                               f"request itself places an order or a payment, one was made for the smaller "
                               f"amount. It was not undone."))
+        if unclear and not turned_down:
+            return ValidationResult(
+                self.name, "inconclusive", "business_logic", confidence=0.3,
+                summary=f"LEAD (not confirmed): the smaller {vkey} appeared after the write, but it is not clear "
+                        f"that it is what would be paid ({unclear}); not a negative result",
+                evidence=f"The captured request set {vkey}={case.original}; with {vkey}={sentinel}, "
+                         f"${wanted[0]} was newly shown. {unclear}.",
+                manual_verification=f"Open the cart or order after {exchange_path(case.exchange)} and check "
+                                    f"which amount is due: ${wanted[0]} means the client's price is trusted.")
+        if turned_down:
+            return ValidationResult(
+                self.name, "not_confirmed", "business_logic", confidence=0.0,
+                summary=f"The tampered {vkey} was named but not accepted: {turned_down}.",
+                evidence=f"Set {vkey}={sentinel}; ${wanted[0]} was shown, and {turned_down}.")
         answered = len(pages) - 1
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])

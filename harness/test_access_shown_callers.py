@@ -480,6 +480,69 @@ class StoredTemplateTests(_CallerCase):
             lambda s: "By 8633, today" if s["display"] == "89*97" else "By Peter, today"), "ssti")
 
 
+class EnumerationNoiseTests(unittest.TestCase):
+    """The comparison alone, over thousands of noisy answers."""
+
+    def _differs(self, answer):
+        """What enum_differs says of five answers, sent in the leg's order."""
+        from types import SimpleNamespace
+        from harness.validators import auth_sequence_accounts as accounts
+        from harness.validators.auth_sequence_support import _mask_echo
+
+        def reply(user):
+            return SimpleNamespace(status_code=200, text=answer(user))
+        invalid, valid = reply("nouser_1a2b3c4d"), reply("alice")
+        case = SimpleNamespace(vstatus=200, istatus=200, valid_user="alice", control_user="nouser_9f8e7d6c",
+                               vmask=_mask_echo(valid.text, "alice"), r_control=None, r_again=None,
+                               imask=_mask_echo(invalid.text, "nouser_1a2b3c4d"))
+        if accounts.enum_differs(case):
+            case.r_control = reply(case.control_user)
+            if accounts.enum_differs(case):
+                case.r_again = reply("alice")
+        return accounts.enum_differs(case)
+
+    def _answers(self, rng, oracle=False):
+        clock, form = [1_766_000_000 + rng.random() * 1e6], rng.choice((json.dumps, str))
+
+        def answer(user):
+            clock[0] += rng.random() * 0.3
+            message = "Wrong password." if oracle and user == "alice" else "That name and password do not match."
+            stamp = round(clock[0], rng.choice((0, 1, 2, 3, 6, 7)))
+            request = "".join(rng.choice("0123456789abcdef") for _ in range(16))
+            return form({"status": "error", "message": message, "time": stamp,
+                                                  "request": request})
+        return answer
+
+    def test_a_clock_and_a_request_id_never_differ(self):
+        import random
+        for seed in range(4000):
+            self.assertIsNot(self._differs(self._answers(random.Random(seed))), True, seed)
+
+    def test_a_different_message_still_differs(self):
+        import random
+        found = sum(self._differs(self._answers(random.Random(seed), oracle=True)) is True for seed in range(1000))
+        self.assertGreater(found, 950)
+
+    def test_a_rotating_word_that_agrees_by_chance(self):
+        # One of 20 tips: without the second answer for the existing account about 5% confirm.
+        import random
+        tips = [f"tip{chr(97 + i)}" for i in range(20)]
+        confirmed = 0
+        for seed in range(4000):
+            rng = random.Random(seed)
+            confirmed += self._differs(lambda user, r=rng: json.dumps({"error": "no", "tip": r.choice(tips)})) is True
+        self.assertLess(confirmed / 4000, 0.01)
+
+    def test_a_short_number_that_agrees_by_chance(self):
+        # `took` is 1 to 9: two unknown accounts often agree and the existing one does not.
+        import random
+        confirmed = 0
+        for seed in range(4000):
+            rng = random.Random(seed)
+            confirmed += self._differs(lambda user, r=rng: json.dumps({"error": "no", "took": r.randint(1, 9)})) is True
+        self.assertEqual(confirmed, 0)
+
+
 class RuleTests(unittest.TestCase):
     def test_refusals(self):
         for body in ('{"success": false}', '{"error": "x", "requestId": "1"}', '{"status": "denied", "id": 4}',

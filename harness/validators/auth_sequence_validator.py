@@ -1009,6 +1009,8 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
                                  else f"nouser_{secrets.token_hex(4)}")
             async with accounts.client(self) as client:
                 case.r_control = await self._enum_probe(case, client, case.control_user)
+                if case.vstatus == case.istatus and accounts.enum_differs(case):
+                    case.r_again = await self._enum_probe(case, client, case.valid_user)
         return await self._enum_verdict(case, new_lookup_leg)
 
     def _enum_case(self, exchange) -> "ValidationResult | _EnumCase":
@@ -1068,7 +1070,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         fc, query, known_as, exchange = case.fc, case.query, case.known_as, case.exchange
         vstatus, istatus = case.vstatus, case.istatus
         if limited := throttled(vstatus) or throttled(istatus) or throttled(
-                getattr(case.r_control, "status_code", None)):
+                getattr(case.r_control, "status_code", None)) or throttled(getattr(case.r_again, "status_code", None)):
             # A rate limiter answering one probe makes the two differ, or both alike.
             return ValidationResult(self.name, "inconclusive", fc, confidence=0.0,
                                     summary=f"Username enumeration not tested: {limited}.",
@@ -1084,8 +1086,8 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         if differs is None:
             return ValidationResult(
                 self.name, "inconclusive", fc, confidence=0.0,
-                summary="Username enumeration not decided: two unknown accounts were answered differently "
-                        "from each other, so a difference says nothing about an existing one.",
+                summary="Username enumeration not decided: the same kind of account was answered differently "
+                        "from one request to the next, so a difference says nothing about an existing one.",
                 evidence=f"Unknown accounts -> HTTP {istatus} and HTTP {case.r_control.status_code}, existing "
                          f"account -> HTTP {vstatus}; identifiers redacted.")
         if query is not None and new_lookup_leg and not self.confirm_lookup and differs:

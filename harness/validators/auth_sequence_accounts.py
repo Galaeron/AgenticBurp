@@ -24,6 +24,7 @@ from .auth_sequence_support import (
 from .base import ValidationResult
 
 _POLICY = re.compile(r"weak|too short|at least \d+|minimum|complexity|policy|strength|invalid password", re.I)
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _CREATED_WORDS = frozenset({"ok", "success", "created", "registered", "succeeded"})
 
 
@@ -44,8 +45,20 @@ def enum_differs(case) -> bool | None:
         return None
     if case.vstatus != case.istatus:
         return True
-    same = agrees_with_pair(case.vmask, case.imask, _mask_echo(control.text or "", case.control_user))
-    return None if same is None else not same
+    unknown = (case.imask, _mask_echo(control.text or "", case.control_user))
+    same = agrees_with_pair(case.vmask, *unknown)
+    if same is not False or case.r_again is None:
+        return None if same is None else not same
+    # The other way round: a short number may agree between two answers by chance, so what
+    # varies between two answers for the existing account decides nothing either.
+    if case.r_again.status_code != case.vstatus:
+        return None
+    known = (case.vmask, _mask_echo(case.r_again.text or "", case.valid_user))
+    fits = [agrees_with_pair(body, *known) for body in unknown] + [agrees_with_pair(known[1], *unknown)]
+    if None in fits or any(fits):
+        return None if None in fits else False
+    # Only numbers differ (a duration, a counter): too little to call either way.
+    return None if len({_NUMBER.sub("#", b) for b in (case.vmask, case.imask)}) == 1 else True
 
 
 # --- weak password --------------------------------------------------------------

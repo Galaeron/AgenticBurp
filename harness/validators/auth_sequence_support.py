@@ -541,7 +541,7 @@ def _mask_echo(b: str, u: str) -> str:
     mistaken for (or confused with) an existence oracle."""
     b = re.sub(re.escape(u), "<U>", b, flags=re.I)
     b = re.sub(r"[0-9a-f]{32,}", "<TOKEN>", b)
-    b = re.sub(r"\d{10,13}", "<TS>", b)
+    b = re.sub(r"(?<![0-9A-Za-z.])\d{10,13}(?:\.\d+)?(?![0-9A-Za-z])", "<TS>", b)
     b = re.sub(r'"csrf[^"]*"\s*:\s*"[^"]*"', '"csrf":"<CSRF>"', b, flags=re.I)
     b = re.sub(r'name="[^"]*(?:csrf|token|nonce)[^"]*"\s+value="[^"]*"',
                'name="<CSRF>" value="<V>"', b, flags=re.I)
@@ -631,6 +631,7 @@ class _EnumCase:
     r_invalid: Any = None
     r_control: Any = None   # a second unknown account, sent when the two answers differ
     control_user: str = ""
+    r_again: Any = None     # the existing account once more, sent when only the bodies differ
     vstatus: int = 0
     istatus: int = 0
     vmask: str = ""
