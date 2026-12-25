@@ -159,9 +159,13 @@ class UnknownNameTests(_Overlay):
         loaded = self.load("validators: {idor_read: {candidate_ids: ['7']}}")
         self.assertEqual(loaded.data["validators"]["idor_read"], {"candidate_ids": ["7"]})
 
-    def test_a_dict_config_is_checked_the_same_way(self):
-        with self.assertRaisesRegex(ConfigError, "did you mean 'sqlmap'"):
-            config_model.build_config({"validators": {"slqmap": {"enabled": False}}})
+    def test_a_config_built_in_code_warns_instead(self):
+        with self.assertLogs("harness.config_model", "WARNING") as logged:
+            built = config_model.build_config({"validators": {"slqmap": {"enabled": False}}})
+        self.assertIn("did you mean 'sqlmap'?", logged.output[0])
+        self.assertIn("did you mean 'sqlmap'?", " ".join(built.warnings))
+        with self.assertNoLogs("harness.config_model", "WARNING"):
+            config_model.build_config({"validators": {"sqlmap": {"enabled": False}}})
 
     def test_control_every_registered_name_loads(self):
         from harness.agents.plugin import get_plugin_system

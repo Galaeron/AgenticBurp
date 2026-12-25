@@ -4,7 +4,7 @@
 `engagement.phase_slices.<phase>` and `autonomous_discovery.trigger_categories` take names
 the typed model cannot list. A misspelt one used to load and do nothing, so
 `validators: {slqmap: {enabled: false}}` left sqlmap on. name_problems() lists every
-unknown name with the closest real one; config_model.parse_config refuses the config.
+unknown name with the closest real one; config_model.load_config refuses the config.
 
 The valid names are read from the registries themselves, never listed here. Those modules
 sit in higher layers than the config, so they are looked up when a config names something

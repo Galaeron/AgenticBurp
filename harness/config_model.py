@@ -9,7 +9,8 @@ config.yaml and the MERGED result is parsed:
   - an unknown key (a typo such as `validators.activ_enabled`) is an error;
   - a key written twice in one mapping of either file is an error (config_yaml.py);
   - a validator, agent, check, run phase or category name no registry holds is an
-    error, with the closest real name (config_names.py);
+    error, with the closest real name (config_names.py; for a config dict built in
+    code, build_config logs it as a warning instead);
   - a value of the wrong type (`active_enabled: "false"`, `port: "8787"`) is an error;
   - a config.local.yaml that is not valid YAML or not a mapping is an error;
   - the cross-field errors of config_schema.validate_config are errors.
@@ -434,8 +435,7 @@ def _problems(error: ValidationError) -> list[str]:
 
 def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
     """The typed model of a MERGED config dict; ConfigError on any problem,
-    including a name no registry holds and config_schema.validate_config's
-    cross-field errors."""
+    including config_schema.validate_config's cross-field errors."""
     if not isinstance(cfg, dict):
         raise ConfigError([f"the config must be a mapping, got {type(cfg).__name__}"])
     try:
@@ -443,12 +443,16 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
     from harness import config_schema
-    shipped_agents = shipped_config(config_path).get("agents") or {}
-    errors = [*config_schema.validate_config(cfg).errors,
-              *config_names.name_problems(typed, shipped_agents, REMOVED_AGENTS)]
-    if errors:
-        raise ConfigError(errors)
+    result = config_schema.validate_config(cfg)
+    if result.errors:
+        raise ConfigError(result.errors)
     return typed
+
+
+def _name_problems(typed: Any, config_path: Path | None) -> list[str]:
+    """The names in the typed settings that no registry holds (config_names.py)."""
+    shipped_agents = shipped_config(config_path).get("agents") or {}
+    return config_names.name_problems(typed, shipped_agents, REMOVED_AGENTS)
 
 
 def deep_merge(base: dict, overlay: dict) -> dict:
@@ -518,6 +522,9 @@ def load_config(config_path: Path | None = None,
         cfg.pop(section, None)  # ignored: no consumer reads a removed section
     try:
         typed = parse_config(cfg, config_path=config_path)
+        unknown_names = _name_problems(typed, config_path)
+        if unknown_names:
+            raise ConfigError(unknown_names)
     except ConfigError as e:
         source = (f"config ({config_path.name} merged with {local_path.name})" if used_local
                   else f"config ({config_path.name})")
@@ -709,7 +716,8 @@ def build_config(cfg: LoadedConfig | dict | None = None, *,
 
     Use it wherever a config is built from a dict: the Orchestrator when given a
     dict, tests (`build_config({"server": {"port": 1}}).typed`), tools. Unknown
-    keys, wrong types and cross-field errors raise ConfigError, as at startup."""
+    keys, wrong types and cross-field errors raise ConfigError, as at startup. A name no
+    registry holds, which load_config refuses in the operator's files, is a warning here."""
     from harness import config_schema
     if isinstance(cfg, LoadedConfig):
         return cfg
@@ -723,8 +731,11 @@ def build_config(cfg: LoadedConfig | dict | None = None, *,
     for section in _DEPRECATED_SECTIONS:
         merged.pop(section, None)
     typed = parse_config(merged, config_path=config_path)
+    unknown_names = _name_problems(typed, config_path)
+    for problem in unknown_names:
+        log.warning("config: %s (the entry does nothing)", problem)
     return LoadedConfig(data=merged, typed=typed,
                         explicit_keys=frozenset(explicit_keys or ()),
-                        warnings=tuple(deprecated)
+                        warnings=tuple(deprecated) + tuple(unknown_names)
                         + tuple(config_schema.validate_config(merged).warnings),
                         fingerprint=config_schema.config_fingerprint(merged))
