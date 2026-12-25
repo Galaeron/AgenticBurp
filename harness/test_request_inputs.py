@@ -66,6 +66,11 @@ class EnumerationTests(unittest.TestCase):
         self.assertEqual(leaf_name("/items/0/id"), "id")
 
     def test_what_cannot_be_injected_is_listed(self):
+        for text, literal in (("{ user(id: 7) { id } }", True), ('query Q($a: F) { x(f: $a, n: "y") { id } }', True),
+                              ("{ x(ids: [1, 2]) { id } }", True), ("query Q($a: Int = 5) { b: x(f: $a) { id } }", False),
+                              ("mutation M($n: [ID!]!) { rename(name: $n, sort: ASC) { id } }", False)):
+            with self.subTest(text):
+                self.assertEqual(bool(untested_inputs(_exchange(json.dumps({"query": text})))), literal)
         inline = json.dumps({"query": '{ user(id: "7") { name } }'})
         deep = "x"
         for _ in range(12):

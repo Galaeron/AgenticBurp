@@ -22,7 +22,8 @@ from .sqlmap_params import _content_type_of, _looks_like_json, _mutate_form_para
 _MAX_DEPTH = 8
 _MAX_INPUTS = 200
 _GRAPHQL = re.compile(r"\s*(?:#[^\n]*\n\s*)*(?:\{|(?:query|mutation|subscription|fragment)\b)")
-_INLINE_ARGUMENT = re.compile(r"\(\s*[_A-Za-z]\w*\s*:\s*(?![\s$\[]|[_A-Za-z]\w*!?\s*[,)=])")
+# An argument with a literal value: `id: 7`, `name: "x"`, `ids: [1, 2]`; not `$id: ID` or `a: $id`.
+_INLINE_ARGUMENT = re.compile(r'(?<![$\w])[_A-Za-z]\w*\s*:\s*(?:\[\s*)?(?:"|-?\d)')
 _NAME = re.compile(r'\bname="((?:[^"\\]|\\.)*)"|\bname=([^;\s"]+)', re.I)
 _MISSING = object()
 

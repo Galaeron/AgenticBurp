@@ -172,6 +172,12 @@ class TurnedAwayTests(_SqlCase, unittest.TestCase):
         self.assertEqual(self.run_leg(login, "/login", method="POST",
                                       body='{"username": "alice", "password": "pw"}'), "not_confirmed")
 
+    def test_a_nested_input_the_probe_does_not_reach_is_named_as_left_out(self):
+        page = lambda *_a: (200, {}, _ROWS)     # noqa: E731
+        for body, outcome in (('{"q": "a"}', ""), ('{"q": "a", "filter": {"name": "x"}}', "partial_coverage")):
+            self.assertEqual(self.run_leg(page, "/find", method="POST", body=body), "not_confirmed")
+            self.assertEqual(self.report.control_outcome, outcome)
+
     def test_a_request_without_an_input_is_untested(self):
         from harness.validators.sqlmap import SqlmapValidator
         real = SqlmapValidator.__init__

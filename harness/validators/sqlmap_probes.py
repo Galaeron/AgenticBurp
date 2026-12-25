@@ -20,6 +20,7 @@ from harness.models import Finding, HttpExchange
 from .base import ValidationResult
 from .impact_count import ImpactCount, counting_enabled
 from .probe_refusal import turned_away
+from .request_inputs import body_inputs, is_pointer, untested_inputs
 from .sqlmap_policy import (
     _ERROR_PROBE_SENDS, _TECHNIQUE_PROBE_CAPABILITY, _TOOL_CAPABILITY, _UNION_PROBE_MIN_SENDS, WRITE_METHODS,
 )
@@ -446,6 +447,8 @@ class SqlmapProbes:
         tally = _BooleanProbeTally() if count is None else _BooleanProbeTally(count=count)
         tally.not_tried = max(len(candidates) - self._MAX_PROBE_PARAMS, 0)
         candidates = candidates[: self._MAX_PROBE_PARAMS]
+        if only_params is None:     # nested and unreadable inputs, which this probe does not reach
+            tally.not_tried += sum(map(is_pointer, body_inputs(exchange))) + len(untested_inputs(exchange))
         for i, (location, param) in enumerate(candidates):
             confirmed = await self._boolean_probe_param(
                 finding, setup, location, param, baseline_already_errors, tally)
