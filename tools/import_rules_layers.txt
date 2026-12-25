@@ -58,6 +58,7 @@ harness.objective_profiles
 harness.openapi_ingest
 harness.ownership_declarations
 harness.path_keys
+harness.timing_proof
 harness.payload_library
 harness.plane_verdict
 harness.principals
