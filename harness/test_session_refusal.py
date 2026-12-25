@@ -107,7 +107,11 @@ class SessionRefusalTests(DispatchCase, unittest.TestCase):
     def test_a_refused_write_needs_the_same_proof(self):
         for words, how, wanted in (("Forbidden", {}, self.OPEN), ("Forbidden", {"probe": "/me"}, self.HELD),
                                    ("Forbidden", {"own_capture": True}, self.HELD),
-                                   ("this order belongs to another customer", {}, self.HELD)):
+                                   ("this order belongs to another customer", {}, self.HELD),
+                                   ("not yours", {}, self.HELD),
+                                   ("this order doesn't belong to you", {}, self.HELD),
+                                   ("you do not have permission", {}, self.OPEN),
+                                   ("this is not allowed for your request", {}, self.OPEN)):
             with self.subTest(words, **how):
                 self.shop(order=lambda w=words: (403, _JSON, json.dumps({"error": w})))
                 got = self.check(**how, method="PATCH", body='{"address": "1 New Road"}',

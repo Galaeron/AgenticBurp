@@ -27,6 +27,7 @@ _ABOUT_LOGIN = re.compile(r"expired|(?:session|token|credential)s?\b.{0,40}\b(?:
 # not have permission" are said to strangers too.
 _ABOUT_ACCOUNT = re.compile(r"\b(?:another|different|other) (?:user|customer|account|owner|tenant|member|person)\b|"
                             r"\b(?:not|only) (?:the|its|an?) owner\b|"
+                            r"(?:\bnot|n['’]t) (?:yours|your own|belong to you)\b|\bbelongs? to someone else\b|"
                             r"\byour (?:role|account|plan|group|team|subscription)\b|"
                             r"\binsufficient[ _](?:role|scope|privileges?)\b", re.I)
 
