@@ -501,7 +501,12 @@ tab only), and use:
   `runs.output_dir` (the newest 300 files, including runs of earlier server
   processes), with status, target, profile, start and end time, duration,
   requests and counts (finding records, unproven records, confirmed issues as
-  the run recorded them). Filter by text and status. Open one for its summary
+  the run recorded them). `done` is green only when the model review took place; a run
+  that is `incomplete` or `error` says how many exchanges or agents were not reviewed and
+  why, and its count of findings is marked. When the server stops answering, a banner
+  gives the time of the last answer and running runs read "was running at"; after a
+  restart the list shows the stored state, with **resumable** where a run can be
+  continued. Filter by text and status. Open one for its summary
   and phases, **Findings** (each record's CONFIRMED / SUSPECTED / LEAD state
   and proof status exactly as the findings API gives them, with counts),
   **Coverage**, **Reports**, **Events** (the run's full event log, redacted;

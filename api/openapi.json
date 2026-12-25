@@ -484,6 +484,9 @@
             "title": "Proof Records",
             "type": "array"
           },
+          "review": {
+            "$ref": "#/components/schemas/AnalysisReview"
+          },
           "stage_outcomes": {
             "items": {
               "$ref": "#/components/schemas/StageOutcome"
@@ -530,6 +533,33 @@
           "summary"
         ],
         "title": "AnalysisResponse",
+        "type": "object"
+      },
+      "AnalysisReview": {
+        "description": "Whether one exchange's model review took place (review_outcome.of_analysis).\n\nstatus: complete | incomplete | failed; \"failed\" means no agent answered, or none was\nallowed to run, so \"no findings\" says nothing. \"\" in a response cached before the field\nexisted (only clean ones are cached). agents/failed count the model agents; reason says\nwhy it is not complete.",
+        "properties": {
+          "agents": {
+            "default": 0,
+            "title": "Agents",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "AnalysisReview",
         "type": "object"
       },
       "CloseEngagementRequest": {
@@ -9674,7 +9704,7 @@
     },
     "/ui/api/runs/{job_id}": {
       "get": {
-        "description": "One run, its live progress, and once it is terminal its result.",
+        "description": "One run, its live progress, whether it can be resumed, and once it is terminal\nits result (left out with result=false, as the page's refresh asks).",
         "operationId": "ui_run_ui_api_runs__job_id__get",
         "parameters": [
           {
@@ -9684,6 +9714,16 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Result",
+              "type": "boolean"
             }
           },
           {

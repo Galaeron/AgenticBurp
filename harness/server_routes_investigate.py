@@ -22,7 +22,7 @@ from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
 import harness.arrival_dedupe as _arrival_dedupe
 import harness.run_manifest as _run_manifest
-from harness import security, store, tool_runner_tags
+from harness import review_outcome, security, store, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness import traffic_marker, traffic_marker_check
@@ -441,8 +441,10 @@ class _InvestigateJob:
         from harness.severity_calibration import job_summary
         if (severity := job_summary(rows, srv.config)) is not None:
             job["result"]["severity_calibration"] = severity
-        job["status"] = "done"
-        self.finish_manifest("done", result=job["result"])
+        # `done` only when the model review took place; else `incomplete` or `error`, with
+        # the counts and the reason in the result's model_review.
+        job["status"], job["error"] = review_outcome.job_status(job["result"])
+        self.finish_manifest(job["status"], result=job["result"], error=job["error"])
 
     def _record_cancelled(self):
         srv, job, run_context = self.srv, self.job, self.run_context
@@ -560,12 +562,9 @@ def _add_job_reads_routes(srv: HarnessServer, router: APIRouter) -> None:
         """List investigation jobs for a host (newest-first status only)."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        srv._evict_expired_jobs()
-        durable = {j['job_id']: j for j in srv._job_store().list(host)}
-        durable.update({jid: j for jid, j in srv._INVESTIGATE_JOBS.items() if j['host'] == host})
-        jobs = list(durable.values())
-        jobs.sort(key=lambda j: j.get("started_at") or 0, reverse=True)
-        return {"host": host, "jobs": [srv._job_public(j) for j in jobs]}
+        srv._evict_memory_jobs()
+        stored = await asyncio.to_thread(srv._stored_job_summaries)
+        return {"host": host, "jobs": [srv._job_listed(j) for j in srv._listed_jobs(stored) if j["host"] == host]}
 
     @router.get("/engagement/{host}/investigate/{job_id}")
     async def engagement_investigate_status(host: str, job_id: str,

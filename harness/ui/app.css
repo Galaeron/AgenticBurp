@@ -78,12 +78,17 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); bord
                   display: flex; align-items: center; justify-content: center; }
 .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px;
          max-width: 520px; box-shadow: 0 8px 30px rgba(0, 0, 0, .3); }
-/* Run manager */
+/* Run manager: a table wider than the page scrolls in its own box, the page does not */
+#runs-table, #run-body, #agents-body { overflow-x: auto; }
 .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .filters input[type=text], .filters select { width: auto; min-width: 160px; margin-top: 0; }
 .filters input[type=text] { min-width: 260px; }
 pre.report { max-height: 70vh; }
 td .note { margin: 2px 0 0; }
+/* The harness stopped answering: what the page shows is old */
+.conn-banner { flex-basis: 100%; background: var(--warn-bg); color: var(--text); border-left: 3px solid var(--warn);
+               font-weight: 600; padding: 6px 12px; border-radius: 6px; }
+.conn-banner[hidden] { display: none; }
 /* Unsafe mode: a persistent red page banner, a run badge and the armed toggle's notice */
 .unsafe-banner { flex-basis: 100%; background: #b42318; color: #ffffff; font-weight: 700; letter-spacing: .02em;
                  padding: 6px 12px; border-radius: 6px; }

@@ -543,6 +543,16 @@ public class AnalysisModels {
         public boolean degraded;
         public boolean partial_inference;
         public List<String> agent_errors; // "<agent>: <error>"; may be null
+        // Whether the model review took place; null or without a status on older servers.
+        public AnalysisReview review;
+    }
+
+    /** One analysis's model review (harness/review_outcome.py of_analysis). */
+    public static class AnalysisReview {
+        public String status;  // complete | incomplete | failed (no agent answered)
+        public int agents;
+        public int failed;
+        public String reason;  // "" when complete
     }
 
     public static class UrlEstimateItem {

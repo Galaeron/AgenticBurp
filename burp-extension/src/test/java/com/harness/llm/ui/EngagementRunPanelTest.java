@@ -95,6 +95,19 @@ public final class EngagementRunPanelTest {
     }
 
     @Test
+    @DisplayName("a run whose targets the model did not review says so before the JSON; a reviewed one says complete")
+    void theModelReviewIsShown() {
+        var r = panel.pendingRequest();
+        var failed = com.google.gson.JsonParser.parseString("{\"executed\": true, \"model_review\": {\"status\": \"failed\","
+                + " \"reason\": \"2 of 2 exchange(s) got no model review\", \"cause\": \"model gone\"}}").getAsJsonObject();
+        assertTrue(panel.render(r, failed).contains(
+                "Model review: NOT REVIEWED: 2 of 2 exchange(s) got no model review. First error: model gone"), panel.render(r, failed));
+        var complete = com.google.gson.JsonParser.parseString("{\"model_review\": {\"status\": \"complete\"}}").getAsJsonObject();
+        assertTrue(panel.render(r, complete).contains("Model review: complete\n"));
+        assertNull(EngagementRunPanel.reviewLine(new com.google.gson.JsonObject()));   // a plan reviews nothing
+    }
+
+    @Test
     @DisplayName("targets are the site map's distinct origins; a selected target sets the host and the host field is not free-form")
     void hostComesFromTheSelectedTarget() {
         assertEquals(List.of("http://shop.test", "https://other.test:8443"),

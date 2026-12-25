@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from harness import review_outcome
 from harness.orchestrator_chain_stages import (
     CoverageOut, DiscoveryOut, EngagementArgs, FinishOut, LegsOut, RoundsOut, WorklistOut, carry,
 )
@@ -607,6 +608,9 @@ class ChainFinishMixin:
             # skipped a phase is declared degraded rather than presented as clean.
             "errors": disc._errors,
             "review_stats": disc._review_stats,
+            # Which exchanges and probes the model really reviewed, and why not the rest.
+            "model_review": review_outcome.run_summary(
+                args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **disc._instr.result_blocks(),  # instrumentation + top-level costs
         }

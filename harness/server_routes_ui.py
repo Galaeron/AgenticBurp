@@ -84,8 +84,8 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # Served path -> (file in UI_DIR, media type). server_app._PUBLIC_READS lists these paths.
 # The scripts load in this order (index.html): app.js defines the shared helpers, each
 # view file adds its tab, boot.js starts the page.
-UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "unsafe_limits.js",
-              "unsafe_agent.js", "boot.js")
+UI_SCRIPTS = ("app.js", "refresh.js", "runs.js", "run_reports.js", "start.js", "agents.js", "settings.js", "tools.js",
+              "unsafe_limits.js", "unsafe_agent.js", "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),
     **{f"/ui/{name}": (name, "text/javascript; charset=utf-8") for name in UI_SCRIPTS},
@@ -235,13 +235,30 @@ def _profile_catalogue(srv: Any) -> dict:
 
 # --- job views ------------------------------------------------------------------
 
-def _durable_jobs(srv: Any) -> list[dict]:
-    """Every job row the durable job store holds (JobStatusStore.list filters by host)."""
-    from contextlib import closing
-    journal = srv._job_store()
-    with closing(journal._connect()) as conn:
-        rows = conn.execute("SELECT payload FROM jobs ORDER BY started DESC").fetchall()
-    return [json.loads(row[0]) for row in rows]
+def _resume_view(srv: Any, job: dict, *, exact: bool = False) -> dict | None:
+    """Whether a stopped job can be resumed: {possible, note}, None while it runs. An
+    interrupted job resumes from its run journal, any other from the coverage checkpoint in
+    its result; `exact` also compares the checkpoint with this server's source and
+    configuration (it reads the source files). The run start checks again. Blocking."""
+    if job.get("status") in srv._RUNNING_STATUSES:
+        return None
+    key = (job.get("result_summary") or {}).get("checkpoint_key")
+    if key:
+        if not exact:
+            return {"possible": True, "note": "from its saved coverage"}
+        from harness.coverage_tracker import resume_context_key
+        if key == resume_context_key(srv.config):
+            return {"possible": True, "note": "from its saved coverage"}
+        return {"possible": False, "note": "the harness source or configuration changed since it ran"}
+    if job.get("result_available"):
+        return {"possible": False, "note": "its result holds no coverage to continue from"}
+    if not srv.settings.runs.journal:
+        return {"possible": False, "note": "it left no result, and the run journal is off (runs.journal)"}
+    from harness.run_journal import RunJournal
+    root = job.get("journal_root") or job["job_id"]
+    if RunJournal(srv._run_journal_path(), root, "").has_any(any_context=True):
+        return {"possible": True, "note": "from its journal, with the same roles, settings and configuration"}
+    return {"possible": False, "note": "it stopped before any unit of work was saved"}
 
 
 def _progress(srv: Any, job: dict) -> dict:
@@ -279,11 +296,13 @@ def _handoff_view(snap: Any) -> dict:
 
 
 def _run_row(srv: Any, job: dict, profiles: dict, record: dict | None = None) -> dict:
-    """The run-manager row of a job of this server; `record` is its manifest summary."""
-    row = srv._job_public(job)
+    """The run-manager row of a job of this server, from its stored summary (never its
+    result); `record` is its manifest summary."""
+    row = srv._job_listed(job)
     row["source"] = "job"
     row["profile"] = profiles.get(job["job_id"]) or (record or {}).get("profile") or "server"
-    row["progress"] = _progress(srv, job) if job["job_id"] in srv._INVESTIGATE_JOBS else {
+    live = srv._INVESTIGATE_JOBS.get(job["job_id"])
+    row["progress"] = _progress(srv, live) if live is not None else {
         "elapsed_seconds": round((job.get("finished_at") or _time.time()) - (job.get("started_at") or _time.time()), 1),
         "events": EVENT_LOG.counts(job["job_id"])}
     sent = (row.get("result_summary") or {}).get("request_count")
@@ -291,6 +310,7 @@ def _run_row(srv: Any, job: dict, profiles: dict, record: dict | None = None) ->
         # A finished run's transport is closed: report what it sent, from its result.
         row["progress"]["requests"] = {"used": sent, "max_requests": None, "final": True}
     row["counts"] = _counts(row.get("result_summary"), record)
+    row["model_review"] = (row.get("result_summary") or {}).get("model_review") or (record or {}).get("model_review")
     return row
 
 
@@ -351,6 +371,7 @@ def _record_summary(doc: Any) -> dict | None:
             "records": _int(findings.get("records")),
             "unproven_records": _int(findings.get("unproven_records")),
             "stop_reason": doc.get("stop_reason"), "degraded": doc.get("degraded"),
+            "model_review": doc.get("model_review") if isinstance(doc.get("model_review"), dict) else None,
             "unsafe_acknowledgement": _manifest_unsafe(doc)}
 
 
@@ -520,6 +541,10 @@ class RunRecords:
 def _record_row(record: dict, base_url: str | None = None) -> dict:
     """The run-manager row of a past run known only by its manifest."""
     started, finished = record.get("started_at"), record.get("finished_at")
+    status = record.get("status")
+    if status in ("running", "cancelling"):
+        # Its manifest was never closed and no job of this store runs it.
+        status = "unfinished"
     elapsed = (round(finished - started, 1)
                if isinstance(started, (int, float)) and isinstance(finished, (int, float)) else None)
     progress: dict[str, Any] = {"elapsed_seconds": elapsed,
@@ -527,9 +552,10 @@ def _record_row(record: dict, base_url: str | None = None) -> dict:
     if record.get("request_count") is not None:
         progress["requests"] = {"used": record["request_count"], "max_requests": None, "final": True}
     return {"job_id": record["run_id"], "host": record.get("target"), "base_url": base_url,
-            "status": record.get("status"), "started_at": started, "finished_at": finished,
+            "status": status, "started_at": started, "finished_at": finished,
             "profile": record.get("profile") or "unknown", "source": "record",
             "stop_reason": record.get("stop_reason"), "degraded": record.get("degraded"),
+            "model_review": record.get("model_review"),
             "counts": _counts(None, record), "progress": progress}
 
 
@@ -547,14 +573,23 @@ def _record_run(srv: Any, run_id: str) -> dict | None:
             "attempt_run_ids": [run_id], "record": record}
 
 
-def _find_run(srv: Any, job_id: str) -> tuple[dict, bool]:
-    """(run, is_job): a job of this server (live or in the durable job store), else a
-    past run known by its manifest. 404 when neither knows the id."""
-    srv._evict_expired_jobs()
-    job = srv._INVESTIGATE_JOBS.get(job_id) or srv._job_store().get(job_id)
-    if job:
-        return job, True
-    record = _record_run(srv, job_id)
+async def _find_run(srv: Any, job_id: str) -> tuple[dict, bool]:
+    """(run summary, is_job): a job of this server (live or in the durable job store), else
+    a past run known by its manifest. 404 when neither knows the id."""
+    from harness.job_status import JobStatusStore
+    srv._evict_memory_jobs()
+
+    def stored() -> dict | None:
+        srv._maintain_job_store()
+        return srv._job_store().get_summary(job_id)
+    kept = await asyncio.to_thread(stored)
+    live = srv._INVESTIGATE_JOBS.get(job_id)
+    if live is not None and (kept is None or kept["status"] != live["status"] or live.get("persistence_error")
+                             or live["status"] in srv._RUNNING_STATUSES):
+        return {**JobStatusStore.summary(live), "persistence_error": live.get("persistence_error")}, True
+    if kept:
+        return kept, True
+    record = await asyncio.to_thread(_record_run, srv, job_id)
     if record is None:
         raise HTTPException(status_code=404, detail="unknown run")
     return record, False
@@ -735,35 +770,46 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
         """The run manager: every investigation job, running and finished, newest first,
         with progress and counts; then the past runs known only by their run manifest."""
         srv._require_read_auth(authorization)
-        srv._evict_expired_jobs()
+        srv._evict_memory_jobs()
+        stored, stored_error = [], None
         try:
-            durable = {j["job_id"]: j for j in _durable_jobs(srv)}
+            stored = await asyncio.to_thread(srv._stored_job_summaries)
         except Exception as exc:  # boundary: the list falls back to this process's jobs, logged
             log.warning("web UI: durable job list unavailable (%s)", type(exc).__name__)
-            durable = {}
-        durable.update(srv._INVESTIGATE_JOBS)
-        jobs = sorted(durable.values(), key=lambda j: j.get("started_at") or 0, reverse=True)
+            stored_error = "the job store cannot be read: only this process's jobs are listed"
+        jobs = srv._listed_jobs(stored)
+        listed = {j["job_id"] for j in jobs}
+        interrupted = [j for j in jobs if j["status"] == "interrupted"]
+        resume = await asyncio.to_thread(lambda: {j["job_id"]: _resume_view(srv, j) for j in interrupted})
         output_dir = _output_dir(srv)
         records = await asyncio.to_thread(run_records.list, output_dir)
         index = await asyncio.to_thread(unsafe_index.runs, output_dir)
         by_id = {r["run_id"]: r for r in records}
-        return {"jobs": [_mark_unsafe(_run_row(srv, j, run_profiles, by_id.get(j["job_id"])), _attempts(j),
+        return {"jobs": [_mark_unsafe({**_run_row(srv, j, run_profiles, by_id.get(j["job_id"])),
+                                       "resume": resume.get(j["job_id"])}, _attempts(j),
                                       by_id.get(j["job_id"]), index) for j in jobs],
+                "store_error": stored_error,
                 "records": [_mark_unsafe(_record_row(r), [r["run_id"]], r, index)
-                            for r in records if r["run_id"] not in durable],
+                            for r in records if r["run_id"] not in listed],
                 "records_dir": str(output_dir), "record_limit": run_records.limit}
 
     @router.get("/ui/api/runs/{job_id}")
-    async def ui_run(job_id: str, authorization: str | None = Header(default=None)):
-        """One run, its live progress, and once it is terminal its result."""
+    async def ui_run(job_id: str, result: bool = True, authorization: str | None = Header(default=None)):
+        """One run, its live progress, whether it can be resumed, and once it is terminal
+        its result (left out with result=false, as the page's refresh asks)."""
         srv._require_read_auth(authorization)
-        run, is_job = _find_run(srv, job_id)
+        run, is_job = await _find_run(srv, job_id)
         index = await asyncio.to_thread(unsafe_index.runs, _output_dir(srv))
         if is_job:
             manifest = await asyncio.to_thread(_read_json, _artifact_path(srv, job_id, "manifest"))
             record = _record_summary(manifest)
             row = _run_row(srv, run, run_profiles, record)
-            row.update(srv._job_public(run, include_result=True))
+            if result:
+                full = srv._INVESTIGATE_JOBS.get(job_id) \
+                    or await asyncio.to_thread(srv._job_store().get, job_id)
+                if full:
+                    row.update(await asyncio.to_thread(srv._job_public, full, include_result=True))
+            row["resume"] = await asyncio.to_thread(_resume_view, srv, run, exact=True)
         else:
             record = run["record"]
             row = _record_row(record, run["base_url"])
@@ -782,7 +828,7 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
         precise negatives tested clean (report_negatives, as the host's report lists them)."""
         srv._require_read_auth(authorization)
         from harness import report_negatives, security, store
-        run, _ = _find_run(srv, job_id)
+        run, _ = await _find_run(srv, job_id)
         attempts = _attempts(run)
         rows = await asyncio.to_thread(srv._attempt_findings, run["base_url"], attempts)
         proofs = await asyncio.to_thread(_proofs_by_case, rows)
@@ -795,7 +841,9 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
                   "by_proof_status": dict(Counter(str(r.get("proof_status") or "unstated") for r in rows)),
                   "lead_reasons": dict(Counter(str(r.get("lead_reason")) for r in rows if r.get("lead_reason"))),
                   "by_lead_tier": dict(Counter(str(d.get("state") or "lead") for d in leads))}
+        review = (run.get("result_summary") or run.get("record") or {}).get("model_review")
         return {"job_id": job_id, "attempt_run_ids": attempts, "counts": counts,
+                "status": run.get("status"), "model_review": review,
                 "findings": security.sanitize_data(rows), "explored_leads": security.sanitize_data(leads),
                 "tested_clean": security.sanitize_data(clean)}
 
@@ -806,7 +854,7 @@ def _add_run_output_routes(srv: Any, router: APIRouter) -> None:
     async def ui_run_reports(job_id: str, authorization: str | None = Header(default=None)):
         """The report outputs for this run and the existing route that serves each one."""
         srv._require_read_auth(authorization)
-        run, is_job = _find_run(srv, job_id)
+        run, is_job = await _find_run(srv, job_id)
         reports = await asyncio.to_thread(_reports, srv, run, is_job)
         return {"job_id": job_id, "host": run.get("host"), "base_url": run.get("base_url"),
                 "html_report": False, "reports": reports}
@@ -820,7 +868,7 @@ def _add_run_output_routes(srv: Any, router: APIRouter) -> None:
         from harness import security
         if kind not in RUN_ARTIFACTS:
             raise HTTPException(status_code=404, detail="unknown artifact")
-        run, _ = _find_run(srv, job_id)
+        run, _ = await _find_run(srv, job_id)
         attempts = _attempts(run)
         chosen = run_id or (job_id if job_id in attempts else attempts[-1])
         if chosen not in attempts:

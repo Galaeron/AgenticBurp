@@ -2,14 +2,14 @@
 "use strict";
 (() => {
   const UI = window.HarnessUI;
-  const { S, RENDER, h, $, kids, fmtTime, fmtDur, json, pre, badge, statusBadge, kv, ask, isRunning, api,
-    fetchRaw, act, unsafeBadge, unsafeBanner, ackTable, tierKey, tierBadge, proofBasis } = UI;
+  const { S, RENDER, h, $, kids, fmtTime, fmtDur, pre, badge, kv, ask, isRunning, api, act, unsafeBadge, unsafeBanner,
+    ackTable, tierKey, tierBadge, proofBasis, update, runBadge, reviewLine, reviewAlert } = UI;
 
   // --- runs ----------------------------------------------------------------
   RENDER.runs = () => {
     const view = $("view-runs");
     const q = h("input", { type: "text", value: S.runQ, placeholder: "Filter: run id, target, profile" });
-    const st = h("select", {}, ["", "running", "cancelling", "done", "cancelled", "error", "interrupted", "unfinished"]
+    const st = h("select", {}, ["", "running", "cancelling", "done", "incomplete", "cancelled", "error", "interrupted", "unfinished"]
       .map((v) => h("option", { value: v, text: v || "Any status" })));
     st.value = S.runStatus;
     const past = h("input", { type: "checkbox", checked: S.showRecords });
@@ -48,11 +48,12 @@
 
   async function refreshRuns(full) {
     if (!S.token) { $("runs-table") && $("runs-table").replaceChildren(h("p", { class: "note", text: "Set the bearer token on the Connection tab." })); return; }
-    const data = await api("GET", "/ui/api/runs");
+    const data = await api("GET", "/ui/api/runs", undefined, UI.POLL_TIMEOUT_MS);
     S.runs = data.jobs || [];
     S.records = data.records || [];
     S.recordsDir = data.records_dir || "";
     S.recordLimit = data.record_limit || 0;
+    S.storeError = data.store_error || "";
     drawRuns();
     if (S.runId) await refreshRun(full);
   }
@@ -77,27 +78,31 @@
     if (sum) {
       sum.textContent = S.runs.length + " job(s) of this server; " + S.records.length + " past run(s) from the run manifests in "
         + (S.recordsDir || "runs.output_dir") + " (newest " + S.recordLimit + " files)."
+        + (S.storeError ? " Warning: " + S.storeError + "." : "")
         + (all.length ? " By status: " + Object.entries(tally).map(([k, n]) => k + " " + n).join(", ") + "." : "");
     }
-    if (!all.length) { box.replaceChildren(h("p", { class: "note", text: "No runs yet. Start one on the New run tab." })); return; }
-    if (!rows.length) { box.replaceChildren(h("p", { class: "note", text: "No run matches the filter." })); return; }
+    if (!all.length) { update(box, h("p", { class: "note", text: "No runs yet. Start one on the New run tab." })); return; }
+    if (!rows.length) { update(box, h("p", { class: "note", text: "No run matches the filter." })); return; }
     const num = (v) => (v === null || v === undefined ? "—" : String(v));
-    box.replaceChildren(h("table", {},
+    // A count next to a review that did not take place says so: 0 is then not a clean result.
+    const found = (c, j) => num(c.findings) + (c.unproven !== null && c.unproven !== undefined ? " (" + c.unproven + " unproven)" : "")
+      + (j.model_review && j.model_review.status !== "complete" ? (j.model_review.status === "failed" ? " · not reviewed" : " · partly reviewed") : "");
+    update(box, h("table", {},
       h("thead", {}, h("tr", {}, ["Run", "Target", "Profile", "Status", "Started", "Ended", "Duration", "Requests",
         "Findings", "Confirmed issues", "Phase", "Events", ""].map((t) => h("th", { text: t })))),
       h("tbody", {}, rows.map((j) => {
         const c = j.counts || {};
-        return h("tr", { class: "click" + (j.job_id === S.runId ? " sel" : ""), onclick: () => openRun(j.job_id) },
+        return h("tr", { "data-key": j.job_id, class: "click" + (j.job_id === S.runId ? " sel" : ""), onclick: () => openRun(j.job_id) },
           h("td", {}, h("span", { class: "mono", text: j.job_id }), " ", j.source === "record" ? badge("past run", "muted") : null,
             " ", unsafeBadge(j)),
           h("td", { text: j.base_url || j.host }),
           h("td", { text: j.profile }),
-          h("td", {}, statusBadge(j.status), j.recovered ? badge("recovered", "muted") : null),
+          h("td", {}, runBadge(j), j.resume && j.resume.possible ? badge("resumable", "") : null),
           h("td", { text: fmtTime(j.started_at) }),
           h("td", { text: fmtTime(j.finished_at) }),
           h("td", { text: fmtDur(j.progress && j.progress.elapsed_seconds) }),
           h("td", {}, requestBar(j.progress && j.progress.requests)),
-          h("td", { text: num(c.findings) + (c.unproven !== null && c.unproven !== undefined ? " (" + c.unproven + " unproven)" : "") }),
+          h("td", { text: found(c, j) }),
           h("td", { text: num(c.confirmed_issues) }),
           h("td", { text: currentPhase(j.progress) }),
           h("td", { text: eventTotal(j.progress) }),
@@ -114,47 +119,62 @@
   }
 
   function openRun(jobId) {
-    if (S.runId !== jobId) { S.runId = jobId; S.runTab = "summary"; S.findings = null; S.reports = null; }
+    if (S.runId !== jobId) { S.runId = jobId; S.runTab = "summary"; S.findings = null; S.reports = null; S.report = null; S.findOpen = ""; S.evOpen = null; }
     refreshRuns(true).catch(() => {});
   }
 
+  const NEEDS_RESULT = ["result", "coverage"];
+  // Reads what the open run's tab shows, then draws it. A run that has ended, and was read
+  // since, is not read again on every refresh.
   async function refreshRun(full) {
     const id = S.runId;
-    const run = await api("GET", "/ui/api/runs/" + encodeURIComponent(id));
-    S.run = run;
+    const listed = S.runs.concat(S.records).find((j) => j.job_id === id);
+    const current = S.run && S.run.job_id === id && listed && S.run.status === listed.status && !isRunning(listed.status);
+    if (!full && current) return;
+    const path = "/ui/api/runs/" + encodeURIComponent(id);
+    const run = await api("GET", path + "?result=false");
     await UI.pollRunEvents(id);
-    const box = $("run-detail");
-    if (!box || S.runId !== id) return;
-    // Never rebuild under the operator's cursor (a filter being typed, a select open).
-    if (!full && box.contains(document.activeElement) && document.activeElement.matches("input, select, textarea")) return;
-    // Do not rebuild tabs the operator is reading unless something new arrived.
-    if (!full && (S.runTab === "result" || S.runTab === "findings" || S.runTab === "coverage") && !isRunning(run.status)) return;
-    if (!full && S.runTab === "reports") return;   // keep an open report in view
-    const tabs = ["summary", "findings", "coverage", "reports", "events", "agents", "result"];
-    // The header and sub-tabs stay put between refreshes (only the body is redrawn),
-    // so a click never lands on a button that was just replaced.
-    const key = id + "|" + S.runTab + "|" + run.status;
-    if (full || box.dataset.key !== key || !$("run-body")) {
-      box.dataset.key = key;
-      box.replaceChildren(h("div", { class: "card" },
-      h("div", { class: "row" },
-        h("h2", { text: "Run " + run.job_id }), statusBadge(run.status), unsafeBadge(run), badge("profile: " + run.profile, "muted"),
-        run.source === "record" ? badge("past run: from its manifest", "muted") : null,
-        canStop(run) ? h("button", { class: "btn danger", type: "button", text: "Stop run", onclick: () => stopRun(run) }) : null,
-        h("button", { class: "btn", type: "button", text: "Close", onclick: () => { S.runId = null; box.replaceChildren(); } })),
-      h("div", { class: "row" }, tabs.map((t) => h("button", { type: "button", class: "subtab" + (S.runTab === t ? " on" : ""), text: t[0].toUpperCase() + t.slice(1),
-        onclick: () => { S.runTab = t; refreshRun(true).catch(() => {}); } }))),
-      h("div", { id: "run-body" })));
+    const ended = !isRunning(run.status);
+    if (S.runTab === "findings") S.findings = await api("GET", path + "/findings");
+    if (S.runTab === "reports" && (full || !S.reports || S.reports.job_id !== id)) S.reports = await api("GET", path + "/reports");
+    if (NEEDS_RESULT.includes(S.runTab) && ended && run.source !== "record"
+      && !(S.result && S.result.id === id && S.result.ended === run.finished_at)) {
+      S.result = { id, ended: run.finished_at, value: (await api("GET", path)).result };
     }
-    const body = $("run-body");
-    if (S.runTab === "summary") body.replaceChildren(runSummary(run));
-    else if (S.runTab === "findings") await renderFindings(body, run, full);
-    else if (S.runTab === "coverage") body.replaceChildren(runCoverage(run));
-    else if (S.runTab === "events") body.replaceChildren(UI.runEventsView(id));
-    else if (S.runTab === "agents") body.replaceChildren(UI.agentPanel(UI.activityOf(S.runEvents[id]), null));
-    else if (S.runTab === "reports") await renderReports(body, run);
-    else if (run.source === "record") body.replaceChildren(h("p", { class: "note", text: "A past run has no job record in this server: its manifest, handoff and change log are on the Reports tab." }));
-    else body.replaceChildren(run.result ? pre(run.result) : h("p", { class: "note", text: "The result appears when the run is terminal." }));
+    if (S.runId !== id) return;
+    S.run = run;
+    drawRun();
+  }
+
+  function setRunTab(t) { S.runTab = t; drawRun(); refreshRun(true).catch(() => {}); }
+
+  // Draws the open run from what was last read.
+  function drawRun() {
+    const box = $("run-detail"), run = S.run, id = S.runId;
+    if (!box) return;
+    if (!id || !run || run.job_id !== id) { box.replaceChildren(); return; }
+    run.result = S.result && S.result.id === id && S.result.ended === run.finished_at ? S.result.value : null;
+    const tabs = ["summary", "findings", "coverage", "reports", "events", "agents", "result"];
+    const body = { summary: () => runSummary(run), findings: () => findingsView(run), coverage: () => UI.runCoverage(run),
+      reports: () => UI.reportsView(run), events: () => UI.runEventsView(id),
+      agents: () => UI.agentPanel(UI.activityOf(S.runEvents[id]), null), result: () => resultView(run) }[S.runTab]();
+    update(box, h("div", { class: "card", "data-key": "run|" + id },
+      h("div", { class: "row" },
+        h("h2", { text: "Run " + run.job_id }), runBadge(run), unsafeBadge(run), badge("profile: " + run.profile, "muted"),
+        run.source === "record" ? badge("past run: from its manifest", "muted") : null,
+        canStop(run) ? h("button", { class: "btn danger", type: "button", text: "Stop run", "data-key": "stop", onclick: () => stopRun(run) }) : null,
+        h("button", { class: "btn", type: "button", text: "Close", "data-key": "close", onclick: () => { S.runId = null; drawRun(); drawRuns(); } })),
+      h("div", { class: "row" }, tabs.map((t) => h("button", { type: "button", class: "subtab" + (S.runTab === t ? " on" : ""), "data-key": t,
+        text: t[0].toUpperCase() + t.slice(1), onclick: () => setRunTab(t) }))),
+      h("div", { "data-key": "alert" }, reviewAlert(run)),
+      h("div", { id: "run-body", "data-key": "body|" + S.runTab }, body)));
+  }
+
+  function resultView(run) {
+    if (run.source === "record") return h("p", { class: "note", text: "A past run has no job record in this server: its manifest, handoff and change log are on the Reports tab." });
+    if (run.result) return pre(run.result);
+    return h("p", { class: "note", text: isRunning(run.status) ? "The result appears when the run has ended."
+      : run.result_available ? "Loading the result…" : "This run left no result." });
   }
 
   function runSummary(run) {
@@ -163,7 +183,9 @@
     const ph = p.phases;
     return h("div", { class: "split" },
       h("div", {},
-        kv([["Target", run.base_url], ["Host", run.host], ["Status", statusBadge(run.status)],
+        kv([["Target", run.base_url], ["Host", run.host], ["Status", runBadge(run)],
+          ["Model review", reviewLine(run)],
+          run.resume ? ["Resume", (run.resume.possible ? "possible " : "not possible: ") + run.resume.note] : null,
           ["Operating profile", run.profile],
           ["Source", run.source === "record" ? "past run, from its run manifest" : "job of this server"],
           ["Started", fmtTime(run.started_at)], ["Ended", fmtTime(run.finished_at)],
@@ -218,46 +240,47 @@
           h("td", { text: e.basis + (e.proven_by ? "; proven " + e.proven_by : "") }), h("td", { text: e.detail || "" }))))));
   }
   const stateOf = (f) => f.lifecycle_state || "unstated";
-  async function renderFindings(body, run, full) {
-    if (full || !S.findings || S.findings.job_id !== run.job_id || isRunning(run.status)) {
-      S.findings = await api("GET", "/ui/api/runs/" + encodeURIComponent(run.job_id) + "/findings");
-    }
+  const findingKey = (f, i) => String(f.finding_id || f.id || f.fingerprint || i);
+  const findingRecord = (f) => [h("h3", { text: "Finding" }), h("h4", { text: "Proof basis" }), proofBasis(f.proof),
+    h("h4", { text: "Record" }), pre(f)];
+  // Drawn from S (the filters, the opened record), so a refresh shows the same view again.
+  function findingsView(run) {
+    if (!S.findings || S.findings.job_id !== run.job_id) return h("p", { class: "note", text: "Loading the findings…" });
     const rows = S.findings.findings || [];
     const counts = S.findings.counts || {};
     const byState = counts.by_state || {};
-    const filter = h("input", { type: "text", value: S.findQ, placeholder: "Filter findings (class, severity, URL, text)" });
-    const state = h("select", {}, h("option", { value: "", text: "Every state" }),
+    const wanted = byState[S.findState] ? S.findState : "";
+    const filter = h("input", { type: "text", value: S.findQ, placeholder: "Filter findings (class, severity, URL, text)",
+      oninput: (e) => { S.findQ = e.currentTarget.value; drawRun(); } });
+    const state = h("select", { onchange: (e) => { S.findState = e.currentTarget.value; drawRun(); } }, h("option", { value: "", text: "Every state" }),
       Object.keys(byState).sort().map((k) => h("option", { value: k, text: k + " (" + byState[k] + ")" })));
-    state.value = byState[S.findState] ? S.findState : "";
-    const detail = h("div");
-    const table = h("div");
-    const draw = () => {
-      S.findQ = filter.value; S.findState = state.value;
-      const q = filter.value.toLowerCase();
-      const shown = rows.filter((f) => (!state.value || stateOf(f) === state.value)
-        && (!q || JSON.stringify(f).toLowerCase().includes(q)));
-      table.replaceChildren(h("table", {},
-        h("thead", {}, h("tr", {}, ["State", "Severity", "Class", "Summary", "URL", "Proof", "Source"].map((t) => h("th", { text: t })))),
-        h("tbody", {}, shown.map((f) => h("tr", { class: "click", onclick: () => detail.replaceChildren(h("h3", { text: "Finding" }),
-          h("h4", { text: "Proof basis" }), proofBasis(f.proof), h("h4", { text: "Record" }), pre(f)) },
-          h("td", {}, tierBadge(stateOf(f)),
-            f.lead_reason ? h("div", { class: "note", text: f.lead_reason }) : null),
-          h("td", {}, badge(f.severity || "?", { critical: "bad", high: "bad", medium: "warn", low: "", info: "muted" }[f.severity] ?? "muted")),
-          h("td", { text: f.vulnerability_class || f.vuln_class || "" }),
-          h("td", { text: f.summary || "" }),
-          h("td", { class: "mono", text: f.url || f.endpoint || "" }),
-          h("td", { text: f.proof_status || "" }),
-          h("td", { text: f.agent || f.source || f.validator || "" }))))));
-    };
-    filter.addEventListener("input", draw);
-    state.addEventListener("change", draw);
-    draw();
+    state.value = wanted;
+    const q = S.findQ.toLowerCase();
+    const shown = rows.map((f, i) => [findingKey(f, i), f]).filter(([, f]) => (!wanted || stateOf(f) === wanted)
+      && (!q || JSON.stringify(f).toLowerCase().includes(q)));
+    const table = h("table", {},
+      h("thead", {}, h("tr", {}, ["State", "Severity", "Class", "Summary", "URL", "Proof", "Source"].map((t) => h("th", { text: t })))),
+      h("tbody", {}, shown.map(([key, f]) => h("tr", { "data-key": key, class: "click" + (key === S.findOpen ? " sel" : ""),
+        onclick: () => { S.findOpen = key; drawRun(); } },
+        h("td", {}, tierBadge(stateOf(f)),
+          f.lead_reason ? h("div", { class: "note", text: f.lead_reason }) : null),
+        h("td", {}, badge(f.severity || "?", { critical: "bad", high: "bad", medium: "warn", low: "", info: "muted" }[f.severity] ?? "muted")),
+        h("td", { text: f.vulnerability_class || f.vuln_class || "" }),
+        h("td", { text: f.summary || "" }),
+        h("td", { class: "mono", text: f.url || f.endpoint || "" }),
+        h("td", { text: f.proof_status || "" }),
+        h("td", { text: f.agent || f.source || f.validator || "" })))));
+    const open = rows.find((f, i) => findingKey(f, i) === S.findOpen);
+    const detail = h("div", { "data-key": "open|" + S.findOpen }, open ? findingRecord(open) : null);
+    const reviewed = run.model_review && run.model_review.status === "complete";
+    const none = isRunning(run.status) ? "No stored finding records yet."
+      : reviewed ? "No findings: the model review of this run was complete." : "No stored finding records. Model review: " + reviewLine(run) + ".";
     const leads = Object.entries(counts.lead_reasons || {}).map(([k, n]) => k + " " + n).join(", ");
     const proofs = Object.entries(counts.by_proof_status || {}).map(([k, n]) => k + " " + n).join(", ");
-    body.replaceChildren(
+    return h("div", {},
       h("div", { class: "row" }, Object.keys(byState).length
         ? Object.entries(byState).map(([k, n]) => tierBadge(k, " " + n))
-        : h("span", { class: "note", text: "No stored finding records yet." })),
+        : h("span", { class: "note", text: none })),
       h("p", { class: "note", text: rows.length + " stored finding record(s) for attempts " + (S.findings.attempt_run_ids || []).join(", ")
         + ". State, proof status and proof basis are the findings API's own, never re-derived here; open a record for its proof basis."
         + (leads ? " LEAD reasons: " + leads + "." : "") + (proofs ? " Proof status: " + proofs + "." : "") }),
@@ -265,74 +288,5 @@
       ...kids(exploredLeads(S.findings.explored_leads), testedClean(S.findings.tested_clean)));
   }
 
-  // --- reports -------------------------------------------------------------
-  const VIEW_CAP = 2000000;
-  const MIME = { markdown: "text/markdown", json: "application/json" };
-  function prettyReport(text, format) {
-    if (format !== "json") return text;
-    try { return json(JSON.parse(text)); } catch (e) { return text; }
-  }
-  async function downloadReport(r) {
-    const text = await act("Downloading " + r.filename, () => fetchRaw(r.path));
-    const url = URL.createObjectURL(new Blob([prettyReport(text, r.format)], { type: (MIME[r.format] || "text/plain") + ";charset=utf-8" }));
-    const a = h("a", { href: url, download: r.filename });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }
-  async function renderReports(body, run) {
-    if (!S.reports || S.reports.job_id !== run.job_id) {
-      S.reports = await api("GET", "/ui/api/runs/" + encodeURIComponent(run.job_id) + "/reports");
-    }
-    const viewer = h("div");
-    const view = async (r) => {
-      const text = prettyReport(await act("Loading " + r.title, () => fetchRaw(r.path)), r.format);
-      viewer.replaceChildren(...kids(
-        h("div", { class: "row" }, h("h3", { text: r.title }), badge(r.format, "muted"),
-          h("button", { class: "btn", type: "button", text: "Download", onclick: () => downloadReport(r).catch(() => {}) }),
-          h("button", { class: "btn", type: "button", text: "Close", onclick: () => viewer.replaceChildren() })),
-        text.length > VIEW_CAP ? h("p", { class: "note", text: "Showing the first " + VIEW_CAP + " characters; Download saves all of it." }) : null,
-        h("pre", { class: "report", text: text.slice(0, VIEW_CAP) })));
-      viewer.scrollIntoView({ block: "nearest" });
-    };
-    const rows = S.reports.reports || [];
-    body.replaceChildren(...kids(
-      h("p", { class: "note", text: "Each report is served by the harness's existing route and fetched with your token. "
-        + "The harness has no HTML report: the assessment report is Markdown and is shown here as text. "
-        + "Reports marked 'all runs on host' cover every stored finding on " + (S.reports.host || run.host) + ", not only this run." }),
-      run.unsafe_mode === true ? h("div", { class: "alert unsafe", text: "This run ran in UNSAFE MODE: the assessment report "
-        + "for its host opens with the UNSAFE MODE banner naming its target, dates and operator." }) : null,
-      h("table", {},
-        h("thead", {}, h("tr", {}, ["Report", "Covers", "Format", "Route", ""].map((t) => h("th", { text: t })))),
-        h("tbody", {}, rows.map((r) => h("tr", {},
-          h("td", {}, h("div", { text: r.title }), r.note ? h("div", { class: "note", text: r.note }) : null),
-          h("td", {}, badge(r.scope === "run" ? "this run" : "all runs on host", r.scope === "run" ? "ok" : "muted")),
-          h("td", { text: r.format }),
-          h("td", { class: "mono", text: "GET " + r.path }),
-          h("td", {}, h("div", { class: "row" },
-            h("button", { class: "btn", type: "button", text: "View", onclick: () => view(r).catch(() => {}) }),
-            h("button", { class: "btn", type: "button", text: "Download", onclick: () => downloadReport(r).catch(() => {}) }))))))),
-      viewer));
-  }
-
-  function runCoverage(run) {
-    const out = h("div");
-    const cov = run.result && run.result.coverage;
-    if (cov) {
-      const summary = Object.entries(cov).filter(([, v]) => typeof v !== "object" || v === null);
-      out.append(...kids(h("h3", { text: "Coverage (from the run's result)" }), summary.length ? kv(summary) : null, pre(cov)));
-    } else {
-      out.append(h("p", { class: "note", text: "The coverage block arrives with the run's result. While it runs, the handoff counts what is still untested:" }),
-        kv(Object.entries((run.progress && run.progress.untested) || {})));
-    }
-    const handoff = h("div");
-    out.append(h("button", { class: "btn", type: "button", text: "Load the engagement handoff (" + run.host + ")", onclick: async () => {
-      const r = await act("Loading handoff", () => api("GET", "/engagement/" + encodeURIComponent(run.host) + "/handoff"));
-      handoff.replaceChildren(pre(r));
-    } }), handoff);
-    return out;
-  }
-
-  Object.assign(UI, { refreshRuns });
+  Object.assign(UI, { refreshRuns, drawRun, redrawRuns: () => { if (S.tab === "runs") { drawRuns(); drawRun(); } } });
 })();

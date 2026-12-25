@@ -60,7 +60,8 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            "/redoc", "/openapi.json",
                            # The web UI's static page (server_routes_ui.UI_FILES): no data in it;
                            # every /ui/api read and every write still needs the token.
-                           "/ui", "/ui/app.css", "/ui/app.js", "/ui/runs.js", "/ui/start.js",
+                           "/ui", "/ui/app.css", "/ui/app.js", "/ui/refresh.js", "/ui/runs.js",
+                           "/ui/run_reports.js", "/ui/start.js",
                            "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_limits.js",
                            "/ui/unsafe_agent.js", "/ui/boot.js"})
 
@@ -133,7 +134,7 @@ class HarnessServer:
     _MAX_RETAINED_TERMINAL_JOBS = 50 # cap on terminal jobs, in memory and stored; oldest go first
     _MAX_RUNNING_ANALYSIS_JOBS = 16  # admission cap on /analyze/jobs; Burp sends 4 at once
     _RUNNING_STATUSES = {"running", "cancelling"}
-    _TERMINAL_STATUSES = {"done", "error", "cancelled", "interrupted"}
+    _TERMINAL_STATUSES = {"done", "incomplete", "error", "cancelled", "interrupted"}
     # How long GET /health/details reuses its model-server probe.
     _HEALTH_PROBE_TTL_SECONDS = 10.0
     _PLANE_REFUSALS = _PLANE_REFUSALS
@@ -383,7 +384,14 @@ class HarnessServer:
         oldest-finished beyond _MAX_RETAINED_TERMINAL_JOBS. A running or cancelling
         job is never touched. A job whose stored copy failed to save stays in memory
         for the whole retention. A job gone from both answers 404, like a job_id that
-        never existed."""
+        never existed. Blocks on the job store: an async handler that is polled calls the
+        two halves itself, the second in a worker thread."""
+        now = _time.time() if now is None else now
+        self._evict_memory_jobs(now)
+        self._maintain_job_store(now)
+
+    def _evict_memory_jobs(self, now: float | None = None) -> None:
+        """The in-memory half of _evict_expired_jobs."""
         jobs = self._INVESTIGATE_JOBS
         now = _time.time() if now is None else now
         for job_id in [jid for jid, j in jobs.items() if j["status"] in self._TERMINAL_STATUSES]:
@@ -399,6 +407,11 @@ class HarnessServer:
             terminal_ids.sort(key=lambda jid: jobs[jid].get("finished_at") or 0)
             for job_id in terminal_ids[:excess]:
                 del jobs[job_id]
+
+    def _maintain_job_store(self, now: float | None = None) -> None:
+        """The stored half of _evict_expired_jobs: a dead process's running jobs become
+        interrupted, then retention applies. 503 when the store cannot be used."""
+        now = _time.time() if now is None else now
         try:
             journal = self._job_store()
             journal.recover_interrupted(now=now)
@@ -425,15 +438,42 @@ class HarnessServer:
             artifact_resolver=stored_proof_artifacts_resolve)
         return proven, accounting
 
+    def _stored_job_summaries(self) -> list[dict]:
+        """Every stored job's summary after _maintain_job_store (worker thread; see
+        JobStatusStore.summaries: no result is read)."""
+        self._maintain_job_store()
+        return self._job_store().summaries()
+
+    def _listed_jobs(self, stored: list[dict]) -> list[dict]:
+        """The run list's jobs, newest first: `stored` summaries, with this process's own
+        running jobs (and one whose stored copy failed) as they are in memory."""
+        from harness.job_status import JobStatusStore
+        jobs = {j["job_id"]: j for j in stored}
+        for job_id, job in self._INVESTIGATE_JOBS.items():
+            kept = jobs.get(job_id)
+            if kept is None or job["status"] in self._RUNNING_STATUSES or job.get("persistence_error") \
+                    or kept["status"] != job["status"]:
+                jobs[job_id] = {**JobStatusStore.summary(job), "persistence_error": job.get("persistence_error")}
+        return sorted(jobs.values(), key=lambda j: j.get("started_at") or 0, reverse=True)
+
+    def _job_listed(self, summary: dict) -> dict:
+        """_job_public's fields for a listed job, from its summary alone. Whether a stored
+        result is intact is checked where the result is read, not in the list."""
+        out = {k: summary.get(k) for k in self._PUBLIC_JOB_FIELDS}
+        out["persistence_error"] = summary.get("persistence_error")
+        return out
+
+    _PUBLIC_JOB_FIELDS = ("job_id", "host", "base_url", "status",
+                          "started_at", "finished_at", "error", "manifest_path",
+                          "recovered", "result_available", "result_ref", "result_size_bytes",
+                          "result_sha256", "result_summary", "delivery_error")
+
     def _job_public(self, job: dict, *, include_result: bool = False) -> dict:
         """The JSON-safe view of a job (never leaks the asyncio Task)."""
         import sqlite3
         from harness.job_status import JobStatusStore
         snapshot = JobStatusStore.public_snapshot(job)
-        out = {k: snapshot.get(k) for k in ("job_id", "host", "base_url", "status",
-                                            "started_at", "finished_at", "error", "manifest_path",
-                                            "recovered", "result_available", "result_ref", "result_size_bytes",
-                                            "result_sha256", "result_summary", "delivery_error")}
+        out = {k: snapshot.get(k) for k in self._PUBLIC_JOB_FIELDS}
         out['persistence_error'] = job.get('persistence_error')
         if out.get('result_ref'):
             try:

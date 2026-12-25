@@ -746,6 +746,8 @@ class RunContext:
     # E7: the run's durable journal of finished units (run_journal.RunJournal), set by the
     # server when runs.journal is on; None means the run is not journaled or resumed.
     run_journal: object = field(default=None, repr=False, compare=False)
+    # The model review outcome of each captured exchange (review_outcome.ReviewLedger).
+    review_ledger: object = field(default=None, repr=False, compare=False)
     # R11-4b: the instrumentation.RunInstrumentation of the engagement that owns this
     # run, set by investigate_engagement, so a job cancelled before the engagement
     # returned still reports its phase_timings. None: no engagement started.

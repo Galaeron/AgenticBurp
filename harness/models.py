@@ -514,6 +514,19 @@ class StageOutcome(BaseModel):
     prompt_fit: Optional[dict] = None
 
 
+class AnalysisReview(BaseModel):
+    """Whether one exchange's model review took place (review_outcome.of_analysis).
+
+    status: complete | incomplete | failed; "failed" means no agent answered, or none was
+    allowed to run, so "no findings" says nothing. "" in a response cached before the field
+    existed (only clean ones are cached). agents/failed count the model agents; reason says
+    why it is not complete."""
+    status: str = ""
+    agents: int = 0
+    failed: int = 0
+    reason: str = ""
+
+
 class AnalysisResponse(BaseModel):
     engagement_id: str = ""
     captured_principal_id: str = ""
@@ -593,6 +606,8 @@ class AnalysisResponse(BaseModel):
     # dispatched model agent errored, `degraded` is also True and the summary
     # leads with an explicit warning (all failed, or `partial_inference`).
     agent_errors: list[str] = Field(default_factory=list)
+    # Whether the model review of this exchange took place.
+    review: AnalysisReview = Field(default_factory=AnalysisReview)
     # What earlier observations this analysis was given and whether this
     # capture was retained: {status, write, selected [{observation_id, reason,
     # order_basis}], unavailable, excluded_counts, digest}. Empty for callers

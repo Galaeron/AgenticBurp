@@ -200,6 +200,8 @@ class RunManifest:
                           "operational_errors": redact(errors),
                           "degraded": bool(result.get("degraded") or errors or health["status"] == "incomplete"),
                           "assessment": health,
+                          # Which exchanges the model reviewed, and why not the rest.
+                          "model_review": redact(result.get("model_review")),
                           "finding_summary": redact(result.get("finding_summary")),
                           "confirmed_issue_refs": redact(result.get("confirmed_issue_refs", [])),
                           "confirmed_issues_unit": "proof_bound_cases",

@@ -11,9 +11,9 @@ from __future__ import annotations
 import asyncio
 import time as _time
 
-from harness import cache, chaining, coordinator, scope_discovery, store, telemetry
+from harness import cache, chaining, coordinator, review_outcome, scope_discovery, store, telemetry
 from harness.circuit_breaker import ollama_breaker_for
-from harness.models import AgentReport, AnalysisResponse
+from harness.models import AgentReport, AnalysisResponse, AnalysisReview
 from harness.orchestrator_detect_stages import (
     AnalyzeArgs,
     AnalyzeContext,
@@ -331,6 +331,8 @@ class DetectFindingsMixin(DetectHost):
             degraded=degraded,
             partial_inference=summ.partial_inference,
             agent_errors=summ.errors,
+            review=AnalysisReview(**review_outcome.of_analysis(
+                len(inf.model_reports), [str(r.raw_error) for r in summ.model_failures])),
             observation_context=ctx.observation_context,
         )
 

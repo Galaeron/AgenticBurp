@@ -357,6 +357,8 @@ public class HarnessPanel extends JPanel {
                 continue;
             }
             AnalysisResponse r = e.response();
+            String review = AnalysisStatus.reviewLine(r);
+            if (!review.isEmpty()) sb.append("**").append(review).append("**\n\n");
             sb.append("_").append(r.summary).append("_\n\n");
             for (AgentReport ar : r.agent_reports) {
                 if (ar.raw_error != null) {
@@ -424,6 +426,8 @@ public class HarnessPanel extends JPanel {
         sb.append(engagementLines(r));
         sb.append("Coordinator model: ").append(r.coordinator_model).append('\n');
         sb.append("Dispatched agents: ").append(String.join(", ", r.dispatched_agents)).append('\n');
+        String review = AnalysisStatus.reviewLine(r);
+        if (!review.isEmpty()) sb.append(review).append('\n');
         sb.append('\n').append(r.summary).append("\n\n");
         sb.append("================\n");
 
@@ -507,6 +511,11 @@ public class HarnessPanel extends JPanel {
                 if (unsafeReproduced > 0) {
                     label.setText(label.getText() + " (" + unsafeReproduced + " unsafe-reproduced; below confirmed)");
                     if (!isSelected) label.setForeground(FindingPresentation.UNSAFE_RED);
+                }
+                if (!AnalysisStatus.reviewLine(entry.response()).isEmpty()) {
+                    boolean none = AnalysisStatus.completionStatus(entry.response()) == AnalysisStatus.Status.NOT_REVIEWED;
+                    label.setText("\u26A0 " + label.getText() + (none ? " (not reviewed by the model)" : " (partly reviewed)"));
+                    if (none && !isSelected) label.setForeground(Color.RED);
                 }
                 if (n == 0) return label;
 

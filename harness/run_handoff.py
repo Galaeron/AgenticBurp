@@ -98,6 +98,7 @@ class RunHandoff:
             "note": "Slot for the manual checks HU-2's leads recommend "
                     "(GET /engagement/{host}/leads); not filled by this run.",
             "items": []}
+        self._model_review: dict | None = None
         self._last_write = 0.0
 
     # -- events -------------------------------------------------------------
@@ -199,6 +200,7 @@ class RunHandoff:
     def finish(self, status: str, result: dict | None = None) -> None:
         with self._lock:
             self.status = status
+            self._model_review = (result or {}).get("model_review") or None
             summary = (result or {}).get("worklist_summary") or {}
             self._worklist_skipped = [
                 {"method": (s.get("method") or "GET").upper(), "path": s.get("path") or "",
@@ -270,6 +272,7 @@ class RunHandoff:
             worklist_skipped = list(self._worklist_skipped)
             gap_feedback = self._gap_feedback
             preflight = dict(self._guardrail_preflight) if self._guardrail_preflight else None
+            model_review = self._model_review
         changes = self.change_log.summary()
         failed = self.change_log.failed_restores()
         guardrails = self.guardrail_groups()
@@ -278,6 +281,8 @@ class RunHandoff:
             "netloc": self.netloc, "base_url": self.base_url, "status": self.status,
             "started_at": self.started_at, "updated_at": self._clock(),
             "phases": phases,
+            # Whether the model reviewed the run's exchanges (review_outcome.summary).
+            "model_review": model_review,
             # Ranked by value, highest first within each list; the lists themselves are
             # in the order a tester should pick up the work.
             "untested": {
@@ -433,6 +438,10 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
                      f"**{_md_escape(handoff.get('status'))}**, "
                      f"{'completed every phase' if phases.get('run_completed') else 'did not complete'}.")
         lines.append("")
+        from harness import review_outcome
+        review = review_outcome.line(handoff.get("model_review"))
+        if review:
+            lines.extend([f"**{_md_escape(review)}**", ""])
         not_run = phases.get("not_run") or []
         if not_run:
             lines.append("**Phases not run:** " + ", ".join(
