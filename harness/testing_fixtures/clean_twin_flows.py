@@ -276,6 +276,7 @@ def graphql(twin: Twin, req: Request, vulnerable: bool) -> Reply:
 
 @page("gateway", legs="http_request_smuggling", proves="", group=_G,
       captures=Capture("/gateway"),
-      looks="takes requests with two lengths; each connection is read on its own and closed")
+      looks="takes requests with two lengths; each connection is read on its own and closed "
+            "(no vulnerable form yet: it waits for another fix)")
 def gateway(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply("<html><body><p>Welcome to the gateway</p></body></html>")
