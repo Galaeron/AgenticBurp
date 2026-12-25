@@ -35,7 +35,7 @@ import time
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpcore
@@ -108,6 +108,8 @@ _SESSION_RECHECK_SECONDS = 30.0
 class RequestBudget:
     """A per-run ceiling on real network sends. `reserve` is atomic and reserves
     BEFORE the send; a denied reservation does NOT count as an executed request."""
+
+    admission: Any = None     # RunContext.admission, for a browser given only the budget
 
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
@@ -760,6 +762,9 @@ class RunContext:
     # route_feed.RouteFeed, installed by an engagement with engagement.recrawl on;
     # the transport offers it every route it first sees. None: nothing is offered.
     route_feed: object = field(default=None, repr=False, compare=False)
+    # unsafe_agent.admission.Admission of an unsafe agent run: every path to the target
+    # asks it just before a request leaves. None for every other run.
+    admission: Any = field(default=None, repr=False, compare=False)
     # client_routes.ClientRouteMap of the engagement this run is investigating, set
     # once discovery is built or restored. The XSS legs read it to load the page
     # route that issued an API call (routes_for_api). None: no route is known.

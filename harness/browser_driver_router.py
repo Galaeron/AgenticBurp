@@ -246,6 +246,30 @@ class _IdentityRouter:
             run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
             gate=self.gate if account else None, budget=self.budget if account else None)
 
+    async def _decide_send(self, url: str, method: str, resource_type: str, is_navigation: bool,
+                           headers: dict, body) -> BrowserRequestDecision:
+        """The decision on a request that is about to be forwarded, accounted. In an unsafe
+        agent run its admission step is asked between the gate and the budget."""
+        admission = getattr(self.run_context, "admission", None) \
+            or getattr(self.budget, "admission", None)
+        if admission is None:
+            return self._decide(url, method, resource_type, is_navigation, account=True)
+        decision = evaluate_browser_request(
+            url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
+            run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
+            gate=self.gate, budget=None)
+        if not decision.allow:
+            return decision
+        refused = await admission.admit(method, url, headers, body, capability="browser")
+        if refused is not None:
+            return BrowserRequestDecision(allow=False, attach_credentials=False,
+                                          reason=refused.reason)
+        if self.budget is not None and not self.budget.reserve(1):
+            admission.give_back()
+            return BrowserRequestDecision(allow=False, attach_credentials=False,
+                                          reason="browser request budget exhausted")
+        return decision
+
     def _blocked(self, reason: str) -> None:
         if self.obs is not None:
             self.obs.blocked_requests.append(reason)
@@ -264,8 +288,9 @@ class _IdentityRouter:
             await self._hold_click_write(route, request, self.click_hold)
             return
         is_navigation = request.is_navigation_request()
-        decision = self._decide(request.url, request.method, request.resource_type,
-                                is_navigation, account=True)
+        decision = await self._decide_send(request.url, request.method, request.resource_type,
+                                           is_navigation, dict(request.headers),
+                                           request.post_data_buffer)
         if not decision.allow:
             log.info("%s: blocked %s %s (%s)", self.label, request.method, request.url,
                      decision.reason)
@@ -345,7 +370,8 @@ class _IdentityRouter:
                     return
                 await self._fulfill_navigation_hop(route, request, fulfilled, next_url)
                 return
-            hop = self._decide(next_url, next_method, resource_type, False, account=True)
+            hop = await self._decide_send(next_url, next_method, resource_type, False, headers,
+                                          body if next_method == method else None)
             if is_cancelled(self.cancel) or not hop.allow:
                 log.info("%s: blocked redirect %s -> %s (%s)", self.label, url, next_url,
                          hop.reason)

@@ -102,6 +102,7 @@ class SendCall:
     carry: CookieCarry = field(default_factory=CookieCarry)   # an identity's redirect hops, this call only
     allow_cancelled_cleanup: bool = False
     allow_framing_headers: bool = False
+    cleanup: bool = False       # the request restores what an earlier one changed
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -142,7 +143,8 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     finding_ref=mutation_key or case_ref, keeps=False, jar=None,
                     transport_cfg=ctx.transport_settings(),
                     allow_cancelled_cleanup=allow_cancelled_cleanup,
-                    allow_framing_headers=allow_framing_headers)
+                    allow_framing_headers=allow_framing_headers,
+                    cleanup=bool(getattr(request, "restore_ref", "")))
     url = request.url
     if session_ref and session is None:
         return call.refuse(transport, "unknown_session", url, "unknown_session",
@@ -229,12 +231,24 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
                                                  capability=capability)
         if ctx.cancel.cancelled and not cleanup:
             return call.refuse(transport, "cancelled", url, "cancelled")
+    # 2c. an unsafe agent run's admission step: pause, rules, phase, the operator's answer
+    #     and its own send budget, on the request as it leaves (the session's headers too).
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:
+        refused = await admission.admit(
+            method, url, {**(session.headers if session else {}), **headers}, body,
+            capability=capability, identity=call.session_ref or "",
+            cleanup=cleanup or call.cleanup)
+        if refused is not None:
+            return call.refuse(transport, refused.outcome, url, "not_admitted", refused.reason)
     # 3. Budget -- reserve atomically before sending; a denial does not count as executed.
     # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
     if not (ctx.budget.reserve(1, label=capability) if hasattr(ctx.budget, "by_label")
             else ctx.budget.reserve(1)):
         # the run's request ceiling (runs.max_requests) is a guardrail; a share
         # the run holds back for a later stage is its own scheduling, not one.
+        if admission is not None:
+            admission.give_back()
         ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
         return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
                            guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "

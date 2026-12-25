@@ -7,7 +7,8 @@ built on the pinned host, one send of the budget, writes confirmed (once for the
 whole list) and one at a time.
 
 `run_check` runs the harness's own coded check for a vulnerability class on an
-exchange, through the same proof call that judges every lead. A lead it proves is
+exchange, through the same proof call that judges every lead. The check chooses its
+requests, so each write asks the operator as it is about to leave (admission.py). A lead it proves is
 recorded as proven by that check; anything else is only a result to read. It is
 never proven by replay here.
 
@@ -25,6 +26,7 @@ from urllib.parse import quote, urlsplit
 
 from harness import lead_proof, leads
 from harness.unsafe_agent import http_send
+from harness.unsafe_agent.admission import current_step
 from harness.unsafe_agent.traffic import excerpt
 
 # executor.Executor and executor.StepContext: the executor imports this module through
@@ -114,23 +116,22 @@ def _table(rows: list[dict]) -> dict:
                         for r in sorted(odd, key=lambda r: -r["ms"])[:3]]}
 
 
-async def fuzz(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
+def fuzz_requests(ex: "Executor", args: dict, ctx: "StepContext"
+                  ) -> list[tuple[str, http_send.Request]]:
+    """(value, the request that carries it) for a fuzz call, or SendRefused / ValueError.
+    The operator is shown these, and these are what is sent."""
     values = fuzz_values(args)
     if not values:
-        return {"refused": "refused: fuzz needs values (a list), a library category or a range"}
-    try:
-        built = [(v, http_send.build(ex.target, ex.traffic, fuzz_call(ex, args, v))[0])
-                 for v in values[:MAX_VALUES]]
-        identity = ex.identities.named({"identity": built[0][1].identity})
-        built = [(v, replace(request, identity=identity)) for v, request in built]
-    except (http_send.SendRefused, ValueError) as e:
-        return {"refused": f"refused: {e}"}
-    if args.get("location") == "path":      # the operator's rules saw the path before its values
-        refusal = ex.tool_gate.sends_under("fuzz", args, agent=ctx.agent)
-        for _, request in built:
-            reason = refusal(request.method, request.url)
-            if reason:
-                return {"refused": f"{reason}; no value was sent"}
+        raise http_send.SendRefused("fuzz needs values (a list), a library category or a range")
+    built = [(v, http_send.build(ex.target, ex.traffic, fuzz_call(ex, args, v))[0])
+             for v in values[:MAX_VALUES]]
+    identity = ex.identities.named({"identity": built[0][1].identity})
+    return [(v, replace(request, identity=identity)) for v, request in built]
+
+
+async def fuzz(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
+    values, built = fuzz_values(args), fuzz_requests(ex, args, ctx)
+    identity = built[0][1].identity
     slots = asyncio.Semaphore(_AT_ONCE)
     stopped: list[str] = []
 
@@ -180,12 +181,13 @@ async def run_check(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     if reason:
         return {"refused": reason}
     async with ex.check_lock:
-        before = ex.harness_sends()
         judged = await ex.prove_with_checks(lead)
-        ex.budgets.sends += max(0, ex.harness_sends() - before)
+    step = current_step()
     endpoint = f"{doc['method']} {urlsplit(doc['url']).path or '/'}"
     if judged is None:
         return {"refused": "refused: the sandbox failed during the check"}
+    if step.declined and not step.writes and not judged.proven:
+        return {"refused": f"{step.declined}; the check sent no write", "check": vclass}
     verdicts = {str(a.get("outcome")) for a in judged.attempts}
     settled = "lead" if judged.proven else "clean" if verdicts == {"controlled_negative"} else "testing"
     ex.notebook.cover(endpoint, vclass.lower(), settled,
@@ -193,6 +195,8 @@ async def run_check(ex: "Executor", args: dict, ctx: "StepContext") -> dict:
     result = {"check": vclass, "checks": names, "state": judged.state,
               "outcome": "proven" if judged.proven else "not proven",
               "details": [excerpt(str(c), 300) for c in judged.counterevidence[:6]]}
+    if step.declined:
+        result["not_sent"] = step.declined
     if judged.proven:
         ex.keep_lead(judged)
         result["lead_id"] = judged.lead_id

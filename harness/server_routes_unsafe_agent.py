@@ -56,6 +56,8 @@ LIMIT_NAMES = ("max_turns", "max_tokens", "max_sends", "wall_clock_seconds", "re
 _MAX_LIMIT_CHANGES = 200
 _MAX_RUNNING = 1
 _RUNNING = "running"
+_CANCELLING = "cancelling"      # until every tool of the run is proved stopped
+_CANCEL_FAILED = "cancel_failed"
 
 
 class _Body(_BaseModel):
@@ -99,6 +101,7 @@ class AgentRun:
     result: dict | None = None
     error: str = ""
     pause_file: str = ""
+    cancel_requested: bool = False
     attempts: list[str] = field(default_factory=list)
     limit_changes: list[dict] = field(default_factory=list)
     started_at: float = field(default_factory=_time.time)
@@ -304,13 +307,15 @@ async def _drive(srv: HarnessServer, run: AgentRun, *, captured: list[dict], res
         run.status, run.error = "error", security.safe_error_summary(e)
         log.warning("unsafe agent run %s failed (%s)", run.run_id, type(e).__name__)
     finally:
+        if run.cancel_requested:
+            _settle_cancel(run)
         run.finished_at = _time.time()
         if run.handle.run_id and run.handle.run_id not in run.attempts:
             run.attempts.append(run.handle.run_id)
 
 
 def _require_capacity(srv: HarnessServer) -> None:
-    if sum(r.status == _RUNNING for r in runs_of(srv).values()) >= _MAX_RUNNING:
+    if sum(r.status in (_RUNNING, _CANCELLING) for r in runs_of(srv).values()) >= _MAX_RUNNING:
         raise HTTPException(status_code=409, detail="an unsafe agent run is already running")
 
 
@@ -322,16 +327,36 @@ def _launch(srv: HarnessServer, run: AgentRun, *, captured: list[dict], resume: 
 
 async def _cancel(run: AgentRun, why: str) -> None:
     """Stop a run: its run context first, then its tool process trees, then
-    the task (the order of the other cancel routes)."""
+    the task (the order of the other cancel routes). The run says "cancelling" until the
+    task has seen its tools end, then "cancelled" or "cancel_failed" (_settle_cancel)."""
     from harness.run_context import CANCEL_OPERATOR
     context = run.handle.run_context
+    run.cancel_requested = True
     if context is not None:
         context.cancel.cancel(reason=CANCEL_OPERATOR)
         await asyncio.to_thread(tool_runner_tags.kill_run, context.run_id)
+    run.approver.withdraw()
     if run.task is not None and not run.task.done():
+        run.status = _CANCELLING
         run.task.cancel()
-    run.status = "cancelling" if run.task is not None and not run.task.done() else "cancelled"
+    elif run.status != _CANCEL_FAILED:
+        run.status = "cancelled"
     log.info("unsafe agent run %s cancelled (%s)", run.run_id, why)
+
+
+def _settle_cancel(run: AgentRun) -> None:
+    """How a cancelled run ended: "cancelled" once nothing of it runs any more, else
+    "cancel_failed" with what may still be sending."""
+    tag = run.handle.run_id
+    left = tool_runner_tags.unstopped(tag) if tag else []
+    if tag and tool_runner_tags.live_trees(tag):
+        left.append(f"{tool_runner_tags.live_trees(tag)} tool processes")
+    run.status, run.error = "cancelled", ""
+    if left:
+        run.status = _CANCEL_FAILED
+        run.error = ("the run is stopped, but this could not be proved ended and may still "
+                     "send to the target: " + "; ".join(left) + ". End it yourself")
+        log.error("unsafe agent run %s: cancel could not end %s", run.run_id, "; ".join(left))
 
 
 def view(run: AgentRun) -> dict:
@@ -389,9 +414,20 @@ def _add_approval_routes(srv: HarnessServer, router: APIRouter) -> None:
     """The run's pending approvals and their answers."""
     @router.get(PREFIX + "/{run_id}/approvals")
     async def unsafe_agent_approvals(run_id: str, authorization: str | None = Header(default=None)):
-        """The confirmations the run waits on."""
+        """The confirmations the run waits on, each with every request a yes lets out."""
         run = await _admitted_run(srv, run_id, authorization)
         return {"run_id": run.run_id, "pending": run.approver.pending()}
+
+    @router.get(PREFIX + "/{run_id}/approvals/{request_id}")
+    async def unsafe_agent_approval(run_id: str, request_id: int,
+                                    authorization: str | None = Header(default=None)):
+        """One pending confirmation with nothing cut out of its requests (credentials
+        stay masked)."""
+        run = await _admitted_run(srv, run_id, authorization)
+        shown = run.approver.shown(request_id)
+        if shown is None:
+            raise HTTPException(status_code=404, detail="no pending approval by that id")
+        return shown
 
     @router.post(PREFIX + "/{run_id}/approvals/{request_id}")
     async def unsafe_agent_answer(run_id: str, request_id: int, req: UnsafeAgentAnswer,
@@ -428,7 +464,9 @@ def _add_control_routes(srv: HarnessServer, router: APIRouter) -> None:
 
     @router.post(PREFIX + "/{run_id}/cancel")
     async def unsafe_agent_cancel(run_id: str, authorization: str | None = Header(default=None)):
-        """Stop the run: run context, then tool process trees, then the task."""
+        """Stop the run: run context, then tool process trees, then the task. The status
+        is "cancelling" until its tools are proved ended, then "cancelled", or
+        "cancel_failed" with what may still be sending."""
         run = await _admitted_run(srv, run_id, authorization)
         if run.status in (_RUNNING, "paused"):
             await _cancel(run, "operator")

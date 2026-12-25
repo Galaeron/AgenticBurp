@@ -53,6 +53,8 @@ public final class UnsafeAgentModels {
         public String agent;
         public String tool;
         public String summary;
+        /** Everything a yes lets out, one line of the server's own per line. */
+        public String detail;
         public String lead_id;
         public String method;
         public String url;

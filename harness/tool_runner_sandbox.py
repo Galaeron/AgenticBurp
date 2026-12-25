@@ -310,12 +310,15 @@ class ProxyNetwork:
     host_alias: str = "host.docker.internal"
     # The run's traffic marker (header, value) the proxy adds to plaintext requests.
     marker: tuple[str, str] | None = None
-    # Agent-shell mode (egress_proxy.AgentPolicy): {"max_requests", "allow_writes"}.
+    # Agent-shell mode (egress_proxy.AgentPolicy): {"max_requests", "allow_writes",
+    # "rules", "approved"}.
     agent: dict | None = None
     # The proxy's ready line: its destinations, pinned addresses and pin refusals.
     ready: dict = field(default_factory=dict)
     ident: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     decisions: list[dict] = field(default_factory=list)
+    counted: bool = True     # False when the proxy's decision lines could not be read
+    leftover: str = ""       # the proxy container, when it could not be removed
     _created: list[str] = field(default_factory=list)
 
     @property
@@ -397,11 +400,21 @@ class ProxyNetwork:
             return f"the egress proxy did not pin {name} to an address"
         return ""
 
+    def policy_problem(self) -> str:
+        """Why the running proxy does not enforce this harness's agent policy, or ""."""
+        from harness.egress_proxy import AGENT_POLICY
+        if self.ready.get("agent_policy") == AGENT_POLICY:
+            return ""
+        return ("the egress proxy image is older than this harness and does not apply the "
+                f"operator's rules; build and prove it again with `{PROOF_COMMAND}`")
+
     def collect(self) -> list[dict]:
         try:
             out = self._step(self.commands()["logs"])
         except (OSError, subprocess.TimeoutExpired):
+            self.counted = False
             return self.decisions
+        self.counted = out.returncode == 0
         lines = []
         for raw in (out.stdout or "").splitlines():
             try:
@@ -418,9 +431,11 @@ class ProxyNetwork:
         if "proxy" in self._created:
             self.collect()
             try:
-                self._step(cmds["remove_proxy"])
+                gone = self._step(cmds["remove_proxy"])
+                removed = gone.returncode == 0 or "no such" in (gone.stderr or "").lower()
             except (OSError, subprocess.TimeoutExpired):
-                pass
+                removed = False
+            self.leftover = "" if removed else self.proxy_name
         if "network" in self._created:
             try:
                 self._step(cmds["remove_network"])

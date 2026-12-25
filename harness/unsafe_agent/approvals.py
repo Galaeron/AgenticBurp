@@ -1,5 +1,10 @@
 """The operator's approvals for the unsafe agent: rules, approvers, the ledger.
 
+What a question shows. Every request that a yes lets out, as it would be sent: method
+(the one an override asks for), whole address, headers and body, or the whole command
+(request_view.py: long bodies are cut in the middle with the length left out, credentials
+are masked and named, disguising characters are written out).
+
 Rules. An approvals file (`--approvals FILE`, YAML or JSON) lists rules:
 
     rules:
@@ -18,8 +23,8 @@ and ALLOW never skips a confirmation the gate requires (it lets an earlier,
 broader rule be narrowed). An http_send rule also holds for the tools that send
 such requests themselves (fuzz, run_check, crawl, browse), and for each page a crawl
 or a browser reads and each path a fuzz builds (`ToolGate.sends_under`). A path
-prefix is compared with the path as a server reads it (decoded, dot segments
-resolved), so another spelling of a denied path is denied. No rule can change the host, the scope, the phase
+prefix is compared with the path as a server reads it (request_meaning.plain_path), so
+another spelling of a denied path is denied, and a method override counts as its method. No rule can change the host, the scope, the phase
 or the budgets: those checks run before and after this one.
 
 Approvers. An approver answers a CONFIRM: True (yes), False (no) or None (no
@@ -38,15 +43,18 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import posixpath
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+
+from harness import request_meaning
+from harness.request_meaning import plain_path  # noqa: F401  (named here for its callers)
+from harness.unsafe_agent.request_view import CommandView, SentRequest, request_lines, shorten, visible
 
 
 class ToolDecision(str, Enum):
@@ -69,8 +77,9 @@ def stricter(a: ToolDecision, b: ToolDecision) -> ToolDecision:
 
 @dataclass(frozen=True)
 class ApprovalRequest:
-    """One gate question: who asks, for which tool, on which method and path.
-    `summary` is what the operator and the ledger see: no query, headers or body."""
+    """One gate question: who asks, for which tool, and the requests or the command that
+    a yes lets out. `summary` is its one line and `detail` the whole of it; `ledger_line`
+    is what the ledger keeps: method and path only, no query, headers or body."""
     agent: str
     tool: str
     method: str = ""
@@ -85,31 +94,109 @@ class ApprovalRequest:
     # The tool whose rules also apply: a fuzz or a coded check sends requests as
     # http_send does, so an http_send rule holds for it too.
     acts_as: str = ""
+    # What would be sent, and every method and path those requests ask for.
+    requests: tuple[SentRequest, ...] = ()
+    methods: tuple[str, ...] = ()
+    paths: tuple[str, ...] = ()
+    command: str = ""
+    check: str = ""          # the coded check that sends
+    values: bool = False     # the check picks further values for the same method and path
 
     @property
-    def summary(self) -> str:
+    def ledger_line(self) -> str:
+        path, url = visible(self.path), visible(self.url)
         if self.lead_id:
-            return (f"{self.tool} {self.method} {self.url}: proof replay of lead {self.lead_id}, "
+            return (f"{self.tool} {self.method} {url}: proof replay of lead {self.lead_id}, "
                     f"{self.sends} writing send{'s' if self.sends != 1 else ''}")[:300]
         if self.acts_as:
             count = f": up to {self.sends} sends" if self.sends else ""
-            return f"{self.tool} {self.method} {self.path}{count}".strip()[:200]
+            return f"{self.tool} {self.method} {path}{count}".strip()[:200]
         if self.tool == "bash" and self.argv:
-            return f"bash {' '.join(self.argv)}"[:300]
+            return f"bash {CommandView.of(' '.join(self.argv)).shown}"[:300]
         if self.argv:
-            return f"{self.tool} {' '.join(self.argv[:3])}"[:200]
-        if self.method or self.path:
-            return f"{self.tool} {self.method} {self.path}".strip()[:200]
+            return f"{self.tool} {visible(' '.join(self.argv[:3]))}"[:200]
+        if self.method or path:
+            return f"{self.tool} {self.method} {path}".strip()[:200]
         return self.tool
 
-    def to_dict(self) -> dict:
-        out = {"request_id": self.request_id, "agent": self.agent, "tool": self.tool,
-               "summary": self.summary}
+    @property
+    def summary(self) -> str:
+        """The question on one line. What does not fit is cut in its middle, and said."""
+        if self.command:
+            return shorten(f"{self.tool} {CommandView.of(self.command).shown}", 2_000)[0]
+        if not self.requests:
+            return self.ledger_line
+        first = self.requests[0].view()
+        parts = urlsplit(first["url"])
+        address = f"{parts.path or '/'}" + (f"?{parts.query}" if parts.query else "")
+        line = f"{self.tool} {first['method']} {first['url'] if self.lead_id else address}"
+        if first["body_length"]:
+            line += f" with a body of {first['body_length']} characters"
         if self.lead_id:
-            out.update(lead_id=self.lead_id, method=self.method, url=self.url, sends=self.sends)
+            line += (f": proof replay of lead {self.lead_id}, {self.sends} writing "
+                     f"send{'s' if self.sends != 1 else ''}")
+        elif self.sends > 1 or self.tool == "fuzz":
+            line += f": up to {self.sends} sends"
+        return shorten(line, 600)[0]
+
+    def detail(self, *, full: bool = False) -> str:
+        """Everything a yes lets out, as lines. `full` leaves nothing out."""
+        lines = [f"{self.agent} asks to run {self.tool}"
+                 + (f", check {visible(self.check)}" if self.check else "")
+                 + (f", lead {self.lead_id}" if self.lead_id else "") + ":"]
+        if self.command:
+            shown = CommandView.of(self.command)
+            lines.append(shown.shown)
+            if shown.masked:
+                lines.append("  masked here, run as they are: credentials in the command")
+        distinct = self._distinct()
+        for request, copies in distinct if full else distinct[:MAX_SHOWN]:
+            view = request_lines(request.view(full=full))
+            lines += [view[0] + (f"   ({copies} times)" if copies > 1 else ""), *view[1:]]
+        if len(distinct) > MAX_SHOWN and not full:
+            lines.append(f"... and {len(distinct) - MAX_SHOWN} more requests: open the whole "
+                         "question to read them")
+        if self.values:
+            lines.append(f"The check picks the values it sends to this method and path, in at most "
+                         f"{self.sends} writing sends. Another method or path asks again.")
+        elif self.check:
+            lines.append(f"Only this request, at most {self.sends} "
+                         f"time{'s' if self.sends != 1 else ''}. Any other write asks again.")
+        if self.check:
+            lines.append("The check may also send the clean-up that restores what it changed.")
+        return "\n".join(lines)
+
+    def _distinct(self) -> list[tuple[SentRequest, int]]:
+        """The requests that differ, writes first, each with its number of copies."""
+        found: dict = {}
+        for request in self.requests:
+            known = found.setdefault(request.key, [request, 0])
+            known[1] += 1
+        rows = [(r, n) for r, n in found.values()]
+        return sorted(rows, key=lambda row: not row[0].writes)
+
+    def to_dict(self, *, full: bool = False) -> dict:
+        out: dict = {"request_id": self.request_id, "agent": self.agent, "tool": self.tool,
+                     "summary": self.summary, "detail": self.detail(full=full)}
+        if self.requests:
+            distinct = self._distinct()
+            views = [r.view(full=full) for r, _ in (distinct if full else distinct[:MAX_SHOWN])]
+            out.update(self.requests[0].view(full=full))
+            out.update(sends=self.sends, requests=views, requests_total=len(distinct))
+        if self.command:
+            shown = CommandView.of(self.command)
+            out.update(command=shown.shown, masked=list(shown.masked))
+        if self.lead_id:
+            out.update(lead_id=self.lead_id, sends=self.sends)
+            if not self.requests:
+                out.update(method=self.method, url=visible(self.url))
+        if self.check:
+            out["check"] = visible(self.check)
         return out
 
 
+# Requests one question lists before it says how many more there are.
+MAX_SHOWN = 5
 _IDS = itertools.count(1)
 # Tools whose call names a request (a base exchange, a method, a path).
 SENDS_REQUESTS = frozenset({"http_send", "fuzz", "run_check"})
@@ -144,8 +231,9 @@ def request_of(tool: str, args: dict, *, agent: str, base_method: str = "",
     if tool == "bash" and isinstance(args.get("command"), str):
         argv_t = tuple(args["command"].split())
     return ApprovalRequest(agent=agent, tool=tool, method=method, path=path, argv=argv_t,
-                           request_id=next(_IDS), sends=sends,
-                           acts_as=_acts_as(tool))
+                           request_id=next(_IDS), sends=sends, acts_as=_acts_as(tool),
+                           command=args["command"] if tool == "bash"
+                           and isinstance(args.get("command"), str) else "")
 
 
 def _acts_as(tool: str) -> str:
@@ -158,23 +246,29 @@ def send_request_of(tool: str, method: str, url: str, *, agent: str) -> Approval
                            path=urlsplit(url).path or "/", acts_as=_acts_as(tool))
 
 
-def plain_path(path: str) -> str:
-    """`path` as a server reads it: decoded (twice: a proxy may decode once more),
-    with dot segments and doubled slashes resolved."""
-    return posixpath.normpath("/" + unquote(unquote(path)).lstrip("/"))
+def request_shown(tool: str, requests: list[SentRequest], *, agent: str, sends: int = 0,
+                  check: str = "", **fields: Any) -> ApprovalRequest:
+    """The question about `requests`, which are shown as they would be sent. The first
+    write among them leads."""
+    ordered = sorted(requests, key=lambda r: not r.writes)
+    first = ordered[0]
+    return ApprovalRequest(
+        agent=agent, tool=tool, method=first.meant, path=first.paths[0], acts_as=_acts_as(tool),
+        request_id=next(_IDS), requests=tuple(ordered), sends=sends, check=check,
+        methods=tuple(dict.fromkeys(m for r in ordered for m in r.methods)),
+        paths=tuple(dict.fromkeys(p for r in ordered for p in r.paths)), **fields)
 
 
-def proof_request_of(*, lead_id: str, method: str, url: str, sends: int,
-                     agent: str = PROOF_AGENT) -> ApprovalRequest:
-    """The one question a lead proof asks before it replays writes: the lead,
-    the first writing request's method and URL, and the number of writing
-    sends the proof may make (rounds x the writing proof/control requests).
-    The tool is http_send, so the operator's http_send rules apply to it."""
-    parts = urlsplit(url)
-    return ApprovalRequest(agent=agent, tool="http_send", method=method.upper(),
-                           path=parts.path or "/",
-                           url=f"{parts.scheme}://{parts.netloc}{parts.path or '/'}",
-                           lead_id=lead_id, sends=sends, request_id=next(_IDS))
+def proof_question(requests: list[SentRequest], *, lead_id: str, sends: int,
+                   values: bool = False, check: str = "",
+                   agent: str = PROOF_AGENT) -> ApprovalRequest:
+    """The question a lead proof asks before it sends writes: the lead, the requests, and
+    the most writing sends the proof may make. The tool is http_send, so the operator's
+    http_send rules apply to it."""
+    question = request_shown("http_send", requests, agent=agent, sends=sends, check=check,
+                             lead_id=lead_id, values=values)
+    parts = urlsplit(question.requests[0].url)
+    return replace(question, url=f"{parts.scheme}://{parts.netloc}{parts.path or '/'}")
 
 
 @dataclass(frozen=True)
@@ -202,17 +296,12 @@ class Rule:
             return False
         if self.method not in ("*", request.method):
             return False
-        if self.path_prefix and not self._covers(request.path):
+        if not request_meaning.prefix_covers(self.path_prefix, request.path,
+                                             allows=self.decision is ToolDecision.ALLOW):
             return False
         if self.argv_prefix and tuple(request.argv[:len(self.argv_prefix)]) != self.argv_prefix:
             return False
         return True
-
-    def _covers(self, path: str) -> bool:
-        """Whether the prefix covers `path` as written or as a server reads it; a rule
-        that allows must cover both, so no spelling climbs out of an allowed path."""
-        both = [p.startswith(self.path_prefix) for p in (path, plain_path(path))]
-        return all(both) if self.decision is ToolDecision.ALLOW else any(both)
 
     @classmethod
     def from_mapping(cls, raw: Any, index: int) -> "Rule":
@@ -245,7 +334,21 @@ class RuleSet:
     rules: tuple[Rule, ...] = ()
 
     def match(self, request: ApprovalRequest) -> Rule | None:
-        return next((r for r in self.rules if r.matches(request)), None)
+        """The rule that decides `request`: the first that matches, or for a request that
+        asks for several methods or paths (an override) the strictest of those."""
+        found = [next((r for r in self.rules if r.matches(replace(request, method=m, path=p))),
+                      None)
+                 for m in request.methods or (request.method,)
+                 for p in request.paths or (request.path,)]
+        return max((r for r in found if r is not None),
+                   key=lambda r: _STRICTNESS[r.decision], default=None)
+
+    def for_proxy(self) -> list[dict]:
+        """The path rules the egress proxy applies to a shell command's requests: those for
+        bash or browser, for http_send and for every tool."""
+        return [{"method": r.method, "path_prefix": r.path_prefix, "decision": r.decision.value}
+                for r in self.rules
+                if r.tool in ("*", "bash", "browser", "http_send") and not r.argv_prefix]
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "RuleSet":
@@ -316,6 +419,7 @@ class CliApprover:
                 if lines.get_nowait() is None:
                     lines.put_nowait(None)
                     break
+            self.stdout.write(request.detail(full=True) + "\n")
             self.stdout.write(f"[unsafe agent] {request.agent} asks: {request.summary}. "
                               f"Approve? [y/N] (no answer in {self.timeout:.0f}s = refused): ")
             self.stdout.flush()
@@ -349,6 +453,17 @@ class QueueApprover:
     def pending(self, agent: str | None = None) -> list[dict]:
         return [p.request.to_dict() for p in self._pending.values()
                 if agent is None or p.request.agent == agent]
+
+    def shown(self, request_id: int) -> dict | None:
+        """One open request with nothing left out, or None."""
+        item = self._pending.get(request_id)
+        return item.request.to_dict(full=True) if item is not None else None
+
+    def withdraw(self) -> None:
+        """End every open question without an answer (the run was paused or cancelled)."""
+        for item in list(self._pending.values()):
+            if not item.future.done():
+                item.future.set_result(None)
 
     def answer(self, request_id: int, approved: bool | None, *, actor: str = "") -> bool:
         """Answer one open request; False when there is none by that id."""

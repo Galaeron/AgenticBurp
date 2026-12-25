@@ -10096,7 +10096,7 @@
     },
     "/unsafe-agent/runs/{run_id}/approvals": {
       "get": {
-        "description": "The confirmations the run waits on.",
+        "description": "The confirmations the run waits on, each with every request a yes lets out.",
         "operationId": "unsafe_agent_approvals_unsafe_agent_runs__run_id__approvals_get",
         "parameters": [
           {
@@ -10149,6 +10149,67 @@
       }
     },
     "/unsafe-agent/runs/{run_id}/approvals/{request_id}": {
+      "get": {
+        "description": "One pending confirmation with nothing cut out of its requests (credentials\nstay masked).",
+        "operationId": "unsafe_agent_approval_unsafe_agent_runs__run_id__approvals__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unsafe Agent Approval"
+      },
       "post": {
         "description": "Answer one pending confirmation; the actor is the authenticated caller.",
         "operationId": "unsafe_agent_answer_unsafe_agent_runs__run_id__approvals__request_id__post",
@@ -10223,7 +10284,7 @@
     },
     "/unsafe-agent/runs/{run_id}/cancel": {
       "post": {
-        "description": "Stop the run: run context, then tool process trees, then the task.",
+        "description": "Stop the run: run context, then tool process trees, then the task. The status\nis \"cancelling\" until its tools are proved ended, then \"cancelled\", or\n\"cancel_failed\" with what may still be sending.",
         "operationId": "unsafe_agent_cancel_unsafe_agent_runs__run_id__cancel_post",
         "parameters": [
           {

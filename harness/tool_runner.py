@@ -39,7 +39,7 @@ from urllib.parse import urlsplit, urlunsplit
 from harness import engagement_terms, tool_runner_sandbox, traffic_marker
 from harness.tool_runner_tree import BoundedSink, OwnedTree, ToolContainmentUnavailable, drain, wait_empty
 from harness.tool_runner_tags import (TOOL_TAG_ENV, child_env, current_run_tag, kill_tagged,
-                                      new_launch_tags, register, unregister)
+                                      new_launch_tags, note_unstopped, register, unregister)
 
 
 def _resolve_docker() -> str:
@@ -483,7 +483,12 @@ _KILL_WAIT_SECONDS = 5.0
 class ToolCleanupFailed(RuntimeError):
     """A stopped tool could not be proved gone: a process (or its container) may
     still be running. Distinct from cancellation, so a job never reports a clean
-    stop while owned work may continue."""
+    stop while owned work may continue. Each one is kept under its run's tag
+    (tool_runner_tags.unstopped), so a cancel can say what it could not end."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        note_unstopped(str(self))
 
 
 class ToolRefusedByTerms(RuntimeError):

@@ -391,6 +391,7 @@ class ProofWriteApprovalTests(unittest.TestCase):
             "parameter_location": "query" if method == "GET" else "body", "parameter_name": "q",
             "baseline_ref": refs[0], "proof_ref": refs[1], "claimed_oracle": "SQL syntax"}))
         self.assertIn("lead_id", out.result, out.result)
+        ex.phase.advance()      # a proof sends writes in the active phase only
         return ex, transport
 
     @staticmethod

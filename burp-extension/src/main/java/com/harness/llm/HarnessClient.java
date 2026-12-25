@@ -1257,6 +1257,7 @@ public class HarnessClient {
     static final String UA_START = "post /unsafe-agent/runs";
     static final String UA_STATUS = "get /unsafe-agent/runs/{run_id}";
     static final String UA_APPROVALS = "get /unsafe-agent/runs/{run_id}/approvals";
+    static final String UA_APPROVAL = "get /unsafe-agent/runs/{run_id}/approvals/{request_id}";
     static final String UA_ANSWER = "post /unsafe-agent/runs/{run_id}/approvals/{request_id}";
     static final String UA_STEER = "post /unsafe-agent/runs/{run_id}/steer";
     static final String UA_PAUSE = "post /unsafe-agent/runs/{run_id}/pause";
@@ -1266,7 +1267,7 @@ public class HarnessClient {
     /** "method path" of each unsafe-agent route this client calls: the only source of their
      * paths (ApiContractDriftTest checks each against api/openapi.json). */
     public static final java.util.List<String> UNSAFE_AGENT_ROUTES = java.util.List.of(
-            UA_START, UA_STATUS, UA_APPROVALS, UA_ANSWER, UA_STEER, UA_PAUSE, UA_RESUME, UA_CANCEL);
+            UA_START, UA_STATUS, UA_APPROVALS, UA_APPROVAL, UA_ANSWER, UA_STEER, UA_PAUSE, UA_RESUME, UA_CANCEL);
 
     /** The path of `route` for run `runId` (and approval `requestId`), each id path-encoded. */
     static String unsafeAgentPath(String route, String runId, int requestId) {
@@ -1295,6 +1296,13 @@ public class HarnessClient {
             throws HarnessException {
         return unsafeAgentCall(UA_APPROVALS, runId, 0, null,
                 com.harness.llm.model.UnsafeAgentModels.ApprovalsReply.class);
+    }
+
+    /** GET /unsafe-agent/runs/{id}/approvals/{request_id}: one confirmation with nothing cut out. */
+    public com.harness.llm.model.UnsafeAgentModels.PendingApproval unsafeAgentApproval(String runId, int requestId)
+            throws HarnessException {
+        return unsafeAgentCall(UA_APPROVAL, runId, requestId, null,
+                com.harness.llm.model.UnsafeAgentModels.PendingApproval.class);
     }
 
     /** POST /unsafe-agent/runs/{id}/approvals/{request_id}: one answer, {"approved": bool} only. */
