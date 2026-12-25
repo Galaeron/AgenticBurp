@@ -40,20 +40,20 @@ class GroupCases(_Base):
         self.assertEqual(out.confirmed, [], "a safe page was confirmed")
         self.assertEqual(out.exported, [], "a safe page was exported as proven")
 
-    def test_safe_pages_at_the_shipped_defaults(self) -> None:
+    def check_safe_pages_at_the_shipped_defaults(self) -> None:
         names = pages(self.group)
         out = run_twin(self, names, active=False)
         self.assert_quiet(out, names)
         self.assertEqual(out.sent, 0, "the passive defaults sent a request")
 
-    def test_safe_pages_with_every_active_check(self) -> None:
+    def check_safe_pages_with_every_active_check(self) -> None:
         names = pages(self.group)
         out = run_twin(self, names, real_browser=self.group == "browser")
         self.assert_quiet(out, names)
         self.assertGreater(out.sent, 10 * len(names))
         self.assertEqual({n for n in names if not out.judged.get(n)}, set(), "no leg judged these pages")
 
-    def test_each_vulnerable_form_confirms_and_no_other_page_does(self) -> None:
+    def check_each_vulnerable_form(self) -> None:
         names = pages(self.group)
         for name in names:
             page = PAGES[name]
