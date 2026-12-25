@@ -120,7 +120,8 @@ class RetryTestBase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(sleep.stop)
 
     def client(self, wire, **kwargs) -> OllamaClient:
-        client = OllamaClient("http://fake-ollama.localhost:11434", **kwargs)
+        client = OllamaClient("http://fake-ollama:11434", access={"own_hosts": ["fake-ollama"]},
+                              **kwargs)
         client.rate_limiter = _CountingGate()
         client.audit_logger = Mock()
         transport = httpx.MockTransport(wire)

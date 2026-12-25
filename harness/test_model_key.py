@@ -19,7 +19,10 @@ from harness import circuit_breaker, llm_recorder, model_access, rate_limiter, t
 from harness.config_model import build_config
 from harness.ollama_client import (ModelServiceRefusedError, OllamaClient, OllamaError,
                                    OllamaModelNotFoundError, backend_options)
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.model_service import completion, standing_in
+
+setUpModule, tearDownModule = module_temp_store()
 
 HOSTED = "https://openrouter.ai/api/v1"
 ENV = "P02_TEST_MODEL_KEY"

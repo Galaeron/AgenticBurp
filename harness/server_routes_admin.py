@@ -145,6 +145,7 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_read_auth(authorization)
         from harness import model_egress, tool_runner_sandbox, unsafe_mode
         import harness.telemetry as _telemetry
+        from harness.ollama_client import is_cloud_model
         from harness.scope_lock import scope_problems
         probe, probe_age = await srv._cached_backend_probe()
         present = set(probe.get("models") or [])
@@ -155,10 +156,10 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
             base = model.split(":")[0]
             return any(tag == model or tag.split(":")[0] == base for tag in present)
 
-        client = srv.orchestrator.ollama
+        access = model_egress.access_of(srv.settings)
         configured = {srv.orchestrator.coordinator_model}
         configured.update(a.model for a in srv.orchestrator.agent_manager.agents.values())
-        local_models = sorted(m for m in configured if m and not client.leaves_machine(m))
+        local_models = sorted(m for m in configured if m and not access.off_machine and not is_cloud_model(m))
         missing = [m for m in local_models if not _is_present(m)]
 
         reachable = bool(probe.get("reachable"))
@@ -174,7 +175,7 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
             ollama_detail["error"] = probe.get("error")
             ollama_detail["hint"] = (
                 "check ollama.base_url, ollama.allow_cloud_models and the network"
-                if client.access.off_machine else
+                if access.off_machine else
                 "start Ollama (`ollama serve`) and confirm ollama.base_url in config.yaml")
         elif missing:
             ollama_detail["hint"] = ("pull the configured model(s), e.g. "

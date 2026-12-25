@@ -15,7 +15,10 @@ from harness import circuit_breaker, model_access, model_egress, rate_limiter
 from harness.config_model import build_config
 from harness.ollama_client import OllamaClient, OllamaCloudModelRefusedError, backend_options, staged
 from harness.security import sanitize_for_inference
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.model_service import standing_in
+
+setUpModule, tearDownModule = module_temp_store()
 
 HOSTED = "https://openrouter.ai/api/v1"
 MODEL = "vendor/model"      # no -cloud suffix: only the address says it is off this machine
@@ -163,6 +166,24 @@ class EgressTests(unittest.TestCase):
         with self.assertRaises(UnsafeAgentRefused):
             LocalModel(client(HOSTED), MODEL)
         self.assertEqual(LocalModel(client(HOSTED, allow_cloud_models=True), MODEL).name, MODEL)
+
+
+class HealthTests(_Base):
+    def _details(self, **ollama) -> dict:
+        from harness.testing_fixtures.server_app import auth_client, make_app
+        app = make_app({"ollama": {"base_url": HOSTED, "api": "openai", **ollama}})
+        return auth_client(app).get("/health/details").json()
+
+    def test_health_details_follow_the_address(self):
+        refused = self._details()
+        self.assertEqual(self.service.seen, [])
+        self.assertEqual((refused["status"], refused["model_egress"]["refused"]), ("degraded", True))
+        self.assertIn("ollama.own_hosts", refused["ollama"]["error"])
+        allowed = self._details(allow_cloud_models=True)
+        self.assertEqual((allowed["status"], allowed["model_egress"]["destination"],
+                          allowed["ollama"]["missing_models"]), ("ok", "off_machine", []))
+        # Control: a local server's missing models are still reported.
+        self.assertTrue(self._details(base_url="http://127.0.0.1:9")["ollama"]["missing_models"])
 
 
 class UnsafeAgentSendTests(_Base):

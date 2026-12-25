@@ -607,6 +607,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
             run_id=run_id,
         )
         
+        charged = {} if spend is None else {"spend": spend}
         if self.api == API_OPENAI:
             payload = self._openai_payload(model, validated_system, validated_user, temperature,
                                            seed if seed is not None else self.seed)
@@ -614,7 +615,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
                 del payload["response_format"]
             return await self._send_with_retries(f"{openai_root(self.base_url)}/v1/chat/completions", payload,
                                                  model, measurement, validated_system, validated_user,
-                                                 stage=stage, breaker=breaker, spend=spend)
+                                                 stage=stage, breaker=breaker, **charged)
         think = self._think_for_call(stage)
         if think:
             self.model_think_call_count += 1
@@ -660,7 +661,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
         }
         url = f"{self.base_url}/api/chat"
         return await self._send_with_retries(url, payload, model, measurement, validated_system,
-                                             validated_user, stage=stage, breaker=breaker, spend=spend)
+                                             validated_user, stage=stage, breaker=breaker, **charged)
 
     def _openai_payload(self, model, system_prompt, user_prompt, temperature, seed) -> dict:
         """The /v1/chat/completions body. num_ctx is never sent (an OpenAI-compatible

@@ -18,7 +18,10 @@ from harness.models import HttpExchange
 from harness.ollama_client import (ModelCostLimitError, ModelServiceRefusedError, OllamaClient,
                                    OllamaError, backend_options, staged)
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.model_service import completion, standing_in
+
+setUpModule, tearDownModule = module_temp_store()
 
 HOSTED, OTHER = "https://openrouter.ai/api/v1", "https://models.example/v1"
 MODEL = "vendor/model"
