@@ -180,19 +180,18 @@ class GraphqlValidator(Validator):
         """The credential-field question with the names the server's error texts suggest
         (graphql_suggestions). `refused` is the result without them; `read` and `posted` are the
         GET and POST answers to the introspection query. Names alone never confirm."""
-        if gs.usable(control) and gs.refuses_introspection(read):
-            method = "GET"
-            if not posted.executed:
-                refused = self._result(
-                    "not_confirmed", f"introspection is refused at {endpoint} over GET (HTTP {read.status}, no "
-                                     f"__schema); not asked over POST, which the run refused ({posted.outcome}).",
-                    confidence=0.7, control_outcome=PARTIAL_COVERAGE)
-        elif gs.refuses_introspection(posted):
-            method = "POST"
-        elif refused.status == "skipped":
-            return refused
-        else:
-            return self._undecided(refused, "the endpoint answered no ordinary query, so no field name was asked for")
+        # The first method the endpoint already answered as GraphQL in this run.
+        method = next((name for name, answered in (
+            ("GET", gs.usable(control) and gs.refuses_introspection(read)),
+            ("POST", gs.refuses_introspection(posted))) if answered), "")
+        if not method:
+            return refused if refused.status == "skipped" else self._undecided(
+                refused, "the endpoint answered no ordinary query, so no field name was asked for")
+        if method == "GET" and not posted.executed:
+            refused = self._result(
+                "not_confirmed", f"introspection is refused at {endpoint} over GET (HTTP {read.status}, no "
+                                 f"__schema); not asked over POST, which the run refused ({posted.outcome}).",
+                confidence=0.7, control_outcome=PARTIAL_COVERAGE)
         probe = gs.SuggestionProbe(lambda query: ask(query, method), self.max_suggestion_sends,
                                    _CREDENTIAL.match, _filled)
         found = await probe.run()
