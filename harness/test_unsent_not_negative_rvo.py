@@ -297,7 +297,12 @@ class StoredXssUnsentTests(_RvoBase):
 
     def test_every_plant_failing_is_not_a_negative(self):
         sent = []
-        reports = self._run(_refuse_all(sent))
+        # Every plant counts against the write ceiling, so three need an explicit one.
+        v = StoredXssValidator(allowed_hosts=["shop.invalid"], timeout=1.0)
+        reports = self._in_run("stored_xss", v, _finding("xss"),
+                               _json_exchange(self.URL, "POST", '{"note":"original"}'), max_requests=100,
+                               fake_request=_refuse_all(sent),
+                               extra_gate={"mutating_ceiling_by_check": {"stored_xss": 4}})
         self.assertEqual([m for m, _ in sent], ["POST"] * 3, "each payload's plant should be tried")
         self._assert_not_negative(reports, "inconclusive")
         self.assertIn("ConnectError", _text(reports))

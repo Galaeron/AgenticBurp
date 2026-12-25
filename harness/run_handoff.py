@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 from harness.guardrails import Groups, render_lines
-from harness.run_changes import (READ_METHODS, RESTORE_FAILED, SCHEMA_VERSION, ChangeLog,
+from harness.run_changes import (READ_METHODS, RESTORE_FAILED, RESTORE_NONE, SCHEMA_VERSION, ChangeLog,
                                   atomic_write, redacted_path, url_netloc)
 
 log = logging.getLogger("harness.run_handoff")
@@ -461,6 +461,8 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
                 c.get("run_id"), c.get("method"), c.get("path"), c.get("object_ref"),
                 c.get("capability"), c.get("status"),
                 ("**" + RESTORE_FAILED.upper() + "**") if c.get("restore_status") == RESTORE_FAILED
+                else f"{c.get('restore_status')}: {c['restore_detail']}"
+                if c.get("restore_status") == RESTORE_NONE and c.get("restore_detail")
                 else c.get("restore_status"))) + " |")
         lines.append("")
     elif handoff is not None:
