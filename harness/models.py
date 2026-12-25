@@ -593,6 +593,9 @@ class AnalysisResponse(BaseModel):
     # dispatched model agent errored, `degraded` is also True and the summary
     # leads with an explicit warning (all failed, or `partial_inference`).
     agent_errors: list[str] = Field(default_factory=list)
+    # What this run's model calls cost so far (model_cost.RunSpend.snapshot: spent_usd,
+    # limit_usd, stopped ...). Empty when the model server is not tracked (a local one).
+    model_cost: dict = Field(default_factory=dict)
     # What earlier observations this analysis was given and whether this
     # capture was retained: {status, write, selected [{observation_id, reason,
     # order_basis}], unavailable, excluded_counts, digest}. Empty for callers

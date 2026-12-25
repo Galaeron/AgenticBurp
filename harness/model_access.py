@@ -12,10 +12,19 @@ An off-machine server is used only with `ollama.allow_cloud_models: true`, and e
 to it passes cloud_redaction. A model named `*-cloud` or `*:cloud` is off-machine on any
 server (ollama_client_context.is_cloud_model). The model client, the run-start check and
 egress record (model_egress), the pacer and /health/details all read this rule.
+
+The login (`ollama.api_key_env`) is read from the environment when the client is built and
+goes only to the origin of base_url: over https, or plain http to this machine. No client
+follows a redirect. The value has no readable form but the header itself.
+
+`ollama.private_routing` asks openrouter.ai for providers that neither train on prompts nor
+keep them (`routing_fields`).
 """
 from __future__ import annotations
 
 import ipaddress
+import os
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -147,12 +156,89 @@ def parse_own_hosts(value) -> frozenset[str]:
     return frozenset(hosts)
 
 
+def origin_of(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of `url`, or None when it has none."""
+    try:
+        parts = urlsplit(str(url or ""))
+        port = parts.port or {"https": 443, "http": 80}.get(parts.scheme.lower(), 0)
+    except ValueError:
+        return None
+    host = host_of(url)
+    return (parts.scheme.lower(), host, port) if host and port else None
+
+
+class ApiKey:
+    """A login read from the environment variable `env_name`. Its repr and str name the
+    variable; only `bearer` and `secret_values` give the value."""
+    __slots__ = ("env_name", "_value")
+
+    def __init__(self, env_name: str, value: str):
+        self.env_name, self._value = env_name, value
+
+    def __repr__(self) -> str:
+        return f"<key from ${self.env_name}>"
+
+    def __reduce__(self):
+        raise TypeError("a model key is not serialised")
+
+    @property
+    def bearer(self) -> str:
+        return f"Bearer {self._value}"
+
+    @property
+    def secret_values(self) -> tuple[str, ...]:
+        return (self._value,)
+
+
+# The variables model keys were read from: tool processes do not inherit them
+# (tool_runner_tags.child_env).
+_KEY_VARIABLES: set[str] = set()
+
+
+def key_variables() -> frozenset[str]:
+    return frozenset(_KEY_VARIABLES)
+
+
+def key_transport_refusal(base_url: str) -> str:
+    """Why no key may be sent to `base_url`, or "": it goes over https, and over plain
+    http only to this machine."""
+    origin = origin_of(base_url)
+    if origin is not None and (origin[0] == "https"
+                               or (origin[0] == "http" and serves_locally(base_url))):
+        return ""
+    return (f"a key is not sent to {host_of(base_url) or 'a base_url without a host'}: use an "
+            "https:// base_url (plain http only to this machine)")
+
+
+def read_key(env_name, base_url: str) -> ApiKey | None:
+    """The key `ollama.api_key_env` names, or None when it names none. Every error leaves
+    the value out, also of a setting that holds the key itself instead of a name."""
+    if env_name is None:
+        return None
+    if not isinstance(env_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", env_name):
+        raise ValueError("invalid ollama config: ollama.api_key_env takes the NAME of an "
+                         "environment variable, never the key itself")
+    refused = key_transport_refusal(base_url)
+    if refused:
+        raise ValueError(f"invalid ollama config: ollama.api_key_env is set, but {refused}")
+    value = os.environ.get(env_name, "").strip()
+    if not value:
+        raise ValueError(f"ollama.api_key_env names ${env_name}, which is not set: set it in the "
+                         "environment that starts the harness")
+    if not re.fullmatch(r"[!-~]+", value):
+        raise ValueError(f"the key in ${env_name} holds a space or a character a header cannot carry")
+    _KEY_VARIABLES.add(env_name)
+    return ApiKey(env_name, value)
+
+
 @dataclass(frozen=True)
 class ModelAccess:
     """The access rule for the one model server at `base_url`."""
     base_url: str
     forwards_remote: bool = False
     own_hosts: frozenset[str] = frozenset()
+    key: ApiKey | None = None
+    private_routing: bool = True
 
     @property
     def destination(self) -> str:
@@ -182,19 +268,53 @@ class ModelAccess:
                 "harness/config.local.yaml).")
 
 
+    def headers_for(self, url: str) -> dict[str, str]:
+        """The login header for a request to `url`: {} unless a key is set and `url` is on
+        this server's own origin."""
+        if self.key is None or origin_of(url) != origin_of(self.base_url) \
+                or key_transport_refusal(url):
+            return {}
+        return {"Authorization": self.key.bearer}
+
+    @property
+    def secret_values(self) -> tuple[str, ...]:
+        return self.key.secret_values if self.key is not None else ()
+
+    def routing_fields(self) -> dict[str, Any]:
+        """The request fields that keep openrouter.ai to providers which neither train on
+        prompts nor retain them; {} for any other server or with private_routing off."""
+        if not (self.private_routing and is_openrouter(self.base_url)):
+            return {}
+        return {"provider": {"data_collection": "deny", "zdr": True}}
+
+
+def openai_root(base_url: str) -> str:
+    """`base_url` without a trailing /v1, which the client's own paths start with."""
+    return base_url[:-3] if base_url.endswith("/v1") else base_url
+
+
+def _flag(values: dict[str, Any], name: str, default: bool) -> bool:
+    value = values.pop(name, default)
+    if type(value) is not bool:
+        raise ValueError(f"invalid ollama config: ollama.{name} must be an unquoted "
+                         f"true or false, got {value!r}")
+    return value
+
+
 def access_for(base_url: str, settings: dict[str, Any] | None = None) -> ModelAccess:
     """The rule for `base_url` from the `ollama` access keys (access_settings), validated."""
     values = dict(settings or {})
-    forwards = values.pop("forwards_remote", False)
-    if type(forwards) is not bool:
-        raise ValueError("invalid ollama config: ollama.forwards_remote must be an unquoted "
-                         f"true or false, got {forwards!r}")
+    forwards = _flag(values, "forwards_remote", False)
+    private = _flag(values, "private_routing", True)
+    env_name = values.pop("api_key_env", None)
     own = parse_own_hosts(values.pop("own_hosts", None))
     if values:
         raise ValueError(f"unknown model access setting(s) {sorted(values)}")
-    return ModelAccess(base_url=str(base_url or ""), forwards_remote=forwards, own_hosts=own)
+    return ModelAccess(base_url=str(base_url or ""), forwards_remote=forwards, own_hosts=own,
+                       key=read_key(env_name, base_url), private_routing=private)
 
 
 def access_settings(ollama) -> dict[str, Any]:
     """The access keys of the typed `ollama` section, as access_for takes them."""
-    return {"forwards_remote": ollama.forwards_remote, "own_hosts": list(ollama.own_hosts)}
+    return {"forwards_remote": ollama.forwards_remote, "own_hosts": list(ollama.own_hosts),
+            "api_key_env": ollama.api_key_env, "private_routing": ollama.private_routing}

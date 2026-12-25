@@ -59,7 +59,10 @@ def allow_cloud_models(config) -> bool:
 def access_of(config) -> model_access.ModelAccess:
     """The access rule for the configured model server (`ollama.base_url`)."""
     ollama = _settings(config).ollama
-    return model_access.access_for(ollama.base_url, model_access.access_settings(ollama))
+    # Without the login: the rule does not depend on it, and a run manifest's redacted
+    # config does not hold the variable's name.
+    return model_access.access_for(
+        ollama.base_url, {**model_access.access_settings(ollama), "api_key_env": None})
 
 
 def _routed_to_ollama(name: str, section) -> bool:

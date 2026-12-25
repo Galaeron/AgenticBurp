@@ -44,8 +44,12 @@ def new_launch_tags() -> tuple[str, str]:
 
 
 def child_env(env=None, *, run_tag: str | None = None, tool_tag: str = "") -> dict:
-    """`env` (default: this process's environment) with the run and launch tags set."""
+    """`env` (default: this process's environment) with the run and launch tags set and
+    without the variables model keys were read from."""
+    from harness.model_access import key_variables
     out = dict(os.environ if env is None else env)
+    for name in key_variables():
+        out.pop(name, None)
     out[RUN_TAG_ENV] = run_tag or current_run_tag()
     if tool_tag:
         out[TOOL_TAG_ENV] = tool_tag

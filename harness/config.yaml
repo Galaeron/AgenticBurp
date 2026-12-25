@@ -164,6 +164,36 @@ ollama:
   allow_cloud_models: false
   own_hosts: []
   forwards_remote: false
+  # Login for a server that wants a key: the NAME of the environment variable that holds
+  # it, never the key. Read when the harness starts, which fails when the variable is not
+  # set. The key goes only to base_url's own origin, over https (plain http only to this
+  # machine), for chat, the model list and the health check.
+  api_key_env: null
+  # With base_url at openrouter.ai: every request asks for providers that neither train on
+  # prompts nor keep them. A model without such a provider is refused by the service.
+  private_routing: true
+  # Money limit for one run's model calls, in US dollars (null: none). At the limit no
+  # further call is sent; the run finishes with what it has and says so. A call's cost is
+  # what the reply states (openrouter.ai does), else its tokens at price_per_million, in
+  # dollars; a limit with neither is an error. One price covers every model, so give the
+  # dearest one you use. With price_per_million and max_output_tokens both set, the limit
+  # is never passed; without one of them calls run one at a time while a limit is set,
+  # and the last one may pass it.
+  max_cost_usd: null
+  price_per_million: null
+  # Example for harness/config.local.yaml: every model role on OpenRouter.
+  #   ollama:
+  #     base_url: "https://openrouter.ai/api/v1"
+  #     api: "openai"
+  #     api_key_env: "OPENROUTER_API_KEY"
+  #     allow_cloud_models: true
+  #     num_ctx: 32768            # the smallest context window of the models you use
+  #     max_output_tokens: 4096
+  #     max_cost_usd: 5
+  #     price_per_million: {input: 1.0, output: 4.0}
+  #   coordinator: {model: "<vendor>/<model>"}
+  #   agent_defaults: {model: "<vendor>/<model>"}
+  #   surface_prioritization: {model: "<vendor>/<model>"}
   # Model-call pacer (O11): one token bucket shared by every call to a remote or
   # cloud model in the process (agents, routing, writeups). A model on this machine
   # (loopback base_url, not a cloud tag) is not paced unless local_models is true: set

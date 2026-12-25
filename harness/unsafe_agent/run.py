@@ -43,6 +43,8 @@ class AgentResult:
     notebook: dict = field(default_factory=dict)
     # model_egress.egress_state for the run's model: cloud model, redaction on.
     model_egress: dict = field(default_factory=dict)
+    # What the run's model calls cost (model_cost.RunSpend.snapshot; {} when not tracked).
+    model_cost: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {"run_id": self.run_id, "target": self.target, "mode": self.mode,
@@ -52,7 +54,8 @@ class AgentResult:
                 "productivity": dict(self.productivity), "budgets": dict(self.budgets),
                 "agents": list(self.agents), "paused": self.paused,
                 "steer": list(self.steer), "evidence": list(self.evidence),
-                "notebook": dict(self.notebook), "model_egress": dict(self.model_egress)}
+                "notebook": dict(self.notebook), "model_egress": dict(self.model_egress),
+                "model_cost": dict(self.model_cost)}
 
 
 def _identities_for(target: Any, run_context: Any, session_ref: str | None, lease: Any) -> Any:
@@ -279,6 +282,9 @@ def _build_executor(run: _AgentRun, traffic: Any, notes: list[str], ctl: _Contro
     from harness.unsafe_agent.executor import TOOLS, Executor
     from harness.unsafe_agent.gates import ACTIVE, Budgets, PhaseGate, ToolGate
     run_context, limits = run.run_context, run.limits
+    if hasattr(run.model, "bind_run"):
+        run.model.bind_run(run_context, spent_usd=(run.resume.spent or {}).get("cost_usd")
+                           if run.resume is not None else None)
     run.budgets = (Budgets(limits=limits) if ctl.clock is None
                    else Budgets(limits=limits, clock=ctl.clock))
     run.sink = DecisionSink(ctl.decision_sink, run_context.run_id) if ctl.decision_sink else None
@@ -345,7 +351,8 @@ def _pause_row(run: _AgentRun, where: Path | str | None) -> dict | None:
         target_url=run.target_url, mode=run.mode, model=str(getattr(run.model, "name", "")),
         limits=dataclasses.asdict(run.limits),
         spent={"turns": budgets.turns, "tokens": budgets.tokens, "sends": budgets.sends,
-               "seconds": round(budgets.elapsed, 1)},
+               "seconds": round(budgets.elapsed, 1),
+               **({"cost_usd": cost["spent_usd"]} if (cost := _cost_of(run)) else {})},
         phase=executor.phase.phase, plan=executor.plan, recon_used=executor.recon.used,
         exchanges=operations.exchanges_of(executor.traffic),
         leads=[operations.lead_claim(lead) for lead in executor.leads],
@@ -394,7 +401,7 @@ def _result(run: _AgentRun, pause_row: dict | None, evidence: list[dict]) -> Age
         budgets=run.budgets.snapshot(), agents=run.agents,
         notebook=executor.notebook.to_dict(), paused=pause_row,
         steer=list(executor.steer.delivered), evidence=evidence,
-        model_egress=_egress_of(run.loaded, run.model))
+        model_egress=_egress_of(run.loaded, run.model), model_cost=_cost_of(run))
 
 
 
@@ -422,6 +429,11 @@ def _shell_for(loaded: Any, target: Any, run_context: Any, notes: list[str]) -> 
     if problem:
         notes.append("the bash and browser tools are on but cannot run yet: " + problem)
     return tools
+
+
+def _cost_of(run: _AgentRun) -> dict:
+    from harness import model_cost
+    return model_cost.result_of(run.run_context).get("model_cost", {})
 
 
 def _egress_of(loaded: Any, model: Any) -> dict:

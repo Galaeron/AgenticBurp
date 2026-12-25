@@ -32,6 +32,8 @@ from typing import Any, Protocol
 from harness.unsafe_agent import toolbox
 from harness.unsafe_agent.executor import Executor, StepContext, StepOutcome
 from harness.unsafe_agent.memory import DEFAULT_CHARS, Memory
+from harness import model_cost
+from harness.ollama_client_errors import ModelCostLimitError, ModelServiceRefusedError
 from harness.unsafe_agent.operations import MODEL_UNREACHABLE, fenced_note, model_unreachable
 from harness.unsafe_agent.tools_traffic import skill_names
 
@@ -116,14 +118,22 @@ class LocalModel:
         if reason:
             raise UnsafeAgentRefused(reason)
         self.client, self.name, self.temperature = client, name, temperature
+        self._run: Any = None
         # Half of the context window for the agent's earlier steps (about three
         # characters a token); the default when the window is not configured.
         window = getattr(client, "num_ctx", None)
         self.history_chars = int(window * 3 / 2) if isinstance(window, int) and window > 0 \
             else DEFAULT_CHARS
 
+    def bind_run(self, run: Any, *, spent_usd: Any = None) -> None:
+        """Charge the calls to `run` (model_cost); `spent_usd` is what it spent before a pause."""
+        self._run = run
+        policy = getattr(self.client, "cost", None)
+        if spent_usd and isinstance(policy, model_cost.CostPolicy):
+            model_cost.spend_of(run, policy).carry(spent_usd)
+
     async def complete(self, system: str, user: str) -> ModelReply:
-        result = await self.client.chat_json_metered(self.name, system, user,
+        result = await model_cost.with_run(self.client, self._run).chat_json_metered(self.name, system, user,
                                                      temperature=self.temperature,
                                                      stage="unsafe_agent")
         tokens = (result.prompt_tokens or 0) + (result.completion_tokens or 0)
@@ -233,6 +243,9 @@ class AgentLoop:
                     system_prompt(self.ex, self.ctx),
                     render_state(self.ex, self.ctx, self.hypothesis, last, self.memory))
             except Exception as e:  # boundary: a model failure is counted, not raised
+                if isinstance(e, (ModelCostLimitError, ModelServiceRefusedError)):
+                    self.stop_reason = str(e)     # no later call would be sent either
+                    break
                 failures += 1
                 log.warning("unsafe agent %s: model call failed (%s)", self.ctx.agent,
                             type(e).__name__)

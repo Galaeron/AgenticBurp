@@ -6,6 +6,7 @@ import re
 import asyncio
 import time
 import httpx
+import dataclasses
 from dataclasses import dataclass
 from typing import NoReturn
 
@@ -16,6 +17,8 @@ from harness import audit_logger
 from harness import model_activity
 from harness import cancel_guard
 from harness import llm_recorder
+from harness import model_cost
+from harness import ollama_client_service as service
 
 # Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings import their owner modules, never this one: a patch that
@@ -24,7 +27,8 @@ from harness.ollama_client_errors import (  # noqa: E402
     OllamaError, OllamaModelNotFoundError, OllamaInvalidJSONError, OllamaOutputCappedError,
     OllamaTransientError, OllamaRateLimitedError, OllamaEmptyResponseError,
     OllamaContextTruncatedError, OllamaCloudModelRefusedError, OllamaPacerTimeoutError,
-    ModelEndpointRefusedError,
+    ModelEndpointRefusedError, ModelServiceRefusedError, ModelCostLimitError,
+    ResponseFormatRejectedError,
     BREAKER_EXCLUDED_ERRORS, _TRANSIENT_HTTP_STATUSES, DEFAULT_TRANSIENT_RETRIES,
     MAX_TIMEOUT_RETRIES, _MAX_TRANSIENT_RETRIES, _BACKOFF_BASE_SECONDS, _BACKOFF_CAP_SECONDS,
     _MAX_RETRY_AFTER_SECONDS, _DROPPED_CONNECTION_ERRORS, _retry_after_seconds,
@@ -44,10 +48,13 @@ from harness.ollama_client_wire import (  # noqa: E402
     parse_rate_limit, serves_locally, model_client_options, _openai_envelope, _openai_context_error,
     _chat_options,
 )
+from harness.ollama_client_metrics import (  # noqa: E402
+    UNLABELLED, _ClientMetrics, _STAGE_COUNT_FIELDS, _STAGE_MAX_FIELDS, _STAGE_MS_FIELDS,
+)
 from harness.ollama_client_window_guard import _ContextWindowGuard  # noqa: E402
 from harness.model_access import (  # noqa: E402
-    access_for, cloud_refusal_reason, model_endpoint_refusal, parse_allow_cloud_models,
-    _resolve_all,
+    access_for, cloud_refusal_reason, host_of, is_openrouter, model_endpoint_refusal, openai_root,
+    parse_allow_cloud_models, _resolve_all,
 )
 
 log = logging.getLogger("harness.ollama_client")
@@ -56,7 +63,6 @@ log = logging.getLogger("harness.ollama_client")
 # gives a view of `client` whose calls carry `label` down to the per-stage metrics
 # and the think-mode choice; a call made any other way lands in "unlabelled". The
 # label is bookkeeping only: it never reaches the prompt, the payload, or any verdict.
-UNLABELLED = "unlabelled"
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,9 @@ class _Attempt:
     measurement: dict
     stage: str
     run_id: str
+    sent_format: bool = False   # the request carried response_format
+    ticket: model_cost.Ticket = dataclasses.field(
+        default_factory=lambda: model_cost.Ticket(None))
 
 
 @dataclass
@@ -78,6 +87,7 @@ class _LogicalCall:
     stage: str
     run_id: str
     payload: dict
+    spend: model_cost.RunSpend | None = None
     retries_done: int = 0
     timeout_retries_done: int = 0
     capped_retried: bool = False
@@ -103,38 +113,48 @@ def _raise_pacer_timeout(model, exc) -> NoReturn:
 
 class _StagedClient:
     """`client` with its chat_json/chat_json_metered calls attributed to `label` and
-    governed by `breaker` (a run's own, see on_run; None: the shared one); every
-    other attribute is the client's own (counters stay on the client)."""
+    governed by `breaker` (a run's own, see on_run; None: the shared one) and charged
+    to `spend` (a run's ledger, model_cost; None: the process's); every other
+    attribute is the client's own (counters stay on the client)."""
 
-    def __init__(self, client: "OllamaClient", label: str, breaker=None):
+    def __init__(self, client: "OllamaClient", label: str, breaker=None, spend=None):
         self._staged_client, self._staged_label = client, str(label or UNLABELLED)
-        self._staged_breaker = breaker
+        self._staged_breaker, self._staged_spend = breaker, spend
 
     def __getattr__(self, name):
         return getattr(self._staged_client, name)
 
     def with_stage(self, label: str, breaker=None) -> "_StagedClient":
-        return _StagedClient(self._staged_client, label, breaker or self._staged_breaker)
+        return _StagedClient(self._staged_client, label, breaker or self._staged_breaker,
+                             self._staged_spend)
+
+    def with_spend(self, spend) -> "_StagedClient":
+        return _StagedClient(self._staged_client, self._staged_label, self._staged_breaker, spend)
+
+    def _call_options(self) -> dict:
+        charged = {} if self._staged_spend is None else {"spend": self._staged_spend}
+        return {"stage": self._staged_label, "breaker": self._staged_breaker, **charged}
 
     async def chat_json(self, *args, **kwargs):
-        return await self._staged_client.chat_json(
-            *args, stage=self._staged_label, breaker=self._staged_breaker, **kwargs)
+        return await self._staged_client.chat_json(*args, **{**self._call_options(), **kwargs})
 
     async def chat_json_metered(self, *args, **kwargs):
         return await self._staged_client.chat_json_metered(
-            *args, stage=self._staged_label, breaker=self._staged_breaker, **kwargs)
+            *args, **{**self._call_options(), **kwargs})
 
 
 def staged(client, label: str, run=None):
-    """`client` with its calls attributed to the E9 stage `label` and governed by `run`'s
-    own breaker if it has one (on_run). A client whose class has no `with_stage` (a
-    test fake, a remote provider: no per-stage metrics) is returned unchanged."""
+    """`client` with its calls attributed to the E9 stage `label`, governed by `run`'s
+    own breaker if it has one and charged to `run` (on_run). A client whose class has no
+    `with_stage` (a test fake, a remote provider: no per-stage metrics) gets no label."""
     with_stage = getattr(type(client), "with_stage", None)
-    return on_run(with_stage(client, label), run) if with_stage is not None else client
+    return on_run(with_stage(client, label) if with_stage is not None else client, run)
 
 
 def on_run(client, run):
-    """`client` with its model calls governed by `run`'s own Ollama circuit breaker, unchanged when the run has none or the client cannot carry one."""
+    """`client` with its model calls governed by `run`'s own Ollama circuit breaker and
+    charged to `run` (model_cost), each only when the run has one and the client can carry it."""
+    client = model_cost.with_run(client, run)
     breaker = circuit_breaker.run_ollama_breaker(run)
     if breaker is None or not isinstance(
             client, (_StagedClient, OllamaClient, llm_recorder.RecordingProvider)):
@@ -142,15 +162,7 @@ def on_run(client, run):
     return client.with_stage(getattr(client, "_staged_label", UNLABELLED), breaker)
 
 
-# Per-stage counters; the ms fields are floats, the rest ints. The max field is a
-# high-water mark (the largest prompt the stage sent), not a counter.
-_STAGE_COUNT_FIELDS = ("calls", "completed", "failed", "cancelled", "retried",
-                       "prompt_tokens", "completion_tokens", "context_truncated")
-_STAGE_MS_FIELDS = ("prompt_eval_ms", "eval_ms", "load_ms", "wall_ms")
-_STAGE_MAX_FIELDS = ("max_prompt_tokens",)
-
-
-class OllamaClient(_ContextWindowGuard):
+class OllamaClient(_ContextWindowGuard, _ClientMetrics):
     """
     Minimal wrapper around Ollama's /api/chat endpoint.
     Docs: https://github.com/ollama/ollama/blob/main/docs/api.md
@@ -166,11 +178,16 @@ class OllamaClient(_ContextWindowGuard):
                  think: bool | list[str] | None = None, *, api: str | None = None,
                  max_output_tokens: int | None = None, reasoning_effort: str | None = None,
                  allow_cloud_models: bool | None = None, rate_limit: dict | None = None,
-                 record: dict | None = None, access: dict | None = None):
+                 record: dict | None = None, access: dict | None = None,
+                 cost: dict | None = None):
         self.base_url = base_url.rstrip("/")
         # Whether this server is off this machine (`ollama.forwards_remote`,
-        # `ollama.own_hosts`; harness/model_access.py).
+        # `ollama.own_hosts`), its login and private routing (harness/model_access.py).
         self.access = access_for(self.base_url, access)
+        # `ollama.max_cost_usd` and `ollama.price_per_million` (harness/model_cost.py).
+        self.cost = model_cost.policy_for(cost, self.access)
+        # (run id, model) whose service rejected response_format: sent without it.
+        self._no_response_format: set[tuple[str, str]] = set()
         # A base_url that IS a link-local or metadata address is refused on every
         # model call (_chat); a name resolving there is refused at run start
         # (model_egress.refuse_model_endpoints).
@@ -353,56 +370,9 @@ class OllamaClient(_ContextWindowGuard):
         """This client with its calls attributed to the E9 stage `label` (see staged)."""
         return _StagedClient(self, label, breaker)
 
-    def _stage_row(self, label: str = UNLABELLED) -> dict:
-        """The counters for the stage `label`, created on first use."""
-        row = self.stage_metrics.get(label)
-        if row is None:
-            row = self.stage_metrics[label] = {
-                **dict.fromkeys(_STAGE_COUNT_FIELDS, 0), **dict.fromkeys(_STAGE_MS_FIELDS, 0.0),
-                **dict.fromkeys(_STAGE_MAX_FIELDS, 0)}
-        return row
-
-    def metrics_snapshot(self) -> dict:
-        """Plain-data copy of the per-stage usage plus the client-wide counters,
-        for the job result and run manifest (E9)."""
-        stages = {label: {k: (round(v, 1) if isinstance(v, float) else v) for k, v in row.items()}
-                  for label, row in self.stage_metrics.items()}
-        totals = {k: sum(row[k] for row in stages.values())
-                  for k in (*_STAGE_COUNT_FIELDS, *_STAGE_MS_FIELDS)}
-        totals.update({k: round(totals[k], 1) for k in _STAGE_MS_FIELDS})
-        totals.update({k: max((row[k] for row in stages.values()), default=0)
-                       for k in _STAGE_MAX_FIELDS})
-        return {"stages": stages, "totals": totals,
-                "client": {"attempted": self.model_attempted_count,
-                           "completed": self.model_completed_count,
-                           "usable": self.model_call_count,
-                           "errors": self.model_error_count,
-                           "cancelled": self.model_cancelled_count,
-                           "retries": self.model_retry_count,
-                           "retry_recovered": self.model_retry_recovered_count,
-                           "unknown_usage": self.model_unknown_usage_count,
-                           "context_truncated": self.model_context_truncated_count,
-                           "output_capped": self.model_output_capped_count,
-                           "output_capped_retried": self.model_output_capped_retry_count,
-                           "output_capped_recovered": self.model_output_capped_recovered_count,
-                           "cloud_refused": self.model_cloud_refused_count,
-                           "cloud_calls": self.model_cloud_call_count,
-                           "cloud_redacted": self.model_cloud_redacted_count},
-                # Which wire protocol served the run, and its output cap.
-                "backend": {"api": self.api, "max_output_tokens": self.max_output_tokens,
-                            "reasoning_effort": self.reasoning_effort,
-                            "allow_cloud_models": self.allow_cloud_models,
-                            "cloud_redaction": True},
-                # Whether this run measured reasoning mode: the configured
-                # setting plus the calls that actually sent think on.
-                "think": {**think_setting(self.think),
-                          "think_calls": self.model_think_call_count,
-                          "traces": self.model_thinking_trace_count,
-                          "trace_chars": self.model_thinking_trace_chars},
-                # Calls that did not fit the context window, and the windows the
-                # guard checked them against (a list, so it is not delta'd).
-                "context": {"truncated": dict(self.model_context_truncated_by_kind),
-                            "windows": self._context_window_rows()}}
+    def with_spend(self, spend) -> _StagedClient:
+        """This client with its calls charged to a run's ledger (model_cost.with_run)."""
+        return _StagedClient(self, UNLABELLED, None, spend)
 
     async def _probe_context_windows(self) -> None:
         """One GET /api/ps: cache the context window of every model it lists.
@@ -415,7 +385,7 @@ class OllamaClient(_ContextWindowGuard):
             await self._probe_openai_window()
             return
         try:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url, self.access)) as client:
                 resp = await client.get(f"{self.base_url}/api/ps")
             resp.raise_for_status()
             data = resp.json()
@@ -436,11 +406,11 @@ class OllamaClient(_ContextWindowGuard):
         """llama-server's GET /props: default_generation_settings.n_ctx is the
         window of each slot, the most one request can use. Cached under one
         server key: the server answers for whatever model name a call carries."""
-        if self.contact_refusal():
+        if self.contact_refusal() or is_openrouter(self.base_url):   # it has no /props
             return
         try:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
-                resp = await client.get(f"{self.base_url}/props")
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url, self.access)) as client:
+                resp = await client.get(f"{openai_root(self.base_url)}/props")
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:  # boundary: logged at debug
@@ -457,7 +427,7 @@ class OllamaClient(_ContextWindowGuard):
         if self.contact_refusal():
             return
         try:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url, self.access)) as client:
                 resp = await client.post(f"{self.base_url}/api/show", json={"model": model})
             resp.raise_for_status()
             data = resp.json()
@@ -527,20 +497,34 @@ class OllamaClient(_ContextWindowGuard):
         self.model_cloud_redacted_count += sum(counts.values())
         return system_prompt, user_prompt
 
+    def _refuse_spent(self, spend) -> None:
+        """Raise, unsent and uncounted, when the run's cost limit or a refused key or account
+        ended the calls to this server."""
+        err = spend.refusal(host_of(self.base_url)) if spend is not None else None
+        if err is not None:
+            err.inference_usage = {"prompt_tokens": None, "completion_tokens": None,
+                                   "attempted": False, "completed": False, "usable": False,
+                                   "outcome": "error", "refused": "model_cost"}
+            raise err
+
     async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None,
-                    stage: str = UNLABELLED, breaker=None):
+                    stage: str = UNLABELLED, breaker=None, spend=None):
         """Keep consumption independent of successful JSON parsing."""
         self._refuse_cloud_model(model, getattr(breaker, "run_id", "") or "")
+        if self.cost.tracked:
+            spend = spend or model_cost.spend_of(None, self.cost)
+            self._refuse_spent(spend)
         if self.leaves_machine(model):
             system_prompt, user_prompt = self._redact_for_cloud(system_prompt, user_prompt)
         with llm_recorder.call_slot(getattr(self, "recorder", None), provider="local",
                                     api=self.api, model=model, stage=stage,
-                                    run_id=getattr(breaker, "run_id", "") or None) as slot:
+                                    run_id=getattr(breaker, "run_id", "") or None,
+                                    known_values=self.access.secret_values) as slot:
             return await self._chat_measured(model, system_prompt, user_prompt, temperature,
-                                             seed, slot, stage, breaker)
+                                             seed, slot, stage, breaker, spend)
 
     async def _chat_measured(self, model, system_prompt, user_prompt, temperature, seed, slot,
-                             stage: str, breaker):
+                             stage: str, breaker, spend=None):
         """One recorded and measured call (_chat)."""
         started = time.monotonic()
         self.model_attempted_count += 1
@@ -557,7 +541,8 @@ class OllamaClient(_ContextWindowGuard):
         activity_owner = model_activity.ACTIVITY.begin()
         try:
             parsed, raw = await self._chat_impl(model, system_prompt, user_prompt, temperature,
-                                               measurement, seed=seed, stage=stage, breaker=breaker)
+                                               measurement, seed=seed, stage=stage, breaker=breaker,
+                                               **({} if spend is None else {"spend": spend}))
             measurement["usable"] = True
             measurement["outcome"] = "ok"
             self.model_call_count += 1
@@ -586,7 +571,7 @@ class OllamaClient(_ContextWindowGuard):
         temperature: float = 0.1,
         measurement: dict | None = None,
         seed: int | None = None,
-        stage: str = UNLABELLED, breaker=None,
+        stage: str = UNLABELLED, breaker=None, spend=None,
     ) -> tuple[dict, dict]:
         """Shared implementation. Returns (parsed_json_body, raw_response_dict)
         so callers needing usage fields don't have to make a second call.
@@ -625,9 +610,11 @@ class OllamaClient(_ContextWindowGuard):
         if self.api == API_OPENAI:
             payload = self._openai_payload(model, validated_system, validated_user, temperature,
                                            seed if seed is not None else self.seed)
-            return await self._send_with_retries(f"{self.base_url}/v1/chat/completions", payload,
+            if (run_id, model) in self._no_response_format:
+                del payload["response_format"]
+            return await self._send_with_retries(f"{openai_root(self.base_url)}/v1/chat/completions", payload,
                                                  model, measurement, validated_system, validated_user,
-                                                 stage=stage, breaker=breaker)
+                                                 stage=stage, breaker=breaker, spend=spend)
         think = self._think_for_call(stage)
         if think:
             self.model_think_call_count += 1
@@ -673,7 +660,7 @@ class OllamaClient(_ContextWindowGuard):
         }
         url = f"{self.base_url}/api/chat"
         return await self._send_with_retries(url, payload, model, measurement, validated_system,
-                                             validated_user, stage=stage, breaker=breaker)
+                                             validated_user, stage=stage, breaker=breaker, spend=spend)
 
     def _openai_payload(self, model, system_prompt, user_prompt, temperature, seed) -> dict:
         """The /v1/chat/completions body. num_ctx is never sent (an OpenAI-compatible
@@ -696,11 +683,12 @@ class OllamaClient(_ContextWindowGuard):
             payload["max_tokens"] = self.max_output_tokens
         if self.reasoning_effort:
             payload["chat_template_kwargs"] = {"reasoning_effort": self.reasoning_effort}
+        payload.update(self.access.routing_fields())
         return payload
 
     async def _send_with_retries(self, url, payload, model, measurement,
                                  validated_system, validated_user,
-                                 stage: str = UNLABELLED, breaker=None) -> tuple[dict, dict]:
+                                 stage: str = UNLABELLED, breaker=None, spend=None) -> tuple[dict, dict]:
         """One logical call: breaker, rate limiter and bounded transient retry
         around _send_once, shared by both wire protocols."""
         # Use circuit breaker and rate limiter. `breaker` is the calling run's own
@@ -717,21 +705,28 @@ class OllamaClient(_ContextWindowGuard):
         queue_started = time.monotonic()
         breaker = breaker or circuit_breaker.ollama_breaker_for(None, "ollama")
         call = _LogicalCall(model, measurement, validated_system, validated_user, stage,
-                            getattr(breaker, "run_id", "") or "", payload)
+                            getattr(breaker, "run_id", "") or "", payload, spend)
         async with breaker:
             while True:
                 attempt_queue_started = queue_started if call.retries_done == 0 else time.monotonic()
                 try:
                     async with rate_limiter.model_call_gate(
                             self.rate_limiter, local=self.serves_locally and not self.leaves_machine(model)):
-                        _add_queue_wait(measurement, attempt_queue_started)
-                        parsed, data = await self._send_once(url, call.payload, model, measurement,
-                                                             stage=stage, run_id=call.run_id)
+                        # Admitted by the run's cost limit before it is sent, settled after.
+                        ticket = await model_cost.admit(self.cost, spend, self.base_url, call.payload)
+                        with ticket:
+                            _add_queue_wait(measurement, attempt_queue_started)
+                            parsed, data = await self._send_once(
+                                url, call.payload, model, measurement, stage=stage,
+                                run_id=call.run_id, ticket=ticket)
                 except rate_limiter.RateLimitWaitExceeded as exc:
                     # The pacer's bound (ollama.rate_limit.max_wait_seconds): the
                     # wait still counts as queue time; nothing was sent.
                     _add_queue_wait(measurement, attempt_queue_started)
                     _raise_pacer_timeout(model, exc)
+                except ResponseFormatRejectedError:
+                    self._drop_response_format(call)
+                    continue
                 except OllamaOutputCappedError:
                     if not self._retry_capped(call):
                         raise
@@ -751,6 +746,14 @@ class OllamaClient(_ContextWindowGuard):
             user_prompt=call.validated_user,
             run_id=call.run_id,
         )
+
+    def _drop_response_format(self, call: _LogicalCall) -> None:
+        """The service rejected response_format: leave it out of this call's resend and,
+        for the rest of the run, of every call to the model."""
+        self._no_response_format.add((call.run_id, call.model))
+        call.payload = {k: v for k, v in call.payload.items() if k != "response_format"}
+        log.warning("Model %s: the service rejected response_format; asking without it", call.model)
+        self._audit_resend(call)
 
     def _retry_capped(self, call: _LogicalCall) -> bool:
         """After a reply that reached its cap unfinished: True (payload raised, resend
@@ -826,24 +829,26 @@ class OllamaClient(_ContextWindowGuard):
         return retries_done < self.transient_retries and not _cancellation_requested()
 
     async def _send_once(self, url: str, payload: dict, model: str, measurement: dict,
-                         stage: str = UNLABELLED, run_id: str = "") -> tuple[dict, dict]:
+                         stage: str = UNLABELLED, run_id: str = "",
+                         ticket: model_cost.Ticket | None = None) -> tuple[dict, dict]:
         """One HTTP attempt against /api/chat. Transient faults (see
         _is_transient_status and the transport errors below) raise
         OllamaTransientError so the caller's retry loop can recognise them;
         everything else raises exactly what it always did and is never retried."""
-        attempt = _Attempt(model, measurement, stage, run_id)
+        attempt = _Attempt(model, measurement, stage, run_id, "response_format" in payload,
+                           ticket or model_cost.Ticket(None))
         try:
             # A cancel anyio swallowed during the call (harness/cancel_guard.py) is
             # raised here, not lost or retried as a transport fault.
             with cancel_guard.keep_cancel():
-                async with httpx.AsyncClient(timeout=self.timeout_seconds, **model_client_options(self.base_url)) as client:
+                async with httpx.AsyncClient(timeout=self.timeout_seconds, **model_client_options(self.base_url, self.access)) as client:
                     resp = await client.post(url, json=payload)
         except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError,
                 *_DROPPED_CONNECTION_ERRORS) as e:
             self._raise_transport_fault(e, attempt)
         if resp.status_code != 200:
             self._raise_for_status(resp, attempt)
-        data = self._reply_envelope(resp)
+        data = self._reply_envelope(resp, attempt)
         prompt_tokens, completion_tokens = self._record_reply_usage(data, attempt)
         self._drop_reasoning_trace(data, measurement)
         # Before the empty-body check: a reply that ran out of window often comes
@@ -856,6 +861,8 @@ class OllamaClient(_ContextWindowGuard):
         """A transport error on the POST, audited and raised as OllamaTransientError."""
         from harness.security import safe_error_summary
         model, run_id = attempt.model, attempt.run_id
+        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+            attempt.ticket.free()   # never arrived
         if isinstance(e, httpx.ConnectError):
             self.audit_logger.log_llm_error(
                 model=model,
@@ -889,9 +896,19 @@ class OllamaClient(_ContextWindowGuard):
 
     def _raise_for_status(self, resp, attempt: _Attempt) -> NoReturn:
         """A non-200 reply, audited and raised as the error its status means."""
+        attempt.ticket.free()       # an error reply is not billed
         model, run_id = attempt.model, attempt.run_id
         if self.api == API_OPENAI and resp.status_code == 400 and _openai_context_error(resp):
             self._raise_openai_prompt_too_large(model, attempt.measurement, attempt.stage, run_id)
+        refused = service.refusal(
+            resp.status_code, host_of(self.base_url), self.access.key.env_name if self.access.key else "") or (
+            service.request_refusal(resp, self.access, model, sent_format=attempt.sent_format)
+            if self.api == API_OPENAI else None)
+        if refused is not None:
+            if resp.status_code in (401, 402) and attempt.ticket.spend is not None:
+                attempt.ticket.spend.refuse_service(host_of(self.base_url), str(refused))
+            self.audit_logger.log_llm_error(model=model, error=refused, run_id=run_id)
+            raise refused
         if resp.status_code == 429:
             retry_after = _retry_after_seconds(resp.headers.get("retry-after"))
             err: OllamaError = OllamaRateLimitedError(
@@ -913,9 +930,7 @@ class OllamaClient(_ContextWindowGuard):
             # is specifically "model tag doesn't exist" -- see
             # OllamaModelNotFoundError's own docstring for why this
             # must not count as a circuit-breaker failure.
-            err = OllamaModelNotFoundError(
-                f"Model '{model}' not found on this Ollama instance"
-            )
+            err = OllamaModelNotFoundError(service.not_found_message(model, self.access))
             self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
             raise err
 
@@ -926,12 +941,15 @@ class OllamaClient(_ContextWindowGuard):
         )
         raise OllamaError(f"Ollama returned HTTP {resp.status_code}")
 
-    def _reply_envelope(self, resp) -> dict:
+    def _reply_envelope(self, resp, attempt: _Attempt) -> dict:
         """The 200 reply's JSON envelope, in Ollama's shape whichever wire sent it."""
         data = resp.json()
         if not isinstance(data, dict):
             raise OllamaInvalidJSONError("Ollama returned an invalid response envelope")
         if self.api == API_OPENAI:
+            failed = service.embedded_error(data)
+            if failed is not None:
+                self._raise_for_status(failed, attempt)
             data = _openai_envelope(data)
         return data
 
@@ -946,6 +964,10 @@ class OllamaClient(_ContextWindowGuard):
         prompt_tokens, completion_tokens = count("prompt_eval_count"), count("eval_count")
         measurement.update(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                            completed=True)
+        charged = attempt.ticket.settle(
+            self.cost.cost(data.pop("cost_usd", None), prompt_tokens, completion_tokens))
+        if self.cost.tracked:
+            measurement["cost_usd"] = measurement.get("cost_usd", 0.0) + charged
         duration = data.get("eval_duration")
         if type(duration) in (int, float) and duration >= 0:
             measurement["generation_ms"] = duration / 1_000_000.0
@@ -1058,7 +1080,7 @@ class OllamaClient(_ContextWindowGuard):
             return []
         url = self._models_url()
         try:
-            async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 15.0), **model_client_options(self.base_url)) as client:
+            async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 15.0), **model_client_options(self.base_url, self.access)) as client:
                 resp = await client.get(url)
             resp.raise_for_status()
             data = resp.json()
@@ -1069,7 +1091,7 @@ class OllamaClient(_ContextWindowGuard):
 
     def _models_url(self) -> str:
         """GET /api/tags (Ollama) or GET /v1/models (OpenAI-compatible)."""
-        return f"{self.base_url}/v1/models" if self.api == API_OPENAI else f"{self.base_url}/api/tags"
+        return f"{openai_root(self.base_url)}/v1/models" if self.api == API_OPENAI else f"{self.base_url}/api/tags"
 
     def _model_names(self, data) -> list[str]:
         if self.api == API_OPENAI:
@@ -1090,7 +1112,7 @@ class OllamaClient(_ContextWindowGuard):
             return {"reachable": False, "models": [], "error": refused}
         url = self._models_url()
         try:
-            async with httpx.AsyncClient(timeout=timeout, **model_client_options(self.base_url)) as client:
+            async with httpx.AsyncClient(timeout=timeout, **model_client_options(self.base_url, self.access)) as client:
                 resp = await client.get(url)
             resp.raise_for_status()
             data = resp.json()
@@ -1105,7 +1127,7 @@ class OllamaClient(_ContextWindowGuard):
         user_prompt: str,
         temperature: float = 0.1,
         seed: int | None = None,
-        stage: str = UNLABELLED, breaker=None,
+        stage: str = UNLABELLED, breaker=None, spend=None,
     ) -> dict:
         """
         Calls the model and requires a JSON object back (Ollama's `format: json`
@@ -1118,7 +1140,7 @@ class OllamaClient(_ContextWindowGuard):
         E9 label the call is counted under, `breaker` the run's own (see staged()).
         """
         parsed, _raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
-                                      stage=stage, breaker=breaker)
+                                      stage=stage, breaker=breaker, spend=spend)
         return parsed
 
     async def chat_json_metered(
@@ -1128,7 +1150,7 @@ class OllamaClient(_ContextWindowGuard):
         user_prompt: str,
         temperature: float = 0.1,
         seed: int | None = None,
-        stage: str = UNLABELLED, breaker=None,
+        stage: str = UNLABELLED, breaker=None, spend=None,
     ) -> OllamaResult:
         """
         Same as chat_json, but also returns real token usage
@@ -1142,7 +1164,7 @@ class OllamaClient(_ContextWindowGuard):
         `seed`, when supplied, is forwarded to Ollama's options.seed.
         """
         parsed, raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
-                                      stage=stage, breaker=breaker)
+                                      stage=stage, breaker=breaker, spend=spend)
         measurement = raw["_inference_measurement"]
         return OllamaResult(data=parsed, prompt_tokens=measurement["prompt_tokens"],
                             completion_tokens=measurement["completion_tokens"], measurement=measurement)

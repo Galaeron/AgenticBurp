@@ -114,6 +114,11 @@ class JobStatusStore:
             client = (instrumentation.get('model_metrics') or {}).get('client')
             if isinstance(client, dict) and type(client.get('context_truncated')) is int:
                 summary['context_truncated'] = client['context_truncated']
+            # What the run's model calls cost (model_cost.RunSpend), when tracked.
+            cost = result.get('model_cost')
+            if isinstance(cost, dict) and type(cost.get('spent_usd')) in (int, float):
+                summary['model_cost_usd'] = cost['spent_usd']
+                summary['model_cost_stopped'] = bool(cost.get('stopped'))
             # Run-start warnings that a local model's window cannot hold the prompts.
             preflight = instrumentation.get('context_preflight')
             if isinstance(preflight, dict) and isinstance(preflight.get('warnings'), list):
