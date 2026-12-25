@@ -177,6 +177,61 @@ class StatusRefusalTests(_CallerCase):
         self.assert_not_confirmed(resp, "cross_identity")
 
 
+class JwtForgeryTests(_CallerCase):
+    TOKEN = {"sub": "alice", "role": "user"}
+
+    def run_case(self, **kw):
+        return self.analyze(self.app(**kw), "/api/account", "jwt", token=sign(self.TOKEN), keep=("jwt_forge",))
+
+    def test_a_bad_token_refused_with_a_200_is_not_accepted(self):
+        for wording in _WORDINGS:
+            with self.subTest(wording=wording):
+                self.assert_not_confirmed(self.run_case(wording=wording), "jwt_forge")
+
+    def test_a_token_refused_now_gives_no_reference(self):
+        # The captured token has expired: every token gets the same 200 refusal.
+        app = self.app(wording=_WORDINGS[1])
+        resp = self.analyze(app, "/api/account", "jwt", token=sign(self.TOKEN, b"another key"),
+                            keep=("jwt_forge",))
+        said = self.assert_not_confirmed(resp, "jwt_forge")
+        self.assertNotIn("control_held", [s[1] for s in said])
+
+    def test_a_different_200_refusal_per_forgery_is_an_observation(self):
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+        good = sign(self.TOKEN)
+
+        def handler(method, path, headers, body):
+            token = headers.get("authorization", "").removeprefix("Bearer ")
+            if not token:
+                return 200, {}, "Bitte anmelden"
+            if token == good:
+                return 200, {}, "Konto von Alice, IBAN DE44 5001, Guthaben 311 Euro"
+            return 200, {}, "Verfahren nicht erlaubt" if token.endswith(".") else "Unterschrift passt nicht"
+        app = LoopbackApp(handler)
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        self.assert_not_confirmed(self.analyze(app, "/api/account", "jwt", token=good, keep=("jwt_forge",)),
+                                  "jwt_forge")
+
+    def test_the_vulnerable_twin_still_confirms(self):
+        self.assert_confirmed(self.run_case(vulnerable=True), "jwt_forge")
+
+    def test_a_forgery_accepted_where_garbage_gets_a_200_refusal_confirms(self):
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+        good = sign(self.TOKEN)
+
+        def handler(method, path, headers, body):
+            token = headers.get("authorization", "").removeprefix("Bearer ")
+            if token == good or token.endswith("."):   # alg:none is honoured
+                return 200, {}, "Konto von Alice, IBAN DE44 5001, Guthaben 311 Euro"
+            return 200, {}, "Unterschrift passt nicht" if token else "Bitte anmelden"
+        app = LoopbackApp(handler)
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        self.assert_confirmed(self.analyze(app, "/api/account", "jwt", token=good, keep=("jwt_forge",)),
+                              "jwt_forge")
+
+
 class RuleTests(unittest.TestCase):
     def test_refusals(self):
         for body in ('{"success": false}', '{"error": "x", "requestId": "1"}', '{"status": "denied", "id": 4}',
