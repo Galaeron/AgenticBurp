@@ -49,7 +49,8 @@ class ExamineTests(unittest.TestCase):
             self.assertIsNone(examined(lambda h: random.choice(["<p>a</p>", "<p>b</p>"]))[0])
 
     def test_a_refusal_for_the_name_is_no_site(self):
-        self.assertIsNone(examined(lambda h: (403, "no") if h == NAME else "shop")[0])
+        proof, asked = examined(lambda h: (403, "no") if h == NAME else "shop")
+        self.assertEqual((proof, len(asked)), (None, 4))
 
     def test_the_random_name_of_a_short_name_is_below_it(self):
         self.assertTrue(random_host("shop.example").endswith(".shop.example"))
@@ -158,6 +159,7 @@ class TransportRuleTests(unittest.TestCase):
                          (NAME, {"session": True})):
             with self.subTest(host, **kw):
                 self.assertFalse(self.send(host, **kw).executed)
+        self.assertFalse(self.send("x.example", scope=("127.0.0.1", "shop.example"), random_name=True).executed)
         self.assertFalse(self.send("x.agency.gov", scope=("127.0.0.1", "y.agency.gov"), random_name=True).executed)
         self.assertEqual(self.hosts, [])
 

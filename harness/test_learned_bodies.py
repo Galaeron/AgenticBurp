@@ -46,7 +46,8 @@ class LearnTests(unittest.TestCase):
         self.assertEqual((sent, result.accepted, result.complete, result.body), ([{}], True, False, {}))
 
     def test_a_field_about_money_or_rights_ends_it_unfilled(self):
-        for name in ("role", "amount", "password", "recipientEmail", "is_admin", "toAddress", "apiKey", "deleted"):
+        for name in ("role", "amount", "password", "recipientEmail", "is_admin", "toAddress", "apiKey", "deleted",
+                     "userpassword", "emailaddress"):
             with self.subTest(name):
                 result, sent = run(lambda body, name=name: (422, {"errors": {n: ["is required"] for n in ("title", name)}}))
                 self.assertEqual((sent, result.refused, result.complete), ([{}], [name], False))

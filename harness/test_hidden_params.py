@@ -133,6 +133,11 @@ class NothingFoundTests(unittest.TestCase):
         self.assertEqual(why, "refuses every unknown name")
         self.assertLessEqual(len(urls), 5)
 
+    def test_random_names_refused_as_well_end_it_at_once(self):
+        count = itertools.count()
+        why, urls = self.quiet(lambda q: (403, "no") if next(count) >= 8 else "ok")
+        self.assertEqual((why, len(urls)), ("the endpoint began to refuse", 10))
+
     def test_starts_refusing_half_way(self):
         for after in range(1, 40, 3):
             for status in (403, 503):
@@ -144,6 +149,22 @@ class NothingFoundTests(unittest.TestCase):
         for after in range(1, 40):
             count = itertools.count()
             self.quiet(lambda q, count=count, after=after: "<p>new</p>" if next(count) >= after else "<p>old</p>")
+
+    def test_a_part_of_the_name_is_no_evidence_even_when_random_names_show_nothing(self):
+        """The names with one letter changed catch it on their own."""
+        async def none(*_, **__):
+            return set()
+        with mock.patch.object(hidden_params, "any_name_marks", new=none):
+            for shown in (lambda k: k[:3], lambda k: k[-3:], lambda k: k[0]):
+                for _ in range(5):
+                    self.quiet(lambda q, shown=shown: "".join(f"<li>{shown(k)}</li>" for k in q), limit=3000)
+
+    def test_three_failed_proofs_end_the_endpoint(self):
+        async def fails(*_, **__):
+            return None
+        with mock.patch.object(hidden_params, "prove", new=fails):
+            job, why, _ = look(lambda q: "".join(f"<b>{NAMES.index(k) * 7}</b>" for k in q if k in NAMES), limit=3000)
+        self.assertEqual((job.misses, why), (3, "the endpoint changes by itself"))
 
     def test_a_filter_that_refuses_a_word_is_not_a_parameter(self):
         job, _, _ = look(lambda q: (403, "blocked") if "debug" in q else "ok")
@@ -159,6 +180,15 @@ class NothingFoundTests(unittest.TestCase):
             why, urls = self.quiet(lambda q: "ok" + ("<b>x</b>" if "preview" in q else ""), limit=limit)
             self.assertLessEqual(len(urls), limit)
             self.assertIn("limit", why)
+        begun = []
+
+        async def begins(*_, **__):
+            begun.append(True)
+        for limit in range(20, 90):     # a proof begins only when it can be paid for
+            begun.clear()
+            with mock.patch.object(hidden_params, "prove", new=begins):
+                job, why, urls = look(lambda q: "ok" + ("<b>x</b>" if "q" in q else ""), names=["q"], limit=limit)
+            self.assertEqual(bool(begun), limit - 16 >= 24, (limit, len(urls)))
 
     def test_a_stop_ends_the_search_and_keeps_what_was_proved(self):
         first, last = NAMES[0], NAMES[-1]
@@ -194,6 +224,13 @@ class ProofTests(unittest.TestCase):
         for place in range(2 * TESTS):
             self.assertAlmostEqual(sum(o[place] for o in orders) / 3000, 0.5, delta=0.06)
 
+    def test_an_order_with_every_test_together_is_drawn_again(self):
+        together, mixed = [False] * 5 + [True] * TESTS + [False] * 7, [True, False] * TESTS
+        with mock.patch.object(answer_difference, "_rng") as rng:
+            draws = iter([together, mixed])
+            rng.shuffle.side_effect = lambda order: order.__setitem__(slice(None), next(draws))
+            self.assertEqual(shuffled(), mixed)
+
     def test_no_page_that_ignores_the_name_passes(self):
         for page in (lambda t: "ab"[t % 2], lambda t: "ab"[t < 12], lambda t: random.choice("ab"),
                      lambda t: "ab"[t % 3 == 0], lambda t: "b", lambda t: "a"):
@@ -227,6 +264,14 @@ class AnswerTests(unittest.TestCase):
         fact = next(f for f in reference.differences(Answer(200, "<p>the id</p>", HTML, ("id",), ("x1",)))
                     if f[0] == "text")
         self.assertTrue(Answer(200, "<p>the id</p>", HTML, ("zz",), ("y1",)).about_too(("id",)).shows(fact))
+
+    def test_a_repeated_name_and_value_are_no_difference(self):
+        def page(name, value):
+            return Answer(200, f"<p>no filter {name} ({value})</p>", HTML, (name,), (value,))
+        reference = Reference()
+        reference.add(page("bcdfg", "k1"))
+        reference.add(page("qrstv", "k2"))
+        self.assertEqual({f[0] for f in reference.differences(page("limit", "z9"))}, set())
 
     def test_a_short_word_of_the_page_is_not_taken_for_a_longer_name(self):
         """A random one-letter name equals the tag `p` now and then; `draft` stays news."""

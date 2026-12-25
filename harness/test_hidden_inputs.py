@@ -156,12 +156,13 @@ class Loopback(unittest.TestCase):
         self.app = App()
         self.addCleanup(self.app.close)
 
-    def discover(self, state, cfg=None, base=None, scope=("127.0.0.1",), sessions=(), **kw):
+    def discover(self, state, cfg=None, base=None, scope=("127.0.0.1",), sessions=(), feed=None, **kw):
         """One hidden_inputs.discover in a run; (found, report, run)."""
         cfg = cfg or config(enabled=True, bodies=True)
 
         async def go():
             async with RunContext.create(allowed_hosts=list(scope), config=cfg, gate_config=cfg["validators"]) as run:
+                run.route_feed = feed
                 for name, headers in sessions:
                     run.sessions.register(name, name, headers, allowed_origins=[self.app.base])
                 found, report = await hidden_inputs.discover(
@@ -303,11 +304,21 @@ class ParameterTests(Loopback):
         self.assertEqual(asyncio.run(hidden_inputs.discover(state_of(self.app.base), self.app.base, None, None))[0], [])
 
     def test_a_guess_becomes_no_route_and_no_server_error_lead(self):
-        cfg, feed = config(enabled=True), []
-        with patch.object(RunContext, "route_feed", SimpleNamespace(
-                observe_response=lambda **kw: feed.append(kw)), create=True):
-            self.discover(state_of(self.app.base, "GET /report"), cfg)
-        self.assertEqual(feed, [])
+        offered = []
+        feed = SimpleNamespace(observe_response=lambda **kw: offered.append(kw))
+        with patch.object(App, "answer", lambda app, method, path, query, *_: (500, "Traceback") if "limit" in query
+                          else (200, "ok")):
+            _, report, run = self.discover(state_of(self.app.base, "GET /report"), feed=feed)
+        self.assertEqual([p["parameter"] for p in report["parameters"]], ["limit"])
+        self.assertEqual((offered, run.server_errors.findings(), run.server_errors.report()["routes"]), ([], [], []))
+
+    def test_the_found_shape_is_replayed_though_one_was_captured(self):
+        state = state_of(self.app.base, "GET /report?sort=name")
+        found, _, _ = self.discover(state)
+        rc = SimpleNamespace(captured=[])
+        hidden_inputs.apply(state, rc, found)
+        self.assertRegex(state.endpoints["GET /report"].template["query"], r"^sort=name&preview=\w+$")
+        self.assertEqual([c["url"] for c in rc.captured], [found[0].exchange["url"]])
 
 
 class CleanTwinTests(Loopback):
@@ -368,8 +379,10 @@ class BodyTests(Loopback):
         low["validators"]["mutating_ceiling_by_check"] = {"hidden_bodies": 1}
         for cfg, sent in ((config(enabled=True), 0), (off, 0), (low, 1)):
             self.app.log.clear()
-            self.learn("POST /notes", cfg=cfg)
+            _, report, _ = self.learn("POST /notes", "PUT /items/1", cfg=cfg)
             self.assertEqual(len(self.bodies_sent("/notes")), sent)
+            self.assertEqual(self.bodies_sent("/items/1", "PUT"), [])   # one write leaves none for the undo
+            self.assertEqual([e["at"] for e in report["ended"]], ["bodies"] if cfg is off else [])
 
     def test_acts_deletes_and_routes_with_a_body_are_never_asked(self):
         state = state_of(self.app.base, "POST /orders/1/cancel", "POST /pay", "POST /users/delete", "DELETE /notes",
@@ -422,6 +435,10 @@ class VirtualHostTests(Loopback):
         hosts = {h for _, _, h, _ in self.app.log}
         self.assertNotIn("evil.example", hosts)
         self.assertTrue(all(h.startswith("127.0.0.1") or h.endswith(".shop.example") for h in hosts))
+
+    def test_without_its_own_switch_no_other_name_is_sent(self):
+        self.discover(state_of(self.app.base, "GET /"), scope=("127.0.0.1", "staff.shop.example"))
+        self.assertEqual({h for _, _, h, _ in self.app.log}, {self.app.base[7:]})
 
     def test_a_name_from_a_certificate_out_of_scope_is_never_sent(self):
         with patch("harness.run_observations.RunObservations.named_hosts",

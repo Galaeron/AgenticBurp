@@ -79,7 +79,7 @@ def random_like(name: str, taken: Iterable[str] = ()) -> str:
 def near_miss(name: str, turn: int, taken: Iterable[str] = ()) -> str:
     """By turns: two random names, `name` with another first letter, with another last one.
     A page that prints part of any name shows for a near miss what it shows for the name."""
-    if turn % 4 < 2 or len(name) < 3:
+    if turn % 4 < 2 or len(name) < 2:
         return random_like(name, taken)
     for _ in range(20):
         made = (random_like(name[0]) + name[1:] if turn % 4 == 2 else name[:-1] + random_like(name[-1]))
