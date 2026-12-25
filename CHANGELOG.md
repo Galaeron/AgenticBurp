@@ -498,6 +498,10 @@ unless marked *on*.
 - The blocking audit accepts no known vulnerability any more. mitmproxy 12.3.2 allows tornado 6.6.1, which fixes
   the four advisories allowlisted until 2027-01-31. It also moves aioquic to 1.9.3 and pylsqpack to 1.1.3.
   Reinstall with `pip install -r harness/requirements.lock`.
+- FastAPI 0.168.4, Starlette 1.11.2 and pydantic 2.14.4 (with pydantic_core 2.50.5 and the new dependency
+  opentelemetry-api 1.46.2, which exports nothing by itself). The API contract is unchanged.
+- CI: every GitHub Action is pinned to a commit, and `checkout` no longer leaves the Git credential in the
+  workspace (`harness/test_workflow_pins.py`).
 - OPS-2: Gradle 8.7 wrapper with a pinned checksum and a Java 17 toolchain; CI builds with it.
 - OPS-3: `python -m harness.lock_preflight` and a startup warning when installed packages differ
   from `harness/requirements.lock`.
