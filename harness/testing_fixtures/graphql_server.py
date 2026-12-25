@@ -50,7 +50,7 @@ def answer(query: str, types: dict[str, dict[str, Any]], *, library: str = "grap
         root = gql.parse(query).operation(None)
     except gql.GraphQLSyntaxError as exc:
         return {"errors": [{"message": f"Syntax Error: {exc}"}]}
-    if root.type != "query":
+    if root is None or root.type != "query":
         return {"errors": [{"message": "only queries"}]}
     errors: list[dict[str, Any]] = []
 
