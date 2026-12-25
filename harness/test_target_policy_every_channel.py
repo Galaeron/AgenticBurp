@@ -72,11 +72,10 @@ def _broken_policy():
     return patch.object(TargetRequestPolicy, "denial_reason", side_effect=RuntimeError("broken"))
 
 
-@unittest.skipUnless(playwright_available(), "Playwright's Chromium is not installed")
-
 setUpModule, tearDownModule = module_temp_store()
 
 
+@unittest.skipUnless(playwright_available(), "Playwright's Chromium is not installed")
 class BrowserTargetPolicyTests(unittest.TestCase):
     def setUp(self):
         self.origin = _Origin(HOST, _PAGES.get)
