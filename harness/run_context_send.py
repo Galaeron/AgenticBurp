@@ -181,6 +181,36 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
     return call
 
 
+async def _take_send(transport, call: SendCall, method: str, url: str, headers: dict, body):
+    """The last two limits before a hop leaves: None when it may go, else the refusal.
+
+    An unsafe agent run's admission step (unsafe_agent.admission) applies the run's pause,
+    rules, phase, operator answers and own send budget to the request as it leaves, the
+    session's headers included. Then one send of the run's request budget is reserved
+    atomically; a denial does not count as executed."""
+    ctx, session = transport.ctx, call.session
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:
+        refused = await admission.admit(
+            method, url, {**(session.headers if session else {}), **headers}, body,
+            capability=call.capability, identity=call.session_ref or "",
+            cleanup=call.allow_cancelled_cleanup or call.cleanup)
+        if refused is not None:
+            return call.refuse(transport, refused.outcome, url, "not_admitted", refused.reason)
+    # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
+    if (ctx.budget.reserve(1, label=call.capability) if hasattr(ctx.budget, "by_label")
+            else ctx.budget.reserve(1)):
+        return None
+    if admission is not None:
+        admission.give_back()
+    # the run's request ceiling (runs.max_requests) is a guardrail; a share
+    # the run holds back for a later stage is its own scheduling, not one.
+    ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
+    return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
+                       guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "
+                                                  "is spent") if ceiling else None)
+
+
 async def admit_hop(transport, call: SendCall, method: str, url: str, headers: dict, body):
     """Every check one hop passes before it is sent; a SendHop, or the refusal."""
     ctx, capability, session = transport.ctx, call.capability, call.session
@@ -231,28 +261,9 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
                                                  capability=capability)
         if ctx.cancel.cancelled and not cleanup:
             return call.refuse(transport, "cancelled", url, "cancelled")
-    # 2c. an unsafe agent run's admission step: pause, rules, phase, the operator's answer
-    #     and its own send budget, on the request as it leaves (the session's headers too).
-    admission = getattr(ctx, "admission", None)
-    if admission is not None:
-        refused = await admission.admit(
-            method, url, {**(session.headers if session else {}), **headers}, body,
-            capability=capability, identity=call.session_ref or "",
-            cleanup=cleanup or call.cleanup)
-        if refused is not None:
-            return call.refuse(transport, refused.outcome, url, "not_admitted", refused.reason)
-    # 3. Budget -- reserve atomically before sending; a denial does not count as executed.
-    # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
-    if not (ctx.budget.reserve(1, label=capability) if hasattr(ctx.budget, "by_label")
-            else ctx.budget.reserve(1)):
-        # the run's request ceiling (runs.max_requests) is a guardrail; a share
-        # the run holds back for a later stage is its own scheduling, not one.
-        if admission is not None:
-            admission.give_back()
-        ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
-        return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
-                           guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "
-                                                      "is spent") if ceiling else None)
+    # 3. the admission step of an unsafe agent run, then the request budget.
+    if (refused := await _take_send(transport, call, method, url, headers, body)) is not None:
+        return refused
     # 3b. the run's clients pin the CONNECT target (AddressPins): one address
     #     per name per run; scope, gate and credentials keep keying on the name.
     # 4. Credential-forwarding rule: attach the session's auth headers ONLY

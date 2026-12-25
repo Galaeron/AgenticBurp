@@ -21,12 +21,14 @@ from unittest import mock
 
 from harness import server_routes_unsafe_agent as routes
 from harness.test_server_routes_unsafe_agent import _config, _Fixture, _Handler as _Quiet
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.server_app import auth_client
 from harness.unsafe_agent import approvals
 from harness.unsafe_agent.loop import ModelReply
 from harness.unsafe_agent.traffic import TrafficLog, stored_doc
 
 PREFIX = routes.PREFIX
+setUpModule, tearDownModule = module_temp_store()
 
 
 def _answer(self):
@@ -98,7 +100,7 @@ ADVANCE = {"tool": "advance_phase", "args": {}}
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 
 
-class RouteCase(_Fixture):
+class RouteCase(_Fixture, unittest.TestCase):
     config = {**_config(), "validators": {"active_enabled": True, "allow_mutating_replay": True,
                                           "max_mutating_requests_per_finding": 3}}
 
@@ -260,8 +262,8 @@ class ReplayRuleTests(RouteCase):
         self.assertEqual((_Quiet.hits, self.seen), ([], []))
 
 
-class CleanUpTests(unittest.IsolatedAsyncioTestCase):
-    """A check's clean-up follows from its approved write, and only from it."""
+class _StepCase(unittest.IsolatedAsyncioTestCase):
+    """The admission step on its own, with an operator who says yes."""
 
     def admission(self, **over):
         from harness.unsafe_agent.admission import Admission
@@ -271,6 +273,10 @@ class CleanUpTests(unittest.IsolatedAsyncioTestCase):
                             "tool_gate": ToolGate(known=frozenset({"http_send"}),
                                                   approver=lambda t, a: self.asked.append(a) or True),
                             "paused": lambda: self.paused, **over})
+
+
+class CleanUpTests(_StepCase):
+    """A check's clean-up follows from its approved write, and only from it."""
 
     async def test_one_clean_up_for_each_write_even_while_paused(self):
         from harness.unsafe_agent.admission import CHECK, Step, step_scope
@@ -304,11 +310,8 @@ class CleanUpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(step.budgets.sends, 0)
 
 
-class HeldTests(CleanUpTests):
+class HeldTests(_StepCase):
     """The step's own conditions, one at a time."""
-    test_one_clean_up_for_each_write_even_while_paused = None
-    test_control_another_write_is_held_by_the_pause = None
-    test_an_answer_that_comes_after_a_pause_sends_nothing = None
 
     def step(self, kind, **over):
         from harness.unsafe_agent.admission import Step, step_scope

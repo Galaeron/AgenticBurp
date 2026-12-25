@@ -270,6 +270,12 @@ class _IdentityRouter:
                                           reason="browser request budget exhausted")
         return decision
 
+    async def _decide_redirect(self, url: str, method: str, previous: str, resource_type: str,
+                               headers: dict, body) -> BrowserRequestDecision:
+        """_decide_send for the next hop of a subresource; a changed method drops the body."""
+        return await self._decide_send(url, method, resource_type, False, headers,
+                                       body if method == previous else None)
+
     def _blocked(self, reason: str) -> None:
         if self.obs is not None:
             self.obs.blocked_requests.append(reason)
@@ -370,8 +376,7 @@ class _IdentityRouter:
                     return
                 await self._fulfill_navigation_hop(route, request, fulfilled, next_url)
                 return
-            hop = await self._decide_send(next_url, next_method, resource_type, False, headers,
-                                          body if next_method == method else None)
+            hop = await self._decide_redirect(next_url, next_method, method, resource_type, headers, body)
             if is_cancelled(self.cancel) or not hop.allow:
                 log.info("%s: blocked redirect %s -> %s (%s)", self.label, url, next_url,
                          hop.reason)

@@ -533,6 +533,11 @@ class Executor:
             return None
         return judged
 
+    def proof_step(self, lead: leads.Lead) -> Step:
+        """What the proof of `lead` may send: nothing that writes until the operator says yes."""
+        return Step(agent=PROOF_AGENT, tool="http_send", kind=PROOF, lead_id=lead.lead_id,
+                    most_writes=self.write_ceiling(lead))
+
     def write_ceiling(self, lead: leads.Lead) -> int:
         """The most writes the coded checks for `lead` may send: their own ceilings in the
         run's safety gate, summed, within what is left of the send budget."""
@@ -598,9 +603,7 @@ class Executor:
         proven = []
         with tool_runner_sandbox.unsafe_scope() as refusals:
             for lead in self.leads:
-                step = Step(agent=PROOF_AGENT, tool="http_send", kind=PROOF, lead_id=lead.lead_id,
-                            most_writes=self.write_ceiling(lead))
-                with step_scope(step):
+                with step_scope(self.proof_step(lead)):
                     proven.append(await lead_proof.prove(
                         lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
                         fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id,

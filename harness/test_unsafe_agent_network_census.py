@@ -19,10 +19,12 @@ from pathlib import Path
 
 from harness import admitted_socket, browser_driver, transport_burst, wire_raw
 from harness.run_context import RunContext, TypedRequest
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.unsafe_agent.admission import CHECK, Admission, Step, step_scope
 from harness.unsafe_agent.approvals import RuleSet
 from harness.unsafe_agent.gates import ACTIVE, Budgets, PhaseGate, ToolGate
 
+setUpModule, tearDownModule = module_temp_store()
 HARNESS = Path(__file__).resolve().parent
 ADMITTED = "asks the run's admission step itself"
 BEHIND = "is reached only through a function that asks it"
