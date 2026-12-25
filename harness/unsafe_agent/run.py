@@ -334,13 +334,13 @@ async def _drive(run: _AgentRun) -> None:
     run.workspace = {"notebook": executor.notebook.to_dict(),
                      "surface": sorted(executor.surface), "steps": loop.memory.lines()}
     run.paused = executor.paused
-    if run.paused is None:
+    if run.paused is None and not executor.admission.cancelled():
         run.proven = await executor.prove_all(registry=executor.registry, run_context=run.run_context,
                                               run_id=run.run_context.run_id,
                                               unsafe_on=unsafe_mode.switch_on(run.loaded))
         run.paused = executor.paused   # a sandbox refusal during the proofs
     else:
-        run.proven = list(executor.leads)   # nothing is proved against a failed environment
+        run.proven = list(executor.leads)   # a failed environment or a cancelled run proves nothing
 
 
 def _pause_row(run: _AgentRun, where: Path | str | None) -> dict | None:

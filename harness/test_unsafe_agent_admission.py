@@ -304,6 +304,70 @@ class CleanUpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(step.budgets.sends, 0)
 
 
+class HeldTests(CleanUpTests):
+    """The step's own conditions, one at a time."""
+    test_one_clean_up_for_each_write_even_while_paused = None
+    test_control_another_write_is_held_by_the_pause = None
+    test_an_answer_that_comes_after_a_pause_sends_nothing = None
+
+    def step(self, kind, **over):
+        from harness.unsafe_agent.admission import Step, step_scope
+        return step_scope(Step(**{"kind": kind, "tool": "run_check", "most_writes": 5, **over}))
+
+    async def test_a_cancelled_run_sends_nothing_but_its_clean_up(self):
+        step = self.admission(cancelled=lambda: True)
+        self.assertEqual((await step.admit("GET", "http://t/x")).outcome, "cancelled")
+        with self.step("check", writes=1):
+            self.assertIsNone(await step.admit("DELETE", "http://t/x/1", cleanup=True))
+
+    async def test_a_write_that_travels_as_a_read_needs_the_runs_write_gate(self):
+        from harness.safety_gate import SafetyGate
+        for allowed in (False, True):
+            gate = SafetyGate()
+            gate.config = type(gate.config)(active_enabled=True, allow_mutating_replay=allowed,
+                                            allowed_hosts=frozenset({"t"}))
+            step = self.admission(gate=gate)
+            with self.subTest(allowed=allowed), self.step("check"):
+                got = await step.admit("GET", "http://t/x?_method=DELETE")
+                self.assertEqual((got is None, len(self.asked)), (allowed, int(allowed)))
+
+    async def test_a_rule_that_asks_holds_for_a_read(self):
+        from harness.unsafe_agent.gates import ToolGate
+        rules = approvals.RuleSet.from_mapping([{"tool": "http_send", "path_prefix": "/admin",
+                                                 "decision": "confirm"}])
+        step = self.admission(tool_gate=ToolGate(
+            known=frozenset(), rules=rules, approver=lambda t, a: self.asked.append(a) or False))
+        with self.step("check"):
+            self.assertIsNone(await step.admit("GET", "http://t/shop"))
+            self.assertEqual(self.asked, [])
+            self.assertIn("declined", (await step.admit("GET", "http://t/admin")).reason)
+        self.assertIn("needs your own http_send", step.admit_now("GET", "http://t/admin").reason)
+
+    async def test_a_proofs_yes_covers_its_method_and_path_only(self):
+        step = self.admission()
+        with self.step("proof", lead_id="L"):
+            for method, path, asked in (("POST", "/a", 1), ("POST", "/a", 1), ("POST", "/b", 2),
+                                        ("PUT", "/a", 3), ("POST", "/a", 3)):
+                self.assertIsNone(await step.admit(method, "http://t" + path, body=str(len(self.asked))))
+                self.assertEqual(len(self.asked), asked)
+            self.assertIn("5 writing sends", (await step.admit("POST", "http://t/a")).reason)
+
+    async def test_a_no_ends_the_writes_of_a_check(self):
+        step = self.admission()
+        step.tool_gate.approver = lambda t, a: self.asked.append(a) or False
+        with self.step("check"):
+            for n in range(4):
+                self.assertIsNotNone(await step.admit("POST", "http://t/x", body=str(n)))
+            self.assertIsNone(await step.admit("GET", "http://t/x"))    # control: it may read on
+        self.assertEqual(len(self.asked), 1)
+
+    async def test_a_request_outside_any_step_has_nothing_approved(self):
+        step = self.admission()
+        self.assertIsNotNone(await step.admit("POST", "http://t/x"))
+        self.assertIsNone(await step.admit("GET", "http://t/x"))
+        self.assertEqual(self.asked, [])
+
+
 class PromptTests(RouteCase):
     def ask(self, args):
         self.drive([ADVANCE, {"tool": "http_send", "args": args}], answer=False)

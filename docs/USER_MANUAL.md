@@ -276,7 +276,9 @@ once after the park, and a second refusal stands.
 `mode` is `single` (one agent, the default), `wave` or `parallel` (a fixed set of agents, each with one
 hypothesis) or `auto`: an agent may start others for parts of the work, two levels deep, wait for them and
 message them. Whatever the mode, one gate decides every step, and all agents share the run's budgets, its phase
-and your answers. A run needs no capture: without one the agent crawls the target itself.
+and your answers. Every request then passes one admission step just before it leaves, whoever built it (the agent,
+a coded check, a proof, a page in the browser): not paused or cancelled, writes in the active phase only, your
+rules, your answer, one send of the budget. A shell command's requests pass the same rules in its egress proxy. A run needs no capture: without one the agent crawls the target itself.
 
 | Tool | What it does | Held to |
 |---|---|---|
@@ -284,14 +286,17 @@ and your answers. A run needs no capture: without one the agent crawls the targe
 | `crawl` | Reads the target's pages with GET | No redirect off the target or to a page such as `/logout` |
 | `browse` | Opens a page in a browser and lists its requests | A write the page makes is listed, never sent |
 | `fuzz` | One request with a list of values | One send per value; writes ask once, for the whole list |
-| `run_check` | Runs a coded check on one exchange | Stops at the send budget; on a write it asks first |
+| `run_check` | Runs a coded check on one exchange | Stops at the send budget; asks for each write as it is about to send it |
 | `callback_url`, `callback_check` | A URL that records a hit, for blind findings | Needs a listener and `validators.oob_callbacks_enabled` |
 | `adopt_session` | Keeps the session a login returned, under a name | The model never sees its value; your own identities cannot be replaced |
 | `site_map`, `read_exchange`, `note`, `todo`, `coverage`, `load_skill` | Read what is known and keep notes | Send nothing |
 
 A lead still becomes a finding only when the harness reproduces it. Approval rules
 (a file for the command line's `--approvals`) hold for the pages `crawl` and `browse` read and the paths `fuzz` builds, and a path rule
-also covers other spellings of its path (`/%61dmin`, `/a/../admin`).
+also covers other spellings of its path (`/%61dmin`, `/a/../admin`, `/a/..;/admin`, and for a rule that asks or
+denies `/ADMIN`). They hold for coded checks, proof replays and shell commands too. A method override
+(`X-HTTP-Method-Override` and its variants, `_method` in the query or body) counts as the method it asks for: a GET
+that asks for DELETE is a DELETE for the rules, the phase and your approval.
 After a pause and resume, sessions the agent adopted are gone; it has to log in again.
 
 ### Unsafe agent limits
@@ -305,11 +310,32 @@ there is no upper bound. A change made at run time applies to the next run and i
 limits (the start form or body) override them for that run. In the Burp tab, Apply first lists each
 changed limit as `name old -> new` and asks; Cancel sends nothing.
 
+A resumed run keeps what it had spent: its sends and those before the pause never pass `max_sends` together.
+
 In the Burp "Unsafe agent" tab each pending approval shows its kind. **Harness proof replay** (agent
-`harness:proof`) is the harness asking once before a lead's proof replay sends writes: it shows the lead,
-the first write's method and URL, and the most writing sends the replay may make (fewer go out when a
-round does not reproduce). Denied or unanswered, nothing is replayed and the lead stays a lead. Every
-other request is an **Agent tool call**. Both are answered with Approve / Deny, one at a time.
+`harness:proof`) is the harness asking before a lead's proof sends writes: it shows the lead, the requests and
+the most writing sends the proof may make (fewer go out when a round does not reproduce).
+
+- A lead without a coded check is replayed. One question shows every request of the replay; only those go out.
+- A lead with a coded check asks at its first write. The check picks the values it sends, so your yes covers
+  writes to the shown method and path, up to the stated number for the whole lead (the checks'
+  `mutating_ceiling_by_check`). Another method or path asks again.
+
+A proof sends writes in the active phase only. Denied or unanswered, it sends no write and the lead stays a lead.
+Every other request is an **Agent tool call**. Both are answered with Approve / Deny, one at a time.
+
+A question shows all that a yes lets out: the method (the one an override asks for), the whole address with its
+query, headers and body, or the whole shell command. A long body is cut in the middle, with the number of characters
+left out; **Show it whole**, or `GET /unsafe-agent/runs/{run_id}/approvals/{request_id}`, gives all of it.
+Credentials are masked, and the question names what is masked. Line breaks, control characters, direction marks and
+invisible characters are written out (`‹U+202E›`), so a request cannot look like another one.
+
+**Pause** holds every request that has not left, also a write you already approved and a replay between its sends; a
+running shell command is ended. **Cancel** shows `cancelling` until the run's tools and containers are proved ended,
+then `cancelled`. If one could not be ended the run shows `cancel_failed` and names it: end it yourself, it may
+still send. The clean-up of a change that a check had already made still goes out. After an update of the harness,
+build and prove the egress proxy image again (`python tools/egress_proxy_live_proof.py --build`): an older image is
+refused.
 
 ## 4. Performance — why a request can take minutes, and the knob to change it
 
@@ -550,13 +576,14 @@ tab only), and use:
   mode `auto` with their task and report, server limit changes made
   while it ran (the run keeps its own) and leads by tier
   (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
-  Each pending approval is shown in full with its own **Approve** (asks first)
+  Each pending approval is shown in full (what a yes lets out, credentials masked
+  and named, **Show it whole** for a body that was cut) with its own **Approve** (asks first)
   and **Deny**; there is no "approve all", and the server records your token,
   not anything the page sends, as the answering actor. An approval labelled
   **Harness proof replay** (agent `harness:proof`) is not the agent's own call:
-  the harness wants to replay a lead to prove it, and the card shows the lead,
-  the first write's method and URL and the most writing requests the replay may
-  send; denied or unanswered, nothing is replayed and the lead stays a lead.
+  the harness wants to prove a lead, and the card shows the lead, the requests
+  and the most writing requests the proof may send; denied or unanswered, no
+  write is sent and the lead stays a lead.
   **Sandbox bash and browser tools** says whether a run against the acknowledged
   target would get them now and, when off, the first unmet condition (the
   setting `unsafe_agent.shell_tools` is off, no live egress proof record (with
