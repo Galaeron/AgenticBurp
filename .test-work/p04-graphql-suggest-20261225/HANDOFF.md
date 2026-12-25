@@ -1,11 +1,11 @@
 # P04 handoff: GraphQL field names from suggestions
 
-Branch `claude/p04-graphql-suggest`, from `claude/p01-clean-twin` (`77cf4e04`). Code tested at `24afba2`; only this file follows.
+Branch `claude/p04-graphql-suggest`, from `claude/p01-clean-twin` (`77cf4e04`). Built at `24afba2`; the second round follows it.
 
 ## What is there
 - `harness/validators/graphql_suggestions.py` (new): the word lists, the wordings (each library, version and source file
   is named in its docstring), the echo control, the send limit.
-- `harness/validators/graphql_validator.py`: calls it when introspection was refused. Off, results and requests are as before.
+- `harness/validators/graphql_validator.py`: calls it when introspection was refused. Off, the requests are as before.
 - `validators.graphql.suggestions: false`, `max_suggestion_sends: 30` (hard cap 60, in code); stub, comment, USER_MANUAL section 3.
 - Tests: `harness/test_graphql_suggestions.py` (24), fixture `testing_fixtures/graphql_server.py`, and the clean-twin page
   `accounts-query` (safe and vulnerable form), which runs through the orchestrator.
@@ -35,7 +35,23 @@ queries when those are refused together. A POST counts toward the leg's write ce
 - GET answered and the run refused the POST: `not_confirmed` with `partial_coverage` (was `skipped`), only with the switch on.
 - The clean twin's active runs switch the setting on.
 
-## Checks
+## Second round, asked for by the verifier (switch on or off, both paths)
+- `harness/validators/graphql_credentials.py` (new) judges each value. Not a credential: empty, one repeated character,
+  masked wholly or partly, bracketed, a word such as "hidden", the field's own name, or one plain word in every record.
+  The evidence names the field and the rule, never the value.
+- A token or API key counts only in a list with two different ones, and not from a root field about the caller (`me`,
+  `viewer`, `sessions`, `myTokens`). A single object is never shown to be another account's, so it stays an observation.
+  Bare `token`, `apiKey` and `resetToken` follow this rule; passwords, hashes, `secret`, client and OTP secrets and
+  private keys count in any object. A value the request carried (header, address, body, Basic login) never counts.
+- 401, 403, 429, 5xx or a login error as the deciding introspection answer is `inconclusive`, not `not_confirmed`. When GET
+  is denied and POST gives an ordinary refusal, POST decides. A schema-path query held that way is listed as not decided.
+- No request was added. The engagement path has a test with the switch on: one stored finding, class `graphql`, with its proof.
+- 17 breaks in this round (each value rule, the token and own-list rules, carried values, statuses, login errors, binding,
+  and the control and switch again), each caught by a test.
+- Run at the second round's code: the touched modules, the clean twin's flows group, smoke, `ruff`, `mypy`, import rules.
+  The full suite was not repeated; the verifier runs it on the combined tree.
+
+## Checks of the first round
 Linux, Python 3.14.6, the lock file, Playwright 1.63.0, clean worktree at `24afba2`:
 - `python -m harness.suite full`: exit 0, 904 s. Unit 644 modules, 9,991 tests, 10 skipped, 0 failed; native 38 passed;
   evaluation 453 (18 skipped) and 60 passed.
@@ -50,10 +66,12 @@ Linux, Python 3.14.6, the lock file, Playwright 1.63.0, clean worktree at `24afb
   action names, proof kept after an echo, POST method, names as proof, object check.
 
 ## Not tested
-Windows; a live target; the other libraries' real servers (their wordings are fixtures from the sources); an engagement run
-with the switch on. Servers that report only the first unknown field of a query give fewer names.
+Windows; a live target; the other libraries' real servers (their wordings are fixtures from the sources).
+Servers that report only the first unknown field of a query give fewer names.
 
 ## Proposed changelog lines
+- `graphql`: a placeholder, a value the request carried, and a token that may be the caller's own no longer confirm as
+  stored credentials; a denied, throttled or login-refused introspection query ends as not tested.
 - `graphql`: with `validators.graphql.suggestions` (off), a server that refuses introspection is asked for misspelt fields,
   and the names in its "Did you mean" errors feed the credential-field question. Names alone are an observation.
 - Test: clean-twin page `accounts-query`.
