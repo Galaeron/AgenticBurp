@@ -159,6 +159,43 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("was running", self.text("#run-detail"))
         self.assertEqual(self.errors, [])
 
+    def test_new_run_takes_every_kind_of_scope_entry_and_says_why_one_is_refused(self):
+        entries = ["captured.example", "127.0.0.1:3000", "[::1]:8443", "::1", "secure.example:443", "10.0.0.0/8"]
+        self.server.kill()
+        self.server.hosts = entries
+        self.server.start()
+        page = self.page
+
+        def form():
+            page.goto(self.server.base + "/ui")   # a new page: no form of the last case is left
+            page.click("#tabs >> text=New run")
+            page.wait_for_selector("#view-start select")
+            return page.locator("#view-start select").first, page.locator("#view-start input[type=text]").first
+        started = {"captured.example": "https://captured.example/", "127.0.0.1:3000": "http://127.0.0.1:3000/",
+                   "[::1]:8443": "http://[::1]:8443/", "::1": "https://[::1]/", "secure.example:443": "https://secure.example:443/"}
+        for entry, url in started.items():
+            with self.subTest(entry=entry):
+                select, base = form()
+                self.assertIn("10.0.0.0/8", page.inner_text("#view-start .alert"))   # the entry that matches nothing, and why
+                select.select_option(entry)
+                self.assertEqual(base.input_value(), url)
+                page.click("#view-start >> text=Start run")
+                page.wait_for_selector("#run-body")
+                job = page.inner_text("#run-detail h2").split()[-1]
+                self.assertEqual(self.server.call(f"/ui/api/runs/{job}")["base_url"], url)
+                self.server.call(f"/engagement/{url.split('/')[2].rsplit(':', 1)[0] if '::1' not in url else '%5B::1%5D'}"
+                                 f"/investigate/{job}/cancel", {})
+        # Typed without a scheme, the URL is completed; one out of scope is refused with the reason.
+        for typed, why in (("127.0.0.1:3001", "only on port 3000, written out in the URL; the URL's port is 3001"),
+                           ("http://127.0.0.1/", "the URL names no port"), ("https://secure.example/", "only on port 443"),
+                           ("other.example", "host 'other.example' is not in server.allowed_hosts"), ("http://[::1", "is not a URL")):
+            with self.subTest(typed=typed):
+                _, base = form()
+                base.fill(typed)
+                page.click("#view-start >> text=Start run")
+                self.wait_text("#view-start .card:last-child .alert", why)
+        self.assertEqual(self.errors, [])
+
     def test_only_a_reviewed_run_is_drawn_as_a_good_result(self):
         cases = {"good": (REVIEWED, "done", "ok", "complete: 4 exchange(s) reviewed"),
                  "bad": (FAILED, "error", "bad", "did not take place: 4 of 4 exchange(s) got no model review"),

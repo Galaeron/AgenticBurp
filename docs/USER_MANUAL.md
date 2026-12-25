@@ -325,6 +325,12 @@ concurrency:
   max_parallel_agents: 3        # watch `ollama ps` / VRAM under load
 ```
 
+**Retesting a known issue.** `python -m harness.issue_retest --target URL --issue ID` runs the
+issue's validator again on its recorded request. Stored requests hold no credentials, so give
+the live session of the user the issue was found as with `--session-headers FILE` (one
+`Name: value` per line). A field that no session has a value for is named in the answer,
+which is then "could not test", never "fixed".
+
 The Burp extension waits up to 1800 s for one analysis (raised from 600 s so a
 slow serial dispatch does not time out mid-run); change it in the panel's "Analysis
 timeout (s)" field. It sends each analysis as a job (`POST /analyze/jobs`) and polls
@@ -518,7 +524,8 @@ tab only), and use:
   write-ups, the run's findings and result JSON, and the run's own manifest,
   handoff and target change log. The report, SARIF, leads and write-ups cover
   every stored finding on the host, not only that run. There is no HTML report.
-- **New run**: an in-scope host (`server.allowed_hosts`), budget (nodes, steps,
+- **New run**: an entry of `server.allowed_hosts` (a host, `host:port`, or IPv6, in
+  brackets when it has a port) and the base URL it fills in, budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
   that request only), declarations, resume and seed exchanges. Active discovery
   starts **off** here (the API's own default is on). **Operating profile**:

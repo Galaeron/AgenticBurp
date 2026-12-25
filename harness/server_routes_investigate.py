@@ -98,8 +98,12 @@ def _norm_host(raw: str) -> str:
     # Accept either a bare hostname (the route {host} path param) or a
     # full URL (base_url); urlsplit on a bare host with no scheme puts it
     # in .path, not .hostname, so fall back to stripping a port manually.
-    parsed = urlsplit(raw if "//" in raw else f"//{raw}")
-    host = parsed.hostname
+    if "//" not in raw and raw.count(":") > 1 and not raw.startswith("["):
+        raw = f"[{raw}]"   # a bare IPv6 address, as a scope entry spells it
+    try:
+        host = urlsplit(raw if "//" in raw else f"//{raw}").hostname
+    except ValueError:
+        return ""
     if host is None:
         host = raw.split(":", 1)[0].split("/", 1)[0]
     return host.lower()
@@ -142,13 +146,13 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             status_code=400,
             detail=f"route host {host!r} does not match base_url host {target_host!r}")
     allowed_hosts = {(h or "").lower() for h in (srv.orchestrator.allowed_hosts or [])}
-    from harness.scope_lock import host_in_scope, scope_problems
-    if not host_in_scope(req.base_url, allowed_hosts, active_mode=True):
-        problems = "".join(f"; {p}" for p in scope_problems(srv.orchestrator.allowed_hosts))
+    from harness.scope_lock import refusal_reason
+    refused = refusal_reason(req.base_url, allowed_hosts)
+    if refused:
         raise HTTPException(
             status_code=403,
             detail=f"target {req.base_url!r} is not in pre-authorized scope "
-                   f"(server.allowed_hosts); investigate cannot grant new scope{problems}")
+                   f"(server.allowed_hosts); investigate cannot grant new scope: {refused}")
     # Last before the job exists, after the cheap refusals: an unusable traffic
     # marker, or a send path that drops it, is a 409.
     try:
