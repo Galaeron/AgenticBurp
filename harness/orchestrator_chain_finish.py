@@ -536,6 +536,7 @@ class ChainFinishMixin:
             "per_principal": disc._per_principal,
             "spa_views": getattr(disc.rc, "spa_views", None) or [],
             "form_templates": getattr(disc.rc, "form_templates", None),
+            **({"hidden_inputs": disc.hidden_inputs} if disc.hidden_inputs else {}),
             "recrawl": wl._recrawl_report,
             "phase_schedule": disc._queue.report() if disc._queue.active else None,
             "review_overlap": wl._overlap.report() if wl._overlap is not None else None,

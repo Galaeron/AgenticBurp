@@ -82,7 +82,7 @@ from harness.run_context_send import (  # noqa: E402
     SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome,
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
-    _session_expired_message, _take_send,  # noqa: F401
+    _session_expired_message, _take_send, _SEARCH_CAPABILITIES, host_name_refusal,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -457,6 +457,8 @@ class TargetTransport:
             return call
         method, url = (request.method or "GET").upper(), request.url
         headers, body = dict(request.headers or {}), request.body
+        if call.host_name:
+            max_redirects = 0       # the name belongs to this address only
         for _hop in range(max_redirects + 1):
             hop = await admit_hop(self, call, method, url, headers, body)
             if isinstance(hop, ExecutionOutcome):

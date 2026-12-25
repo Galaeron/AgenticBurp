@@ -65,6 +65,14 @@ write. It is active and inert by default: it runs only when
   where the run already saw a POST create, with no DELETE route, gets no override
   POST (inconclusive, with the reason).
 
+## Learning a request body (`hidden_bodies`)
+
+Not a check: `engagement.hidden_inputs.bodies` (off) sends up to 6 writes per route to learn its JSON body from the
+server's error messages ([USER_MANUAL](USER_MANUAL.md) section 3). It starts with `{}`, spends the ceiling
+`mutating_ceiling_by_check.hidden_bodies` (6 by default, the undo included) and stops at the first accepted request.
+An accepted POST stays in place, named in the change log. After a PUT or PATCH the object is read again whatever was
+answered, written back when it differs, and checked; a failure is a `restore_failed` entry.
+
 ## Live trial (in `config.local.yaml`, never `config.yaml`)
 
 ```yaml

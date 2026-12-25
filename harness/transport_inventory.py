@@ -186,6 +186,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                   note="lazy-chunk fetches and one GET probe per bundle-named API candidate, "
                        "all through run_context.target_transport().execute (scope, gate, "
                        "budget, pins); refuses without a run, active_enabled or scope."),
+    TransportSite("hidden_inputs.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
+                  owner="hidden inputs (engagement.hidden_inputs)",
+                  constructs_client=False,
+                  note="every request of the three searches goes through one TargetTransport of "
+                       "the run (_Step.send); hidden_params, learned_bodies and virtual_hosts "
+                       "are handed that send and open nothing."),
     TransportSite("crawler.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="astra-identity (T03/T08)",
                   constructs_client=False,
