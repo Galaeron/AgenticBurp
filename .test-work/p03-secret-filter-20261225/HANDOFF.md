@@ -51,23 +51,51 @@ ids in a URL being masked. They now stay. The table was measured again after tha
 
 ## Trade-offs
 
-- Long random ids that are neither a UUID nor a number are masked: a 24-digit MongoDB id cannot be told from a secret. An
-  agent on a hosted model can compare such ids, not write them out.
+- Long random ids that are neither a UUID, a number nor a record id (next section) are masked. An agent on a hosted model
+  can compare them, not write them out.
 - Not found: secrets under 20 characters, made of words, in the form of a UUID, in compressed data, raw bytes in a
   serialised object, and one wrapped over lines when its first half stands alone on its line.
 - PNG, GIF, JPEG, ZIP and GZIP data in base64 keep their first bytes, which name the type; the rest is masked.
+
+## Second round: record ids, and `[REDACTED-SECRET]`
+
+**Record ids** (`record_ids.py`). MongoDB ids, ULIDs, CUIDs and KSUIDs stay readable by format, with a creation time from
+2009 to 2040, and by place: a whole path segment; a whole query, form or JSON value whose name ends in id, uuid, guid or
+ref; an element of an array under the plural. Never when that name, or the path segment before, speaks of a secret.
+
+Random secrets that now pass, of 4,000 each (`python -m harness.testing_fixtures.secret_sample ids`); the four places
+give the same number:
+
+| Random string | In a record id's place | Anywhere else |
+|---|---|---|
+| 24 hex digits | 965 (24.1 %) | 0 |
+| 27 letters and digits (KSUID) | 453 (11.3 %) | 0 |
+| 25 lower-case letters and digits (CUID) | 35 (0.9 %) | 0 |
+| 26 of base32 (ULID) | 2 (0.05 %) | 0 |
+
+The first round's estimate of 1 in 8 was for a shorter range of years. `authorityId` and the like are still masked by the
+older rule for names that contain "auth".
+
+**`[REDACTED-SECRET]`** is refused, for every model, where a model proposes it: the unsafe agent's sending and shell tools,
+and the iterative agent's name, parameter and value. It is not refused in the shared transport, because the harness's
+own flows send it:
+
+- `issue_retest`: replays the stored, sanitised capture. Run on loopback: the target got `?q=apple&csrf=[REDACTED-SECRET]` and the
+  retest gave a verdict. Refused there, such a retest would end as `could_not_test`. A test now holds this.
+- By reading the code, not run: the create request that `self_ownership` and the access matrix draft from a body with its
+  secret fields replaced, used by the experiments; and a resumed run's journal, which replaces credentials in captures.
 
 ## Deviations
 
 - The checkout was behind its remote branch and lacked the brief and P02; it was fast-forwarded to `ffad865a`.
 - The refusal of requirement 7 is not behind the switch: placeholders exist without it too.
-- `[REDACTED-SECRET]`, which local models see as well, is not refused: the brief speaks of this filter's placeholders.
+- `[REDACTED-SECRET]` is refused only in what a model proposes (section above).
 - A shell command that builds a placeholder at run time is not recognised; the command's text is checked.
 - Playwright 1.63.0, as CI installs it: `requirements.lock` does not contain it.
 
 ## Files
 
-New: `random_strings.py`, `unlabelled_secrets.py`, `masked_values.py`, `testing_fixtures/secret_sample.py`,
+New: `random_strings.py`, `record_ids.py`, `test_record_ids.py`, `unlabelled_secrets.py`, `masked_values.py`, `testing_fixtures/secret_sample.py`,
 `test_unlabelled_secrets.py`, `test_unlabelled_secrets_wire.py`, `test_masked_values.py`. Changed: `cloud_redaction`,
 `model_access`, `ollama_client`, `ollama_client_metrics`, both providers, `llm_provider`, `run_context_send`, `wire_raw`,
 `safety_gate`, `browser_driver_policy`, `browser_driver_router`, `unsafe_agent/executor`, `unsafe_agent/traffic`,
@@ -77,8 +105,9 @@ New: `random_strings.py`, `unlabelled_secrets.py`, `masked_values.py`, `testing_
 
 - Added: a prompt that leaves this machine no longer carries unlabelled secrets: private keys, more issuers' key formats and
   random-looking strings of 20 or more characters are masked (`ollama.mask_unlabelled_secrets`, on). Personal data is
-  still sent.
-- Changed: a request that repeats a masked value (`[REDACTED-...-1]`) is refused instead of sent to the target.
+  still sent. Ids stay readable, MongoDB ids, ULIDs, CUIDs and KSUIDs only where a record id stands.
+- Changed: a request that repeats a masked value (`[REDACTED-...-1]`) is refused instead of sent to the target. A model's
+  proposal that repeats `[REDACTED-SECRET]` is refused too, for local models as well.
 - Fixed: masking a prompt takes time in proportion to its length, whatever the page in it holds.
 
 ## Verification
@@ -99,6 +128,10 @@ this file only).
   redone, and all 54 are caught now. They cover the switch per client, each refusal, each keep-rule, each masking rule,
   local prompts being masked, and the counts.
 
+Second round (base merged up to `877da589`): the full suite was not repeated, as agreed; it runs on the combined commit.
+36 touched modules pass, each in its own process; the static checks pass. 26 further deliberate breaks: 23 caught at once; one
+of the other three showed a gap (`"orderId": "<id> and more"` was kept), now fixed; all 26 are caught.
+
 ## Not tested
 
 A real hosted model, and how masking changes what it finds; Windows; the sandbox container (the shell refusal was
@@ -106,6 +139,5 @@ tested with a stand-in launcher).
 
 ## Questions for the owner
 
-1. MongoDB ids: keep them readable, although about 1 in 8 random 24-digit hex secrets would then pass as one?
-   Recommended: no, until a target needs it.
-2. Refuse `[REDACTED-SECRET]` in requests too? Recommended: yes, as a separate small change for local models as well.
+1. Should `issue_retest` and the drafted creates stop sending `[REDACTED-SECRET]`? Recommended: decide per flow, separately. A
+   retest without its token could say so instead of sending a wrong one.
