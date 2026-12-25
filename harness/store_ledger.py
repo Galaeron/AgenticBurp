@@ -47,6 +47,10 @@ def ledger_row_hash(*, prev_hash: str, seq: int, event_id: str, event_type: str,
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
+_CHAIN_HEAD = ("SELECT c.row_hash FROM ledger_events e JOIN ledger_chain c ON c.event_id = e.event_id "
+               "WHERE e.finding_ref = ? ORDER BY e.rowid DESC LIMIT 1")
+
+
 def persist_ledger_event(event: dict, *, engagement_id: str = "",
                          captured_principal_id: str = "") -> None:
     """Append one harness.evidence_ledger.LedgerEvent.to_dict() to the durable
@@ -84,9 +88,9 @@ def persist_ledger_event(event: dict, *, engagement_id: str = "",
                         (fields["event_id"],)).fetchone():
             conn.rollback()          # a re-persisted event is a no-op, never an overwrite
             return
-        head = conn.execute(
-            "SELECT c.row_hash FROM ledger_chain c JOIN ledger_events e ON e.event_id = c.event_id "
-            "WHERE e.finding_ref = ? ORDER BY c.seq DESC LIMIT 1", (fields["finding_ref"],)).fetchone()
+        # Rows are appended here only, so rowid and `seq` grow together; the finding_ref index is
+        # in rowid order and gives the last event without reading all of the finding's events.
+        head = conn.execute(_CHAIN_HEAD, (fields["finding_ref"],)).fetchone()
         prev_hash = head[0] if head else ""
         seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_chain").fetchone()[0]
         row_hash = ledger_row_hash(prev_hash=prev_hash, seq=seq, **fields)

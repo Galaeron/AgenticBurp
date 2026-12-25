@@ -32,6 +32,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   look for. TOCTOU sends one single write first and needs `max_burst_size` 3 or more.
 - Client trust: the tampered amount is always below the captured one. A price that is refused is not confirmed; one
   that only appears beside the captured amount is a lead, unless the page names it as what is due.
+- Evidence records queued during a scan are written through one database connection instead of one each. On Windows a
+  busy scan queued them faster than they were saved, so its end and the next report waited for minutes.
 - Tests: a clean-twin shop (62 safe look-alike pages, 53 with a vulnerable form) and a model that claims every flaw. No
   safe page may be confirmed or exported as proven; each vulnerable form must be. A new validator needs a page.
 

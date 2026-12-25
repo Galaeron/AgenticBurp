@@ -180,6 +180,9 @@ class NowhereElseTests(_Base):
             files = [p for p in Path(tmp).rglob("*") if p.is_file()]
             self.assertGreaterEqual(len(files), 2)
             written = "\n".join(p.read_text(encoding="utf-8") for p in files)
+            for handle in c.recorder._files.values():
+                handle.close()      # Windows does not delete an open file
+            c.recorder._files.clear()
             for name, text in (("files", written), ("log", captured.getvalue()),
                                ("errors", "\n".join(errors)), ("metrics", json.dumps(c.metrics_snapshot())),
                                ("settings", json.dumps(loaded.data, default=str))):
