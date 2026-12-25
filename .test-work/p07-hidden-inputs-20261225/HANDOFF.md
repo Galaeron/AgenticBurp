@@ -18,10 +18,10 @@ Branch `claude/p07-hidden-inputs`, from `6c4c493a` (the commit that holds the br
   fact must hold for all of the first and none of the second. A page that does not read the name passes at most once in
   2,704,156 tries, whatever its pattern (by chance, by turns, by the clock, after a count).
 - Three failed proofs end an endpoint: at most about once in 900,000 endpoints that change at random.
-- Measured, about 14,000 searches of 195 names on eight such pages: 102 proofs begun, none passed.
+- Measured on the final code: 12,791 searches of 195 names on eight such pages, 111 proofs begun, none passed.
 - Not covered by that bound: a page whose text depends on the *name* without reading it. Four random names sent twice each
-  and names with one letter changed catch shortened, reformatted and remembered names (none passed in 754 searches). A page
-  that picks one of eight texts from a hash of the name still passed in 22 of 2,065 searches.
+  and names with one letter changed catch shortened, reformatted and remembered names (none passed in 779 searches). A page
+  that picks one of eight texts from a hash of the name still passed in 21 of 2,174 searches (1 in 100).
 - Asking twice, as the brief says, passed more than once in 50 tries on a page that flips a coin; a test keeps that number.
 
 ## Requests and writes
@@ -49,7 +49,15 @@ Branch `claude/p07-hidden-inputs`, from `6c4c493a` (the commit that holds the br
 - Two names that work only together are not found (`Search.together` counts such groups; it is not reported).
 
 ## Checks
-Full suite on `e0077aff`: running when this was written; the results follow in the next commit.
+Linux, Python 3.14.6, the lock file, Playwright 1.63.0, clean worktrees:
+- `python -m harness.suite full` on `e0077aff`: exit 1, 961 s; 676 modules, 10,545 tests, 10 skipped, 2 modules failed.
+  `test_runtime_split_facade`: two new names not re-exported by `run_context`, fixed in `d86cd55d`.
+  `test_unsafe_agent_admission` (`test_a_pause_holds_a_replay_between_its_sends`): a race in the test, which answers
+  before it asks for the pause. Repeated under load it fails on the base `6c4c493a` too, 2 of 40; here 0 of 40. Not changed.
+- The same on `d86cd55d`, the final code: running when this was written.
+- `python -m harness.suite smoke`: exit 0, 302 tests. `python -m unittest harness.test_orchestrator_precondition`: 74, OK.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `python -m harness.config_settings_gen --check`: no findings.
+- 74 deliberate breaks, one at a time. 13 survived the first round; a test was added for each, and all are caught now.
 
 ## Not tested
 Windows; a live target; a real certificate over TLS (the reader is tested with a made certificate); HTTP/2 with another
