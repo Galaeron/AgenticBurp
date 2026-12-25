@@ -367,14 +367,12 @@ def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -
 
 def _judge_info_disclosure(obs: InfoDisclosureObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.models import HttpExchange
-    from harness.error_disclosure import scan_exchange
-    from harness.validators.verbose_error_validator import claims_verbose_error_text, judge_scan
-    finding_class = plan.get("finding_class") or ""
-    matches = scan_exchange(HttpExchange(url=plan.get("url") or "", method="GET",
-                                         response_status=obs.response_status,
-                                         response_headers=obs.response_headers,
-                                         response_body=obs.response_body))
-    return _from_result(judge_scan(matches, finding_class, claims_verbose_error_text(finding_class)), can_confirm)
+    from harness.validators.verbose_error_validator import judge_scan
+    exchange = HttpExchange(url=plan.get("url") or "", method="GET",
+                            response_status=obs.response_status,
+                            response_headers=obs.response_headers,
+                            response_body=obs.response_body)
+    return _from_result(judge_scan(exchange, plan.get("finding_class") or ""), can_confirm)
 
 
 def _judge_crypto_transport(obs: CryptoTransportObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:

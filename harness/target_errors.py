@@ -18,7 +18,8 @@ It keeps no request value and no body: parameter names only.
 `findings()` turns the ledger into findings for the engagement state:
 
 - `verbose_error_disclosure`, confirmed by `verbose_error_validator` exactly as a
-  captured exchange's stack trace is: the response is the proof.
+  captured exchange's stack trace is: the response is the proof. A weaker hint (a
+  path, a variable name) stays in the report's `disclosure` names only.
 - `sql_injection` / `nosql_injection` leads, unconfirmed, where a database error
   answered a request that carried suspect input. investigate_engagement hands each
   lead to the deterministic leg for its class (sqlmap, the nosql validator) with
@@ -38,7 +39,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
 from harness import evidence
-from harness.error_disclosure import scan_exchange
+from harness.error_disclosure import scan_exchange, scan_proof
 
 
 # A database engine's error text in a server error. An injection lead, never proof.
@@ -112,8 +113,9 @@ class _Route:
     errors_5xx: int = 0
     capabilities: Counter = field(default_factory=Counter)
     scanned: int = 0
-    patterns: set = field(default_factory=set)
-    severity: str = ""
+    patterns: set = field(default_factory=set)    # every hint and proof name seen
+    proof: set = field(default_factory=set)       # the proof names: what is confirmed
+    severity: str = ""                            # severity and snippet are the proof's
     snippet: str = ""
     signals: dict = field(default_factory=dict)   # signal -> {"count", "snippet", "params"}
 
@@ -184,8 +186,8 @@ class ServerErrorLedger:
         body = (body or "")[: self.max_body_chars]
         if not body:
             return
-        matches = scan_exchange(SimpleNamespace(response_body=body, response_headers={},
-                                                response_status=status))
+        answer = SimpleNamespace(response_body=body, response_headers={}, response_status=status)
+        hints, proof = scan_exchange(answer), scan_proof(answer)
         found = {}
         for name, (_cls, pattern) in SIGNALS.items():
             m = pattern.search(body)
@@ -193,8 +195,9 @@ class ServerErrorLedger:
                 found[name] = _redact(body[max(0, m.start() - 40): m.end() + 120])
         params = suspect_parameters(url, request_body, content_type) if found else []
         with self._lock:
-            for name, sev, snippet in matches:
-                route.patterns.add(name)
+            route.patterns.update(name for name, _, _ in hints + proof)
+            for name, sev, snippet in proof:
+                route.proof.add(name)
                 if _SEV.get(sev, 0) > _SEV.get(route.severity, -1):
                     route.severity = sev
                 if not route.snippet:
@@ -240,11 +243,11 @@ class ServerErrorLedger:
         for (method, origin, template), r in items:
             url = origin + template
             ratio = f"{r.errors_5xx} of {r.responses}"
-            if r.patterns:
+            if r.proof:
                 disclosure = {
                     "vulnerability_class": "verbose_error_disclosure", "method": method,
                     "url": url, "severity": r.severity or "low", "confidence": 0.9,
-                    "summary": (f"Server errors disclose internals ({', '.join(sorted(r.patterns))}); "
+                    "summary": (f"Server errors disclose internals ({', '.join(sorted(r.proof))}); "
                                 f"{ratio} responses to this run's requests were 5xx"),
                     "evidence": r.snippet, "basis": "observed",
                     "confirmation_method": "verbose_error_validator",

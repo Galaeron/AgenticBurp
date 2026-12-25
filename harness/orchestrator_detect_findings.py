@@ -117,8 +117,8 @@ class DetectFindingsMixin(DetectHost):
             reports.append(AgentReport(agent="confidential_info", model="deterministic",
                                        findings=conf_findings))
         # Verbose errors, stack traces and debug pages (Python tracebacks, Java stack
-        # traces, Flask/Django debug pages, leaked environment variables). Confirmed on
-        # detection.
+        # traces, Flask/Django debug pages) are confirmed on detection; weaker hints (a
+        # path, a variable name) are one unconfirmed observation.
         from harness.validators.verbose_error_validator import findings_from_exchange as _ve_findings
         ve_findings = _ve_findings(exchange)
         if ve_findings:
@@ -126,6 +126,7 @@ class DetectFindingsMixin(DetectHost):
                                        findings=ve_findings))
         # Secret disclosure: a string in this response that verifies the signature of the
         # JWT the client presents IS the signing key, a confirmed leak (forge any token).
+        # One that only verifies a token printed in the same page stays unconfirmed.
         from harness import secret_disclosure
         sd_findings = secret_disclosure.findings_from_exchange(exchange)
         if sd_findings:
