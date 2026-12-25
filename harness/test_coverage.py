@@ -78,20 +78,22 @@ class CoverageLedgerTests(unittest.TestCase):
         self.assertEqual(idor["status"], "confirmed")
         self.assertEqual(idor["evidence"]["plan_id"], "p1")
 
-    def test_rejected_validation_run_reads_tested_clean_not_not_tested(self):
+    def test_rejected_validation_run_is_clean_only_with_a_held_control(self):
         exchange = _exchange()
         plan = TestPlan(id="p2", capability="reflection_context_validation",
                          finding_class="xss", category="xss",
                          source_exchange_url=exchange.url, source_exchange_hash="h2")
         store.persist_test_plans(exchange, [plan])
-        store.persist_validation_submission(ValidationSubmission(
-            plan_id="p2", status="rejected", confidence=0.7, confirmed=False,
-            summary="no reflection observed", executor="burp:reflection_context_validation",
-            source_exchange_hash="h2",
-        ))
-        report = store.coverage_report("target.test")
-        xss = next(r for r in report if r["category"] == "xss")
-        self.assertEqual(xss["status"], "tested_clean")
+        for tested, status in (((), "partly_tested"),
+                               (({"status": "rejected", "control_outcome": "control_held"},), "tested_clean")):
+            store.persist_validation_submission(ValidationSubmission(
+                plan_id="p2", status="rejected", confidence=0.7, confirmed=False,
+                summary="no reflection observed", executor="burp:reflection_context_validation",
+                source_exchange_hash="h2",
+            ), tested=tested)
+            report = store.coverage_report("target.test")
+            xss = next(r for r in report if r["category"] == "xss")
+            self.assertEqual(xss["status"], status)
 
     def test_error_validation_run_reads_blocked(self):
         exchange = _exchange()

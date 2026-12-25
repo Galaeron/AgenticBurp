@@ -5,13 +5,14 @@ with Z and came back clean. Two sources only:
 
 - a CONTROLLED_NEGATIVE proof (an executed comparison whose control held) bound
   to a finding of this host: "<class> tested on <METHOD url> with <validator>";
-- a coverage category the store derives as `tested_clean` (store.coverage_report:
-  a validation run that rejected / did not confirm the class).
+- an input the store's coverage ledger holds as clean (store.coverage_report: a
+  validation run that did not confirm the class and whose control held).
 
-An inconclusive, blocked or errored attempt is never listed: it tested nothing
-to a conclusion. A run with zero findings states that as its result, together
-with what was tested clean, so "nothing found" is never confused with "nothing
-reported".
+A result a newer attempt of the same check replaced is not listed, and neither is an
+inconclusive, blocked or errored attempt: it tested nothing to a conclusion. What a
+partly tested category left open is listed apart, in "Not Fully Tested". A report with
+zero findings states that as its result, together with what the latest run did (never
+ran, stopped early, sent nothing) and what was tested clean.
 """
 from __future__ import annotations
 
@@ -31,7 +32,12 @@ def tested_clean_entries(findings: list[dict], proofs_by_case: dict | None = Non
     seen: set[tuple] = set()
     for finding in findings or ():
         case_id = finding.get("case_id") or ""
-        for proof in (proofs_by_case or {}).get(case_id, ()) if case_id else ():
+        if finding.get("confirmed"):
+            continue
+        newest = {p.get("validator") or "": p for p in sorted(
+            (proofs_by_case or {}).get(case_id, ()) if case_id else (),
+            key=lambda p: p.get("created_at") or 0)}
+        for proof in newest.values():
             if proof.get("verdict") != CONTROLLED_NEGATIVE:
                 continue
             target = " ".join(p for p in ((finding.get("method") or "").upper(),
@@ -45,18 +51,59 @@ def tested_clean_entries(findings: list[dict], proofs_by_case: dict | None = Non
                         "basis": "controlled negative", "proven_by": _proven_by(proof),
                         "detail": proof.get("observed_result") or ""})
     for cell in coverage or ():
-        if cell.get("status") != "tested_clean":
+        if cell.get("status") not in ("tested_clean", "partly_tested"):
             continue
         evidence = cell.get("evidence") or {}
-        key = (cell.get("category") or "", "host", "coverage validation run")
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append({"vulnerability_class": key[0], "target": "the host",
-                    "tested_with": f"validation run {evidence.get('validation_run_id', '?')}",
-                    "basis": "coverage cell", "proven_by": "",
-                    "detail": evidence.get("summary") or ""})
+        legs = cell.get("tested") or ([{"target": "the host", "detail": evidence.get("summary"),
+                                        "validation_run_id": evidence.get("validation_run_id", "?")}]
+                                      if cell["status"] == "tested_clean" else [])
+        for leg in legs:
+            target = _leg_target(leg)
+            key = (cell.get("category") or "", target, "coverage validation run")
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"vulnerability_class": key[0], "target": target,
+                        "tested_with": f"validation run {leg.get('validation_run_id', '?')}",
+                        "basis": "coverage cell", "proven_by": "", "detail": leg.get("detail") or ""})
     return sorted(out, key=lambda e: (e["vulnerability_class"], e["target"], e["tested_with"]))
+
+
+def _leg_target(leg: dict) -> str:
+    parts = [leg.get("target") or "the host"]
+    if leg.get("parameter"):
+        parts.append(f"parameter {leg['parameter']}")
+    if leg.get("principal_id"):
+        parts.append(f"as {leg['principal_id']}")
+    return ", ".join(parts)
+
+
+def partly_tested_entries(coverage: list[dict] | None) -> list[dict]:
+    """What the partly tested, blocked and attempted-without-result categories left open:
+    {"vulnerability_class", "status", "target", "why", "detail"} per input."""
+    return [{"vulnerability_class": cell.get("category") or "", "status": cell.get("status"),
+             "target": _leg_target(leg), "why": leg.get("why") or "", "detail": leg.get("detail") or ""}
+            for cell in coverage or () for leg in cell.get("not_tested") or ()]
+
+
+_OPEN_LIST_CAP = 100
+
+
+def render_partly_tested(entries: list[dict]) -> list[str]:
+    """The "Not Fully Tested" section; no lines when nothing was left open."""
+    from harness import issues
+    if not entries:
+        return []
+    lines = ["## Not Fully Tested", "",
+             "_These checks were planned or attempted and do not show that the input is clean._", ""]
+    for entry in entries[:_OPEN_LIST_CAP]:
+        line = f"- **{entry['vulnerability_class']}** on `{entry['target']}`: {entry['why']}"
+        if entry["detail"]:
+            line += f" -- {' '.join(str(entry['detail']).split())[:200]}"
+        lines.append(issues.redact(line))
+    if len(entries) > _OPEN_LIST_CAP:
+        lines.append(f"- ... and {len(entries) - _OPEN_LIST_CAP} more")
+    return [*lines, ""]
 
 
 def _entry_line(entry: dict) -> str:
@@ -69,28 +116,34 @@ def _entry_line(entry: dict) -> str:
     return issues.redact(line)
 
 
-def render_tested_clean(entries: list[dict], *, findings_count: int) -> list[str]:
+def render_tested_clean(entries: list[dict], *, findings_count: int, run_state: str = "") -> list[str]:
     """The report lines: a zero-findings result when there are no findings, then
-    the "Tested Clean" section when anything was tested clean."""
+    the "Tested Clean" section when anything was tested clean. `run_state`
+    (run_handoff.run_state_line) says what the latest run did when it did not finish."""
     lines: list[str] = []
     if findings_count == 0:
-        lines.append("## Result: no findings")
-        lines.append("")
+        lines += ["## Result: no findings", ""]
+        if run_state:
+            lines += [f"**{run_state}** Zero findings here is not a result about the host.", ""]
         if entries:
-            lines.append(f"This run recorded **zero findings**. That is the result: "
-                         f"{len(entries)} class/target pair(s) were tested to a clean conclusion "
-                         f"(listed below).")
+            lines.append(f"{'This report holds' if run_state else 'This run recorded'} **zero findings**. "
+                         + ("" if run_state else "That is the result: ")
+                         + f"{len(entries)} class/target pair(s) were tested to a clean conclusion "
+                         f"(listed below){', in this or an earlier run' if run_state else ''}.")
         else:
-            lines.append("This run recorded **zero findings**, and nothing was tested to a clean "
+            lines.append(f"{'This report holds' if run_state else 'This run recorded'} **zero findings**, "
+                         "and nothing was tested to a clean "
                          "conclusion either: zero findings here shows nothing was proven, not that "
                          "the host is clean.")
         lines.append("")
+    elif run_state:
+        lines += ["## Run Status", "", f"**{run_state}** The findings above are not a full test of the host.", ""]
     if entries:
         lines.append("## Tested Clean")
         lines.append("")
         lines.append("_Each line is a test the harness ran to a clean conclusion: an executed "
-                     "comparison whose control held, or a validation run that did not confirm the "
-                     "class. Inconclusive, blocked and errored attempts are not listed._")
+                     "comparison that did not confirm the class and whose control held. Partial, "
+                     "inconclusive, blocked and errored attempts are not listed._")
         lines.append("")
         lines.extend(_entry_line(entry) for entry in entries)
         lines.append("")

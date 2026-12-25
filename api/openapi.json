@@ -9886,7 +9886,7 @@
     },
     "/ui/api/runs/{job_id}/findings": {
       "get": {
-        "description": "The findings stored for this run's attempts so far (also while it runs), each\nwith the lifecycle_state and proof_status the store gives it and its bound proof's\nassessment (`proof`), their counts, the run's explored leads (by proof tier) and the\nprecise negatives tested clean (report_negatives, as the host's report lists them).",
+        "description": "The findings stored for this run's attempts so far (also while it runs), each\nwith the lifecycle_state and proof_status the store gives it and its bound proof's\nassessment (`proof`), their counts, the run's explored leads (by proof tier) and the\nprecise negatives tested clean and the checks left open (`partly_tested`), both as\nthe host's report lists them (report_negatives).",
         "operationId": "ui_run_findings_ui_api_runs__job_id__findings_get",
         "parameters": [
           {

@@ -358,7 +358,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                               captured_principal: str | None = None,
                               scanner_overlap_appendix: bool = False,
                               tested_clean: list[dict] | None = None, gap_feedback: dict | None = None,
-                              severity_options=None) -> str:
+                              severity_options=None, partly_tested: list[dict] | None = None,
+                              run_state: str = "") -> str:
     """
     Build a submission-ready Markdown report from store.all_host_findings()
     -shaped dicts (or anything with the same keys). Chain hypotheses
@@ -405,6 +406,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     `tested_clean`: the precise negatives (report_negatives.tested_clean_entries).
     When given, a "Tested Clean" section lists them, and a report with zero
     findings states that as its result. None (the default) renders neither.
+    With it, `partly_tested` (report_negatives.partly_tested_entries) lists what was left
+    open and `run_state` (run_handoff.run_state_line) says what an unfinished run did.
     `gap_feedback`: the run's coverage gap feed (report_sections.gap_feedback_lines).
 
     `severity_options` (severity_calibration.Options): the CVSS vector and basis
@@ -424,7 +427,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     lines.extend(rs.unconfirmed_lines(routed.unconfirmed, recon_map, severity_options))
     lines.extend(rs.chain_lines(routed.chains))
     lines.extend(rs.leads_lines(routed.leads_bucket, recon_map, severity_options))
-    lines.extend(rs.closing_lines(routed, tested_clean) + rs.gap_feedback_lines(gap_feedback))
+    lines.extend(rs.closing_lines(routed, tested_clean, partly_tested, run_state)
+                 + rs.gap_feedback_lines(gap_feedback))
 
     # Include metadata/headlines and chain sections in the shared export policy.
     return security.sanitize_text("\n".join(lines))
@@ -785,6 +789,9 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     suppressed_count = len(all_including_suppressed) - len(findings)
     host = store.host_of(url)
     reporting = _reporting(config)
+    from harness import report_negatives, run_handoff
+    coverage = store.coverage_report(host)
+    handoff = _latest_handoff(host, config)
     report = generate_markdown_report(
         host, findings, effort_ledger=effort_ledger, suppressed_count=suppressed_count,
         quarantine_leads=reporting.quarantine_unverified_leads,
@@ -794,11 +801,14 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         engagement_id=engagement_id,
         captured_principal=captured_principal,
         scanner_overlap_appendix=reporting.scanner_overlap_appendix,
-        tested_clean=_tested_clean_for(host, findings),
+        tested_clean=_tested_clean_for(host, findings, coverage),
+        partly_tested=report_negatives.partly_tested_entries(coverage),
+        # A host with findings and no run holds analysed traffic: nothing to add.
+        run_state=run_handoff.run_state_line(handoff) if handoff or not findings else "",
         gap_feedback=_gap_feedback_for(host, config),
         severity_options=severity_calibration.options_from_config(config),
     )
-    from harness import access_matrix, app_map, lead_tiers, run_handoff, traffic_marker
+    from harness import access_matrix, app_map, lead_tiers, traffic_marker
     # Each section is "" unless its report option is on. The UNSAFE MODE banner
     # opens the report when any unsafe-mode run targeted this host ("" otherwise);
     # the explored-leads section follows the findings only when leads were recorded. The
@@ -814,24 +824,30 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
             + evidence_bundle.digest_footer(evidence_bundle.current_evidence_digest()))
 
 
-def _gap_feedback_for(host: str, config: Any) -> dict | None:
-    """The newest run handoff's coverage gap feed for `host`, or None."""
+def _latest_handoff(host: str, config: Any) -> dict | None:
+    """The newest run handoff recorded for `host`, or None."""
     from harness import run_handoff
     try:
-        handoff = run_handoff.latest_for_host(host, run_handoff.output_dir_for(config)).get("handoff")
+        docs = run_handoff.handoffs_for_host(host, run_handoff.output_dir_for(config))
+        return docs[0] if docs else None
     except Exception as exc:  # boundary: logged; the report renders without the section
-        log.warning("gap feedback for the report failed (%s)", type(exc).__name__)
+        log.warning("reading the latest run handoff for the report failed (%s)", type(exc).__name__)
         return None
-    gap_feedback = (handoff or {}).get("coverage_gap_feedback")
+
+
+def _gap_feedback_for(host: str, config: Any) -> dict | None:
+    """The newest run handoff's coverage gap feed for `host`, or None."""
+    gap_feedback = (_latest_handoff(host, config) or {}).get("coverage_gap_feedback")
     return gap_feedback if isinstance(gap_feedback, dict) else None
 
 
-def _tested_clean_for(host: str, findings: list[dict]) -> list[dict]:
+def _tested_clean_for(host: str, findings: list[dict], coverage: list[dict] | None = None) -> list[dict]:
     """The host's precise negatives from its stored proofs and coverage cells."""
     from harness import report_negatives, store
     cases = {f.get("case_id") for f in findings if f.get("case_id")}
     return report_negatives.tested_clean_entries(
-        findings, {case: store.proofs_for_case(case) for case in cases}, store.coverage_report(host))
+        findings, {case: store.proofs_for_case(case) for case in cases},
+        store.coverage_report(host) if coverage is None else coverage)
 
 
 def unsafe_mode_banner(host: str, config: Any = None) -> str:

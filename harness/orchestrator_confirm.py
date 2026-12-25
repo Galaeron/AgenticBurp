@@ -16,16 +16,17 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from harness import access_control_gate, confirmation_gate, evidence, scope_discovery, store
+from harness.coverage_status import leg_of
 from harness.execution_registry import ExecutionRegistry
 from harness.models import (
     AgentReport,
-    Finding,
     HttpExchange,
     ValidationReport,
     ValidationSubmission,
 )
 from harness.orchestrator_helpers import (
     _CROSS_IDENTITY_REJECT_CAP,
+    _split_off_finding,
     bounded_gather,
     log,
     per_run_gate_config,
@@ -34,7 +35,6 @@ from harness.validators.base import (
     ValidationResult,
     answers_for_own_class,
     capped_severity,
-    is_observation,
     mechanism_class_of,
     observed_result_of,
     proof_artifact_kwargs,
@@ -191,8 +191,9 @@ def _bound_result(result, finding, validator, routed, exchange, out: _ConfirmOut
     return result
 
 
-async def _persist_plan_submission(exchange, result, plan) -> None:
-    """Persist the validator's plan and record the result against it."""
+async def _persist_plan_submission(exchange, result, plan, finding) -> None:
+    """Persist the validator's plan and record the result against it, with the input it
+    tested and what its control said."""
     if plan is not None and not await asyncio.to_thread(
             store.persist_test_plans, exchange, [plan]):
         # The plan id is already stored for another capture of this
@@ -219,7 +220,10 @@ async def _persist_plan_submission(exchange, result, plan) -> None:
         executor=f"{plan.execution_plane}:{plan.capability}",
         source_exchange_hash=plan.source_exchange_hash,
     )
-    ok, reason = await asyncio.to_thread(store.persist_validation_submission, submission)
+    tested = [leg_of(result, method=getattr(exchange, "method", ""), parameter=getattr(finding, "parameter_name", ""),
+                     location=getattr(finding, "parameter_location", ""),
+                     principal_id=getattr(finding, "principal_id", ""))]
+    ok, reason = await asyncio.to_thread(store.persist_validation_submission, submission, tested=tested)
     if not ok:
         log.warning(
             "failed to persist local-tool validation result for plan %s: %s",
@@ -274,23 +278,6 @@ def _publish_step(specialty: str, step, run_id: str) -> None:
         level="warn" if step.blocked else "info",
         detail={"n": step.n, "status": step.response_status},
         run_id=run_id)
-
-
-def _split_off_finding(proved, source: Finding, proved_class: str) -> Finding:
-    """The finding of `proved_class` a validator proved while testing `source`."""
-    return Finding(
-        vulnerability_class=proved_class,
-        confidence=min(1.0, max(proved.confidence, 0.0)),
-        severity=capped_severity(
-            ("info" if is_observation(proved) else proved.severity or source.severity or "medium"),
-            getattr(proved, "severity_cap", "")),
-        summary=proved.summary or f"{proved.validator} confirmed {proved_class}",
-        evidence=proved.evidence or "",
-        suggested_test=(f"Proved by {proved.validator} while testing a "
-                        f"{source.vulnerability_class!r} finding on this request"),
-        basis="derived",
-        principal_id=source.principal_id,
-        request_template_id=source.request_template_id)
 
 
 class ConfirmMixin:
@@ -1035,6 +1022,9 @@ class ConfirmMixin:
         finding, validator, case, routed = meta
         if isinstance(result, Exception):
             await self._confirm_step_errored(call, exchange, result, finding, validator, case, out)
+            await _persist_plan_submission(exchange, ValidationResult(
+                getattr(validator, "name", "validator"), "error", finding.vulnerability_class,
+                summary=out.output[-1].summary), plan, finding)
             return
         result = _bound_result(result, finding, validator, routed, exchange, out)
         out.output.append(ValidationReport(
@@ -1074,7 +1064,7 @@ class ConfirmMixin:
                 f"\n\nAgent suggestion: {_previous}"
                 if _previous and result.manual_verification not in _previous else "")
         await self._confirm_step_proof(call, exchange, result, finding, validator, case, routed, out)
-        await _persist_plan_submission(exchange, result, plan)
+        await _persist_plan_submission(exchange, result, plan, finding)
 
     async def _confirm_step_errored(self, call: _ConfirmCall, exchange, result, finding,
                                     validator, case, out: _ConfirmOutput) -> None:

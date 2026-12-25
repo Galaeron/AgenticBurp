@@ -66,7 +66,7 @@ from harness.store_writer import (
 )
 from harness.store_migrations import (
     StoreSchemaTooNew, _VERSION_TABLE, _run_script, _m1_baseline, _ENGAGEMENT_PARTS_SCHEMA,
-    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _m5_finding_severity, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
+    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _m5_finding_severity, _m6_validation_run_legs, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
     expected_tables, schema_version, _refuse_newer, _missing_tables, migrate,
 )
 from harness.store_layout import (

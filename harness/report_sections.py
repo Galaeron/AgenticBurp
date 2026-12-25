@@ -290,17 +290,20 @@ def leads_lines(leads_bucket: list[ReportFinding], recon_map: dict,
         "as real findings._", leads_bucket, recon_map, severity_options)
 
 
-def closing_lines(routed: RoutedFindings, tested_clean: list[dict] | None) -> list[str]:
-    """The empty-report line, the Tested Clean section and the scanner appendix."""
+def closing_lines(routed: RoutedFindings, tested_clean: list[dict] | None,
+                  partly_tested: list[dict] | None = None, run_state: str = "") -> list[str]:
+    """The empty-report line, what the latest run did, the Tested Clean and Not Fully
+    Tested sections and the scanner appendix."""
     r = routed
     lines: list[str] = []
     if not r.individual and not r.chains and not r.leads_bucket and not r.appendix:
         lines.append("_No findings recorded for this host._")
         lines.append("")
     if tested_clean is not None:
-        from harness.report_negatives import render_tested_clean
+        from harness.report_negatives import render_partly_tested, render_tested_clean
         lines.extend(render_tested_clean(tested_clean, findings_count=len(r.individual) + len(r.chains)
-                                         + len(r.leads_bucket) + len(r.appendix)))
+                                         + len(r.leads_bucket) + len(r.appendix), run_state=run_state))
+        lines.extend(render_partly_tested(partly_tested or []))
     if r.appendix:
         lines.extend(rg._render_scanner_appendix(r.appendix))
     return lines
