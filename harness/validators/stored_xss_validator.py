@@ -654,7 +654,8 @@ class StoredXssValidator(Validator):
         fields = self._form_fields(form)
         if not fields:
             return self._no_harmless_field()
-        candidate, rejected = None, []
+        candidate = None
+        rejected: list[str] = []
         a, b, expected = _challenge()
         try:
             for name in fields[:_MAX_FIELD_PLANTS]:
