@@ -414,8 +414,40 @@ not a guarantee that no secret or personal datum reaches the model.
 | `known-values` | withheld | Opaque values a caller passes explicitly for one call. There is no global registry of secrets. |
 | `pii` | **sent** | Names, e-mail addresses, phone numbers, postal addresses, dates of birth, card numbers and government ID numbers, unless they sit in a field with a secret name. There is no PII detector. |
 | `unlisted-names` | **sent** | A secret under a name that is not on the list (for example a `jwt` field). |
-| `unlabelled-values` | **sent** | A secret in prose or in a field with an ordinary name. Nothing is detected by pattern or entropy. |
+| `unlabelled-values` | **sent** | A secret in prose or in a field with an ordinary name. This redaction detects nothing by pattern or entropy; a prompt that leaves this machine is masked further, see below. |
 | `injection-payloads` | **sent** | A payload in a non-secret field (a `<script>` in a search box). It is kept on purpose: the detectors need it. |
+
+**A prompt that leaves this machine is masked once more** (`harness/cloud_redaction.py`), for every
+role. A prompt to a model on this machine or on an `ollama.own_hosts` server is not. Each distinct value becomes a
+numbered placeholder (`[REDACTED-RANDOM-1]`), so the model still sees that a value repeats.
+
+| Masked off this machine | Setting |
+|---|---|
+| Cookies, credential headers, bearer tokens, JWTs, a few API-key formats, the run's session and identity values | always |
+| PEM private keys and the published key formats of more issuers | `ollama.mask_unlabelled_secrets` (on) |
+| Random-looking strings of 20 or more characters, wherever they stand: values, headers, paths, prose, HTML, scripts; also percent-encoded or split by one line break | `ollama.mask_unlabelled_secrets` (on) |
+
+The second setting keeps what the agents reason with:
+
+| Kept | Example |
+|---|---|
+| UUIDs, and numbers that fit in 64 bits | `/orders/3f2504e0-4f89-41d3-9a0c-0305e82c3301` |
+| Advisory ids | `GHSA-jfh8-c2jp-5v3q` |
+| A content hash in the name of a script, style, font or image | `main.9f86d081884c7d659a2f.js` |
+| An ETag's value, and a digest that names itself | `ETag: "9f86d081..."`, `sha384-...`, `sha256:...` |
+| Class, bundle and identifier names | `css-1q2w3e4`, `Button_root__3xKz9` |
+| Base64 or hex that decodes to text, and serialised Java, PHP, Python and .NET objects | kept with their structure; only a secret inside is replaced, at the same length in a serialised object |
+| The harness's own payload markers, finding ids and exchange references | `harness_authz_...` |
+
+It is a filter with known gaps, not a guarantee, and **no privacy filter: names, e-mail addresses, card numbers and
+other personal data are still sent**. Also sent: secrets shorter than 20 characters or made of words
+(`correct-horse-battery`), a secret in the form of a UUID, and one in compressed data. Masked although harmless: other long
+random ids, such as a 24-digit MongoDB id, which the model can then tell apart but not write out. On this
+repository's own text fewer than 1 token in 1,000 was masked wrongly.
+
+A model may repeat a placeholder in a payload, a path or a header it proposes. Such a request is **not sent**: it
+is refused as blocked, before it uses budget, and the unsafe agent is told to replay the stored exchange, which
+holds the real value.
 
 The deterministic `POST /scan/confidential` is a separate scan that reports
 secrets and PII in captured traffic; it does not redact anything.
@@ -432,9 +464,8 @@ secrets and PII in captured traffic; it does not redact anything.
   manifest record the state under `model_egress`. That flag covers every role that uses
   `ollama.base_url`; a coordinator you route to another provider with a `provider:` key gets
   the same redacted prompts and is its own egress decision. Every prompt that leaves this
-  machine also has its cookies, credential headers, bearer tokens,
-  JWTs, API-key-shaped strings and the run's session and identity secrets replaced by
-  numbered placeholders (`harness/cloud_redaction.py`); the run manifest and
+  machine is masked further, as described above; the number of masked values per kind is in the
+  run's model metrics (`cloud_redacted_by_kind`), the values never are. The run manifest and
   `/health/details` record it as `cloud_redaction: true`. Many testing
   contracts forbid off-host egress, so confirm before enabling either.
 - **Third-party lookups.** Passive analysis also looks up component names at

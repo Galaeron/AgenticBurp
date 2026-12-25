@@ -10,6 +10,7 @@ cloud_redaction masks by name and by the run's own values; `mask` adds what neit
 What stays readable, because the agents reason with it (`_kept`, `_readable`):
 
 - UUIDs, and numbers that fit in 64 bits:                /orders/3f2504e0-4f89-41d3-9a0c-0305e82c3301
+- advisory ids:                                          GHSA-jfh8-c2jp-5v3q
 - a hash in the name of a script, style, font or image:  main.9f86d081884c7d659a2f.js
 - an ETag's value, and a digest that says so:            ETag: "9f86d0...", sha384-oqVuAf...
 - class, bundle and identifier names: they are words, or their random part is short:  css-1q2w3e4
@@ -78,6 +79,7 @@ _CODED = re.compile(r"%(?:25)*+([0-9A-Fa-f]{2})|\\++(?:/|u00([0-9A-Fa-f]{2}))")
 _WRAPPED = re.compile(r"(?<![A-Za-z0-9+/_\\\n-])([A-Za-z0-9+/_-]{2,}+)"
                       r"((?:\r?\n|(?:\\++r)?+\\++n)[ \t]{0,16})([A-Za-z0-9+/_-]{2,}+)")
 _UUID = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![0-9a-fA-F])")
+_ADVISORY = re.compile(r"(?<![A-Za-z0-9])GHSA(?:-[2-9cfghjmpqrvwx]{4}){3}(?![A-Za-z0-9])")
 # A digest that names itself ("sha384-..."): in one string with its value.
 _NAMED_DIGEST = re.compile(r"(?i)(?<![a-z0-9])sha-?(?:1|256|384|512)-[a-z0-9+/_-]{20,88}")
 _ONE_CASE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9a-z]{20,}+|[0-9A-Z]{20,}+)(?![A-Za-z0-9])")
@@ -264,6 +266,7 @@ class _Masker:
         if plain.count("-") >= 4:
             plain = _UUID.sub(lambda m: " " * 36, plain)
         if "-" in plain:
+            plain = _ADVISORY.sub(lambda m: " " * len(m[0]), plain)
             plain = _NAMED_DIGEST.sub(lambda m: " " * len(m[0]), plain)
         for word in _WORD.finditer(plain):
             steps = [word.span()]

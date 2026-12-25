@@ -111,6 +111,11 @@ class KeptTests(unittest.TestCase):
             with self.subTest(text=masked):
                 self.assertIn("[REDACTED-RANDOM-1]", clean(masked))
 
+    def test_advisory_ids(self):
+        link = "https://github.com/advisories/GHSA-jfh8-c2jp-5v3q"
+        self.assertEqual(clean(link), link)
+        self.assertNotEqual(clean(link + secret()), link + secret())
+
     def test_numbers_are_ids_while_they_fit_in_64_bits(self):
         for number in ("18446744073709551615", "9007199254740993", "4111111111111111"):
             self.assertEqual(clean(f'"id": {number}'), f'"id": {number}')
