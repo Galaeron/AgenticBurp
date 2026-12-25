@@ -19,7 +19,7 @@ Branch `claude/r2c-report-truth`, from `claude/r2b-false-clean` at `44a35cec`. N
    for a class with several flaws needs a row in `_PROOFS`.
 6. **Fast path.** CORS needs `Access-Control-Allow-Origin` in the response; XML needs an XML body or response.
 7. **Secrets.** `security.withheld_value` keeps null and "" and marks stand-ins. `harness/placeholder_values.py` holds
-   `is_placeholder`, copied unchanged from the GraphQL branch: when the branches meet, let
+   `is_placeholder`, copied unchanged from the GraphQL branch: models see the ordinary marker for both. When the branches meet, let
    `validators/graphql_credentials.py` import it from there.
 8. **Wipe.** `store.wipe_engagement(host, run_ids)` plus `harness/host_wipe.py`.
 9. **Models.** `security.is_secret_header_name`; multipart parts by field name. `SECRET_HEADER_NAMES` is unchanged,
@@ -54,6 +54,13 @@ stored before it have no recorded control and read as `partly_tested`. The excha
   and lists what it removed and kept.
 - Models: more token headers and multipart passwords are withheld.
 - The store moves to schema version 6: back it up before upgrading.
+
+## Verification
+Python 3.14.6 with `harness/requirements.lock`, Playwright 1.63.0, Linux, a clean worktree of `3333bff3`:
+`python -m harness.suite full` exits 1: 659 modules, 10168 tests, 10 skipped, 2 modules failed; pytest 38 passed.
+The two: `test_clean_twin_flows` (voucher, known) and `test_write_integrity_update`
+(`test_checked_put_stays_not_confirmed_through_the_caller`), which fails the same way at `44a35cec`.
+`ruff`, `mypy`, the import rules and the API contract check pass. 63 deliberate breaks, one at a time: each failed a test.
 
 ## Not tested
 A live target, a real model, the Burp jar, Windows.
