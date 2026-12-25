@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -21,11 +22,22 @@ from harness import (cache, evidence_ledger, global_throttle, identity_headers, 
 from harness.access_shown import access_shown, agrees_with_pair, refusal
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
+from harness.run_context import RunContext
 from harness.test_cross_identity_ownership_gate import HOST, _CannedModel, _config
 from harness.testing_fixtures.noisy_denials import NoisyDenials, sign
 
 # Wordings no refusal list knows: the control reads must decide, not the vocabulary.
 _WORDINGS = ("You are not allowed to see this", "Nur fuer Berechtigte bestimmt")
+
+
+def captured(exchanges):
+    """Every run opened inside has `exchanges` as its captured traffic."""
+    real = RunContext.__init__
+
+    def init(run, *a, **kw):
+        real(run, *a, **kw)
+        run.experiment_context = {"captured": exchanges}
+    return patch.object(RunContext, "__init__", init)
 
 
 class _CallerCase(unittest.TestCase):
@@ -138,7 +150,6 @@ class ObjectAccessTests(_CallerCase):
                                       "cross_identity")
 
     def test_without_the_absent_object_control_nothing_confirms(self):
-        from unittest.mock import patch
         from harness.validators.cross_identity_validator import CrossIdentityValidator
 
         async def unanswered(self, exchange, ident, attempt, granted, tally):
@@ -238,16 +249,9 @@ class AccountTests(_CallerCase):
     BODY = '{"username": "alice", "password": "Str0ng-Pw-7731"}'
 
     def run_case(self, path, cls, app, login=True):
-        from unittest.mock import patch
-        from harness.run_context import RunContext
-        real = RunContext.__init__
-
-        def with_login(run, *a, **kw):   # the run has seen this application's login
-            real(run, *a, **kw)
-            run.experiment_context = {"captured": [
-                {"url": app.base + "/login", "method": "POST", "request_body": self.BODY,
-                 "request_headers": {"Content-Type": "application/json"}}] if login else []}
-        with patch.object(RunContext, "__init__", with_login):
+        seen = [{"url": app.base + "/login", "method": "POST", "request_body": self.BODY,
+                 "request_headers": {"Content-Type": "application/json"}}]
+        with captured(seen if login else []):   # the run has seen this application's login
             return self.analyze(app, path, cls, token="", keep=("auth_sequence",), method="POST",
                                 body=self.BODY, settings=self.MUTATING)
 
@@ -293,6 +297,34 @@ class AccountTests(_CallerCase):
                     resp = self.run_case("/register", "weak_password", app, login=login)
                     (self.assert_confirmed if accepts and login else self.assert_not_confirmed)(
                         resp, "auth_sequence")
+
+
+
+class OAuthPkceTests(_CallerCase):
+    PATH = ("/authorize?response_type=code&client_id=web&state=abcdefgh1234&redirect_uri="
+            "https%3A%2F%2Fshop.test%2Fcb")
+
+    def run_case(self, exchanges):
+        app = self.app()
+        seen = [{"url": app.base + "/token", "method": "POST", "response_status": 200,
+                 "response_body": '{"access_token": "x"}', "request_headers": {}, **e} for e in exchanges]
+        with captured(seen):
+            return self.analyze(app, self.PATH, "oauth", token="", keep=("oauth",))
+
+    CODE = "grant_type=authorization_code&code=1&client_id=web"
+
+    def test_missing_pkce_alone_is_an_observation(self):
+        cases = {"nothing captured": [], "client secret": [{"request_body": self.CODE + "&client_secret=s"}],
+                 "basic": [{"request_body": self.CODE, "request_headers": {"Authorization": "Basic d2ViOnM="}}],
+                 "another client": [{"request_body": self.CODE.replace("web", "other")}],
+                 "refused exchange": [{"request_body": self.CODE, "response_status": 401}]}
+        for label, exchanges in cases.items():
+            with self.subTest(label):
+                said = self.assert_not_confirmed(self.run_case(exchanges), "oauth_validator")
+                self.assertIn("PKCE", said[0][2])
+
+    def test_missing_pkce_on_a_public_client_confirms(self):
+        self.assert_confirmed(self.run_case([{"request_body": self.CODE}]), "oauth_validator")
 
 
 class RuleTests(unittest.TestCase):

@@ -59,13 +59,14 @@ class OAuthTestResult:
     checked: bool = True  # False when the check didn't apply to this exchange at all
     failure: str = ""
     refused: bool = False
+    observation: bool = False   # seen, but no proof of a defect
 
     def to_dict(self) -> dict:
         return {
             "test": self.test_name, "passed": self.passed, "severity": self.severity,
             "detail": self.detail, "evidence": self.evidence,
             "vulnerable": self.vulnerable, "checked": self.checked,
-            "failure": self.failure, "refused": self.refused,
+            "failure": self.failure, "refused": self.refused, "observation": self.observation,
         }
 
 
@@ -201,6 +202,49 @@ def oauth_evidence(tests: list[OAuthTestResult]) -> str:
     return " | ".join(f"{t.test_name}: {t.detail} ({t.severity})" for t in vulnerable)
 
 
+def public_client_shown(url: str, captured) -> str:
+    """Why the authorization request's client is public, or "": a captured, answered
+    token exchange of the same client_id that authenticated it in no way (no secret, no
+    assertion, no Authorization header). Absent that, the client may be confidential."""
+    client_id = parse_qs(urlparse(url).query).get("client_id", [None])[0]
+    shown = ""
+    for item in list(captured or ())[:500]:
+        def get(name, _item=item):
+            return _item.get(name) if isinstance(_item, dict) else getattr(_item, name, None)
+        body = str(get("request_body") or "")
+        if "authorization_code" not in body or str(get("method") or "").upper() != "POST":
+            continue
+        fields = {k: v[0] for k, v in parse_qs(body).items()}
+        if body.lstrip().startswith("{"):
+            import json
+            try:
+                fields = json.loads(body)
+            except ValueError:
+                continue
+        if not client_id or fields.get("grant_type") != "authorization_code" or fields.get("client_id") != client_id:
+            continue
+        if (fields.get("client_secret") or fields.get("client_assertion")
+                or any(str(k).lower() in ("authorization", "cookie") for k in (get("request_headers") or {}))):
+            return ""
+        if (200 <= int(get("response_status") or 0) < 300
+                and "access_token" in str(get("response_body") or "") and not fields.get("code_verifier")):
+            parts = urlparse(str(get("url") or ""))
+            shown = f"the token exchange at {parts.netloc}{parts.path} answered it without any client authentication"
+    return shown
+
+
+def _as_observations(tests: list[OAuthTestResult], public: str) -> list[OAuthTestResult]:
+    """This leg's reading of the shared passive checks: a missing PKCE is a gap only
+    for a client shown to be public, otherwise an observation."""
+    for t in tests:
+        if t.vulnerable and t.test_name == "PKCE" and not public:
+            t.vulnerable = False
+            t.observation = True
+        elif t.vulnerable and t.test_name == "PKCE":
+            t.detail = f"No code_challenge on an authorization_code request of a public client: {public}"
+    return tests
+
+
 class OAuthValidator(Validator):
     """
     Validator for OAuth 2.0 / OIDC authorization flow issues.
@@ -276,12 +320,26 @@ class OAuthValidator(Validator):
         try:
             tests.append(check_state_param(exchange.url))
             tests.append(check_pkce(exchange.url))
+            context = getattr(self.run_context, "experiment_context", None)
+            _as_observations(tests, public_client_shown(
+                exchange.url, context.get("captured") if isinstance(context, dict) else None))
             tests.append(check_token_exposure(exchange.url))
             tests.append(await self._check_redirect_uri_validation(exchange))
 
             checked = [t for t in tests if t.checked]
             vulnerable = any(t.vulnerable for t in checked)
             failed = [t for t in tests if t.failure]
+            observed = [t for t in checked if t.observation]
+            if observed and not vulnerable:
+                notes = " | ".join(f"{t.test_name}: {t.detail}" for t in observed)
+                return ValidationResult(
+                    validator=self.get_name(), status="inconclusive" if failed else "not_confirmed",
+                    finding_class=finding.vulnerability_class, confidence=0.3,
+                    summary=f"OBSERVATION (not confirmed): {notes}",
+                    evidence=notes, control_outcome="inconclusive",
+                    manual_verification="Check whether the client is public (it exchanges the code without a "
+                                        "secret) and whether PKCE or an OIDC nonce binds the flow.",
+                    raw_output=self._build_raw_output(tests))
             if failed and not vulnerable:
                 sends = SendFailures(
                     attempted=len([t for t in tests if t.failure or t.test_name == "Redirect URI Validation"]),
