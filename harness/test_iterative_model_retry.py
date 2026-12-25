@@ -182,7 +182,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
     def client(**kwargs) -> OllamaClient:
         # Built before any breaker read, so the shared breaker gets the client's
         # own config (its excluded exceptions), as in production.
-        client = OllamaClient("http://fake-ollama:11434", **kwargs)
+        client = OllamaClient("http://fake-ollama.localhost:11434", **kwargs)
         client.rate_limiter = _OpenGate()
         client.audit_logger = Mock()
         return client

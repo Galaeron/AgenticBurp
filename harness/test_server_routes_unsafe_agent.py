@@ -306,7 +306,7 @@ class FlowTests(_Fixture):
             self.assertEqual(view["budgets"]["sends"][1], 20)
             self.assertEqual(_Handler.hits, ["GET /item?id=1"])
             pending = client.get(f"{PREFIX}/{run_id}/approvals").json()["pending"]
-            self.assertEqual(pending[0]["summary"], "http_send POST /item")
+            self.assertEqual(pending[0]["summary"], "http_send POST /item?id=1")
             self.assertEqual(client.post(f"{PREFIX}/{run_id}/approvals/{pending[0]['request_id']}",
                                          json={"approved": True, "actor": "mallory"}).status_code, 422)
             r = client.post(f"{PREFIX}/{run_id}/approvals/{pending[0]['request_id']}",

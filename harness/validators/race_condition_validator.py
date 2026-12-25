@@ -39,10 +39,11 @@ read twice before the burst (fields that differ between the two reads are
 volatile and dropped), once after it, and once after ONE sequential repeat of
 the request (kept inside the gate's burst allowance). The burst confirms when
 that object recorded the effect 2..N times (a counter moved, an array grew,
-ideally by a duplicate entry) and the sequential repeat was then refused or
-changed nothing: the operation is limited to once, and the burst exceeded the
-limit. A read-back showing exactly one effect is a negative (the limit held);
-a repeat that is accepted and moves the state again means the operation is
+ideally by a duplicate entry), the sequential repeat was then refused, and
+the object itself shows the excess: a duplicate entry, or a counter beyond a limit
+the object names or below zero. Without that, N effects fit an operation that
+correctly allows N, so the lead stays and names the limit that would prove it. A read-back showing exactly
+one effect is a negative (the limit held); a repeat that is accepted and moves the state again means the operation is
 repeatable, and the lead stays a lead, as it does with no reader at all. The
 email-race path keeps its own account read-back.
 
@@ -119,7 +120,7 @@ def is_session_issuing(exchange) -> bool:
 
 # The generic state read-back lives in race_readback; these names are what this
 # module's code reads, or what callers import from it.
-from .race_readback import (_assigned_names, _change, _find, _json_doc, _MAX_READER_PROBES, locate_object, object_refs, reader_candidates, state_effects, state_fields)
+from .race_readback import (_assigned_names, _beyond_bound, _change, _find, _json_doc, _MAX_READER_PROBES, locate_object, object_refs, reader_candidates, state_effects, state_fields)
 
 # A sequential repeat answered with one of these never exercised the limit.
 _CONTROL_UNDECIDED = {401, 407, 408, 425, 429}
@@ -156,6 +157,8 @@ class _ReadbackCase:
     after_result: Any = None
     n: int = 0
     dups: int = 0
+    name: str = ""
+    excess: str = ""   # how the object itself shows a limit the burst went beyond
     change: str = ""
     anchor: str = ""
     control: Any = None
@@ -665,6 +668,7 @@ class RaceConditionValidator(Validator):
             return ("the object's counters and arrays did not change, so they may not record "
                     "this operation")
         name, rc.n, rc.dups, _is_array = effects[0]
+        rc.name = name
         rc.change = _change(name, rb.stable[name], after[name], rc.dups)
         rc.anchor = f"{rb.anchor[0]}={rb.anchor[1]}"
         rc.raw = dict(rc.raw, readback=rb.where, anchor=rc.anchor, effects=rc.n, duplicates=rc.dups,
@@ -733,20 +737,27 @@ class RaceConditionValidator(Validator):
             return (f"the object recorded the effect {n} times ({change}); the sequential repeat "
                     f"was accepted (HTTP {status}) and changed nothing, which does not show the "
                     f"app limits the operation to once")
+        rc.excess = _beyond_bound(rb.stable, rc.after, rc.name)
+        if not rc.dups and not rc.excess:
+            return (f"the object recorded the effect {n} times ({change}) and then refused one more, which an "
+                    f"operation that correctly allows {n} does too. A limit below {n} would prove the race: "
+                    f"a field of the object that names it (such as a maximum beside `{rc.name}`), "
+                    f"or the documented number of times this operation is allowed")
         return None
 
     def _readback_confirmed(self, rc: _ReadbackCase) -> ValidationResult:
         """confirmed: the burst recorded more effects than the refused repeat allows."""
         rb, n, change, status = rc.rb, rc.n, rc.change, rc.status
         where, how = rb.where, f"was refused (HTTP {status})"
+        limit = "The same entry was recorded more than once" if rc.dups else rc.excess
         result = ValidationResult(
             validator=self.get_name(), status="confirmed",
             finding_class=rc.finding.vulnerability_class, confidence=0.9 if rc.dups else 0.8,
             summary=(f"Race condition confirmed by state read-back: {rc.clean} of {rc.completed} concurrent "
                      f"copies looked successful and the object read back from {where} recorded the "
                      f"effect {n} times ({change}), while one sequential repeat afterwards {how}. "
-                     f"The operation is limited to once, and the concurrent burst exceeded that "
-                     f"limit (the check and the update are not atomic)."),
+                     f"{limit}: the burst exceeded the operation's limit (the check and the update "
+                     f"are not atomic)."),
             evidence=(f"{rc.evidence}; read-back {where} ({rc.anchor}) twice before the burst, once after "
                       f"it and once after the sequential repeat: {change}; the repeat {how} and "
                       f"left the object unchanged."

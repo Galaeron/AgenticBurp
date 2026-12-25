@@ -30,6 +30,10 @@ from pathlib import Path
 from harness import store
 from harness.models import HttpExchange, Finding
 from harness.testing_fixtures.server_app import make_app, server_of
+from harness.testing_fixtures.fake_store import module_temp_store
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class WipeEndpointTests(unittest.TestCase):

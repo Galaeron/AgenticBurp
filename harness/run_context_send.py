@@ -9,7 +9,7 @@ paths cannot drift apart:
                    without a session, destination not the session's, expired or
                    stale), the PLANNED_ACTION record, this call's anonymous jar.
   admit_hop     -- once per hop, before anything is sent: cancellation, scope,
-                   target_policy, the route circuit, gate.authorize, the host
+                   target_policy, masked values, the route circuit, gate.authorize, the host
                    pause, origin pacing, the budget reservation, the credential
                    forwarding rule, header filtering, the User-Agent label
                    and the anonymous-cookie rule. A refusal is an ExecutionOutcome.
@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, run_context_cookies,
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, run_context_cookies,
                      security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of
@@ -102,6 +102,7 @@ class SendCall:
     carry: CookieCarry = field(default_factory=CookieCarry)   # an identity's redirect hops, this call only
     allow_cancelled_cleanup: bool = False
     allow_framing_headers: bool = False
+    cleanup: bool = False       # the request restores what an earlier one changed
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -142,7 +143,8 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     finding_ref=mutation_key or case_ref, keeps=False, jar=None,
                     transport_cfg=ctx.transport_settings(),
                     allow_cancelled_cleanup=allow_cancelled_cleanup,
-                    allow_framing_headers=allow_framing_headers)
+                    allow_framing_headers=allow_framing_headers,
+                    cleanup=bool(getattr(request, "restore_ref", "")))
     url = request.url
     if session_ref and session is None:
         return call.refuse(transport, "unknown_session", url, "unknown_session",
@@ -179,6 +181,36 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
     return call
 
 
+async def _take_send(transport, call: SendCall, method: str, url: str, headers: dict, body):
+    """The last two limits before a hop leaves: None when it may go, else the refusal.
+
+    An unsafe agent run's admission step (unsafe_agent.admission) applies the run's pause,
+    rules, phase, operator answers and own send budget to the request as it leaves, the
+    session's headers included. Then one send of the run's request budget is reserved
+    atomically; a denial does not count as executed."""
+    ctx, session = transport.ctx, call.session
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:
+        refused = await admission.admit(
+            method, url, {**(session.headers if session else {}), **headers}, body,
+            capability=call.capability, identity=call.session_ref or "",
+            cleanup=call.allow_cancelled_cleanup or call.cleanup)
+        if refused is not None:
+            return call.refuse(transport, refused.outcome, url, "not_admitted", refused.reason)
+    # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
+    if (ctx.budget.reserve(1, label=call.capability) if hasattr(ctx.budget, "by_label")
+            else ctx.budget.reserve(1)):
+        return None
+    if admission is not None:
+        admission.give_back()
+    # the run's request ceiling (runs.max_requests) is a guardrail; a share
+    # the run holds back for a later stage is its own scheduling, not one.
+    ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
+    return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
+                       guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "
+                                                  "is spent") if ceiling else None)
+
+
 async def admit_hop(transport, call: SendCall, method: str, url: str, headers: dict, body):
     """Every check one hop passes before it is sent; a SendHop, or the refusal."""
     ctx, capability, session = transport.ctx, call.capability, call.session
@@ -193,7 +225,12 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     if reason:
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))
-    # 1a. withheld values -- a request built from a sanitised capture gets the session's
+    # 1a. a placeholder the model repeated (masked_values) is never sent as a value.
+    masked = masked_values.refusal(url, headers, body)
+    if masked:
+        return call.refuse(transport, "blocked", url, "masked_value", masked,
+                           guardrail=_guardrails.make("policy_other", reason=masked))
+    # 1b. withheld values -- a request built from a sanitised capture gets the session's
     #     live values; one whose withheld field the session has no value for is not sent.
     live = session.headers if session and ScopePolicy.origin_of(url) in session.allowed_origins else None
     filled = withheld_values.fill(url, headers, body, live)
@@ -201,7 +238,7 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         ctx.withheld_refusals.append(filled.reason)
         return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
     url, headers, body = filled.url, filled.headers, filled.body
-    # 1b. route circuit -- a route that has only ever answered 5xx is not
+    # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.
     route_key = TransportHealth.route_key_for(method, url, session)
@@ -237,16 +274,9 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
                                                  capability=capability)
         if ctx.cancel.cancelled and not cleanup:
             return call.refuse(transport, "cancelled", url, "cancelled")
-    # 3. Budget -- reserve atomically before sending; a denial does not count as executed.
-    # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
-    if not (ctx.budget.reserve(1, label=capability) if hasattr(ctx.budget, "by_label")
-            else ctx.budget.reserve(1)):
-        # the run's request ceiling (runs.max_requests) is a guardrail; a share
-        # the run holds back for a later stage is its own scheduling, not one.
-        ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
-        return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
-                           guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "
-                                                      "is spent") if ceiling else None)
+    # 3. the admission step of an unsafe agent run, then the request budget.
+    if (refused := await _take_send(transport, call, method, url, headers, body)) is not None:
+        return refused
     # 3b. the run's clients pin the CONNECT target (AddressPins): one address
     #     per name per run; scope, gate and credentials keep keying on the name.
     # 4. Credential-forwarding rule: attach the session's auth headers ONLY

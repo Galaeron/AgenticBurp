@@ -381,6 +381,26 @@ public final class UnsafeAgentPanelTest {
     }
 
     @Test
+    @DisplayName("approvals: what a yes lets out is shown to its end, and can be read whole")
+    void approvalShowsWhatLeaves() {
+        runServed();
+        String body = "x".repeat(6000) + "END";
+        replies.put("GET " + RUN + "/approvals", "{\"run_id\": \"r1\", \"pending\": [{\"request_id\": 12,"
+                + " \"agent\": \"agent\", \"tool\": \"http_send\", \"summary\": \"http_send POST /a?to=all\","
+                + " \"detail\": \"POST http://shop.test/a?to=all\\n  body: " + body + "\\u202e\"}]}");
+        replies.put("GET " + RUN + "/approvals/12", "{\"request_id\": 12, \"agent\": \"agent\","
+                + " \"tool\": \"http_send\", \"summary\": \"s\", \"detail\": \"the whole of it\"}");
+        panel.addCaptured(List.of(exchange("http://shop.test/a")));
+        panel.startClicked();
+        panel.pollNow();
+        assertTrue(panel.selectApproval(12));
+        assertTrue(panel.requestText().contains("POST http://shop.test/a?to=all\n  body: xxx"), panel.requestText());
+        assertTrue(panel.requestText().endsWith("END"), "the end of a long body is shown, without format characters");
+        panel.wholeClicked();
+        assertTrue(panel.requestText().contains("the whole of it"), panel.requestText());
+    }
+
+    @Test
     @DisplayName("approvals: a proof replay with missing fields still shows and can be denied")
     void proofApprovalWithMissingFields() {
         runServed();

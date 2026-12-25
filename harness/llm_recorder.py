@@ -62,6 +62,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from harness.model_key_env import without_model_keys
+
 log = logging.getLogger("harness.llm_recorder")
 
 
@@ -82,7 +84,8 @@ def restrict_windows_acl(path, *, directory: bool) -> bool:
         principal = f"{domain}\\{user}" if domain else user
         grant = f"{principal}:(OI)(CI)F" if directory else f"{principal}:F"
         done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", grant],
-                              capture_output=True, text=True, timeout=15, check=False)
+                              capture_output=True, text=True, timeout=15, check=False,
+                              env=without_model_keys())
         if done.returncode != 0:
             log.warning("llm_recorder: owner-only ACL not set on %s (icacls exit %s: %s)", path,
                         done.returncode, (done.stderr or done.stdout or "").strip()[:200])
@@ -535,6 +538,15 @@ class RecordingProvider:
         breaker is given (ollama_client.staged / on_run, as for a local client)."""
         return RecordingProvider(self._inner, self._recorder, label,
                                  breaker or self._staged_breaker)
+
+    @property
+    def cost(self):
+        return getattr(self._inner, "cost", None)
+
+    def with_spend(self, spend) -> "RecordingProvider":
+        """This provider with its calls charged to a run's ledger (model_cost.with_run)."""
+        return RecordingProvider(self._inner.with_spend(spend), self._recorder,
+                                 self._staged_label, self._staged_breaker)
 
     async def chat_json(self, model, system_prompt, user_prompt, temperature=0.1, **kw):
         with call_slot(self._recorder, provider=self.name, api=self.name, model=model,

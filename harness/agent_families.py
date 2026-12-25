@@ -175,10 +175,14 @@ class _FamilyPromptSubject:
     rules that depend on which specialties are present)."""
 
     def __init__(self, family_name: str, members: list["BaseAgent"]):
+        from harness import prompts
         self.name = f"family:{family_name}"
         self.member_names = tuple(m.name for m in members)
         self._primary = members[0]
         self.specialty_prompt = _family_specialty(members)
+        # Where each member's text begins, for a cut that leaves none of them out.
+        self.member_headings = tuple(prompts.render_section("family_prompt.md", "specialty_heading", name=m.name)
+                                     for m in members)
         # Header-only only when every member is: a body-reading member needs
         # the parameter rule (prompt_budget.relevant_rules).
         budgets = [m.input_body_chars for m in members]
@@ -260,9 +264,8 @@ class FamilyRunner:
     async def run(self, exchange: "HttpExchange", max_body_chars: int,
                   prior_context: str = "", effort_budget=None, *,
                   attribution=None) -> "AgentReport":
-        from harness.agents.base_agent import required_findings
-        from harness.models import (AgentReport, Finding, ComponentCandidate, sanitize_agent_finding,
-                                    session_principal_ids)
+        from harness.agents.base_agent import AgentReplySchemaError, reply_items
+        from harness.models import AgentReport, session_principal_ids
         from harness.ollama_client import OllamaError
 
         agent = self._primary
@@ -286,23 +289,19 @@ class FamilyRunner:
                 system_prompt=system_prompt, user_prompt=user_prompt,
                 temperature=agent.temperature,
             )
-            raw_findings = required_findings(parsed)
-            # Same as BaseAgent.run: strip harness-owned
-            # authority fields from untrusted model output before it
-            # becomes a Finding. vulnerability_class itself is preserved
-            # verbatim -- this only removes fields like confirmed/proof_id.
-            principals = session_principal_ids(getattr(effort_budget, "run", None))
-            findings = [Finding(**sanitize_agent_finding(f, principals=principals))
-                        for f in raw_findings]
+            findings, components, dropped = reply_items(
+                parsed, session_principal_ids(getattr(effort_budget, "run", None)))
             self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
                                   attribution)
-            raw_components = parsed.get("components", [])
-            components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=label, model=agent.model,
-                                findings=findings, components=components,
+                                findings=findings, components=components, dropped_items=dropped,
                                 input_body_chars=reported_budget, prompt_fit=prompt_fit)
         except OllamaError as e:
             return AgentReport(agent=label, model=agent.model, findings=[], raw_error=str(e),
+                                input_body_chars=reported_budget, prompt_fit=prompt_fit)
+        except AgentReplySchemaError as e:  # fixed harness text, no upstream content
+            return AgentReport(agent=label, model=agent.model, findings=[],
+                                raw_error=f"{type(e).__name__}: {e}",
                                 input_body_chars=reported_budget, prompt_fit=prompt_fit)
         except Exception as e:  # boundary: malformed model output, schema mismatch, etc.
             return AgentReport(

@@ -39,13 +39,13 @@ if TYPE_CHECKING:   # bound at run time by _state.add_mirror below
     from harness.store_state import (
         _DB_PATH, _ACTIVE_ENGAGEMENT, _ACTIVE_STORE_PATH, _LEGACY_DB_PATH, _HELD_STORE_LOCK, _INITIALISED,
         _INIT_LOCK, _STATS_LOCK, _CONNECT_STATS, _SAVE_ENGAGEMENT_STATS, _ENGAGEMENT_WRITE, _LOOP_GUARD,
-        _LOOP_GUARD_HITS, _WRITE_BEHIND, _WRITE_BEHIND_LOCK, _DB_OVERRIDE, _DEFERRED_WRITE_STATS, _LOOP_WAITERS,
-        _UNREDACTED_BLOB_FLAGS,
+        _LOOP_GUARD_HITS, _WRITE_BEHIND, _WRITE_BEHIND_LOCK, _DB_OVERRIDE, _DEFERRED_WRITE_STATS, _DEFERRED_PENDING,
+        _KEPT_CONNECTION, _LOOP_WAITERS, _UNREDACTED_BLOB_FLAGS,
     )
 from harness.store_ddl import (
     _SCHEMA, _PLAN_SCHEMA, _CHAIN_SCHEMA, _COVERAGE_SCHEMA, _IDENTITY_SCHEMA, _EVIDENCE_SCHEMA,
     _PROOF_IDENTITY_VERSION, _PROOF_IDENTITY_SCHEMA, _PROOF_EVIDENCE_SOURCE_SCHEMA, _PROOF_ASSESSMENT_SCHEMA,
-    _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA, _FINDING_SEVERITY_SCHEMA,
+    _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA, _FINDING_SEVERITY_SCHEMA, _VALIDATION_LEGS_SCHEMA,
     _PLAN_DISPATCH_VERSION, _PLAN_DISPATCH_SCHEMA, _PLANE_DISPATCH_VERSION, _PLANE_DISPATCH_SCHEMA,
     _LEDGER_SCHEMA, _LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_SCHEMA, _EVIDENCE_BLOB_SCHEMA, _PRINCIPAL_SCHEMA,
     _ISSUE_MERGE_SCHEMA, _OBSERVATION_SCHEMA,
@@ -57,16 +57,17 @@ from harness.store_rows import (
 )
 from harness.store_schema import (
     _CONNECT_MAX_ATTEMPTS, _CONNECT_RETRY_BASE_SLEEP, _db_identity, timing_snapshot, _connect,
+    _KeptConnection, _kept_connection, close_kept_connection, _keep,
     _connect_counted, _initialise_connection, StoreCallOnEventLoop, _check_loop_guard, _PROOF_COLUMNS,
     _PROOF_SELECT, _open_read_only,
 )
 from harness.store_writer import (
-    _WRITER_THREAD_NAME, on_event_loop, _db_path, _writer, _run_deferred, defer_write, _hold_loop_open,
+    _WRITER_THREAD_NAME, on_event_loop, _db_path, running_deferred, _finished, _writer, _run_deferred, defer_write, _hold_loop_open,
     _loop_waiter, drain_deferred_writes, write_or_defer, _drain_before_switch,
 )
 from harness.store_migrations import (
     StoreSchemaTooNew, _VERSION_TABLE, _run_script, _m1_baseline, _ENGAGEMENT_PARTS_SCHEMA,
-    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _m5_finding_severity, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
+    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _m5_finding_severity, _m6_validation_run_legs, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
     expected_tables, schema_version, _refuse_newer, _missing_tables, migrate,
 )
 from harness.store_layout import (
@@ -96,7 +97,7 @@ from harness.store_observations import (
 from harness.store_plans import (
     _persist_test_plans_for, persist_test_plans, persist_retry_plan, get_test_plan,
     get_lineage_attempts, _CONFIRMATION_CAPABILITIES, capability_can_confirm,
-    _CONTENT_REFUSAL_MESSAGES, _submission_content_refusal, persist_validation_submission,
+    _CONTENT_REFUSAL_MESSAGES, _submission_content_refusal, _record_legs, persist_validation_submission,
     _PLANE_DISPATCHABLE_STATUSES, PLANE_REFUSAL_REASONS, _nonce_digest, issue_plane_dispatch,
     persist_plane_submission, plane_dispatch_policy, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
 )
@@ -108,7 +109,7 @@ from harness.store_proofs import (
     BLOB_RESOLVED, BLOB_MISSING, BLOB_HASH_MISMATCH, read_evidence_blob,
 )
 from harness.store_ledger import (
-    persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,
+    _CHAIN_HEAD, persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,
     iter_ledger_chain_rows,
     ledger_events_for, ledger_events_for_many,
 )
@@ -123,7 +124,7 @@ from harness.store_engagement import (
 )
 from harness.store_maintenance import (
     purge_evidence_blobs_older_than, apply_retention_policy, apply_retention_from_config,
-    _ledger_blob_hashes, wipe_engagement, list_engagement_stores, close_engagement,
+    _URL_IN_TEXT, _event_host, _LedgerIndex, _blob_host, wipe_engagement, list_engagement_stores, close_engagement,
     engagement_retention_days, expired_engagement_stores, apply_engagement_retention,
     _in_list, _delete_in, _WipeTargets, _wipe_evidence, _wipe_proofs, _wipe_plans, _wipe_host_rows,
 )

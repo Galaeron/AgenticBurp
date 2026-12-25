@@ -9,6 +9,7 @@ import asyncio
 import unittest
 
 from harness import identity_headers
+from harness.access_shown import ABSENT_NAME, ABSENT_NUMBER
 from harness import identity_compare
 from harness import principals
 from harness.validators.cross_identity_validator import CrossIdentityValidator
@@ -34,8 +35,13 @@ class _StubbedValidator(CrossIdentityValidator):
     def __init__(self, responder, **kw):
         super().__init__(**kw)
         self._responder = responder
+        self.absent_reads = []
 
     async def _probe(self, url, headers, session_ref=None):
+        # The control read of an object (or function) that does not exist.
+        if ABSENT_NUMBER in url or ABSENT_NAME in url:
+            self.absent_reads.append(headers.get("Authorization"))
+            return identity_compare.Probe(404, "Not Found")
         status, body = self._responder(headers)
         return identity_compare.Probe(status, body)
 
@@ -126,13 +132,22 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
 
         def responder(headers):
-            return (403, "Forbidden")
+            return (403, "Forbidden") if headers else (401, "Login required")
 
         v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
         self.assertEqual(getattr(r, "control_outcome", ""), "control_held")  # clean denial => control held
+
+    def test_a_refusal_like_the_anonymous_one_is_not_a_held_control(self):
+        identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"}, role="user")
+        for cls, exchange in (("idor", _exchange()),
+                              ("broken_access_control", _exchange(url="http://localhost/api/admin/users", body=""))):
+            with self.subTest(cls):
+                v = self.leg(_StubbedValidator(lambda _h: (403, "Forbidden"), allowed_hosts=["localhost"]))
+                r = asyncio.run(v.validate(_finding(cls), exchange))
+                self.assertEqual((r.status, r.control_outcome), ("inconclusive", "inconclusive"))
 
     def test_errored_probe_is_inconclusive_not_restricted(self):
         # REGRESSION: one identity's probe ERRORS (network/scope
@@ -260,6 +275,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         # run her credential is sent once, AFTER bob's crossing, as that crossing's
         # baseline -- the source principal's own read replayed (Ticket 6 proof).
         self.assertEqual(probed, [None, "Bearer bob", "Bearer alice"])
+        self.assertEqual(v.absent_reads, ["Bearer bob"])   # one absent-object control, as bob
 
     def test_only_source_principal_configured_skips(self):
         """NEGATIVE CONTROL: if the ONLY configured identity is the source
@@ -363,7 +379,8 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
 
         def responder(headers):
-            return (403, "Forbidden")  # everyone denied, incl. carol + anon
+            # everyone denied, incl. carol + anon, who is asked to log in
+            return (403, "Forbidden") if headers else (401, "Login required")
 
         v = self.leg(_StubbedValidator(responder, allowed_hosts=["localhost"]))
         ex = _exchange(url="http://localhost/api/admin/users", body="")

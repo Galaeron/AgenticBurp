@@ -427,7 +427,7 @@ class _ClaimShop:
 
     async def __call__(self, method, path, headers, body):
         if method == "GET" and path == "/api/items/4242":
-            return 200, {"data": {"id": 4242, "claims": self.claims}}
+            return 200, {"data": {"id": 4242, "claims": self.claims, "maxClaims": 1}}
         if method == "POST" and path == "/api/items/4242/claim":
             self.posts += 1
             if self.claims >= 1:                       # the check
@@ -687,14 +687,14 @@ class CallerTests(_Base):
         from harness.validators.toctou_validator import ToctouValidator
         fixture = _StateFixture()
         self.addCleanup(fixture.close)
-        ctx = _ctx(fixture.url, max_requests=6, burst=4, register=False)
+        ctx = _ctx(fixture.url, max_requests=7, burst=4, register=False)
         ctx.sessions.register("user", "user", {"Authorization": "Bearer race"},
                               allowed_origins=[ScopePolicy.origin_of(fixture.url)])
         leg = ToctouValidator(allowed_hosts=["127.0.0.1"], burst_size=4, run_context=ctx)
         result = self.run_ctx(ctx, lambda: leg.validate(
             _finding(), _ex(url=fixture.url, headers={"Authorization": "Bearer race"})))
         self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertEqual(ctx.budget.used, 6)
+        self.assertEqual(ctx.budget.used, 7)   # three reads, one single write, a burst of three
         self.assertEqual([m for m, _ in fixture.httpd.received].count("POST"), 4)
         self.assertIn("burst_sync last_byte", result.evidence)
         self.assertEqual(ast.literal_eval(result.raw_output)["dispatch"]["mode"], "last_byte")

@@ -263,11 +263,12 @@ def retest_history(issue_id: str, *, engagement_id: str = "") -> list[dict]:
 
 
 def find_issue(target: str, issue_id: str, *, engagement_id: str = "") -> issues.Issue | None:
-    """The host's issue with `issue_id`, grouped from its stored findings."""
+    """The host's issue with `issue_id`, grouped from its stored findings. An id from
+    before issues version 3 finds the issue that had it, when only one did."""
     from harness import store
-    findings = store.all_host_findings(target, engagement_id=engagement_id)
-    return next((i for i in issues.group_findings_into_issues(findings)
-                 if i.issue_id == issue_id), None)
+    grouped = issues.group_findings_into_issues(store.all_host_findings(target, engagement_id=engagement_id))
+    renamed = [i for i in grouped if i.previous_id == issue_id]
+    return next((i for i in grouped if i.issue_id == issue_id), renamed[0] if len(renamed) == 1 else None)
 
 
 async def run_retest(target: str, issue_id: str, *, config=None, engagement_id: str = "",

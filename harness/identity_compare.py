@@ -1,12 +1,18 @@
 from __future__ import annotations
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
+from harness.access_shown import Shown, access_shown
+from harness.body_similarity import MATCH_THRESHOLD, similarity
+
 """
 The cross_identity_compare / authorization_boundary_compare rule: the
 source/candidate/attempt/anon 4-probe comparison, with an anonymous baseline
-to rule out "this is just a public resource". The Python legs and the Burp
+to rule out "this is just a public resource". A match counts only when access was
+really shown (access_shown): a refusal that resembles a refusal is not a match.
+The Python legs and the Burp
 plane's observations (plane_arms.judge_identity_compare) both judge with it.
 """
 
@@ -17,15 +23,6 @@ class Verdict(str, Enum):
     REJECTED = "REJECTED"
     INCONCLUSIVE = "INCONCLUSIVE"
     INVALID = "INVALID"
-
-
-# Similarity at/above this is treated as "materially the same response".
-# Same value and same calibration rationale as the Java original: a
-# same-resource response differing only in one volatile token (session id,
-# CSRF token, timestamp) scores 0.77-0.92 trigram-Jaccard depending on body
-# length, while two genuinely different resources sharing the same JSON
-# shape/boilerplate score 0.43-0.50.
-MATCH_THRESHOLD = 0.70
 
 
 @dataclass
@@ -70,33 +67,35 @@ def _detail_of(*kv: object) -> str:
     return " ".join(parts)
 
 
-def _shingles(s: str) -> set[str]:
-    n = 3
-    if len(s) < n:
-        return {s}
-    return {s[i:i + n] for i in range(len(s) - n + 1)}
+def _not_shown(why: str, attempt: Probe, candidate: Probe) -> Evidence:
+    """The two answers resemble each other, but not because access was granted."""
+    return Evidence(
+        Verdict.INCONCLUSIVE, 0.3, False,
+        f"Identity A's answer resembles identity B's, but access was not shown: {why}.",
+        _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
+                   "attemptVsCandidate", similarity(attempt.body, candidate.body)))
 
 
-def similarity(a: Optional[str], b: Optional[str]) -> float:
-    """Trigram Jaccard similarity, chosen over a prefix/length-ratio
-    heuristic (tolerant of a single differing token like a CSRF/session
-    value anywhere in the body, without scoring two different bodies of
-    equal length as automatically 50% similar)."""
-    if a is None:
-        a = ""
-    if b is None:
-        b = ""
-    if a == b:
-        return 1.0
-    if not a or not b:
-        return 0.0
-    ga = _shingles(a)
-    gb = _shingles(b)
-    if not ga or not gb:
-        return 0.0
-    inter = ga & gb
-    union = ga | gb
-    return len(inter) / len(union) if union else 0.0
+def _without_anonymous(shown: Shown, attempt: Probe, candidate: Probe) -> Evidence:
+    """The verdict when no unauthenticated baseline could be sent: supported at most."""
+    matches = _same_status(attempt, candidate) and similarity(attempt.body, candidate.body) >= MATCH_THRESHOLD
+    if matches and not shown:
+        return _not_shown(shown.why, attempt, candidate)
+    if matches:
+        return Evidence(
+            Verdict.SUPPORTED, 0.55, False,
+            "Identity A's credentials returned a response materially matching identity B's, "
+            "but no unauthenticated baseline could be captured, so a public/non-personalized "
+            "resource cannot be ruled out. Treat as supporting evidence only.",
+            _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
+                       "bodySimilarity", similarity(attempt.body, candidate.body)),
+        )
+    return Evidence(
+        Verdict.REJECTED, 0.6, False,
+        "Identity A's credentials did not reproduce identity B's response.",
+        _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
+                   "bodySimilarity", similarity(attempt.body, candidate.body)),
+    )
 
 
 def evaluate(
@@ -106,6 +105,7 @@ def evaluate(
     candidate: Probe,
     attempt: Probe,
     anon: Optional[Probe],
+    refusals: Iterable[Optional[Probe]] = (),
 ) -> Evidence:
     """
     capability:          "cross_identity_compare" or "authorization_boundary_compare"
@@ -120,7 +120,11 @@ def evaluate(
     attempt:              identity A's credentials used against B's resource.
     anon:                 unauthenticated probe of the same resource, or None if
                           one could not be sent (e.g. no way to strip auth cleanly).
+    refusals:             further answers to requests that must not be granted (an
+                          object that does not exist, the attempt's own refusal).
     """
+    refused = [(p.status, p.body) for p in (anon, *refusals) if p is not None]
+    shown = access_shown((attempt.status, attempt.body), (candidate.status, candidate.body), refused)
     if capability == "cross_identity_compare" and not identifier_changed:
         return Evidence(
             Verdict.INVALID, 0.0, False,
@@ -130,22 +134,7 @@ def evaluate(
         )
 
     if anon is None:
-        matches = _same_status(attempt, candidate) and similarity(attempt.body, candidate.body) >= MATCH_THRESHOLD
-        if matches:
-            return Evidence(
-                Verdict.SUPPORTED, 0.55, False,
-                "Identity A's credentials returned a response materially matching identity B's, "
-                "but no unauthenticated baseline could be captured, so a public/non-personalized "
-                "resource cannot be ruled out. Treat as supporting evidence only.",
-                _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
-                           "bodySimilarity", similarity(attempt.body, candidate.body)),
-            )
-        return Evidence(
-            Verdict.REJECTED, 0.6, False,
-            "Identity A's credentials did not reproduce identity B's response.",
-            _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
-                       "bodySimilarity", similarity(attempt.body, candidate.body)),
-        )
+        return _without_anonymous(shown, attempt, candidate)
 
     anon_vs_candidate = similarity(anon.body, candidate.body)
     anon_looks_denied = (not _same_status(anon, candidate)) or anon_vs_candidate < MATCH_THRESHOLD
@@ -164,6 +153,9 @@ def evaluate(
     attempt_vs_anon = similarity(attempt.body, anon.body)
     attempt_matches_candidate = _same_status(attempt, candidate) and attempt_vs_candidate >= MATCH_THRESHOLD
     attempt_matches_anon = _same_status(attempt, anon) and attempt_vs_anon >= MATCH_THRESHOLD
+
+    if attempt_matches_candidate and not attempt_matches_anon and not shown:
+        return _not_shown(shown.why, attempt, candidate)
 
     if attempt_matches_candidate and not attempt_matches_anon:
         return Evidence(

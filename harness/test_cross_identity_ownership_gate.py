@@ -73,9 +73,10 @@ class _Handler(BaseHTTPRequestHandler):
         fx.received.append({"path": path, "authorization": self.headers.get("Authorization")})
         caller = self._caller()
         if caller is None:
-            # The anonymous control is denied the same way a non-owner is, so a held
-            # control is comparable (identity_compare matches a denial to the baseline).
-            return self._reply(403, {"error": "forbidden"})
+            # Not signed in: another answer than the one a known account is refused with,
+            # unless the application makes no difference (fx.one_refusal).
+            return (self._reply(403, {"error": "forbidden"}) if fx.one_refusal
+                    else self._reply(401, {"error": "login required"}))
         who, role = caller
         if path == "/objects/7":          # alice's private object: the vulnerable twin
             if fx.mode == "vulnerable" or who == "alice":
@@ -96,6 +97,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class _X2Fixture:
+    one_refusal = False     # refuse strangers and known accounts alike
+
     def __init__(self, mode: str = "vulnerable"):
         assert mode in ("vulnerable", "patched")
         self.mode = mode
@@ -325,6 +328,12 @@ class OwnershipGateCallerTests(unittest.TestCase):
                 self.assertFalse(f.confirmed)
                 self.assertLessEqual(f.confidence, 0.35)   # the ownership downgrade, then the gate's refutation
                 self.assertIn("idor", confirmation_gate._controlled_negatives(resp.validation_reports))
+
+    def test_a_refusal_like_the_anonymous_one_is_not_a_held_control(self):
+        self.fx.one_refusal = True
+        resp = self._analyze("/objects/5")
+        self.assertEqual([(v.status, v.control_outcome) for v in self._xid(resp)], [("inconclusive", "inconclusive")])
+        self.assertNotIn("idor", confirmation_gate._controlled_negatives(resp.validation_reports))
 
     # --- (e) fault injection: bypass the ownership gate -------------------------
     def test_bypassing_the_ownership_gate_is_detected(self):

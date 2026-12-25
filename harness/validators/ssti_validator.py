@@ -25,6 +25,7 @@ validators.allow_mutating_replay (safety gate).
 from __future__ import annotations
 from harness import scope_lock
 
+import re
 import secrets
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -49,12 +50,18 @@ _EXPR = f"{_A}*{_B}"
 # Template syntaxes across the common engines: Jinja2/Twig, JSP-EL/Freemarker/
 # Velocity, Thymeleaf/Ruby, a nested variant, ERB/JSP scriptlet, single-brace.
 _SYNTAXES = ("{{%s}}", "${%s}", "#{%s}", "${{%s}}", "<%%= %s %%>", "{%s}")
+# The product as a value of its own, not digits inside an id, a hash or a longer number.
+_STANDALONE = re.compile(rf"(?<![0-9A-Za-z])(?<!\d[.,]){_PRODUCT}(?![0-9A-Za-z])")
 _MAX_PARAMS = 6
 _MAX_READBACKS = 12
 
 
 def _payloads(nonce: str) -> list[str]:
     return [f"{nonce}{syn % _EXPR}{nonce}" for syn in _SYNTAXES]
+
+
+def _shows_product(body: str | None) -> bool:
+    return bool(_STANDALONE.search(body or ""))
 
 
 def evaluated_marker(payload: str) -> str | None:
@@ -197,7 +204,7 @@ class SstiValidator(Validator):
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope",
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
-        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
+        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS, exchange=exchange)
         if not targets:
             return self._skip("no parameter to inject a template expression into")
         run = self._ssti_setup(finding, exchange, targets, coverage)
@@ -306,7 +313,7 @@ class SstiValidator(Validator):
         if run.readbacks:
             # Do not write a plant the run cannot afford to take back.
             unaffordable = self._cleanup_unaffordable(
-                run.finding, len(run.readbacks) if payload == _EXPR else 0)
+                run.finding, len(run.readbacks) + 2 if payload == _EXPR else 0)
             if unaffordable:
                 held = self._ceiling_held(run.finding)
                 return self._ssti_finish(run, ValidationResult(
@@ -326,7 +333,7 @@ class SstiValidator(Validator):
         run.answered += 1
         if evaluated in (outcome.body or ""):
             return await self._ssti_reflected(run, loc, param, payload, outcome)
-        if payload == _EXPR and run.readbacks:
+        if payload == _EXPR and run.readbacks and (outcome.status or 0) < 400:
             stored = await self._ssti_stored(run, loc, param)
             if stored is not None:
                 return stored
@@ -414,34 +421,55 @@ class SstiValidator(Validator):
         ).with_artifacts(baseline=proof_baseline, attack=outcome, controls=[proof_control]))
 
     async def _ssti_stored(self, run: _SstiRun, loc: str, param: str) -> ValidationResult | None:
-        """Read each rendering page after the plant: confirmed when the product newly appears."""
-        for read_url in run.readbacks:
-            rendered = await self._ssti_send(run, "GET", read_url,
-                                             send_headers=run.request_headers, redirects=2)
-            if (rendered.ok and not run.baseline_product.get(read_url, False)
-                    and _PRODUCT in (rendered.body or "")):
-                # Restore the captured setting before returning, and say
-                # only what the restore send actually achieved.
-                restore = await self._ssti_restore(run)
-                if restore and restore[0]:
-                    replayed = (f"The original captured setting was replayed afterward "
-                                f"({restore[1]}).")
-                else:
-                    replayed = (f"The original captured setting was NOT restored"
-                                f"{f' ({restore[1]})' if restore else ''}.")
-                return self._ssti_finish(run, ValidationResult(
-                    self.name, "confirmed", "ssti", confidence=0.95,
-                    summary=(f"Stored SSTI confirmed: the {loc} parameter {param!r} "
-                             "was evaluated on a separate rendered page."),
-                    evidence=(f"Baseline `{read_url}` lacked `{_PRODUCT}`; after saving "
-                              f"`{_EXPR}`, the rendered page contained `{_PRODUCT}`. "
-                              f"{replayed}"),
-                    impact_facts={"code_execution": True},
-                # Ticket 6: the original setting replayed (baseline), the
-                # page after the plant (attack), the page before it (control).
-                ).with_artifacts(baseline=run.restores[-1] if restore and restore[0] else None,
-                                 attack=rendered, controls=[run.baseline_reads.get(read_url)]))
-        return None
+        """Read each rendering page after the plant, put the original setting back and
+        read again: confirmed when the product was there because of the plant. A number that
+        merely is new on the page (an order total, a counter, an id) stays, or does not
+        hold for two reads."""
+        async def read(url):
+            out = await self._ssti_send(run, "GET", url, send_headers=run.request_headers, redirects=2)
+            return out if out.ok and out.status is not None and 200 <= out.status < 300 else None
+
+        shown = []
+        for url in run.readbacks:
+            if url not in run.baseline_reads or run.baseline_product.get(url, False):
+                continue
+            first = await read(url)
+            if first is None or not _shows_product(first.body):
+                continue
+            again = await read(url)
+            if again is not None and _shows_product(again.body):
+                shown.append((url, first))
+        if not shown:
+            return None
+        restore = await self._ssti_restore(run)
+        restored = bool(restore and restore[0])
+        # Say only what the restore send actually achieved.
+        replayed = (f"The original captured setting was replayed afterward ({restore[1]})."
+                    if restore and restored else
+                    f"The original captured setting was NOT restored{f' ({restore[1]})' if restore else ''}.")
+        for url, rendered in shown:
+            after = await read(url) if restored else None
+            if restored and (after is None or _PRODUCT in (after.body or "")):
+                continue
+            gone = "and lacked it again once the original was back" if restored else "on two reads"
+            return self._ssti_finish(run, ValidationResult(
+                self.name, "confirmed", "ssti", confidence=0.95,
+                summary=(f"Stored SSTI confirmed: the {loc} parameter {param!r} "
+                         "was evaluated on a separate rendered page."),
+                evidence=(f"Baseline `{url}` lacked `{_PRODUCT}`; after saving "
+                          f"`{_EXPR}`, the rendered page contained `{_PRODUCT}` {gone}. "
+                          f"{replayed}"),
+                impact_facts={"code_execution": True},
+            # Ticket 6: the original setting replayed (baseline), the page after the
+            # plant (attack), the page before it and after the restore (controls).
+            ).with_artifacts(baseline=run.restores[-1] if restored else None,
+                             attack=rendered, controls=[run.baseline_reads.get(url), after]))
+        return self._ssti_finish(run, ValidationResult(
+            self.name, "inconclusive", "ssti", confidence=0.0,
+            summary=f"Stored SSTI not shown: `{_PRODUCT}` appeared on {len(shown)} page(s) after the {loc} "
+                    f"parameter {param!r} was saved, but did not go away with it.",
+            evidence=f"The number was still there, or the page was not answered, after the original setting "
+                     f"was sent back. {replayed}"))
 
     def _ssti_unconfirmed(self, run: _SstiRun) -> ValidationResult:
         """No product seen: inconclusive when a send got no response, else not_confirmed."""
@@ -457,5 +485,5 @@ class SstiValidator(Validator):
             summary="No template expression was evaluated -- parameters are reflected literally, if at all",
             evidence=f"Tried {len(run.targets)} parameter(s) across {len(_SYNTAXES)} engine syntaxes; "
                      f"the arithmetic product never appeared between the nonce boundaries."
-                     + coverage_note(run.coverage, run.finding),
+                     + coverage_note(run.coverage, run.finding, run.exchange),
             control_outcome=run.coverage))

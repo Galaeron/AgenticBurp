@@ -325,6 +325,8 @@ def class_key(label: str | None) -> str:
 class Validator(ABC):
     name: str = "base"
     finding_classes: set[str] = set()
+    # Set by a leg with several checks whose confirmed results name the one that proved it.
+    results_name_mechanism: bool = False
     active: bool = False
     # Batch 04: bump when the oracle or executor changes what a verdict means; a
     # result from another version is never reused.
@@ -488,17 +490,45 @@ def mechanism_class_of(validator, result) -> str:
     return own[0] if own else (getattr(validator, "name", "") or getattr(result, "validator", ""))
 
 
+def answers_for_own_class(validator, finding) -> bool:
+    """Whether a result for `finding`, reached through the producing agent's label, is
+    judged against the finding's own class: its label is a class this taxonomy knows, and the
+    validator says which classes it proves. A label that is free text, or a stub without
+    claims_class, leaves the routing as the only class there is."""
+    from harness.categories import finding_class, is_known_class
+    from harness.mechanism_labels import mechanism_of
+    label = finding.vulnerability_class or ""
+    return getattr(validator, "claims_class", None) is not None and (
+        is_known_class(finding_class(label)) or bool(mechanism_of(label)))
+
+
+def _declares_mechanism(validator, result, mechanism: str) -> bool | None:
+    """Whether the validator (or this result) names `mechanism` itself; None when the
+    validator declares no labels, so only its own test can say."""
+    own = set(getattr(result, "mechanism_classes", ()) or ())
+    if own and getattr(validator, "results_name_mechanism", False):
+        return mechanism in {class_key(n) for n in own}   # one leg, several checks: which one proved it
+    named = set(getattr(validator, "finding_classes", ()) or ())
+    if not named:
+        return None
+    named |= set(getattr(result, "mechanism_classes", ()) or ())
+    named |= set(getattr(getattr(validator, "engagement_labels", None), "phrases", ()) or ())
+    return mechanism in {class_key(n) for n in named}
+
+
 def proves_finding_class(validator, result, finding, exchange=None) -> bool:
     """A confirmed result is the finding's proof only when the validator's
     mechanism is the finding's class -- the validator claims that class
     (claims_class), or the result names it among the classes it proves. An
     observation never stands for a vulnerability class (b). A validator without
     claims_class (a duck-typed stub) keeps the applies() routing as its claim.
-    Classes are read by categories.finding_class, as proof binding reads them.
+    Classes are read by categories.finding_class, as proof binding reads them; a label
+    that names one mechanism (mechanism_labels) needs a validator that declares it.
     A proof with a subject of its own (`own_subject`) is no routed finding's proof."""
     if getattr(result, "own_subject", False):
         return False
     from harness.categories import finding_class
+    from harness.mechanism_labels import mechanism_of
     label = finding.vulnerability_class or ""
     cls = finding_class(label)
     claims = getattr(validator, "claims_class", None)
@@ -507,6 +537,9 @@ def proves_finding_class(validator, result, finding, exchange=None) -> bool:
     else:
         applies = getattr(validator, "applies", None)
         bound = applies is None or bool(applies(finding, exchange))
+    mechanism = mechanism_of(label)
+    if mechanism and (declared := _declares_mechanism(validator, result, mechanism)) is not None:
+        return declared   # a class in common is not enough: the label names one mechanism
     if not bound:
         bound = cls in {finding_class(m) for m in (getattr(result, "mechanism_classes", ()) or ()) if m}
     if bound and is_observation(result):
@@ -541,8 +574,10 @@ def binds_routed_class(validator, result, finding, exchange=None, *,
     if getattr(result, "own_subject", False):
         return False
     from harness.categories import CANONICAL_CATEGORIES, finding_class, is_known_class
+    from harness.mechanism_labels import mechanism_of
     cls = finding_class(getattr(finding, "vulnerability_class", "") or "")
-    if not is_known_class(cls):
+    mechanism = mechanism_of(getattr(finding, "vulnerability_class", ""))
+    if not is_known_class(cls) and not mechanism:
         return True
     if proves_finding_class(validator, result, finding, exchange):
         return True
@@ -550,6 +585,8 @@ def binds_routed_class(validator, result, finding, exchange=None, *,
         return False
     if catalog_bound:
         return True
+    if mechanism:
+        return False
     named = {finding_class(m) for m in (getattr(result, "mechanism_classes", ()) or ()) if m}
     if named:
         return False   # the result says which classes it proved; this is not one

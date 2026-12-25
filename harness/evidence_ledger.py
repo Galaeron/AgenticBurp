@@ -39,6 +39,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from harness.source_identity import SourceSnapshot, process_source_snapshot
+from harness.model_key_env import without_model_keys
 
 EVIDENCE_SCHEMA_VERSION = "1.0"
 
@@ -65,7 +66,8 @@ def _code_version() -> str:
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         out = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
-                             capture_output=True, text=True, timeout=5, cwd=here)
+                             capture_output=True, text=True, timeout=5, cwd=here,
+                             env=without_model_keys())
         if out.returncode == 0 and out.stdout.strip():
             return out.stdout.strip()
     except Exception:  # boundary: provenance: git revision unknown

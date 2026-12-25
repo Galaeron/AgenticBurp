@@ -1,0 +1,220 @@
+"""Runs captures of the clean twin through the real orchestrator (see clean_twin.py).
+
+Only the model is replaced (fake_model.OverClaimingModel, on the real client). Two things
+around it are fixed: the store and cache are temporary, and pages outside the "browser" group
+are rendered by a small stand-in for the browser, which executes only what a browser would.
+The browser group uses Chromium when Playwright is installed, else the stand-in too.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import unittest
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+from unittest import mock
+from urllib.parse import unquote, urlsplit
+
+import httpx
+import yaml
+
+from harness import browser_driver, cache, global_throttle, identity_headers
+from harness.models import HttpExchange
+from harness.orchestrator import Orchestrator
+from harness.testing_fixtures.fake_model import OVER_CLAIMS, OverClaimingModel
+from harness.testing_fixtures.fake_store import temp_store
+
+from .clean_twin import HOST, PAGES, TOKENS, USERS, Capture, Twin
+
+_CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
+# Enough writes for every leg that restores what it changed.
+_WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_trust api_security_validator ssti xxe "
+           "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
+           "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper").split()
+
+
+class _Sinks(HTMLParser):
+    """The scripts a browser would run in a page: <script> text and on* handlers."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.code: list[str] = []
+        self._script = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._script = tag == "script"
+        self.code += [value for name, value in attrs if name.startswith("on") and value]
+
+    def handle_endtag(self, tag: str) -> None:
+        self._script = False
+
+    def handle_data(self, data: str) -> None:
+        if self._script:
+            self.code.append(data)
+
+
+class StandInBrowser:
+    """Loads a page and reports the products its scripts would show; honours the content type
+    and a script that writes location.hash into the page as HTML."""
+
+    async def visit(self, url: str, wait_ms: int = 0, headers: dict[str, str] | None = None,
+                    **_: object) -> browser_driver.ExecutionObservation:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                answer = await client.get(url.split("#", 1)[0], headers=headers or {})
+        except httpx.HTTPError as exc:
+            return browser_driver.ExecutionObservation(url=url, load_error=type(exc).__name__)
+        shown: list[str] = []
+        if "html" in answer.headers.get("content-type", ""):
+            sinks = _Sinks()
+            sinks.feed(answer.text)
+            if re.search(r"innerHTML = decodeURIComponent\(location\.hash", answer.text):
+                sinks.feed(unquote(urlsplit(url).fragment))
+            shown = [str(int(a) * int(b)) for code in sinks.code
+                     for a, b in re.findall(r"\((\d+)\*(\d+)\)", code)]
+        return browser_driver.ExecutionObservation(url=url, console=shown)
+
+
+@dataclass
+class Outcome:
+    """What one run of the twin gave."""
+    confirmed: list[tuple[str, str, str]] = field(default_factory=list)     # page, leg, class
+    exported: list[str] = field(default_factory=list)       # issues the export calls confirmed
+    claims: int = 0                 # findings the model returned
+    judged: dict[str, set[str]] = field(default_factory=dict)       # page -> legs that gave a verdict
+    sent: int = 0                   # requests the harness sent
+    problems: list[str] = field(default_factory=list)       # faults of the twin, failed agents
+
+
+def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable[str] | None = None) -> dict[str, Any]:
+    """The shipped config, scoped to the twin. `active` switches the active checks and writes on;
+    `legs` leaves only those legs registered. Short waits: a loopback answer needs no more."""
+    from harness.validators.factory import SPECS
+    config: dict[str, Any] = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
+    for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
+        config.setdefault(name, {})["enabled"] = False
+    # Every agent is asked in one batch, by its own name: the model claims for each of them.
+    config["concurrency"]["early_termination_batch_size"] = 100
+    config["coordinator"]["routing_mode"] = "agents"
+    config["prompt_budget"]["unknown_context_tokens"] = 200_000
+    config["analyze"] = {"max_requests": 20_000}
+    config["server"]["allowed_hosts"] = [HOST]
+    known = [PAGES[n] for n in names]
+    config["authz"] = {"owners": {f"{HOST}:{port}": [
+        {"path": path, "owner": who} for p in known for path, who in p.owners.items()]}}
+    validators = config["validators"]
+    validators.setdefault("crypto", {})["enabled"] = False      # clean_twin.NO_PAGE says why
+    if active:
+        validators.update(active_enabled=True, allow_mutating_replay=True, max_burst_size=20,
+                          mutating_ceiling_by_check={name: 20 for name in _WRITES})
+        validators["write_integrity"]["restore_routes"] = [r for p in known for r in p.restore]
+        validators["graphql"]["suggestions"] = True
+        for name in ("browser_xss", "dom_xss"):
+            validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
+        for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):
+            validators.setdefault(name, {})["timeout"] = 1.5
+    if legs is not None:
+        wanted = set(legs)
+        validators["cross_identity"]["auto_arm"] = "cross_identity" in wanted
+        for name in SPECS:
+            if name not in wanted and name != "cross_identity":
+                validators.setdefault(name, {})["enabled"] = False
+    return config
+
+
+def _exchange(client: httpx.Client, base: str, capture: Capture) -> HttpExchange:
+    headers = dict(capture.headers)
+    if capture.user:
+        headers["Authorization"] = f"Bearer {TOKENS[capture.user]}"
+    if capture.type:
+        headers["Content-Type"] = capture.type
+    answer = client.request(capture.method, base + capture.path, headers=headers, content=capture.body or None)
+    return HttpExchange(url=base + capture.path, method=capture.method, request_headers=headers,
+                        request_body=capture.body, response_status=answer.status_code,
+                        response_headers=dict(answer.headers), response_body=answer.text)
+
+
+def captured(twin: Twin, name: str) -> list[HttpExchange]:
+    """The page's captures, made now; the twin forgets them."""
+    with httpx.Client(timeout=10.0) as client:
+        found = [_exchange(client, twin.base, c) for c in PAGES[name].captures(name in twin.vulnerable)]
+    twin.forget()
+    return found
+
+
+# Each page is an engagement of its own: its findings are not prior context for the next page.
+async def _analyse(orch: Orchestrator, twin: Twin, name: str, agents: list[str], out: Outcome) -> None:
+    page = PAGES[name]
+    exchanges = captured(twin, name)
+    before = len(twin.sent)
+    responses = []
+    if page.login is None and len(exchanges) == 1:
+        # As the Burp extension asks: one capture, a run of its own.
+        responses.append(await orch.analyze(exchanges[0], force_agents=agents, engagement_id=name))
+    else:
+        # As an engagement reviews its captures: one run that knows them all and the accounts.
+        from harness.orchestrator_helpers import per_run_gate_config
+        from harness.run_context import RunContext
+        async with RunContext.create(allowed_hosts=[HOST], config=orch.config,
+                                     gate_config=per_run_gate_config(orch.config, orch.validator_registry)) as run:
+            for user in USERS:
+                run.sessions.register(f"identity:{user}", user, {"Authorization": f"Bearer {TOKENS[user]}"},
+                                      allowed_origins=[twin.base], role="user", name=user)
+            run.sessions.register("anonymous", "anonymous", allowed_origins=[twin.base])
+            if page.login:
+                run.sessions.set_login("identity:alice", page.login, twin.base)
+            run.experiment_context = {"captured": exchanges}
+            for exchange in exchanges:
+                responses.append(await orch.analyze(exchange, run_context=run, force_agents=agents,
+                                                    engagement_id=name))
+    out.sent += len(twin.sent) - before
+    for response in responses:
+        out.problems += response.agent_errors
+        out.judged.setdefault(name, set()).update(
+            r.validator for r in response.validation_reports if r.status not in ("skipped", "error"))
+        out.confirmed += [(name, f.confirmed_by_leg or report.agent, f.vulnerability_class)
+                          for report in response.agent_reports for f in report.findings if f.confirmed]
+
+
+def run_twin(test: unittest.TestCase, names: Iterable[str], *, vulnerable: Iterable[str] = (), active: bool = True,
+             legs: Iterable[str] | None = None, claims: Iterable[str] | None = None,
+             real_browser: bool = False) -> Outcome:
+    """Analyse every capture of the pages `names` with an over-claiming model. `claims` limits the
+    model to those labels; `legs` limits the registry."""
+    from harness.report_generator import export_issues_for_host
+    names, out = list(names), Outcome()
+    folder = temp_store(test).parent
+    patchers: list[Any] = [mock.patch.object(cache, "_cache", cache.ExchangeCache(db_path=folder / "cache.db"))]
+    if not (real_browser and browser_driver.default_driver() is not None):
+        patchers.append(mock.patch.object(browser_driver, "default_driver", lambda *a, **k: StandInBrowser()))
+    for patcher in patchers:
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    stats = global_throttle.throttle.stats()
+    test.addCleanup(global_throttle.configure, stats["rate_per_second"] if stats["enabled"] else 0.0,
+                    stats["burst"] if stats["enabled"] else None)
+    global_throttle.configure(0)
+    test.addCleanup(identity_headers.clear, HOST)
+    for user in USERS:
+        identity_headers.set_identity(HOST, user, {"Authorization": f"Bearer {TOKENS[user]}"})
+    with Twin(vulnerable) as twin:
+        orch = Orchestrator(twin_config(twin.port, names, active=active, legs=legs))
+        only = None if claims is None else set(claims)
+        table = {agent: tuple(c for c in labels if only is None or c in only)
+                 for agent, labels in OVER_CLAIMS.items()}
+        model: Any = OverClaimingModel(table).learn(orch.agent_manager.agents)
+        model.attach(test, orch.ollama)
+        agents = [a for a in orch.agent_manager.agents if table.get(a, ("its own name",))]
+
+        async def go() -> None:
+            for name in names:
+                await _analyse(orch, twin, name, agents, out)
+        asyncio.run(go())
+        out.claims = model.claims
+        out.exported = [f"{e['title']} ({e['evidence_state']})" for name in names
+                        for e in export_issues_for_host(twin.base, engagement_id=name) if e["confirmed"]]
+        out.problems += twin.faults
+    return out

@@ -275,9 +275,10 @@ def _looks_html_body(body: str) -> bool:
 def _extract_html_links(html: str, base_url: str) -> list[str]:
     """Extract href values from <a>, <form action>, and <link> tags."""
     from html.parser import HTMLParser
-    from urllib.parse import urljoin
 
+    from harness.document_base import document_base, resolve
     links: list[str] = []
+    base_url = document_base(html, base_url)
 
     class _P(HTMLParser):
         def handle_starttag(self, tag, attrs):
@@ -285,21 +286,21 @@ def _extract_html_links(html: str, base_url: str) -> list[str]:
             if tag == "a":
                 href = a.get("href", "")
                 if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
-                    links.append(urljoin(base_url, href))
+                    links.append(resolve(base_url, href))
             elif tag == "form":
                 action = a.get("action", "")
                 if action:
-                    links.append(urljoin(base_url, action))
+                    links.append(resolve(base_url, action))
             elif tag == "link":
                 href = a.get("href", "")
                 if href and not href.startswith(("#", "javascript:")):
-                    links.append(urljoin(base_url, href))
+                    links.append(resolve(base_url, href))
 
     try:
         _P().feed(html or "")
     except Exception:  # boundary: HTMLParser on hostile markup; mining keeps what it parsed
         pass
-    return links
+    return [link for link in links if link]
 
 
 # Common query parameter names worth probing on discovered GET endpoints.

@@ -233,11 +233,19 @@
   function testedClean(entries) {
     if (!entries || !entries.length) return null;
     return h("div", {}, h("h3", { text: "Tested clean (" + entries.length + ")" }),
-      h("p", { class: "note", text: "Precise negatives, as the host's report lists them: a controlled-negative proof, or a coverage cell (host-wide)." }),
+      h("p", { class: "note", text: "Precise negatives, as the host's report lists them: a controlled-negative proof, or an input whose validation run did not confirm and whose control held." }),
       h("table", {}, h("thead", {}, h("tr", {}, ["Class", "Target", "Tested with", "Basis", "Detail"].map((t) => h("th", { text: t })))),
         h("tbody", {}, entries.map((e) => h("tr", {}, h("td", { text: e.vulnerability_class || "unclassified" }),
           h("td", { class: "mono", text: e.target }), h("td", { text: e.tested_with }),
           h("td", { text: e.basis + (e.proven_by ? "; proven " + e.proven_by : "") }), h("td", { text: e.detail || "" }))))));
+  }
+  function partlyTested(entries) {
+    if (!entries || !entries.length) return null;
+    return h("div", {}, h("h3", { text: "Not fully tested (" + entries.length + ")" }),
+      h("p", { class: "note", text: "Checks on this host that were planned or attempted and do not show the input is clean." }),
+      h("table", {}, h("thead", {}, h("tr", {}, ["Class", "Target", "Why", "Detail"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, entries.map((e) => h("tr", {}, h("td", { text: e.vulnerability_class || "unclassified" }),
+          h("td", { class: "mono", text: e.target }), h("td", { text: e.why }), h("td", { text: e.detail || "" }))))));
   }
   const stateOf = (f) => f.lifecycle_state || "unstated";
   const findingKey = (f, i) => String(f.finding_id || f.id || f.fingerprint || i);
@@ -285,7 +293,8 @@
         + ". State, proof status and proof basis are the findings API's own, never re-derived here; open a record for its proof basis."
         + (leads ? " LEAD reasons: " + leads + "." : "") + (proofs ? " Proof status: " + proofs + "." : "") }),
       h("div", { class: "filters" }, filter, state), table, detail,
-      ...kids(exploredLeads(S.findings.explored_leads), testedClean(S.findings.tested_clean)));
+      ...kids(exploredLeads(S.findings.explored_leads), testedClean(S.findings.tested_clean),
+        partlyTested(S.findings.partly_tested)));
   }
 
   Object.assign(UI, { refreshRuns, drawRun, redrawRuns: () => { if (S.tab === "runs") { drawRuns(); drawRun(); } } });

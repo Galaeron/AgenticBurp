@@ -343,7 +343,8 @@ class LaunchTests(unittest.TestCase):
         return result, argvs
 
     def test_container_is_confined(self):
-        result, argvs = self._launch({"pins": {"shop.test": "10.0.0.5"}, "pin_refusals": {}})
+        result, argvs = self._launch({"pins": {"shop.test": "10.0.0.5"}, "pin_refusals": {},
+                                      "agent_policy": 2})
         (cmd,) = argvs
         self.assertEqual(result.stdout, "hello")
         self.assertEqual(result.decisions, [{"method": "GET", "decision": "allowed"}])
@@ -362,7 +363,8 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(log.name, "run-1.egress.jsonl")
 
     def test_a_proxy_that_does_not_pin_the_host_refuses(self):
-        for ready in ({}, {"pins": {}, "pin_refusals": {"shop.test": "link-local"}}):
+        for ready in ({}, {"pins": {}, "pin_refusals": {"shop.test": "link-local"}},
+                      {"pins": {"shop.test": "10.0.0.5"}, "pin_refusals": {}}):     # an old image
             with self.assertRaises(sb.EgressProxyUnavailable):
                 self._launch(ready)
 
@@ -482,6 +484,13 @@ class AgentProxyModeTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(proxy.close)
         return proxy
 
+    async def _ruled(self, raw: bytes, *, rules=(), approved=False) -> bytes:
+        """The proxy's answer to `raw` ({u}: a page of the target, {o}: its origin)."""
+        proxy = await self._proxy()
+        proxy.agent = ep.AgentPolicy(5, rules=tuple(rules), approved=approved)
+        origin = f"http://shop.test:{self.upstream.port}".encode()
+        return await _send(proxy.port, raw.replace(b"{u}", origin + b"/p").replace(b"{o}", origin))
+
     def _req(self, method="GET", body=b"", extra=""):
         return (f"{method} http://shop.test:{self.upstream.port}/p HTTP/1.1\r\n"
                 f"Host: shop.test\r\n{extra}"
@@ -533,6 +542,30 @@ class AgentProxyModeTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         self.assertEqual(len(self.upstream.requests), 1)
         self.assertNotIn(b"DELETE", b"".join(self.upstream.requests))
+
+    async def test_an_override_is_the_write_it_asks_for(self):
+        for raw in (b"GET {u}?_method=DELETE HTTP/1.1\r\nHost: x\r\n\r\n",
+                    b"GET {u} HTTP/1.1\r\nHost: x\r\nX-HTTP-Method-Override : delete\r\n\r\n",
+                    b"GET {u} HTTP/1.1\r\nHost: x\r\nContent-Length: 14\r\n\r\n_method=DELETE"):
+            with self.subTest(raw=raw):
+                self.assertIn(b"403", (await self._ruled(raw)).split(b"\r\n")[0])
+        self.assertIn(b"400", (await self._ruled(
+            b"GET {u} HTTP/1.1\r\nHost: x\r\nA: b\nX-HTTP-Method: DELETE\r\n\r\n")).split(b"\r\n")[0])
+        self.assertEqual(self.upstream.requests, [])
+
+    async def test_the_operators_path_rules_hold(self):
+        deny = [{"method": "*", "path_prefix": "/admin", "decision": "deny"}]
+        ask = [{"method": "*", "path_prefix": "/admin", "decision": "confirm"}]
+        for path in (b"/admin/x", b"/%61dmin", b"/a/..;/admin"):
+            raw = b"GET {o}" + path + b" HTTP/1.1\r\nHost: x\r\n\r\n"
+            with self.subTest(path=path):
+                self.assertIn(b"403", (await self._ruled(raw, rules=deny)).split(b"\r\n")[0])
+                self.assertIn(b"403", (await self._ruled(raw, rules=ask)).split(b"\r\n")[0])
+        self.assertEqual(self.upstream.requests, [])
+        ok = b"GET {o}/admin/x HTTP/1.1\r\nHost: x\r\n\r\n"
+        await self._ruled(ok, rules=ask, approved=True)     # controls: approved, or another path
+        await self._ruled(ok.replace(b"/admin", b"/about"), rules=deny)
+        self.assertEqual(len(self.upstream.requests), 2)
 
     async def test_chunked_body_refused(self):
         proxy = await self._proxy(allow_writes=True)

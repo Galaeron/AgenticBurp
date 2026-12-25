@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol, TYPE_CHECKING, runtime_checkable
 from urllib.parse import urljoin, urlsplit
 
+from harness.model_key_env import without_model_keys
 from harness.run_context import ScopePolicy
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import cost
@@ -499,7 +500,8 @@ class PlaywrightDriver:
                 raise BrowserNotUsed(CDP_RESTRICTED)
             return await p.chromium.connect_over_cdp(
                 self.cdp_endpoint, timeout=self.launch_timeout_ms)
-        return await p.chromium.launch(headless=True, args=await router.launch_args())
+        return await p.chromium.launch(headless=True, args=await router.launch_args(),
+                                        env=without_model_keys())
 
     async def capture_requests(self, url: str, *, wait_ms: int = 1500,
                                headers: dict | None = None,
@@ -645,7 +647,7 @@ class PlaywrightDriver:
                                 cookie_name: str, cookie_value: str, cookie_domain: str,
                                 same_site: str | None = None, secure: bool = False,
                                 cancel: "asyncio.Event | Callable[[], bool] | None" = None,
-                                ) -> CrossSiteSubmitObservation:
+                                admission=None) -> CrossSiteSubmitObservation:
         """A cross-site CSRF browser PoC, SELF-CONTAINED (context
         creation stays here -- the one place browser_driver.py allows it --
         never in a validator).
@@ -682,7 +684,8 @@ class PlaywrightDriver:
         EXACTLY the three requests declared by this call's own CrossSitePlan
         and aborts everything else -- a redirect to an undeclared URL, a
         subresource, a second form submission -- never `continue_()`s a
-        request this call did not explicitly plan for."""
+        request this call did not explicitly plan for. `admission` is an unsafe agent
+        run's admission step, which the victim and readback requests then pass too."""
         obs = CrossSiteSubmitObservation(attacker_url=attacker_url, victim_url=victim_url,
                                          readback_url=readback_url)
         if is_cancelled(cancel):
@@ -697,6 +700,7 @@ class PlaywrightDriver:
             return obs
         call = _CrossSiteSubmit(
             plan=plan, obs=obs, cancel=cancel, timeout_ms=self.launch_timeout_ms,
+            admission=admission,
             attacker_html=_csrf_poc_html(victim_url, plan.victim_method, form_fields or {}),
             cookie=_victim_cookie(cookie_name, cookie_value, cookie_domain, same_site, secure))
         try:
@@ -705,7 +709,7 @@ class PlaywrightDriver:
                     browser = await p.chromium.connect_over_cdp(
                         self.cdp_endpoint, timeout=self.launch_timeout_ms)
                 else:
-                    browser = await p.chromium.launch(headless=True)
+                    browser = await p.chromium.launch(headless=True, env=without_model_keys())
                 context = None
                 try:
                     context = await browser.new_context()
@@ -720,6 +724,9 @@ class PlaywrightDriver:
         except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         return obs
+
+
+_ANSWER_MS = 330_000     # an operator's answer to an unsafe agent's question can take this long
 
 
 def _csrf_poc_html(victim_url: str, method: str, fields: dict) -> str:
@@ -759,6 +766,8 @@ class _CrossSiteSubmit:
     attacker_html: str
     cookie: dict
     responses: dict[str, int] = field(default_factory=dict)
+    admission: Any = None
+    refused: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def run(self, context) -> None:
         """Seed the cookie, install the route policy, submit, then read back."""
@@ -812,6 +821,14 @@ class _CrossSiteSubmit:
             except Exception:  # boundary: cleanup
                 pass
             return
+        if self.admission is not None:
+            refusal = await self.admission.admit(request.method, request.url, dict(request.headers),
+                                                 request.post_data_buffer, capability="csrf")
+            if refusal is not None:
+                self.obs.load_error = refusal.reason
+                self.refused.set()
+                await _quietly(route.abort())
+                return
         # Allowed to the real network -- continue UNCHANGED.
         # No header is ever added or removed here: the
         # browser's own cookie jar + SameSite logic is the
@@ -828,7 +845,10 @@ class _CrossSiteSubmit:
         obs, plan = self.obs, self.plan
         await page.goto(plan.attacker_url, timeout=self.timeout_ms, wait_until="commit")
         try:
-            await page.wait_for_url(plan.victim_url, timeout=self.timeout_ms)
+            if self.admission is None:
+                await page.wait_for_url(plan.victim_url, timeout=self.timeout_ms)
+            elif not await self.reached(page):
+                return False
         except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"cross-site submission did not reach the victim: {e}"
             return False
@@ -839,6 +859,23 @@ class _CrossSiteSubmit:
             obs.load_error = "cancelled before readback"
             return False
         return True
+
+    async def reached(self, page) -> bool:
+        """Wait for the victim page while the submission may wait for the operator's
+        answer; False as soon as it is refused."""
+        landed = asyncio.ensure_future(page.wait_for_url(
+            self.plan.victim_url, timeout=self.timeout_ms + _ANSWER_MS))
+        refused = asyncio.ensure_future(self.refused.wait())
+        try:
+            await asyncio.wait({landed, refused}, return_when=asyncio.FIRST_COMPLETED)
+            if landed.done():
+                landed.result()
+                return True
+            return False
+        finally:
+            for job in (landed, refused):
+                job.cancel()
+            await asyncio.gather(landed, refused, return_exceptions=True)
 
     async def readback(self, page) -> None:
         """The independent GET-only readback in the same context."""

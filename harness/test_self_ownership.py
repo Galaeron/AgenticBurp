@@ -314,6 +314,8 @@ class CrossIdentityConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
     def _run(self, ledger, *, anon_served=False):
         class V(CrossIdentityValidator):
             async def _probe(self, url, headers, session_ref=None):
+                if not url.endswith("/api/tickets/7"):
+                    return identity_compare.Probe(404, "Not Found")   # the absent-object control
                 if headers.get("Authorization") == "Bearer bob" or anon_served:
                     return identity_compare.Probe(200, "ALICE-TICKET-7-PRIVATE-NOTES-12345")
                 return identity_compare.Probe(403, "Forbidden")

@@ -825,7 +825,8 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
         """The findings stored for this run's attempts so far (also while it runs), each
         with the lifecycle_state and proof_status the store gives it and its bound proof's
         assessment (`proof`), their counts, the run's explored leads (by proof tier) and the
-        precise negatives tested clean (report_negatives, as the host's report lists them)."""
+        precise negatives tested clean and the checks left open (`partly_tested`), both as
+        the host's report lists them (report_negatives)."""
         srv._require_read_auth(authorization)
         from harness import report_negatives, security, store
         run, _ = await _find_run(srv, job_id)
@@ -845,7 +846,8 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
         return {"job_id": job_id, "attempt_run_ids": attempts, "counts": counts,
                 "status": run.get("status"), "model_review": review,
                 "findings": security.sanitize_data(rows), "explored_leads": security.sanitize_data(leads),
-                "tested_clean": security.sanitize_data(clean)}
+                "tested_clean": security.sanitize_data(clean),
+                "partly_tested": security.sanitize_data(report_negatives.partly_tested_entries(coverage))}
 
 
 def _add_run_output_routes(srv: Any, router: APIRouter) -> None:

@@ -19,7 +19,7 @@ from harness.exchange_shapes import (
     _accepts_xml, _has_file_shape, _has_injectable_param, _has_redirect_param, _has_url_param,
 )
 from harness.models import ComponentCandidate, Finding, HttpExchange
-from harness.validators.base import capped_severity
+from harness.validators.base import capped_severity, is_observation
 
 if TYPE_CHECKING:
     from harness.config_settings import ValidatorsSettings
@@ -33,6 +33,23 @@ log = logging.getLogger("harness.orchestrator")
 # access_control_gate._CAPPED_CONFIDENCE: below the reporting gate (0.5),
 # non-zero so the observation is retained for audit.
 _CROSS_IDENTITY_REJECT_CAP = 0.15
+
+
+def _split_off_finding(proved, source: Finding, proved_class: str) -> Finding:
+    """The finding of `proved_class` a validator proved while testing `source`."""
+    return Finding(
+        vulnerability_class=proved_class,
+        confidence=min(1.0, max(proved.confidence, 0.0)),
+        severity=capped_severity(
+            ("info" if is_observation(proved) else proved.severity or source.severity or "medium"),
+            getattr(proved, "severity_cap", "")),
+        summary=proved.summary or f"{proved.validator} confirmed {proved_class}",
+        evidence=proved.evidence or "",
+        suggested_test=(f"Proved by {proved.validator} while testing a "
+                        f"{source.vulnerability_class!r} finding on this request"),
+        basis="derived",
+        principal_id=source.principal_id,
+        request_template_id=source.request_template_id)
 
 
 _REDISCOVERY_SYSTEM_PROMPT = """

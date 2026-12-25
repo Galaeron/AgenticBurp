@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 log = logging.getLogger("harness.tool_proxy")
@@ -86,6 +87,8 @@ class ToolProxy:
         self.client_timeout = _CLIENT_TIMEOUT_SECONDS if client_timeout is None else client_timeout
         self.port: int | None = None
         self.forwarded = 0
+        # How often the target gave each (status, path a redirect leads to).
+        self.answers: Counter[tuple[int, str]] = Counter()
         self.refused: dict[str, int] = {}
         self.stop_reason = ""
         self._server: asyncio.base_events.Server | None = None
@@ -255,6 +258,7 @@ class ToolProxy:
         resp_headers = {k: v for k, v in (out.headers or {}).items()
                         if k.lower() not in _RESPONSE_DROP}
         location = next((k for k in resp_headers if k.lower() == "location"), None)
+        self.answers[(out.status or 502, urlsplit(resp_headers[location]).path if location else "")] += 1
         if location:
             resp_headers[location] = self._rewrite_location(url, resp_headers[location])
         return out.status or 502, resp_headers, (out.body or "").encode("utf-8")

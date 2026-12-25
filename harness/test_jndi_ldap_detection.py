@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
 import re
 import socket
 import time
@@ -118,13 +119,13 @@ def free_port() -> int:
     """A loopback port free for TCP AND UDP. The collaborator's DNS recorder binds UDP on
     the same port number as its HTTP listener; on Windows a port free for TCP can sit in an
     excluded UDP range, and the recorder then fails to bind (PermissionError) -- CI saw
-    that as "the DNS recorder could not start" in a test that needs the dns mode to run."""
-    for _ in range(50):
-        with socket.socket() as tcp:
-            tcp.bind(("127.0.0.1", 0))
-            port = tcp.getsockname()[1]
+    that as "the DNS recorder could not start" in a test that needs the dns mode to run.
+    Windows hands out neighbouring ports, and an excluded range spans hundreds of them, so
+    the ports tried are spread over the whole range below the automatic ones."""
+    for port in random.sample(range(20000, 49000), 200):
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                tcp.bind(("127.0.0.1", port))
                 udp.bind(("127.0.0.1", port))
         except OSError:
             continue

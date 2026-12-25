@@ -85,6 +85,8 @@ class RunHandoff:
         self._captures_enumerated = False
         self._state = None
         self._touched: set[tuple[str, str]] = set()
+        self._answered = 0                       # sends of the run's transport that got an answer
+        self._requests_sent: int | None = None   # the run's request budget spent, at finish
         self._skipped: dict[tuple[str, str], dict] = {}
         self._worklist_skipped: list[dict] = []
         self._gap_feedback: dict | None = None   # the result's coverage gap feed, at finish
@@ -156,6 +158,7 @@ class RunHandoff:
                                      example=f"{method} {redacted_path(url)}")
         if executed:
             with self._lock:
+                self._answered += outcome != "error"
                 testing = _TESTING_FROM in self._phases_begun
             if testing:
                 try:
@@ -197,10 +200,11 @@ class RunHandoff:
             merged.merge((self._guardrail_preflight or {}).get("groups"))
         return merged.as_list()
 
-    def finish(self, status: str, result: dict | None = None) -> None:
+    def finish(self, status: str, result: dict | None = None, *, requests_sent: int | None = None) -> None:
         with self._lock:
             self.status = status
             self._model_review = (result or {}).get("model_review") or None
+            self._requests_sent = requests_sent
             summary = (result or {}).get("worklist_summary") or {}
             self._worklist_skipped = [
                 {"method": (s.get("method") or "GET").upper(), "path": s.get("path") or "",
@@ -280,6 +284,8 @@ class RunHandoff:
             "schema_version": SCHEMA_VERSION, "run_id": self.run_id, "host": self.host,
             "netloc": self.netloc, "base_url": self.base_url, "status": self.status,
             "started_at": self.started_at, "updated_at": self._clock(),
+            # requests sent: null until the run ends (or when its budget is unknown).
+            "requests_sent": self._requests_sent, "requests_answered": self._answered,
             "phases": phases,
             # Whether the model reviewed the run's exchanges (review_outcome.summary).
             "model_review": model_review,
@@ -347,7 +353,8 @@ def finish(run_context, status: str, result: dict | None = None) -> None:
     if handoff is None:
         return
     try:
-        handoff.finish(status, result)
+        used = getattr(getattr(run_context, "budget", None), "used", None)
+        handoff.finish(status, result, requests_sent=used if isinstance(used, int) else None)
     except Exception as exc:  # boundary: logged
         log.warning("handoff finish failed (%s)", type(exc).__name__)
 
@@ -401,6 +408,31 @@ def latest_for_host(host: str, output_dir: Path | str) -> dict:
         changes.extend(changes_for_run(doc.get("run_id") or "", output_dir))
     return {"host": host, "handoff": docs[0] if docs else None, "runs": len(docs),
             "changes": changes}
+
+
+def run_state_line(handoff: dict | None) -> str:
+    """What the newest run on a host did, when it is not a completed run that got
+    answers: never ran, stopped after N of M phases, still open, or sent nothing. ""
+    when it completed and its requests were answered."""
+    if not handoff:
+        return "No engagement run is recorded for this host: no active testing was run."
+    name, status = f"The latest run on this host (`{_md_escape(handoff.get('run_id'))}`)", str(handoff.get("status") or "")
+    phases = handoff.get("phases") or {}
+    done, not_run = len(phases.get("completed") or []), len(phases.get("not_run") or [])
+    begun = len(phases.get("begun") or [])
+    sent, answered = handoff.get("requests_sent"), handoff.get("requests_answered")
+    parts = []
+    if not phases.get("run_completed") or status != "done":
+        how = {"incomplete": "ended with its model review incomplete", "cancelled": "was cancelled", "error": "ended with an error",
+               "running": "has not finished (it is running, or it was interrupted without a final record)",
+               "done": "ended early"}.get(status, f"ended with status {_md_escape(status or 'unknown')}")
+        parts.append(f"{how} before its first phase" if not begun
+                     else f"{how} after {done} of {begun + not_run} phases")
+    if sent == 0:
+        parts.append("sent no request, so it tested nothing on the target")
+    elif isinstance(sent, int) and answered == 0:
+        parts.append(f"got no answer to its own requests ({sent} counted)")
+    return f"{name} {' and '.join(parts)}." if parts else ""
 
 
 def _md_escape(text) -> str:

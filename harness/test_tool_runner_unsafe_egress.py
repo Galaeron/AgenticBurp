@@ -19,6 +19,7 @@ from harness import tool_runner as tr
 from harness import tool_runner_sandbox as sb
 from harness.testing_fixtures.process_state import keep_sandbox_settings
 from harness.test_tool_runner_sandbox import _ALIAS, _FakeDocker, _result, _value
+from harness.unsafe_agent.admission import Step
 from harness.unsafe_agent.executor import Executor
 from harness.unsafe_agent.operations import SANDBOX_UNAVAILABLE
 
@@ -201,7 +202,8 @@ class AgentPauseTest(_LocalConfig):
 
     def executor(self, prove_tool):
         ns = SimpleNamespace(leads=["lead-a", "lead-b"], proof_send=None, paused=None,
-                             approve_proof_sends=None,
+                             approve_proof_sends=None, proof_step=lambda lead: Step(),
+                             tool_gate=SimpleNamespace(approver=None),
                              traffic=SimpleNamespace(fetch_blob=None, add=lambda exchange: None))
         ns.pause = lambda cause, detail="": Executor.pause(ns, cause, detail)
         calls = []

@@ -120,7 +120,8 @@ class RetryTestBase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(sleep.stop)
 
     def client(self, wire, **kwargs) -> OllamaClient:
-        client = OllamaClient("http://fake-ollama:11434", **kwargs)
+        client = OllamaClient("http://fake-ollama:11434", access={"own_hosts": ["fake-ollama"]},
+                              **kwargs)
         client.rate_limiter = _CountingGate()
         client.audit_logger = Mock()
         transport = httpx.MockTransport(wire)
@@ -658,7 +659,7 @@ class TransientRetriesConfigTests(unittest.TestCase):
     def test_standalone_pipeline_client_uses_the_configured_value(self):
         from harness.analysis_pipeline import AnalysisPipeline
         for value, expected in ((0, 0), (1, 1), (None, 2)):
-            ollama = {"base_url": "http://fake-ollama:11434"}
+            ollama = {"base_url": "http://fake-ollama.localhost:11434"}
             if value is not None:
                 ollama["transient_retries"] = value
             pipeline = AnalysisPipeline(None, None, None, {"ollama": ollama})

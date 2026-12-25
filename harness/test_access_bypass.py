@@ -1,5 +1,6 @@
 """access_bypass against a front end that decides on the raw path, with safe twins."""
 import asyncio
+import hashlib
 import json
 import unittest
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -19,6 +20,8 @@ setUpModule, tearDownModule = module_temp_store()
 
 REPORT = json.dumps({"report": [{"user": f"u{i}", "salary": 1000 + 37 * i} for i in range(12)]})
 SHELL = "<html><head><title>Shop</title></head><body><div id=root></div></body></html>"
+LAYOUT = "<html><body>" + "".join(
+    f"<li>{hashlib.sha256(str(i).encode()).hexdigest()}</li>" for i in range(30)) + "<p>%s</p></body></html>"
 ADMIN, USER = {"Authorization": "Bearer admin"}, {"Authorization": "Bearer user"}
 
 
@@ -61,11 +64,13 @@ def app(kind):
             admin = True
         blocked = {"raw": path.startswith("/admin"), "rewrite": path.startswith("/admin"),
                    "address": route.startswith("/admin"), "safe": route.startswith("/admin"),
-                   "spa": path.startswith("/admin")}.get(kind, route.startswith("/admin"))
+                   "spa": path.startswith("/admin"), "soft": path.startswith("/admin")}.get(kind, route.startswith("/admin"))
         if blocked and not admin:
             return 403, {}, "Forbidden"
         if kind == "spa" and not path.startswith("/admin"):
             return 200, {}, SHELL
+        if route == "/admin/report" and kind == "soft":
+            return 200, {}, LAYOUT % ("Salaries: 1000, 1037" if admin else "You may not see this")
         if route == "/admin/report":
             return 200, {}, REPORT
         return (200, {}, SHELL) if route == "/" else (404, {}, "not found")
@@ -123,6 +128,11 @@ class AccessBypassTests(EvidenceCase):
                     result = self.run_leg(kind, with_admin=with_admin)
                     self.assertEqual("not_confirmed", result.status, result.summary)
                     self.assertNotIn("OBSERVATION", result.summary)
+
+    def test_a_back_end_that_refuses_with_a_200_in_the_same_layout_is_a_negative(self):
+        result = self.run_leg("soft")
+        self.assertIn("/%2e/admin/report", [path for _m, path, _b in self.sent])
+        self.assertFalse(result.confirmed, result.summary)
 
     def test_what_it_never_sends(self):
         for path, method in (("/admin/report/delete", "GET"), ("/admin/report", "POST")):

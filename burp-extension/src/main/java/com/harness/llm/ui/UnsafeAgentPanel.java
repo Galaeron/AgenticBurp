@@ -95,6 +95,7 @@ public final class UnsafeAgentPanel extends JPanel {
     private final JTextArea requestArea = area();
     private final JButton approveBtn = new JButton("Approve this request");
     private final JButton denyBtn = new JButton("Deny this request");
+    private final JButton wholeBtn = new JButton("Show it whole");
     private final JTextField steerField = new JTextField("", 36);
     private final JButton steerBtn = new JButton("Send steer note");
     private final JButton pauseBtn = new JButton("Pause");
@@ -107,7 +108,7 @@ public final class UnsafeAgentPanel extends JPanel {
         super(new BorderLayout(4, 4));
         this.client = client;
         this.statusSource = statusSource;
-        confirmer = message -> JOptionPane.showConfirmDialog(this, message, "Unsafe agent",
+        confirmer = message -> JOptionPane.showConfirmDialog(this, scrolled(message), "Unsafe agent",
                 JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
         poller = new Timer(POLL_MS, e -> pollTick());
         targetField.setEditable(false);
@@ -126,6 +127,7 @@ public final class UnsafeAgentPanel extends JPanel {
         startBtn.addActionListener(e -> startClicked());
         approveBtn.addActionListener(e -> answerClicked(true));
         denyBtn.addActionListener(e -> answerClicked(false));
+        wholeBtn.addActionListener(e -> wholeClicked());
         steerBtn.addActionListener(e -> steerClicked());
         pauseBtn.addActionListener(e -> controlClicked("pause"));
         resumeBtn.addActionListener(e -> controlClicked("resume"));
@@ -171,7 +173,7 @@ public final class UnsafeAgentPanel extends JPanel {
                 new JScrollPane(approvalList), new JScrollPane(requestArea));
         approvalSplit.setResizeWeight(0.4);
         approvals.add(approvalSplit, BorderLayout.CENTER);
-        approvals.add(row(approveBtn, denyBtn), BorderLayout.SOUTH);
+        approvals.add(row(approveBtn, denyBtn, wholeBtn), BorderLayout.SOUTH);
 
         JPanel controls = new JPanel();
         controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
@@ -663,11 +665,45 @@ public final class UnsafeAgentPanel extends JPanel {
         }
         sb.append("\nAgent: ").append(clean(a.agent)).append("\nTool: ").append(clean(a.tool))
           .append("\nRequest: ").append(clean(a.summary));
+        if (a.detail != null && !a.detail.isBlank()) {
+            sb.append("\n\nWhat Approve lets out:\n").append(cleanLines(a.detail));
+        }
         if (isProof(a)) {
             sb.append("\n\nThe harness replays this lead to prove it; approving lets the replay send these writes"
                     + " to the target. Denied or unanswered, nothing is replayed and the lead stays a lead.");
         }
         return sb.toString();
+    }
+
+    /** The server's text of what a yes lets out: every line of it, each without control characters. */
+    static String cleanLines(String text) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.split("\n", -1)) {
+            if (sb.length() > 0) sb.append('\n');
+            line.codePoints().filter(c -> c >= 32 && c != 127 && Character.getType(c) != Character.FORMAT)
+                    .forEach(sb::appendCodePoint);
+        }
+        return sb.toString();
+    }
+
+    /** A dialog message whose long lines wrap and whose end can be scrolled to. */
+    private static JScrollPane scrolled(String message) {
+        JTextArea text = new JTextArea(message, Math.min(24, 4 + message.length() / 70), 80);
+        text.setEditable(false);
+        text.setLineWrap(true);
+        text.setCaretPosition(0);
+        return new JScrollPane(text);
+    }
+
+    /** Reads the selected request again with nothing cut out of it (GET .../approvals/{id}). */
+    void wholeClicked() {
+        PendingApproval a = selectedApproval();
+        if (a == null) return;
+        String id = runId;
+        dispatch(null, () -> {
+            PendingApproval whole = client.unsafeAgentApproval(id, a.request_id);
+            return () -> requestArea.setText(requestText(whole));
+        });
     }
 
     /** The question Approve asks. */
@@ -739,6 +775,7 @@ public final class UnsafeAgentPanel extends JPanel {
         startBtn.setEnabled(targetUrl() != null && !isLive(view));
         approveBtn.setEnabled(selectedApproval() != null);
         denyBtn.setEnabled(selectedApproval() != null);
+        wholeBtn.setEnabled(selectedApproval() != null);
         steerBtn.setEnabled(running);
         pauseBtn.setEnabled(running);
         resumeBtn.setEnabled("paused".equals(s));

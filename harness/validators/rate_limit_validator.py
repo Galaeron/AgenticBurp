@@ -67,7 +67,8 @@ from .send_failures import burst_guardrail
 _THROTTLE_MARKERS = re.compile(
     r"rate ?limit|too many (requests|attempts)|slow down|try again later|"
     r"temporarily (locked|blocked)|account (locked|is locked)|lockout|"
-    r"throttl|429|retry.?after",
+    # The number alone may be part of a token or an id: it counts as a named status only.
+    r"throttl|(?:http(?:/[\d.]+)?|status(?:code)?|code|error)[^\w]{0,6}429(?!\w)|>\s*429(?!\w)|retry.?after",
     re.IGNORECASE,
 )
 

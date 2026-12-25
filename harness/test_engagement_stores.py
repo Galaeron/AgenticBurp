@@ -23,6 +23,7 @@ import yaml
 from harness import data_maintenance, data_maintenance_cli, store, store_layout, store_maintenance
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.server_app import make_app, server_of
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _A, _B = "acme-2026", "globex-2026"
 _URL_A = "https://a.example/api/1"
@@ -52,6 +53,9 @@ def _rows(path: Path, sql: str, params=()) -> list:
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class _StoreFixture(unittest.TestCase):
@@ -392,6 +396,50 @@ class CloseCliTests(_StoreFixture):
 
         code, result = self._main("engagements")
         self.assertEqual([entry["engagement_id"] for entry in result["stores"]], [_B])
+
+    def test_a_moment_of_refused_renames_does_not_fail_the_close(self):
+        """On Windows a scanner can hold a file just written; elsewhere no rename publishes one."""
+        self._seed_two_engagements()
+        real, refused = os.rename, []
+
+        def rename(source, destination):
+            name = Path(source).name
+            if name.startswith((".export-", ".sqlite-snapshot-")) and refused.count(name) < 2:
+                refused.append(name)
+                raise PermissionError(13, "in use")
+            return real(source, destination)
+
+        # The real pause between tries: a scanner may hold the file for a moment here too.
+        with mock.patch.object(data_maintenance.os, "rename", rename):
+            code, result = self._main("close-engagement", "--engagement-id", _A, "--confirm", _A,
+                                      "--export-dir", str(self.root / "operator_exports"))
+        self.assertEqual((code, result["status"]), (0, "closed"), result)
+        self.assertEqual(bool(refused), os.name == "nt")
+
+
+class RenameWhenFreeTests(unittest.TestCase):
+
+    def _rename(self, *outcomes) -> int:
+        with mock.patch.object(data_maintenance.os, "rename", side_effect=outcomes) as rename, \
+                mock.patch.object(data_maintenance, "_RENAME_WAIT_S", 0):
+            try:
+                data_maintenance._rename_when_free(Path("a"), Path("b"))
+            finally:
+                self.tries = rename.call_count
+        return self.tries
+
+    def test_a_refusal_that_passes_is_tried_again(self):
+        self.assertEqual(self._rename(PermissionError(), PermissionError(), None), 3)
+
+    def test_a_refusal_that_stays_is_raised(self):
+        with self.assertRaises(PermissionError):
+            self._rename(*[PermissionError()] * 50)
+        self.assertEqual(self.tries, data_maintenance._RENAME_TRIES)
+
+    def test_an_existing_destination_is_refused_at_once(self):
+        with self.assertRaises(FileExistsError):
+            self._rename(FileExistsError(), None)
+        self.assertEqual(self.tries, 1)
 
 
 class RetentionTests(_StoreFixture):

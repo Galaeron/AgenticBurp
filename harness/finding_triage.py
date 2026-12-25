@@ -338,6 +338,35 @@ def is_confirmable_class(vuln_class: str | None) -> bool:
     return any(marker in lowered for marker in CONFIRMABLE_CLASS_MARKERS)
 
 
+# Legs that decide from what a response shows (a header, an exposed file, a banner, a
+# recognised format) and exploit nothing, whether they read the capture or asked again.
+# test_proof_basis checks every passive validator is listed.
+OBSERVING_LEGS = frozenset({
+    "content_exposure_validator", "cors_validator", "crypto_validator", "csp_validator",
+    "deserialization_validator", "error_handling_validator", "listing_exposure_validator",
+    "metrics_exposure_validator", "recon_validator", "security_headers_validator",
+    "sensitive_file_validator", "subdomain_takeover_validator", "verbose_error_validator",
+    "well_known_validator"})
+PROOF_REPLAY, PROOF_OBSERVATION, PROOF_TOOL, PROOF_NONE = "live_replay", "observation", "tool_reported", "none"
+
+
+def _confirming_leg(get) -> str:
+    return str(get("validator", "") or get("confirmed_by_leg", "") or "").strip().lower()
+
+
+def proof_kind(finding) -> str:
+    """What stands behind a confirmed finding row: an attack the harness sent
+    (PROOF_REPLAY), something it read in a response (PROOF_OBSERVATION), an external
+    tool's report (PROOF_TOOL), or no linked live exchange (PROOF_NONE). Read from the
+    linked proof (`validator`, `evidence_source`, `proof_live`), never from the class."""
+    get = finding.get if isinstance(finding, dict) else lambda key, default=None: getattr(finding, key, default)
+    if (get("evidence_source", "") or "") == "tool_reported":
+        return PROOF_TOOL
+    if _confirming_leg(get) in OBSERVING_LEGS:
+        return PROOF_OBSERVATION
+    return PROOF_REPLAY if get("proof_live", False) is True else PROOF_NONE
+
+
 def finding_triage(finding) -> dict[str, str]:
     """Evidence maturity and next action, independent of impact/probability.
 
@@ -349,7 +378,10 @@ def finding_triage(finding) -> dict[str, str]:
     verdict = (get("review_verdict", "") or "").lower()
     tier = ""
     if get("confirmed", False):
-        maturity = "confirmed_observation" if leg_tier(get("vulnerability_class")) == "none" else "confirmed"
+        # The leg that confirmed it decides; the class only when no leg is recorded.
+        leg = _confirming_leg(get)
+        observed = leg in OBSERVING_LEGS if leg else leg_tier(get("vulnerability_class")) == "none"
+        maturity = "confirmed_observation" if observed else "confirmed"
         priority = "review_confirmed"
         # The tier of the leg that confirmed it (PROVISIONAL_LEGS).
         tier = leg_tier(get("vulnerability_class"),

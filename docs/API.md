@@ -63,12 +63,13 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `POST /test-plans/{id}/observations` | Judge what a Burp-plane run observed, record the verdict under that nonce and return it (below) |
 | `POST /unsafe-agent/runs` | Start an unsafe agent run on the acknowledged target, from an earlier run's capture, inline exchanges, or neither (the agent crawls the target) (unsafe mode only) |
 | `GET /unsafe-agent/runs/{run_id}` | A run's phase, budgets used, pause cause, sub-agents, pending approvals and leads by tier (unsafe mode only) |
-| `GET /unsafe-agent/runs/{run_id}/approvals` | The confirmations a run waits on (unsafe mode only) |
+| `GET /unsafe-agent/runs/{run_id}/approvals` | The confirmations a run waits on, each with every request or the command a yes lets out (unsafe mode only) |
+| `GET /unsafe-agent/runs/{run_id}/approvals/{request_id}` | One confirmation with nothing cut out of it; credentials stay masked (unsafe mode only) |
 | `POST /unsafe-agent/runs/{run_id}/approvals/{request_id}` | Approve or refuse one confirmation; the actor is the authenticated caller (unsafe mode only) |
 | `POST /unsafe-agent/runs/{run_id}/steer` | Queue an operator note for the run's next turn (unsafe mode only) |
 | `POST /unsafe-agent/runs/{run_id}/pause` | Pause at the next step and save the state for resume (unsafe mode only) |
 | `POST /unsafe-agent/runs/{run_id}/resume` | Continue a paused run with its saved target, mode and limits (unsafe mode only) |
-| `POST /unsafe-agent/runs/{run_id}/cancel` | Stop a run: its run context, its tool processes, then its task (unsafe mode only) |
+| `POST /unsafe-agent/runs/{run_id}/cancel` | Stop a run: its run context, its tool processes, then its task; `cancelling` until they are proved ended, then `cancelled` or `cancel_failed` (unsafe mode only) |
 
 **Unsafe agent (off by default).** The `/unsafe-agent` routes drive the unsafe-mode agent. Every one of them
 answers 403 unless `unsafe_mode.enabled: true` is set in `harness/config.local.yaml` (the committed

@@ -30,13 +30,14 @@ cancels it through its run context. The handle reads and pauses only.
 from __future__ import annotations
 
 import json
-import re
-import secrets
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from harness.unsafe_agent.fences import fenced_note  # noqa: F401  (named here for its callers)
+from harness.unsafe_agent.patterns import first_matches
 
 TARGET_UNREACHABLE = "target_unreachable"
 MODEL_UNREACHABLE = "model_unreachable"
@@ -50,7 +51,6 @@ PAUSE_SUFFIX = ".unsafe_pause.json"
 STATE_VERSION = 1
 
 _NOTE_LIMIT = 2000
-_NOTE_FENCE_SHAPE = re.compile(r"<{2,}\s*(UNTRUSTED|OPERATOR)-[A-Z-]*[0-9a-f]*\s*>{2,}", re.I)
 _TRACE_LIMIT = 20
 _SUMMARY = 300
 
@@ -97,13 +97,6 @@ class SteerBox:
         return [{"agent": a, "note": t} for a, t in self._queue]
 
 
-def fenced_note(text: str) -> str:
-    """An operator note inside its own nonce fence, fence-shaped tokens defanged."""
-    fence = f"<<<OPERATOR-NOTE-{secrets.token_hex(8)}>>>"
-    body = _NOTE_FENCE_SHAPE.sub(lambda m: "[fence-marker]" + m.group(0).strip("<>"), text or "")
-    return f"{fence}\n{body}\n{fence}"
-
-
 # -- shared traces -----------------------------------------------------------
 
 def _short(value: Any) -> str:
@@ -134,13 +127,10 @@ class TraceBook:
 
     def search(self, pattern: str, *, reader: str, agent: str = "") -> dict:
         """Steps of agents other than `reader` (one `agent` when named) whose
-        row matches `pattern` (a case-insensitive regex, or text)."""
-        try:
-            rx = re.compile(pattern or "", re.I)
-        except re.error:
-            rx = re.compile(re.escape(pattern or ""), re.I)
+        row matches `pattern` (a case-insensitive regex, or text; patterns.first_matches)."""
         rows = [r for r in self.rows if r["agent"] != reader and (not agent or r["agent"] == agent)]
-        hits = [dict(r) for r in rows if rx.search(json.dumps(r, default=str))]
+        found = first_matches(pattern or "", [json.dumps(r, default=str) for r in rows])
+        hits = [dict(r) for r, m in zip(rows, found) if m is not None]
         return {"hits": hits[-_TRACE_LIMIT:], "searched": len(rows),
                 "agents": sorted({r["agent"] for r in rows})}
 

@@ -52,7 +52,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.bodies.append((self.command, caller, data))
         writer = caller != self.server.owner_token
         if writer and self.server.mode == "denied":
-            return self.reply(403, {})
+            return self.reply(403, {"error": "only the owner may change this"})
+        if writer and self.server.mode == "forbidden":
+            return self.reply(403, {"error": "You do not have permission to do this"})
+        if writer and self.server.mode == "expired":
+            return self.reply(401, {})
         if not writer and self.server.mode == "restore_failed":
             return self.reply(500, {})
         if not writer and self.server.slow_marker_reads and "harness_authz_" in json.dumps(self.server.obj):
@@ -301,6 +305,17 @@ class RestoreSafetyTests(_Fixture):
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("restore_succeeded=true", result.evidence)
         self.assertEqual(self.server.obj["description"], "original")
+
+    async def test_a_write_refused_for_want_of_a_login_is_no_held_control(self):
+        for mode in ("expired", "forbidden"):      # a 403 that a stranger may get as well
+            with self.subTest(mode):
+                self.server.mode = mode
+                self.server.received.clear()
+                result, _ = await self.dispatch()
+                self.assertEqual((result.status, result.control_outcome), ("inconclusive", "inconclusive"),
+                                 result.summary)
+                self.assertEqual(self.server.obj, self.original)
+                self.assertNotIn(None, [caller for _method, caller in self.server.received], "an anonymous write")
 
     async def test_denied_delete_sends_no_recreation(self):
         # Finding 3: a protected DELETE (403) used to run the recreation PUT,

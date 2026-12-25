@@ -66,7 +66,8 @@ class _Recorder:
 
 async def _use_every_client(origin: str) -> None:
     for api in ("ollama", "openai"):
-        client = OllamaClient(origin, api=api, transient_retries=0)
+        client = OllamaClient(origin, api=api, transient_retries=0,
+                              access={"own_hosts": ["model.example"]})
         await client.chat_json("qwen3:8b", "Reply with JSON.", _MARK)
         await client.list_models()
         await client.health_check()

@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 import httpx
 
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness import admitted_socket, driver_capture, egress_proxy, scope_lock, wire_raw
 from harness import run_context_destination, tool_runner_sandbox
 from harness.browser_driver import PlaywrightDriver, playwright_available
@@ -35,6 +36,8 @@ from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.crypto_validator import CryptoValidator
 from harness.validators.csrf_validator import CsrfValidator
 from harness.validators.websocket_validator import WebsocketValidator
+
+setUpModule, tearDownModule = module_temp_store()
 
 HOST = "127.0.0.1"
 ACTIVE = {"active_enabled": True, "allow_mutating_replay": True}

@@ -46,7 +46,7 @@ def _run_budget(run):
 
 def _recording_client(seen: list) -> OllamaClient:
     """A real OllamaClient whose transport step records the breaker it was handed."""
-    client = OllamaClient("http://fake-ollama.invalid:11434")
+    client = OllamaClient("http://fake-ollama.localhost:11434")
 
     async def send(url, payload, model, measurement, validated_system, validated_user,
                    stage="", breaker=None):

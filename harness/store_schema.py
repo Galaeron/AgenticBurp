@@ -97,17 +97,81 @@ def _connect() -> sqlite3.Connection:
             store_state._CONNECT_STATS["max_connect_ms"] = max(store_state._CONNECT_STATS["max_connect_ms"], elapsed_ms)
 
 
+class _KeptConnection(sqlite3.Connection):
+    """The store writer thread's connection: `close()` ends the write (what was not committed
+    is rolled back) and leaves it open for the next queued one. Opening and closing the only
+    connection of a WAL database for each write also checkpoints, syncs and deletes the log
+    each time, which on Windows is slower than a scan queues writes.
+
+    A commit on it survives this process being killed; a power failure can lose the latest
+    ones (synchronous=NORMAL), which is less than the queue in memory loses. The file is
+    synced when the connection closes, which is when no write is waiting."""
+    identity: tuple[str, tuple] | None = None      # set once it is kept
+    in_use = False      # a write that connects twice at once gets a second connection
+
+    def close(self) -> None:
+        if self.identity is None:
+            super().close()
+            return
+        self.in_use = False
+        if self.in_transaction:
+            self.rollback()
+
+    def close_file(self) -> None:
+        super().close()
+
+
+def _kept_connection() -> sqlite3.Connection | None:
+    """The writer thread's open connection when it is still on the selected file, else None.
+    The file identity is compared too: a deleted or recreated database is opened anew."""
+    conn = getattr(store_state._KEPT_CONNECTION, "conn", None)
+    if conn is None:
+        return None
+    identity = _db_identity(conn)
+    if identity is not None and identity == conn.identity:
+        conn.in_use = True
+        return conn
+    close_kept_connection()
+    return None
+
+
+def close_kept_connection() -> None:
+    """Close this thread's kept connection, if it has one."""
+    conn = getattr(store_state._KEPT_CONNECTION, "conn", None)
+    store_state._KEPT_CONNECTION.conn = None
+    if conn is not None:
+        conn.close_file()
+
+
+store_state._WRITER_IDLE_HOOKS.append(close_kept_connection)
+
+
+def _keep(conn: sqlite3.Connection, identity: tuple[str, tuple] | None) -> sqlite3.Connection:
+    if isinstance(conn, _KeptConnection) and identity is not None:
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.identity, conn.in_use = identity, True
+        store_state._KEPT_CONNECTION.conn = conn
+    return conn
+
+
 def _connect_counted() -> sqlite3.Connection:
+    on_writer = store_writer.running_deferred()
+    if on_writer and getattr(getattr(store_state._KEPT_CONNECTION, "conn", None), "in_use", False):
+        on_writer = False
+    kept = _kept_connection() if on_writer else None
+    if kept is not None:
+        return kept
+    factory = _KeptConnection if on_writer else sqlite3.Connection
     last_exc: sqlite3.OperationalError | None = None
     for attempt in range(_CONNECT_MAX_ATTEMPTS):
-        conn = sqlite3.connect(store_writer._db_path(), timeout=10.0)
+        conn = sqlite3.connect(store_writer._db_path(), timeout=10.0, factory=factory)
         try:
             identity = _db_identity(conn)
             if identity is not None and store_state._INITIALISED.get(identity[0]) == identity[1]:
                 conn.execute("PRAGMA busy_timeout=10000")
                 with store_state._STATS_LOCK:
                     store_state._CONNECT_STATS["skipped_initialisations"] += 1
-                return conn
+                return _keep(conn, identity)
             init_started = time.perf_counter()
             _initialise_connection(conn)
             after = _db_identity(conn)
@@ -117,7 +181,7 @@ def _connect_counted() -> sqlite3.Connection:
             with store_state._STATS_LOCK:
                 store_state._CONNECT_STATS["initialisations"] += 1
                 store_state._CONNECT_STATS["init_ms"] += (time.perf_counter() - init_started) * 1000.0
-            return conn
+            return _keep(conn, after)
         except sqlite3.OperationalError as exc:
             conn.close()
             if "locked" not in str(exc).lower():

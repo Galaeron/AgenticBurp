@@ -11,6 +11,9 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from harness import model_access
+from harness.model_key_env import without_model_keys
+
 SCHEMA_VERSION = 1
 _SECRET_PARTS = ("authorization", "cookie", "password", "passwd", "secret", "token", "api_key", "apikey")
 
@@ -28,6 +31,8 @@ def redact(value: Any) -> Any:
         return [redact(v) for v in value]
     if isinstance(value, Path):
         return str(value)
+    if isinstance(value, str) and "://" in value[:20]:
+        return model_access.shown_url(value)    # an address, without user:password@
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return repr(value)
@@ -59,10 +64,12 @@ def _git_state(repo_root: Path) -> tuple[str | None, bool | None]:
         return None, None
     try:
         revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo_root, check=True,
-                                  capture_output=True, text=True, timeout=5).stdout.strip()
+                                  capture_output=True, text=True, timeout=5,
+                                  env=without_model_keys()).stdout.strip()
         dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                     cwd=repo_root, check=True, capture_output=True,
-                                    text=True, timeout=5).stdout.strip())
+                                    text=True, timeout=5,
+                                    env=without_model_keys()).stdout.strip())
         return revision or None, dirty
     except (OSError, subprocess.SubprocessError):
         return None, None
@@ -222,6 +229,9 @@ class RunManifest:
                           # E9: per-stage model usage and phase walls, read from the
                           # run's own instrumentation block (None when it has none).
                           "model_metrics": _counters(instrumentation.get("model_metrics")),
+                          # What the run's model calls cost, and why they stopped
+                          # (model_cost.RunSpend; None: not tracked).
+                          "model_cost": redact(result.get("model_cost")),
                           "phase_timings": _counters(instrumentation.get("phase_timings")),
                           # sqlmap's held targets per endpoint family and the
                           # transport endpoints it skipped (None: sqlmap never asked).

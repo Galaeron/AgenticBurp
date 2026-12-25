@@ -104,7 +104,7 @@ def _config(**ollama) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg = copy.deepcopy(cfg)
-    cfg["ollama"].update({"base_url": "http://stub-llama:8089", "transient_retries": 0})
+    cfg["ollama"].update({"base_url": "http://stub-llama.localhost:8089", "transient_retries": 0})
     assert not cfg["ollama"].get("num_ctx"), "the shipped default leaves num_ctx unset"
     cfg["ollama"].update(ollama)
     return cfg

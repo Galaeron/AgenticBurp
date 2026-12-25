@@ -234,6 +234,7 @@ class IdorReadThrottleTests(_Base):
 class CrossIdentityThrottleTests(_Asserts, _RvpBase, unittest.TestCase):
     BFLA = "http://shop.invalid/admin/settings"
     BOLA = "http://shop.invalid/orders/1"
+    one_refusal = False     # refuse strangers and known accounts alike
 
     def _check(self, url, status_for):
         orch = self._orch()
@@ -243,7 +244,10 @@ class CrossIdentityThrottleTests(_Asserts, _RvpBase, unittest.TestCase):
         ex = _exchange(url, {"Authorization": "Bearer source"})
 
         async def fake(client, method, request_url, **kwargs):
-            return _response(method, str(request_url), status_for(_auth(kwargs)), "forbidden")
+            status, known = status_for(_auth(kwargs)), _auth(kwargs)
+            if status == 403 and not known and not self.one_refusal:
+                return _response(method, str(request_url), 401, "login required")
+            return _response(method, str(request_url), status, "forbidden")
 
         async def go():
             async with RunContext.create(allowed_hosts=["shop.invalid"], max_requests=50,
@@ -283,6 +287,13 @@ class CrossIdentityThrottleTests(_Asserts, _RvpBase, unittest.TestCase):
                 reports = self._check(url, lambda auth: 403)
                 self.assertEqual([(r.status, r.control_outcome) for r in reports],
                                  [("not_confirmed", "control_held")], _verdicts(reports))
+
+    def test_a_refusal_like_the_anonymous_one_is_not_a_held_control(self):
+        self.one_refusal = True
+        for url in (self.BFLA, self.BOLA):
+            with self.subTest(url=url):
+                self.assertEqual({(r.status, r.control_outcome) for r in self._check(url, lambda auth: 403)},
+                                 {("inconclusive", "inconclusive")})
 
 
 # --------------------------------------------------------------- api_security

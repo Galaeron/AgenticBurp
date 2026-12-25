@@ -68,7 +68,8 @@ from .readiness import Refusal
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
     protected_fields, replay_headers, select_targets, tested_inputs)
-from .sqlmap import _content_type_of, _looks_like_json, _mutate_json_param
+from .request_inputs import body_value, is_pointer, leaf_name, mutate_body
+from .sqlmap import _content_type_of, _looks_like_json
 
 _MAX_PARAMS = 3
 
@@ -186,7 +187,9 @@ def operator_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
         targets = [t for t in targets if t[0] == QUERY]
     elif guessed_body(exchange):
         targets = [t for t in targets if t[0] != BODY]
-    return sorted(targets, key=lambda t: not (t[0] == BODY and _id_like(t[1])))
+    if "multipart/" in _content_type_of(exchange).lower():
+        targets = [t for t in targets if t[0] != BODY]      # its fields carry text only
+    return sorted(targets, key=lambda t: not (t[0] == BODY and _id_like(leaf_name(t[1]))))
 
 
 def write_targets(exchange: HttpExchange) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -199,20 +202,20 @@ def write_targets(exchange: HttpExchange) -> tuple[list[tuple[str, str]], list[t
         return [], []
     inputs = operator_targets(exchange)
     protected = set() if _login_boundary(exchange) else protected_fields(p for _, p in inputs)
-    reachable = [t for t in inputs if (t[1] not in protected or _id_like(t[1]))
+    # A nested id of a PUT/PATCH belongs to what is stored, not to the filter: left out.
+    if method in ("PUT", "PATCH"):
+        inputs = [t for t in inputs if not is_pointer(t[1])]
+    reachable = [t for t in inputs if (t[1] not in protected or _id_like(leaf_name(t[1])))
                  and _captured_value(exchange, *t) not in (None, "")]
-    tried = [t for t in reachable if t[0] == QUERY or _id_like(t[1]) or method not in ("PUT", "PATCH")]
+    tried = [t for t in reachable if t[0] == QUERY or _id_like(leaf_name(t[1])) or method not in ("PUT", "PATCH")]
     return tried, reachable
 
 
 def _captured_value(exchange: HttpExchange, loc: str, param: str):
     """The scalar `param` was captured with, in its own type; None when it has none."""
-    body = exchange.request_body or ""
-    if loc == BODY and _looks_like_json(body, _content_type_of(exchange)):
-        value = (_json_object(body) or {}).get(param)
-        return value if isinstance(value, (str, int, float)) else None
-    text = urlsplit(exchange.url).query if loc == QUERY else body
-    return next((v for k, v in parse_qsl(text, keep_blank_values=True) if k == param), None)
+    if loc == BODY:
+        return body_value(exchange, param)
+    return next((v for k, v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True) if k == param), None)
 
 
 def json_write_fields(exchange: HttpExchange) -> list[str]:
@@ -258,7 +261,7 @@ def operator_request(exchange: HttpExchange, loc: str, param: str, op: str | Non
         query = urlencode(_bracket_operator(pairs, param, op, value))
         return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment)), body
     if _looks_like_json(body, _content_type_of(exchange)):
-        mutated = _mutate_json_param(body, param, {op: value} if op else value)
+        mutated = mutate_body(exchange, param, {op: value} if op else value)
         return (url, mutated) if mutated is not None else None
     pairs = parse_qsl(body, keep_blank_values=True)
     if not any(k == param for k, _ in pairs):
@@ -448,7 +451,7 @@ class NosqlValidator(Validator):
         write = method not in ("GET", "HEAD")
         everything = operator_targets(exchange)
         tried, reachable = write_targets(exchange) if write else (everything, everything)
-        targets, coverage = select_targets(finding, tried, _MAX_PARAMS, available=reachable)
+        targets, coverage = select_targets(finding, tried, _MAX_PARAMS, available=reachable, exchange=exchange)
         guessed = write and guessed_body(exchange)
         left_out = [param for loc, param in everything if (loc, param) not in tried + targets]
         if left_out:

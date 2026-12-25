@@ -153,11 +153,59 @@ ollama:
   # before its first model call, and every call to one is refused unsent. Set it
   # true only in config.local.yaml, for an engagement that permits the egress;
   # the run manifest and GET /health/details record it under model_egress.
+  # The same switch covers the server's address: a base_url that is not on this machine
+  # sends every prompt off it, whatever the model is called, so it needs
+  # allow_cloud_models: true and its prompts are masked (USER_MANUAL section 5).
+  # - own_hosts: your own model servers on your network, by host name or address
+  #   (["192.0.2.10", "models.lan"]; no scheme, port or wildcard). They are used without
+  #   that switch and without masking, like a server on this machine.
+  # - forwards_remote: true says the server at base_url, even one on this machine, is a
+  #   relay that passes prompts on: it is then treated as off this machine.
   allow_cloud_models: false
+  own_hosts: []
+  forwards_remote: false
+  # Login for a server that wants a key: the NAME of the environment variable that holds
+  # it, never the key. Read when the harness starts, which fails when the variable is not
+  # set. The key goes only to base_url's own origin, over https (plain http only to this
+  # machine), for chat, the model list and the health check.
+  api_key_env: null
+  # With base_url at openrouter.ai: every request asks for providers that neither train on
+  # prompts nor keep them. A model without such a provider is refused by the service.
+  private_routing: true
+  # In a prompt that leaves this machine, also mask secrets that nothing labels: private
+  # keys, the key formats of common issuers, and random-looking strings of 20 or more
+  # characters wherever they stand (a value, a path, prose, a script). Ids, content hashes
+  # and class names stay readable (USER_MANUAL section 5). A prompt to a model on this
+  # machine or in own_hosts is never changed. This is no privacy filter: personal data
+  # (names, e-mail addresses, card numbers) is STILL SENT. false: cookies, credential
+  # headers, tokens and the run's own session values are masked, as without this setting.
+  mask_unlabelled_secrets: true
+  # Money limit for one run's model calls, in US dollars (null: none). At the limit no
+  # further call is sent; the run finishes with what it has and says so. A call's cost is
+  # what the reply states (openrouter.ai does), else its tokens at price_per_million, in
+  # dollars; a limit with neither is an error. One price covers every model, so give the
+  # dearest one you use. With price_per_million and max_output_tokens both set, the limit
+  # is never passed; without one of them calls run one at a time while a limit is set,
+  # and the last one may pass it.
+  max_cost_usd: null
+  price_per_million: null
+  # Example for harness/config.local.yaml: every model role on OpenRouter.
+  #   ollama:
+  #     base_url: "https://openrouter.ai/api/v1"
+  #     api: "openai"
+  #     api_key_env: "OPENROUTER_API_KEY"
+  #     allow_cloud_models: true
+  #     num_ctx: 32768            # the smallest context window of the models you use
+  #     max_output_tokens: 4096
+  #     max_cost_usd: 5
+  #     price_per_million: {input: 1.0, output: 4.0}
+  #   coordinator: {model: "<vendor>/<model>"}
+  #   agent_defaults: {model: "<vendor>/<model>"}
+  #   surface_prioritization: {model: "<vendor>/<model>"}
   # Model-call pacer (O11): one token bucket shared by every call to a remote or
   # cloud model in the process (agents, routing, writeups). A model on this machine
-  # (loopback base_url, not a cloud tag) is not paced unless local_models is true: set
-  # that when the loopback port forwards to a remote or paid model. Up to burst_calls start back
+  # (loopback base_url, not a cloud tag) is not paced unless local_models is true, or
+  # forwards_remote says the port forwards to a remote model. Up to burst_calls start back
   # to back, then calls_per_minute. A call not admitted within max_wait_seconds
   # fails unsent (not retried, not a circuit-breaker failure). burst_calls and
   # calls_per_minute are the values the pacer always had; the wait bound is new.
@@ -1262,6 +1310,14 @@ validators:
   graphql:
     enabled: true
     timeout: 10.0
+    # OFF by default: more requests. When introspection is refused, ask for misspelt field
+    # names, read the real ones in the server's "Did you mean ..." error texts, and ask the
+    # same credential-field question with them. Read-only queries, never a mutation. Only a
+    # returned credential value confirms; recovered names alone are an observation.
+    suggestions: false
+    # Sends of that step per check (hard cap 60). POSTs also count toward
+    # mutating_ceiling_by_check.graphql, so a POST-only server needs that entry raised too.
+    max_suggestion_sends: 30
   # Rate-limit / lockout leg (V4): replays the captured auth request min_attempts
   # times via authorize_burst and confirms "no rate limiting" only if all reach
   # the server un-throttled. Needs validators.max_burst_size >= min_attempts to
@@ -1327,6 +1383,16 @@ validators:
   # entry (client_trust with no entry: 2 more writes than its captured attempt used).
   encoding_parity:
     enabled: false
+  # HTTP request smuggling. raw_wire: true sends the probes with their exact framing on a socket
+  # of their own (Content-Length and Transfer-Encoding as written) and can confirm; false keeps
+  # the probes on the ordinary client, which can only name a candidate. Off by default: on a
+  # vulnerable front end the smuggled prefix can reach another user's request. Use it on a
+  # target nobody else is using. At most 13 requests, and 15 more for a probe that looks like a hit.
+  http_request_smuggling:
+    enabled: true
+    timeout: 30.0
+    max_redirects: 0
+    raw_wire: false
   # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
   # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
   # identity, then with no credentials, plus a control URL nobody opened. Confirms only when

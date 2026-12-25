@@ -13,15 +13,18 @@ none of them calls a tool directly. A step is checked, in order:
   5. the recon budget, for recon steps;
   6. a dangerous tool needs the operator's confirmation, and the operator's
      approval rules may make any call need it or refuse it (ToolGate);
-  7. a send is built on the pinned target and takes one send from the
-     run's budget (500 by default) before it goes to the TargetTransport.
-     Writes are serialized (one mutex group).
+  7. a send is built on the pinned target before the operator is asked, so the
+     question shows the request that leaves. Writes are serialized.
+
+Then every request passes the run's admission step (admission.py) in the transport
+that sends it, whoever built it: pause, cancel, phase, rules, the operator's answer
+and one send of the run's budget (500 by default). `Step` carries what the operator
+approved for this call to it.
 
 The other tools (toolbox.SPECS: crawl, browse, fuzz, run_check, notes, coverage,
 sub-agents ...) state their kind there, and pass the same steps: a kind that sends
 the agent's own values needs the active phase, a reading kind is a recon step in
-recon, and each of their sends goes through `transmit` or a transport that takes
-a send from the same budget. A send may name an identity (identities.py); its
+recon, and each of their sends passes the admission step. A send may name an identity (identities.py); its
 credentials are attached by the transport, never by the model.
 
 In mode auto each sub-agent has its own plan and no-progress streak (`track`);
@@ -39,19 +42,25 @@ the run (operations.EnvironmentPause) instead of spending its budget.
 
 Leads come only from `propose_lead`, through `lead_proof.intake`, and change
 state only in `prove_all`, through `lead_proof.prove`. A proof that would
-replay writes asks the operator once per lead first (the same confirmation an
-agent's own write needs); refused, it sends nothing and the lead stays a lead.
+send writes, a replay or a coded check, asks the operator once per lead first (the
+same confirmation an agent's own write needs) and needs the active phase; refused,
+it sends no write and the lead stays a lead.
 Model text that claims a result becomes a note.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import lead_proof, leads
-from harness.unsafe_agent import http_send, toolbox
+from harness import lead_proof, leads, masked_values
+from harness.run_context import RunContext
+from harness.unsafe_agent import http_send, toolbox, tools_attack
+from harness.unsafe_agent.admission import (CHECK, PROOF, Admission, AdmittedTransport, Step,
+                                            current_step, step_scope)
+from harness.unsafe_agent.approvals import PROOF_AGENT
 from harness.unsafe_agent.gates import ACTIVE, RECON, Budgets, PhaseGate, ToolGate
 from harness.unsafe_agent.identities import Identities
 from harness.unsafe_agent.notebook import Notebook
@@ -60,7 +69,9 @@ from harness.unsafe_agent.operations import (SANDBOX_UNAVAILABLE, TARGET_FAILURE
                                              TraceBook, sandbox_unavailable)
 from harness.unsafe_agent.loop_control import (AxisLedger, Growth, Productivity, Progress,
                                                ReconBudget, axes_of, check_replan)
+from harness.unsafe_agent.patterns import PatternRefused
 from harness.unsafe_agent.precondition import PinnedTarget
+from harness.unsafe_agent.request_view import SentRequest
 from harness.unsafe_agent.shell import SHELL_TOOLS, AgentShell
 from harness.unsafe_agent.traffic import TrafficLog
 
@@ -114,7 +125,6 @@ class Executor:
                  identities: Identities | None = None, run_id: str = ""):
         self.target = target
         self.shell = shell
-        self.transport = transport
         self.traffic = traffic
         self.budgets = budgets
         self.phase = phase_gate
@@ -140,6 +150,15 @@ class Executor:
         self.traces = TraceBook()
         self.steer = SteerBox()
         self.paused: EnvironmentPause | None = None
+        self.admission = Admission(
+            budgets=budgets, phase=phase_gate, tool_gate=self.tool_gate,
+            paused=lambda: self.paused.cause if self.paused is not None else "",
+            cancelled=self._cancelled, gate=getattr(run_context, "gate", None),
+            run_budget=getattr(run_context, "budget", None))
+        if isinstance(run_context, RunContext):
+            run_context.admission = self.admission      # its transports ask before each send
+            run_context.budget.admission = self.admission
+        self.transport = transport
         self._target_errors = 0
         # Set by the entry point in wave and parallel modes: hypotheses -> rows.
         self.wave_runner: Callable[[list[str]], Awaitable[dict]] | None = None
@@ -147,6 +166,21 @@ class Executor:
             doc = traffic.get(ref) or {}
             self.progress.seed(doc.get("method") or "GET", doc.get("url") or "",
                                doc.get("response_status"), doc.get("response_body"))
+
+    @property
+    def transport(self) -> Any:
+        """The transport of the agent's own sends. It always has the run's admission step in
+        it: a run's own transport asks the step itself, any other is put behind it."""
+        return self._transport
+
+    @transport.setter
+    def transport(self, value: Any) -> None:
+        inside = getattr(getattr(value, "ctx", None), "admission", None) is self.admission
+        self._transport = value if inside or value is None \
+            else AdmittedTransport(value, self.admission)
+
+    def _cancelled(self) -> bool:
+        return bool(getattr(getattr(self.run_context, "cancel", None), "cancelled", False))
 
     # The top agent's line of work (shared by a wave's agents).
     @property
@@ -180,13 +214,16 @@ class Executor:
     async def execute(self, tool: str, args: Any, ctx: StepContext | None = None) -> StepOutcome:
         ctx = ctx or StepContext()
         args = args if isinstance(args, dict) else {}
-        refusal = await self._refusal(tool, args, ctx)
+        step = Step(agent=ctx.agent, tool=tool, phase=ctx.fixed_phase,
+                    kind=CHECK if tool == "run_check" else "call")
+        refusal = await self._refusal(tool, args, ctx, step)
         if refusal:
             outcome = StepOutcome(tool, {"refused": refusal})
             self._account(outcome, None, ctx)
         else:
             try:
-                outcome = await self._run(tool, args, ctx)
+                with step_scope(step):
+                    outcome = await self._run(tool, args, ctx)
             except EnvironmentPause as e:
                 outcome = self._paused_by(tool, e)
             except Exception as e:  # boundary: a sandbox failure pauses the run; others re-raise
@@ -201,12 +238,17 @@ class Executor:
         """Pause the run (the first cause stays): every later step is refused."""
         if self.paused is None:
             self.paused = EnvironmentPause(cause, detail)
+            withdraw = getattr(self.tool_gate.approver, "withdraw", None)
+            if withdraw is not None:
+                withdraw()      # nobody has to answer for a run that holds its sends
+        elif cause == SANDBOX_UNAVAILABLE != self.paused.cause:
+            self.paused.detail += f"; and {cause}: {detail}"    # a command that did not end
 
     def _paused_by(self, tool: str, e: EnvironmentPause) -> StepOutcome:
         self.pause(e.cause, e.detail)
         return StepOutcome(tool, {"refused": f"refused: the run is paused ({e.cause})"})
 
-    async def _refusal(self, tool: str, args: dict, ctx: StepContext) -> str:
+    async def _refusal(self, tool: str, args: dict, ctx: StepContext, step: Step) -> str:
         if self.paused is not None:
             return f"refused: the run is paused ({self.paused.cause})"
         if tool not in TOOLS:
@@ -214,7 +256,7 @@ class Executor:
         if self.budgets.in_wrap_up and tool not in WRAP_UP_TOOLS:
             return ("refused: the run is in its wrap-up reserve: only propose_lead and "
                     "finish run now")
-        reason = self._unavailable(tool, ctx)
+        reason = self._unavailable(tool, ctx) or self._masked(tool, args)
         if reason:
             return reason
         track = self.track(ctx)
@@ -229,11 +271,35 @@ class Executor:
             reason = self.recon.refusal()
             if reason:
                 return "refused: " + reason
-        base = self.traffic.get(self.traffic.resolve(str(args.get("base_ref") or ""))) \
-            if tool in SENDING_TOOLS or tool == "run_check" else None
-        return await self.tool_gate.decide(tool, args, agent=ctx.agent,
-                                           base_method=str((base or {}).get("method") or ""),
-                                           base_url=str((base or {}).get("url") or ""))
+        if tool in SENDING_TOOLS:
+            try:
+                step.built = [self.sent_request(r) for r in self._requests_of(tool, args, ctx)]
+            except (http_send.SendRefused, ValueError) as e:
+                return f"refused: {e}"
+            reason = self.phase.refusal(active_step=any(r.writes for r in step.built), phase=phase)
+            return reason or await self.tool_gate.decide_requests(tool, step.built,
+                                                                  agent=ctx.agent, step=step)
+        if tool == "run_check":     # it asks for each write it is about to send
+            return self.tool_gate.denied(tool, self._check_base(args), agent=ctx.agent)
+        return await self.tool_gate.decide(tool, args, agent=ctx.agent, step=step)
+
+    def _requests_of(self, tool: str, args: dict, ctx: StepContext) -> list[http_send.Request]:
+        """The requests a sending call makes, built on the pinned host, with their identity."""
+        if tool == "fuzz":
+            return [r for _, r in tools_attack.fuzz_requests(self, args, ctx)]
+        request, _base = http_send.build(self.target, self.traffic, args)
+        return [replace(request, identity=self.identities.named({"identity": request.identity}))]
+
+    def sent_request(self, request: http_send.Request) -> SentRequest:
+        """`request` as the admission step will see it leave."""
+        ref = self.identities.session_ref(request.identity) or ""
+        session = self.identities.sessions.get(ref) if ref and self.identities.sessions else None
+        headers = {**(session.headers if session else {}), **request.headers}
+        return Admission.request(request.method, request.url, headers, request.body, ref)
+
+    def _check_base(self, args: dict) -> list[SentRequest]:
+        doc = self.traffic.get(self.traffic.resolve(str(args.get("base_ref") or "")))
+        return [SentRequest.of(doc["method"], doc["url"])] if doc else []
 
     def _unavailable(self, tool: str, ctx: StepContext) -> str:
         """Why this run or this agent does not have `tool` now, or ""."""
@@ -253,6 +319,18 @@ class Executor:
         if spec is not None and spec.pool and self.pool is None:
             return "refused: this run has no sub-agents (mode auto has them)"
         return ""
+
+    @staticmethod
+    def _masked(tool: str, args: dict) -> str:
+        """Why a sending tool's arguments, a shell command included, may not run: they repeat a
+        placeholder. Said here so the agent learns what to do instead."""
+        spec = toolbox.SPECS.get(tool)
+        sends = (tool == "http_send" or tool in SHELL_TOOLS
+                 or (spec is not None and spec.kind in (toolbox.RECON_SENDS, toolbox.ACTIVE_SENDS)))
+        if not sends or not masked_values.proposed(json.dumps(args, default=str)):
+            return ""
+        return (f"refused: {masked_values.REASON}. Replay the exchange by its base_ref and leave "
+                "that part as it is: the harness sends the stored value")
 
     @staticmethod
     def _is_active(tool: str, args: dict) -> bool:
@@ -282,19 +360,19 @@ class Executor:
         if tool in toolbox.SPECS:
             return self._done(tool, await toolbox.SPECS[tool].run(self, args, ctx), ctx)
         if tool == "search_traffic":
-            return self._done(tool, self.traffic.search(str(args.get("pattern") or ""),
-                                                        field_name=str(args.get("field") or "")),
-                              ctx)
+            return self._done(tool, await self._matched(
+                self.traffic.search, str(args.get("pattern") or ""),
+                field_name=str(args.get("field") or "")), ctx)
         if tool == "search_traces":
-            return self._done(tool, self.traces.search(str(args.get("pattern") or ""),
-                                                       reader=ctx.agent,
-                                                       agent=str(args.get("agent") or "")), ctx)
+            return self._done(tool, await self._matched(
+                self.traces.search, str(args.get("pattern") or ""), reader=ctx.agent,
+                agent=str(args.get("agent") or "")), ctx)
         if tool == "list_parameters":
             return self._done(tool, {"parameters": self.traffic.parameters()}, ctx)
         if tool == "diff_traffic":
             a = self.traffic.resolve(str(args.get("a") or ""))
             b = self.traffic.resolve(str(args.get("b") or ""))
-            return self._done(tool, self.traffic.diff(a, b), ctx)
+            return self._done(tool, await asyncio.to_thread(self.traffic.diff, a, b), ctx)
         if tool == "advance_phase":
             reason = self.phase.advance()
             return self._done(tool, {"refused": reason} if reason else {"phase": ACTIVE}, ctx)
@@ -321,6 +399,14 @@ class Executor:
             return self._finish(ctx)
         return await self._send(args, ctx)
 
+    @staticmethod
+    async def _matched(search: Callable[..., dict], pattern: str, **kw: Any) -> dict:
+        """A search with the model's pattern, off the event loop and bounded (patterns.py)."""
+        try:
+            return await asyncio.to_thread(search, pattern, **kw)
+        except PatternRefused as e:
+            return {"refused": f"refused: {e}"}
+
     def _finish(self, ctx: StepContext) -> StepOutcome:
         """Stop, unless agents this one started still work."""
         working = [a.name for a in self.pool.running(ctx.agent)] if self.pool else []
@@ -334,7 +420,8 @@ class Executor:
     async def _shell(self, tool: str, args: dict, ctx: StepContext) -> dict:
         assert self.shell is not None
         result = await self.shell.run(tool, args, self.budgets, agent=ctx.agent,
-                                      writes_approved=AgentShell.wants_writes(tool, args))
+                                      writes_approved=AgentShell.wants_writes(tool, args),
+                                      approved=bool(current_step().rules))
         docs = result.pop("recorded", None) or []
         if docs:
             result["exchanges"] = [{**self.traffic.summary(ref), "ref": ref[:12]} for ref in
@@ -344,9 +431,9 @@ class Executor:
         return result
 
     async def transmit(self, request: http_send.Request, identity: str = "") -> dict:
-        """One send of an agent's request: a send of the budget, the run's
-        transport, the identity's session; writes one at a time."""
-        reason = self.budgets.take_send()
+        """One send of an agent's request: the run's transport (its admission step takes the
+        send from the budget), the identity's session; writes one at a time."""
+        reason = self.budgets.sends_spent()
         if reason:
             return {"refused": reason}
         session = self.identities.session_ref(identity)
@@ -371,12 +458,11 @@ class Executor:
 
     async def _send(self, args: dict, ctx: StepContext) -> StepOutcome:
         try:
-            request, _base = http_send.build(self.target, self.traffic, args)
-            identity = self.identities.named({"identity": request.identity})
+            [request] = self._requests_of("http_send", args, ctx)
         except (http_send.SendRefused, ValueError) as e:
             return self._done("http_send", {"refused": f"refused: {e}"}, ctx)
-        result = await self.transmit(replace(request, identity=identity), identity)
-        if "ref" not in result and "sent" not in result:      # the budget is spent
+        result = await self.transmit(request, request.identity)
+        if "ref" not in result and "sent" not in result:      # the admission step refused it
             return self._done("http_send", result, ctx)
         outcome, track = StepOutcome("http_send", result), self.track(ctx)
         sent = [(request.method, request.url, result.get("status"),
@@ -446,16 +532,11 @@ class Executor:
         """Record a lead a coded check proved, in place of the same claim unproven."""
         self.leads = [known for known in self.leads if known.lead_id != lead.lead_id] + [lead]
 
-    def harness_sends(self) -> int:
-        """The run's sends by the harness's own checks: those the agent's tools
-        did not make (each of those already took a send of the budget)."""
-        labels = getattr(getattr(self.run_context, "budget", None), "by_label", None) or {}
-        return sum(n for label, n in labels.items() if not label.startswith("unsafe_agent."))
-
     async def prove_with_checks(self, lead: leads.Lead) -> leads.Lead | None:
         """`lead` after the harness proof call limited to coded checks (no
         replay); None when the sandbox failed, which pauses the run."""
         from harness import tool_runner_sandbox
+        current_step().most_writes = self.write_ceiling(lead)
         with tool_runner_sandbox.unsafe_scope() as refusals:
             judged = await lead_proof.prove(
                 lead, registry=self.registry, unsafe_on=False,
@@ -466,33 +547,63 @@ class Executor:
             return None
         return judged
 
+    def proof_step(self, lead: leads.Lead) -> Step:
+        """What the proof of `lead` may send: nothing that writes until the operator says yes."""
+        return Step(agent=PROOF_AGENT, tool="http_send", kind=PROOF, lead_id=lead.lead_id,
+                    most_writes=self.write_ceiling(lead))
+
+    def write_ceiling(self, lead: leads.Lead) -> int:
+        """The most writes the coded checks for `lead` may send: their own ceilings in the
+        run's safety gate, summed, within what is left of the send budget."""
+        doc = self.traffic.get(lead.baseline_ref)
+        gate = getattr(self.run_context, "gate", None)
+        if doc is None or self.registry is None or gate is None:
+            return 0
+        checks = self.registry.for_lead(lead, lead_proof._exchange_of(doc),
+                                        run_context=self.run_context)
+        ceilings = sum(gate.mutating_headroom(None, getattr(c, "name", ""))[2] for c in checks)
+        return max(0, min(ceilings, self.budgets.limits.max_sends - self.budgets.sends))
+
     async def proof_send(self, request: dict) -> dict:
-        """lead_proof's send: the pinned host, the run's send budget, the transport,
-        as the identity the replayed exchange was sent as."""
+        """lead_proof's send: the pinned host, the run's transport and admission step, as
+        the identity the replayed exchange was sent as."""
         try:
             session = self.identities.session_ref(
                 self.identities.named({"identity": request.get("identity")}))
         except ValueError as e:
             raise http_send.SendRefused(str(e)) from None
-        reason = self.budgets.take_send()
-        if reason:
-            raise http_send.SendRefused(reason)
         async with self._write_lock:
             return await http_send.replay(self.transport, self.target, request,
                                           session_ref=session)
 
     async def approve_proof_sends(self, lead: leads.Lead, planned: list[dict]) -> str:
-        """lead_proof's approve_sends: a proof whose replay would send a write
-        (a method other than GET/HEAD/OPTIONS) asks the operator once for the
-        lead, through the tool gate, before anything is sent. Read-only proofs
-        ask nothing."""
-        writes = [r for r in planned
-                  if str(r.get("method") or "GET").upper() not in http_send.SAFE_METHODS]
-        if not writes:
+        """lead_proof's approve_sends: a proof whose replay would send a write, or a request
+        an operator's rule asks about, asks the operator once for the lead before anything
+        is sent. The question shows every request the replay may send, and only those may
+        go out. Read-only proofs ask nothing."""
+        step = current_step()
+        try:
+            requests = [self.sent_request(self._replayed(r)) for r in planned]
+        except (http_send.SendRefused, ValueError) as e:
+            return f"refused: {e}"
+        reason = self.phase.refusal(active_step=any(r.writes for r in requests))
+        if reason:
+            return reason
+        reason = self.tool_gate.denied(step.tool, requests, agent=step.agent)
+        if reason:
+            return reason
+        asks = [r for r in requests if r.writes or self.tool_gate.asks(step.tool, r, step.agent)]
+        if not asks:
             return ""
-        return await self.tool_gate.decide_proof(
-            lead_id=lead.lead_id, method=str(writes[0].get("method")),
-            url=str(writes[0].get("url") or ""), sends=len(writes))
+        reason = await self.tool_gate.decide_proof(lead_id=lead.lead_id, requests=requests)
+        if not reason:
+            step.kind = "call"      # exactly the requests shown, each as often as planned
+            step.allow(asks)
+        return reason
+
+    def _replayed(self, request: dict) -> http_send.Request:
+        identity = self.identities.named({"identity": request.get("identity")})
+        return replace(http_send.replay_request(self.target, request), identity=identity)
 
     async def prove_all(self, *, registry: Any = None, run_context: Any = None,
                         run_id: str = "", unsafe_on: bool = True) -> list[leads.Lead]:
@@ -506,10 +617,13 @@ class Executor:
         proven = []
         with tool_runner_sandbox.unsafe_scope() as refusals:
             for lead in self.leads:
-                proven.append(await lead_proof.prove(
-                    lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
-                    fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id,
-                    record_exchange=self.traffic.add, approve_sends=self.approve_proof_sends))
+                with step_scope(self.proof_step(lead)):
+                    proven.append(await lead_proof.prove(
+                        lead, registry=registry, unsafe_on=unsafe_on, send=self.proof_send,
+                        fetch_blob=self.traffic.fetch_blob, run_context=run_context, run_id=run_id,
+                        record_exchange=self.traffic.add, approve_sends=self.approve_proof_sends))
+                if self.paused is not None:     # held between its sends: judged after the resume
+                    return list(self.leads)
                 if refusals:
                     self.pause(SANDBOX_UNAVAILABLE, refusals[0][:300])
                     return list(self.leads)

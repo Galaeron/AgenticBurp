@@ -188,7 +188,7 @@ class ToctouImpactTests(unittest.TestCase):
     def _run(self, allow_flip):
         fixture = _StateFixture(allow_flip=allow_flip)
         self.addCleanup(fixture.close)
-        ctx = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=6,
+        ctx = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=7,
                                 gate_config={"active_enabled": True, "allow_mutating_replay": True,
                                              "max_burst_size": 4})
         ctx.sessions.register("user", "user", {"Authorization": "Bearer race"},
@@ -206,7 +206,8 @@ class ToctouImpactTests(unittest.TestCase):
     def test_confirmation_counts_clean_copies_of_the_burst(self):
         result = self._run(True)
         self.assertEqual(result.status, "confirmed", result.summary)
-        self.assertEqual(_counts(result), (4, 4, IMPACT_CONCURRENT_CLEAN))
+        # The allowance of 4 is one single write and a burst of three.
+        self.assertEqual(_counts(result), (3, 3, IMPACT_CONCURRENT_CLEAN))
 
     def test_negative_measures_nothing(self):
         result = self._run(False)
@@ -332,6 +333,7 @@ from urllib.parse import parse_qsl, urlsplit  # noqa: E402
 import httpx  # noqa: E402
 
 from harness import identity_compare, identity_headers, principals  # noqa: E402
+from harness.access_shown import ABSENT_NAME, ABSENT_NUMBER  # noqa: E402
 from harness.testing_fixtures.fake_run import enclosed_case, register_identities, run_for, use_policy  # noqa: E402
 from harness.validators import impact_count  # noqa: E402
 from harness.validators.cross_identity_validator import (  # noqa: E402
@@ -406,16 +408,16 @@ class SqliCountTests(_CountCase, unittest.TestCase):
         self.assertEqual(_counts(result), (2, 4, IMPACT_PARAMS))
         self.assertEqual(_proof(result).measured_impact,
                          "2 of 4 parameters answered a stable truth-value differential")
-        # 4 + baseline for p0; then p1 (2), p2 (4), p3 (2).
-        self.assertEqual(len(sent), 13)
+        # 8 + baseline for p0; then p1 (2), p2 (8), p3 (2).
+        self.assertEqual(len(sent), 21)
 
     def test_verdict_and_first_sends_are_unchanged(self):
         counted, sent = self._run({"p0", "p2"})
         before, sent_before = self._run({"p0", "p2"}, counting=False)
         self.assertEqual(_verdict(counted), _verdict(before))
         self.assertEqual(_counts(before), (0, 0, ""))
-        self.assertEqual(len(sent_before), 5)
-        self.assertEqual([re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent[:5]],
+        self.assertEqual(len(sent_before), 9)
+        self.assertEqual([re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent[:9]],
                          [re.sub(r"zq[0-9a-f]{8}", "", u) for u in sent_before])
 
     def test_hits_before_the_first_are_counted_as_misses(self):
@@ -428,13 +430,13 @@ class SqliCountTests(_CountCase, unittest.TestCase):
         self.assertEqual(_counts(result), (5, 5, IMPACT_PARAMS))   # _MAX_PROBE_PARAMS
 
     def test_a_budget_refusal_ends_the_count_not_the_verdict(self):
-        run = run_for(self, ["t.test"], max_requests=7)
+        run = run_for(self, ["t.test"], max_requests=11)
         result, sent = self._run({"p0", "p1", "p2"}, run=run)
         self.assertEqual(result.status, "confirmed", result.summary)
         hits, trials, unit = _counts(result)
         self.assertEqual((hits, trials), (1, 1))
         self.assertIn("counted until a send was refused or failed", unit)
-        self.assertEqual(len(sent), 7)
+        self.assertEqual(len(sent), 11)
 
     def test_negative_measures_nothing(self):
         result, _sent = self._run(set())
@@ -580,9 +582,12 @@ class IdorCountTests(_CountCase, unittest.TestCase):
 class _Responder(CrossIdentityValidator):
     def __init__(self, responder, **kw):
         super().__init__(**kw)
-        self.responder, self.sent = responder, []
+        self.responder, self.sent, self.absent = responder, [], []
 
     async def _probe(self, url, headers, session_ref=None):
+        if ABSENT_NUMBER in url or ABSENT_NAME in url:   # the control: no such object
+            self.absent.append(headers.get("Authorization", "anonymous"))
+            return identity_compare.Probe(404, "Not Found")
         self.sent.append(headers.get("Authorization", "anonymous"))
         return self.responder(headers)
 
@@ -616,6 +621,7 @@ class CrossIdentityCountTests(_CountCase, unittest.TestCase):
                                 response_body=self.DATA)
         with _no_counting(counting):
             result = asyncio.run(leg.validate(_finding("insecure_direct_object_reference"), exchange))
+        self.leg_absent = leg.absent
         return result, leg.sent
 
     def test_counts_every_identity_after_the_first_crossing(self):
@@ -629,6 +635,7 @@ class CrossIdentityCountTests(_CountCase, unittest.TestCase):
         before, sent_before = self._bola({"bob", "dave"}, counting=False)
         self.assertEqual(_verdict(counted), _verdict(before))
         self.assertEqual(sent_before, ["anonymous", "Bearer bob"])
+        self.assertEqual(self.leg_absent, ["Bearer bob"])   # one absent-object control per check
         self.assertEqual(_counts(before), (0, 0, ""))
 
     def test_an_unsent_read_ends_the_count_not_the_verdict(self):

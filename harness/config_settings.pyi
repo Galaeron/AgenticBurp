@@ -328,6 +328,13 @@ class OllamaSettings(BaseModel):
     timeout_seconds: int
     transient_retries: int
     allow_cloud_models: bool
+    own_hosts: list[str]
+    forwards_remote: bool
+    api_key_env: str | None
+    private_routing: bool
+    mask_unlabelled_secrets: bool
+    max_cost_usd: int | float | None
+    price_per_million: dict[str, int | float] | None
     rate_limit: OllamaRateLimitSettings
     record: OllamaRecordSettings
     num_ctx: int | None
@@ -596,6 +603,15 @@ class ValidatorsGraphqlAuthzSettings(BaseModel):
 class ValidatorsGraphqlSettings(BaseModel):
     enabled: bool
     timeout: int | float
+    suggestions: bool
+    max_suggestion_sends: int
+
+
+class ValidatorsHttpRequestSmugglingSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_redirects: int
+    raw_wire: bool
 
 
 class ValidatorsIdentityDriftSettings(BaseModel):
@@ -694,6 +710,7 @@ class ValidatorsSettings(BaseModel):
     toctou: ValidatorsToctouSettings
     write_integrity: ValidatorsWriteIntegritySettings
     encoding_parity: ValidatorsEncodingParitySettings
+    http_request_smuggling: ValidatorsHttpRequestSmugglingSettings
     web_cache_deception: ValidatorsWebCacheDeceptionSettings
     prototype_pollution: ValidatorsPrototypePollutionSettings
     business_flow: ValidatorsBusinessFlowSettings
@@ -1172,6 +1189,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['toctou']) -
 def validator_section(validators: ValidatorsSettings, name: Literal['write_integrity']) -> ValidatorsWriteIntegritySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['encoding_parity']) -> ValidatorsEncodingParitySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['http_request_smuggling']) -> ValidatorsHttpRequestSmugglingSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['web_cache_deception']) -> ValidatorsWebCacheDeceptionSettings: ...
 @overload

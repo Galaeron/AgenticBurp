@@ -80,7 +80,7 @@ class _ModelBase(unittest.IsolatedAsyncioTestCase):
         """A real OllamaClient on a scripted wire: FakeModel's counted reply, or
         `handler(request)` for every call."""
         model = FakeModel() if handler is None else FakeModel(default=lambda request, body: handler(request))
-        return model.client(self, **kwargs)
+        return model.client(self, access={"own_hosts": ["fake-ollama"]}, **kwargs)
 
 
 # --------------------------------------------------------------------------

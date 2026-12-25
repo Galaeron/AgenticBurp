@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 
 from harness import global_throttle
 from harness.admitted_socket import connect_address
-from harness import traffic_marker, withheld_values
+from harness import masked_values, traffic_marker, withheld_values
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
                                  TargetTransport, TypedRequest, _case_attribution,
                                  _session_expired_message, case_ref_of,
@@ -126,13 +126,15 @@ class WireRequest:
 # ---------------------------------------------------------------------------
 
 def real_network(ctx: "RunContext") -> bool:
-    """True when `ctx` is a RunContext whose HTTP clients reach the network
+    """True when `ctx` is a RunContext (or a dispatched check's view of one) whose HTTP clients reach the network
     themselves. Another run object (its own executor), or a run whose client
     factory or httpx send was replaced (a recorded, replayed or fake transport),
     keeps every send on that path: a wire send would go around it."""
     import httpx
     from harness import run_context, run_context_destination
     factory = run_context_destination._target_client
+    if isinstance(ctx, run_context.CaseRun):
+        ctx = ctx.run       # a dispatched check's view of the run: it sends through the same clients
     return (isinstance(ctx, run_context.RunContext)
             and getattr(factory, "__module__", "") == "harness.run_context_destination"
             and getattr(factory, "__qualname__", "") == "_target_client"
@@ -172,6 +174,7 @@ class _Send:
     session_ref: str | None
     case_ref: str
     finding_ref: str
+    mutation_key: str       # the caller's own case_ref: what the per-finding ceiling counts by
     transport: TargetTransport
     headers: list[tuple[str, str]] = field(default_factory=list)
 
@@ -226,6 +229,9 @@ def _admit(send: _Send) -> None:
     reason = ctx.target_policy.denial_reason(req.url)
     if reason:
         raise _Refused("blocked", reason)
+    masked = masked_values.refusal(req.url, req.headers, req.body)
+    if masked:
+        raise _Refused("blocked", masked, "masked_value")
     body_text = req.body.decode("utf-8", errors="replace") if req.body else None
     withheld = withheld_values.withheld_reason(req.url, dict(req.headers), body_text)
     if withheld:   # a byte-exact send takes its bytes as given: nothing is filled in
@@ -233,7 +239,7 @@ def _admit(send: _Send) -> None:
         raise _Refused("blocked", f"not sent: {withheld}", "withheld_value")
     decision = ctx.gate.authorize(validator_name=send.capability, method=req.method.upper(),
                                   url=req.url, body=body_text,
-                                  finding_id=send.finding_ref or None)
+                                  finding_id=send.mutation_key or None)
     if not decision.allowed:
         raise _Refused("blocked", decision.reason)
     try:
@@ -257,9 +263,20 @@ async def _reserve(ctx: "RunContext", sends: list[_Send]) -> None:
         raise _Refused("cancelled", "run cancelled")
     n = len(sends)
     label = sends[0].capability
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:       # an unsafe agent run: each request is admitted as it leaves
+        for i, send in enumerate(sends):
+            refused = await admission.admit(send.request.method, send.request.url, send.headers,
+                                            send.request.body, capability=send.capability,
+                                            identity=send.session_ref or "")
+            if refused is not None:
+                admission.give_back(i)
+                raise _Refused(refused.outcome, refused.reason, "not_admitted")
     ok = (ctx.budget.reserve(n, label=label) if hasattr(ctx.budget, "by_label")
           else ctx.budget.reserve(n))
     if not ok:
+        if admission is not None:
+            admission.give_back(n)
         raise _Refused("budget_exhausted", f"request budget cannot cover {n} request(s)")
 
 
@@ -297,7 +314,7 @@ def _sends(ctx, requests, *, capability, session_ref, case_ref) -> list[_Send]:
     mutation_key = case_ref
     case = case_ref_of(ctx) or case_ref
     transport = ctx.target_transport()
-    return [_Send(ctx, r, capability, session_ref, case, mutation_key or case, transport)
+    return [_Send(ctx, r, capability, session_ref, case, mutation_key or case, mutation_key, transport)
             for r in requests]
 
 

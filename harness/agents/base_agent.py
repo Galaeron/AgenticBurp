@@ -40,6 +40,52 @@ def required_findings(parsed) -> list:
         raise AgentReplySchemaError("model reply 'findings' is not a list")
     return parsed["findings"]
 
+
+def _item_fault(error: Exception, model_type) -> str:
+    """What was wrong with one reply item, in harness words: the model's own text (values,
+    unknown field names) is never repeated."""
+    from pydantic import ValidationError
+    if not isinstance(error, ValidationError):
+        return "not an object"
+    faults = []
+    for e in error.errors(include_url=False, include_input=False, include_context=False):
+        name = str(e["loc"][0]) if e["loc"] else ""
+        faults.append(f"{name if name in model_type.model_fields else 'a field'}: {e['type']}")
+    return ", ".join(dict.fromkeys(faults))
+
+
+def reply_items(parsed, principals: frozenset[str] = frozenset()) -> tuple[list, list, list[str]]:
+    """(findings, components, dropped) of a model reply, each item validated on its own:
+    a malformed one costs itself, not the others. `dropped` has one line per item left out.
+    Raises AgentReplySchemaError when the reply is not the schema at all, or when it had
+    findings and none of them validates."""
+    raw_findings = required_findings(parsed)
+    dropped: list[str] = []
+
+    def keep(kind: str, raw_items: list, model_type, build) -> list:
+        kept = []
+        for number, raw in enumerate(raw_items, 1):
+            try:
+                kept.append(build(raw))
+            except (ValueError, TypeError, AttributeError) as e:     # pydantic's error is a ValueError
+                dropped.append(f"{kind} {number} of {len(raw_items)} ({_item_fault(e, model_type)})")
+        return kept
+
+    # An agent's raw JSON is untrusted model output -- strip every harness-owned authority
+    # field (confirmed, proof_id, case_id, review_verdict, ...) before it becomes a Finding.
+    # Only the deterministic validator pipeline (orchestrator_confirm) may set confirmed=True,
+    # always alongside a linked proof_id/case_id. vulnerability_class is kept verbatim.
+    findings = keep("finding", raw_findings, Finding,
+                    lambda f: Finding(**sanitize_agent_finding(f, principals=principals)))
+    if raw_findings and not findings:
+        raise AgentReplySchemaError(f"no finding of the reply validates: {'; '.join(dropped[:5])}")
+    raw_components = parsed.get("components") or []
+    if not isinstance(raw_components, list):
+        dropped.append("components (not a list)")
+        raw_components = []
+    components = keep("component", raw_components, ComponentCandidate, lambda c: ComponentCandidate(**c))
+    return findings, components, dropped
+
 import re as _re
 # Weakness #13: when a body is truncated to a prefix, high-signal security content
 # (an HTML XSS sink, a stack trace, a SQL error) that lives BEYOND the prefix would
@@ -491,20 +537,12 @@ class BaseAgent(ABC):
                 system_prompt=system_prompt, user_prompt=user_prompt,
                 temperature=self.temperature,
             )
-            raw_findings = required_findings(parsed)
-            # An agent's raw JSON is untrusted model output --
-            # strip every harness-owned authority field (confirmed, proof_id,
-            # case_id, review_verdict, ...) before it becomes a Finding. Only
-            # the deterministic validator pipeline (orchestrator_confirm) may
-            # set confirmed=True, always alongside a linked proof_id/case_id.
-            principals = session_principal_ids(getattr(effort_budget, "run", None))
-            findings = [Finding(**sanitize_agent_finding(f, principals=principals))
-                        for f in raw_findings]
+            findings, components, dropped = reply_items(
+                parsed, session_principal_ids(getattr(effort_budget, "run", None)))
             self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
                                   attribution)
-            raw_components = parsed.get("components", [])
-            components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=self.name, model=self.model, findings=findings, components=components,
+                                dropped_items=dropped,
                                 prompt_version=self._prompt_version(), guide_version=self._guide_version(),
                                 input_body_chars=reported_budget, prompt_fit=prompt_fit)
         except OllamaError as e:

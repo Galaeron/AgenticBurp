@@ -65,6 +65,7 @@ class CrossIdentityUnsentTests(_CallerBase):
     """A cross-identity request that was refused or never sent is not
     authorization evidence. Only an executed, denied request is a held control."""
 
+    one_refusal = False     # refuse strangers and known accounts alike
     BFLA = ORIGIN + "/admin/settings"     # function-level (admin namespace) path
     BOLA = ORIGIN + "/orders/1"           # object-level (object identifier) path
 
@@ -86,8 +87,12 @@ class CrossIdentityUnsentTests(_CallerBase):
                 "authorization", "")
             sent.append((str(request_url), auth))
             request = httpx.Request(method, request_url)
+            if auth in allow and str(request_url) != url:   # the absent-object control
+                return httpx.Response(404, text="not found", request=request)
             if auth in allow:
                 return httpx.Response(200, text='{"id": 1, "total": 10}', request=request)
+            if not auth and not self.one_refusal:
+                return httpx.Response(401, text="login required", request=request)
             return httpx.Response(403, text="forbidden", request=request)
 
         async def go():
@@ -149,20 +154,28 @@ class CrossIdentityUnsentTests(_CallerBase):
                 self.assertEqual([(v.status, v.control_outcome) for v in reports],
                                  [("not_confirmed", "control_held")], _verdicts(reports))
 
+    def test_a_refusal_like_the_anonymous_one_is_not_a_held_control(self):
+        self.one_refusal = True
+        for url in (self.BFLA, self.BOLA):
+            with self.subTest(url=url):
+                reports, sent = self._check(url, max_requests=20)
+                self.assertEqual(len(sent), 2)
+                self._assert_not_held(reports, status="inconclusive")
+
     def test_executed_cross_identity_read_still_confirms(self):
         # With the object's owner declared (and "other" not entitled).
         led = principals.OwnershipLedger()
         led.declare(self.BOLA, owner="owner")
         reports, sent = self._check(self.BOLA, max_requests=20, allow=("Bearer other",),
                                     ownership=led)
-        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(sent), 3)   # anonymous, the read, its absent-object control
         self.assertTrue(any(v.confirmed for v in reports), _verdicts(reports))
 
     def test_executed_cross_identity_read_without_declaration_is_a_lead_not_a_negative(self):
         # The same executed read with no ownership declared is `supported`:
         # not confirmed, and not a held control either.
         reports, sent = self._check(self.BOLA, max_requests=20, allow=("Bearer other",))
-        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(sent), 3)   # anonymous, the read, its absent-object control
         self._assert_not_held(reports, status="supported")
         self.assertTrue(all(v.manual_verification for v in reports), _verdicts(reports))
 
@@ -171,7 +184,9 @@ class CrossIdentityUnsentTests(_CallerBase):
         """Fault injection: if an unsent probe is read as a response again, the zero-
         budget run claims the control held and the guard above would fail."""
         from harness.validators import cross_identity_validator as ci
-        with patch.object(ci, "_not_reached", lambda probe: False):
+        async def no_doubt(*_a):     # the check that an identity's session works is another guard
+            return ""
+        with patch.object(ci, "_not_reached", lambda probe: False), patch.object(ci, "refusal_doubt", no_doubt):
             reports, sent = self._check(self.BFLA, max_requests=0)
         self.assertEqual(sent, [])
         self.assertTrue(any(v.control_outcome == "control_held" for v in reports),

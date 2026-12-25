@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from harness.control_outcome import CONTROL_NOT_RUN
+from harness.control_outcome import CONTROL_NOT_RUN, INCONCLUSIVE
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.planner import exchange_fingerprint, plan_key_fingerprint
 from harness.categories import canonicalize
@@ -30,7 +30,7 @@ from .sqlmap_params import (
 )
 from .sqlmap_signals import (
     _blip_note, _connection_failure, _decode_output, _DB_ERROR_MARKERS, _looks_like_db_error,
-    _looks_like_db_syntax_error, _PARAMETER_VERDICT_RE, _PROXY_STOP_WHY,
+    _looks_like_db_syntax_error, _nothing_tested, _PARAMETER_VERDICT_RE, _PROXY_STOP_WHY,
     _text_has_db_error_markers, _transient, _with_light_note,
 )
 from .impact_count import ImpactCount, counting_enabled
@@ -259,6 +259,9 @@ class SqlmapValidator(SqlmapProbes, Validator):
                                         limitation=f"skipped: {why}; not a negative result")
             only = [("query", q) for q in queries]
         result = await self._validate_request(finding, exchange, only, light)
+        # The preflight saw a true and a false predicate differ: sqlmap's miss does not undo it.
+        lead = light.get("lead")
+        result = lead if lead is not None and result.status == "not_confirmed" else result
         if only and result is not None:
             # Every send below targets `only` (-p and the probes' only_params).
             from .injection_targets import tested_inputs
@@ -276,7 +279,7 @@ class SqlmapValidator(SqlmapProbes, Validator):
                                     limitation=f"skipped: {withheld}; not a negative result")
         stop = self._request_step_gate(finding, exchange)
         if stop is None and exchange.method.upper() == "GET":
-            stop = await self._request_step_preflight(finding, exchange, only)
+            stop, light["lead"] = await self._request_step_preflight(finding, exchange, only)
         if stop is not None:
             return stop
         limits = self._request_step_limits(finding, exchange)
@@ -342,8 +345,10 @@ class SqlmapValidator(SqlmapProbes, Validator):
         )
 
     async def _request_step_preflight(self, finding: Finding, exchange: HttpExchange,
-                                      only: list[tuple[str, str]] | None) -> ValidationResult | None:
-        """A GET's bounded boolean preflight: its result when it ends the case, else None."""
+                                      only: list[tuple[str, str]] | None,
+                                      ) -> tuple[ValidationResult | None, ValidationResult | None]:
+        """A GET's bounded boolean preflight: (its result when it ends the case, the lead it
+        leaves for the scan to settle)."""
         # A two-request boolean differential is both cheaper and more tightly
         # bounded than launching sqlmap. Run it first for parameterized GETs;
         # if it proves injection, avoid the heavier tool entirely. If it is
@@ -353,7 +358,7 @@ class SqlmapValidator(SqlmapProbes, Validator):
         quick = await self._boolean_probe_fallback(finding, exchange, only_params=only)
         if quick is not None and quick.confirmed:
             quick.summary = "Bounded boolean preflight confirmed SQL injection: " + quick.summary
-            return quick
+            return quick, None
         if self.quick_only and quick is None and only and only[0][0] == "path":
             # The preflight mutates query and body parameters only: a path input
             # it could not reach is untested, not a negative.
@@ -362,13 +367,14 @@ class SqlmapValidator(SqlmapProbes, Validator):
                 self.name, "skipped", finding.vulnerability_class,
                 summary="the bounded boolean preflight cannot inject into a path "
                         "segment, and sqlmap is not launched (quick_only); untested",
-                control_outcome=NAMED_PARAMETER_UNTESTED)
+                control_outcome=NAMED_PARAMETER_UNTESTED), None
         if self.quick_only:
             return quick or ValidationResult(
-                self.name, "not_confirmed", finding.vulnerability_class,
-                summary="bounded boolean preflight found no injectable parameter",
-            )
-        return None
+                self.name, "skipped", finding.vulnerability_class, control_outcome=CONTROL_NOT_RUN,
+                summary="the request has no query or top-level body parameter the bounded boolean "
+                        "preflight can test, and sqlmap is not launched (quick_only); untested",
+            ), None
+        return None, (quick if quick is not None and quick.control_outcome == INCONCLUSIVE else None)
 
     def _request_step_limits(self, finding: Finding,
                              exchange: HttpExchange) -> _LaunchLimits | ValidationResult:
@@ -449,7 +455,8 @@ class SqlmapValidator(SqlmapProbes, Validator):
         create_reason = limits.create_reason
         # A path input is marked in the URL itself (sqlmap has no `-p` name for it).
         path_point = bool(only) and only[0][0] == "path"
-        marked = _marked_path_url(exchange.url, only[0][1]) if path_point else None
+        marked = (_marked_path_url(exchange.url.replace("*", "%2A"), only[0][1])
+                  if only and path_point else None)
         target_url = marked if marked is not None else exchange.url
         cmd = [self.binary, "-u", target_url, "--batch",
                "--level", "1" if create_reason else str(self.level),
@@ -499,6 +506,11 @@ class SqlmapValidator(SqlmapProbes, Validator):
         if _inferred_ct is not None:
             cmd += ["-H", f"Content-Type: {_inferred_ct}"]
         cmd += response_code_args(exchange)
+        if not path_point and "*" in " ".join([target_url, exchange.request_body or "",
+                                               *exchange.request_headers.values()]):
+            # sqlmap reads a literal "*" as its own injection mark, tests that place only and
+            # ignores -p: tell it that the captured ones are plain text.
+            cmd += ["--answers", "found in option=n"]
         self._check_command_safety(cmd)
         return cmd, target_url
 
@@ -703,10 +715,14 @@ class SqlmapValidator(SqlmapProbes, Validator):
                                      "(auth endpoint): " + secondary.summary)
                 secondary.raw_output = (secondary.raw_output or "") + "\n\n--- sqlmap output ---\n" + output
                 return secondary
-        return self._unconfirmed_verdict(finding, only, cmd, proc, output, verdict_evidence, verdict)
+            if secondary is not None and secondary.status == "inconclusive":
+                return secondary    # a difference was seen: sqlmap's miss does not undo it
+        return self._unconfirmed_verdict(finding, exchange, only, cmd, proc, proxy, output,
+                                         verdict_evidence, verdict)
 
-    def _unconfirmed_verdict(self, finding: Finding, only: list[tuple[str, str]] | None,
-                             cmd: list[str], proc: subprocess.CompletedProcess, output: str,
+    def _unconfirmed_verdict(self, finding: Finding, exchange: HttpExchange,
+                             only: list[tuple[str, str]] | None, cmd: list[str],
+                             proc: subprocess.CompletedProcess, proxy, output: str,
                              verdict_evidence: str, verdict: str) -> ValidationResult:
         """sqlmap found nothing: untested, inconclusive (no verdict reached) or not confirmed."""
         if only and "not present within" in output.lower():
@@ -718,6 +734,12 @@ class SqlmapValidator(SqlmapProbes, Validator):
                         "-- not a negative result",
                 evidence=verdict_evidence, raw_output=output, command=cmd,
                 control_outcome=NAMED_PARAMETER_UNTESTED, limitation=verdict)
+        if untested := _nothing_tested(exchange, proxy, output):
+            return ValidationResult(
+                self.name, "inconclusive", finding.vulnerability_class, confidence=0.0,
+                summary=f"SQL injection not tested: {untested} -- not a negative result",
+                evidence=verdict_evidence, raw_output=output, command=cmd,
+                control_outcome=CONTROL_NOT_RUN, limitation=verdict)
         blips = _blip_note(output)
         if proc.returncode != 0 and not _PARAMETER_VERDICT_RE.search(output):
             # Sqlmap exited nonzero WITHOUT reaching its own "not

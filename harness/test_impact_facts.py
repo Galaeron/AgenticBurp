@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from harness import cvss_profiles, evidence, severity_calibration, store
+from harness.testing_fixtures.payload_answers import by_payload
 from harness.models import Finding, HttpExchange
 from harness.validators.base import ValidationResult, proof_artifact_kwargs
 from harness.validators.sqlmap import SqlmapValidator
@@ -57,7 +58,7 @@ def _probe(test, a_status, b_status):
     resp_a = httpx.Response(a_status, request=httpx.Request("GET", exchange.url))
     resp_b = httpx.Response(b_status, request=httpx.Request("GET", exchange.url))
     with patch("httpx.AsyncClient.request", new_callable=AsyncMock,
-               side_effect=[resp_a, resp_b, resp_b, resp_a]):
+               side_effect=by_payload(resp_a, resp_b)):
         return asyncio.run(validator._boolean_probe_fallback(
             Finding(vulnerability_class="sqli", confidence=0.5, summary="s", evidence="e",
                     suggested_test="t", basis="derived"), exchange))

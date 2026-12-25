@@ -286,6 +286,9 @@ class AgentReport(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     components: list[ComponentCandidate] = Field(default_factory=list)
     raw_error: Optional[str] = None
+    # Items of the model's reply that did not validate and were left out, one line each
+    # (which item, which field, what was wrong; never the model's text). The rest stands.
+    dropped_items: list[str] = Field(default_factory=list)
     # Short hash of the exact system prompt used for this run (see
     # base_agent._prompt_version) -- lets a stored finding be traced back
     # to precisely which prompt version produced it, without hand-
@@ -608,6 +611,9 @@ class AnalysisResponse(BaseModel):
     agent_errors: list[str] = Field(default_factory=list)
     # Whether the model review of this exchange took place.
     review: AnalysisReview = Field(default_factory=AnalysisReview)
+    # What this run's model calls cost so far (model_cost.RunSpend.snapshot: spent_usd,
+    # limit_usd, stopped ...). Empty when the model server is not tracked (a local one).
+    model_cost: dict = Field(default_factory=dict)
     # What earlier observations this analysis was given and whether this
     # capture was retained: {status, write, selected [{observation_id, reason,
     # order_basis}], unavailable, excluded_counts, digest}. Empty for callers

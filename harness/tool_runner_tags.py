@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 
+from harness.model_key_env import without_model_keys
+
 _POLL_SECONDS = 0.05   # as tool_runner_tree's process-tree poll
 
 RUN_TAG_ENV = "HARNESS_RUN"
@@ -44,8 +46,9 @@ def new_launch_tags() -> tuple[str, str]:
 
 
 def child_env(env=None, *, run_tag: str | None = None, tool_tag: str = "") -> dict:
-    """`env` (default: this process's environment) with the run and launch tags set."""
-    out = dict(os.environ if env is None else env)
+    """`env` (default: this process's environment) with the run and launch tags set and
+    without any model provider key (model_key_env)."""
+    out = without_model_keys(env)
     out[RUN_TAG_ENV] = run_tag or current_run_tag()
     if tool_tag:
         out[TOOL_TAG_ENV] = tool_tag
@@ -64,6 +67,21 @@ def unregister(tag: str, tree: object) -> None:
             trees.discard(tree)
             if not trees:
                 del _LIVE[tag]
+
+
+_UNSTOPPED: dict[str, list[str]] = {}     # run tag -> tools that could not be proved stopped
+
+
+def note_unstopped(what: str) -> None:
+    """Keep that a tool of the current run may still be running."""
+    with _LIVE_LOCK:
+        _UNSTOPPED.setdefault(current_run_tag(), []).append(what[:300])
+
+
+def unstopped(tag: str) -> list[str]:
+    """What could not be proved stopped under run tag `tag`."""
+    with _LIVE_LOCK:
+        return list(_UNSTOPPED.get(tag, ()))
 
 
 def live_trees(tag: str | None = None) -> int:

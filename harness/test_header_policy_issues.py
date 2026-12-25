@@ -278,7 +278,7 @@ class MixedAndUnrecordedTests(_HeaderCase):
         issue = next(i for i in csp if len(i["affected_routes"]) == 3)
         self.assertEqual(issue["evidence_state"], "confirmed")
         self.assertEqual(issue["route_status"], {"/legacy": "confirmed", "/x": "candidate", "/y": "candidate"})
-        self.assertEqual((issue["severity"], issue["confidence"]), ("high", 0.9))
+        self.assertEqual((issue["severity"], issue["confidence"]), ("medium", 0.9))
         self.assertEqual(issue["header_policy"], {"headers": ["content-security-policy"], "recorded": False,
                                                   "observed": {}})
         self.assertTrue(any("may differ" in line for line in issue["limitations"]), issue["limitations"])
