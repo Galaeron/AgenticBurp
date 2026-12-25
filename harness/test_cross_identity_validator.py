@@ -9,6 +9,7 @@ import asyncio
 import unittest
 
 from harness import identity_headers
+from harness.access_shown import ABSENT_NAME, ABSENT_NUMBER
 from harness import identity_compare
 from harness import principals
 from harness.validators.cross_identity_validator import CrossIdentityValidator
@@ -34,8 +35,13 @@ class _StubbedValidator(CrossIdentityValidator):
     def __init__(self, responder, **kw):
         super().__init__(**kw)
         self._responder = responder
+        self.absent_reads = []
 
     async def _probe(self, url, headers, session_ref=None):
+        # The control read of an object (or function) that does not exist.
+        if ABSENT_NUMBER in url or ABSENT_NAME in url:
+            self.absent_reads.append(headers.get("Authorization"))
+            return identity_compare.Probe(404, "Not Found")
         status, body = self._responder(headers)
         return identity_compare.Probe(status, body)
 
@@ -260,6 +266,7 @@ class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
         # run her credential is sent once, AFTER bob's crossing, as that crossing's
         # baseline -- the source principal's own read replayed (Ticket 6 proof).
         self.assertEqual(probed, [None, "Bearer bob", "Bearer alice"])
+        self.assertEqual(v.absent_reads, ["Bearer bob"])   # one absent-object control, as bob
 
     def test_only_source_principal_configured_skips(self):
         """NEGATIVE CONTROL: if the ONLY configured identity is the source

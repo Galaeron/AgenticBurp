@@ -3,6 +3,7 @@ on a loopback h2 fixture, and the fallback to the asyncio burst on an
 HTTP/1.1-only target."""
 import asyncio
 import json
+import time
 import unittest
 
 from harness.models import Finding, HttpExchange
@@ -77,10 +78,13 @@ class RaceH2Tests(unittest.TestCase):
 
 class ToctouH2Tests(unittest.TestCase):
     def _server(self, allow_flip):
-        state = {"role": "user"}
+        state, last = {"role": "user"}, [0.0]
 
         def respond(method, path, body):
-            if method == "POST" and allow_flip:
+            # The role check fails only for a write that comes right behind another.
+            together, last[0] = time.monotonic() - last[0] < 0.1, (
+                time.monotonic() if method == "POST" else last[0])
+            if method == "POST" and allow_flip and together:
                 state["role"] = json.loads(body or b"{}").get("role", state["role"])
                 return 200, b'{"ok":true}'
             if method == "POST":
@@ -104,14 +108,14 @@ class ToctouH2Tests(unittest.TestCase):
         result, ctx = self._validate(server)
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("single packet", result.evidence)
-        self.assertEqual(server.ended_per_read, [3])
-        self.assertEqual(ctx.budget.used, 5)       # baseline read + 3 + verify read
+        self.assertEqual(server.ended_per_read, [2])
+        self.assertEqual(ctx.budget.used, 6)       # three reads, one single write, two together
 
     def test_control_no_flip_is_not_confirmed(self):
         server = self._server(allow_flip=False)
         result, _ = self._validate(server)
         self.assertNotEqual(result.status, "confirmed")
-        self.assertEqual(server.ended_per_read, [3])
+        self.assertEqual(server.ended_per_read, [2])
 
 
 if __name__ == "__main__":

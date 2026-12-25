@@ -67,6 +67,7 @@ log = logging.getLogger(__name__)
 from typing import TYPE_CHECKING, Any
 
 from harness import access_control_gate, guardrails, identity_compare, scope_lock
+from harness.access_shown import absent_url, refusal
 from harness.models import Finding, HttpExchange
 from . import authz_id_variants as _id_variants, cross_identity_role_header as _role_header, send_failures
 from . import effects as fx
@@ -83,6 +84,7 @@ from .cross_identity_fields import (
     _protected_field as _protected_field, _stable,
 )
 from .cross_identity_verdicts import _ReadTally, _VerdictSteps
+from .object_id_location import _locate_id
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
 # all-digits (/orders/1), a long hex/uuid (/tickets/a1b2c3d4-...), or a long hash.
@@ -558,6 +560,15 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
                 return hit[1]
         return fact.provenance if fact else "no ownership provenance"
 
+    def _ownership_known(self, exchange) -> bool:
+        """Whether a declaration or an observation names who may read the object."""
+        if self.ownership is None:
+            return False
+        if self.ownership.lookup(self._object_ref(exchange.url), exchange.method) is not None:
+            return True
+        observed = getattr(self.ownership, "self_observed", None)
+        return observed is not None and observed.fact_for(exchange.url) is not None
+
     def _ownership_kind(self, exchange) -> str:
         if getattr(self.ownership, "self_observed", None) is not None \
                 and not self.ownership.has_declaration(self._object_ref(exchange.url), exchange.method):
@@ -567,9 +578,10 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
     @staticmethod
     def _reached(probe: "identity_compare.Probe") -> bool:
         """A substantive success: 2xx with a non-trivial body (not an empty/error
-        stub). Used by the function-level test to tell 'served the admin function'
+        stub, and not a refusal sent with a 200). Used by the function-level test to tell 'served the admin function'
         from 'denied'."""
-        return 200 <= (probe.status or 0) < 300 and len((probe.body or "").strip()) > 20
+        return (200 <= (probe.status or 0) < 300 and len((probe.body or "").strip()) > 20
+                and not refusal(probe.status, probe.body or ""))
 
     async def _confirm_bfla(self, fc: str, exchange: HttpExchange, idents: list,
                             anon: "identity_compare.Probe") -> ValidationResult:
@@ -594,6 +606,8 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
             if attempt is None:
                 continue
             if self._reached(attempt):
+                if baseline is not None:
+                    await self._absent_read(exchange, ident, attempt, baseline, tally)
                 confirmed = self._bfla_match(fc, exchange, ident, attempt, anon, baseline, tally)
                 if confirmed is not None:
                     return await self._count_identities(
@@ -986,6 +1000,26 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
         tally.considered += 1
         return attempt
 
+    async def _absent_read(self, exchange: HttpExchange, ident: dict, attempt, granted,
+                           tally: "_ReadTally") -> None:
+        """Once per check, and only when `attempt` resembles the granted answer:
+        `ident`'s own read of an object (or function) that does not exist, kept on
+        `tally` as the control every match must differ from. It shows what this
+        application's own pages look like to `ident` without the protected content."""
+        if tally.absent_tried or identity_compare.similarity(
+                attempt.body, granted.body) < identity_compare.MATCH_THRESHOLD:
+            return
+        tally.absent_tried = True
+        try:
+            probe = await self._probe_identity(absent_url(exchange.url, _locate_id(exchange)), ident)
+        except Exception as e:  # boundary: no control, so no match can confirm
+            tally.absent_why = str(e) or e.__class__.__name__
+            return
+        if _not_reached(probe):
+            tally.absent_why = self._unsent_reason(probe)
+            return
+        tally.absent = probe
+
     async def _bola_reads(self, read: "_ReadCase", anon, tally: "_ReadTally") -> ValidationResult | None:
         """Each distinct identity's read compared with the capture and the
         anonymous baseline; the first confirmed crossing, else None (`tally` holds
@@ -996,14 +1030,20 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
             attempt = await self._tally_read(read.exchange.url, ident, tally)
             if attempt is None:
                 continue
+            await self._absent_read(read.exchange, ident, attempt, candidate, tally)
+            if tally.absent is None and tally.absent_tried:
+                tally.unsent += 1    # no control for the match: an UNKNOWN
+                tally.unsent_why = f"the absent-object control: {tally.absent_why}"
+                continue
             ev = identity_compare.evaluate(
-                "authorization_boundary_compare", False, candidate, candidate, attempt, anon)
+                "authorization_boundary_compare", False, candidate, candidate, attempt, anon,
+                [tally.absent])
             if ev.verdict == identity_compare.Verdict.CONFIRMED:
                 crossing = await self._bola_crossing(read, ident, ev, attempt, anon, tally)
-                if crossing is not None and self._bola_hit(read, anon, ident, attempt):
+                if crossing is not None and self._bola_hit(read, anon, ident, attempt, tally):
                     return await self._count_identities(
                         read.exchange.url, pool[n + 1:], tally, crossing, IMPACT_BOLA,
-                        lambda who, got: self._bola_hit(read, anon, who, got))
+                        lambda who, got: self._bola_hit(read, anon, who, got, tally))
                 if crossing is not None:
                     return crossing
                 continue
@@ -1014,12 +1054,13 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
                 tally.rejects += 1
         return None
 
-    def _bola_hit(self, read: "_ReadCase", anon, ident: dict, attempt) -> bool:
+    def _bola_hit(self, read: "_ReadCase", anon, ident: dict, attempt, tally: "_ReadTally") -> bool:
         """`ident`'s read matches the capture, anonymous denied, and ownership does not entitle it."""
         import harness.principals as _pr
         ex = read.exchange
         captured = identity_compare.Probe(ex.response_status or 0, ex.response_body or "")
-        ev = identity_compare.evaluate("authorization_boundary_compare", False, captured, captured, attempt, anon)
+        ev = identity_compare.evaluate("authorization_boundary_compare", False, captured, captured, attempt, anon,
+                                       [tally.absent])
         return (ev.verdict == identity_compare.Verdict.CONFIRMED and self._ownership_decision(
             _principal_for(ident), ex.url, ex.method) == _pr.AuthzDecision.UNAUTHORIZED)
 
@@ -1043,11 +1084,21 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
         #     matches identically) and never a negative.
         accessor = _principal_for(ident)
         decision = self._ownership_decision(accessor, exchange.url, exchange.method)
+        source_ident = _source_identity(idents, source_sig)
+        source = _principal_for(source_ident) if source_ident is not None else None
+        source_barred = source is not None and self._ownership_decision(
+            source, exchange.url, exchange.method) == _pr.AuthzDecision.UNAUTHORIZED
+        if decision == _pr.AuthzDecision.UNAUTHORIZED and source_barred and self._ownership_known(exchange):
+            # Neither reader may see the object, so nothing shows what a granted
+            # answer looks like: two refusals match each other just as well.
+            if tally.no_reference is None:
+                tally.no_reference = (ident, f"Neither {source.id!r} nor {accessor.id!r} is entitled to the object, "
+                                             f"and no entitled account's read is available. {ev.detail}")
+            return None
         if decision == _pr.AuthzDecision.UNAUTHORIZED:
             # Baseline: the source principal's own read, replayed live (the
             # comparison above used the captured response, not a run send).
-            source_read = await self._matching_replay(
-                exchange.url, _source_identity(idents, source_sig), attempt)
+            source_read = await self._matching_replay(exchange.url, source_ident, attempt)
             return ValidationResult(
                 validator=self.name, status="confirmed", finding_class=fc,
                 confidence=ev.confidence,
@@ -1056,10 +1107,7 @@ class CrossIdentityValidator(_VerdictSteps, Validator):
                          f"entitle {accessor.id!r} to it. {self._ownership_provenance(exchange)}. {ev.detail}"
             ).with_artifacts(baseline=source_read, attack=attempt, controls=[anon])
         if decision == _pr.AuthzDecision.AUTHORIZED:
-            source_ident = _source_identity(idents, source_sig)
-            source = _principal_for(source_ident) if source_ident is not None else None
-            if source is not None and self._ownership_decision(source, exchange.url, exchange.method) \
-                    == _pr.AuthzDecision.UNAUTHORIZED:
+            if source_barred:
                 # The crossing is the capture itself: the attack exchange is
                 # the source principal's read replayed live, the entitled
                 # principal's read its baseline.

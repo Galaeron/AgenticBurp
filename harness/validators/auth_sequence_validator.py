@@ -80,6 +80,7 @@ from .auth_sequence_checks import _CheckPlanMixin
 from .readiness import Ready, Refusal
 # These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
+from . import auth_sequence_accounts as accounts
 from .auth_sequence_support import (
     _anonymous_denial, _authenticated_signal, _carrier_label, _carry, _credential_check_readiness,
     _CREDENTIAL_CHECKS, _encode, _EnumCase, _find_key,
@@ -972,48 +973,14 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
 
     # --- weak password policy -------------------------------------------------
     async def _check_weak_password(self, exchange) -> ValidationResult:
-        fc = "weak_password"
-        fields, kind = _parse_body(exchange)
-        pkey = _find_key(fields, _PASS_KEYS)
-        if not pkey:
-            return self._skip("no password field to test a strength policy", fc)
-        ukey = _find_key(fields, _USER_KEYS)
-        probe = dict(fields)
-        probe[pkey] = _WEAK_PASSWORD
-        # unique throwaway identity so we don't collide with an existing account.
-        # Neutral throwaway identity -- must NOT contain words the rejection regex
-        # looks for (e.g. "policy"), or the reflected username would self-trip it.
-        nonce = secrets.token_hex(4)
-        if ukey:
-            base = str(fields.get(ukey) or "probe")
-            probe[ukey] = f"qaprobe{nonce}@example.com" if "@" in base else f"qaprobe{nonce}"
-        for extra_email in ("email",):
-            ek = _find_key(fields, (extra_email,))
-            if ek and ek != ukey:
-                probe[ek] = f"qaprobe{nonce}@example.com"
+        registration = accounts.weak_registration(exchange)
+        if registration is None:
+            return self._skip("no password field to test a strength policy", "weak_password")
         method = (exchange.method or "POST").upper()
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                    timeout=self.timeout,
-                                    follow_redirects=False, verify=False) as client:
-            resp = await self._send(client, method, exchange.url,
-                                    self._headers(exchange), _encode(probe, kind))
-            body = (resp.text or "")[:400]
-        # Accepted weak password: 2xx and the response doesn't signal a policy rejection.
-        rejected = re.search(r"weak|too short|at least \d+|minimum|complexity|policy|strength|invalid password",
-                             body, re.I)
-        if throttled(resp.status_code):
-            return ValidationResult(self.name, "inconclusive", fc, confidence=0.0,
-                                    summary=f"Weak password policy not tested: {throttled(resp.status_code)}.")
-        if 200 <= resp.status_code < 300 and not rejected:
-            return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8,
-                summary=f"Weak password policy confirmed: '{_WEAK_PASSWORD}' accepted at {urlsplit(exchange.url).path}.",
-                evidence=f"Registering with password '{_WEAK_PASSWORD}' returned HTTP {resp.status_code} with no "
-                         f"strength/complexity rejection -- the endpoint enforces no meaningful password policy.")
-        # Held only when the policy rejection itself was observed; a bare
-        # non-2xx without a policy message may be a broken request.
-        return self._not(f"weak password rejected or not accepted (HTTP {resp.status_code})", fc,
-                         CONTROL_HELD if rejected else "")
+        async with accounts.client(self) as client:
+            resp = await self._send(client, method, exchange.url, self._headers(exchange),
+                                    _encode(registration[0], registration[1]))
+        return await accounts.judge_weak_password(self, exchange, registration, resp)
 
     # --- username enumeration -------------------------------------------------
     async def _check_username_enum(self, exchange, new_lookup_leg: bool = False
@@ -1030,11 +997,18 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
-            case.r_valid = await self._enum_probe(case, client, case.valid_user)
             case.r_invalid = await self._enum_probe(case, client, case.invalid_user)
+            case.r_valid = await self._enum_probe(case, client, case.valid_user)
         case.vstatus, case.istatus = case.r_valid.status_code, case.r_invalid.status_code
         case.vmask = _mask_echo(case.r_valid.text or "", case.valid_user)
         case.imask = _mask_echo(case.r_invalid.text or "", case.invalid_user)
+        if accounts.enum_differs(case) and not (throttled(case.vstatus) or throttled(case.istatus)):
+            # A second unknown account, before any verdict: what differs between two
+            # unknown accounts (a request id, a clock, a counter) decides nothing.
+            case.control_user = (f"nouser_{secrets.token_hex(4)}@example.com" if "@" in case.valid_user
+                                 else f"nouser_{secrets.token_hex(4)}")
+            async with accounts.client(self) as client:
+                case.r_control = await self._enum_probe(case, client, case.control_user)
         return await self._enum_verdict(case, new_lookup_leg)
 
     def _enum_case(self, exchange) -> "ValidationResult | _EnumCase":
@@ -1084,36 +1058,17 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             f[case.pkey] = case.wrong_pw
         return await self._send(client, case.method, exchange.url, case.headers, _encode(f, case.kind))
 
-    async def _enum_proof(self, case: "_EnumCase") -> dict:
-        """Ticket 6 proof exchanges, never verdict inputs: the non-existent
-        account's answer (baseline), the existing account's (attack), and a
-        second non-existent account (control), named only when it answers
-        exactly like the first, so the difference is not per-request noise.
-        Outside a run the control is not sent: it would name nothing."""
-        r_invalid, r_valid = case.r_invalid, case.r_valid
-        if self.run_context is None:
-            return {"baseline": r_invalid, "attack": r_valid}
-        other_user = (f"nouser_{secrets.token_hex(4)}@example.com" if "@" in case.valid_user
-                      else f"nouser_{secrets.token_hex(4)}")
-        control = None
-        try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
-                                        timeout=self.timeout,
-                                        follow_redirects=False, verify=False) as client:
-                control = await self._enum_probe(case, client, other_user)
-        except (SafetyGateBlocked, httpx.HTTPError):
-            control = None
-        if control is not None and (
-                control.status_code != case.istatus
-                or _mask_echo(control.text or "", other_user).strip() != case.imask.strip()):
-            control = None
-        return {"baseline": r_invalid, "attack": r_valid, "controls": [control]}
+    def _enum_proof(self, case: "_EnumCase") -> dict:
+        """Ticket 6 proof exchanges: the non-existent account's answer (baseline),
+        the existing account's (attack), and a second non-existent account's (control)."""
+        return {"baseline": case.r_invalid, "attack": case.r_valid, "controls": [case.r_control]}
 
     async def _enum_verdict(self, case: "_EnumCase", new_lookup_leg: bool) -> ValidationResult:
         """Whether the two answers discriminate account existence."""
         fc, query, known_as, exchange = case.fc, case.query, case.known_as, case.exchange
-        vstatus, istatus, vmask, imask = case.vstatus, case.istatus, case.vmask, case.imask
-        if limited := throttled(vstatus) or throttled(istatus):
+        vstatus, istatus = case.vstatus, case.istatus
+        if limited := throttled(vstatus) or throttled(istatus) or throttled(
+                getattr(case.r_control, "status_code", None)):
             # A rate limiter answering one probe makes the two differ, or both alike.
             return ValidationResult(self.name, "inconclusive", fc, confidence=0.0,
                                     summary=f"Username enumeration not tested: {limited}.",
@@ -1125,8 +1080,15 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
                    else f"Same {where} lookup: the captured identifier")
         else:
             how = "Same wrong password: existing user"
-        if query is not None and new_lookup_leg and not self.confirm_lookup and (
-                vstatus != istatus or vmask.strip() != imask.strip()):
+        differs = accounts.enum_differs(case)
+        if differs is None:
+            return ValidationResult(
+                self.name, "inconclusive", fc, confidence=0.0,
+                summary="Username enumeration not decided: two unknown accounts were answered differently "
+                        "from each other, so a difference says nothing about an existing one.",
+                evidence=f"Unknown accounts -> HTTP {istatus} and HTTP {case.r_control.status_code}, existing "
+                         f"account -> HTTP {vstatus}; identifiers redacted.")
+        if query is not None and new_lookup_leg and not self.confirm_lookup and differs:
             differ = (f"HTTP {vstatus} vs HTTP {istatus}" if vstatus != istatus
                       else f"identical status ({vstatus}), different bodies after masking")
             return ValidationResult(
@@ -1141,24 +1103,24 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
                            "validators.auth_sequence.confirm_lookup: true",
                 manual_verification=("Look up a known account and an unknown one at the "
                                      "same route; compare the answers."),
-            ).with_artifacts(**await self._enum_proof(case))
-        if vstatus != istatus:
+            ).with_artifacts(**self._enum_proof(case))
+        if differs and vstatus != istatus:
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.8,
                 summary="Username enumeration confirmed: valid vs invalid account give different HTTP status"
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} -> HTTP {vstatus}, non-existent user -> HTTP "
                          f"{istatus}. The status discriminates account existence."
-            ).with_artifacts(**await self._enum_proof(case))
-        if vmask.strip() != imask.strip():
+            ).with_artifacts(**self._enum_proof(case))
+        if differs:
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.75,
                 summary="Username enumeration confirmed: valid vs invalid account give different responses"
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} and a non-existent one, identical status ({vstatus}); after masking the "
-                         f"echoed username and stripping dynamic tokens, the bodies still differ, leaking "
+                         f"echoed username and what also varies between two unknown accounts, the bodies still differ, leaking "
                          f"which usernames exist."
-            ).with_artifacts(**await self._enum_proof(case))
+            ).with_artifacts(**self._enum_proof(case))
         if query is not None and not known_as:
             return ValidationResult(
                 self.name, "inconclusive", fc, confidence=0.0,

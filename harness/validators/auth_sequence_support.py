@@ -629,6 +629,8 @@ class _EnumCase:
     headers: dict
     r_valid: Any = None
     r_invalid: Any = None
+    r_control: Any = None   # a second unknown account, sent when the two answers differ
+    control_user: str = ""
     vstatus: int = 0
     istatus: int = 0
     vmask: str = ""

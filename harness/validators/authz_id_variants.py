@@ -193,7 +193,7 @@ async def cross_identity(validator, fc, exchange, ident, candidate, plain):
         if _not_reached(anon):
             continue
         ev = identity_compare.evaluate("authorization_boundary_compare", False, candidate,
-                                       candidate, attempt, anon)
+                                       candidate, attempt, anon, [plain])
         if ev.verdict != identity_compare.Verdict.CONFIRMED:
             continue   # the own object, a denial or no match: negative for this variant
         accessor = _principal_for(ident)

@@ -496,9 +496,15 @@ class OAuthUnsentTests(_RvuBase):
         self._assert_confirmed(self._run(_authz_server([], lax=True)))
 
     def test_passive_gap_still_confirms_when_the_probe_failed(self):
+        reports = self._run(_refuse_all([]), _AUTHZ + "&access_token=abc123")
+        self._assert_confirmed(reports)
+        self.assertIn("Token Exposure", reports[0].summary)
+
+    def test_a_missing_state_with_a_failed_probe_is_an_inconclusive_observation(self):
         url = _AUTHZ.replace("&state=abcdefgh1234", "")
         reports = self._run(_refuse_all([]), url)
-        self._assert_confirmed(reports)
+        self._assert_not_negative(reports, "inconclusive")
+        self.assertIn("OBSERVATION", reports[0].summary)
         self.assertIn("State Parameter", reports[0].summary)
 
     def test_answered_exact_match_stays_negative(self):
