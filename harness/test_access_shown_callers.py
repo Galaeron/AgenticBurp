@@ -327,6 +327,52 @@ class OAuthPkceTests(_CallerCase):
         self.assert_confirmed(self.run_case([{"request_body": self.CODE}]), "oauth_validator")
 
 
+class StoredTemplateTests(_CallerCase):
+    BODY = '{"display": "user.name"}'
+
+    def run_case(self, page):
+        """`page(display, n)` renders /page, where `display` is the saved setting and
+        `n` counts the saves so far."""
+        from harness.testing_fixtures.loopback_app import LoopbackApp
+        from harness.validators.ssti_validator import SstiValidator
+        state = {"display": "user.name", "saves": 0, "reads": 0}
+
+        def handler(method, path, headers, body):
+            if method == "POST":
+                state["display"] = json.loads(body)["display"]
+                state["saves"] += 1
+                return 200, {}, "saved"
+            state["reads"] += 1
+            return 200, {}, page(state)
+        app = LoopbackApp(handler)
+        app.__enter__()
+        self.addCleanup(app.__exit__)
+        init = SstiValidator.__init__
+
+        def with_page(leg, **kw):
+            init(leg, **{**kw, "readback_urls": [app.base + "/page"]})
+        with patch.object(SstiValidator, "__init__", with_page):
+            resp = self.analyze(app, "/settings", "ssti", keep=("ssti",), method="POST", body=self.BODY,
+                                settings={"allow_mutating_replay": True, "mutating_ceiling_by_check": {"ssti": 2}})
+        self.assertEqual(state["display"], "user.name")
+        checks = [v for v in resp.validation_reports if v.validator == "ssti"]
+        self.assertLessEqual(len([s for s in app.sent if s[0] == "POST"]), 2 * len(checks))   # plant, restore
+        return resp
+
+    def test_a_new_number_on_the_page_is_no_evaluation(self):
+        pages = {"an order total that stays": lambda s: "Total 8633" if s["saves"] > 1 else "Total 12",
+                 "digits in a hash": lambda s: "ref a8633f" if s["display"] == "89*97" else "ref 1",
+                 "part of a longer number": lambda s: "18,633 visits" if s["display"] == "89*97" else "3 visits",
+                 "a counter passing by": lambda s: f"visit {8631 + s['reads']}"}
+        for label, page in pages.items():
+            with self.subTest(label):
+                self.assert_not_confirmed(self.run_case(page), "ssti")
+
+    def test_an_evaluated_setting_still_confirms(self):
+        self.assert_confirmed(self.run_case(
+            lambda s: "By 8633, today" if s["display"] == "89*97" else "By Peter, today"), "ssti")
+
+
 class RuleTests(unittest.TestCase):
     def test_refusals(self):
         for body in ('{"success": false}', '{"error": "x", "requestId": "1"}', '{"status": "denied", "id": 4}',

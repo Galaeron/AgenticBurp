@@ -119,12 +119,13 @@ async def _logs_in(leg, exchange, login: _LoginShape, name: str) -> str:
     return ""
 
 
-async def check_weak_password(leg, exchange) -> ValidationResult:
-    fc = "weak_password"
+def weak_registration(exchange) -> tuple[dict, str, str | None, str | None] | None:
+    """(fields, kind, name field, e-mail field) of the captured registration for a new
+    throwaway account with the weak password; None without a password field."""
     fields, kind = _parse_body(exchange)
     pkey = _find_key(fields, _PASS_KEYS)
     if not pkey:
-        return leg._skip("no password field to test a strength policy", fc)
+        return None
     ukey = _find_key(fields, _USER_KEYS)
     probe = dict(fields)
     probe[pkey] = _WEAK_PASSWORD
@@ -138,9 +139,13 @@ async def check_weak_password(leg, exchange) -> ValidationResult:
     ek = _find_key(fields, ("email",))
     if ek and ek != ukey:
         probe[ek] = f"qaprobe{nonce}@example.com"
-    async with client(leg) as http:
-        resp = await leg._send(http, (exchange.method or "POST").upper(), exchange.url,
-                               leg._headers(exchange), _encode(probe, kind))
+    return probe, kind, ukey, ek
+
+
+async def judge_weak_password(leg, exchange, registration, resp) -> ValidationResult:
+    """The registration's answer, and a login with the new account when that answer
+    does not itself say the account was created."""
+    fc, (probe, _kind, ukey, ek) = "weak_password", registration
     status, body = resp.status_code, resp.text or ""
     path = urlsplit(exchange.url).path
     if throttled(status):

@@ -973,7 +973,14 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
 
     # --- weak password policy -------------------------------------------------
     async def _check_weak_password(self, exchange) -> ValidationResult:
-        return await accounts.check_weak_password(self, exchange)
+        registration = accounts.weak_registration(exchange)
+        if registration is None:
+            return self._skip("no password field to test a strength policy", "weak_password")
+        method = (exchange.method or "POST").upper()
+        async with accounts.client(self) as client:
+            resp = await self._send(client, method, exchange.url, self._headers(exchange),
+                                    _encode(registration[0], registration[1]))
+        return await accounts.judge_weak_password(self, exchange, registration, resp)
 
     # --- username enumeration -------------------------------------------------
     async def _check_username_enum(self, exchange, new_lookup_leg: bool = False

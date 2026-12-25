@@ -28,10 +28,13 @@ write, so this only runs under the mutating opt-in.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
+from collections import Counter
 from dataclasses import dataclass
 
 from harness import evidence
+from harness.access_shown import mask_volatile
 
 
 log = logging.getLogger("harness.second_order")
@@ -110,10 +113,27 @@ def _mask_reflection(text: str, *markers: str) -> str:
     return out
 
 
+_STABLE_READS = 3
+_CONTENT = re.compile(r"<MARK>|[\w.@-]+")
+
+
+def _undecided(why: str) -> SecondOrderResult:
+    return SecondOrderResult(confirmed=False, reason=f"second-order SQLi not decided: {why}")
+
+
+def _lost_content(with_true: str, with_false: str) -> bool:
+    """Whether the FALSE answer lost content the TRUE one had, and more than it
+    gained. A list that shows every stored entry gains one per plant; a capped one
+    trades its oldest entry for the new one."""
+    before, after = Counter(_CONTENT.findall(with_true)), Counter(_CONTENT.findall(with_false))
+    lost, gained = sum((before - after).values()), sum((after - before).values())
+    return lost > gained and with_false.count("<MARK>") <= with_true.count("<MARK>")
+
+
 async def confirm_second_order_sqli(
     *,
-    plant,          # async plant(marker_value) -> None: perform write A storing marker_value
-    trigger,        # async trigger() -> str: perform read B, return its response text
+    plant,          # async plant(marker_value): perform write A storing it; False = not stored
+    trigger,        # async trigger() -> str | None: read B's text; None = no successful answer
     reset=None,     # optional async reset() -> None between plants
     base_marker: str | None = None,
     similarity_threshold: float = 0.9,
@@ -123,34 +143,46 @@ async def confirm_second_order_sqli(
     Plants a TRUE and a FALSE boolean SQL marker via `plant` (write A), triggering
     `trigger` (read B) after each. If B's response is (near-)identical for both,
     the stored value is inert on B (not confirmed). If B's response differs
-    materially between the TRUE and FALSE plant, the stored value is being
-    interpreted as SQL on B -- confirmed second-order SQLi.
+    materially between the TRUE and FALSE plant, by content the FALSE plant took away,
+    and holds still on repeated reads, the stored value is being interpreted as SQL
+    on B -- confirmed second-order SQLi. Two writes, never more.
 
     A per-run nonce namespaces the marker so this never collides with real data."""
     base = base_marker or ("so" + secrets.token_hex(4))
     true_val = f"{base}{_TRUE_SUFFIX}"
     false_val = f"{base}{_FALSE_SUFFIX}"
 
-    if reset:
-        await reset()
-    await plant(true_val)
-    resp_true = await trigger() or ""
-
-    if reset:
-        await reset()
-    await plant(false_val)
-    resp_false = await trigger() or ""
+    answers = []
+    for which, value in (("TRUE", true_val), ("FALSE", false_val)):
+        if reset:
+            await reset()
+        if await plant(value) is False:
+            return _undecided(f"the {which} plant was not stored")
+        answers.append(await trigger())
+        if answers[-1] is None:
+            return _undecided(f"the read after the {which} plant got no successful answer")
+    resp_true, resp_false = answers
 
     # Mask any literal reflection of the planted markers before comparing:
     # a plain echo of the two different payloads is display, not SQL evaluation,
     # and must not confirm. Only a data-driven difference in the RESULT SET
     # survives the mask.
-    masked_true = _mask_reflection(resp_true, true_val, false_val, base)
-    masked_false = _mask_reflection(resp_false, true_val, false_val, base)
+    masked_true, masked_false = (mask_volatile(_mask_reflection(r, true_val, false_val, base))
+                                 for r in (resp_true, resp_false))
     raw_sim = _similar(resp_true, resp_false)
     sim = _similar(masked_true, masked_false)
     reflection_only = raw_sim < similarity_threshold <= sim
+    if sim < similarity_threshold and not _lost_content(masked_true, masked_false):
+        return _undecided("the read after the FALSE plant only gained content (or gained as much as it lost), "
+                          "as a growing or rotating list does")
     if sim < similarity_threshold:
+        # Reads are free, writes are not: the FALSE answer must hold still, or the
+        # page changes by itself.
+        for _ in range(_STABLE_READS):
+            again = await trigger()
+            if again is None or _similar(masked_false, mask_volatile(_mask_reflection(
+                    again, true_val, false_val, base))) < similarity_threshold:
+                return _undecided("the read changes without any write, so its change shows nothing")
         return SecondOrderResult(
             confirmed=True,
             reason="second-order SQLi confirmed: the read's response depends on a boolean SQL "
@@ -229,14 +261,30 @@ async def confirm_second_order_idor(
     plant,          # async plant(marker) -> None: create an object carrying marker as identity 1
     read_as_other,  # async read_as_other() -> str: read the object as identity 2, return text
     marker: str | None = None,
+    read_anonymous=None,   # async read_anonymous() -> str | None: the same read without a credential
+    entitled: bool | None = False,   # whether identity 2 may see B: False = declared not to; None = unknown
 ) -> SecondOrderResult:
     """Plant-then-cross-identity-read confirmation. Identity 1 stores an object
     carrying a unique marker via `plant` (write A); identity 2 reads via B
     (`read_as_other`). If identity 2's response contains identity 1's marker, the
     stored object crosses the identity boundary -> confirmed second-order IDOR."""
     mark = marker or ("SOIDOR" + secrets.token_hex(6))
-    await plant(mark)
+    if await plant(mark) is False:
+        return SecondOrderResult(confirmed=False, reason="second-order IDOR not decided: the plant was not stored")
     seen = await read_as_other() or ""
+    if mark in seen and entitled is not False:
+        return SecondOrderResult(
+            confirmed=False,
+            reason="LEAD (not confirmed): another identity reads what the first one stored, but "
+                   + ("it is entitled to that page" if entitled else "nothing declares who may see that page")
+                   + "; a shared list shows every entry to everyone")
+    if mark in seen and read_anonymous is not None:
+        public = await read_anonymous()
+        if public is None or mark in public:
+            return SecondOrderResult(
+                confirmed=False,
+                reason="no second-order IDOR shown: " + ("the page is public" if public is not None
+                                                         else "the anonymous control got no answer"))
     if mark in seen:
         return SecondOrderResult(
             confirmed=True,
