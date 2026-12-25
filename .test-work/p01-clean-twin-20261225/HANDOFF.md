@@ -56,4 +56,4 @@ Not tested: Windows, a machine without Playwright, and a live target.
 
 ## Questions for the owner
 1. Run an engagement over the twin as well, nightly? Recommended: yes, as its own batch.
-2. Give each off-by-default leg its page in the batch that switches it on? Recommended: yes; the guard asks for it.
+2. Give each off-by-default leg its page in the batch that switches it on? Recommended: yes. The guard does not force it: `NO_PAGE` already excuses these legs.
