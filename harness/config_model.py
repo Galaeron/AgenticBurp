@@ -103,6 +103,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.fixture_insecure_origins": list[StrictStr],
     "transport.tls.fixture_insecure_reason": Optional[StrictStr],
     "transport.session_probe": Optional[_SessionProbe],
+    "ollama.own_hosts": list[StrictStr],
     "prompt_budget.model_context_tokens": Optional[StrictInt],
     "coordinator.cloud_model": Optional[StrictStr],
     "engagement.max_precondition_legs": StrictInt | StrictStr,

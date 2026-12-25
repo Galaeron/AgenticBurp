@@ -106,7 +106,7 @@ class DefaultConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             model_egress.refuse_cloud_models(cfg)
         with self.assertRaises(ConfigError):
-            OllamaClient(base_url="http://fake-ollama:11434", **backend_options(cfg["ollama"]))
+            OllamaClient(base_url="http://fake-ollama.localhost:11434", **backend_options(cfg["ollama"]))
         with self.assertRaises(ConfigError):
             model_egress.egress_state(cfg)
 
@@ -117,7 +117,7 @@ class ClientGuardTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
     async def test_cloud_model_is_refused_unsent(self):
         fake = FakeOllama(prompt_eval_count=10)
         _install(self, fake)
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         with self.assertRaises(OllamaCloudModelRefusedError) as ctx:
             await client.chat_json(model=CLOUD, system_prompt="s", user_prompt="u")
         self.assertEqual(fake.paths, [], "nothing is sent to a refused model")
@@ -129,7 +129,7 @@ class ClientGuardTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
     async def test_refusal_does_not_open_the_breaker(self):
         fake = FakeOllama(prompt_eval_count=10)
         _install(self, fake)
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         for _ in range(8):
             with self.assertRaises(OllamaCloudModelRefusedError):
                 await client.chat_json(model=CLOUD, system_prompt="s", user_prompt="u")
@@ -140,7 +140,7 @@ class ClientGuardTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
         # NEGATIVE CONTROL: the same call with the opt-in is sent.
         fake = FakeOllama(prompt_eval_count=10)
         _install(self, fake)
-        client = OllamaClient(base_url="http://fake-ollama:11434", allow_cloud_models=True)
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434", allow_cloud_models=True)
         await client.chat_json(model=CLOUD, system_prompt="s", user_prompt="u")
         self.assertEqual(fake.count("/api/chat"), 1)
         self.assertEqual(client.model_cloud_refused_count, 0)
@@ -148,7 +148,7 @@ class ClientGuardTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
     async def test_local_model_is_never_refused(self):
         fake = FakeOllama(prompt_eval_count=10)
         _install(self, fake)
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         await client.chat_json(model="qwen3:8b", system_prompt="s", user_prompt="u")
         self.assertEqual(fake.count("/api/chat"), 1)
 

@@ -328,6 +328,8 @@ class OllamaSettings(BaseModel):
     timeout_seconds: int
     transient_retries: int
     allow_cloud_models: bool
+    own_hosts: list[str]
+    forwards_remote: bool
     rate_limit: OllamaRateLimitSettings
     record: OllamaRecordSettings
     num_ctx: int | None

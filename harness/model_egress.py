@@ -1,11 +1,13 @@
 """Which model slots send prompts off-host, and the run-start refusal.
 
-An Ollama model whose name ends in `-cloud` or `:cloud` runs on Ollama's cloud,
-not on this machine, so the sanitised but real exchange content in each prompt
-leaves the host. That is refused unless `ollama.allow_cloud_models: true`
+A prompt leaves this machine when the model server is off it (model_access: a base_url
+elsewhere that `ollama.own_hosts` does not list, or a relay marked
+`ollama.forwards_remote`), or when the Ollama model's name ends in `-cloud` or
+`:cloud`. The sanitised but real exchange content in each prompt then leaves the
+host. That is refused unless `ollama.allow_cloud_models: true`
 (default false in config.yaml). Two layers enforce it:
 
-- `OllamaClient._chat` refuses every call to a cloud model before anything is
+- `OllamaClient._chat` refuses every such call before anything is
   sent, whichever slot or live /settings toggle chose it (the backstop);
 - `refuse_cloud_models` checks every configured slot when a run starts, so a run
   with a cloud model in a slot fails before its first model call, with the slots
@@ -15,8 +17,8 @@ leaves the host. That is refused unless `ollama.allow_cloud_models: true`
 base_url that is, or resolves to, a link-local or cloud metadata address: the
 Ollama base_url, and a remote provider's base_url when the coordinator uses one.
 
-Every prompt sent to a cloud model (an allowed `-cloud` Ollama model or a remote
-provider) first passes `cloud_redaction.redact_pair`, on the send path itself
+Every prompt that leaves this machine (an allowed off-machine server or `-cloud`
+Ollama model, or a remote provider) first passes `cloud_redaction.redact_pair`, on the send path itself
 (`OllamaClient._chat`, the remote providers' `chat_json`), so no slot can skip it.
 
 `egress_state` is the plain-data record of the same check, for the run manifest
@@ -31,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from harness.config_model import Settings
 
+from harness import model_access
 from harness.ollama_client import (ModelEndpointRefusedError, OllamaCloudModelRefusedError,
                                    cloud_refusal_reason, is_cloud_model, model_endpoint_refusal,
                                    parse_allow_cloud_models)
@@ -51,6 +54,12 @@ def _settings(config: Any) -> "Settings":
 def allow_cloud_models(config) -> bool:
     """`ollama.allow_cloud_models` (a strict boolean in the typed config)."""
     return parse_allow_cloud_models(_settings(config).ollama.allow_cloud_models)
+
+
+def access_of(config) -> model_access.ModelAccess:
+    """The access rule for the configured model server (`ollama.base_url`)."""
+    ollama = _settings(config).ollama
+    return model_access.access_for(ollama.base_url, model_access.access_settings(ollama))
 
 
 def _routed_to_ollama(name: str, section) -> bool:
@@ -105,9 +114,10 @@ def model_slots(config, agent_models: dict | None = None) -> list[dict]:
 
 def egress_state(config, agent_models: dict | None = None) -> dict:
     """{allow_cloud_models, cloud_slots: [{slot, model}], cloud_models, egress,
-    refused, remote_providers, cloud_redaction}.
+    refused, remote_providers, cloud_redaction, destination, model_host}.
 
-    `egress` is true when a run with this config sends prompts off-host (a
+    `destination` is where the model server is (model_access: this_machine, own_host,
+    off_machine); off this machine, every slot is a cloud slot. `egress` is true when a run with this config sends prompts off-host (a
     cloud slot and the opt-in set); `refused` when such a run is refused (a
     cloud slot without the opt-in). The typed config holds the opt-in as a
     strict boolean, so a quoted "true" never gets this far: building the
@@ -117,12 +127,16 @@ def egress_state(config, agent_models: dict | None = None) -> dict:
     path (cloud_redaction), whichever slot sends it."""
     settings = _settings(config)
     allowed = allow_cloud_models(settings)
-    cloud = [row for row in model_slots(settings, agent_models) if is_cloud_model(row["model"])]
+    access = access_of(settings)
+    cloud = [row for row in model_slots(settings, agent_models)
+             if access.off_machine or is_cloud_model(row["model"])]
     remote = [] if _routed_to_ollama("coordinator", settings.coordinator) else ["coordinator"]
     return {"allow_cloud_models": allowed, "cloud_slots": cloud,
             "cloud_models": sorted({row["model"] for row in cloud}),
             "egress": bool(cloud) and allowed, "refused": bool(cloud) and not allowed,
-            "remote_providers": remote, "cloud_redaction": True}
+            "remote_providers": remote, "cloud_redaction": True,
+            "destination": access.destination,
+            "model_host": model_access.host_of(access.base_url)}
 
 
 def agent_models_of(agent_manager) -> dict:
@@ -161,8 +175,8 @@ def refuse_model_endpoints(config, resolver=None) -> None:
 
 
 def refuse_cloud_models(config, agent_models: dict | None = None, *, resolver=None) -> dict:
-    """Raise OllamaCloudModelRefusedError, naming each slot, when a slot holds a
-    cloud model and `ollama.allow_cloud_models` is not true, and its subclass
+    """Raise OllamaCloudModelRefusedError, naming each slot, when a slot's prompts
+    leave this machine and `ollama.allow_cloud_models` is not true, and its subclass
     ModelEndpointRefusedError when a model base_url points at a metadata address
     (refuse_model_endpoints). Called at run start, before any model call. Returns
     the egress state otherwise."""
@@ -171,7 +185,9 @@ def refuse_cloud_models(config, agent_models: dict | None = None, *, resolver=No
     if state["refused"]:
         slots = state["cloud_slots"]
         where = "; ".join(f"{row['slot']}={row['model']}" for row in slots)
-        reason = f"{cloud_refusal_reason(row['model'] for row in slots)} Slots: {where}."
+        why = (access_of(config).refusal(state["allow_cloud_models"])
+               or cloud_refusal_reason(row["model"] for row in slots))
+        reason = f"{why} Slots: {where}."
         # The API layer withholds exception text (safe_error_summary), so the
         # operator-facing reason is logged here, where the run is refused.
         log.warning("run refused before any model call: %s", reason)

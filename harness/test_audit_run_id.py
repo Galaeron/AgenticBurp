@@ -28,7 +28,7 @@ class AuditEventsNameTheRunTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
 
     async def test_a_runs_model_calls_audit_under_its_run_id(self):
         _install(self, FakeOllama(prompt_eval_count=20, eval_count=5))
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         async with RunContext.create(allowed_hosts=["a.test"], config={}) as run:
             await staged(client, "critique", run=run).chat_json(
                 model="qwen3:8b", system_prompt="s", user_prompt="u")
@@ -38,7 +38,7 @@ class AuditEventsNameTheRunTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
     async def test_the_guards_error_event_names_the_run(self):
         # The truncation error is audited by the window guard (ollama_client_window_guard).
         _install(self, FakeOllama(prompt_eval_count=2051, eval_count=600, loaded={"qwen3:8b": 4096}))
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         async with RunContext.create(allowed_hosts=["a.test"], config={}) as run:
             with self.assertRaises(OllamaContextTruncatedError):
                 await staged(client, "critique", run=run).chat_json(
@@ -47,7 +47,7 @@ class AuditEventsNameTheRunTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
                                         ("audit.llm.error", run.run_id)])
 
     async def test_a_refused_cloud_model_is_audited_under_the_run(self):
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         async with RunContext.create(allowed_hosts=["a.test"], config={}) as run:
             with self.assertRaises(OllamaCloudModelRefusedError):
                 await staged(client, "critique", run=run).chat_json(
@@ -57,7 +57,7 @@ class AuditEventsNameTheRunTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase
     async def test_control_a_call_outside_any_run_names_no_run(self):
         """The id comes from the call's breaker: the shared one (no run) gives ""."""
         _install(self, FakeOllama(prompt_eval_count=20, eval_count=5))
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         async with RunContext.create(allowed_hosts=["a.test"], config={}):
             await staged(client, "critique").chat_json(
                 model="qwen3:8b", system_prompt="s", user_prompt="u")

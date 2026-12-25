@@ -153,7 +153,17 @@ ollama:
   # before its first model call, and every call to one is refused unsent. Set it
   # true only in config.local.yaml, for an engagement that permits the egress;
   # the run manifest and GET /health/details record it under model_egress.
+  # The same switch covers the server's address: a base_url that is not on this machine
+  # sends every prompt off it, whatever the model is called, so it needs
+  # allow_cloud_models: true and its prompts are masked (USER_MANUAL section 5).
+  # - own_hosts: your own model servers on your network, by host name or address
+  #   (["192.0.2.10", "models.lan"]; no scheme, port or wildcard). They are used without
+  #   that switch and without masking, like a server on this machine.
+  # - forwards_remote: true says the server at base_url, even one on this machine, is a
+  #   relay that passes prompts on: it is then treated as off this machine.
   allow_cloud_models: false
+  own_hosts: []
+  forwards_remote: false
   # Model-call pacer (O11): one token bucket shared by every call to a remote or
   # cloud model in the process (agents, routing, writeups). A model on this machine
   # (loopback base_url, not a cloud tag) is not paced unless local_models is true: set

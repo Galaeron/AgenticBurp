@@ -108,8 +108,11 @@ class LocalModel:
     the client's copy of `ollama.allow_cloud_models`)."""
 
     def __init__(self, client: Any, name: str, temperature: float = 0.2):
+        from harness.ollama_client import OllamaClient
         from harness.unsafe_agent.precondition import UnsafeAgentRefused, model_refusal
         reason = model_refusal(name, getattr(client, "allow_cloud_models", False) is True)
+        if not reason and isinstance(client, OllamaClient) and client.contact_refusal():
+            reason = f"refused: {client.contact_refusal()}"
         if reason:
             raise UnsafeAgentRefused(reason)
         self.client, self.name, self.temperature = client, name, temperature

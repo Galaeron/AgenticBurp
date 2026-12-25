@@ -56,7 +56,7 @@ class RunScopedEventsTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
         # governed by the run's own breaker (staged(..., run=)).
         _install(self, FakeOllama(prompt_eval_count=2051, eval_count=600,
                                   loaded={"qwen3:8b": 4096}))
-        client = OllamaClient(base_url="http://fake-ollama:11434")
+        client = OllamaClient(base_url="http://fake-ollama.localhost:11434")
         with self.assertRaises(OllamaContextTruncatedError):
             await staged(client, "critique", run=run).chat_json_metered(
                 model="qwen3:8b", system_prompt="s", user_prompt=LONG_PROMPT)

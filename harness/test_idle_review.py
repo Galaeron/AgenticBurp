@@ -581,7 +581,7 @@ class OllamaClientActivityTests(unittest.IsolatedAsyncioTestCase):
             seen.append((activity.in_flight(), model_activity.current_owner()))
             return {"findings": []}, "{}"
 
-        client = OllamaClient("http://fake-ollama:11434")
+        client = OllamaClient("http://fake-ollama.localhost:11434")
         client._chat_impl = chat_impl
         mine = object()
         with patch.object(model_activity, "ACTIVITY", activity):

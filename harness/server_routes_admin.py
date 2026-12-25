@@ -137,7 +137,7 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
     async def health_details(authorization: str | None = Header(default=None)):
         """Readiness, authenticated. `status` is "ok" only when the LLM
         backend is usable: reachable, with every configured LOCAL model pulled
-        (cloud model tags are not pulled locally and are excluded); "degraded"
+        (models off this machine are not pulled locally and are excluded); "degraded"
         otherwise, with `ollama` carrying the detail. The backend probe is cached
         for _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is
         the cloud-egress record: which slots hold cloud models and whether
@@ -145,7 +145,6 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_read_auth(authorization)
         from harness import model_egress, tool_runner_sandbox, unsafe_mode
         import harness.telemetry as _telemetry
-        from harness.ollama_client import is_cloud_model
         from harness.scope_lock import scope_problems
         probe, probe_age = await srv._cached_backend_probe()
         present = set(probe.get("models") or [])
@@ -156,9 +155,10 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
             base = model.split(":")[0]
             return any(tag == model or tag.split(":")[0] == base for tag in present)
 
+        client = srv.orchestrator.ollama
         configured = {srv.orchestrator.coordinator_model}
         configured.update(a.model for a in srv.orchestrator.agent_manager.agents.values())
-        local_models = sorted(m for m in configured if m and not is_cloud_model(m))
+        local_models = sorted(m for m in configured if m and not client.leaves_machine(m))
         missing = [m for m in local_models if not _is_present(m)]
 
         reachable = bool(probe.get("reachable"))
@@ -172,7 +172,10 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
         }
         if not reachable:
             ollama_detail["error"] = probe.get("error")
-            ollama_detail["hint"] = "start Ollama (`ollama serve`) and confirm ollama.base_url in config.yaml"
+            ollama_detail["hint"] = (
+                "check ollama.base_url, ollama.allow_cloud_models and the network"
+                if client.access.off_machine else
+                "start Ollama (`ollama serve`) and confirm ollama.base_url in config.yaml")
         elif missing:
             ollama_detail["hint"] = ("pull the configured model(s), e.g. "
                                      + "; ".join(f"`ollama pull {m}`" for m in missing))

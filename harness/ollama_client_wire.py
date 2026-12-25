@@ -5,18 +5,18 @@ harness.ollama_client.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import math
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
+from harness import model_access
 from harness import ollama_client_errors
 from harness import rate_limiter
+from harness.model_access import serves_locally
 
 
 @dataclass
@@ -214,7 +214,9 @@ def backend_options(ollama_config) -> dict:
             "allow_cloud_models": cfg.allow_cloud_models,
             "rate_limit": cfg.rate_limit.model_dump(),
             # The opt-in model-call recorder (harness/llm_recorder.py).
-            "record": cfg.record.model_dump()}
+            "record": cfg.record.model_dump(),
+            # Where the server is (harness/model_access.py).
+            "access": model_access.access_settings(cfg)}
 
 
 def backend_setting(ollama_config) -> dict:
@@ -228,24 +230,6 @@ def backend_setting(ollama_config) -> dict:
 
 def _number(value) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
-
-
-def serves_locally(base_url: str) -> bool:
-    """Whether the model server at `base_url` is on this machine: a loopback address,
-    0.0.0.0 or :: (a connect to either reaches this machine), `localhost` or
-    `*.localhost` (RFC 6761). Any other name is not looked up and counts
-    as remote."""
-    try:
-        host = (urlsplit(str(base_url or "")).hostname or "").lower().rstrip(".")
-    except ValueError:
-        return False
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_loopback or address.is_unspecified
 
 
 def model_client_options(base_url: str) -> dict[str, Any]:

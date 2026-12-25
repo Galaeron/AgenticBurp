@@ -768,12 +768,13 @@ def _run(coro):
 
 def _model_rephrase(facts: dict, impact: str, remediation: str, config) -> dict | None:
     """{"impact", "remediation"} from the configured loopback model, or None."""
-    from harness import config_model
+    from harness import config_model, model_egress
     from harness.ollama_client import OllamaClient, backend_options
     typed = config_model.settings_from(config)
     base_url = typed.ollama.base_url
-    if not _loopback(base_url):
-        return None   # nothing goes off-host
+    if not _loopback(base_url) and not (
+            typed.ollama.allow_cloud_models and model_egress.access_of(typed).off_machine):
+        return None   # off-host only to a server ollama.allow_cloud_models accepts, redacted
     model = typed.writeups.model or typed.agent_defaults.model or ""
     if not model:
         return None

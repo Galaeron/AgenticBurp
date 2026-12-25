@@ -45,6 +45,10 @@ from harness.ollama_client_wire import (  # noqa: E402
     _chat_options,
 )
 from harness.ollama_client_window_guard import _ContextWindowGuard  # noqa: E402
+from harness.model_access import (  # noqa: E402
+    access_for, cloud_refusal_reason, model_endpoint_refusal, parse_allow_cloud_models,
+    _resolve_all,
+)
 
 log = logging.getLogger("harness.ollama_client")
 
@@ -146,68 +150,6 @@ _STAGE_MS_FIELDS = ("prompt_eval_ms", "eval_ms", "load_ms", "wall_ms")
 _STAGE_MAX_FIELDS = ("max_prompt_tokens",)
 
 
-def parse_allow_cloud_models(value) -> bool:
-    """`ollama.allow_cloud_models`, strictly: unset means false. Anything but an
-    unquoted boolean raises at startup, so the string "false" cannot be read as
-    an opt-in (the same rule as privacy.external_lookups)."""
-    if value is None:
-        return False
-    if type(value) is not bool:
-        raise ValueError("invalid ollama config: ollama.allow_cloud_models must be an unquoted "
-                         f"true or false, got {value!r}")
-    return value
-
-
-def cloud_refusal_reason(models) -> str:
-    """The operator-facing reason a cloud model was refused."""
-    names = ", ".join(sorted({str(m) for m in models if m}))
-    return (f"cloud model(s) {names} refused: a -cloud/:cloud model runs off-host, so "
-            "exchange content would leave this machine. Use a local model, or set "
-            "ollama.allow_cloud_models: true in harness/config.local.yaml to accept that egress.")
-
-
-def _resolve_all(host: str) -> list[str]:
-    """Every address `host` resolves to; [] when it does not resolve (the model
-    call then fails on its own, with its own error)."""
-    import socket
-    try:
-        return sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
-    except (OSError, UnicodeError):
-        return []
-
-
-def model_endpoint_refusal(base_url: str, resolver=None) -> str:
-    """Why a model endpoint at `base_url` is refused, or "" when it may be used.
-
-    An IP-literal host is judged as written; `localhost` and `*.localhost` are
-    loopback by definition (RFC 6761) and are never looked up, so a passive analysis
-    against a local model server makes no DNS lookup; any other name is judged by
-    every address `resolver(host)` returns. With no resolver a name is not resolved
-    ("" for it), so a client can apply the literal check without a DNS lookup."""
-    from urllib.parse import urlsplit
-    from harness.address_ranges import metadata_reason
-    try:
-        host = (urlsplit(str(base_url or "")).hostname or "").strip()
-    except ValueError:
-        return ""
-    if not host or host.lower().rstrip(".") == "localhost" \
-            or host.lower().rstrip(".").endswith(".localhost"):
-        return ""
-    import ipaddress
-    try:
-        addresses = [str(ipaddress.ip_address(host))]
-    except ValueError:
-        addresses = list(resolver(host)) if resolver is not None else []
-    for address in addresses:
-        why = metadata_reason(address)
-        if why:
-            where = host if address == host else f"{host} (resolves to {address})"
-            return (f"model endpoint {base_url} refused: {where} is {why}, not a model "
-                    "server; prompts sent there would reach the host's metadata service. "
-                    "Point the base_url at the model server.")
-    return ""
-
-
 class OllamaClient(_ContextWindowGuard):
     """
     Minimal wrapper around Ollama's /api/chat endpoint.
@@ -224,8 +166,11 @@ class OllamaClient(_ContextWindowGuard):
                  think: bool | list[str] | None = None, *, api: str | None = None,
                  max_output_tokens: int | None = None, reasoning_effort: str | None = None,
                  allow_cloud_models: bool | None = None, rate_limit: dict | None = None,
-                 record: dict | None = None):
+                 record: dict | None = None, access: dict | None = None):
         self.base_url = base_url.rstrip("/")
+        # Whether this server is off this machine (`ollama.forwards_remote`,
+        # `ollama.own_hosts`; harness/model_access.py).
+        self.access = access_for(self.base_url, access)
         # A base_url that IS a link-local or metadata address is refused on every
         # model call (_chat); a name resolving there is refused at run start
         # (model_egress.refuse_model_endpoints).
@@ -464,6 +409,8 @@ class OllamaClient(_ContextWindowGuard):
         Best-effort and short-timeout; a failed lookup leaves the cache as it was
         and never fails the model call that asked for it. With api "openai" it is
         GET /props instead (llama-server: one model, one per-slot window)."""
+        if self.contact_refusal():
+            return
         if self.api == API_OPENAI:
             await self._probe_openai_window()
             return
@@ -489,6 +436,8 @@ class OllamaClient(_ContextWindowGuard):
         """llama-server's GET /props: default_generation_settings.n_ctx is the
         window of each slot, the most one request can use. Cached under one
         server key: the server answers for whatever model name a call carries."""
+        if self.contact_refusal():
+            return
         try:
             async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
                 resp = await client.get(f"{self.base_url}/props")
@@ -505,6 +454,8 @@ class OllamaClient(_ContextWindowGuard):
         """POST /api/show: the model's trained maximum context from model_info
         (`<architecture>.context_length`). Best-effort, short timeout; a failed
         lookup leaves the cache as it was."""
+        if self.contact_refusal():
+            return
         try:
             async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT, **model_client_options(self.base_url)) as client:
                 resp = await client.post(f"{self.base_url}/api/show", json={"model": model})
@@ -529,6 +480,16 @@ class OllamaClient(_ContextWindowGuard):
             return True
         return bool(self.think) and stage in self.think
 
+    def leaves_machine(self, model) -> bool:
+        """Whether a prompt to `model` leaves this machine: the server is off it
+        (model_access) or the name is a cloud model's."""
+        return self.access.off_machine or is_cloud_model(model)
+
+    def contact_refusal(self) -> str:
+        """Why no request at all, a model list or window lookup included, may go to
+        this server; "" when it may be asked."""
+        return self.endpoint_refusal or self.access.refusal(self.allow_cloud_models)
+
     def _refuse_cloud_model(self, model, run_id: str = "") -> None:
         """Raise OllamaCloudModelRefusedError, before anything is sent or
         counted as an attempt, for a cloud model this client may not use. The
@@ -541,10 +502,11 @@ class OllamaClient(_ContextWindowGuard):
                                    "outcome": "error", "refused": "model_endpoint"}
             log.warning("%s", err)
             raise err
-        if self.allow_cloud_models or not is_cloud_model(model):
+        if self.allow_cloud_models or not self.leaves_machine(model):
             return
         self.model_cloud_refused_count += 1
-        err = OllamaCloudModelRefusedError(cloud_refusal_reason([model]))
+        err = OllamaCloudModelRefusedError(
+            self.access.refusal(False) or cloud_refusal_reason([model]))
         err.inference_usage = {"prompt_tokens": None, "completion_tokens": None,
                                "attempted": False, "completed": False, "usable": False,
                                "outcome": "error", "refused": "cloud_model"}
@@ -569,7 +531,7 @@ class OllamaClient(_ContextWindowGuard):
                     stage: str = UNLABELLED, breaker=None):
         """Keep consumption independent of successful JSON parsing."""
         self._refuse_cloud_model(model, getattr(breaker, "run_id", "") or "")
-        if is_cloud_model(model):
+        if self.leaves_machine(model):
             system_prompt, user_prompt = self._redact_for_cloud(system_prompt, user_prompt)
         with llm_recorder.call_slot(getattr(self, "recorder", None), provider="local",
                                     api=self.api, model=model, stage=stage,
@@ -761,7 +723,7 @@ class OllamaClient(_ContextWindowGuard):
                 attempt_queue_started = queue_started if call.retries_done == 0 else time.monotonic()
                 try:
                     async with rate_limiter.model_call_gate(
-                            self.rate_limiter, local=self.serves_locally and not is_cloud_model(model)):
+                            self.rate_limiter, local=self.serves_locally and not self.leaves_machine(model)):
                         _add_queue_wait(measurement, attempt_queue_started)
                         parsed, data = await self._send_once(url, call.payload, model, measurement,
                                                              stage=stage, run_id=call.run_id)
@@ -1092,6 +1054,8 @@ class OllamaClient(_ContextWindowGuard):
         local list, never a crash. NOTE cloud model tags (e.g. *-cloud) are
         reachable via /api/chat but do NOT appear here -- the server merges
         those in from config (models.cloud); see server.py /models."""
+        if self.contact_refusal():
+            return []
         url = self._models_url()
         try:
             async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 15.0), **model_client_options(self.base_url)) as client:
@@ -1121,6 +1085,9 @@ class OllamaClient(_ContextWindowGuard):
         when Ollama is down. Returns {"reachable": bool, "models": [..],
         "error": str|None}. A refused connection (the common 'ollama not running'
         case) resolves near-instantly; `error` carries a short reason otherwise."""
+        refused = self.contact_refusal()
+        if refused:
+            return {"reachable": False, "models": [], "error": refused}
         url = self._models_url()
         try:
             async with httpx.AsyncClient(timeout=timeout, **model_client_options(self.base_url)) as client:
