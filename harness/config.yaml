@@ -172,6 +172,14 @@ ollama:
   # With base_url at openrouter.ai: every request asks for providers that neither train on
   # prompts nor keep them. A model without such a provider is refused by the service.
   private_routing: true
+  # In a prompt that leaves this machine, also mask secrets that nothing labels: private
+  # keys, the key formats of common issuers, and random-looking strings of 20 or more
+  # characters wherever they stand (a value, a path, prose, a script). Ids, content hashes
+  # and class names stay readable (USER_MANUAL section 5). A prompt to a model on this
+  # machine or in own_hosts is never changed. This is no privacy filter: personal data
+  # (names, e-mail addresses, card numbers) is STILL SENT. false: cookies, credential
+  # headers, tokens and the run's own session values are masked, as without this setting.
+  mask_unlabelled_secrets: true
   # Money limit for one run's model calls, in US dollars (null: none). At the limit no
   # further call is sent; the run finishes with what it has and says so. A call's cost is
   # what the reply states (openrouter.ai does), else its tokens at price_per_million, in

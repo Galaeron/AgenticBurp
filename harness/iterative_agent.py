@@ -41,7 +41,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.TargetTransport
 
-from harness import circuit_breaker, global_throttle, iterative_budget, policy_refusal, prompt_budget, prompts
+from harness import (circuit_breaker, global_throttle, iterative_budget, masked_values, policy_refusal,
+                     prompt_budget, prompts)
 from harness.iterative_budget import StepEntry as _StepEntry
 from harness.iterative_fence import ProbeFence
 from harness.models import (Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding,
@@ -488,6 +489,8 @@ class IterativeAgent:
         The action applies to `current` -- the (url, body) accumulated by this
         run's earlier steps -- or, when that is None, to the captured exchange.
         Returns (None, reason) if invalid."""
+        if masked_values.proposed(*(json.dumps(action.get(k)) for k in ("name", "param", "value"))):
+            return None, masked_values.REASON
         method = exchange.method.upper()
         url, body = current if current is not None else (exchange.url, exchange.request_body or "")
         headers = dict(headers_state)

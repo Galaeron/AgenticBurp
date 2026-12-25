@@ -9,7 +9,7 @@ paths cannot drift apart:
                    without a session, destination not the session's, expired or
                    stale), the PLANNED_ACTION record, this call's anonymous jar.
   admit_hop     -- once per hop, before anything is sent: cancellation, scope,
-                   target_policy, the route circuit, gate.authorize, the host
+                   target_policy, masked values, the route circuit, gate.authorize, the host
                    pause, origin pacing, the budget reservation, the credential
                    forwarding rule, header filtering, the User-Agent label
                    and the anonymous-cookie rule. A refusal is an ExecutionOutcome.
@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, run_context_cookies,
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, run_context_cookies,
                      security, traffic_marker, transport_politeness)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of
@@ -193,6 +193,11 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     if reason:
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))
+    # 1a. a placeholder the model repeated (masked_values) is never sent as a value.
+    masked = masked_values.refusal(url, headers, body)
+    if masked:
+        return call.refuse(transport, "blocked", url, "masked_value", masked,
+                           guardrail=_guardrails.make("policy_other", reason=masked))
     # 1b. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.

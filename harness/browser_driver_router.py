@@ -10,6 +10,7 @@ import json
 import logging
 from urllib.parse import urljoin, urlsplit
 
+from harness import masked_values
 from harness.browser_driver_policy import (
     _JS_ISSUED_RESOURCE_TYPES, BrowserRequestDecision, _extra_headers_and_cookies, _quietly,
     evaluate_browser_request, is_cancelled,
@@ -494,6 +495,10 @@ class _IdentityRouter:
             headers["cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
         if exact:
             headers.update(self.identity_headers)
+        masked = masked_values.refusal(url, headers, body)
+        if masked:                  # a page can put a payload's text into its own request
+            self._blocked(masked)
+            raise RuntimeError(masked)
         profile = self.tls.profile_for(url)
         client = self._clients.get(profile.pool_key)
         if client is None:

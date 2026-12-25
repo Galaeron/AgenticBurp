@@ -348,7 +348,7 @@ class SafetyGate:
         # so no probe (read-only or mutating) can be sent to a host outside the
         # engagement scope. Empty active scope fails closed; standalone passive
         # compatibility is retained, independently of malformed URL rejection.
-        from harness import scope_lock
+        from harness import masked_values, scope_lock
         if not scope_lock.host_in_scope(url, self.config.allowed_hosts,
                                        active_mode=self.config.active_enabled):
             decision = AuthorizationDecision(
@@ -360,10 +360,12 @@ class SafetyGate:
             return decision
 
         restriction = self.config.target_policy.denial_reason(url)
-        if restriction:
+        masked = masked_values.refusal(url, body)
+        if restriction or masked:
+            code, setting = (("target_policy", "transport.excluded_path_prefixes") if restriction
+                             else ("policy_other", ""))
             decision = AuthorizationDecision(allowed=False, tier=ActionRiskTier.HARD_DENIED,
-                                             reason=restriction, guardrail_code="target_policy",
-                                             setting="transport.excluded_path_prefixes")
+                                             reason=restriction or masked, guardrail_code=code, setting=setting)
             self._log(validator_name, method, url, decision)
             return decision
         tier = self.classify(method, body=body, url=url, validator_name=validator_name)

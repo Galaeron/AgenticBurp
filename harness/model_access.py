@@ -264,6 +264,8 @@ class ModelAccess:
     own_hosts: frozenset[str] = frozenset()
     key: ApiKey | None = None
     private_routing: bool = True
+    # `ollama.mask_unlabelled_secrets`, for a prompt that leaves this machine (cloud_redaction).
+    mask_unlabelled: bool = True
     # The header for a `user:password@` written in the configured address.
     basic: str = field(default="", repr=False)
 
@@ -337,6 +339,7 @@ def access_for(base_url: str, settings: dict[str, Any] | None = None) -> ModelAc
     values = dict(settings or {})
     forwards = _flag(values, "forwards_remote", False)
     private = _flag(values, "private_routing", True)
+    mask_unlabelled = _flag(values, "mask_unlabelled_secrets", True)
     env_name = values.pop("api_key_env", None)
     own = parse_own_hosts(values.pop("own_hosts", None))
     if values:
@@ -346,10 +349,12 @@ def access_for(base_url: str, settings: dict[str, Any] | None = None) -> ModelAc
         raise ValueError("invalid ollama config: ollama.base_url holds a login (user:password@) and "
                          "ollama.api_key_env names a key; a request carries one, so remove the other")
     return ModelAccess(base_url=shown_url(base_url), forwards_remote=forwards, own_hosts=own,
-                       key=read_key(env_name, base_url), private_routing=private, basic=basic)
+                       key=read_key(env_name, base_url), private_routing=private,
+                       mask_unlabelled=mask_unlabelled, basic=basic)
 
 
 def access_settings(ollama) -> dict[str, Any]:
     """The access keys of the typed `ollama` section, as access_for takes them."""
     return {"forwards_remote": ollama.forwards_remote, "own_hosts": list(ollama.own_hosts),
-            "api_key_env": ollama.api_key_env, "private_routing": ollama.private_routing}
+            "api_key_env": ollama.api_key_env, "private_routing": ollama.private_routing,
+            "mask_unlabelled_secrets": ollama.mask_unlabelled_secrets}

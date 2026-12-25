@@ -332,6 +332,7 @@ class OllamaSettings(BaseModel):
     forwards_remote: bool
     api_key_env: str | None
     private_routing: bool
+    mask_unlabelled_secrets: bool
     max_cost_usd: int | float | None
     price_per_million: dict[str, int | float] | None
     rate_limit: OllamaRateLimitSettings

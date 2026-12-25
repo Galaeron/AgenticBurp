@@ -38,7 +38,7 @@ class AnthropicProvider:
     name = "anthropic"
 
     def __init__(self, *, api_key: str, base_url: str = "", timeout: float = _DEFAULT_TIMEOUT,
-                 cost: model_cost.CostPolicy | None = None):
+                 cost: model_cost.CostPolicy | None = None, mask_unlabelled: bool = True):
         if not api_key:
             raise ValueError("AnthropicProvider requires a non-empty api_key")
         self._api_key = api_key
@@ -46,6 +46,7 @@ class AnthropicProvider:
         # Requested and shown without a `user:password@`, which goes as a header.
         self._base_url, self._basic = model_access.shown_url(address), model_access.basic_login(address)
         self._timeout = timeout
+        self._mask_unlabelled = mask_unlabelled     # ollama.mask_unlabelled_secrets
         self.cost = cost or model_cost.CostPolicy()     # the run's money limit
         self._spend: model_cost.RunSpend | None = None
 
@@ -61,7 +62,8 @@ class AnthropicProvider:
     ) -> OllamaResult:
         system_prompt, user_prompt = security.sanitize_for_inference(system_prompt, user_prompt)
         # A remote provider is a cloud model: cookies and tokens never leave the host.
-        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
+        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(
+            system_prompt, user_prompt, unlabelled=self._mask_unlabelled)
         started = time.monotonic()
         messages = [{"role": "user", "content": user_prompt}]
         payload = {
