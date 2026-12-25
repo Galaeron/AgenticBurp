@@ -536,6 +536,28 @@ public final class UnsafeAgentPanelTest {
     }
 
     @Test
+    @DisplayName("supervisor: each review shows its reason, advice and the agent's next step; nothing while it is off")
+    void supervisorReviewsRender() {
+        String off = view("running", "");
+        assertFalse(UnsafeAgentPanel.render(new com.google.gson.Gson().fromJson(off, RunView.class)).contains("Supervisor"));
+        RunView v = new com.google.gson.Gson().fromJson("{\"run_id\":\"r\",\"supervisor\":{}}", RunView.class);
+        assertFalse(UnsafeAgentPanel.render(v).contains("Supervisor"));
+        v = new com.google.gson.Gson().fromJson("{\"run_id\":\"r\",\"supervisor\":{\"model\":\"m\",\"max_reviews\":3,"
+                + "\"turns\":2,\"tokens\":70,\"reviews\":[{\"agent\":\"one\",\"turn\":9,\"reason\":\"6 steps brought nothing new\","
+                + "\"decision\":\"change\",\"why\":\"same path\",\"error\":\"\",\"suggestions\":[{\"approach\":\"leave /item\","
+                + "\"probe\":\"crawl\\u0007 /admin\",\"tells\":\"a page\"}],\"next_step\":{\"tool\":\"crawl\",\"args\":\"{}\","
+                + "\"refused\":\"no\"}},{\"agent\":\"agent\",\"turn\":20,\"reason\":\"again\",\"decision\":\"failed\","
+                + "\"error\":\"the call failed\",\"suggestions\":[],\"next_step\":{\"ended\":\"cancelled\"}}]}}", RunView.class);
+        String text = UnsafeAgentPanel.render(v);
+        for (String part : List.of("2 of at most 3 reviews, model m, 2 turns and 70 tokens",
+                "one at turn 9: 6 steps brought nothing new -> change - same path", "probe: crawl",
+                "tells: a page", "next: crawl {} -> no", "-> failed - the call failed", "next: none, cancelled")) {
+            assertTrue(text.contains(part), part + " in " + text);
+        }
+        assertFalse(text.contains("\u0007"), "control characters are dropped");
+    }
+
+    @Test
     @DisplayName("409 and 422 show the server's detail; server text has control characters dropped")
     void rejectionsAreShown() {
         runServed();

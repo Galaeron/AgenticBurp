@@ -287,6 +287,9 @@ class Budgets:
     tokens: int = 0
     sends: int = 0
     started: float = -1.0
+    # What the supervisor's reviews took of the turns and tokens above.
+    review_turns: int = 0
+    review_tokens: int = 0
 
     def __post_init__(self) -> None:
         if self.started < 0:
@@ -316,6 +319,15 @@ class Budgets:
     def charge_turn(self, tokens: int = 0) -> None:
         self.turns += 1
         self.tokens += max(0, int(tokens or 0))
+
+    def charge_review(self) -> None:
+        """One turn for a review of the supervisor, taken before its call."""
+        self.turns += 1
+        self.review_turns += 1
+
+    def charge_review_tokens(self, tokens: int) -> None:
+        self.tokens += tokens
+        self.review_tokens += tokens
 
     def sends_spent(self) -> str:
         """"" while a send is left, else the refusal."""

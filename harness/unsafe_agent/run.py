@@ -41,6 +41,8 @@ class AgentResult:
     # The run's notes, to-dos and coverage list (notebook.Notebook.to_dict): the
     # agents' own words, not findings.
     notebook: dict = field(default_factory=dict)
+    # The supervisor's reviews (supervisor.Supervisor.view); {} while it is off.
+    supervisor: dict = field(default_factory=dict)
     # model_egress.egress_state for the run's model: cloud model, redaction on.
     model_egress: dict = field(default_factory=dict)
     # What the run's model calls cost (model_cost.RunSpend.snapshot; {} when not tracked).
@@ -55,7 +57,7 @@ class AgentResult:
                 "agents": list(self.agents), "paused": self.paused,
                 "steer": list(self.steer), "evidence": list(self.evidence),
                 "notebook": dict(self.notebook), "model_egress": dict(self.model_egress),
-                "model_cost": dict(self.model_cost)}
+                "model_cost": dict(self.model_cost), "supervisor": dict(self.supervisor)}
 
 
 def _identities_for(target: Any, run_context: Any, session_ref: str | None, lease: Any) -> Any:
@@ -137,7 +139,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
 
     The operator's controls: `rules` (approvals.RuleSet) narrow the tool gate;
     `approver` may be an approvals.CliApprover / QueueApprover; `decision_sink(run_id,
-    entry)` receives every gate decision (approvals.ledger_sink writes the run's
+    entry)` receives every gate decision and every review of the supervisor (approvals.ledger_sink writes the run's
     ledger); `steer` (operations.SteerBox) feeds operator notes into the next turn.
     On an environment failure the run pauses: nothing is proved and its state is
     saved under `pause_dir` (default `output_dir`); `resume` (operations.PauseState)
@@ -203,6 +205,7 @@ class _AgentRun:
     limits: Any
     model: Any
     resume: Any
+    supervisor: Any = None          # supervisor.Supervisor when it is on
     run_context: Any = None
     budgets: Any = None
     sink: Any = None
@@ -234,12 +237,17 @@ def _resumed_terms(resume: Any, target_url: str, mode: str, limits: Any) -> tupl
 
 def _admitted(config: Any, target_url: str, mode: str, limits: Any, model: Any, resume: Any,
               now: _dt.datetime | None) -> _AgentRun:
-    """The loaded config, the target the precondition admits, and the run's limits."""
+    """The loaded config, the target the precondition admits, the run's limits and, when
+    it is on, the supervisor with its model checked like the agent's."""
     from harness import config_model
-    from harness.unsafe_agent import precondition
+    from harness.unsafe_agent import precondition, supervisor
     loaded = config_model.build_config(config)
     target = precondition.admit(loaded, target_url, getattr(model, "name", ""), now=now)
-    return _AgentRun(loaded=loaded, target=target, target_url=target_url, mode=mode,
+    settings, reviewer = supervisor.Settings.of(loaded), None
+    if settings.enabled:
+        reviewer = supervisor.Supervisor(settings, supervisor.model_for(
+            settings, model, precondition.cloud_allowed(loaded)))
+    return _AgentRun(loaded=loaded, target=target, target_url=target_url, mode=mode, supervisor=reviewer,
                      limits=_limits_for(limits, loaded, resume), model=model, resume=resume)
 
 
@@ -303,6 +311,10 @@ def _build_executor(run: _AgentRun, traffic: Any, notes: list[str], ctl: _Contro
         shell=_shell_for(run.loaded, run.target, run_context, notes), run_context=run_context,
         registry=ctl.registry, run_id=run_context.run_id,
         identities=_identities_for(run.target, run_context, ctl.session_ref, identity_lease))
+    if run.supervisor is not None:
+        executor.supervisor, run.supervisor.sink = run.supervisor, run.sink
+        if run.supervisor.model is not run.model and hasattr(run.supervisor.model, "bind_run"):
+            run.supervisor.model.bind_run(run_context)      # the run's own cost ledger
     executor.notes += notes
     executor.steer = ctl.steer if ctl.steer is not None else executor.steer
     if ctl.handle is not None:
@@ -338,7 +350,8 @@ async def _drive(run: _AgentRun) -> None:
     run.agents += run.runner.rows if run.runner is not None else []
     run.agents += pool.view()["agents"] if pool is not None else []
     run.workspace = {"notebook": executor.notebook.to_dict(),
-                     "surface": sorted(executor.surface), "steps": loop.memory.lines()}
+                     "surface": sorted(executor.surface), "steps": loop.memory.lines(),
+                     **({"reviews": executor.supervisor.rows} if executor.supervisor else {})}
     run.paused = executor.paused
     if run.paused is None and not executor.admission.cancelled():
         run.proven = await executor.prove_all(registry=executor.registry, run_context=run.run_context,
@@ -362,6 +375,8 @@ def _pause_row(run: _AgentRun, where: Path | str | None) -> dict | None:
         limits=dataclasses.asdict(run.limits),
         spent={"turns": budgets.turns, "tokens": budgets.tokens, "sends": budgets.sends,
                "seconds": round(budgets.elapsed, 1),
+               **({"review_turns": budgets.review_turns, "review_tokens": budgets.review_tokens}
+                  if run.supervisor is not None else {}),
                **({"cost_usd": cost["spent_usd"]} if (cost := _cost_of(run)) else {})},
         phase=executor.phase.phase, plan=executor.plan, recon_used=executor.recon.used,
         exchanges=operations.exchanges_of(executor.traffic),
@@ -411,8 +426,8 @@ def _result(run: _AgentRun, pause_row: dict | None, evidence: list[dict]) -> Age
         budgets=run.budgets.snapshot(), agents=run.agents,
         notebook=executor.notebook.to_dict(), paused=pause_row,
         steer=list(executor.steer.delivered), evidence=evidence,
-        model_egress=_egress_of(run.loaded, run.model), model_cost=_cost_of(run))
-
+        model_egress=_egress_of(run), model_cost=_cost_of(run),
+        supervisor=executor.supervisor.view(run.budgets) if executor.supervisor else {})
 
 
 def _limits_for(limits: Any, loaded: Any, resume: Any) -> Any:
@@ -446,10 +461,14 @@ def _cost_of(run: _AgentRun) -> dict:
     return model_cost.result_of(run.run_context).get("model_cost", {})
 
 
-def _egress_of(loaded: Any, model: Any) -> dict:
-    """model_egress.egress_state for the run's model: the cloud model, redaction on."""
+def _egress_of(run: _AgentRun) -> dict:
+    """model_egress.egress_state for the run's models: the cloud model, redaction on."""
     from harness import model_egress
-    return model_egress.egress_state(loaded, {"unsafe_agent": str(getattr(model, "name", ""))})
+    models = {"unsafe_agent": str(getattr(run.model, "name", ""))}
+    if run.supervisor is not None:
+        models["unsafe_agent_supervisor"] = str(getattr(run.supervisor.model, "name", ""))
+    return model_egress.egress_state(run.loaded, models)
+
 
 def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -> None:
     """A paused run's progress onto a new executor: spent budget, recon steps,
@@ -461,6 +480,10 @@ def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -
     b = executor.budgets
     b.turns, b.tokens, b.sends = (int(spent.get("turns") or 0), int(spent.get("tokens") or 0),
                                   _spent_sends(state))
+    b.review_turns = int(spent.get("review_turns") or 0)
+    b.review_tokens = int(spent.get("review_tokens") or 0)
+    if executor.supervisor is not None:
+        executor.supervisor.restore(state.workspace.get("reviews"))
     b.started = b.clock() - float(spent.get("seconds") or 0.0)
     executor.recon.used = int(state.recon_used or 0)
     executor.plan = state.plan if isinstance(state.plan, dict) else None

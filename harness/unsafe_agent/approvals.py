@@ -490,8 +490,15 @@ class QueueApprover:
 
 def ledger_sink(run_id: str, entry: dict) -> None:
     """Write one gate decision to the run's evidence ledger (AUTHORIZATION_DECISION),
-    keyed by the run so its decisions read back together."""
+    keyed by the run so its decisions read back together. A review of the supervisor comes
+    the same way and is an OBSERVATION: once with its answer, once with the next step."""
     from harness import evidence_ledger
+    if entry.get("kind") == "supervisor_review":
+        evidence_ledger.emit(
+            evidence_ledger.EventType.OBSERVATION, f"unsafe-agent:{run_id}",
+            f"unsafe agent {entry.get('agent')} reviewed: {entry.get('decision')} "
+            f"({entry.get('reason')})"[:500], data=dict(entry), run_id=run_id)
+        return
     data = {k: entry.get(k) for k in ("agent", "tool", "state", "actor", "rule", "request",
                                       "answer", "approved", "at")}
     evidence_ledger.emit(

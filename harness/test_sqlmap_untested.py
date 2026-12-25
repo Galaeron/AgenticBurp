@@ -115,11 +115,31 @@ class VulnerableTests(_SqlCase, unittest.TestCase):
 
     def test_a_real_injection_confirms_and_names_the_order(self):
         self.assertEqual(self.run_leg(self._search()), "confirmed")
-        self.assertEqual(len(self.sent), 9)     # 8 and the original value
-        said = re.search(r"order (AB[AB]{6})", self.report.evidence)
+        self.assertEqual(len(self.sent), 17)     # twice 8 and the original value
+        said = re.search(r"every one of 16 sends agreed \(order (AB[AB]{6}) (AB[AB]{6}),", self.report.evidence)
         self.assertTrue(said, self.report.evidence)
-        order = ["A" if _predicate(p) else "B" for _m, p, _b in self.app.sent[:8]]
-        self.assertEqual("".join(order), said[1])
+        order = ["A" if _predicate(p) else "B" for _m, p, _b in self.app.sent[:16]]
+        self.assertEqual("".join(order), said[1] + said[2])
+        self.assertNotEqual(said[1], said[2])
+        markers = [re.search(r"zq[0-9a-f]{8}", p)[0] for _m, p, _b in self.app.sent[:16]]
+        self.assertEqual([len(set(markers[:8])), len(set(markers[8:])), len(set(markers))], [1, 1, 2])
+
+    def test_a_difference_that_holds_once_is_a_lead(self):
+        """Other checks write to the page meanwhile; by chance the first 8 answers fit."""
+        for odd, says in (({9}, "not the repeat with a new marker"), ({8, 11, 12}, "not the repeat with a new marker"),
+                          (set(range(8, 16)), "answered in two ways")):
+            with self.subTest(odd=sorted(odd)):
+                self.assertEqual(self.run_leg(self._search(odd), "/find", method="POST", body='{"q": "a"}'),
+                                 "inconclusive")
+                self.assertIn(says, self.report.evidence)
+
+    def test_a_difference_that_ends_after_the_first_comparison_is_a_lead(self):
+        numbers, real = itertools.count(-1), self._search()
+
+        def handler(*request):
+            return real(*request) if next(numbers) < 8 else (200, {}, "<p>none</p>")
+        self.assertEqual(self.run_leg(handler, "/find", method="POST", body='{"q": "a"}'), "inconclusive")
+        self.assertIn("both payloads were answered alike", self.report.evidence)
 
     def test_a_noisy_one_is_a_lead_not_a_negative(self):
         for odd in range(2, 8):
@@ -142,7 +162,8 @@ class VulnerableTests(_SqlCase, unittest.TestCase):
                 self.assertIn(f"send {odd + 1} ", self.report.evidence)
 
     def test_a_write_pays_for_its_repeats_from_its_ceiling(self):
-        for ceiling, status, writes in ((None, "inconclusive", 2), (5, "inconclusive", 2), (6, "confirmed", 9)):
+        for ceiling, status, writes in ((None, "inconclusive", 2), (5, "inconclusive", 2), (6, "confirmed", 9),
+                                        (13, "confirmed", 9), (14, "confirmed", 17)):
             with self.subTest(ceiling=ceiling):
                 settings = {"mutating_ceiling_by_check": {"sqlmap_tool": ceiling}} if ceiling else {}
                 self.assertEqual(self.run_leg(self._search(), "/items/7", method="PUT", body='{"q": "a"}',

@@ -255,6 +255,12 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's bash and browser tools (unsafe_agent.shell): off. On, they
     # also need a passing live egress proof recorded on this machine.
     "unsafe_agent.shell_tools": (StrictBool, False),
+    # A second prompt that reviews an unsafe agent the harness measures as stuck
+    # (unsafe_agent.supervisor): off. An empty model means the agent's own.
+    "unsafe_agent.supervisor.enabled": (StrictBool, False),
+    "unsafe_agent.supervisor.model": (StrictStr, ""),
+    "unsafe_agent.supervisor.max_reviews": (_PositiveInt, 3),
+    "unsafe_agent.supervisor.min_turns_between": (_PositiveInt, 8),
     # Skip an agent whose class tested as a controlled negative on this host and
     # shape before (pattern_memory.known_negatives); each skip is reported. Off:
     # known negatives are only dispatched last.

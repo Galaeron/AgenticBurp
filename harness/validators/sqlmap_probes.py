@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json as _json
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations, pairwise
 from typing import Any
 from urllib.parse import urlsplit, parse_qsl
@@ -70,6 +70,7 @@ class _BooleanProbeSetup:
     false_payload: str
     writes: list[str] = field(default_factory=list)     # the methods of the non-GET probes sent
     case: str = ""      # the finding's id: seeds the repeat order, pays for a write's repeats
+    again: bool = False     # the second comparison (_boolean_probe_again): its own marker and order
 
 
 def _with_writes(result: ValidationResult | None, setup: _BooleanProbeSetup) -> ValidationResult | None:
@@ -119,7 +120,10 @@ class _Compared:
 def _repeat_order(setup: _BooleanProbeSetup, location: str, param: str) -> str:
     """This case's repeat order: no writer knows it, and the same case draws it again."""
     seed = f"{setup.case or setup.exchange.url}|{location}|{param}"
-    return _REPEAT_ORDERS[int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(_REPEAT_ORDERS)]
+    drawn = int(hashlib.sha256(seed.encode()).hexdigest(), 16)
+    # The second comparison takes any order but the first one's.
+    step = 1 + drawn // len(_REPEAT_ORDERS) % (len(_REPEAT_ORDERS) - 1) if setup.again else 0
+    return _REPEAT_ORDERS[(drawn + step) % len(_REPEAT_ORDERS)]
 
 
 def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | None,
@@ -398,7 +402,8 @@ class SqlmapProbes:
         injection point). Enumerates query-string parameters and top-level
         JSON/form body parameters (capped at _MAX_PROBE_PARAMS total), and
         for each sends two requests (eight when they differ: each is repeated
-        three times, in an order the case draws), identical to the original
+        three times, in an order the case draws; and eight more with a new
+        marker before it confirms), identical to the original
         exchange except for that one parameter's value:
 
           A (tautology):  <marker>' OR '1'='1' --   -- true whatever the field holds
@@ -451,7 +456,7 @@ class SqlmapProbes:
             tally.not_tried += sum(map(is_pointer, body_inputs(exchange))) + len(untested_inputs(exchange))
         for i, (location, param) in enumerate(candidates):
             confirmed = await self._boolean_probe_param(
-                finding, setup, location, param, baseline_already_errors, tally)
+                finding, setup, location, param, baseline_already_errors, tally, again=count is None)
             if confirmed is None:
                 continue
             if count is None and await self._boolean_probe_count_rest(setup, candidates[i + 1:],
@@ -513,9 +518,11 @@ class SqlmapProbes:
 
     async def _boolean_probe_param(
         self, finding: Finding, setup: _BooleanProbeSetup, location: str, param: str,
-        baseline_already_errors: bool, tally: _BooleanProbeTally,
+        baseline_already_errors: bool, tally: _BooleanProbeTally, again: bool = True,
     ) -> ValidationResult | None:
-        """Probe one parameter; the confirmed result, or None after recording the attempt in `tally`."""
+        """Probe one parameter; the confirmed result, or None after recording the attempt in `tally`.
+        `again`: a difference must hold twice. False for a point sqlmap itself reported, where
+        this is already the second look."""
         targets = _boolean_probe_targets(setup, location, param)
         if targets is None:
             return None
@@ -524,6 +531,8 @@ class SqlmapProbes:
         tally.cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
         try:
             pair = await self._boolean_probe_pairs(setup, location, param, targets)
+            if pair.holds and again:
+                pair = await self._boolean_probe_again(setup, location, param, pair)
         except httpx.HTTPError as e:
             tally.errors.append(f"{label}: probe failed ({e})")
             tally.count.stop(f"a send was refused or failed ({e})")
@@ -546,7 +555,7 @@ class SqlmapProbes:
         if pair.doubt:
             tally.doubts.append(f"{evidence}; {pair.doubt}")
         elif pair.holds:
-            evidence += f"; every one of 8 sends agreed (order {pair.order}, A the tautology)"
+            evidence += f"; every one of {pair.order.count('A') * 2} sends agreed (order {pair.order}, A the tautology)"
             try:
                 # The original value, replayed: the reference answer the
                 # differential is audited against (Ticket 6 proof baseline).
@@ -615,6 +624,31 @@ class SqlmapProbes:
                 return _Compared(resp_a, resp_b, doubt=(
                     f"send {number} (order AB{order}) did not answer as its payload had before"))
         return _Compared(resp_a, resp_b, order=f"AB{order}")
+
+    async def _boolean_probe_again(self, setup: _BooleanProbeSetup, location: str, param: str,
+                                   held: _Compared) -> _Compared:
+        """The whole comparison once more, with a new marker and another order.
+
+        Other checks of the run send to the same page. Where it shows a stored value, their
+        writes change its answers, and about one drawn order in a hundred fits such a change.
+        Both comparisons must hold. A PUT, PATCH or DELETE whose ceiling cannot pay for the
+        second one keeps the first: the coverage drive runs those alone."""
+        case_ref = self._write_case(setup)
+        if case_ref is not None and (not case_ref or self.run_context.gate.mutating_headroom(
+                case_ref, _TOOL_CAPABILITY)[0] < 2 + len(_REPEAT_ORDERS[0])):
+            return held
+        true_payload, false_payload = boolean_probe_payloads("zq" + secrets.token_hex(4))
+        setup = replace(setup, true_payload=true_payload, false_payload=false_payload, again=True)
+        targets = _boolean_probe_targets(setup, location, param)
+        assert targets is not None      # the parameter took the first pair
+        pair = await self._boolean_probe_pairs(setup, location, param, targets)
+        if not pair.holds:
+            return replace(pair, doubt=f"8 sends agreed, but not the repeat with a new marker: "
+                                       f"{pair.doubt or 'both payloads were answered alike'}")
+        if _responses_differ(pair.a, held.a) or _responses_differ(pair.b, held.b):
+            return replace(pair, order="", doubt="two comparisons with different markers held, but "
+                                                 "each payload was answered in two ways")
+        return replace(held, order=f"{held.order} {pair.order}")
 
     def _write_case(self, setup: _BooleanProbeSetup) -> str | None:
         """The case a PUT/PATCH/DELETE probe's repeats are counted against; None for another method."""

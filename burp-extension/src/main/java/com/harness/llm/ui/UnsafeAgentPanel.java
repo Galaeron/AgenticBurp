@@ -6,6 +6,7 @@ import com.harness.llm.HarnessClient;
 import com.harness.llm.UnsafeModeStatus;
 import com.harness.llm.model.AnalysisModels.HttpExchange;
 import com.harness.llm.model.AnalysisModels.UnsafeAgentStartRequest;
+import com.harness.llm.model.UnsafeAgentModels;
 import com.harness.llm.model.UnsafeAgentModels.PendingApproval;
 import com.harness.llm.model.UnsafeAgentModels.RunView;
 
@@ -584,6 +585,7 @@ public final class UnsafeAgentPanel extends JPanel {
             sb.append('\n');
         }
         if (v.pause_file != null && !v.pause_file.isBlank()) sb.append("Pause state: ").append(clean(v.pause_file)).append('\n');
+        renderSupervisor(sb, v.supervisor);
         sb.append("Leads by tier (unsafe-reproduced is below confirmed, never counted as confirmed):\n");
         Map<String, Integer> tiers = v.leads_by_tier == null ? Map.of() : v.leads_by_tier;
         List<String> names = new ArrayList<>(tiers.keySet());
@@ -599,6 +601,34 @@ public final class UnsafeAgentPanel extends JPanel {
             sb.append("Agent run ids: ").append(clean(String.join(", ", v.agent_run_ids))).append('\n');
         }
         return sb.toString();
+    }
+
+    /** The supervisor's reviews of stuck agents; nothing while it is off. */
+    private static void renderSupervisor(StringBuilder sb, UnsafeAgentModels.Supervisor s) {
+        if (s == null || s.reviews == null) return;
+        sb.append("Supervisor (advice only): ").append(s.reviews.size()).append(" of at most ").append(s.max_reviews)
+          .append(" reviews, model ").append(clean(s.model)).append(", ").append(s.turns).append(" turns and ")
+          .append(s.tokens).append(" tokens of the budgets\n");
+        for (UnsafeAgentModels.Review r : s.reviews) {
+            if (r == null) continue;
+            sb.append("  ").append(clean(r.agent)).append(" at turn ").append(r.turn).append(": ")
+              .append(clean(r.reason)).append(" -> ").append(clean(r.decision));
+            if (r.why != null && !r.why.isBlank()) sb.append(" - ").append(clean(r.why));
+            if (r.error != null && !r.error.isBlank()) sb.append(" - ").append(clean(r.error));
+            sb.append('\n');
+            for (UnsafeAgentModels.Suggestion g : listOf(r.suggestions)) {
+                if (g == null) continue;
+                sb.append("    try: ").append(clean(g.approach)).append(" | probe: ").append(clean(g.probe))
+                  .append(" | tells: ").append(clean(g.tells)).append('\n');
+            }
+            UnsafeAgentModels.NextStep n = r.next_step;
+            if (n != null && n.ended != null) sb.append("    next: none, ").append(clean(n.ended)).append('\n');
+            else if (n != null) {
+                sb.append("    next: ").append(clean(n.tool)).append(' ').append(clean(n.args));
+                if (n.refused != null && !n.refused.isBlank()) sb.append(" -> ").append(clean(n.refused));
+                sb.append('\n');
+            }
+        }
     }
 
     // -- approvals ---------------------------------------------------------------
