@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
@@ -6,7 +7,9 @@ from typing import Optional
 """
 The cross_identity_compare / authorization_boundary_compare rule: the
 source/candidate/attempt/anon 4-probe comparison, with an anonymous baseline
-to rule out "this is just a public resource". The Python legs and the Burp
+to rule out "this is just a public resource". A match counts only when access was
+really shown (access_shown): a refusal that resembles a refusal is not a match.
+The Python legs and the Burp
 plane's observations (plane_arms.judge_identity_compare) both judge with it.
 """
 
@@ -99,6 +102,15 @@ def similarity(a: Optional[str], b: Optional[str]) -> float:
     return len(inter) / len(union) if union else 0.0
 
 
+def _not_shown(why: str, attempt: Probe, candidate: Probe) -> Evidence:
+    """The two answers resemble each other, but not because access was granted."""
+    return Evidence(
+        Verdict.INCONCLUSIVE, 0.3, False,
+        f"Identity A's answer resembles identity B's, but access was not shown: {why}.",
+        _detail_of("statusAttempt", attempt.status, "statusCandidate", candidate.status,
+                   "attemptVsCandidate", similarity(attempt.body, candidate.body)))
+
+
 def evaluate(
     capability: str,
     identifier_changed: bool,
@@ -106,6 +118,7 @@ def evaluate(
     candidate: Probe,
     attempt: Probe,
     anon: Optional[Probe],
+    refusals: Iterable[Optional[Probe]] = (),
 ) -> Evidence:
     """
     capability:          "cross_identity_compare" or "authorization_boundary_compare"
@@ -120,7 +133,12 @@ def evaluate(
     attempt:              identity A's credentials used against B's resource.
     anon:                 unauthenticated probe of the same resource, or None if
                           one could not be sent (e.g. no way to strip auth cleanly).
+    refusals:             further answers to requests that must not be granted (an
+                          object that does not exist, the attempt's own refusal).
     """
+    from harness.access_shown import access_shown
+    refused = [(p.status, p.body) for p in (anon, *refusals) if p is not None]
+    shown = access_shown((attempt.status, attempt.body), (candidate.status, candidate.body), refused)
     if capability == "cross_identity_compare" and not identifier_changed:
         return Evidence(
             Verdict.INVALID, 0.0, False,
@@ -131,6 +149,8 @@ def evaluate(
 
     if anon is None:
         matches = _same_status(attempt, candidate) and similarity(attempt.body, candidate.body) >= MATCH_THRESHOLD
+        if matches and not shown:
+            return _not_shown(shown.why, attempt, candidate)
         if matches:
             return Evidence(
                 Verdict.SUPPORTED, 0.55, False,
@@ -164,6 +184,9 @@ def evaluate(
     attempt_vs_anon = similarity(attempt.body, anon.body)
     attempt_matches_candidate = _same_status(attempt, candidate) and attempt_vs_candidate >= MATCH_THRESHOLD
     attempt_matches_anon = _same_status(attempt, anon) and attempt_vs_anon >= MATCH_THRESHOLD
+
+    if attempt_matches_candidate and not attempt_matches_anon and not shown:
+        return _not_shown(shown.why, attempt, candidate)
 
     if attempt_matches_candidate and not attempt_matches_anon:
         return Evidence(

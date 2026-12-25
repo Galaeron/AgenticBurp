@@ -86,6 +86,8 @@ class CrossIdentityUnsentTests(_CallerBase):
                 "authorization", "")
             sent.append((str(request_url), auth))
             request = httpx.Request(method, request_url)
+            if auth in allow and str(request_url) != url:   # the absent-object control
+                return httpx.Response(404, text="not found", request=request)
             if auth in allow:
                 return httpx.Response(200, text='{"id": 1, "total": 10}', request=request)
             return httpx.Response(403, text="forbidden", request=request)
@@ -155,14 +157,14 @@ class CrossIdentityUnsentTests(_CallerBase):
         led.declare(self.BOLA, owner="owner")
         reports, sent = self._check(self.BOLA, max_requests=20, allow=("Bearer other",),
                                     ownership=led)
-        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(sent), 3)   # anonymous, the read, its absent-object control
         self.assertTrue(any(v.confirmed for v in reports), _verdicts(reports))
 
     def test_executed_cross_identity_read_without_declaration_is_a_lead_not_a_negative(self):
         # The same executed read with no ownership declared is `supported`:
         # not confirmed, and not a held control either.
         reports, sent = self._check(self.BOLA, max_requests=20, allow=("Bearer other",))
-        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(sent), 3)   # anonymous, the read, its absent-object control
         self._assert_not_held(reports, status="supported")
         self.assertTrue(all(v.manual_verification for v in reports), _verdicts(reports))
 
