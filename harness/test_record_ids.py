@@ -49,6 +49,7 @@ class PlaceTests(unittest.TestCase):
             '{{"ORDER_ID": "{}"}}', '{{"orderid": "{}"}}', "var o = {{authorId: '{}'}};", '{{"orderIds": ["{}"]}}')
     MASKED = ("the code is {} today", "/files/{}.pdf", "/orders/x-{}", "http://{}/", "?q={}", "?valid={}", "href='{}'",
               '{{"note": "{}"}}', '{{"paid": "{}"}}', '{{"names": ["{}"]}}', '{{"orderId": ["{}"]}}', "X-Order: {}",
+              '{{"orderId": "{} and more"}}', "?order_id={}.x", '{{"orderIdx": ["{}"]}}', '{{"orderIds": ["{} and more"]}}',
               # The name, or the segment before, speaks of a secret.
               '{{"session_id": "{}"}}', '{{"sessionId": "{}"}}', '{{"sid": "{}"}}', "?jsessionid={}", "?auth_id={}",
               "?api_id={}", '{{"keyId": "{}"}}', '{{"tokenIds": ["{}"]}}', '{{"secretRef": "{}"}}', "?resetId={}",

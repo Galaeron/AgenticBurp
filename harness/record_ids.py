@@ -49,6 +49,7 @@ _NEXT_ELEMENT = re.compile(r"\\*[\"']\s{0,16}(?:\\+[rn]\s{0,16}){0,2},\s{0,16}(?
 _NOT_SEGMENT = re.compile(r"[/\s\"'<>()=&?#,;\\]")
 _ENDS_SEGMENT = re.compile(r"(?:[/?#\s\"'\\<>(),;&]|$)")
 _ENDS_VALUE = re.compile(r"(?:[&#\s\"'\\<>,;]|$)")
+_ENDS_QUOTED = re.compile(r"\\*[\"']")
 BEFORE = 128             # how much text before a value decides
 
 
@@ -82,10 +83,8 @@ def _words(name: str) -> list[str]:
 
 
 def names_a_secret(name: str) -> bool:
-    lowered = name.lower()
     words = _words(name)
-    return (not _SECRET_WORDS.isdisjoint(words) or any(_SECRET_NAME.search(w) for w in words)
-            or bool(_SECRET_NAME.search(re.sub(r"[^a-z]", "", lowered))))
+    return not _SECRET_WORDS.isdisjoint(words) or _SECRET_NAME.search("".join(words)) is not None
 
 
 def names_an_id(name: str, *, plural: bool = False) -> bool:
@@ -112,13 +111,13 @@ class RecordIds:
         if len(value) not in (24, 25, 26, 27) or not has_format(value):
             return False
         before = text[max(0, start - BEFORE):start]
-        after = text[end:end + 1]
+        after = text[end:end + 16]
         if before.endswith("/"):
             segment = _NOT_SEGMENT.split(before[:-1].rstrip("\\"))[-1]
             # "//<value>" is a host, not a path.
             return bool(_ENDS_SEGMENT.match(after) and not before.endswith("//")
                         and not names_a_secret(segment))
-        if not _ENDS_VALUE.match(after):
+        if not (_ENDS_VALUE if before.endswith("=") else _ENDS_QUOTED).match(after):
             return False
         field = _FIELD.search(before)
         if field:
