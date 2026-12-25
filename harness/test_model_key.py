@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import circuit_breaker, llm_recorder, model_access, rate_limiter, tool_runner_tags
+from harness import circuit_breaker, llm_recorder, model_key_env, rate_limiter, tool_runner_tags
 from harness.config_model import build_config
 from harness.ollama_client import (ModelServiceRefusedError, OllamaClient, OllamaError,
                                    OllamaModelNotFoundError, backend_options)
@@ -143,7 +143,7 @@ class NowhereElseTests(_Base):
 
     def test_tool_processes_do_not_inherit_the_variable(self):
         client()
-        self.assertIn(ENV, model_access.key_variables())
+        self.assertIn(ENV, model_key_env.key_variables())
         self.assertNotIn(ENV, tool_runner_tags.child_env())
         self.assertNotIn(ENV, tool_runner_tags.child_env(os.environ.copy()))
         self.assertIn("PATH", tool_runner_tags.child_env())     # control

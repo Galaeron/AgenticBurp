@@ -152,10 +152,10 @@ def agent_models_of(agent_manager) -> dict:
 def model_endpoints(config) -> list[dict]:
     """Every model base_url a run sends prompts to: [{slot, base_url}]."""
     settings = _settings(config)
-    rows = [{"slot": "ollama.base_url", "base_url": str(settings.ollama.base_url or "")}]
+    rows = [{"slot": "ollama.base_url", "base_url": model_access.shown_url(settings.ollama.base_url)}]
     coord = settings.coordinator
     if not _routed_to_ollama("coordinator", coord) and coord.base_url:
-        rows.append({"slot": "coordinator.base_url", "base_url": str(coord.base_url)})
+        rows.append({"slot": "coordinator.base_url", "base_url": model_access.shown_url(coord.base_url)})
     return [row for row in rows if row["base_url"].strip()]
 
 

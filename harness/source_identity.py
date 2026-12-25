@@ -16,6 +16,8 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from harness.model_key_env import without_model_keys
+
 
 def _eligible(name: str) -> bool:
     parts = name.lower().split("/")
@@ -55,7 +57,8 @@ def capture_source_snapshot(root: Path | None = None) -> SourceSnapshot:
     try:
         def git(*args):
             return subprocess.run(["git", *args], cwd=root, capture_output=True,
-                                  check=True, timeout=10).stdout
+                                  check=True, timeout=10,
+                                  env=without_model_keys()).stdout
         try:
             # An installed package inside an unrelated checkout must not inherit
             # that checkout's HEAD or claim its dirty state.

@@ -62,6 +62,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from harness.model_key_env import without_model_keys
+
 log = logging.getLogger("harness.llm_recorder")
 
 
@@ -82,7 +84,8 @@ def restrict_windows_acl(path, *, directory: bool) -> bool:
         principal = f"{domain}\\{user}" if domain else user
         grant = f"{principal}:(OI)(CI)F" if directory else f"{principal}:F"
         done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", grant],
-                              capture_output=True, text=True, timeout=15, check=False)
+                              capture_output=True, text=True, timeout=15, check=False,
+                              env=without_model_keys())
         if done.returncode != 0:
             log.warning("llm_recorder: owner-only ACL not set on %s (icacls exit %s: %s)", path,
                         done.returncode, (done.stderr or done.stdout or "").strip()[:200])

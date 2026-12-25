@@ -40,6 +40,7 @@ from harness import engagement_terms, tool_runner_sandbox, traffic_marker
 from harness.tool_runner_tree import BoundedSink, OwnedTree, ToolContainmentUnavailable, drain, wait_empty
 from harness.tool_runner_tags import (TOOL_TAG_ENV, child_env, current_run_tag, kill_tagged,
                                       new_launch_tags, register, unregister)
+from harness.model_key_env import without_model_keys
 
 
 def _resolve_docker() -> str:
@@ -119,7 +120,8 @@ def _probe_docker(timeout: float) -> tuple[bool, str]:
         return False, "docker CLI not found -- install Docker Desktop"
     try:
         r = subprocess.run([DOCKER, "version", "--format", "{{.Server.Version}}"],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           env=without_model_keys())
     except FileNotFoundError:
         return False, f"docker CLI not found at {DOCKER!r}"
     except subprocess.TimeoutExpired:
@@ -135,7 +137,8 @@ def image_present(image: str, timeout: float = 10.0) -> bool:
     """True iff the image already exists locally (no pull attempted)."""
     try:
         r = subprocess.run([DOCKER, "image", "inspect", image],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           env=without_model_keys())
         return r.returncode == 0
     except Exception:  # boundary: image absent: the caller pulls or reports it
         return False
@@ -214,7 +217,8 @@ def local_image_digests(image: str, timeout: float = 10.0) -> tuple[str, list[st
     try:
         r = subprocess.run([DOCKER, "image", "inspect", "--format",
                             "{{json .Id}} {{json .RepoDigests}}", image],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           env=without_model_keys())
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -457,9 +461,11 @@ def _force_remove(name: str) -> bool:
     the container can keep running. `docker rm -f` verifiably terminates it.
     Returns True only when docker then reports that exact name as absent."""
     try:
-        subprocess.run([DOCKER, "rm", "-f", name], capture_output=True, text=True, timeout=15)
+        subprocess.run([DOCKER, "rm", "-f", name], capture_output=True, text=True, timeout=15,
+                       env=without_model_keys())
         r = subprocess.run([DOCKER, "container", "inspect", "--format", "{{.Id}}", name],
-                           capture_output=True, text=True, timeout=15)
+                           capture_output=True, text=True, timeout=15,
+                           env=without_model_keys())
     except Exception:  # boundary: fails closed: removal unverified returns False
         return False
     return r.returncode != 0 and "no such" in ((r.stderr or "") + (r.stdout or "")).lower()

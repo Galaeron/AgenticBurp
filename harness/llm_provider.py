@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from harness.ollama_client import OllamaClient, OllamaError, OllamaResult, model_endpoint_refusal
 from harness import security
+from harness.model_key_env import PROVIDER_KEY_VARIABLES
 
 if TYPE_CHECKING:
     from harness.config_settings import CoordinatorSettings
@@ -102,7 +103,7 @@ def _require_env(var_name: str, provider_name: str) -> str:
     return key
 
 
-_API_KEY_ENV_VAR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+_API_KEY_ENV_VAR = PROVIDER_KEY_VARIABLES
 
 
 def _role(role_config: Any) -> "CoordinatorSettings":
