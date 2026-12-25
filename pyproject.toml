@@ -19,7 +19,7 @@ build-backend = "setuptools.build_meta"
 name = "burp-llm-harness"
 version = "0.1.0"
 description = "Burp-native, local-first LLM security-analysis harness (analyst-in-the-loop copilot)."
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
   "fastapi==0.168.4",
   "uvicorn[standard]==0.52.4",
@@ -33,9 +33,10 @@ dependencies = [
 [project.optional-dependencies]
 browser = ["playwright>=1.40"]   # browser XSS validator (lazy; skips if absent)
 proxy = ["mitmproxy==12.3.2", "brotli>=1.2.1"]    # safety proxy; CVE-2026-111497
-# DOC-2: `pip install -e ".[dev]"` installs everything `python -m harness.suite full`
+# DOC-2: `pip install -e ".[dev]" -c harness/requirements.lock` installs everything `python -m harness.suite full`
 # imports beyond the core dependencies (a test-import scan guards this list in
 # harness/test_dev_extra_and_testing_doc.py). Versions equal the CI lock, harness/requirements.lock.
+# The -c keeps what these packages pull in (anyio, starlette, ...) at the tested versions.
 # Chromium is a browser download, not a wheel: run `python -m playwright install chromium`.
 dev = [
   "pytest==9.1.1",

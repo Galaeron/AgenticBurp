@@ -17,6 +17,20 @@
 # here (see CLAUDE.md/AGENTS.md config hazard).
 operating_profile: "none"
 
+# Rules of engagement (USER_MANUAL section 2 says what each key stops and what it does not).
+# Nothing is set as shipped. Uncomment in config.local.yaml what was agreed.
+# engagement_terms:
+#   start: 2027-01-11
+#   end: 2027-01-22                 # this day still counts
+#   daily_hours: "08:00-18:00"
+#   timezone: "+01:00"              # "UTC" (default) or a fixed offset
+#   excluded_hosts: ["pay.example.com"]
+#   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
+#   max_phase: "scanning"           # "recon", "scanning" or "exploitation"
+# transport:
+#   excluded_path_prefixes: ["/logout"]   # crawls and autonomous runs then refuse to start
+#   captured_only: true                   # no request to the target at all
+
 # TargetTransport verifies HTTPS certificates and hostnames by default for both
 # session and anonymous clients. Add a local proxy CA through an absolute PEM
 # path in config.local.yaml. Fixture bypasses are explicit loopback origins only;
