@@ -14,6 +14,9 @@ runs in the writer thread's own context, not the caller's. Every reader of the
 deferred tables calls `drain_deferred_writes()` first, so a reader on any other
 thread sees every write queued before it.
 
+While writes are waiting the thread keeps one connection (store_schema._KeptConnection):
+each write is still committed on its own, in order.
+
 Part of the split of harness.store. Callers outside the store import these names from
 harness.store, the facade. Other store modules import this module and read its names at
 call time (`store_writer.<name>`), so a patch reaches them on the owner; the mutable state lives in
@@ -23,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
+import sqlite3
 import threading
 from harness import store_state
 
@@ -42,6 +46,26 @@ def _db_path():
     """The database this thread connects to: the path a deferred write captured
     when it was queued, else the store's current _DB_PATH."""
     return getattr(store_state._DB_OVERRIDE, "path", None) or store_state._DB_PATH
+
+
+def running_deferred() -> bool:
+    """True on the store writer thread while it runs a queued write."""
+    return getattr(store_state._DB_OVERRIDE, "path", None) is not None
+
+
+def _finished() -> None:
+    """One queued write is done. With none left the writer's connection is closed, so a caller
+    that drained the queue can copy, move or delete the database."""
+    with store_state._STATS_LOCK:
+        store_state._DEFERRED_PENDING["writes"] -= 1
+        idle = store_state._DEFERRED_PENDING["writes"] <= 0
+    if idle:
+        try:
+            for hook in store_state._WRITER_IDLE_HOOKS:
+                hook()
+        except sqlite3.Error as exc:
+            logging.getLogger("harness.store").warning("closing the store writer's connection failed (%s)",
+                                                       type(exc).__name__)
 
 
 def _writer() -> concurrent.futures.ThreadPoolExecutor:
@@ -73,6 +97,7 @@ def _run_deferred(db_path, fn, args, kwargs, on_error):
         return None
     finally:
         store_state._DB_OVERRIDE.path = None
+        _finished()
 
 
 def defer_write(fn, *args, on_error=None, **kwargs) -> concurrent.futures.Future:
@@ -87,7 +112,13 @@ def defer_write(fn, *args, on_error=None, **kwargs) -> concurrent.futures.Future
     db_path = _db_path()
     with store_state._STATS_LOCK:
         store_state._DEFERRED_WRITE_STATS["queued"] += 1
-    future = _writer().submit(_run_deferred, db_path, fn, args, kwargs, on_error)
+        store_state._DEFERRED_PENDING["writes"] += 1
+    try:
+        future = _writer().submit(_run_deferred, db_path, fn, args, kwargs, on_error)
+    except BaseException:       # the interpreter is shutting down: nothing was queued
+        with store_state._STATS_LOCK:
+            store_state._DEFERRED_PENDING["writes"] -= 1
+        raise
     _hold_loop_open()
     return future
 

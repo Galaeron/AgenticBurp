@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -23,7 +25,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import evidence_ledger, store, store_engagement, store_migrations, store_rows, store_writer
+from harness import evidence_ledger, store, store_engagement, store_ledger, store_migrations, store_rows, store_schema, store_writer
 
 _FIXTURES = Path(__file__).resolve().parent / "testing_fixtures"
 _C1D0DB35_SQL = _FIXTURES / "state_schema_c1d0db35.sql"
@@ -198,6 +200,140 @@ class WriteBehindTests(_TempStore):
         self.addCleanup(setattr, evidence_ledger, "_PERSISTENCE_FAILURES", before)
         self.assertEqual(evidence_ledger._PERSISTENCE_FAILURES, before + 1)
         self.assertTrue(ledger._persistence_degraded)
+
+
+class KeptConnectionTests(_TempStore):
+    """While writes wait, the writer thread keeps one connection instead of opening the file for each."""
+
+    def setUp(self):
+        super().setUp()
+        store._connect().close()        # the schema exists
+        self.opened = []
+        real = store_schema.sqlite3.connect
+
+        def connect(*args, **kwargs):
+            conn = real(*args, **kwargs)
+            if threading.current_thread().name.startswith(store._WRITER_THREAD_NAME):
+                self.opened.append(conn)
+            return conn
+        patcher = patch.object(store_schema.sqlite3, "connect", connect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def queue(self, *writes):
+        """Queue `writes` so that all wait behind the first, then let them run."""
+        go = threading.Event()
+        store.defer_write(go.wait, 10)
+        futures = [store.defer_write(fn, *args) for fn, *args in writes]
+        go.set()
+        store.drain_deferred_writes()
+        return [f.result() for f in futures]
+
+    @staticmethod
+    def blob(n):
+        return store._insert_evidence_blob, f"{n:064d}", b"x", 1.0
+
+    def rows(self, path=None):
+        with contextlib.closing(sqlite3.connect(path or self.db)) as conn:
+            return [int(r[0]) for r in conn.execute("SELECT sha256 FROM evidence_blobs ORDER BY rowid")]
+
+    def assertClosed(self):
+        for conn in self.opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
+    def test_waiting_writes_share_a_connection_that_closes_with_the_last(self):
+        self.queue(*(self.blob(n) for n in range(50)))
+        self.assertEqual(self.rows(), list(range(50)))
+        self.assertEqual(len(self.opened), 1)
+        self.assertClosed()
+        self.assertFalse(Path(str(self.db) + "-wal").exists())     # nothing holds the file
+        self.queue(self.blob(50))                                  # and the next one opens it again
+        self.assertEqual((len(self.opened), len(self.rows())), (2, 51))
+
+    def test_each_write_is_committed_by_itself(self):
+        def seen():
+            return len(self.rows())
+        self.assertEqual(self.queue(self.blob(1), (seen,), self.blob(2), (seen,))[1::2], [1, 2])
+
+    def test_a_write_that_fails_halfway_leaves_nothing_and_the_next_ones_land(self):
+        def half():
+            conn = store._connect()
+            try:
+                conn.execute("INSERT INTO evidence_blobs (sha256, data, created_at) VALUES ('7', x'00', 1)")
+                raise RuntimeError("halfway")
+            finally:
+                conn.close()
+        with self.assertLogs("harness.store", "WARNING"):
+            self.queue(self.blob(1), (half,), self.blob(2))
+        self.assertEqual(self.rows(), [1, 2])
+        self.assertEqual(len(self.opened), 1)
+
+    def test_a_write_that_connects_twice_keeps_its_own_transaction(self):
+        def nested():
+            conn = store._connect()
+            try:
+                conn.execute("INSERT INTO evidence_blobs (sha256, data, created_at) VALUES ('7', x'00', 1)")
+                store._connect().close()
+                conn.commit()
+            finally:
+                conn.close()
+        self.queue(self.blob(1), (nested,), self.blob(2))
+        self.assertEqual(self.rows(), [1, 7, 2])
+        self.assertClosed()
+
+    def test_writes_for_two_databases_reach_their_own(self):
+        other = Path(self.db).with_name("other.db")
+        go = threading.Event()
+        store.defer_write(go.wait, 10)
+        store.defer_write(*self.blob(1))
+        # Both queued before either runs: rebinding store._DB_PATH would drain the queue first.
+        with patch.object(store_writer, "_db_path", lambda: other):
+            store.defer_write(*self.blob(2))
+        store.defer_write(*self.blob(3))
+        go.set()
+        store.drain_deferred_writes()
+        self.assertEqual((self.rows(), self.rows(other)), ([1, 3], [2]))
+        self.assertClosed()
+
+    @unittest.skipIf(os.name == "nt", "Windows refuses to delete an open database")
+    def test_a_database_recreated_meanwhile_is_opened_anew(self):
+        def recreate():
+            for suffix in ("", "-wal", "-shm"):
+                Path(str(self.db) + suffix).unlink(missing_ok=True)
+        self.queue(self.blob(1), (recreate,), self.blob(2))
+        self.assertEqual(self.rows(), [2])
+        self.assertClosed()
+
+    def test_other_threads_keep_the_full_sync(self):
+        def level():
+            with contextlib.closing(store._connect()) as conn:
+                return conn.execute("PRAGMA synchronous").fetchone()[0]
+        self.assertEqual((level(), self.queue((level,))[0]), (2, 1))
+
+
+class ChainHeadTests(_TempStore):
+    def test_the_head_is_the_event_with_the_highest_seq_and_needs_no_sort(self):
+        def add(n, ref):
+            store.persist_ledger_event({"event_id": f"{ref}{n}", "event_type": "t", "finding_ref": ref,
+                                        "created_at": 1.0})
+        for n in range(6):
+            add(n, "a")
+            add(n, "b")
+        with contextlib.closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("DELETE FROM ledger_chain WHERE event_id = 'a5'")      # an event without a chain row
+            conn.execute("DELETE FROM ledger_events WHERE event_id IN ('b0', 'b5')")
+            conn.commit()
+            conn.execute("VACUUM")
+            add(6, "b")
+            for ref in ("a", "b", "none"):
+                by_seq = conn.execute(
+                    "SELECT c.row_hash FROM ledger_chain c JOIN ledger_events e ON e.event_id = c.event_id "
+                    "WHERE e.finding_ref = ? ORDER BY c.seq DESC LIMIT 1", (ref,)).fetchone()
+                self.assertEqual(conn.execute(store_ledger._CHAIN_HEAD, (ref,)).fetchone(), by_seq, ref)
+            plan = str(conn.execute("EXPLAIN QUERY PLAN " + store_ledger._CHAIN_HEAD, ("a",)).fetchall())
+        self.assertIn("idx_ledger_finding_ref", plan)
+        self.assertNotIn("TEMP B-TREE", plan)
 
 
 class InvestigateAccountingOffLoopTests(_TempStore):

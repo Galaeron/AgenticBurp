@@ -52,6 +52,8 @@ _WRITE_BEHIND = None
 _WRITE_BEHIND_LOCK = threading.Lock()
 _DB_OVERRIDE = threading.local()
 _DEFERRED_WRITE_STATS = {"queued": 0, "failed": 0}
+_DEFERRED_PENDING = {"writes": 0}   # queued and not finished; the writer keeps its connection until 0
+_KEPT_CONNECTION = threading.local()   # .conn: the store writer thread's open connection
 _LOOP_WAITERS: dict = {}   # event loop -> {"pending", "active"}: see store_writer._hold_loop_open
 # Blobs stored under the "flag" policy that the redactors would still change.
 _UNREDACTED_BLOB_FLAGS = 0
@@ -60,11 +62,13 @@ STATE_NAMES = frozenset({
     "_DB_PATH", "_ACTIVE_ENGAGEMENT", "_ACTIVE_STORE_PATH", "_LEGACY_DB_PATH", "_HELD_STORE_LOCK",
     "_INITIALISED", "_INIT_LOCK", "_STATS_LOCK", "_CONNECT_STATS", "_SAVE_ENGAGEMENT_STATS",
     "_ENGAGEMENT_WRITE", "_LOOP_GUARD", "_LOOP_GUARD_HITS", "_WRITE_BEHIND", "_WRITE_BEHIND_LOCK",
-    "_DB_OVERRIDE", "_DEFERRED_WRITE_STATS", "_LOOP_WAITERS", "_UNREDACTED_BLOB_FLAGS",
+    "_DB_OVERRIDE", "_DEFERRED_WRITE_STATS", "_DEFERRED_PENDING", "_KEPT_CONNECTION", "_LOOP_WAITERS", "_UNREDACTED_BLOB_FLAGS",
 })
 
 # Callables run before `_DB_PATH` is rebound (store_writer adds its drain).
 _DB_SWITCH_HOOKS: list[Callable[[], Any]] = []
+# Callables the store writer runs when no write is waiting (store_schema closes its connection).
+_WRITER_IDLE_HOOKS: list[Callable[[], Any]] = []
 # Namespaces (the facade's globals) that show the state; each rebinding is copied there.
 _MIRRORS: list[dict] = []
 
