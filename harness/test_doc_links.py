@@ -1,11 +1,11 @@
-"""Relative links in the top-level and docs Markdown resolve, and the README lists every served route.
+"""Relative links in the top-level and docs Markdown resolve, and docs/API.md lists every served route.
 
 Every `[text](target)` link outside code in README.md, AGENTS.md, CLAUDE.md, CURRENT_STATE.md,
 docs/*.md and burp-extension/*.md that is not a URL must name an existing file or folder, and a
 `#anchor` must be a heading of that file (GitHub's slug rules) or an explicit `id=`/`name=` anchor.
 Offline and fast: it reads files only.
 
-The README endpoint table must also list every route create_app() serves (the route table pinned in
+The docs/API.md endpoint table must also list every route create_app() serves (the route table pinned in
 test_server_create_app); test_readme_routes checks the other direction.
 """
 from __future__ import annotations
@@ -119,15 +119,15 @@ class DocLinkTests(unittest.TestCase):
 
 class ReadmeListsEveryRouteTests(unittest.TestCase):
     def test_the_readme_table_lists_every_served_route(self):
-        from harness.test_readme_routes import README, _normal, readme_routes
+        from harness.test_readme_routes import API_DOC, _normal, readme_routes
         from harness.test_server_create_app import ROUTE_TABLE_BEFORE_CREATE_APP, ROUTES_ADDED_SINCE
         served = {(method, _normal(path)) for method, path, _module, _name
                   in ROUTE_TABLE_BEFORE_CREATE_APP + ROUTES_ADDED_SINCE}
-        self.assertEqual(sorted(served - readme_routes(README)), [])
+        self.assertEqual(sorted(served - readme_routes(API_DOC)), [])
 
     def test_negative_control_a_dropped_row_is_noticed(self):
-        from harness.test_readme_routes import README, readme_routes
-        dropped = README.replace("| `GET /tools` / `POST /tools/recommend` |", "| tools |")
+        from harness.test_readme_routes import API_DOC, readme_routes
+        dropped = API_DOC.replace("| `GET /tools` / `POST /tools/recommend` |", "| tools |")
         self.assertNotIn(("GET", "/tools"), readme_routes(dropped))
 
 

@@ -1,9 +1,9 @@
-"""The README's endpoint table and its Burp-plane dispatch paragraph agree with harness/server.py.
+"""The endpoint table and the Burp-plane dispatch paragraph of docs/API.md agree with harness/server.py.
 
-c3 added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
+c3 added `POST /test-plans/{id}/dispatch` and typed refusal codes. docs/API.md lists every
 route in its table in `METHOD /path` form; this module requires each to be a real route of server.py (a
 route renamed or removed fails here), the dispatch route to be listed, and the refusal table to be the
-(status, reason) set server.py maps, so a new or renamed code fails until the README follows.
+(status, reason) set server.py maps, so a new or renamed code fails until the page follows.
 """
 import ast
 import re
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-README = (ROOT / "README.md").read_text(encoding="utf-8")
+API_DOC = (ROOT / "docs/API.md").read_text(encoding="utf-8")
 # The app, its middleware and _PLANE_REFUSALS live in server_app.py.
 SERVER = ast.parse((ROOT / "harness/server_app.py").read_text(encoding="utf-8"))
 # The routes live in the router modules that server.py registers.
@@ -92,32 +92,32 @@ def readme_refusals(text: str) -> dict[str, int]:
 
 class ReadmeRouteTests(unittest.TestCase):
     def test_every_route_in_the_readme_table_is_a_real_route(self):
-        listed, real = readme_routes(README), server_routes()
+        listed, real = readme_routes(API_DOC), server_routes()
         self.assertTrue(listed)
         self.assertEqual(sorted(listed - real), [])
 
     def test_the_dispatch_route_is_listed(self):
-        self.assertIn(("POST", "/test-plans/{}/dispatch"), readme_routes(README))
-        self.assertIn(("POST", "/validation-results"), readme_routes(README))
+        self.assertIn(("POST", "/test-plans/{}/dispatch"), readme_routes(API_DOC))
+        self.assertIn(("POST", "/validation-results"), readme_routes(API_DOC))
 
     def test_the_guard_notices_a_route_that_does_not_exist(self):
-        stale = README.replace("`POST /test-plans/{id}/dispatch`", "`POST /test-plans/{id}/send`")
+        stale = API_DOC.replace("`POST /test-plans/{id}/dispatch`", "`POST /test-plans/{id}/send`")
         self.assertIn(("POST", "/test-plans/{}/send"), readme_routes(stale) - server_routes())
 
 
 class RefusalTableTests(unittest.TestCase):
     def test_the_readme_refusal_codes_are_the_ones_the_server_maps(self):
-        self.assertEqual(readme_refusals(README), plane_refusals())
+        self.assertEqual(readme_refusals(API_DOC), plane_refusals())
 
     def test_the_guard_notices_a_dropped_or_renamed_code(self):
-        dropped = README.replace("`plan_terminal`", "`plan_closed`")
+        dropped = API_DOC.replace("`plan_terminal`", "`plan_closed`")
         self.assertNotEqual(readme_refusals(dropped), plane_refusals())
-        moved = README.replace("| 404 | `unknown_plan` |", "| 409 | `unknown_plan` |")
+        moved = API_DOC.replace("| 404 | `unknown_plan` |", "| 409 | `unknown_plan` |")
         self.assertNotEqual(readme_refusals(moved), plane_refusals())
 
     def test_the_paragraph_names_the_policy_the_route_returns(self):
         for needle in ("dispatch_nonce", "active_enabled", "allow_mutating_replay", "request_budget", "runs.max_requests"):
-            self.assertIn(needle, README)
+            self.assertIn(needle, API_DOC)
 
 
 if __name__ == "__main__":

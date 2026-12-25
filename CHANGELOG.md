@@ -13,6 +13,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 ### Everyday use, packaging and CI
 
+- The README is a short front page: how it works, the four modes, what you need, first steps. The route table moved
+  to [docs/API.md](docs/API.md), the pipelines, agents, validators and profiles to [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 - Burp: analyses wait on the extension's own threads, at most 4 at once, the rest queued. They used Swing's
   shared pool of 10, so sending 10 requests stopped every other background task. Unloading the extension stops them.
 - An analysis can be cancelled. `POST /analyze/jobs` starts one and returns a `job_id` to poll or cancel; Burp uses

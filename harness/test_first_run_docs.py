@@ -4,6 +4,8 @@ Six steps (Python, install from the lock, model and context settings, the Burp b
 a first /analyze). Each statement the steps make about a version, a default, a file, a route or a
 request shape is checked here against the file or module that owns it, so a change to the lock,
 the config defaults, the Gradle pins or the token path fails this test until the docs follow.
+The README is the short version: the prompt-budget and rate-limit details, the token check route and the
+example exchange are in the manual only, and the README links to it.
 
 Not covered, and not claimed: the clean-machine walk-through (a new operator reaching a first
 /analyze result in 30 minutes). That is an owner step; the docs mark it unverified.
@@ -18,6 +20,7 @@ from pathlib import Path
 import yaml
 
 from harness import ollama_client
+from harness.config_schema import OPERATING_PROFILES
 from harness.models import AnalysisRequest, AnalysisResponse
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -132,9 +135,12 @@ def model_setting_problems(text: str) -> list[str]:
 
 class ModelSettingsTests(unittest.TestCase):
     def test_step_3_agrees_with_the_shipped_config_and_the_code(self):
-        for name, text in (("README.md", README), ("USER_MANUAL.md", MANUAL)):
-            with self.subTest(doc=name):
-                self.assertEqual(model_setting_problems(text), [])
+        self.assertEqual(model_setting_problems(MANUAL), [])
+
+    def test_the_readme_gives_the_recommended_window_and_the_cloud_switch(self):
+        recommended = ollama_client.recommended_num_ctx(ollama_client.ESTIMATED_LARGEST_PROMPT_TOKENS)
+        self.assertIn(f"num_ctx: {recommended}", README)
+        self.assertIn("allow_cloud_models", README)
 
     def test_the_shipped_defaults_the_docs_rely_on(self):
         self.assertNotIn("num_ctx", CONFIG["ollama"], "the shipped config must leave num_ctx unset")
@@ -187,8 +193,8 @@ class PairingAndAnalyzeTests(unittest.TestCase):
         for name, text in (("README.md", README), ("USER_MANUAL.md", MANUAL)):
             with self.subTest(doc=name):
                 self.assertIn("harness/.harness_token.lock", text)
-                self.assertIn("/pairing/check", text)
                 self.assertIn("**Pairing token**", text)
+        self.assertIn("/pairing/check", MANUAL)
 
     def test_the_burp_side_of_pairing_is_what_the_docs_say(self):
         panel = (ROOT / "burp-extension/src/main/java/com/harness/llm/ui/HarnessPanel.java").read_text(encoding="utf-8")
@@ -199,13 +205,34 @@ class PairingAndAnalyzeTests(unittest.TestCase):
             self.assertIn("HARNESS_BEARER_TOKEN", text)
 
     def test_the_example_exchange_is_a_valid_analysis_request(self):
-        for name, text in (("README.md", README), ("USER_MANUAL.md", MANUAL)):
-            with self.subTest(doc=name):
-                blocks = fenced_blocks(text, "json")
-                self.assertEqual(len(blocks), 1, "exactly one example exchange")
-                request = AnalysisRequest.model_validate(json.loads(blocks[0]))
-                self.assertEqual(request.exchange.method, "POST")
-        self.assertEqual(json.loads(fenced_blocks(README, "json")[0]), json.loads(fenced_blocks(MANUAL, "json")[0]))
+        blocks = fenced_blocks(MANUAL, "json")
+        self.assertEqual(len(blocks), 1, "exactly one example exchange")
+        request = AnalysisRequest.model_validate(json.loads(blocks[0]))
+        self.assertEqual(request.exchange.method, "POST")
+        self.assertEqual(fenced_blocks(README, "json"), [], "the README links to the manual's example")
+        self.assertIn("docs/USER_MANUAL.md#6-a-first-analyze", README)
+
+
+class ReadmeModesTests(unittest.TestCase):
+    """The README's mode table: the shipped defaults are the passive mode, and its switches exist."""
+
+    def test_the_shipped_config_is_the_passive_mode_the_readme_calls_the_default(self):
+        self.assertIn("**1. Passive** (default)", README)
+        self.assertIs(CONFIG["validators"]["active_enabled"], False)
+        self.assertIs(CONFIG["validators"]["allow_mutating_replay"], False)
+        self.assertEqual(CONFIG["server"]["allowed_hosts"], [])
+        self.assertFalse((CONFIG.get("unsafe_mode") or {}).get("enabled", False))
+
+    def test_the_yaml_the_readme_shows_uses_keys_the_config_has(self):
+        for block in fenced_blocks(README, "yaml"):
+            for section, values in yaml.safe_load(block).items():
+                for key in values:
+                    with self.subTest(key=f"{section}.{key}"):
+                        # num_ctx is unset in the shipped file on purpose (see above).
+                        self.assertTrue(key in CONFIG[section] or (section, key) == ("ollama", "num_ctx"))
+        self.assertIs(CONFIG["privacy"]["external_lookups"], True)
+        self.assertIn("privacy.external_lookups: false", README)
+        self.assertIn("passive-only", OPERATING_PROFILES)
 
     def test_the_example_is_rejected_when_it_is_not_an_exchange(self):
         with self.assertRaises(ValueError):
