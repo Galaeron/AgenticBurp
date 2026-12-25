@@ -13,6 +13,8 @@ without setuptools; setuptools is imported only when a build runs it as __main__
 TEST_ONLY_MODULES = frozenset({
     "suite",               # the test-suite runner (python -m harness.suite)
     "suite_parallel",      # its parallel unittest runner
+    "suite_skips",         # its skip report and allowlist check
+    "coverage_evidence_case",  # unittest base that records requirement evidence
     "chain_stage_patch",   # patch helper for engagement-stage tests
     "transport_inventory",  # call-site inventory read only by guard tests
 })
