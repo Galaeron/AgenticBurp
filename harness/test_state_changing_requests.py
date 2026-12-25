@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from harness import api_surface_discovery as asd
 from harness import crawler, destructive_urls, feature_workflow, js_api_harvest, role_crawl
+from harness import spa_navigation
 from harness.engagement_builder import build_engagement, register_role_sessions
 from harness.run_context import RunContext
 from harness.tool_proxy import ToolProxy
@@ -313,6 +314,18 @@ class CrawlerTests(_Case):
         self.assertIn("/orders", app.paths())
         self.assertEqual({urlsplit(u.split(" ")[-1]).path for u in result.suppressed_navigation},
                          {"/users/sign_out", "/delete.php", "/orders/1/cancel"})
+
+
+    def test_browser_crawl_opens_no_action_path(self):
+        class Adapter:
+            pass
+        walk = spa_navigation._ViewWalk(Adapter(), "http://t.test/", in_scope=lambda url: True,
+                                        max_captured=10, declared_views=0, route_probes=0, uploads=0)
+        for url in ("http://t.test/orders/1/approve", "http://t.test/users/sign_out",
+                    "http://t.test/#/logout", "http://t.test/orders", "http://t.test/#/basket"):
+            walk.admit(url, 1)
+        self.assertEqual([url for url, _depth, _declared in walk.queue[1:]],
+                         ["http://t.test/orders", "http://t.test/#/basket"])
 
 
 class SessionEndTests(_Case):
