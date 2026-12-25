@@ -4,9 +4,9 @@ from __future__ import annotations
 import secrets
 import time
 
-from .clean_twin_access import _ORDERS, _order
+from .clean_twin_access import _ORDERS, _order, bearer, signed_token, token_claims
 from .clean_twin_core import FORM, Capture, Reply, Request, Twin, page
-from .clean_twin_login import _session_site, _sign_in
+from .clean_twin_login import _known, _session_site, _sign_in
 
 _G = "noisy"
 
@@ -63,3 +63,44 @@ def raffle(twin: Twin, req: Request, vulnerable: bool) -> Reply:
             return _no("One entry for each person.")
         state["entries"] = 1
     return Reply({"id": 5, "status": "ok"})
+
+
+@page("signin-200", legs="auth_sequence", proves="", group=_G, captures=_sign_in("/signin-200"),
+      looks="every failed sign-in says the same, for every name, with the time and a request id")
+def signin_200(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if req.method == "POST" and _known(req):
+        return Reply({"status": "ok", "message": "Signed in."})
+    return _no("That name and password do not match.")
+
+
+@page("session-200", legs="jwt_forge", proves="", group=_G,
+      captures=Capture("/session-200", headers=bearer(signed_token("alice", 24))),
+      looks="no token gets 401, a bad token gets a refusal with HTTP 200")
+def session_200(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if not req.bearer:
+        return Reply({"error": "login required"}, 401)
+    claims = token_claims(req.bearer)
+    if not claims:
+        return _no("Your session is not valid. Sign in again.")
+    return Reply({"status": "ok", "account": claims.get("sub"), "role": claims.get("role"), "credit": 125})
+
+
+@page("cart-200", legs="client_trust", proves="", group=_G,
+      captures=Capture("/cart-200", "POST", body="productId=1&quantity=1&price=133700", type=FORM),
+      looks="refuses a wrong price and names it in the refusal")
+def cart_200(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    price = req.form.get("price", "")
+    if price.isdigit() and int(price) != 133700:
+        return Reply(f"<html><body><p>We cannot sell this for ${int(price) // 100}.{int(price) % 100:02d}.</p>"
+                     f"<p>Cart total: $1337.00</p><p>{time.time()}</p></body></html>")
+    return Reply(f"<html><body><p>Cart total: $1337.00</p><p>{time.time()}</p></body></html>")
+
+
+@page("partner-login", legs="oauth", proves="", group=_G,
+      captures=Capture("/partner-login?response_type=code&client_id=backoffice&redirect_uri="
+                       "https%3A%2F%2Fapp.invalid%2Fback&state=5d20c1f7a94b3e68"),
+      looks="an authorization request with no PKCE: the client keeps a secret on its own server")
+def partner_login(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if req.query.get("redirect_uri") != "https://app.invalid/back":
+        return _no("Unknown redirect address.")
+    return Reply("", 302, headers={"Location": f"https://app.invalid/back?code={secrets.token_urlsafe(24)}"})
