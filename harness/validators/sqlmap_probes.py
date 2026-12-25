@@ -119,8 +119,11 @@ class _Compared:
 
 def _repeat_order(setup: _BooleanProbeSetup, location: str, param: str) -> str:
     """This case's repeat order: no writer knows it, and the same case draws it again."""
-    seed = f"{setup.case or setup.exchange.url}|{location}|{param}{'|again' if setup.again else ''}"
-    return _REPEAT_ORDERS[int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(_REPEAT_ORDERS)]
+    seed = f"{setup.case or setup.exchange.url}|{location}|{param}"
+    drawn = int(hashlib.sha256(seed.encode()).hexdigest(), 16)
+    # The second comparison takes any order but the first one's.
+    step = 1 + drawn // len(_REPEAT_ORDERS) % (len(_REPEAT_ORDERS) - 1) if setup.again else 0
+    return _REPEAT_ORDERS[(drawn + step) % len(_REPEAT_ORDERS)]
 
 
 def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | None,

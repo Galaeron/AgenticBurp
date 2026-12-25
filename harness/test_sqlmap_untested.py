@@ -120,6 +120,7 @@ class VulnerableTests(_SqlCase, unittest.TestCase):
         self.assertTrue(said, self.report.evidence)
         order = ["A" if _predicate(p) else "B" for _m, p, _b in self.app.sent[:16]]
         self.assertEqual("".join(order), said[1] + said[2])
+        self.assertNotEqual(said[1], said[2])
         markers = [re.search(r"zq[0-9a-f]{8}", p)[0] for _m, p, _b in self.app.sent[:16]]
         self.assertEqual([len(set(markers[:8])), len(set(markers[8:])), len(set(markers))], [1, 1, 2])
 
