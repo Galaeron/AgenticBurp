@@ -24,8 +24,10 @@ Offline, deterministic, read-only. Invokes no model, no target, no network, and 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -214,6 +216,21 @@ def format_scorecard(scorecard: dict) -> str:
     return "\n".join(lines)
 
 
+@contextlib.contextmanager
+def _empty_store():
+    """The report a rescore is checked against looks up each finding's evidence in the
+    harness's store. Point it at an empty temporary one: this command must not open,
+    create or migrate the operator's database, nor depend on what it holds."""
+    from harness import store
+    before = store._DB_PATH
+    with tempfile.TemporaryDirectory(prefix="rescore_", ignore_cleanup_errors=True) as folder:
+        store._DB_PATH = Path(folder) / "state.db"
+        try:
+            yield
+        finally:
+            store._DB_PATH = before
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Apply the strict exact-class scorer to a saved run (read-only). "
@@ -226,9 +243,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", metavar="PATH", help="also write the full scorecard as JSON")
     args = ap.parse_args(argv)
     try:
-        scorecard = run_from_files(
-            args.saved_run, args.manifest, git_revision=args.git_revision,
-            precision_gate=args.precision_gate, recall_gate=args.recall_gate)
+        with _empty_store():
+            scorecard = run_from_files(
+                args.saved_run, args.manifest, git_revision=args.git_revision,
+                precision_gate=args.precision_gate, recall_gate=args.recall_gate)
     except (StrictScorecardError, ManifestError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2

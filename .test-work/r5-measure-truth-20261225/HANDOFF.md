@@ -37,9 +37,11 @@ the raw label and a per-finding part, now `auth` and neither, so several such fi
 **What the web-objective result shows** is said in one sentence in `docs/OWNER_RUNBOOK.md` Priority 1, in the
 driver's `summary.md` and in `scorecard.json` (`scope`).
 
-Two faults found on the way and fixed: the driver subtracted the previous exchange's tokens from a count that is per
+Three faults found on the way and fixed: the driver subtracted the previous exchange's tokens from a count that is per
 call, so equal exchanges recorded 0 tokens; a rescore stamped its own clock time and a hash-dependent order into the
-result, so one file scored twice never gave the same bytes (`rescore_run.py --json` writes the full scorecard).
+result, so one file scored twice never gave the same bytes (`rescore_run.py --json` writes the full scorecard). The
+rescore command also opened, and would have created or migrated, the operator's `harness_state.db`; it now uses an
+empty temporary store.
 
 ## The comparison rule
 A case the candidate solves in more of its runs than the baseline is a win, in fewer a loss. Exact two-sided sign test
@@ -67,7 +69,7 @@ The benchmark sends no target traffic. With active checks on, a finding labelled
 two checks named above, within their own gates; off, nothing changes. New: one GET of the model server's own model list per run.
 
 ## Breaks tried
-43 conditions broken one at a time: 42 made a test fail. The other (a set instead of a dict for `predictions` in
+44 conditions broken one at a time: 43 made a test fail. The other (a set instead of a dict for `predictions` in
 `eval_adapter.attribute_findings`) changes no output. One test first passed for the wrong reason (changed digest) and
 was rewritten.
 

@@ -329,9 +329,16 @@ class FailedAnswersAreNotCachedTests(unittest.TestCase):
         scored.assert_not_called()
 
 
+def _operator_store() -> tuple | None:
+    """What the operator's own database looks like from outside: None when there is none."""
+    path = _REPO_ROOT / "harness" / "harness_state.db"
+    return (path.stat().st_size, path.stat().st_mtime_ns) if path.exists() else None
+
+
 class SameBytesTests(unittest.TestCase):
     def test_one_result_file_scored_in_two_processes_gives_the_same_bytes(self):
         import eval_adapter
+        operator_store = _operator_store()
         from labels.manifest import load_manifest
         with tempfile.TemporaryDirectory() as d:
             _, manifest_path = _write_inputs(Path(d), 12)
@@ -360,6 +367,7 @@ class SameBytesTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr[-2000:])
                 files.append(out.read_bytes())
         self.assertEqual(files[0], files[1])
+        self.assertEqual(_operator_store(), operator_store, "the rescore touched the operator's database")
         scored = json.loads(files[0])
         self.assertEqual(scored["metrics"]["exact_class"]["overall"]["tp"], 12)
         self.assertEqual(list(scored["attribution"]["by_exchange"]), [f"ex-{i}" for i in range(12)])
