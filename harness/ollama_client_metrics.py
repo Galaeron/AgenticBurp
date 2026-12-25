@@ -29,6 +29,7 @@ class _ClientMetrics:
     model_cancelled_count: int
     model_cloud_call_count: int
     model_cloud_redacted_count: int
+    model_cloud_redacted_by_kind: dict[str, int]
     model_cloud_refused_count: int
     model_completed_count: int
     model_context_truncated_by_kind: dict[str, int]
@@ -82,7 +83,9 @@ class _ClientMetrics:
                            "output_capped_recovered": self.model_output_capped_recovered_count,
                            "cloud_refused": self.model_cloud_refused_count,
                            "cloud_calls": self.model_cloud_call_count,
-                           "cloud_redacted": self.model_cloud_redacted_count},
+                           "cloud_redacted": self.model_cloud_redacted_count,
+                           # Masked values by placeholder kind ("RANDOM": unlabelled secrets).
+                           "cloud_redacted_by_kind": dict(self.model_cloud_redacted_by_kind)},
                 # Which wire protocol served the run, and its output cap.
                 "backend": {"api": self.api, "max_output_tokens": self.max_output_tokens,
                             "reasoning_effort": self.reasoning_effort,

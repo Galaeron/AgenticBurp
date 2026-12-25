@@ -46,7 +46,8 @@ class OpenAiProvider:
     name = "openai"
 
     def __init__(self, *, api_key: str, base_url: str = "", timeout: float = _DEFAULT_TIMEOUT,
-                 cost: model_cost.CostPolicy | None = None, private_routing: bool = True):
+                 cost: model_cost.CostPolicy | None = None, private_routing: bool = True,
+                 mask_unlabelled: bool = True):
         if not api_key:
             raise ValueError("OpenAiProvider requires a non-empty api_key")
         self._api_key = api_key
@@ -54,6 +55,7 @@ class OpenAiProvider:
         # Requested and shown without a `user:password@`, which goes as the login instead.
         self._base_url, self._basic = model_access.shown_url(address), model_access.basic_login(address)
         self._timeout = timeout
+        self._mask_unlabelled = mask_unlabelled     # ollama.mask_unlabelled_secrets
         # The run's money limit and private routing, as for the model client.
         self.cost = cost or model_cost.CostPolicy()
         self._spend: model_cost.RunSpend | None = None
@@ -72,7 +74,8 @@ class OpenAiProvider:
     ) -> OllamaResult:
         system_prompt, user_prompt = security.sanitize_for_inference(system_prompt, user_prompt)
         # A remote provider is a cloud model: cookies and tokens never leave the host.
-        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
+        system_prompt, user_prompt, _counts = cloud_redaction.redact_pair(
+            system_prompt, user_prompt, unlabelled=self._mask_unlabelled)
         started = time.monotonic()
         payload = {
             "model": model,

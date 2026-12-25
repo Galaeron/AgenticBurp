@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 
 from harness import global_throttle
 from harness.admitted_socket import connect_address
-from harness import traffic_marker
+from harness import masked_values, traffic_marker
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
                                  TargetTransport, TypedRequest, _case_attribution,
                                  _session_expired_message, case_ref_of,
@@ -226,6 +226,9 @@ def _admit(send: _Send) -> None:
     reason = ctx.target_policy.denial_reason(req.url)
     if reason:
         raise _Refused("blocked", reason)
+    masked = masked_values.refusal(req.url, req.headers, req.body)
+    if masked:
+        raise _Refused("blocked", masked, "masked_value")
     body_text = req.body.decode("utf-8", errors="replace") if req.body else None
     decision = ctx.gate.authorize(validator_name=send.capability, method=req.method.upper(),
                                   url=req.url, body=body_text,

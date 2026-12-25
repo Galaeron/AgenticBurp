@@ -36,6 +36,7 @@ harness.events*
 harness.evidence
 harness.evidence_audit
 harness.evidence_redaction
+harness.masked_values
 harness.proof_assessment
 harness.exchange_text
 harness.finding_lifecycle
@@ -61,6 +62,7 @@ harness.principals
 harness.prompt_validator
 harness.prompts
 harness.protected_routes
+harness.random_strings
 harness.replay_dedupe
 harness.rate_limiter
 harness.read_bodies
@@ -75,6 +77,7 @@ harness.source_identity
 harness.task_graph
 harness.telemetry
 harness.trust_fields
+harness.unlabelled_secrets
 harness.unsafe_mode
 harness.upload_files
 harness.volatile_params

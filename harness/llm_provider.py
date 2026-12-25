@@ -161,8 +161,8 @@ def build_provider(role_config, *, ollama_client: OllamaClient) -> Provider:
     return provider
 
 
-def _shared_rules(provider_name: str, base_url: str, ollama_client) -> tuple[Any, bool]:
-    """(cost policy, private routing) a remote role shares with the model client: the run's
+def _shared_rules(provider_name: str, base_url: str, ollama_client) -> tuple[Any, bool, bool]:
+    """(cost policy, private routing, unlabelled secrets masked) a remote role shares with the model client: the run's
     money limit covers both. A key goes over https, or plain http to this machine."""
     from harness import model_access, model_cost
     refused = model_access.key_transport_refusal(base_url)
@@ -170,10 +170,11 @@ def _shared_rules(provider_name: str, base_url: str, ollama_client) -> tuple[Any
         raise ProviderConfigError(f"provider={provider_name!r}: {refused}")
     access, policy = (getattr(ollama_client, name, None) for name in ("access", "cost"))
     private = access.private_routing if isinstance(access, model_access.ModelAccess) else True
+    masked = access.mask_unlabelled if isinstance(access, model_access.ModelAccess) else True
     if not isinstance(policy, model_cost.CostPolicy):
         policy = model_cost.CostPolicy()
     try:
-        return policy.for_service(base_url, _API_KEY_ENV_VAR[provider_name]), private
+        return policy.for_service(base_url, _API_KEY_ENV_VAR[provider_name]), private, masked
     except ValueError as e:
         raise ProviderConfigError(str(e)) from None
 
@@ -190,15 +191,16 @@ def _build_remote(provider_name: str, role_config, ollama_client=None) -> Provid
     if provider_name == "openai":
         from harness.openai_provider import _DEFAULT_BASE_URL, OpenAiProvider
         api_key = _require_env("OPENAI_API_KEY", "openai")
-        cost, private = _shared_rules(provider_name, role.base_url or _DEFAULT_BASE_URL, ollama_client)
+        cost, private, masked = _shared_rules(provider_name, role.base_url or _DEFAULT_BASE_URL, ollama_client)
         return OpenAiProvider(api_key=api_key, base_url=role.base_url, cost=cost,
-                              private_routing=private)
+                              private_routing=private, mask_unlabelled=masked)
 
     if provider_name == "anthropic":
         from harness.anthropic_provider import _DEFAULT_BASE_URL as ANTHROPIC_URL, AnthropicProvider
         api_key = _require_env("ANTHROPIC_API_KEY", "anthropic")
-        cost, _ = _shared_rules(provider_name, role.base_url or ANTHROPIC_URL, ollama_client)
-        return AnthropicProvider(api_key=api_key, base_url=role.base_url, cost=cost)
+        cost, _, masked = _shared_rules(provider_name, role.base_url or ANTHROPIC_URL, ollama_client)
+        return AnthropicProvider(api_key=api_key, base_url=role.base_url, cost=cost,
+                                 mask_unlabelled=masked)
 
     raise ProviderConfigError(
         f"unknown provider {provider_name!r} -- expected 'ollama', 'openai', or 'anthropic'")

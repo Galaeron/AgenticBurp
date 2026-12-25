@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlsplit
 
-from harness import security
+from harness import security, unlabelled_secrets
 
 _EXCERPT = 600
 _SEARCH_LIMIT = 20
@@ -53,6 +53,13 @@ class TrafficLog:
     """The run's exchanges by reference (sha256 of the stored bytes)."""
     _blobs: dict[str, bytes] = field(default_factory=dict)
     _order: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        unlabelled_secrets.keep_references(self)    # the agent names exchanges by them
+
+    def issued(self, value: str) -> bool:
+        """Whether `value` is a reference of this log (a masked prompt keeps it readable)."""
+        return value in self._blobs
 
     def add(self, doc: dict) -> str:
         data = json.dumps(doc, sort_keys=True).encode("utf-8")

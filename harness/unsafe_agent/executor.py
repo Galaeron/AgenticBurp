@@ -46,11 +46,12 @@ Model text that claims a result becomes a note.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import lead_proof, leads
+from harness import lead_proof, leads, masked_values
 from harness.unsafe_agent import http_send, toolbox
 from harness.unsafe_agent.gates import ACTIVE, RECON, Budgets, PhaseGate, ToolGate
 from harness.unsafe_agent.identities import Identities
@@ -214,7 +215,7 @@ class Executor:
         if self.budgets.in_wrap_up and tool not in WRAP_UP_TOOLS:
             return ("refused: the run is in its wrap-up reserve: only propose_lead and "
                     "finish run now")
-        reason = self._unavailable(tool, ctx)
+        reason = self._unavailable(tool, ctx) or self._masked(tool, args)
         if reason:
             return reason
         track = self.track(ctx)
@@ -253,6 +254,18 @@ class Executor:
         if spec is not None and spec.pool and self.pool is None:
             return "refused: this run has no sub-agents (mode auto has them)"
         return ""
+
+    @staticmethod
+    def _masked(tool: str, args: dict) -> str:
+        """Why a sending tool's arguments, a shell command included, may not run: they repeat a
+        placeholder. Said here so the agent learns what to do instead."""
+        spec = toolbox.SPECS.get(tool)
+        sends = (tool == "http_send" or tool in SHELL_TOOLS
+                 or (spec is not None and spec.kind in (toolbox.RECON_SENDS, toolbox.ACTIVE_SENDS)))
+        if not sends or not masked_values.carried(json.dumps(args, default=str)):
+            return ""
+        return (f"refused: {masked_values.REASON}. Replay the exchange by its base_ref and leave "
+                "that part as it is: the harness sends the stored value")
 
     @staticmethod
     def _is_active(tool: str, args: dict) -> bool:

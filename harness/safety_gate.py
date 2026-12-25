@@ -366,6 +366,13 @@ class SafetyGate:
                                              setting="transport.excluded_path_prefixes")
             self._log(validator_name, method, url, decision)
             return decision
+        from harness import masked_values
+        masked = masked_values.refusal(url, body)
+        if masked:
+            decision = AuthorizationDecision(allowed=False, tier=ActionRiskTier.HARD_DENIED,
+                                             reason=masked, guardrail_code="policy_other")
+            self._log(validator_name, method, url, decision)
+            return decision
         tier = self.classify(method, body=body, url=url, validator_name=validator_name)
         graphql_read = (tier == ActionRiskTier.SAFE and (method or "").upper() not in _SAFE_METHODS)
 
