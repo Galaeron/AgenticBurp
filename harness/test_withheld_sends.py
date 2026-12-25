@@ -13,6 +13,7 @@ import io
 import json
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -369,6 +370,99 @@ class FillTests(unittest.TestCase):
             out = withheld_values.fill("http://t.invalid/?x=redacted", headers, body, {"Cookie": "sid=2"})
             self.assertEqual((out.url, out.headers, out.body, out.missing, out.filled),
                              ("http://t.invalid/?x=redacted", headers, body, [], []))
+
+
+    def test_a_reason_names_the_first_fields_and_counts_the_rest(self):
+        body = "&".join(f"{'n' * 200}{i}={SECRET}" for i in range(12))
+        reason = withheld_values.withheld_reason("http://t.invalid/", {}, body)
+        self.assertIn("2 more was withheld", reason)
+        self.assertLess(len(reason), 1200)
+        two = withheld_values.withheld_reason("http://t.invalid/", {}, f"a={SECRET}&b={SECRET}")
+        self.assertIn("value of body field a, body field b was withheld", two)
+
+    def test_a_line_splits_at_its_first_separator(self):
+        live = {"Cookie": "csrf_token=v 1"}
+        for body, sent in ((f"csrf_token={SECRET}", "csrf_token=v%201"), (f"  csrf_token :\t{SECRET}", "  csrf_token :\tv 1"),
+                           (f"a=1&csrf-token = {SECRET}\nx", "a=1&csrf-token = v%201\nx")):
+            self.assertEqual(withheld_values.fill("http://t.invalid/", {}, body, live).body, sent)
+        for body in (f"={SECRET}", f" : {SECRET}", SECRET, f"csrf_token{SECRET}=x"):
+            out = withheld_values.fill("http://t.invalid/", {}, body, live)
+            self.assertEqual((out.body, out.missing), (body, ["part of the body"]))
+
+
+_MB = 1_000_000
+
+
+class HostileTextTests(unittest.TestCase):
+    """About 1 MB of captured text per shape: answered in time, never with an exception."""
+    BODIES = {
+        "blanks": (" " * (_MB // 3) + "x") * 3 + SECRET,
+        "blanks before a separator": "a" + " " * _MB + "=" + SECRET,
+        "blanks after a separator": "a=" + " " * _MB + SECRET,
+        "tabs": ("\t" * (_MB // 3) + "x") * 3 + SECRET,
+        "ampersands": "&" * _MB + SECRET,
+        "escaped ampersands": "&amp;" * (_MB // 5) + SECRET,
+        "newlines": "\n" * _MB + SECRET,
+        "carriage returns": "\r" * _MB + SECRET,
+        "separators": ":=" * (_MB // 2) + SECRET,
+        "many placeholders": "&".join(f"a{i}={SECRET}" for i in range(_MB // 26)),
+        "many lines": "\n".join(f"a{i}: {SECRET}" for i in range(_MB // 26)),
+        "many placeholders in JSON": json.dumps({f"a{i}": SECRET for i in range(_MB // 30)}),
+        "nested lists": "[" * (_MB // 2) + f'"{SECRET}"' + "]" * (_MB // 2),
+        "3,000 nested lists": "[" * 3000 + f'"{SECRET}"' + "]" * 3000,
+        "nested objects": '{"a":' * (_MB // 6) + f'"{SECRET}"' + "}" * (_MB // 6),
+        "unclosed lists": "[" * _MB + SECRET,
+        "a long name": "n" * _MB + "=" + SECRET,
+        "a long name in JSON": json.dumps({"n" * _MB: SECRET}),
+        "percent signs": "%41" * (_MB // 3) + "=" + SECRET,
+    }
+    URLS = {
+        "long path": "/" + "a" * _MB + f"?t={SECRET}",
+        "many parameters": "/?" + "&".join(f"a{i}={SECRET}" for i in range(_MB // 26)),
+        "many separators": "/?" + "&" * _MB + SECRET,
+        "semicolons and equals": "/?" + ";=" * (_MB // 2) + SECRET,
+        "a long name": "/?" + "n" * _MB + "=" + SECRET,
+        "blanks": "/?" + " " * _MB + "=" + SECRET,
+    }
+
+    def _in_time(self, url, headers, body):
+        started = time.monotonic()
+        out = withheld_values.fill(url, headers, body, {"Cookie": "csrf_token=v"})
+        reason = out.reason
+        self.assertLess(time.monotonic() - started, 5.0)
+        self.assertTrue(out.missing)
+        self.assertLess(len(reason), 1200)
+        return out
+
+    def test_bodies(self):
+        for shape, body in self.BODIES.items():
+            with self.subTest(shape):
+                out = self._in_time("http://t.invalid/", {}, body)
+                if "nested" in shape:
+                    self.assertEqual((out.missing, out.body), (["part of the body"], body))
+
+    def test_urls_and_headers(self):
+        for shape, path in self.URLS.items():
+            with self.subTest(shape):
+                self._in_time("http://t.invalid" + path, {}, None)
+        self._in_time("http://t.invalid/", {f"X-H{i}": SECRET for i in range(_MB // 30)}, None)
+        self._in_time("http://t.invalid/", {"X-" + "n" * _MB: " " * _MB + SECRET}, None)
+
+    def test_the_run_transport_refuses_a_deeply_nested_body_and_sends_a_flat_one(self):
+        target = Target(self)
+
+        async def go():
+            async with _run(target, alice=LIVE) as run:
+                async def send(body):
+                    return await run.target_transport().execute(TypedRequest(
+                        "POST", target.base + "/a", headers={"Content-Type": "application/json"}, body=body),
+                        session_ref="alice", capability="replay")
+                return (await send("[" * 3000 + f'"{SECRET}"' + "]" * 3000),
+                        await send(json.dumps([{"csrf_token": SECRET}])))
+        nested, flat = asyncio.run(go())
+        self.assertEqual((nested.outcome, flat.outcome, flat.status), ("blocked", "ok", 200))
+        self.assertIn("part of the body", nested.error)
+        self.assertEqual([body for _, _, body in target.received], ['[{"csrf_token": "live-token"}]'])
 
 
 if __name__ == "__main__":

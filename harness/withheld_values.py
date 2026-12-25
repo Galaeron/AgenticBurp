@@ -25,7 +25,7 @@ from harness import security
 _ENCODED = quote(security.SECRET_VALUE_PLACEHOLDER, safe="").lower()
 _HEADER_MARK = "[REDACTED -- "      # REDACTED_PLACEHOLDER and the JWT-header form
 _URL_PAIR = re.compile(r"([;?&])([^=;?&#/\s]+)=([^;&#/?]*)")
-_LINE_PAIR = re.compile(r"\s*([^:=\r\n]+?)\s*[:=]\s*(.*)$")
+_REASON_NAMES, _NAME_CAP = 10, 80   # how many withheld fields a reason names, and how much of each
 
 
 def marked(value) -> bool:
@@ -54,7 +54,10 @@ class Filled:
         """Why the request cannot be sent; "" when it can."""
         if not self.missing:
             return ""
-        return ("the captured value of " + ", ".join(self.missing)
+        named = [n if len(n) <= _NAME_CAP else n[:_NAME_CAP] + "..." for n in self.missing[:_REASON_NAMES]]
+        if len(self.missing) > len(named):
+            named.append(f"{len(self.missing) - len(named)} more")
+        return ("the captured value of " + ", ".join(named)
                 + " was withheld and the run has no live session value for it")
 
 
@@ -106,26 +109,50 @@ def _fill_json(node, live: _Live, out: Filled):
     return node
 
 
+def _pair(part: str) -> tuple[str, str, str] | None:
+    """(name, everything up to the value, value) of one `name=value` or `name: value`,
+    split at its first `:` or `=`; None without a name. Linear in the length of `part`."""
+    at = min((i for i in (part.find(":"), part.find("=")) if i >= 0), default=-1)
+    name = part[:at].strip() if at > 0 else ""
+    if not name:
+        return None
+    value = part[at + 1:].lstrip()
+    return name, part[:len(part) - len(value)], value
+
+
 def _fill_text(body: str, live: _Live, out: Filled) -> str:
     """A form or `key: value` body, line by line and field by field."""
     lines = []
     for line in body.split("\n"):
         parts = []
         for part in line.split("&"):
-            pair = _LINE_PAIR.match(part) if marked(part) else None
             if not marked(part):
                 parts.append(part)
                 continue
-            name = unquote_plus(pair.group(1)) if pair and marked(pair.group(2)) else ""
+            pair = _pair(part)
+            name = unquote_plus(pair[0]) if pair and marked(pair[2]) else ""
             value = live.fields.get(_key(name)) if name else None
             if value is None or pair is None:
                 out.missing.append(f"body field {name}" if name else "part of the body")
                 parts.append(part)
             else:
                 out.filled.append(f"body field {name}")
-                parts.append(part[:pair.start(2)] + (quote(value, safe="") if "=" in part[:pair.start(2)] else value))
+                parts.append(pair[1] + (quote(value, safe="") if "=" in pair[1] else value))
         lines.append("&".join(parts))
     return "\n".join(lines)
+
+
+def _fill_body(body: str, live: _Live, out: Filled) -> str:
+    try:
+        parsed = json.loads(body)
+        if isinstance(parsed, (dict, list)):
+            return json.dumps(_fill_json(parsed, live, out))
+    except RecursionError:   # nested deeper than the parser goes: its fields cannot be named
+        out.missing.append("part of the body")
+        return body
+    except ValueError:
+        pass
+    return _fill_text(body, live, out)
 
 
 def withheld_reason(url: str, headers: Mapping | None = None, body=None) -> str:
@@ -151,11 +178,6 @@ def fill(url: str, headers: Mapping | None, body, live_headers: Mapping | None) 
     if marked(url):
         out.url = _fill_url(url, live, out)
     if marked(body):
-        try:
-            parsed = json.loads(body)
-        except ValueError:
-            parsed = None
-        out.body = (json.dumps(_fill_json(parsed, live, out)) if isinstance(parsed, (dict, list))
-                    else _fill_text(body, live, out))
+        out.body = _fill_body(body, live, out)
     out.missing = list(dict.fromkeys(out.missing))
     return out
