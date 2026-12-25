@@ -5,6 +5,7 @@ sanitize_for_inference); write-ups through a real cross-identity confirmation.""
 from __future__ import annotations
 
 import json
+import time
 import unittest
 
 from harness import security, test_writeups, writeups
@@ -56,6 +57,17 @@ class SentToAModelTests(unittest.TestCase):
         self.assertEqual(view.request_body.count(security.SECRET_VALUE_PLACEHOLDER), 3)
         for kept in ("bob", payload, 'name="password"', "--XbOuNd--"):
             self.assertIn(kept, view.request_body)
+        for newline in (CRLF, "\n"):                    # an empty secret stays empty, and only it
+            empty = _multipart(("password", "", ""), ("bio", payload, "")).replace(CRLF, newline)
+            self.assertEqual(security.redact_secrets_in_body(empty), empty)
+        swapped = '--b\r\nContent-Disposition: form-data; filename="t"; name=token\r\n\r\n' + SECRET + "\r\n--b--\r\n"
+        self.assertEqual(security.redact_secrets_in_body(swapped), swapped.replace(SECRET, security.SECRET_VALUE_PLACEHOLDER))
+        named = 'Content-Disposition: form-data; name="{}"\n'
+        for kept in ("--b\n" + named.format("password") + "\n--b\n" + named.format("bio") + "\nkept\n--b--\n",
+                     "--b\n" + named.format("password") + "--b\nX-Part: form-data\n\nkept\n--b--\n"):
+            self.assertEqual(security.redact_secrets_in_body(kept), kept)      # no content line; no name of its own
+        dashes = _multipart(("password", "a\n--x\n" + SECRET, ""), ("bio", payload, ""))
+        self.assertNotIn(SECRET, security.redact_secrets_in_body(dashes))
         plain = _multipart(("bio", payload, ""))
         self.assertEqual(security.redact_secrets_in_body(plain), plain)
 
@@ -76,6 +88,78 @@ class SentToAModelTests(unittest.TestCase):
         ids = {captured_principal_id(HttpExchange(url="https://x.example/", method="GET", request_headers={
             "Cookie": "a=1", "X-CSRF-Token": token})) for token in ("one", "two")}
         self.assertEqual(len(ids), 1)
+
+
+class HostileTextTests(unittest.TestCase):
+    """A target controls the text, so the time to clean it grows with its length only."""
+    SIZE, LIMIT_S = 1_000_000, 5.0      # each takes well under a second; quadratic code takes minutes
+
+    def _timed(self, function, text):
+        started = time.perf_counter()
+        result = function(text)
+        self.assertLess(time.perf_counter() - started, self.LIMIT_S)
+        return result
+
+    def _fill(self, unit, head="form-data \n"):
+        return head + unit * (self.SIZE // len(unit))
+
+    def test_multipart_shapes(self):
+        part = '--b\nContent-Disposition: form-data; name="{}"\n\nv\n'
+        texts = {
+            "dash lines": self._fill("--a\n"),
+            "dash and header lines": self._fill("--a\nB: c\n"),
+            "headers never closed": self._fill('--a\nContent-Disposition: form-data; name="password"\n'),
+            "many secret parts": self._fill(part.format("password")),
+            "many boundaries": "form-data\n" + "".join(
+                f'--{i}\nContent-Disposition: form-data; name="token"\n\n' for i in range(15_000)),
+            "many boundaries, public": "form-data\n" + "".join(
+                f'--{i}\nContent-Disposition: form-data; name="bio"\n\nx\n' for i in range(15_000)),
+            "CR only": self._fill('--a\rContent-Disposition: form-data; name="password"\r\rv\r'),
+            "many parameters": "--a\nContent-Disposition: form-data" + "; x=y" * 200_000 + "\n\nv\n--a--\n",
+            "empty parameters": "--a\nContent-Disposition: form-data" + "; " * 500_000 + "\n\nv\n--a--\n",
+            "blank parameters": "--a\nContent-Disposition: form-data;" + " " * self.SIZE + "\n\nv\n--a--\n",
+            "withheld already": self._fill(part.format("password").replace("v", security.SECRET_VALUE_PLACEHOLDER)),
+        }
+        for name, text in texts.items():
+            for function in (security.redact_secrets_in_body, security.sanitize_text):
+                with self.subTest(text=name, function=function.__name__):
+                    self._timed(function, text)
+
+    def test_a_secret_after_hostile_text_is_still_withheld(self):
+        body = self._fill("--a\n") + _multipart(("password", SECRET, ""), ("bio", "kept", ""))
+        clean = self._timed(security.redact_secrets_in_body, body)
+        self.assertNotIn(SECRET, clean)
+        self.assertIn("kept", clean)
+
+    def test_header_lines_and_names(self):
+        for text in ("a" * self.SIZE, "a-" * (self.SIZE // 2), "token" * (self.SIZE // 5) + "!",
+                     "-token" * (self.SIZE // 6) + "!", " " * self.SIZE + ":", "a" + " " * self.SIZE):
+            with self.subTest(text=text[:12]):
+                self._timed(security.is_secret_header_name, text)
+                self._timed(security._HEADER_LINE_RE.findall, text)
+        self.assertTrue(self._timed(security.is_secret_header_name, "a" * self.SIZE + "-token"))
+        for unit in ("X-CSRF-Token: v\n", "a:\n", "\n", " \n", "a"):
+            with self.subTest(unit=unit):
+                self._timed(lambda text: security._HEADER_LINE_RE.sub(security._redact_header_line, text),
+                            self._fill(unit, ""))
+
+    def test_the_other_patterns_of_this_module_family(self):
+        from harness import fast_path, issues, placeholder_values
+        from harness.store_maintenance import _event_host
+        for unit in ("http://", "https:/", "h", " "):
+            with self.subTest(pattern="url", unit=unit):
+                self._timed(lambda text: _event_host(text, {}), self._fill(unit, ""))
+        for unit in ("{", "[", "(", "<", "%a", "${", "*", "x", ".", " a"):
+            with self.subTest(pattern="placeholder", unit=unit):
+                self._timed(lambda text: placeholder_values.is_placeholder("password", text), self._fill(unit, ""))
+        for text in (" " * self.SIZE, "application/" + "a+" * (self.SIZE // 2), "application/" + "a" * self.SIZE):
+            with self.subTest(pattern="xml", text=text[:14]):
+                self._timed(fast_path._XML_TYPE_RE.match, text)
+                self._timed(fast_path._XML_BODY_RE.match, text)
+        json_secret = next(p for p, _ in issues._SECRET_PATTERNS if "null" in p.pattern)
+        for text in (self._fill('"secret":null ', ""), '"secret"' + " " * self.SIZE, '"secret":' + " " * self.SIZE):
+            with self.subTest(pattern="export", text=text[:14]):
+                self._timed(lambda t: json_secret.sub("", t), text)
 
 
 class PlaceholderTests(unittest.TestCase):

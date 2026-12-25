@@ -397,30 +397,47 @@ def _redact_kv_line(line: str) -> str:
     return f"{key}{sep}{pad}{withheld_value(key.strip(), m.group('value').strip())}"
 
 
-# One part of a multipart/form-data body: its boundary line, headers and content.
-_MULTIPART_PART_RE = re.compile(
-    r"^(?P<boundary>--[^\r\n]+)(?P<head>\r?\n(?:[^\r\n]+\r?\n)+)(?P<gap>\r?\n)"
-    r"(?P<value>.*?)(?=\r?\n(?P=boundary)|\Z)", re.MULTILINE | re.DOTALL)
 _MULTIPART_NAME_RE = re.compile(
-    r"^content-disposition:\s*form-data\b[^\r\n]*?;\s*name=(?:\"([^\"\r\n]*)\"|([^;\s]+))",
-    re.IGNORECASE | re.MULTILINE)
+    r"content-disposition:[ \t]*form-data\b[^;]*;(?:[^\r\n]*?;)??[ \t]*name=(?:\"([^\"\r\n]*)\"|([^;\s]+))",
+    re.IGNORECASE)
 
 
 def _redact_multipart(body: str) -> str:
-    """Withhold the content of every multipart/form-data part with a secret name."""
+    """Withhold the content of every multipart/form-data part with a secret name.
+
+    One forward pass over the lines, because a target controls the text: a line that starts
+    with "--" may open a part, its headers run to the first empty line, and the content of a
+    secret-named part runs to the next line that starts with the same boundary."""
     if "form-data" not in body.lower():
         return body
-
-    def part(match):
-        named = _MULTIPART_NAME_RE.search(match["head"])
-        name = (named[1] if named[1] is not None else named[2]) if named else ""
-        if not _is_secret_field_name(name) and not is_secret_header_name(name):
-            return match[0]
-        # Already withheld: what follows belongs to the text around a cut-off body.
-        if match["value"].startswith((SECRET_VALUE_PLACEHOLDER, SECRET_STAND_IN)):
-            return match[0]
-        return match["boundary"] + match["head"] + match["gap"] + withheld_value(name, match["value"])
-    return _MULTIPART_PART_RE.sub(part, body)
+    out: list[str] = []
+    copied = position = 0
+    boundary = name = ""
+    while position < len(body):
+        newline = body.find("\n", position)
+        if newline < 0:
+            break
+        line = body[position:newline].rstrip("\r")
+        position = newline + 1
+        if line.startswith("--"):
+            boundary, name = line, ""
+        elif boundary and line:
+            named = _MULTIPART_NAME_RE.match(line)
+            if named:
+                name = named[1] if named[1] is not None else named[2]
+        elif boundary:
+            if _is_secret_field_name(name) or is_secret_header_name(name):
+                # From the newline before the content, so that an empty content is found too.
+                end = body.find("\n" + boundary, newline)
+                stop = len(body) if end < 0 else max(position, end - (body[end - 1] == "\r"))
+                value = body[position:stop]
+                # Already withheld: what follows belongs to the text around a cut-off body.
+                if not value.startswith((SECRET_VALUE_PLACEHOLDER, SECRET_STAND_IN)):
+                    out += [body[copied:position], withheld_value(name, value)]
+                    copied = stop
+                    position = len(body) if end < 0 else end + 1
+            boundary = name = ""
+    return "".join(out) + body[copied:]
 
 
 def redact_secrets_in_body(body):

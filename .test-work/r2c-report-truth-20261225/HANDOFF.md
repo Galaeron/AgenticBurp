@@ -50,8 +50,8 @@ stored before it have no recorded control and read as `partly_tested`. The excha
 - Issues: two proven flaws of one class on one route are two issues. Their ids change once; see `previous_issue_id`.
 - Routing: ordinary browser headers no longer select the CORS and XML agents.
 - Write-ups: null, empty and masked secrets are no longer listed as disclosed.
-- `DELETE /engagement/{host}/evidence` also removes cases without findings, run files, recordings and cached analyses,
-  and lists what it removed and kept.
+- `DELETE /engagement/{host}/evidence` also removes cases without findings, run files and cached analyses, and lists what
+  it removed and kept. It now deletes the model-call recordings of the host's finished runs too, which it used to leave.
 - Models: more token headers and multipart passwords are withheld.
 - The store moves to schema version 6: back it up before upgrading.
 
@@ -59,8 +59,9 @@ stored before it have no recorded control and read as `partly_tested`. The excha
 Python 3.14.6 with `harness/requirements.lock`, Playwright 1.63.0, Linux, a clean worktree of `3333bff3`:
 `python -m harness.suite full` exits 1: 659 modules, 10168 tests, 10 skipped, 2 modules failed; pytest 38 passed.
 The two: `test_clean_twin_flows` (voucher, known) and `test_write_integrity_update`
-(`test_checked_put_stays_not_confirmed_through_the_caller`), which fails the same way at `44a35cec`.
-`ruff`, `mypy`, the import rules and the API contract check pass. 63 deliberate breaks, one at a time: each failed a test.
+(`test_checked_put_stays_not_confirmed_through_the_caller`), which fails the same way at `44a35cec` and is fixed on the integration branch.
+After that run the multipart redaction became one forward pass; its touched modules were run on their own.
+`ruff`, `mypy`, the import rules and the API contract check pass. 68 deliberate breaks, one at a time: each failed a test.
 
 ## Not tested
 A live target, a real model, the Burp jar, Windows.
