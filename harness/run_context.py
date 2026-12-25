@@ -82,7 +82,7 @@ from harness.run_context_send import (  # noqa: E402
     SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome,
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
-    _session_expired_message,
+    _session_expired_message, _take_send,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
