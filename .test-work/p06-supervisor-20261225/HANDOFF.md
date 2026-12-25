@@ -42,7 +42,10 @@ None. The feature sends nothing to the target. Each review is one model call: on
 - Off: one scripted run in mode auto gives the same prompts and target requests, by hash, on the base and here (nonces,
   clock and the fixture's Date header fixed).
 - 53 conditions broken one at a time: a test fails for each.
-- `python -m harness.suite full`: still running when this was written.
+- `python -m harness.suite full`, run once, at `a2d7d76` (only this file changed since): **exit 1**. 672 modules, 10,447
+  tests, 10 skipped, 2 modules failed; native, evaluation and the rest pass. `harness.test_model_key_env` fails the same
+  way on the base. `harness.test_clean_twin_access` failed in the full run, with other checks running beside it, and
+  passes alone here and on the base (once each); why it failed is not established. Details went to the verifier.
 
 ## Not tested
 A real model (whether advice helps in practice is unproven), Windows, `gradle shadowJar`, the jar in Burp.
