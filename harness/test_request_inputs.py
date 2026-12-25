@@ -142,5 +142,22 @@ class TemplateCallerTests(DispatchCase, unittest.TestCase):
         self.assertIn("GraphQL document", report.summary + report.evidence)
 
 
+class StoredWriteTests(DispatchCase, unittest.TestCase):
+    def test_no_operator_goes_into_a_nested_id_of_a_put_or_patch(self):
+        captured = {"id": 7, "city": "Rome", "owner": {"id": 5}, "lines": [{"productId": 3}]}
+        for method in ("PUT", "PATCH"):
+            for named in ({}, {"parameter_name": "owner.id", "parameter_location": "body"},
+                          {"parameter_name": "/lines/0/productId", "parameter_location": "body"}):
+                with self.subTest(method, **named):
+                    self.start(lambda *_a: (200, {"Content-Type": "application/json"}, '{"modified": 1}'))
+                    exchange = self.capture("/api/items", method, json.dumps(captured))
+                    self.dispatch(exchange, "nosql", ["nosql"],
+                                  settings={"mutating_ceiling_by_check": {"nosql": 12}}, **named)
+                    bodies = [json.loads(body) for sent, _p, body in self.app.sent if sent == method]
+                    self.assertTrue(any(isinstance(b["id"], dict) for b in bodies), "the check never ran")
+                    for body in bodies:
+                        self.assertEqual((body["owner"], body["lines"]), (captured["owner"], captured["lines"]))
+
+
 if __name__ == "__main__":
     unittest.main()
