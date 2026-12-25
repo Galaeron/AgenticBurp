@@ -4977,6 +4977,12 @@
             "title": "Marker",
             "type": "string"
           },
+          "not_run": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Not Run",
+            "type": "string"
+          },
           "probe_received": {
             "default": false,
             "title": "Probe Received",

@@ -773,6 +773,12 @@ class ObservationRouteTests(unittest.TestCase):
         body = self._cache("cache-6", probe_received=False, followup_reflected=True).json()
         self.assertEqual(body["status"], "supported")
 
+    def test_a_header_that_was_not_sent_is_reported_as_not_run(self):
+        body = self._cache("cache-8", probe_received=False, followup_received=False,
+                           not_run="the query is not part of the cache key").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("inconclusive", False))
+        self.assertIn("not run: the query is not part of the cache key", body["summary"])
+
     def test_no_marker_is_inconclusive(self):
         reply = self._run("cache-3", self.CACHE, "Web Cache Poisoning", web_cache_poisoning={"marker": ""})
         self.assertEqual(reply.json()["status"], "inconclusive")

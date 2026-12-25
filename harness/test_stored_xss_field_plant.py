@@ -1,9 +1,9 @@
 """A stored-XSS plant the server rejects is retried field by field.
 
-The leg wrote its payload into EVERY string field of the captured write. A write
-that also carries a checked string (a CAPTCHA answer, a token) was then refused,
-nothing was stored, and the leg still reported "not reflected": a negative for a
-write that never landed.
+The leg writes its payload into one harmless text field at a time, never into a
+checked string (a CAPTCHA answer, a token) or a credential, identity or contact
+field: filling every string field overwrote those. A write the server refuses stored
+nothing, so it is never a negative.
 
 The fixture is a generic loopback app. `POST /notes` takes JSON
 `{"captcha": <answer>, "text": <note>, "rating": <n>}` and stores the note only
@@ -13,11 +13,11 @@ A recording driver stands in for the browser: it fetches the page and "runs" a
 payload by logging the product its alert() computes.
 
 Covered here:
-  - the all-fields plant is refused; the text field alone is accepted, its other
-    fields at their captured values; the stored payload runs (confirmed);
+  - the text field alone is planted, the other fields at their captured values; the
+    stored payload runs (confirmed);
   - the accepted field carries the later payload shapes (no new field retries);
   - control: every plant refused is inconclusive, never a negative;
-  - control: a write that takes the all-fields plant tries no single field;
+  - control: a write that would take any field still gets one field only;
   - the field order: free text first, checked names (captcha, token, id) last.
 """
 import asyncio
@@ -121,14 +121,13 @@ class FieldPlantTest(unittest.TestCase):
                 return await v.validate(_finding(), _write(self.base, path))
         return asyncio.run(run())
 
-    def test_a_refused_all_fields_plant_lands_in_the_text_field_alone_and_runs(self):
+    def test_the_plant_lands_in_the_text_field_alone_and_runs(self):
         r = self._validate("/notes")
         self.assertTrue(r.confirmed, (r.status, r.summary, r.evidence))
-        first, second = _Handler.writes[0][1], _Handler.writes[1][1]
-        self.assertNotEqual(first["captcha"], _ANSWER)          # every string field planted
-        self.assertEqual(second["captcha"], _ANSWER)            # then the text field alone
-        self.assertIn("alert(", second["text"])
-        self.assertEqual(second["rating"], 3)
+        first = _Handler.writes[0][1]
+        self.assertTrue(all(d["captcha"] == _ANSWER for _p, d in _Handler.writes))
+        self.assertIn("alert(", first["text"])
+        self.assertEqual(first["rating"], 3)
 
     def test_the_accepted_field_carries_the_later_payload_shapes(self):
         self.driver.visit = _never_runs(self.driver)            # keep every shape going
@@ -136,7 +135,7 @@ class FieldPlantTest(unittest.TestCase):
         self.assertFalse(r.confirmed)
         self.assertEqual(r.status, "inconclusive")              # an unescaped render is a candidate
         accepted = [d for p, d in _Handler.writes if d.get("captcha") == _ANSWER]
-        self.assertEqual(len(_Handler.writes), 4, _Handler.writes)  # 1 refused + 3 shapes
+        self.assertEqual(len(_Handler.writes), 3, _Handler.writes)  # 3 shapes, none refused
         self.assertEqual(len(accepted), 3)
 
     def test_control_every_plant_refused_is_inconclusive_not_a_negative(self):
@@ -145,11 +144,11 @@ class FieldPlantTest(unittest.TestCase):
         self.assertIn("rejected every plant", r.summary)
         self.assertEqual(_Handler.notes, [])
 
-    def test_control_a_write_that_takes_every_field_tries_no_single_field(self):
+    def test_control_a_write_that_would_take_any_field_gets_the_text_field_only(self):
         self.driver.visit = _never_runs(self.driver)
         self._validate("/open")
         self.assertEqual(len(_Handler.writes), 3)               # one plant per payload shape
-        self.assertTrue(all(d["captcha"] != _ANSWER for _p, d in _Handler.writes))
+        self.assertTrue(all(d["captcha"] == _ANSWER for _p, d in _Handler.writes))
 
 
 def _never_runs(driver):

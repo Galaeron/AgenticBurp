@@ -61,6 +61,8 @@ class _Api(BaseHTTPRequestHandler):
                 rows = [r for r in _ROWS if r["city"] != city["$ne"]]
             elif isinstance(city, dict) and "$eq" in city:
                 rows = [r for r in _ROWS if r["city"] == city["$eq"]]
+            elif isinstance(city, dict) and "$in" in city:
+                rows = [r for r in _ROWS if r["city"] in city["$in"]]
             else:
                 rows = [r for r in _ROWS if r["city"] == city]
             return self._reply(200, {"data": rows})
@@ -142,11 +144,16 @@ class NosqlOwnRequestCallerTests(unittest.TestCase):
         # Every send is the finding's own method and path, never a GET elsewhere.
         self.assertTrue(sent)
         self.assertEqual({(m, p) for m, p, _ in sent}, {("POST", "/api/items/search")})
-        self.assertIn({"$ne": json.loads(sent[0][2])["city"]["$ne"]}, [json.loads(b)["city"] for _, _, b in sent])
+        # A write carries only values that match no more than the captured one.
+        cities = [json.loads(b)["city"] for _, _, b in sent]
+        self.assertIn({"$in": ["Springfield"]}, cities)
+        self.assertTrue(all(c == "Springfield" or list(c.values()) == [["Springfield"]] for c in cities), cities)
+        self.assertFalse([b for _, _, b in sent if "$ne" in b])
         self.assertTrue(all(json.loads(b)["note"] == "x" for _, _, b in sent))
 
     def test_put_finding_keeps_its_method(self):
-        v, _, sent = self.run_caller("PUT", "/api/items/search/1")
+        # `city` is not id-like, so a PUT may store it: probed only because the finding names it.
+        v, _, sent = self.run_caller("PUT", "/api/items/search/1", name="city")
         self.assertEqual(v.status, "confirmed", v.summary)
         self.assertEqual({m for m, _, _ in sent}, {"PUT"})
 

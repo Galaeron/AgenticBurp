@@ -454,13 +454,17 @@ final class ValidationExecutorSoundnessTest {
     @Test
     @DisplayName("Item 12: the cache-poisoning arm posts both reflections and the follow-up's cache headers")
     void cachePoisoningArmPostsWhatItObserved() throws Exception {
+        // The header is sent only where the cache keys on the query; this one never stores its answer.
+        java.util.Set<String> stored = new java.util.HashSet<>();
         Run run = execute("web_cache_poisoning_detection", request("GET", "/home", "", Map.of()),
                 Reply.of(200, "<html></html>"),
                 r -> headerOf(r, "X-Forwarded-Host") != null
                         ? Reply.of(200, "<a href=\"https://harness-cache-probe.example/\">")
-                        : new Reply(200, "<html>clean</html>", headers("X-Cache", "MISS", "Age", "0")));
+                        : new Reply(200, "<html>clean</html>", stored.add(r.path())
+                                ? headers("X-Cache", "MISS", "Age", "0") : headers("X-Cache", "HIT", "Age", "1")));
         assertNull(run.submission(), "no Java verdict is submitted");
-        assertEquals(2, run.sent().size(), describe(run));
+        assertEquals(7, run.sent().size(), describe(run));
+        assertEquals("", run.observation().web_cache_poisoning.not_run);
         var o = run.observation().web_cache_poisoning;
         assertEquals("harness-cache-probe.example", o.marker);
         assertTrue(o.probe_reflected);
@@ -476,15 +480,73 @@ final class ValidationExecutorSoundnessTest {
     void cachePoisoningArmPostsAnUnansweredFollowUp() throws Exception {
         Run run = execute("web_cache_poisoning_detection", request("GET", "/home", "", Map.of()),
                 Reply.of(200, "<html></html>"),
-                r -> headerOf(r, "X-Forwarded-Host") != null ? Reply.of(200, "harness-cache-probe.example") : null);
+                new Function<HttpRequest, Reply>() {
+                    private String probed;
+                    @Override public Reply apply(HttpRequest r) {
+                        if (headerOf(r, "X-Forwarded-Host") != null) {
+                            probed = r.path();
+                            return Reply.of(200, "harness-cache-probe.example");
+                        }
+                        return r.path().equals(probed) ? null
+                                : new Reply(200, "page", headers("Cache-Control", "private, no-store"));
+                    }
+                });
         assertNull(run.submission(), "no Java verdict (\"inconclusive\" used to be posted)");
-        assertEquals(2, run.sent().size(), describe(run));
+        assertEquals(3, run.sent().size(), describe(run));
         var o = run.observation().web_cache_poisoning;
         assertTrue(o.probe_received);
         assertTrue(o.probe_reflected);
         assertFalse(o.followup_received);
         assertFalse(o.followup_reflected);
         assertNull(o.followup_cache_status);
+    }
+
+    /** A shared cache in front of a page whose script host follows X-Forwarded-Host. */
+    private static Function<HttpRequest, Reply> sharedCache(Map<String, String> cache, boolean keyedOnQuery) {
+        return r -> {
+            String key = keyedOnQuery ? r.path() : r.path().split("\\?")[0];
+            String held = cache.get(key);
+            if (held != null) return new Reply(200, held, headers("X-Cache", "HIT"));
+            String host = headerOf(r, "X-Forwarded-Host");
+            cache.put(key, "<script src=//" + (host == null ? "site.test" : host) + "/a.js></script>");
+            return new Reply(200, cache.get(key), headers("X-Cache", "MISS"));
+        };
+    }
+
+    @Test
+    @DisplayName("The cache-poisoning arm alters only a cache entry of its own, and still sees the header persist")
+    void cachePoisoningArmTouchesOnlyItsOwnEntry() throws Exception {
+        Map<String, String> cache = new java.util.HashMap<>();
+        Run run = execute("web_cache_poisoning_detection", request("GET", "/home?lang=en", "", Map.of()),
+                Reply.of(200, "<html></html>"), sharedCache(cache, true));
+        var o = run.observation().web_cache_poisoning;
+        assertTrue(o.probe_reflected);
+        assertTrue(o.followup_reflected, "the poisoned entry is served without the header");
+        assertEquals("HIT", o.followup_cache_status);
+        assertEquals("", o.not_run);
+        assertTrue(run.sent().stream().allMatch(r -> r.path().startsWith("/home?lang=en&cachebuster=")), describe(run));
+        List<HttpRequest> altered = run.sent().stream().filter(r -> headerOf(r, "X-Forwarded-Host") != null).toList();
+        assertEquals(1, altered.size());
+        assertEquals(altered.get(0).path(), run.sent().get(run.sent().size() - 1).path(), "follow-up reads that entry");
+        assertEquals(1, cache.values().stream().filter(v -> v.contains("harness-cache-probe.example")).count());
+    }
+
+    @Test
+    @DisplayName("The cache-poisoning arm sends no header where our entry cannot be told from a visitor's")
+    void cachePoisoningArmStopsWhenTheEntryIsShared() throws Exception {
+        List<Function<HttpRequest, Reply>> sites = List.of(
+                sharedCache(new java.util.HashMap<>(), false),
+                r -> new Reply(200, "page", headers("Cache-Control", "public, max-age=60")),
+                r -> new Reply(200, "page", headers("X-Served-By", "cache-1")),
+                r -> null);
+        for (var site : sites) {
+            Run run = execute("web_cache_poisoning_detection", request("GET", "/home", "", Map.of()),
+                    Reply.of(200, "<html></html>"), site);
+            assertTrue(run.sent().stream().allMatch(r -> headerOf(r, "X-Forwarded-Host") == null), describe(run));
+            var o = run.observation().web_cache_poisoning;
+            assertFalse(o.not_run.isEmpty());
+            assertFalse(o.probe_received);
+        }
     }
 
     @Test

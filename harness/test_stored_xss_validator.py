@@ -112,7 +112,7 @@ class PlantMappingTests(unittest.TestCase):
     """The form-plant body mapping is the correctness core of the CSRF-bound
     stored-XSS fix: overwriting EVERY field (the naive plant) clobbers the csrf
     token / id / email and the write is rejected, storing nothing. The payload
-    must land only in free-text sinks while structural/typed fields stay valid."""
+    must land in one free-text field while structural/typed fields stay valid."""
 
     def _form(self):
         from harness.feature_workflow import FormField, FormAction
@@ -133,7 +133,7 @@ class PlantMappingTests(unittest.TestCase):
         self.assertEqual(d["csrf"], ["FRESH-TOKEN"])   # token kept -> write accepted
         self.assertEqual(d["postId"], ["1"])           # id kept
         self.assertEqual(d["comment"], [payload])      # payload in the text sink
-        self.assertEqual(d["name"], [payload])         # and the other text field
+        self.assertNotIn(payload, d["name"])           # and in no other field
         self.assertIn("@", d["email"][0])              # email stays valid
         self.assertTrue(d["website"][0].startswith("http"))  # url field stays valid
 
