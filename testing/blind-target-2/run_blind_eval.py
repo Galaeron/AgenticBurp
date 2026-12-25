@@ -278,6 +278,9 @@ def model_failure_reasons(outcomes) -> list[str]:
             errors = [e for o in group for e in (flag(o, "agent_errors") or [])]
             first = f" (first error: {str(errors[0])[:200]})" if errors else ""
             reasons.append(f"{len(group)} exchange(s) {what}{first}")
+    calls = [flag(o, "model_calls") for o in outcomes]
+    if calls and None not in calls and sum(calls) == 0:
+        reasons.append("no model call was made in the whole run")
     return reasons
 
 
@@ -318,6 +321,9 @@ async def run_exchanges(
                 tokens_spent=None, error=None, degraded=bool(r.degraded),
                 partial_inference=bool(r.partial_inference), agent_errors=list(r.agent_errors),
             )
+            if r.effort_budget_warning and not r.agent_reports:
+                # Stopped by the effort budget before any agent ran; no other flag says so.
+                outcome.agent_errors.append(r.summary)
         except Exception as exc:
             el = time.monotonic() - t0
             outcome = ExchangeOutcome(

@@ -7,7 +7,8 @@ no live target; every test runs on scripted models and 127.0.0.1.
 1. **No model, no certificate.** `run_blind_eval.py` carries `degraded`, `partial_inference` and `agent_errors` per
    exchange. One such exchange makes the run not eligible, with the reason and the first error, in the driver's
    scorecard and in `strict_benchmark.py` (which now exits with 2). Its numbers stay visible on the run and enter
-   no mean. `test-target/detection_fixture.py` cached a failed agent's empty answer as "no findings"; it now refuses
+   no mean. An exchange the effort budget stopped (no flag says so) and a run without one model call count the
+   same way. `test-target/detection_fixture.py` cached a failed agent's empty answer as "no findings"; it now refuses
    and never caches it, runs an old entry with an error again, and `score.py` gives no score (exit 2).
 2. **Every false finding counts.** On a negative page every finding is a false positive, unknown class texts included
    (row `unmapped`, count `n_unmapped`). On a positive page a finding the 13 label names cannot express is counted
@@ -52,12 +53,13 @@ made the candidate "better".
 The benchmark sends no target traffic. New: one GET of the model server's own model list per run.
 
 ## Breaks tried
-37 conditions broken one at a time: 36 made a test fail. The other (a set instead of a dict for `predictions` in
+39 conditions broken one at a time: 38 made a test fail. The other (a set instead of a dict for `predictions` in
 `eval_adapter.attribute_findings`) changes no output. One test first passed for the wrong reason (changed digest) and
 was rewritten.
 
 ## Item 8: the deletion list
-Last commit of the branch, on its own. Tracked files only.
+A commit of its own, `a2753c6`: reverting it leaves everything else as it is (one small fix with its test came
+after it). Tracked files only.
 
 | Deleted | Lines | Replaced by | Imported by |
 |---|---|---|---|

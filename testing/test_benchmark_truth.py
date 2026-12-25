@@ -98,11 +98,12 @@ def _write_inputs(folder: Path, n: int) -> tuple[Path, Path]:
 
 
 class ModelHealthTests(unittest.TestCase):
-    def run_benchmark(self, model: FakeModel, *, n: int = 3) -> dict:
+    def run_benchmark(self, model: FakeModel, *, n: int = 3, **sections) -> dict:
         fresh_ollama_breaker(self)
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         corpus, manifest = _write_inputs(Path(folder.name), n)
+        config = config_model.deep_merge(_config(), sections)
 
         def factory(config):
             from harness.orchestrator import Orchestrator
@@ -111,7 +112,7 @@ class ModelHealthTests(unittest.TestCase):
             return orch
         with mock.patch.object(rbe, "default_orchestrator_factory", factory):
             return strict_benchmark.run_corpus_strict(
-                corpus, manifest, config=_config(), n_runs=1, workdir=Path(folder.name) / "work",
+                corpus, manifest, config=config, n_runs=1, workdir=Path(folder.name) / "work",
                 git_revision="deadbeef", force_agents=_AGENTS)
 
     def assert_not_eligible(self, result: dict, reason: str) -> dict:
@@ -161,6 +162,14 @@ class ModelHealthTests(unittest.TestCase):
             self.run_benchmark(FakeModel([], default="This page looks fine to me.")),
             r"3 exchange\(s\) degraded.*first error: ")
 
+    def test_a_run_the_effort_budget_stopped(self):
+        # Two exchanges are answered in full and spend it; the third is not analysed, and
+        # no health flag of its response says so.
+        model = FakeModel([], default=_IDOR, prompt_tokens=1900, completion_tokens=100)
+        result = self.run_benchmark(model, effort_budget={"mode": "hard", "total_tokens": 8000})
+        self.assertEqual(model.calls, 4)
+        self.assert_not_eligible(result, r"1 exchange\(s\) agent errors .*Not analyzed: effort budget")
+
     def test_a_server_that_lists_no_digest_is_unknown(self):
         result = self.run_benchmark(FakeModel([], default=_IDOR), n=1)
         self.assertTrue(result["all_runs_eligible"])
@@ -180,6 +189,14 @@ class ReasonTests(unittest.TestCase):
                     [self.outcome(), self.outcome(**flags)], [{"fingerprint": "f"}], n_expected=2)
                 self.assertFalse(health["eligible"])
                 self.assertTrue(health["reasons"])
+
+    def test_a_run_without_one_model_call_is_not_eligible(self):
+        def health(*calls):
+            return strict_benchmark.assess_run_health(
+                [self.outcome(model_calls=c) for c in calls], [{"fingerprint": "f"}], n_expected=len(calls))
+        self.assertEqual(health(0, 0)["reasons"], ["no model call was made in the whole run"])
+        self.assertFalse(health(0, 0)["eligible"])
+        self.assertTrue(health(2, 0)["eligible"])      # the second came from the run's own cache
 
     def test_the_scorecard_of_the_driver_carries_the_same_verdict(self):
         def card(outcomes):
