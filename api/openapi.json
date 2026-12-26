@@ -1910,6 +1910,129 @@
         "title": "IdentityInfo",
         "type": "object"
       },
+      "ImportedCredential": {
+        "additionalProperties": true,
+        "description": "One credential of an identity: its kind and a keyed mark, never its value.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mark": {
+            "title": "Mark",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "mark"
+        ],
+        "title": "ImportedCredential",
+        "type": "object"
+      },
+      "ImportedIdentity": {
+        "additionalProperties": true,
+        "description": "One login of a recording, as the preview of POST /ui/api/session-import shows it.",
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedCredential"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "credentials",
+          "requests",
+          "expired",
+          "session",
+          "kept",
+          "name"
+        ],
+        "title": "ImportedIdentity",
+        "type": "object"
+      },
+      "ImportedReason": {
+        "additionalProperties": true,
+        "description": "Requests left out for one reason (session_import.REASONS).",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text",
+          "requests"
+        ],
+        "title": "ImportedReason",
+        "type": "object"
+      },
+      "ImportedRoute": {
+        "additionalProperties": true,
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "route"
+        ],
+        "title": "ImportedRoute",
+        "type": "object"
+      },
       "InfoDisclosureObservation": {
         "description": "info_disclosure_scan: the captured response. Headers with one name are\njoined by a newline, as in HttpExchange.",
         "properties": {
@@ -3970,6 +4093,174 @@
           "headers"
         ],
         "title": "SessionHeadersRequest",
+        "type": "object"
+      },
+      "SessionImportPreview": {
+        "additionalProperties": true,
+        "description": "What a run would take from a recording. Holds no credential value.",
+        "properties": {
+          "anonymous_requests": {
+            "title": "Anonymous Requests",
+            "type": "integer"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedIdentity"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedReason"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "missing_variables": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Missing Variables",
+            "type": "object"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "other_origins": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Other Origins",
+            "type": "object"
+          },
+          "out_of_scope_hosts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Out Of Scope Hosts",
+            "type": "object"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedRoute"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "routes_not_taken": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedRoute"
+            },
+            "title": "Routes Not Taken",
+            "type": "array"
+          },
+          "scripts": {
+            "title": "Scripts",
+            "type": "integer"
+          },
+          "taken": {
+            "title": "Taken",
+            "type": "integer"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "without_answer": {
+            "title": "Without Answer",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target",
+          "formats",
+          "entries",
+          "taken",
+          "requests",
+          "without_answer",
+          "left_out",
+          "routes_not_taken",
+          "out_of_scope_hosts",
+          "other_origins",
+          "missing_variables",
+          "scripts",
+          "anonymous_requests",
+          "identities",
+          "notes"
+        ],
+        "title": "SessionImportPreview",
+        "type": "object"
+      },
+      "SessionImportReply": {
+        "additionalProperties": true,
+        "description": "POST /ui/api/session-import.",
+        "properties": {
+          "preview": {
+            "$ref": "#/components/schemas/SessionImportPreview"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionImportRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "preview"
+        ],
+        "title": "SessionImportReply",
+        "type": "object"
+      },
+      "SessionImportRun": {
+        "additionalProperties": true,
+        "description": "The fields of POST /engagement/{host}/investigate the recording fills. Holds credentials.",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "seed_exchanges": {
+            "items": {
+              "$ref": "#/components/schemas/HttpExchange"
+            },
+            "title": "Seed Exchanges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_url",
+          "roles",
+          "seed_exchanges"
+        ],
+        "title": "SessionImportRun",
         "type": "object"
       },
       "SessionInfo": {
@@ -10040,6 +10331,135 @@
           }
         },
         "summary": "Ui Run Reports"
+      }
+    },
+    "/ui/api/session-import": {
+      "post": {
+        "description": "Read a recorded session and say what a run would take from it.",
+        "operationId": "session_import_preview_ui_api_session_import_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Recordings (the text of each file: HAR, Postman collection v2, Burp XML) for a run on `target`.",
+                "properties": {
+                  "check_sessions": {
+                    "default": false,
+                    "title": "Check Sessions",
+                    "type": "boolean"
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Environment"
+                  },
+                  "files": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 10,
+                    "minItems": 1,
+                    "title": "Files",
+                    "type": "array"
+                  },
+                  "identities": {
+                    "additionalProperties": {
+                      "description": "What the operator says about one identity of the recording.",
+                      "properties": {
+                        "drop": {
+                          "default": false,
+                          "title": "Drop",
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "default": "",
+                          "maxLength": 64,
+                          "title": "Name",
+                          "type": "string"
+                        },
+                        "role": {
+                          "default": "user",
+                          "maxLength": 64,
+                          "title": "Role",
+                          "type": "string"
+                        }
+                      },
+                      "title": "IdentityChoice",
+                      "type": "object"
+                    },
+                    "maxProperties": 20000,
+                    "title": "Identities",
+                    "type": "object"
+                  },
+                  "include_run": {
+                    "default": false,
+                    "title": "Include Run",
+                    "type": "boolean"
+                  },
+                  "target": {
+                    "maxLength": 4096,
+                    "title": "Target",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target",
+                  "files"
+                ],
+                "title": "SessionImportRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionImportReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Session Import Preview"
       }
     },
     "/unsafe-agent/runs": {

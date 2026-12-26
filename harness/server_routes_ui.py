@@ -84,7 +84,7 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # Served path -> (file in UI_DIR, media type). server_app._PUBLIC_READS lists these paths.
 # The scripts load in this order (index.html): app.js defines the shared helpers, each
 # view file adds its tab, boot.js starts the page.
-UI_SCRIPTS = ("app.js", "refresh.js", "runs.js", "run_reports.js", "start.js", "agents.js", "settings.js", "tools.js",
+UI_SCRIPTS = ("app.js", "refresh.js", "runs.js", "run_reports.js", "start_import.js", "start.js", "agents.js", "settings.js", "tools.js",
               "unsafe_limits.js", "unsafe_agent.js", "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),

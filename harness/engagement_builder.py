@@ -42,6 +42,9 @@ from harness.role_crawl import RoleSession
 
 log = logging.getLogger("harness.engagement_builder")
 
+# How many supplied captures one run reads (session_import chooses within it).
+MAX_SEED_CAPTURES = 200
+
 
 def _host_of(base_url: str) -> str:
     return urlsplit(base_url).netloc or base_url
@@ -447,6 +450,8 @@ def _fuse_seeds(state, result, seeds: list[tuple], session_refs) -> None:
                 session_ref=session_refs[index] if session_refs is not None else None,
                 observed_at=ex.captured_at, source="seed_capture")
             principal_id = role_crawl._matrix_principal_id(owner)
+            if ex.response_status is None and ep.access_by_principal.get(principal_id, {}).get("status") is not None:
+                continue    # no recorded answer: what the principal was answered elsewhere stands
             ep.record_principal_observation(principal_id, **observation)
             access.record(principal_id, **observation)
         state.record_template(ex.url, ex.method, ex)
@@ -504,7 +509,7 @@ async def build_engagement(
     # browser crawl's views, links and per-view calls, the HTML and scripts the
     # crawler fetched, and HTML or script captures supplied as seeds.
     client_routes = ClientRouteMap()
-    supplied = list(seed_exchanges or [])[:200]
+    supplied = list(seed_exchanges or [])[:MAX_SEED_CAPTURES]
     harvests: list = []
     capture_config = _typed_capture_config(driver_capture_config)
     seed_errors, spa_views = await _browser_captures(
@@ -512,8 +517,8 @@ async def build_engagement(
         per_principal=per_principal, extra_views=extra_views, harvests=harvests)
     scope = ScopePolicy(allowed_hosts=allowed_hosts or [])
     seeds = _bind_seeds(supplied, roles, base_url, scope, seed_errors)
-    if len(seed_exchanges or []) > 200:
-        seed_errors.append("supplied captures truncated to 200")
+    if len(seed_exchanges or []) > MAX_SEED_CAPTURES:
+        seed_errors.append(f"supplied captures truncated to {MAX_SEED_CAPTURES}")
     result = await role_crawl.crawl_roles(
         base_url, roles, allowed_hosts=allowed_hosts, max_pages=crawl_max_pages,
         max_endpoints=max_endpoints, id_fill=id_fill, active_discovery=active_discovery,
