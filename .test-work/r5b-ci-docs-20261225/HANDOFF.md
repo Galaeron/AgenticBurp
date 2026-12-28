@@ -53,5 +53,16 @@ three `CommandEndTests`. If the Windows runner lacks node, curl or git, the firs
 - Python 3.12 is the oldest supported version; `pip install -e ".[dev]"` is used with `-c harness/requirements.lock`.
 - CI: a failed unit test no longer hides the other results; an unexpected skip fails; every job has a time limit; the scored tier runs only when started by hand.
 
-## Verification
-The full suite was still running when this was pushed; its result follows in the next commit.
+## Verification (Linux, Python 3.14.6, harness/requirements.lock, Playwright 1.63.0)
+- First `python -m harness.suite full --strict-skips`, clean worktree at `c00f96e`: exit 1. One of 682 modules failed:
+  `test_browser_interception_gate`, because the new Chromium check started a browser itself. The guard is unchanged;
+  the check now goes through `PlaywrightDriver`.
+- Second run at `df1ca33`: 682 modules, 10,585 tests, 10 skipped, none failed; native 38; evaluation 445 and 60; coverage
+  gate passed; no skip complaint. **Exit 1**, for one reason: the evaluation tier created `harness/harness_state.db`
+  (`test_benchmark_truth`). The base commit does the same; `9ffee9ea` on `claude/tender-darwin-8xspa9` fixes it.
+- Smoke with `--strict-skips` exit 0 (on the commit before the Chromium fix); precondition test 74 OK.
+- ruff, mypy, import rules, settings stub, error policy, history references: clean.
+- 48 deliberate breaks, one at a time: 46 made a test fail. One survived because the model client already removes a login
+  from its address, so the extra removal in `start_lines.py` was dropped. One was a mistake that changed nothing; its
+  corrected form is among the 46.
+- Not run: Windows, a workflow run on GitHub, the scored job, a real model server.
