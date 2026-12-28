@@ -138,6 +138,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
+| public_backend_exposure | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |

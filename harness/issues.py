@@ -560,6 +560,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "business_flow": ("business_logic",),
     "workflow_misuse": ("workflow_circumvention",),
     "optimistic_lock": ("lost_update",),
+    "public_backends": ("public_backend_exposure", "idor", "info_disclosure"),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
     "race_condition_validator": ("race_condition", "toctou"),
     "uniqueness_race": ("race_condition",),

@@ -219,6 +219,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "header_identity_trust",
         # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
         "workflow_circumvention",
+        # A hosted back end read as a visitor (public_backends): a standalone class, no rule yet.
+        "public_backend_exposure",
         # One-time credential reuse (one_time_credential): standalone classes, no rule yet.
         "otp_reuse", "refresh_token_reuse",
         # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.

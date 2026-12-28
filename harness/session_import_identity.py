@@ -12,8 +12,6 @@ useless to look a value up, and different in every process.
 """
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -29,6 +27,7 @@ from urllib.parse import parse_qsl, urlsplit
 from harness.engagement_builder import _SESSION_LIKE_COOKIE
 from harness.models import HttpExchange
 from harness.security import is_identity_credential_header, is_session_id_param
+from harness.token_text import cookie_pairs, jwt_claims
 
 Slot = tuple[str, str]              # ("cookie", name) or ("header", lower-case name)
 Atom = tuple[Slot, str]             # a slot with one value
@@ -123,19 +122,6 @@ def kind_of(slot: Slot, value: str) -> str:
 
 # --- credentials ----------------------------------------------------------------
 
-def jwt_claims(value: str) -> dict | None:
-    """The claims of a JWT, read without checking its signature; None for anything else."""
-    token = value.partition(" ")[2].strip() if value[:7].lower() == "bearer " else value
-    parts = token.split(".")
-    if len(parts) != 3 or not token.startswith("eyJ") or len(token) > 16_384:
-        return None
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except (binascii.Error, ValueError, RecursionError):
-        return None
-    return claims if isinstance(claims, dict) else None
-
-
 def _user_of(value: str) -> str | None:
     """What a JWT says about its login, its times and serial number left out; None when it is
     no JWT or names no user."""
@@ -144,15 +130,6 @@ def _user_of(value: str) -> str | None:
     if not set(kept) - _GENERAL_CLAIMS:
         return None
     return json.dumps(kept, sort_keys=True)
-
-
-def cookie_pairs(header: str) -> list[tuple[str, str]]:
-    found = []
-    for part in header.split(";"):
-        name, sep, value = part.strip().partition("=")
-        if sep and name.strip():
-            found.append((name.strip(), value.strip()))
-    return found
 
 
 def _session_cookie(name: str, login_cookies: frozenset[str]) -> bool:

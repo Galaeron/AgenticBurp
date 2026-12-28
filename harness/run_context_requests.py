@@ -3,7 +3,7 @@ split from run_context.py. Import these names from harness.run_context. This mod
 never imports that facade at import time.
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Callable, cast
 
 
 import contextlib
@@ -49,6 +49,10 @@ class TypedRequest:
     # `random_name` marks the random name such an answer is compared with.
     host_name: str = ""
     random_name: bool = False
+    # The answer may hold the data of people who are no part of the test (a database asked as
+    # nobody). `answer_note(status, body)` is then the only thing kept of it: evidence stores
+    # that text, no observer of the run is shown the body, nothing is resent.
+    answer_note: "Callable[[int, str], str] | None" = field(default=None, compare=False, repr=False)
 
 
 @dataclass

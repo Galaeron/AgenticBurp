@@ -411,7 +411,9 @@ class TargetTransport:
         kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
                   max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
                   allow_framing_headers=allow_framing_headers)
-        if request.wait_seconds is not None:    # a proof by delay judges each answer: never resent
+        # A proof by delay judges each answer, and one that may hold other people's data is
+        # asked for once: neither is resent.
+        if request.wait_seconds is not None or request.answer_note is not None:
             outcome = await self._execute(request, **kw)
             self.observe(request, outcome, capability=capability, case_ref=case_ref)
             return outcome

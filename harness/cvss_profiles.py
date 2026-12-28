@@ -139,6 +139,9 @@ PROFILES: dict[str, Profile] = {
     # the operator's end state (or counter) read back. One object's state, so I:L by
     # default proof; I:H only as the "if confirmed" default (money or approval flows).
     "workflow_circumvention": _p("L", "H", "N", _NLN, pr="L"),
+    # public_backends: a visitor reads one test identity's private row or file (C:L proven);
+    # C:H is the "if confirmed" default, since a missing rule opens every row alike.
+    "public_backend_exposure": _p("H", "N", "N", _LNN, pr="N"),
     # optimistic_lock: a stale-version write accepted on one object the run identity may
     # write (PR:L). One object's state is overwritten (I:L, also the class default); AC:H
     # because a lost update needs another writer's edit to interleave with the attacker's.

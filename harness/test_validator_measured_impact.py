@@ -92,6 +92,8 @@ NOT_MEASURED = {
     "saml_signature_validator": _FIRST_HIT,
     "uniqueness_race_validator": _ONE_PROBE,
     "workflow_misuse_validator": "it judges each declared variant on its own; unlike variants are not a counted set",
+    "public_backend_cross": "cross_identity counts for it",
+    "public_backend_validator": "one row a table is asked for, so there is no set to count",
     "recon_validator": "its counts are items discovered, with no set they were drawn from",
     "reset_token_validator": _NEVER,
     "security_headers_validator": _CHECKS,

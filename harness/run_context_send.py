@@ -109,6 +109,7 @@ class SendCall:
     allow_framing_headers: bool = False
     cleanup: bool = False       # the request restores what an earlier one changed
     host_name: str = ""         # the Host header sent instead of the URL's (host_name_refusal)
+    answer_note: Any = None     # what is kept of an answer with other people's data (TypedRequest)
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -174,7 +175,8 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     allow_cancelled_cleanup=allow_cancelled_cleanup,
                     allow_framing_headers=allow_framing_headers,
                     cleanup=bool(getattr(request, "restore_ref", "")),
-                    host_name=getattr(request, "host_name", ""))
+                    host_name=getattr(request, "host_name", ""),
+                    answer_note=getattr(request, "answer_note", None))
     url = request.url
     if call.host_name:
         why = host_name_refusal(ctx, request, session_ref)
@@ -435,6 +437,8 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
     if call.host_name:      # the rest describes the URL's own site
         global_throttle.observe_response(ScopePolicy.origin_of(url), resp.status_code, dict(resp.headers))
         return
+    if call.answer_note is not None:    # nobody else may read the body
+        return
     if (capability != _HEALTH_CAPABILITY and capability not in _SEARCH_CAPABILITIES
             and ctx.server_errors is not None):
         # Passive: a 5xx body is scanned for the follow-up; never raises.
@@ -470,10 +474,26 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
             pass
 
 
+_NOTED_HEADERS = frozenset({"content-type", "content-length", "content-range", "date", "retry-after", "server"})
+
+
+def _kept_answer(call: SendCall, resp) -> tuple[dict, str]:
+    """The headers and body evidence stores of an answer: all, or the caller's note of one
+    that holds other people's data. A note that fails keeps nothing."""
+    if call.answer_note is None:
+        return dict(resp.headers), resp.text
+    try:
+        note = str(call.answer_note(resp.status_code, resp.text))
+    except Exception:  # boundary: an answer nobody could read is not stored either
+        note = "(answer not stored)"
+    return {k: v for k, v in resp.headers.items() if k.lower() in _NOTED_HEADERS}, note
+
+
 def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float):
     """The final hop's ok outcome, with the full request/response artifact."""
     ctx, session, body = transport.ctx, call.session, hop.body
-    if ctx.self_ownership is not None:
+    kept_headers, kept_body = _kept_answer(call, resp)
+    if ctx.self_ownership is not None and call.answer_note is None:
         ctx.self_ownership.observe(
             source="transport", method=hop.method, url=hop.url, status=resp.status_code,
             principal_id=session.principal_id if session and hop.credential_destination else "",
@@ -486,7 +506,7 @@ def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float)
             hop.url, "ok", call.session_ref, status=resp.status_code, case_ref=call.case_ref,
             finding_ref=call.finding_ref, method=hop.method, req_headers=hop.send_headers,
             req_body=body if isinstance(body, str) else None,
-            resp_headers=dict(resp.headers), resp_body=resp.text,
+            resp_headers=kept_headers, resp_body=kept_body,
             capability=call.capability, elapsed_ms=elapsed_ms,
             size_bytes=_response_size(resp)))
 

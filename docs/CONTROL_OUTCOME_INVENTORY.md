@@ -77,6 +77,8 @@ or no-leg classes) or return a passive "held" audit:
 - `header_injection`, `http_request_smuggling`, `oauth`, `password_change`, `race_condition`
 - `rate_limit`, `recon`, `reset_token`, `security_headers`, `subdomain_takeover`
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
+- `public_backends` (no control outcome: it reports a confirmation or an observation, never a
+  held control; a second identity's read is `cross_identity`'s own result)
 - `workflow_misuse` (`control_held` for a refused or unreached end state behind passed
   positive and prefix controls; `inconclusive` / `not_run` otherwise)
 - `uniqueness_race` (`control_held` when N concurrent creates stored one object behind a

@@ -583,6 +583,11 @@ class RoleCrawlResult:
     # client_routes.ClientRouteMap: the client-side routes every role's crawl mined
     # (names only). Kept out of to_dict(); build_engagement puts it on the state.
     client_routes: object = None
+    # public_backend_settings.Found over every role's crawl, and the supplied captures of
+    # another origin (engagement_builder._bind_seeds), which only that check reads. Both
+    # stay empty unless validators.public_backends is on; kept out of to_dict().
+    public_backends: object = None
+    other_origin: list = field(default_factory=list)
     # js_api_harvest seeds handed to SurfaceDiscovery (engagement_builder): how
     # many were passed, which discovery kept, how many harvest answers it reused.
     harvest_seeds: dict = field(default_factory=dict)
@@ -819,6 +824,12 @@ def _fold_role_crawl(result: RoleCrawlResult, seen: _SurfaceSeen, cr, role_index
             from harness.client_routes import ClientRouteMap
             result.client_routes = ClientRouteMap()
         result.client_routes.merge(mined_routes)
+    named = getattr(cr, "public_backends", None)
+    if named is not None:
+        if result.public_backends is None:
+            result.public_backends = named
+        else:
+            result.public_backends.merge(named)
     known_maps = {m.get("path") for m in result.source_maps}
     result.source_maps.extend(m for m in getattr(cr, "source_maps", None) or []
                               if m.get("path") not in known_maps)

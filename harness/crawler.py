@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from harness import destructive_urls, discovery_seeds, global_throttle
+from harness import destructive_urls, discovery_seeds, global_throttle, public_backend_settings
 from harness import source_maps as _source_maps
 from harness.client_routes import ClientRouteMap
 from harness.document_base import document_base, resolve
@@ -122,6 +122,9 @@ class CrawlResult:
     client_routes: ClientRouteMap = field(default_factory=ClientRouteMap)
     # source_maps.exposure_record for every map found, referenced, inline or guessed.
     source_maps: list[dict] = field(default_factory=list)
+    # public_backend_settings.Found: the hosted databases and file stores the fetched texts
+    # name; None unless validators.public_backends is on. Kept out of to_dict().
+    public_backends: public_backend_settings.Found | None = None
 
     def suppress(self, listed: str, found) -> None:
         """Record an address the crawl saw and did not request, with why."""
@@ -232,7 +235,8 @@ async def crawl(
     JavaScript bundle they load, mining each for endpoint references. Returns a
     CrawlResult; never raises for per-URL fetch failures (recorded in errors)."""
     result = CrawlResult(base_url=base_url,
-                         state_changing_allowed=state_changing_allowed(run_context))
+                         state_changing_allowed=state_changing_allowed(run_context),
+                         public_backends=public_backend_settings.collector(run_context))
     refusal = _crawl_refusal(base_url, allowed_hosts)
     if refusal:
         result.errors.append(refusal)
@@ -460,6 +464,11 @@ def _mine_body(result: CrawlResult, body: str, norm_url: str, final_url: str,
             result.client_routes.mine_script(body)   # inline scripts
     except Exception as exc:  # boundary: route mining never sinks the crawl
         result.errors.append(f"{norm_url}: client route mining failed: {type(exc).__name__}")
+    try:
+        if result.public_backends is not None:
+            result.public_backends.mine(body, final_url)
+    except Exception as exc:  # boundary: like the routes, never sinks the crawl
+        result.errors.append(f"{norm_url}: backend settings not read: {type(exc).__name__}")
     known_shapes = set(result.call_shapes)
     for shape in extract_call_shapes(body):
         if shape in known_shapes:
