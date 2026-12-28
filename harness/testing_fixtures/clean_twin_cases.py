@@ -5,6 +5,7 @@ import unittest
 from typing import TYPE_CHECKING
 
 from harness.categories import canonicalize, finding_class
+from harness.validators.factory import SPECS
 
 from .clean_twin import DRIVE_ONLY, PAGES, pages
 from .clean_twin_run import Outcome, run_twin
@@ -48,9 +49,11 @@ class GroupCases(_Base):
         self.assert_quiet(out, names)
         self.assertEqual(out.sent, 0, "the passive defaults sent a request")
 
-    def check_safe_pages_with_every_active_check(self) -> None:
+    def check_safe_pages_with_every_active_check(self, without: str = "") -> None:
+        """`without`: a leg whose flaw these pages do have; the caller says why."""
         names = pages(self.group)
-        out = run_twin(self, names, real_browser=self.group in REAL_BROWSER)
+        legs = [leg for leg in SPECS if leg != without] if without else None
+        out = run_twin(self, names, legs=legs, real_browser=self.group in REAL_BROWSER)
         self.assert_quiet(out, names)
         self.assertGreater(out.sent, 10 * len(names))
         self.assertEqual({n for n in names if not out.judged.get(n)}, set(), "no leg judged these pages")

@@ -40,7 +40,7 @@ class Target:
                 path = urlsplit(self.path).path
                 body, kind, status = pages.get(path, ""), "text/html; charset=utf-8", 200
                 if path == "/account":
-                    signed_in = "c0ffee11" in (self.headers.get("Cookie") or "")
+                    signed_in = "c0ffee11" in str(self.headers)
                     body, kind = bp.ACCOUNT if signed_in else "{}", "application/json"
                 elif not body:
                     body = next((b for p, b in pages.items() if p.endswith("/*") and path.startswith(p[:-1])), "")
@@ -75,17 +75,17 @@ def leg(**kw) -> bm.BrowserMessagesValidator:
     return bm.BrowserMessagesValidator(**kw)
 
 
-async def check(leg, url: str, cls: str, *, headers=LOGIN, run=None, response=HTML):
+async def check(leg, url: str, cls: str, *, headers=LOGIN, writes=False):
     async def go(ctx):
         leg.run_context = ctx
         return await leg.validate(
             Finding(vulnerability_class=cls, confidence=0.9, severity="high", summary="s", evidence="e",
                     suggested_test="t", basis="inferred"),
             HttpExchange(url=url, method="GET", request_headers=headers or {}, response_status=200,
-                         response_headers=response, response_body="<html></html>"))
-    if run is not None:
-        return await go(run)
-    async with RunContext.create(allowed_hosts=["127.0.0.1", "localhost"], gate_config={"active_enabled": True}) as ctx:
+                         response_headers=HTML, response_body="<html></html>"))
+    async with RunContext.create(allowed_hosts=["127.0.0.1", "localhost"], gate_config={
+            "active_enabled": True, "allow_mutating_replay": writes,
+            "max_mutating_requests_per_finding": 20 if writes else 1}) as ctx:
         return await go(ctx)
 
 
@@ -102,11 +102,12 @@ class BrowserCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def judge(self, page: str, cls: str, address: str = "/page", *, host: str = "127.0.0.1", headers=LOGIN,
-              answer_headers=None, **kw):
+              answer_headers=None, writes=False, **kw):
         self.went.clear()
         path = "/items/*" if address.startswith("/items/") else urlsplit(address).path
         with Target({path: page}, answer_headers) as target:
-            result = asyncio.run(check(leg(**kw), f"http://{host}:{target.port}{address}", cls, headers=headers))
+            result = asyncio.run(check(leg(**kw), f"http://{host}:{target.port}{address}", cls, headers=headers,
+                                       writes=writes))
             self.assertEqual({ScopePolicy.origin_of(u) for u in self.went} - {f"http://{host}:{target.port}"}, set(),
                              "a request left the target's address")
             self.assertEqual([m for m, _ in target.sent if m != "GET"], [], "a write reached the target")
@@ -196,7 +197,8 @@ class MessageTests(BrowserCase):
 
     def test_an_answer_with_nothing_of_the_user_is_a_lead(self):
         self.assertEqual(self.judge(bp.ANSWERS_SIZE, "web_messaging").status, "supported")
-        self.assertNotEqual(self.judge(bp.ANSWERS, "web_messaging", headers={}).status, "confirmed")
+        for nobody in ({}, {"X-Region": "c0ffee11"}):      # a header that is no login changes the answer
+            self.assertNotEqual(self.judge(bp.ANSWERS, "web_messaging", headers=nobody).status, "confirmed")
 
     def test_a_message_that_reads_as_an_act_is_not_sent(self):
         page = bp._handler("addEventListener('message', e => { if (e.data.type === 'logout') fetch('/logout'); });")
@@ -216,6 +218,10 @@ class RequestPathTests(BrowserCase):
                 self.assertEqual((result.status, result.finding_class), ("confirmed", "client_request_path"),
                                  (result.summary, result.evidence))
                 self.assertIn("never sent", result.evidence)
+
+    def test_the_write_is_held_even_when_the_run_may_write(self):
+        result = self.judge(bp.PATH_FLAWS["marks_read"], "cspt", "/page?id=5", writes=True)
+        self.assertEqual(result.status, "confirmed", result.summary)
 
     def test_a_read_or_a_request_without_the_login_is_a_lead(self):
         for name, page in bp.PATH_LEADS.items():

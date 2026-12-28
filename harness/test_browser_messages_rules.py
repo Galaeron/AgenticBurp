@@ -171,6 +171,18 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(go(ask("http://shop.example/api", "GET", "fetch", False))[:2], (False, []))
 
 
+class EvidenceTests(unittest.TestCase):
+    def test_the_record_keeps_markers_and_no_page_text(self):
+        marker = "123456789012,http://t.example:81"
+        kept = json.dumps(PageObservation(
+            "http://t.example/", console=["mail a@b.c", marker], dialogs=["alert:Hello Alice", f"alert:{marker}"],
+            handlers=["e => key-9911"], scripts=["key-9911"], answers={"user.mail": {"d1"}}).evidence_fields())
+        self.assertEqual(kept.count(marker), 2)
+        self.assertIn("user.mail", kept)
+        for text in ("a@b.c", "Alice", "key-9911", "d1"):
+            self.assertNotIn(text, kept)
+
+
 class _Browser:
     """Stands in for the driver: every load answers with `obs`."""
 
@@ -209,7 +221,7 @@ class LimitTests(unittest.TestCase):
         return browser, asyncio.run(go())
 
     def test_twenty_pages_in_a_run_one_at_a_time_and_the_rest_is_said(self):
-        captures = [_capture(f"http://shop.example/p{i}") for i in range(14)]
+        captures = [_capture(f"http://shop.example/p{i}?next=/") for i in range(14)]
         browser, results = self.run_leg(captures, "open_redirect")        # two loads each
         self.assertEqual((browser.loads, browser.most), (20, 1))
         self.assertEqual([r.status for r in results], ["not_confirmed"] * 10 + ["skipped"] * 4)
@@ -252,6 +264,13 @@ class SwitchTests(unittest.TestCase):
         built = ValidatorFactory({"validators": {"browser_messages": {
             "enabled": True, "max_pages": 500, "page_timeout": 600.0}}}).build("browser_messages")
         self.assertEqual((built.max_pages, built.page_seconds), (20, 15.0))
+
+    def test_on_it_still_needs_active_checks(self):
+        for active in (True, False):
+            registry = ValidatorRegistry({"validators": {"active_enabled": active,
+                                                         "browser_messages": {"enabled": True}}})
+            offered = {v.name for v in registry.for_finding(_finding(), _capture())}
+            self.assertEqual("browser_messages" in offered, active)
 
     def test_no_browser_is_not_tested_with_the_reason(self):
         async def go():

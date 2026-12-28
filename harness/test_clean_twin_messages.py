@@ -12,7 +12,9 @@ class CleanTwinMessagesTests(GroupCases, unittest.TestCase):
         self.check_safe_pages_at_the_shipped_defaults()
 
     def test_safe_pages_with_every_active_check(self):
-        self.check_safe_pages_with_every_active_check()
+        # They send no Content-Security-Policy, which csp reports, correctly: a policy would stop
+        # the marker by itself, and the pages would no longer be safe for the reason they show.
+        self.check_safe_pages_with_every_active_check(without="csp")
 
     @unittest.skipUnless(chromium_available(), NOT_INSTALLED)
     def test_each_vulnerable_form_confirms_and_no_other_page_does(self):

@@ -42,6 +42,8 @@ _MESSAGE_GAP_MS = 60
 _ANSWER_WAIT_S = 5.0
 _LOWEST_PORT = 10_081      # Chromium refuses some ports; the highest of them is 10080
 
+_MARKER = re.compile(r"(?:alert:)?\d{10,14},https?://[\w.:\[\]-]{1,260}")    # "<product>,<origin>"
+
 # Runs in every frame before the page's own script: which functions the window registers for
 # messages, how many of our messages arrived, and which fetches leave the cookies out.
 _WATCH_JS = """(() => {
@@ -138,10 +140,13 @@ class PageObservation:
         return not self.load_error and not self.cancelled and self.requests_sent > 0
 
     def evidence_fields(self) -> dict:
-        """The record kept as evidence: no page source and no page data."""
+        """The record kept as evidence: no page source and no page data. Of what the page logged
+        or showed, only text of a marker's form is kept; the rest is counted."""
+        def told(texts: list[str]) -> dict:
+            return {"count": len(texts), "markers": [t for t in texts if _MARKER.fullmatch(t)][:20]}
         return {"url": self.url, "final_url": self.final_url, "load_error": self.load_error,
                 "navigation_status": self.navigation_status, "requests_sent": self.requests_sent,
-                "console": self.console[:20], "dialogs": self.dialogs[:20],
+                "console": told(self.console), "dialogs": told(self.dialogs),
                 "requests": [f"{r.method} {r.url}{' (held)' if r.held else ''}"
                              for r in self.requests[:40]],
                 "stopped_navigations": self.stopped_navigations[:10],
