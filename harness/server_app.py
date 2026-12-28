@@ -41,7 +41,7 @@ ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_ro
                        "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
                        "server_routes_investigate", "server_routes_data", "server_routes_ui",
-                       "server_routes_unsafe_agent")
+                       "server_routes_unsafe_agent", "server_routes_import")
 
 
 def router_modules() -> tuple:
@@ -61,7 +61,7 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            # The web UI's static page (server_routes_ui.UI_FILES): no data in it;
                            # every /ui/api read and every write still needs the token.
                            "/ui", "/ui/app.css", "/ui/app.js", "/ui/refresh.js", "/ui/runs.js",
-                           "/ui/run_reports.js", "/ui/start.js",
+                           "/ui/run_reports.js", "/ui/start_import.js", "/ui/start.js",
                            "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_limits.js",
                            "/ui/unsafe_agent.js", "/ui/boot.js"})
 

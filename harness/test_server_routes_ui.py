@@ -715,7 +715,9 @@ class WebUiRouteTests(unittest.TestCase):
         writes = [(m, r.path) for r in self.server.app.routes
                   if getattr(r, "path", "").startswith("/ui") for m in (getattr(r, "methods", None) or ())
                   if m not in {"GET", "HEAD"}]
-        self.assertEqual(writes, [("POST", server_routes_ui.PROFILE_RUN_PATH)])
+        from harness import server_routes_import
+        self.assertEqual(writes, [("POST", server_routes_ui.PROFILE_RUN_PATH), ("POST", server_routes_import.PATH)])
+        self.assertFalse(any("unsafe" in f for f in server_routes_import.SessionImportRequest.model_fields))
         # The profile run asks for unsafe mode only through the gated request field.
         fields = set(server_routes_ui.ProfileRunRequest.model_fields)
         self.assertEqual(fields - set(server_routes_ui.InvestigateRequest.model_fields), {"operating_profile"})

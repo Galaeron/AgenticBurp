@@ -22,6 +22,7 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `GET /telemetry` / `GET /run-provenance` | Run telemetry; code version, config fingerprint and model of the running server |
 | `POST /engagement/{host}/run` | Graph-driven engagement: plan worklist, optionally execute |
 | `POST /engagement/{host}/investigate` | Background graph investigation job |
+| `POST /ui/api/session-import` | Read a recorded session (HAR, Postman, Burp XML) and preview what a run would take from it ([manual](USER_MANUAL.md#starting-a-run-from-a-recorded-session)); with `include_run`, also the run's `roles` and `seed_exchanges`, credentials included. Sends nothing unless `check_sessions` is set |
 | `GET /engagement/{host}/investigate` | List a host's investigation jobs (newest first) |
 | `GET /engagement/{host}/investigate/{job_id}` | Poll one job; the full result once done |
 | `GET /engagement/{host}/investigate/{job_id}/result` | The job's result as authenticated, redacted JSON chunks with a SHA-256 |

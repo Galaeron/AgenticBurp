@@ -94,7 +94,9 @@ ACTIVE_TRAFFIC_ROUTES = frozenset({
     ("POST", "/unsafe-agent/runs"),
     ("POST", "/unsafe-agent/runs/{run_id}/resume"),
 })
-ACTIVE_TRAFFIC_WHEN = {("POST", "/engagement/{host}/run"): "execute"}
+ACTIVE_TRAFFIC_WHEN = {("POST", "/engagement/{host}/run"): "execute",
+                       # One session probe per identity of a recording; the import itself sends nothing.
+                       ("POST", "/ui/api/session-import"): "check_sessions"}
 PASSIVE_RUN_ROUTES = {
     ("POST", "/analyze"): "Burp 'Send to LLM Harness': reviews the supplied exchange. Its run's "
                           "gate carries the live active_enabled, so a passive analysis sends "

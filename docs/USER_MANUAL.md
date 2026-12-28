@@ -823,3 +823,30 @@ A run sends live traffic, so it is refused (403) until the master switch is on
 and the target is in scope. The page holds no data and loads without a token;
 every `/ui/api/*` read and every change needs the token and passes the same
 cross-site and Origin checks as any other client.
+
+### Starting a run from a recorded session
+
+Browse the application once, as each user you want to test with, and hand the recording over: **New run**, "From a
+recorded session", or the command
+
+```sh
+python -m harness.session_import walk.har --target https://app.example/ --name identity-1=alice --out run.json
+```
+
+It reads HAR 1.1/1.2 (in a browser, export *with sensitive data*: without it there are no logins), Postman collections
+v2.0/v2.1 with an environment (`--environment FILE`) and Burp's "Save items" XML; the content decides which. `--out` writes
+the body for `POST /engagement/{host}/investigate`. That file holds the credentials: only you can read it (delete it afterwards).
+
+- The preview lists the requests by route, what was left out and why, and the identities. A credential is shown as its kind
+  and a short mark. Reading sends nothing, and the recording is not stored; what a run keeps goes with
+  `DELETE /engagement/{host}/evidence`.
+- Only the target's own origin is taken, and only within `server.allowed_hosts`. A file never adds to the scope.
+- Requests with one login are one identity; a renewed session cookie counts with its latest value. Where the recording does
+  not show that two values are one login, they stay two identities: name each, or drop one (`--drop identity-2`). Dropping one
+  also drops its sign-in. Every role is `user` unless you say otherwise.
+- An identity whose cookie or JWT is past its date is dropped and named. `--check-sessions` (the page has a tick box) also
+  sends one request per identity to `transport.session_probe`; it needs active mode and that setting, else "not known".
+- A run reads 200 captures; one of every method and route is kept first. Limits: 50 MB a file, 20,000 requests.
+- Requests are sent again with the identity's latest cookies; one without a login is sent with no cookie at all.
+- Postman: a variable without a value leaves its request out and is named; scripts are never run; bearer, basic and API-key
+  authentication are read, any other kind leaves the request out.

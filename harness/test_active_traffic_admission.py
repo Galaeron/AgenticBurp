@@ -49,6 +49,8 @@ from harness.test_no_run_route_callers import _IN_SCOPE, _Target, _page
 from harness.testing_fixtures.fake_run import stub_marker_start_check
 
 _MISSING = object()
+_RECORDING = ('{"log": {"entries": [{"request": {"method": "GET", "url": "%s/api/report", "headers": '
+              '[{"name": "Cookie", "value": "sid=fake"}]}, "response": {"status": 200}}]}}')
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +339,9 @@ class _AdmissionFixture(unittest.TestCase):
             ("POST", "/ui/api/engagement/{host}/investigate"): (
                 f"/ui/api/engagement/{_IN_SCOPE}/investigate",
                 {"base_url": origin + "/", "operating_profile": "deep-assessment"}),
+            # A recorded session's identities, asked once each whether they still work.
+            ("POST", "/ui/api/session-import"): ("/ui/api/session-import", {
+                "target": origin + "/", "files": [_RECORDING % origin], "check_sessions": True}),
             ("POST", "/unsafe-agent/runs"): ("/unsafe-agent/runs", {
                 "target_url": origin + "/", "exchanges": [self.exchange()]}),
             ("POST", "/unsafe-agent/runs/{run_id}/resume"): ("/unsafe-agent/runs/r1/resume", {}),
