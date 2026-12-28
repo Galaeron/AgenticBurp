@@ -31,6 +31,9 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   the browser. At most 20 page loads a run.
 - `ffuf` no longer starts outside a run unless `engagement.discovery_state_changing` is on: its wordlist holds words that act
   (disable, lock, reset), and only a run can hold back single requests.
+- `validators.ssti.execution_proof` and `validators.deserialization.execution_proof` (off): show that an input runs a function, by one
+  call to the harness's own listener and nothing else. Templates: Smarty, Blade, ERB, Haml and Slim. Objects: Java, by a name
+  lookup, which needs a domain of yours in `collaborator.dns_zone` (and `dns_port`). Never confirmed when an inert twin calls too.
 - Two speed tests counted seconds and failed on a slow build machine with unchanged code; they now measure that machine first.
 
 ### Excluded paths and the time window hold for every sender
