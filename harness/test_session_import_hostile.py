@@ -172,8 +172,9 @@ class HostileFileTests(unittest.TestCase):
         for data in (rec.har([row(BASE + "/a", headers=many)]), rec.burp([row(BASE + "/a", headers=many)]),
                      rec.har([row(BASE + "/a", answer_headers=many)])):
             self.assertEqual(reasons(load(data)), {"over_limit": 1})
-        jar = "; ".join(f"session{n}=fake" for n in range(50_000))
-        self.assertEqual(reasons(load(rec.har([row(BASE + "/a", headers=[("Cookie", jar)])]))), {"over_limit": 1})
+        for cookies in (50_000, 21):
+            jar = "; ".join(f"session{n}=fake" for n in range(cookies))
+            self.assertEqual(reasons(load(rec.har([row(BASE + "/a", headers=[("Cookie", jar)])]))), {"over_limit": 1})
 
     def test_variables_that_name_each_other_do_not_grow_without_end(self):
         def item(name):
