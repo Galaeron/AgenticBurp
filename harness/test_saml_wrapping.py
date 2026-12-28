@@ -90,7 +90,7 @@ class _Service(_SP):
         return (xml.replace(signed, "") if inner else xml) if self.mode == "response_outer" else signed
 
 
-class WrappingTests(_Base):
+class WrappingTests(_Base, unittest.TestCase):
     def service(self, mode, **kwargs):
         service = _Service(mode, **kwargs)
         self.addCleanup(service.close)

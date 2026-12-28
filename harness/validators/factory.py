@@ -57,7 +57,7 @@ def _oob(s: Any, f: "ValidatorFactory") -> dict:
 def _jwt_forge(s: Any, f: "ValidatorFactory") -> dict:
     kwargs = _scoped(10.0)(s, f)
     if setting(s, "key_sources", False) is True:
-        module, oob = importlib.import_module(".jwt_key_sources", __package__), _oob(s, f)
+        module, oob = importlib.import_module("harness.validators.jwt_key_sources"), _oob(s, f)
         kwargs["key_sources"] = module.KeySources(
             oob["collaborator"], oob_callbacks_enabled=oob["oob_callbacks_enabled"])
     return kwargs
