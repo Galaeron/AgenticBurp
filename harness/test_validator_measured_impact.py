@@ -95,6 +95,7 @@ NOT_MEASURED = {
     "workflow_misuse_validator": "it judges each declared variant on its own; unlike variants are not a counted set",
     "public_backend_cross": "cross_identity counts for it",
     "public_backend_validator": "one row a table is asked for, so there is no set to count",
+    "value_probe": "code_eval, argument_option and page_directives count for it",
     "code_eval_validator": _FIRST_HIT,
     "argument_option_validator": _FIRST_HIT,
     "page_directives_validator": _FIRST_HIT,

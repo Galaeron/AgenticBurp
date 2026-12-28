@@ -158,7 +158,9 @@ class OracleGapXxeTests(_RunCase, unittest.TestCase):
         result = self.run_leg(exchange)
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("out-of-band", result.summary)
-        self.assertEqual(len(_Upload.bodies), 2)
+        # The file read, the entity with our address, and the closing repeats: three each side.
+        self.assertEqual(len(_Upload.bodies), 2 + 2 * 3)
+        self.assertEqual(sum('SYSTEM "http://' in b for _, b in _Upload.bodies), 1 + 3)
         self.assertIn('filename="me.svg"\r\nContent-Type: image/svg+xml', _Upload.bodies[1][1])
 
     def test_control_parser_without_entity_resolution_is_a_negative(self):

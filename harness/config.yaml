@@ -1212,7 +1212,9 @@ validators:
   # OOB command-injection leg: injects a shell payload whose only effect is to
   # fetch a unique collaborator URL, and confirms on the callback (blind-safe, no
   # destructive payload). Registered here; runs only under active_enabled, and a
-  # non-GET replay also needs allow_mutating_replay.
+  # non-GET replay also needs allow_mutating_replay. A callback is repeated against the same address
+  # without shell syntax before it confirms: 16 more requests for a GET, 6 more writes otherwise
+  # (xxe: 6), which count against mutating_ceiling_by_check; refused, the result stays open.
   command_injection:
     enabled: true
     timeout: 10.0

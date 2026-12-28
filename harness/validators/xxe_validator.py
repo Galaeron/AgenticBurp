@@ -4,7 +4,8 @@ XXE confirmation leg (deterministic, OOB via the in-process collaborator).
 The xxe agent can only GUESS that an XML endpoint resolves external entities. This
 proves it out-of-band: POST an XML document declaring an external entity that
 points at a unique collaborator URL, and watch for the target's XML parser to
-fetch it. A callback is proof the parser resolved the external entity -- confirmed
+fetch it, every time and never for the same address as plain entity text (call_proof.py).
+Such a callback is proof the parser resolved the external entity -- confirmed
 XXE -- independent of whether the entity's content is reflected (blind XXE too).
 
 Fires on xxe findings, or on any endpoint whose captured request body is XML.
@@ -25,10 +26,12 @@ import httpx
 
 import harness.collaborator as _collab
 from harness import global_throttle, guardrails
+from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, closing_calls, repeats_for
 from . import effects as fx
 
 
@@ -117,6 +120,12 @@ def _payload(callback: str) -> str:
     return ('<?xml version="1.0"?>\n'
             f'<!DOCTYPE probe [<!ENTITY xxe SYSTEM "{callback}">]>\n'
             '<probe>&xxe;</probe>')
+
+
+def _control(callback: str) -> str:
+    """The same document and address with an entity that is plain text: a parser fetches
+    nothing for it, a page that fetches any address in a text does."""
+    return _payload(callback).replace("ENTITY xxe SYSTEM ", "ENTITY xxe        ")
 
 
 # In-band file-read proof. /etc/passwd is world-readable and contains no secrets
@@ -269,14 +278,7 @@ class XxeValidator(Validator):
         except httpx.HTTPError as e:
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if await collab.wait_for_hit(token, timeout=self.timeout):
-            return ValidationResult(
-                self.name, "confirmed", "xxe", confidence=0.95,
-                severity_cap="medium",
-                summary="XXE confirmed: the XML parser resolved an external entity and fetched an "
-                        "attacker-controlled URL out-of-band.",
-                evidence=f"POSTed an XML document declaring an external entity pointing at a unique "
-                         f"collaborator URL to {exchange.url}{where}; the parser called back to it "
-                         f"(blind-safe proof).")
+            return await self._close(finding, exchange, method, headers, document, collab, where)
         unavailable = _collab.unavailable_result(collab, exchange.url, self.name, "xxe")
         if unavailable is not None:
             return unavailable
@@ -284,3 +286,43 @@ class XxeValidator(Validator):
             self.name, "not_confirmed", "xxe", confidence=0.0,
             summary="No out-of-band callback observed -- external entities appear disabled",
             evidence="The external-entity payload produced no collaborator hit within the window.")
+
+    async def _close(self, finding: Finding, exchange: HttpExchange, method: str, headers: dict, document,
+                     collab, where: str) -> ValidationResult:
+        """An address of ours was called: is it the parser, or a page that fetches any address?
+        Each repeat counts against the finding's write ceiling."""
+        held: list = []
+
+        async def send(xml: str):
+            try:
+                await global_throttle.acquire(self.run_context)
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                            timeout=self.timeout, follow_redirects=False, verify=False) as client:
+                    return await client.request(method, exchange.url, headers=headers, content=document(lambda _x: xml),
+                                                case_ref=finding.finding_id or "")
+            except SafetyGateBlocked as e:
+                held.append(guardrails.from_authorization(e.decision))
+            except httpx.HTTPError:
+                return ""       # it may have been delivered: its call decides
+            return None
+        closing = await closing_calls(collab, send, _payload, _control, timeout=self.timeout,
+                                      repeats=repeats_for(method))
+        if closing.verdict == PROVEN:
+            return ValidationResult(
+                self.name, "confirmed", "xxe", confidence=0.95,
+                severity_cap="medium",
+                summary="XXE confirmed: the XML parser resolved an external entity and fetched an "
+                        "attacker-controlled URL out-of-band.",
+                evidence=f"POSTed an XML document declaring an external entity pointing at a unique "
+                         f"collaborator URL to {exchange.url}{where}; the parser called back to it "
+                         f"(blind-safe proof), and again for each of {len(closing.attacks)} repeats with an address of its "
+                         f"own. The same document with the address as plain entity text, sent as often in a random "
+                         f"order, was not called.")
+        fetches = closing.verdict == ANY_ADDRESS
+        return ValidationResult(
+            self.name, "inconclusive" if closing.verdict == UNSENT else "not_confirmed", "xxe", confidence=0.0,
+            control_outcome=CONTROL_FAILED if fetches else INCONCLUSIVE,
+            summary=f"LEAD, not XXE: the address in an external entity{where} was called, but {closing.why}."
+                    + (" Check the endpoint for server-side request forgery (ssrf)." if fetches else ""),
+            evidence="Each repeat had an address of its own, so a late call counts for its own request.",
+            limitation=closing.why, guardrail=held[0].to_dict() if held and held[0] else None)

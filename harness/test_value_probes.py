@@ -503,7 +503,7 @@ class ClosingRepeatsTests(unittest.TestCase):
             result, sent = drive(name, changing(first, later, examined), listener, **kw)
             self.assertEqual(result.status, "not_confirmed", result.summary)
             if name != "page_directives" or listener:       # it goes on with the next directive
-                self.assertIn("not every time", result.summary)
+                self.assertRegex(result.summary, r"not every time|\(ssrf\)")
             self.assertGreater(len(sent), examined)
 
     def test_the_text_we_sent_comes_back_later(self):

@@ -6,6 +6,7 @@ import asyncio
 import json
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from harness.models import Finding, HttpExchange
 from harness.validators.command_injection_validator import CommandInjectionValidator
@@ -13,6 +14,7 @@ from harness.validators.ssti_validator import SstiValidator, _PRODUCT, _EXPR
 from harness.validators.injection_targets import param_targets
 from harness.run_context import RunContext
 from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.value_engines import called_by_a_shell
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # An active leg sends only through a run; each test runs in one.
@@ -37,6 +39,21 @@ class _Resp:
 
 async def _noop_request(self, method, url, content=None, headers=None, **kw):
     return _Resp("ok")
+
+
+class _RunsWhatItIsSent:
+    """The listener and a target that runs what it is sent: only an address it calls for that
+    reason was called."""
+    def __init__(self): self._n, self.received = 0, []
+    def token(self): self._n += 1; return f"oob{self._n}x"
+    def url(self, t): return f"http://collab.test/{t}"
+
+    async def wait_for_hit(self, t, timeout=6.0):
+        return any(self.url(t) in called_by_a_shell(text) for text in self.received)
+
+    async def answer(self, client, method, url, headers=None, content=None, **kw):
+        self.received.append(unquote(f"{url} {content or ''}"))
+        return await _noop_request(client, method, url, headers=headers, content=content)
 
 
 class _GateAllowsMutating(_RunCase, unittest.TestCase):
@@ -65,12 +82,25 @@ class CommandInjectionTests(_GateAllowsMutating):
                             request_body='{"host":"127.0.0.1"}', response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
-        responder = CountingResponder(_noop_request)
+        target = _RunsWhatItIsSent()
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=target))
+        responder = CountingResponder(target.answer)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
         self.assertEqual(r.status, "confirmed")
         self.assertTrue(r.confirmed)
+        # The payload-carrying request must actually have cleared the gate -- a
+        # confirmed verdict off zero sends would be a vacuous pass. (_FakeCollab is
+        # the OOB listener, not the send, so we count the real request here.)
+        self.assertGreaterEqual(responder.count, 1, responder.why())
+
+    def test_a_target_that_calls_every_address_is_not_confirmed(self):
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
+        responder = CountingResponder(_noop_request)
+        with patch("httpx.AsyncClient.request", responder):
+            r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
+        self.assertEqual(r.status, "not_confirmed", r.summary)
+        self.assertIn("(ssrf)", r.summary)
         # The payload-carrying request must actually have cleared the gate -- a
         # confirmed verdict off zero sends would be a vacuous pass. (_FakeCollab is
         # the OOB listener, not the send, so we count the real request here.)

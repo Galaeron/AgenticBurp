@@ -166,3 +166,24 @@ def edge_includes(page: str, get: Callable[[str], str] = fetch) -> str:
     page = re.sub(r"<esi:remove>.*?</esi:remove>", "", page, flags=re.S)
     page = re.sub(r"<!--esi(.*?)-->", r"\1", page, flags=re.S)
     return re.sub(r'<esi:include src="([^"]*)"/>', lambda m: get(m[1]), page)
+
+
+# --- what a request made a target call ------------------------------------------------------
+
+_SHELL_FETCH = re.compile(r"(?:[;|&`\n]|\$\()\s*(?:curl -s|wget -qO-) (http://[\w.:/-]+)")
+_ENTITY_FETCH = re.compile(r'<!ENTITY\s+\w+\s+SYSTEM\s+"(http://[^"]+)"')
+
+
+def called_by_a_shell(text: str) -> list[str]:
+    """The addresses a shell calls that is given `text`: only a command it starts, never a word."""
+    return _SHELL_FETCH.findall(text.replace("\\n", "\n"))
+
+
+def called_by_a_parser(text: str) -> list[str]:
+    """The addresses an XML parser with external entities calls for the document `text`."""
+    return _ENTITY_FETCH.findall(text)
+
+
+def called_by_a_preview(text: str) -> list[str]:
+    """The addresses a page calls that fetches every one it finds."""
+    return re.findall(r"http://[\w.:/-]+", text)

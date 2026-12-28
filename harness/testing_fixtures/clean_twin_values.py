@@ -76,6 +76,16 @@ def about_fetch(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply(f"HTTP/1.1 200 OK\n{html.escape(req.query.get('url', ''))}\nmade with {engines.CURL}", type=TEXT)
 
 
+@page("link-preview", legs=f"ssrf command_injection {_OPTION} {_DIRECTIVE}", proves="ssrf", group=_G,
+      captures=Capture("/link-preview?url=http%3A%2F%2Fshop.invalid%2Ffeed"),
+      looks="lists the addresses it finds in a text; its other form fetches every one, which is ssrf and nothing else")
+def link_preview(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    found = engines.called_by_a_preview(req.query.get("url", ""))
+    for url in found[:3] if vulnerable else []:
+        engines.fetch(url)
+    return Reply(f"HTTP/1.1 200 OK\n{len(found)} link(s) in the text", type=TEXT)
+
+
 @page("note-board", legs=_DIRECTIVE, proves="page_directive_injection", group=_G,
       captures=Capture("/note-board?text=tea"),
       looks="shows a note on a page the server reads for includes; the note is encoded first")

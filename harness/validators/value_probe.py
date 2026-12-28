@@ -18,11 +18,9 @@ request, which puts the value back; what a POST made stays, and the result says 
 """
 from __future__ import annotations
 
-import asyncio
 import html
 import re
 import secrets
-import time
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -35,10 +33,11 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import ActionRiskTier
 from . import effects as fx
 from .base import ValidationResult, Validator
+from .call_proof import ANY_ADDRESS, PROVEN, CallProof, closing_calls
 from .callback_listener import callback_listener
 from .injection_targets import (QUERY, coverage_note, mutate, param_targets, replay_headers,
                                 select_targets, tested_inputs)
-from .random_order import READ_REPEATS, follows, random_order
+from .random_order import READ_REPEATS, follows
 from .readiness import Refusal
 
 __all__ = ["CONFIRMED", "Case", "LEAD", "MAX_INPUTS", "MAX_REQUESTS", "NEGATIVE", "Probe", "Stop",
@@ -187,24 +186,9 @@ class Probe:
         wait = min(_GRACE, self.leg.timeout) if must_not else self.leg.timeout
         return await listener.wait_for_any([token], timeout=wait) is not None, out
 
-    async def calls(self, listener: Any, attack: Callable[[str], str], control: Callable[[str], str],
-                    clean: Callable[[Any], bool]) -> bool:
-        """The closing repeats of a call: all requests in a random order, each with an address of
-        its own, then one wait. Every address of the attack must have been called and none of
-        the control; `clean` judges each answer to the attack."""
-        tokens: dict[bool, list[str]] = {True: [], False: []}
-        for attacking in random_order(self.repeats):
-            token = listener.token()
-            tokens[attacking].append(token)
-            out = await self._again((attack if attacking else control)(listener.url(token)))
-            if attacking and not clean(out):
-                return False
-        end = time.monotonic() + self.leg.timeout
-        while not all(map(listener.was_hit, tokens[True])):
-            if time.monotonic() >= end:
-                return False
-            await asyncio.sleep(0.05)
-        return await listener.wait_for_any(tokens[False], timeout=min(_GRACE, self.leg.timeout)) is None
+    async def calls(self, listener: Any, attack: Callable[[str], str], control: Callable[[str], str]) -> CallProof:
+        """The closing repeats of a call (call_proof.py)."""
+        return await closing_calls(listener, self._again, attack, control, timeout=self.leg.timeout, repeats=self.repeats)
 
 
 class ValueProbeValidator(Validator):
@@ -280,12 +264,16 @@ class ValueProbeValidator(Validator):
         if not clean(out):
             return Case(LEAD, f"{what}, but {literal!r} came back as text too")
         fetched, bare = await probe.called(listener, twin, must_not=True)
+        any_address = Case(LEAD, "the server calls any address it finds in this value, so nothing was processed: check it "
+                                 "for server-side request forgery (ssrf)")
         if fetched:
-            return Case(LEAD, "the server calls any address it finds in this value, so nothing was processed: check it "
-                              "for server-side request forgery (ssrf)")
+            return any_address
         if neighbour is not None and (other := await neighbour(listener)) is not None:
             return other
-        if not await probe.calls(listener, attack, twin, clean):
+        proof = await probe.calls(listener, attack, twin)
+        if proof.verdict == ANY_ADDRESS:
+            return any_address
+        if proof.verdict != PROVEN or not all(map(clean, proof.attacks)):
             return Case(NEGATIVE, f"{what}, but not every time")
         return Case(CONFIRMED, what,
                     f"Our listener saw the random address of that one request and {literal!r} did not come back. The twin "
