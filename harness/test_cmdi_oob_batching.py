@@ -284,8 +284,9 @@ class _RefuseThirdOob(_Wire):
     sends through its run: a refusal there is the transport's, nothing sent)."""
 
     async def __call__(self, client, method, url, content=None, headers=None, **kw):
+        before = len(self.oob_payloads)
         resp = await super().__call__(client, method, url, content=content, headers=headers, **kw)
-        if len(self.oob_payloads) == 3:
+        if before == 2 and len(self.oob_payloads) == 3:     # that one send; the closing repeats come later
             from harness.run_context import DestinationBlocked
             raise DestinationBlocked("budget exhausted")
         return resp
