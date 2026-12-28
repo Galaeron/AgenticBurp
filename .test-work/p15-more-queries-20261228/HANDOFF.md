@@ -77,7 +77,9 @@ pair compares the property with itself), and libraries that take `{"NE": value}`
 
 ## Checks
 Linux, Python 3.14.6, `harness/requirements.lock`:
-- `python -m harness.suite full --strict-skips` on SUITE_COMMIT
+- `python -m harness.suite full --strict-skips` on `aeb1697e`, the final code: exit 0, 1370s. 710 modules, 11204 tests, 10 skipped, 0 modules failed, 1333 s with 8 workers; native 38 passed;
+  evaluation 445 and 60 passed. Three earlier runs ended with exit 1 (a fourth was stopped for the review); every cause is fixed: a new catalog part missing on its facade, a chance
+  test without a seed, new tests that used the real store, two comments the history guard refuses, and a venv without Playwright.
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `harness.config_settings_gen --check`: no findings.
 - Golden fixtures: capability 20,181 entries kept and 434 added, all of the two new rows; routing 60 added, all of the 20 new labels. None moved, compared with `4043e7aa`.
 - 71 deliberate breaks, one at a time. 21 survived at first; 20 got a test. The last (computing the JSON fields while the switch is off) changes no
