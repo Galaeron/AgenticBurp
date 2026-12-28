@@ -29,10 +29,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import harness.collaborator as _collab
-from harness.access_shown import access_shown
+from harness.access_shown import access_shown, mask_volatile, refusal
 from harness.control_outcome import CONTROL_HELD, INCONCLUSIVE
 from harness.intermediary_block import throttled
 from .base import ValidationResult
+from .jwt_forge_validator import _answers_materially_same
 from .jwt_weak_secret import DIGESTS
 
 MAX_SENDS = 14
@@ -189,11 +190,17 @@ class _Stage:
         return answer[0] is not None and bool(access_shown(answer, self.before, self.refused))
 
     def denied(self, answer) -> bool:
-        """A real refusal: answered, not what the token gets, and no server error unless this
-        application refuses a bad signature with that same error."""
+        """A real refusal: answered, and not what the token gets. A server error counts only when
+        this application refuses a bad signature with that same error, and a success only when it
+        says no or is what a bad token gets."""
         status = answer[0]
-        return (status is not None and not throttled(status) and not self.granted(answer)
-                and (status < 500 or status == self.case.g_sent[0]))
+        if status is None or throttled(status) or self.granted(answer):
+            return False
+        if 200 <= status < 300:
+            shown = (status, mask_volatile(answer[1]))
+            return bool(refusal(status, answer[1], self.before[1])) or any(
+                _answers_materially_same(shown, (s, mask_volatile(body))) for s, body in self.refused)
+        return status < 500 or status == self.case.g_sent[0]
 
 
 class KeySources:

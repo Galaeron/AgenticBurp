@@ -18,6 +18,7 @@ import unittest
 import urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography import x509
@@ -32,6 +33,7 @@ from harness.run_context import RunContext
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import effects as fx
 from harness.validators import jwt_key_sources as ks
+from harness.validators.base import ValidationResult
 from harness.validators.factory import ValidatorFactory
 
 setUpModule, tearDownModule = module_temp_store()
@@ -103,6 +105,9 @@ class _Target:
                 status, doc = 404, {"error": "not found"}
                 if self.path == "/me":
                     status, doc = outer.answer(token)
+                if not status:
+                    self.close_connection = True        # no answer at all
+                    return
                 body = json.dumps(doc).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -122,6 +127,13 @@ class _Target:
         ok = self.mode == "public" or (self.mode != "nothing" and bool(token) and self.verify(token))
         if ok:
             return 200, {"account": "ann", "plan": "basic", "orders": ["lamp", "desk"], "credit": 125}
+        named = bool(token) and any(k in json.loads(_unb64(token.split(".")[0])) for k in ("jku", "x5u"))
+        if named and self.mode == "drops":
+            return 0, {}
+        if named and self.mode == "another_page":
+            return 200, {"shop": "open", "offers": ["rug", "chair", "table"], "guest": True}
+        if self.mode == "always_errors" or named and self.mode == "errors":
+            return 500, {"message": "Something went wrong."}
         return 401, {"error": "invalid token"}
 
     def fetch(self, url: str) -> bytes:
@@ -159,7 +171,7 @@ class _Target:
             key = next(_from_jwk(k) for k in json.loads(self.fetch(header["jku"]))["keys"] if k["kid"] == header["kid"])
         else:
             key = x509.load_pem_x509_certificate(self.fetch(header["x5u"])).public_key()
-        return self.mode != "fetch_and_refuse" and _public_ok(key, data, sig)
+        return self.mode not in ("fetch_and_refuse", "drops", "another_page") and _public_ok(key, data, sig)
 
     def count(self, member: str) -> int:
         return sum(1 for _p, t in self.tokens if t and member in json.loads(_unb64(t.split(".")[0])))
@@ -305,6 +317,24 @@ class AddressTests(_Case):
             result = self.one(self.target("any"))
         self.assertEqual(result.status, "not_confirmed", result.evidence)
         self.assertIn("was not refused", result.limitation)
+
+    def test_no_answer_or_another_page_is_neither_a_lead_nor_a_refusal(self):
+        target = self.target("drops")
+        result = self.one(target)
+        self.assertTrue(target.fetches)
+        self.assertNotIn("OBSERVATION", result.summary)
+        self.assertIn("Key sources undecided: jku", result.limitation)
+        with patch.object(_Target, "fetch", lambda *a: b"{}"):
+            result = self.one(self.target("another_page"))
+        self.assertEqual((result.status, result.control_outcome), ("not_confirmed", ""), result.evidence)
+        self.assertIn("jku: the forged token got HTTP 200", result.limitation)
+
+    def test_a_server_error_is_a_refusal_only_where_every_bad_signature_gets_it(self):
+        result = self.one(self.target("errors"))
+        self.assertEqual(result.status, "not_confirmed", result.evidence)
+        self.assertIn("was not refused", result.limitation)
+        result = self.one(self.target("always_errors"))
+        self.assertEqual(result.status, "confirmed", result.evidence)
 
     def test_a_public_page_and_one_that_accepts_nothing(self):
         self.assertEqual(self.one(self.target("public")).status, "skipped")
@@ -493,6 +523,18 @@ class KeyMaterialTests(unittest.TestCase):
 
     def test_an_unknown_algorithm_has_no_key(self):
         self.assertIsNone(ks._key_pair("XX999", "served"))
+
+
+class VerdictTests(unittest.TestCase):
+    def test_only_an_undecided_case_or_a_lead_unsets_a_held_control(self):
+        plain = ValidationResult("jwt_forge", "not_confirmed", "jwt", confidence=0.6, summary="s",
+                                 control_outcome="control_held")
+        case = SimpleNamespace(header={"alg": "RS256"}, token="a.b.c")
+        for found, outcome in (({"settled": ["kid"]}, "control_held"), ({"untested": ["jku: x"]}, "control_held"),
+                               ({"undecided": ["jku: x"]}, ""), ({"leads": ["jku"]}, "inconclusive")):
+            with self.subTest(found=found):
+                self.assertEqual(ks._verdict(ks._Stage(None, case, 5, **found), plain).control_outcome, outcome)
+        self.assertEqual(plain.control_outcome, "control_held")
 
 
 class DocumentTests(unittest.TestCase):

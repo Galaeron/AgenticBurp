@@ -173,6 +173,19 @@ class WrappingTests(_Base):
         self.assertIn("did not log in", report.evidence)
         self.assertIn("LEFT CHANGED", report.evidence)
 
+    def test_no_answer_to_an_arrangement_is_undecided_not_refused(self):
+        def drops(service, xml):
+            found = _ASSERTION_RE.findall(xml)
+            if len(found) > 1:
+                raise ConnectionAbortedError
+            return found[0] if found and _valid(found[0]) else None
+        service = self.service("drops")
+        service.server.handle_error = lambda *args: None
+        with patch.object(_Service, "read", drops):
+            report = self.judge(service)
+        self.assertEqual((report.status, report.control_outcome), ("not_confirmed", ""), report.evidence)
+        self.assertIn("got no answer", report.evidence)
+
     def test_off_posts_what_it_posted_before(self):
         service = self.service("first")
         report = self.judge(service, on=False)
