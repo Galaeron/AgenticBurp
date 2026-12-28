@@ -226,7 +226,8 @@ def _admit(send: _Send) -> None:
         raise _Refused("blocked", "a wire send writes Host from the checked URL; none may be supplied")
     if not ctx.scope.in_scope(req.url):
         raise _Refused("out_of_scope", "destination is out of scope")
-    reason = ctx.target_policy.denial_reason(req.url)
+    reason = ctx.target_policy.denial_reason(
+        req.url, [*(session.headers if session else {}).items(), *req.headers])
     if reason:
         raise _Refused("blocked", reason)
     masked = masked_values.refusal(req.url, req.headers, req.body)

@@ -21,7 +21,7 @@ from pydantic import BaseModel as _BaseModel
 
 from harness.api_models import (EstimateResponse, ObservationVerdict, PlaneDispatch, StoredTestPlan,
                                  ToolRecommendations, ValidationResultAck, documented)
-from harness import active_verification, security, server_admission, store
+from harness import active_verification, plane_limits, security, server_admission, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.traffic_marker import TrafficMarkerRefused
@@ -151,6 +151,17 @@ def _add_plane_dispatch_routes(srv: HarnessServer, router: APIRouter) -> None:
         from harness.evidence_ledger import EventType
         from harness import traffic_marker
         policy, budget = _plane_policy(srv)
+        plan = await asyncio.to_thread(store.get_test_plan, plan_id)
+        limits = plane_limits.policy_of(srv.orchestrator.config)
+        url = str((plan or {}).get("url") or "")
+        denied = plane_limits.refusal(limits, url) if plan is not None else ""
+        if denied:
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, plan_id, f"Burp dispatch refused: {denied}",
+                                {"stage": "dispatch", "decision": "refused", "reason": plane_limits.REASON,
+                                 "why": denied})
+            raise srv._plane_refusal(plane_limits.REASON, denied)
+        if limits is not None and limits.write_denial(url):
+            policy["allow_mutating_replay"] = False     # max_phase allows reads only
         try:   # the marker the plane's sends carry; its run id is the plan's
             marker = traffic_marker.dispatch_block(srv.orchestrator.settings, f"plan-{plan_id}")
         except TrafficMarkerRefused as e:
@@ -169,7 +180,8 @@ def _add_plane_dispatch_routes(srv: HarnessServer, router: APIRouter) -> None:
                              "request_budget": budget})
         log.info("Burp dispatch issued plan=%s policy=%s budget=%s", plan_id, policy, budget)
         return {"plan_id": plan_id, "dispatch_nonce": nonce, "policy": policy, "request_budget": budget,
-                "traffic_marker": marker}
+                "traffic_marker": marker,
+                "engagement_limits": plane_limits.for_dispatch(limits, url) if limits is not None else None}
 
 
 def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:

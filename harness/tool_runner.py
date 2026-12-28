@@ -572,7 +572,8 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
     contained. FileNotFoundError from a missing executable propagates unchanged.
 
     `category`, `phase` and `target_url` are checked against the engagement terms first
-    (ToolRefusedByTerms, nothing launched). The process carries the run tag and a fresh
+    (ToolRefusedByTerms, nothing launched), and the tool is stopped, as at its timeout, when
+    the engagement window or the day's hours close. The process carries the run tag and a fresh
     launch tag (tool_runner_tags.child_env); kill_run of its run tag stops it like a cancel.
 
     When unsafe mode forces the egress proxy (tool_runner_sandbox.unsafe_mode_forced), a
@@ -580,6 +581,9 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
     anything starts (HostToolRefused)."""
     call = _ProcessRun(argv=[str(a) for a in argv], timeout=timeout, cancel=cancel)
     _admit_process(call, category=category, phase=phase, target_url=target_url)
+    left = engagement_terms.current().seconds_left()
+    if left is not None:        # it does not outlive the engagement window
+        call.timeout = min(call.timeout, left)
     _spawn(call, env, max_output)
     try:
         call.outcome = _watch(call)

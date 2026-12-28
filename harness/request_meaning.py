@@ -8,7 +8,7 @@ the egress proxy its shell commands go through:
   the query or in a form, JSON or multipart body). A GET that asks for DELETE is a
   DELETE;
 - the path a server reads (`plain_path`): decoded, without path parameters, dot
-  segments and doubled slashes resolved. X-Original-URL and X-Rewrite-URL name a path
+  segments and doubled slashes resolved. X-Original-URL and its kin (REWRITE_HEADERS) name a path
   too (`asked_paths`).
 
 `Rows` are an operator's path rules as plain data; `strictest` applies them.
@@ -33,7 +33,10 @@ _OVERRIDE_HEADERS = frozenset({
     "http-method-override", "x-original-method", "x-override-method", "x-http-override-method"})
 _OVERRIDE_FIELDS = frozenset({"_method", "_httpmethod", "_http_method", "method_override",
                               "_method_override"})
-_PATH_HEADERS = frozenset({"x-original-url", "x-rewrite-url", "x-override-url"})
+# Headers that name the path a server answers for. Java's EngagementLimits holds the same.
+REWRITE_HEADERS = frozenset({
+    "x-original-url", "x-original-uri", "x-rewrite-url", "x-override-url", "x-forwarded-uri",
+    "x-forwarded-path", "x-http-destinationurl"})
 _DECODE_ROUNDS = 5
 
 
@@ -138,8 +141,16 @@ def asked_paths(url: str, headers: Any = None) -> tuple[str, ...]:
     """The URL's path, then any path a rewrite header names."""
     paths = [urlsplit(url).path or "/"]
     paths += [urlsplit(v.strip()).path or "/" for k, v in header_pairs(headers)
-              if _header_name(k) in _PATH_HEADERS and v.strip()]
+              if _header_name(k) in REWRITE_HEADERS and v.strip()]
     return tuple(dict.fromkeys(paths))
+
+
+def rewrite_targets(headers: Any = None) -> list[str]:
+    """The request targets ("/path?query") that rewrite headers name, as they are written."""
+    named = [v.strip() for k, v in header_pairs(headers) if _header_name(k) in REWRITE_HEADERS]
+    return ["/" + (v.partition("://")[2].partition("/")[2]
+                   if v.lower().startswith(("http://", "https://")) else v)
+            for v in named if v]
 
 
 def _loose(path: str) -> str:

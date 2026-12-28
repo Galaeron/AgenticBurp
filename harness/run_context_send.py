@@ -284,7 +284,7 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     if not ctx.scope.in_scope(url):
         return call.refuse(transport, "out_of_scope", url, "out_of_scope",
                            guardrail=_guardrails.make("scope", reason="outside the run's scope"))
-    reason = ctx.target_policy.denial_reason(url)
+    reason = ctx.target_policy.denial_reason(url, [*(session.headers if session else {}).items(), *headers.items()])
     if reason:
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))

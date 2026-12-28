@@ -115,9 +115,9 @@ class ExampleTests(unittest.TestCase):
 
     def test_excluded_paths(self):
         checked = gate({"transport": {"excluded_path_prefixes": EXAMPLE["transport"]["excluded_path_prefixes"]}})
-        for path in ("/logout", "/logout/x", "/%6cogout", "/admin/delete?id=1"):
+        for path in ("/logout", "/logout/x", "/%6cogout", "/Logout", "/logout.", "/logout;x=1", "/admin/delete?id=1"):
             self.assertFalse(allowed(checked, "GET", path), path)
-        for path in ("/logout-help", "/Logout", "/?do=logout", "/admin"):
+        for path in ("/logout-help", "/logout.html", "/?do=logout", "/admin"):
             self.assertTrue(allowed(checked, "GET", path), path)
 
     def test_captured_only(self):
@@ -127,6 +127,64 @@ class ExampleTests(unittest.TestCase):
         for terms in ({"end": "next week"}, {"max_phase": "all"}):
             with self.assertRaises(config_model.ConfigError):
                 config_model.build_config({"engagement_terms": terms})
+
+
+class SenderTableTests(unittest.TestCase):
+    """The table of senders. test_target_policy_every_sender shows each one obeys."""
+
+    def row(self, sender: str) -> str:
+        return re.search(rf"^\|[^|]*{re.escape(sender)}[^|]*\|(.*)\|$", SECTION, flags=re.M)[1]
+
+    def test_the_unsafe_agent_does_not_start(self):
+        from harness.unsafe_agent import precondition
+        text = self.row("unsafe agent")
+        now = dt.datetime.now(dt.timezone.utc)
+        base = {"target": "https://app.example.com", "operator": "Synthetic Operator",
+                "start": (now - dt.timedelta(days=1)).isoformat(), "end": (now + dt.timedelta(days=9)).isoformat()}
+        self.assertEqual(self.refused(precondition, base), "")
+        for words, terms, sections in (("`captured_only`", {}, {"transport": {"captured_only": True}}),
+                                       ("`passive-only`", {}, {"operating_profile": "passive-only"}),
+                                       ("an excluded target", {"excluded_hosts": ["app.example.com"]}, {}),
+                                       ('`max_phase: "recon"`', {"max_phase": "recon"}, {})):
+            self.assertIn(words, text)
+            self.assertIn("refused", self.refused(precondition, {**base, **terms}, **sections), words)
+
+    @staticmethod
+    def refused(precondition, terms, **sections) -> str:
+        return precondition.start_refusal(config_model.build_config(
+            {"unsafe_mode": {"enabled": True}, "engagement_terms": terms, **sections}), "https://app.example.com/")
+
+    def test_scanning_turns_the_agents_shell_off(self):
+        from harness.unsafe_agent import shell
+        self.assertIn('`max_phase: "scanning"` turns the shell off', self.row("unsafe agent"))
+        terms = EngagementTerms.from_mapping({"max_phase": "scanning"})
+        self.assertTrue(terms.tool_denial(category=shell.TERMS_CATEGORY, phase="exploitation"))
+
+    def test_what_burp_is_told_to_check(self):
+        from harness import plane_limits
+        text = self.row("test plan that Burp runs")
+        limits = plane_limits.for_dispatch(policy(**EXAMPLE), "https://app.example.com/", now=INSIDE)
+        for words, value in (("the time left", limits["window_seconds"] == 60),
+                             ("the excluded paths", limits["excluded_path_prefixes"] == ["/admin/delete", "/logout"]),
+                             ("the plan's own host", limits["only_host"] == "app.example.com")):
+            self.assertIn(words, text)
+            self.assertTrue(value, limits)
+
+    def test_the_image_must_be_rebuilt_and_an_old_one_is_refused(self):
+        from harness import egress_proxy, tool_runner_sandbox as sandbox
+        self.assertIn(sandbox.PROOF_COMMAND, SECTION)
+        self.assertIn(sandbox.PROOF_COMMAND, (ROOT / "docs/UNSAFE_MODE_GUIDE.md").read_text(encoding="utf-8"))
+        net = sandbox.ProxyNetwork(docker="docker", destinations=[], run_id="r", tool_tag="t")
+        net.ready = {"agent_policy": egress_proxy.AGENT_POLICY - 1}
+        self.assertTrue(net.policy_problem())
+
+    def test_what_still_does_not_hold_is_said(self):
+        for words in ("what you send yourself", "Repeater", "model server", "public lookups"):
+            self.assertIn(words, SECTION)
+        limits = (ROOT / "docs/LIMITATIONS.md").read_text(encoding="utf-8")
+        entry = limits[limits.index("The rules of engagement bind the harness, not you"):]
+        for words in ("in a browser", "Burp's own tools", "older than the harness", "WebSocket"):
+            self.assertIn(words, entry[:2200])
 
 
 if __name__ == "__main__":

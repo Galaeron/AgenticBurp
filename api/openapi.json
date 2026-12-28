@@ -3037,11 +3037,21 @@
       },
       "PlaneDispatch": {
         "additionalProperties": true,
-        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.\ntraffic_marker null = the marker is off (traffic_marker.enabled: false).",
+        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.\ntraffic_marker null = the marker is off (traffic_marker.enabled: false).\nengagement_limits null = no engagement limit is set.",
         "properties": {
           "dispatch_nonce": {
             "title": "Dispatch Nonce",
             "type": "string"
+          },
+          "engagement_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaneEngagementLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "plan_id": {
             "title": "Plan Id",
@@ -3078,6 +3088,44 @@
           "policy"
         ],
         "title": "PlaneDispatch",
+        "type": "object"
+      },
+      "PlaneEngagementLimits": {
+        "additionalProperties": true,
+        "description": "The engagement's limits the Burp plane checks on every send of a dispatched plan.",
+        "properties": {
+          "excluded_path_prefixes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Path Prefixes",
+            "type": "array"
+          },
+          "only_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Only Host"
+          },
+          "window_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Seconds"
+          }
+        },
+        "title": "PlaneEngagementLimits",
         "type": "object"
       },
       "PlaneObservationSubmission": {

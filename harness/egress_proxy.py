@@ -27,9 +27,19 @@ CONNECT tunnel, and only to a destination on the run's allowlist:
   for the command); the run's traffic marker replaces any copy the request carries.
   The operator's path rules hold for each request too, and a method override counts as
   the method it asks for (request_meaning).
+  Before all of those stands the engagement's target policy (target_request_policy, the
+  same code the Python transport asks): excluded paths, the engagement window and daily
+  hours at the moment of the request, excluded hosts and max_phase. No rule and no
+  approval lifts it, and a proxy that cannot read it does not start.
 
-Stdlib plus harness.address_ranges and harness.request_meaning only, so the same file runs in the proxy
-container (`python -m harness.egress_proxy`, configured by the
+What the proxy can see. A plain http request: its method, target, headers and body. Of an
+https connection it sees a CONNECT line, the host and port, never a path. Agent-shell mode
+therefore refuses every CONNECT, with or without an excluded path. Outside that mode (ffuf
+and sqlmap) tunnels pass and no target policy is applied here: inside a run those tools
+reach only the run's own loopback proxy (tool_proxy), whose sends the transport judges.
+
+Stdlib plus the harness modules that docker/egress-proxy.Dockerfile copies, which import
+the standard library only, so the same file runs in the proxy container (`python -m harness.egress_proxy`, configured by the
 HARNESS_EGRESS_CONFIG environment variable, decisions on stdout).
 """
 from __future__ import annotations
@@ -37,6 +47,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import os
 import socket
 import sys
@@ -47,6 +58,7 @@ from typing import Callable, Iterable
 
 from harness import request_meaning
 from harness.address_ranges import special_purpose_reason
+from harness.target_request_policy import TargetRequestPolicy
 
 CONFIG_ENV = "HARNESS_EGRESS_CONFIG"
 DEFAULT_PORT = 3128
@@ -56,7 +68,9 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 _MAX_AGENT_BODY_BYTES = 1024 * 1024
 # What this proxy's agent mode enforces; its ready line says it, and the launcher refuses
 # an older image, which would let through what a rule denies.
-AGENT_POLICY = 2
+AGENT_POLICY = 3
+# The reason code of a request the engagement's target policy refuses ("<code>: <why>").
+POLICY_REFUSED = "target_policy"
 _HOP_BY_HOP = {"proxy-connection", "proxy-authorization", "proxy-authenticate",
                "connection", "keep-alive"}
 
@@ -174,6 +188,30 @@ class AgentPolicy:
     # shown this command and approved it, which answers the rules that ask.
     rules: tuple[dict, ...] = ()
     approved: bool = False
+    # The engagement's limits, and the target's origin they are judged on: a loopback
+    # target has another name inside the container than the one the operator excluded.
+    policy: TargetRequestPolicy = field(default_factory=TargetRequestPolicy)
+    origin: str = ""
+
+    def policy_refusal(self, method: str, url: str, headers: Iterable[tuple[str, str]] = (),
+                       body: bytes = b"") -> str:
+        """Why the engagement's limits refuse this request now, or "". Every place the
+        request names is judged: its target, a path a rewrite header names and, while
+        hosts are excluded, the host its Host header names."""
+        if not self.policy.restricts:
+            return ""
+        headers = list(headers)
+        path = split_target(url)[1]
+        reason = self.policy.wire_denial(self.origin, path)
+        reason = reason or self.policy.rewrite_denial(self.origin, headers)
+        if self.policy.terms is not None and self.policy.terms.excluded_hosts:
+            for name, value in headers:
+                if name.strip().lower() == "host":
+                    reason = reason or self.policy.wire_denial(f"http://{value}", path)
+        if not reason and request_meaning.writes(
+                request_meaning.asked_methods(method, url, headers, body)):
+            reason = self.policy.write_denial(self.origin)
+        return f"{POLICY_REFUSED}: {reason}" if reason else ""
 
     def refusal(self, method: str, url: str = "", headers: Iterable[tuple[str, str]] = (),
                 body: bytes = b"") -> str:
@@ -181,6 +219,9 @@ class AgentPolicy:
         if method == "CONNECT":
             return "tunnel_refused: agent shell requests must be plain http"
         headers = list(headers)
+        limited = self.policy_refusal(method, url, headers, body)
+        if limited:
+            return limited
         methods = request_meaning.asked_methods(method, url, headers, body)
         ruled = request_meaning.strictest(self.rules, methods,
                                           request_meaning.asked_paths(url, headers))
@@ -196,9 +237,15 @@ class AgentPolicy:
 
     @classmethod
     def from_config(cls, raw: object) -> "AgentPolicy | None":
+        """None without agent mode. A target policy that is missing or cannot be read
+        raises ValueError: the proxy then does not start."""
         if not isinstance(raw, dict):
             return None
-        return cls(max_requests=max(0, int(raw.get("max_requests", 0))),
+        origin = raw.get("origin")
+        if not isinstance(origin, str) or not origin.startswith("http://"):
+            raise ValueError("the agent policy names no http origin")
+        return cls(policy=TargetRequestPolicy.from_plain(raw.get("policy")), origin=origin,
+                   max_requests=max(0, int(raw.get("max_requests", 0))),
                    allow_writes=raw.get("allow_writes") is True,
                    rules=tuple({k: str(r[k]) for k in ("method", "path_prefix", "decision")}
                                for r in raw.get("rules") or ()),
@@ -284,6 +331,13 @@ def _split_authority(authority: str, default_port: int) -> tuple[str, int]:
     return host, port
 
 
+def split_target(target: str) -> tuple[str, str]:
+    """(authority, path and query) of an absolute-URI request target, as it is forwarded."""
+    rest = target.partition("://")[2]
+    slash = rest.find("/")
+    return (rest, "/") if slash < 0 else (rest[:slash], rest[slash:])
+
+
 def parse_request_head(head: bytes, *, marker: tuple[str, str] | None = None,
                        replace_marker: bool = False) -> tuple[str, str, int, bytes]:
     """(method, host, port, request bytes to send upstream) for one proxy request.
@@ -305,9 +359,7 @@ def parse_request_head(head: bytes, *, marker: tuple[str, str] | None = None,
         return "CONNECT", host, port, b""
     if not target.lower().startswith("http://"):
         raise ValueError("not an absolute http:// URI")
-    rest = target[len("http://"):]
-    slash = rest.find("/")
-    authority, path = (rest, "/") if slash < 0 else (rest[:slash], rest[slash:])
+    authority, path = split_target(target)
     host, port = _split_authority(authority, 80)
     headers = [line for line in lines[1:] if line
                and line.split(":", 1)[0].strip().lower() not in _HOP_BY_HOP]
@@ -391,6 +443,14 @@ class EgressProxy:
         finally:
             writer.close()
 
+    async def _refuse(self, writer, method: str, decision: Decision, port: int,
+                      reason: str) -> None:
+        self.log.write(method=method, host=decision.host, port=port,
+                       address=decision.address, decision="refused", reason=reason)
+        writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n"
+                     b"X-Harness-Egress: refused\r\n\r\n")
+        await writer.drain()
+
     async def _serve_one(self, reader, writer) -> None:
         try:
             head = await self._read_head(reader)
@@ -417,15 +477,18 @@ class EgressProxy:
             self.agent.refusal(method, asked_url, asked_headers, body)
             if self.agent is not None else "")
         if reason:
-            self.log.write(method=method, host=decision.host, port=port,
-                           address=decision.address, decision="refused", reason=reason)
-            writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n"
-                         b"X-Harness-Egress: refused\r\n\r\n")
-            await writer.drain()
+            await self._refuse(writer, method, decision, port, reason)
             return
         if self.agent is not None:
             self.agent.used += 1      # reserved before any await; given back on failure
         await self._pace()
+        # The wait for its turn can pass the end of the window.
+        late = (self.agent.policy_refusal(method, asked_url, asked_headers, body)
+                if self.agent is not None else "")
+        if self.agent is not None and late:
+            self.agent.used -= 1
+            await self._refuse(writer, method, decision, port, late)
+            return
         try:
             up_reader, up_writer = await asyncio.wait_for(
                 self._connect(decision.address, port), _CONNECT_TIMEOUT_SECONDS)
@@ -485,8 +548,8 @@ async def _pipe_both(c_reader, c_writer, u_reader, u_writer) -> None:
 def config_from_env(raw: str) -> dict:
     """The container's settings: {"destinations": [[host, port], ...], "run_id",
     "tool_tag", "port", "min_interval", "marker": [header, value] or absent,
-    "agent": {"max_requests", "allow_writes", "rules", "approved"} or absent (agent-shell
-    mode)}."""
+    "agent": {"max_requests", "allow_writes", "rules", "approved", "policy"
+    (TargetRequestPolicy.to_plain), "origin"} or absent (agent-shell mode)}."""
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("destinations"), list):
         raise ValueError(f"{CONFIG_ENV} needs a destinations list")
@@ -511,9 +574,12 @@ async def _serve_forever(config: dict) -> None:
 
 def main() -> int:
     raw = os.environ.get(CONFIG_ENV, "")
+    # The decision line is the record; a refusal's own log line would name the path.
+    logging.getLogger("harness.engagement_terms").disabled = True
     try:
         config = config_from_env(raw)
-    except ValueError as exc:
+        AgentPolicy.from_config(config.get("agent"))
+    except (ValueError, KeyError, TypeError) as exc:
         print(f"egress_proxy: {exc}", file=sys.stderr)
         return 2
     asyncio.run(_serve_forever(config))

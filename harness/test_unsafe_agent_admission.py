@@ -604,7 +604,7 @@ def note(word):
         f.write(word + chr(10))
 if args[0] == "logs":
     print('{{"decision": "ready", "method": "START", "reason": '
-          '"{{\\"pins\\": {{\\"host.docker.internal\\": \\"10.0.0.5\\"}}, \\"agent_policy\\": 2}}"}}')
+          '"{{\\"pins\\": {{\\"host.docker.internal\\": \\"10.0.0.5\\"}}, \\"agent_policy\\": 3}}"}}')
     for _ in range(4):
         print('{{"decision": "allowed", "method": "GET"}}')
 elif args[0] == "rm":

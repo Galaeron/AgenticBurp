@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from harness import config_model, egress_proxy as ep, tool_runner, tool_runner_sandbox as sb
+from harness.target_request_policy import TargetRequestPolicy
 from harness.testing_fixtures.process_state import sandbox_log_dir
 from harness.unsafe_agent import approvals, precondition, shell
 from harness.unsafe_agent.executor import TOOLS, Executor, StepContext
@@ -52,7 +53,8 @@ def _shell(launcher=None, check=lambda: "", target=TARGET):
     audit: list[dict] = []
     tools = shell.AgentShell(target=precondition.PinnedTarget.from_url(target), run_id="run-1",
                              marker=("X-Harness-Run", "run-1"), audit=audit.append,
-                             launcher=launcher or FakeLauncher(), check=check)
+                             launcher=launcher or FakeLauncher(), check=check,
+                             policy=TargetRequestPolicy())
     return tools, audit
 
 
@@ -339,12 +341,13 @@ class LaunchTests(unittest.TestCase):
             result = shell.launch_in_sandbox(
                 ["bash", "-c", "id"], image=shell.AGENT_IMAGE, host="shop.test", port=8080,
                 run_id="run-1", tool_tag="agent_bash:agent", marker=("X-Harness-Run", "run-1"),
-                max_requests=5, allow_writes=False)
+                max_requests=5, allow_writes=False, policy=TargetRequestPolicy(),
+                origin="http://shop.test:8080")
         return result, argvs
 
     def test_container_is_confined(self):
         result, argvs = self._launch({"pins": {"shop.test": "10.0.0.5"}, "pin_refusals": {},
-                                      "agent_policy": 2})
+                                      "agent_policy": 3})
         (cmd,) = argvs
         self.assertEqual(result.stdout, "hello")
         self.assertEqual(result.decisions, [{"method": "GET", "decision": "allowed"}])
@@ -618,7 +621,7 @@ class LiveAgentShellTest(unittest.TestCase):
         port = server.server_address[1]
         tools = shell.AgentShell(target=precondition.PinnedTarget.from_url(
             f"http://127.0.0.1:{port}/"), run_id="live-1", marker=("X-Harness-Run", "live-1"),
-            audit=lambda entry: None)
+            audit=lambda entry: None, policy=TargetRequestPolicy())
         self.assertEqual(tools.refusal(), "")
         alias = f"http://{tool_runner._HOST_ALIAS}:{port}"
         ex = _executor_for(tools)

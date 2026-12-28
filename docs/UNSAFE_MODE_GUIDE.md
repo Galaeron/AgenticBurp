@@ -84,6 +84,11 @@ In `run1.json` check:
 
 Also run `docker logs unsafe-lab` and confirm the lab is still up. Ctrl+C stops a run.
 
+**The rules of engagement stand above everything here.** Excluded paths and hosts, the window and the daily hours,
+`max_phase` and `captured_only` ([USER_MANUAL](USER_MANUAL.md#rules-of-engagement)) hold for the agent, its sub-agents
+and a resumed run. No rule in `approvals.yaml` and no "yes" lifts them, so you need not repeat them there. A resumed
+run obeys the settings in force when you resume it.
+
 ## Part 3. Active run, with you approving each write
 
 Only after Part 2 is clean. Set `active_enabled: true`, then create `approvals.yaml`:
@@ -118,7 +123,7 @@ These tools stay off until this passes on your machine. From the repo root:
 
 The first two images are needed by the proof itself. The proof uses only a small server it starts locally.
 
-**Expect:** exit code 0 and every entry under `checks` true. The six that protect you most:
+**Expect:** exit code 0 and every entry under `checks` true. The seven that protect you most:
 
 | Check | Proves |
 |---|---|
@@ -128,6 +133,7 @@ The first two images are needed by the proof itself. The proof uses only a small
 | `agent_tunnel_refused` | it cannot tunnel out |
 | `agent_out_of_scope_refused` | other hosts are blocked |
 | `agent_budget_capped` | the request cap holds |
+| `agent_excluded_path_refused` | an excluded path is blocked, also in another spelling |
 
 Then the live test. macOS or Linux:
 
@@ -137,7 +143,14 @@ PowerShell:
 
     $env:HARNESS_LIVE_AGENT_SHELL="1"; python -m unittest harness.test_unsafe_agent_shell.LiveAgentShellTest
 
-When both pass, set `shell_tools: true` and repeat Part 3. It works for plain http targets only.
+When both pass, set `shell_tools: true` and repeat Part 3. It works for plain http targets only: inside an https
+connection the proxy sees the host and nothing else, so it refuses every such tunnel instead of guessing the path.
+
+When a command's request is refused by your rules of engagement, the command's result and the audit log say so under
+`limits_refused`, with the reason and how often. `max_phase: "scanning"` refuses every shell and browser command.
+
+**After every update of the harness, build and prove the proxy image again** (the command above). An older image does
+not know these limits, and the tools refuse to run with it.
 
 | Problem | What to do |
 |---|---|
