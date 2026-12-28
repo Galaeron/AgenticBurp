@@ -6,7 +6,7 @@ from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures import odd_inputs as pages
 from harness.testing_fixtures.odd_input_runs import capture, raw, run
 from harness.testing_fixtures.odd_inputs import App
-from harness.validators.foreign_records import is_other_record
+from harness.validators.foreign_records import Records, is_other_record
 from harness.validators.random_order import READ_REPEATS
 from harness.validators.type_confusion_validator import TypeConfusionValidator
 
@@ -135,6 +135,14 @@ class ReadTests(unittest.TestCase):
         theirs = capture(NOWHERE, page, "/api/orders/search", body={"orderId": "42"}, user="bob")
         self.assertFalse(ask(page, {"orderId": "41"})[0].confirmed)
         self.assertTrue(ask(page, {"orderId": "41"}, captured=[theirs])[0].confirmed)
+
+    def test_a_record_the_caller_gets_anyway_is_not_the_owner_s_alone(self):
+        from types import SimpleNamespace
+        served = json.dumps({"items": [pages.PAID["42"]]})
+        answer = SimpleNamespace(status=200, body=served)
+        records = Records.__new__(Records)
+        self.assertTrue(records._holds_answer(served, answer, []))
+        self.assertFalse(records._holds_answer(served, answer, [answer]))
 
     def test_a_check_passed_with_a_value_the_run_knew_is_medium_at_most(self):
         page, body, _ = FLAWS["true passes an access code"]
@@ -303,6 +311,37 @@ class LoginTests(unittest.TestCase):
         self.assertFalse(result.confirmed)
         self.assertIn("transport.session_probe.path", result.summary)
 
+    def test_a_public_page_that_names_the_account_tells_nothing(self):
+        inner = pages.login(lambda p: "" if isinstance(p, str) else "guest")
+
+        def page(a):
+            return (200, {"seller of the month": "alice"}) if a.path == "/api/best" else inner(a)
+        result, _ = self.login(page, captured=[capture(NOWHERE, page, "/api/best")])
+        self.assertIn("transport.session_probe.path", result.summary)
+
+    def test_only_this_identity_s_own_reads_are_used(self):
+        page = pages.login(lambda p: "" if isinstance(p, str) else "alice")
+        result, _ = self.login(page, captured=[capture(NOWHERE, page, "/api/me", user="bob")])
+        self.assertIn("transport.session_probe.path", result.summary)
+
+    def test_the_last_session_is_asked_as_the_first_is(self):
+        odd = []
+        page = pages.login(lambda p: "" if isinstance(p, str) else odd.append(1) or ("alice" if len(odd) == 1 else "guest"))
+        result, _ = self.login(page)
+        self.assertFalse(result.confirmed)
+        self.assertIn("last session", result.summary)
+
+    def test_no_session_stays_registered(self):
+        legs = []
+
+        def kept():
+            legs.append(leg())
+            return legs[-1]
+        page = pages.login(lambda p: "" if isinstance(p, str) else "alice")
+        exchange = capture(NOWHERE, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+        run(kept, exchange, CLS, page=page, login=LOGIN, captured=[capture(NOWHERE, page, "/api/me")])
+        self.assertEqual({s.session_id for s in legs[0].run_context.sessions.all()}, {"identity:alice", "identity:bob"})
+
     def test_a_jwt_names_its_account(self):
         import base64
 
@@ -319,7 +358,7 @@ class LoginTests(unittest.TestCase):
             self.assertEqual(result.confirmed, expected, result.summary)
 
     def test_a_token_is_neither_stored_nor_shown(self):
-        from harness import store
+        from harness import store, store_writer
         page = pages.login(lambda p: "" if isinstance(p, str) else "alice")
         with App(page) as app:
             exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
@@ -327,7 +366,7 @@ class LoginTests(unittest.TestCase):
         self.assertTrue(result.confirmed, result.summary)
         token = f"{1:032x}"[:-1]
         self.assertNotIn(token, result.summary + result.evidence + result.raw_output)
-        store.drain_writes() if hasattr(store, "drain_writes") else None
+        store_writer.drain_deferred_writes()
         for path in store._DB_PATH.parent.rglob("*"):
             if path.is_file():
                 self.assertNotIn(token.encode(), path.read_bytes(), path.name)

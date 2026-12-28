@@ -77,6 +77,8 @@ class RepeatedParameterTests(unittest.TestCase):
         self.assertEqual(refused.response_status, 403)
         self.assertTrue(ask(page, [("dept", "sales")], captured=[refused])[0].confirmed)
         self.assertFalse(ask(page, [("dept", "sales")])[0].confirmed)
+        staff["board"] = [{"id": 9, "dept": "board", "name": ""}]       # only the name of what is withheld
+        self.assertFalse(ask(page, [("dept", "sales")], captured=[refused])[0].confirmed)
 
     def test_what_another_identity_was_served_counts(self):
         page = REPEATED["first checked, last used"]

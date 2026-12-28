@@ -380,7 +380,8 @@ STUBS: list[dict[str, Any]] = [
     {"id": 42, "status": "unavailable"}, {"id": 42, "status": 404}, {"id": 42, "customer": "", "total": 0, "status": ""},
     {"id": 42, "customer": "N/A", "total": "0.00", "town": "-", "status": "closed"},
     {"id": 42, "customer": "hidden", "total": None, "town": "not available"},
-    {"id": 42, "customer": "you may not see order 42", "accessCode": "E17", "checkedAt": "2026-12-28T10:00:00Z"}]
+    {"id": 42, "customer": "you may not see order 42", "accessCode": "E17", "checkedAt": "2026-12-28T10:00:00Z"},
+    {"id": 42, "town": "42", "customer": "#42"}]
 PAID: dict[str, dict[str, Any]] = {
     "41": {"id": 41, "customer": "alice", "total": 12, "status": "paid", "town": "Leeds", "checkedAt": "2026-12-27T09:00:00Z"},
     "42": {"id": 42, "customer": "bob", "total": 99, "status": "open"}}
