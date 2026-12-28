@@ -23,6 +23,7 @@ import html
 import re
 import secrets
 import time
+from abc import abstractmethod
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -236,8 +237,9 @@ class ValueProbeValidator(Validator):
         method = (exchange.method or "GET").upper()
         return [t for t in param_targets(exchange) if t[0] == QUERY or method not in _READS]
 
+    @abstractmethod
     async def examine(self, probe: Probe) -> Case:
-        raise NotImplementedError
+        """What one input gives."""
 
     # -- routing -----------------------------------------------------------------
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:

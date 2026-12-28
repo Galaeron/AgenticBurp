@@ -33,7 +33,8 @@ _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 # Enough writes for every leg that restores what it changed.
 _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_trust api_security_validator ssti xxe "
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
-           "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper").split()
+           "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
+           "code_eval argument_option page_directives").split()
 
 
 class _Sinks(HTMLParser):
@@ -115,6 +116,8 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         # Only the pages that take their time: elsewhere it would add requests to every input.
         validators["timing_proof"]["enabled"] = any(p.group == "timing" for p in known)
         validators["jwt_forge"]["key_sources"] = validators["saml_signature"]["wrapping"] = True
+        for name in ("code_eval", "argument_option", "page_directives"):
+            validators[name].update(enabled=True, timeout=0.1)   # a loopback fetch ends before its answer
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):

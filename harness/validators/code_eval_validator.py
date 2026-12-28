@@ -105,12 +105,12 @@ class CodeEvalValidator(ValueProbeValidator):
     async def _judge(self, probe: Probe, form: Form, sent: Expression, out: Any) -> Case:
         """The input gave the product once: its twin, its neighbours, its repeats."""
         what = f"{sent.value!r} gave {sent.product!r}"
-        if returned(sent.literal, out.body):
-            return Case(LEAD, f"{what}, but the multiplication came back as text too")
         other = expression(form, ":")
         twin = await probe.ask(other.value)
         if other.computed(twin):
             return Case(NEGATIVE, f"the product also came for {other.value!r}, which no evaluator computes")
+        if returned(sent.literal, out.body):
+            return Case(LEAD, f"{what}, but the multiplication came back as text too")
         for delimiters in _TEMPLATES[form.language]:
             inside = expression(form, template=delimiters)
             if inside.computed(await probe.ask(inside.value)):

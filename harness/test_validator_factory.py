@@ -71,7 +71,8 @@ class FactoryTest(unittest.TestCase):
         # Off unless switched on: config.yaml ships them disabled or the factory defaults them off.
         opt_in = {"cross_identity", "authz_reads", "graphql_authz", "query_injection",
                   "identity_drift", "uniqueness_race", "one_time_credential", "workflow_misuse",
-                  "optimistic_lock", "jndi_injection", "prompt_canary", "public_backends"}
+                  "optimistic_lock", "jndi_injection", "prompt_canary", "public_backends",
+                  "code_eval", "argument_option", "page_directives"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])
         self.assertEqual(reg.validators["ssrf"].timeout, 2.5)
         self.assertIs(reg.validators["ssrf"]._collab, reg.collaborator)

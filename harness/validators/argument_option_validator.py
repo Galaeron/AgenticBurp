@@ -28,6 +28,8 @@ from urllib.parse import urlsplit
 from harness.categories import finding_class
 from harness.models import Finding, HttpExchange
 from . import effects as fx
+from .base import class_key
+from .command_injection_validator import CommandInjectionValidator
 from .injection_targets import current_value, _name_words
 from .request_inputs import leaf_name
 from .value_probe import CONFIRMED, LEAD, NEGATIVE, Case, Probe, ValueProbeValidator, texts, word
@@ -68,7 +70,7 @@ PROGRAMS = (
     _p("bsdtar", ARCHIVE, "--version", r"\bbsdtar \d+\.\d+\S* - libarchive", r"\bbsdtar: Option --{o} is not supported"),
     _p("zip", ARCHIVE, "-v", r"\bThis is Zip \d+\.\d+", r"\(long option '{o}' not supported\)"),
     _p("ImageMagick", CONVERT, "-version --version", r"\bVersion: ImageMagick \d+\.\d+",
-       r"\b(?:convert|magick|identify|mogrify)(?:-im\d)?(?:\.exe)?: unrecognized option [`'\"]-{0,2}{o}'"),
+       r"\b(?:convert|magick|identify|mogrify)[\w.-]*: unrecognized option [`'\"]-{0,2}{o}'"),
     _p("ffmpeg", CONVERT, "-version --version", r"\bff(?:mpeg|probe) version \S+ Copyright",
        r"\bUnrecognized option '-{0,2}{o}'"),
     _p("pandoc", CONVERT, "--version", r"\bpandoc(?:\.exe)? \d+\.\d+", r"\bUnknown option --{o}\b"),
@@ -119,12 +121,19 @@ def kinds_of(exchange: HttpExchange, loc: str, param: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _of_the_command_class(finding: Finding) -> bool:
+    label = finding.vulnerability_class or ""
+    return finding_class(label) == "command_injection" or class_key(label) in {
+        class_key(c) for c in CommandInjectionValidator.finding_classes}
+
+
 def named_by(finding: Finding | None, param: str) -> bool:
     """A finding of this or the command class that names the input. A dispatch that goes
     through every parameter names each of them and is no evidence."""
     return (finding is not None and not getattr(finding, "parameter_only", False)
             and (finding.parameter_name or "").strip() in (param, leaf_name(param))
-            and finding_class(finding.vulnerability_class or "") in ("argument_injection", "command_injection"))
+            and (_of_the_command_class(finding)
+                 or finding_class(finding.vulnerability_class or "") == "argument_injection"))
 
 
 class ArgumentOptionValidator(ValueProbeValidator):
@@ -136,8 +145,7 @@ class ArgumentOptionValidator(ValueProbeValidator):
     TITLE = "Program option injection"
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
-        return (super().applies(finding, exchange)
-                or finding_class(finding.vulnerability_class or "") == "command_injection")
+        return super().applies(finding, exchange) or _of_the_command_class(finding)
 
     @classmethod
     def candidates(cls, exchange: HttpExchange, finding: Finding | None = None) -> list[tuple[str, str]]:

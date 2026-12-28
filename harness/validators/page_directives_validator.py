@@ -106,12 +106,12 @@ class PageDirectivesValidator(ValueProbeValidator):
         return call or lead or Case(NEGATIVE, "no directive was processed")
 
     async def _judge(self, probe: Probe, what: str, make: Callable[..., Directive], sent: Directive, out: Any) -> Case:
-        if returned(sent.literal, out.body):
-            return Case(LEAD, f"{what} was processed, but the directive came back as text too")
         other = make(twin=True)
         twin = await probe.ask(other.value)
         if other.computed(twin):
             return Case(NEGATIVE, f"the same came for {other.value!r}, which is no directive")
+        if returned(sent.literal, out.body):
+            return Case(LEAD, f"{what} was processed, but the directive came back as text too")
 
         def attack() -> tuple[str, Callable[[Any], bool]]:
             new = make()
