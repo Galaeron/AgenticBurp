@@ -17,12 +17,14 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+from urllib.parse import parse_qsl, quote, urlparse, urlunparse
 
 import httpx
 
 from .base import Validator, ValidationResult
 from . import effects as fx
+from .injection_targets import QUERY, coverage_note, select_targets
+from .probe_refusal import turned_away
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -31,6 +33,7 @@ log = logging.getLogger("harness.validators.header_injection")
 
 _MARKER_HEADER = "X-Harness-Crlf-Probe"
 _MARKER_VALUE = "injected"
+_MAX_PARAMS = 5  # bounded, same discipline as the other new validators
 
 
 @dataclass
@@ -42,8 +45,8 @@ class HeaderInjectionTestResult:
     evidence: str
     vulnerable: bool = False
     checked: bool = True
-    # Why the probe got no response, as "blocked" (refused by scope,
-    # gate or budget) or "error" (transport failure); empty when it was answered.
+    # Why the probe did not reach the page: "blocked" (refused by scope,
+    # gate or budget), "error" (transport failure) or "turned_away"; empty otherwise.
     unsent: str = ""
 
     def to_dict(self) -> dict:
@@ -141,7 +144,14 @@ class HeaderInjectionValidator(Validator):
                     evidence="", raw_output="[]",
                 )
 
-            for param in candidates:
+            targets, coverage = select_targets(finding, [(QUERY, p) for p in candidates], _MAX_PARAMS)
+            if not targets:
+                return ValidationResult(
+                    validator=self.get_name(), status="skipped",
+                    finding_class=finding.vulnerability_class, confidence=0.0, control_outcome=coverage,
+                    summary=f"The parameter {finding.parameter_name!r} is not in the query string, the only "
+                            "place this check injects into; it was not tested")
+            for _location, param in targets:
                 tests.append(await self._probe_param(exchange, param))
 
             vulnerable_tests = [t for t in tests if t.vulnerable]
@@ -157,9 +167,9 @@ class HeaderInjectionValidator(Validator):
                     status="blocked" if refused and not answered else "inconclusive",
                     finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Header-injection check incomplete: {len(unsent)} of {len(tests)} "
-                            f"probe(s) got no response ({why}); not a negative result",
+                            f"probe(s) did not reach the page ({why}); not a negative result",
                     evidence=f"{answered} answered probe(s) showed no injected header, but a probe "
-                             f"that never reached the target cannot show one.",
+                             f"that never reached the page cannot show one.",
                     raw_output=self._build_raw_output(tests),
                 )
             summary_parts = []
@@ -168,7 +178,7 @@ class HeaderInjectionValidator(Validator):
                 for t in vulnerable_tests:
                     summary_parts.append(f"  - {t.test_name}: {t.detail}")
             else:
-                summary_parts.append(f"Probed {len(candidates)} parameter(s), no CRLF injection into response headers confirmed")
+                summary_parts.append(f"Probed {len(targets)} parameter(s), no CRLF injection into response headers confirmed" + coverage_note(coverage, finding))
 
             return ValidationResult(
                 validator=self.get_name(),
@@ -178,6 +188,7 @@ class HeaderInjectionValidator(Validator):
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
+                control_outcome="" if vulnerable else coverage,
                 # Measured impact (confirmed only): parameters injected of parameters answered.
                 impact_hits=len(vulnerable_tests) if vulnerable else 0,
                 impact_trials=len(tests) - len(unsent) if vulnerable else 0,
@@ -192,31 +203,28 @@ class HeaderInjectionValidator(Validator):
             )
 
     def _extract_query_params(self, exchange: HttpExchange) -> list[str]:
-        parsed = urlparse(exchange.url)
-        qs = parse_qs(parsed.query)
-        return list(qs.keys())[:5]  # bounded, same discipline as the other new validators
+        return list(dict.fromkeys(k for k, _v in parse_qsl(urlparse(exchange.url).query, keep_blank_values=True)))
 
     async def _probe_param(self, exchange: HttpExchange, param: str) -> HeaderInjectionTestResult:
         parsed = urlparse(exchange.url)
-        qs = parse_qs(parsed.query)
-        original = qs.get(param, [""])[0]
-
-        # httpx/urllib will typically encode %0d%0a for us if we hand it as
-        # part of a value via urlencode -- send it pre-encoded explicitly so
-        # we're testing what a raw byte-level CRLF would do, not relying on
-        # the client library's own encoding behavior to happen to preserve it.
-        payload = original + "%0d%0a" + _MARKER_HEADER + ":%20" + _MARKER_VALUE
-        new_qs = dict(qs)
-        new_qs[param] = [payload]
-        flat_qs = "&".join(f"{k}={v[0]}" for k, v in new_qs.items())
-        probe_url = urlunparse(parsed._replace(query=flat_qs))
+        # The payload's CR LF goes out as the literal %0d%0a, so the query is built here; every
+        # other parameter keeps its captured value.
+        injected = f"%0d%0a{_MARKER_HEADER}:%20{_MARKER_VALUE}"
+        probe_url = urlunparse(parsed._replace(query="&".join(
+            f"{quote(k, safe='')}={quote(v, safe='')}{injected if k == param else ''}"
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True))))
 
         try:
-            # Only through the run (Validator's no-run guard).
-            from types import SimpleNamespace
+            # Only through the run (Validator's no-run guard), as the captured identity.
             from harness.run_context import TypedRequest
+            from .transport import bind_session
+            headers = {"User-Agent": self.user_agent,
+                       **{k: v for k, v in (exchange.request_headers or {}).items()
+                          if k.lower() not in ("host", "content-length", "content-type", "if-none-match",
+                                               "if-modified-since", "range")}}
+            session_ref, headers = bind_session(self.run_context, headers)
             outcome = await self.run_context.executor().execute(
-                TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
+                TypedRequest("GET", probe_url, headers=headers), session_ref=session_ref,
                 capability=self.get_name(), max_redirects=self.max_redirects)
             if not outcome.ok:
                 if outcome.outcome == "error":
@@ -225,19 +233,21 @@ class HeaderInjectionValidator(Validator):
                     return self._unsent(param, "error", failure)
                 return self._unsent(param, "blocked", f"refused ({outcome.outcome}"
                                     + (f": {outcome.error})" if outcome.error else ")"))
-            response = SimpleNamespace(status_code=outcome.status,
-                                       headers=outcome.headers)
         except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Header injection probe failed for param {param}: {e}")
             return self._unsent(param, "error", e.__class__.__name__)
 
-        return judge_header_probe(param, _MARKER_HEADER, _MARKER_VALUE,
-                                  header_value(exchange.response_headers, _MARKER_HEADER) is not None,
-                                  header_value(response.headers, _MARKER_HEADER),
-                                  f"Status: {response.status_code}")
+        judged = judge_header_probe(param, _MARKER_HEADER, _MARKER_VALUE,
+                                    header_value(exchange.response_headers, _MARKER_HEADER) is not None,
+                                    header_value(outcome.headers, _MARKER_HEADER),
+                                    f"Status: {outcome.status}")
+        away = turned_away(outcome.status, outcome.headers, exchange.response_status, exchange.url)
+        if away and not judged.vulnerable:
+            return self._unsent(param, "turned_away", f"turned away ({away})")
+        return judged
 
     def _unsent(self, param: str, kind: str, why: str) -> HeaderInjectionTestResult:
-        """A probe that got no response: unchecked, and never a pass."""
+        """A probe that got no response, or was turned away before the page: unchecked, never a pass."""
         return HeaderInjectionTestResult(f"Probe: {param}", False, "low",
                                           f"probe of {param!r}: {why}", "", checked=False,
                                           vulnerable=False, unsent=kind)

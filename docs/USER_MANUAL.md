@@ -279,6 +279,18 @@ The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
 
+**GraphQL with introspection switched off.** `validators.graphql.suggestions: true` (off as
+shipped) lets the GraphQL check go on when the endpoint refuses its schema: it asks for
+misspelt field names, reads the real ones in error texts such as `Did you mean "users"?`, and
+asks for credential-named fields with them. It sends read-only queries, never a mutation, at
+most `validators.graphql.max_suggestion_sends` per check (30; hard cap 60). Only a returned
+credential value confirms: not a placeholder such as `[REDACTED]`, not a value the request itself
+carried, and a token or API key only from a list that holds different ones, because an account may
+read its own. The names alone are listed as an observation (at most 20), and a
+page that merely repeats what it is sent gives none. Queries go as GET; a server that takes only
+POST also needs `validators.allow_mutating_replay` and a raised
+`validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
+
 ### Reading what was not tested
 
 A check a safety setting held back was **not tested**. That is not a negative
@@ -335,7 +347,9 @@ once after the park, and a second refusal stands.
 `mode` is `single` (one agent, the default), `wave` or `parallel` (a fixed set of agents, each with one
 hypothesis) or `auto`: an agent may start others for parts of the work, two levels deep, wait for them and
 message them. Whatever the mode, one gate decides every step, and all agents share the run's budgets, its phase
-and your answers. A run needs no capture: without one the agent crawls the target itself.
+and your answers. Every request then passes one admission step just before it leaves, whoever built it (the agent,
+a coded check, a proof, a page in the browser): not paused or cancelled, writes in the active phase only, your
+rules, your answer, one send of the budget. A shell command's requests pass the same rules in its egress proxy. A run needs no capture: without one the agent crawls the target itself.
 
 | Tool | What it does | Held to |
 |---|---|---|
@@ -343,15 +357,31 @@ and your answers. A run needs no capture: without one the agent crawls the targe
 | `crawl` | Reads the target's pages with GET | No redirect off the target or to a page such as `/logout` |
 | `browse` | Opens a page in a browser and lists its requests | A write the page makes is listed, never sent |
 | `fuzz` | One request with a list of values | One send per value; writes ask once, for the whole list |
-| `run_check` | Runs a coded check on one exchange | Stops at the send budget; on a write it asks first |
+| `run_check` | Runs a coded check on one exchange | Stops at the send budget; asks at its first write, with the most it will send |
 | `callback_url`, `callback_check` | A URL that records a hit, for blind findings | Needs a listener and `validators.oob_callbacks_enabled` |
 | `adopt_session` | Keeps the session a login returned, under a name | The model never sees its value; your own identities cannot be replaced |
 | `site_map`, `read_exchange`, `note`, `todo`, `coverage`, `load_skill` | Read what is known and keep notes | Send nothing |
 
 A lead still becomes a finding only when the harness reproduces it. Approval rules
 (a file for the command line's `--approvals`) hold for the pages `crawl` and `browse` read and the paths `fuzz` builds, and a path rule
-also covers other spellings of its path (`/%61dmin`, `/a/../admin`).
+also covers other spellings of its path (`/%61dmin`, `/a/../admin`, `/a/..;/admin`, and for a rule that asks or
+denies `/ADMIN`). They hold for coded checks, proof replays and shell commands too. A method override
+(`X-HTTP-Method-Override` and its variants, `_method` in the query or body) counts as the method it asks for: a GET
+that asks for DELETE is a DELETE for the rules, the phase and your approval.
 After a pause and resume, sessions the agent adopted are gone; it has to log in again.
+
+### Unsafe agent supervisor (off by default)
+
+`unsafe_agent.supervisor: {enabled: true, model: "", max_reviews: 3, min_turns_between: 8}` in
+`harness/config.local.yaml` lets a second prompt review an agent that is stuck. The harness decides when, from its own
+measurements: about six steps in a row without anything new, the same request or refusal three times, or 60% of the turns
+spent while endpoints wait that nobody tested. Anything new starts the count again. The reviewer has no tools; it answers
+"keep" or up to three suggestions, which the agent sees as advice and may decline. Advice changes no target, phase, rule,
+approval or budget and proves nothing. A review costs one turn and its tokens from the run's budgets; `max_reviews`
+counts for the whole run, `min_turns_between` for each agent. An empty `model` means the agent's own; a named one needs
+the same permission (cloud models only with `ollama.allow_cloud_models`) and shares `ollama.max_cost_usd`; if it may not
+be used, the run is refused. Each review, its reason and the agent's next step are in the run's ledger, on the web page
+and in the Burp tab.
 
 ### Unsafe agent limits
 
@@ -364,11 +394,36 @@ there is no upper bound. A change made at run time applies to the next run and i
 limits (the start form or body) override them for that run. In the Burp tab, Apply first lists each
 changed limit as `name old -> new` and asks; Cancel sends nothing.
 
+A resumed run keeps what it had spent: no new request goes out above `max_sends`, counted over the pause. Only the
+clean-up of a change that a check made goes out above it, so a target is not left changed: it is counted too, and
+there is at most one for each write the check made.
+
 In the Burp "Unsafe agent" tab each pending approval shows its kind. **Harness proof replay** (agent
-`harness:proof`) is the harness asking once before a lead's proof replay sends writes: it shows the lead,
-the first write's method and URL, and the most writing sends the replay may make (fewer go out when a
-round does not reproduce). Denied or unanswered, nothing is replayed and the lead stays a lead. Every
-other request is an **Agent tool call**. Both are answered with Approve / Deny, one at a time.
+`harness:proof`) is the harness asking before a lead's proof sends writes: it shows the lead, the requests and
+the most writing sends the proof may make (fewer go out when a round does not reproduce).
+
+- A lead without a coded check is replayed. One question shows every request of the replay; only those go out.
+- A lead with a coded check asks at its first write. The check picks the values it sends, so your yes covers
+  writes to the shown method, origin and path, up to the stated number for the whole lead (the checks'
+  `mutating_ceiling_by_check`). Another method, origin or path asks again; after a no, nothing more is written.
+
+`run_check` asks the same way, as an agent tool call: one question with its first write and the most it will send.
+
+A proof sends writes in the active phase only. Denied or unanswered, it sends no write and the lead stays a lead.
+Every other request is an **Agent tool call**. Both are answered with Approve / Deny, one at a time.
+
+A question shows all that a yes lets out: the method (the one an override asks for), the whole address with its
+query, headers and body, or the whole shell command. A long body is cut in the middle, with the number of characters
+left out; **Show it whole**, or `GET /unsafe-agent/runs/{run_id}/approvals/{request_id}`, gives all of it.
+Credentials are masked, and the question names what is masked. Line breaks, control characters, direction marks and
+invisible characters are written out (`‹U+202E›`), so a request cannot look like another one.
+
+**Pause** holds every request that has not left, also a write you already approved and a replay between its sends; a
+running shell command is ended. **Cancel** shows `cancelling` until the run's tools and containers are proved ended,
+then `cancelled`. If one could not be ended the run shows `cancel_failed` and names it: end it yourself, it may
+still send. The clean-up of a change that a check had already made still goes out. After an update of the harness,
+build and prove the egress proxy image again (`python tools/egress_proxy_live_proof.py --build`): an older image is
+refused.
 
 ## 4. Performance — why a request can take minutes, and the knob to change it
 
@@ -383,6 +438,18 @@ To go faster on capable hardware, raise concurrency in `config.local.yaml`:
 concurrency:
   max_parallel_agents: 3        # watch `ollama ps` / VRAM under load
 ```
+
+**Retesting a known issue.** `python -m harness.issue_retest --target URL --issue ID` runs the
+issue's validator again on its recorded request. Stored requests hold no credentials, so give
+the live session of the user the issue was found as with `--session-headers FILE` (one
+`Name: value` per line). A field that no session has a value for is named in the answer,
+which is then "could not test", never "fixed". When the issue needed a session, one request
+first checks that the session still works (`session_check` and `session_check_requests` in the
+answer): a refused session or a login page gives "could not test: the session no longer works".
+Set `transport.session_probe.path` to a page only a logged-in user gets. Without it the recorded
+address itself is read, and a 403 there, or a recorded write, cannot tell a fixed issue from an
+ended session: the answer is then "could not test" too. An address that acts when read (a delete
+or logout link) is never requested for this check.
 
 The Burp extension waits up to 1800 s for one analysis (raised from 600 s so a
 slow serial dispatch does not time out mid-run); change it in the panel's "Analysis
@@ -407,15 +474,52 @@ not a guarantee that no secret or personal datum reaches the model.
 
 | Class | Treatment | What it covers |
 |---|---|---|
-| `header-values` | withheld | The values of the Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token and Proxy-Authorization headers. A JWT-shaped `Authorization: Bearer` token keeps only its `alg` and `typ`, never its payload or signature. |
-| `secret-named-fields` | withheld | The value of a JSON (including nested), form or `key: value` field whose name is a secret name: `password`, `token`, `secret`, `api_key`, `session`, `csrf` and the rest of `security.SECRET_FIELD_NAMES`. |
+| `header-values` | withheld | The values of the Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token and Proxy-Authorization headers, and of any header whose name ends in a token, key or secret word: X-CSRF-Token, X-Amz-Security-Token, X-Goog-Api-Key, Api-Key, Private-Token, X-Session-Id and the like (`security.is_secret_header_name`). A JWT-shaped `Authorization: Bearer` token keeps only its `alg` and `typ`, never its payload or signature. |
+| `secret-named-fields` | withheld | The value of a JSON (including nested), form, multipart/form-data or `key: value` field whose name is a secret name: `password`, `token`, `secret`, `api_key`, `session`, `csrf` and the rest of `security.SECRET_FIELD_NAMES`. A null or empty value stays as it is. In stored evidence a masked or stand-in value is marked as a placeholder, so a write-up does not call it disclosed; a model is not told. |
 | `url-secrets` | withheld | `user:password@` in a URL and the values of secret-named query and fragment parameters, including URLs inside text. |
 | `inline-assignments` | withheld | `name=value` and `"name": "value"` assignments in free text, and `Authorization:`-style header lines, for the same names (written with or without `_`, `-` or a space: `accessToken=...`). |
 | `known-values` | withheld | Opaque values a caller passes explicitly for one call. There is no global registry of secrets. |
 | `pii` | **sent** | Names, e-mail addresses, phone numbers, postal addresses, dates of birth, card numbers and government ID numbers, unless they sit in a field with a secret name. There is no PII detector. |
 | `unlisted-names` | **sent** | A secret under a name that is not on the list (for example a `jwt` field). |
-| `unlabelled-values` | **sent** | A secret in prose or in a field with an ordinary name. Nothing is detected by pattern or entropy. |
+| `unlabelled-values` | **sent** | A secret in prose or in a field with an ordinary name. This redaction detects nothing by pattern or entropy; a prompt that leaves this machine is masked further, see below. |
 | `injection-payloads` | **sent** | A payload in a non-secret field (a `<script>` in a search box). It is kept on purpose: the detectors need it. |
+
+**A prompt that leaves this machine is masked once more** (`harness/cloud_redaction.py`), for every
+role. A prompt to a model on this machine or on an `ollama.own_hosts` server is not. Each distinct value becomes a
+numbered placeholder (`[REDACTED-RANDOM-1]`), so the model still sees that a value repeats.
+
+| Masked off this machine | Setting |
+|---|---|
+| Cookies, credential headers, bearer tokens, JWTs, a few API-key formats, the run's session and identity values | always |
+| PEM private keys and the published key formats of more issuers | `ollama.mask_unlabelled_secrets` (on) |
+| Random-looking strings of 20 or more characters, wherever they stand: values, headers, paths, prose, HTML, scripts; also percent-encoded or split by one line break | `ollama.mask_unlabelled_secrets` (on) |
+
+The second setting keeps what the agents reason with:
+
+| Kept | Example |
+|---|---|
+| UUIDs, and numbers that fit in 64 bits | `/orders/3f2504e0-4f89-41d3-9a0c-0305e82c3301` |
+| MongoDB ids, ULIDs, CUIDs and KSUIDs with a creation time from 2009 to 2040, where a record id stands: a path segment, a field whose name ends in `id`, `uuid`, `guid` or `ref`, a list such as `orderIds`. Not when that name, or the path segment before it, speaks of a secret | `/orders/<id>`, `"_id": "<id>"`; masked: `session_id=<id>`, `/reset-password/<id>` |
+| Advisory ids | `GHSA-jfh8-c2jp-5v3q` |
+| A content hash in the name of a script, style, font or image | `main.9f86d081884c7d659a2f.js` |
+| An ETag's value, and a digest that names itself | `ETag: "9f86d081..."`, `sha384-...`, `sha256:...` |
+| Class, bundle and identifier names | `css-1q2w3e4`, `Button_root__3xKz9` |
+| Base64 or hex that decodes to text, and serialised Java, PHP, Python and .NET objects | kept with their structure; only a secret inside is replaced, at the same length in a serialised object |
+| The harness's own payload markers, finding ids and exchange references | `harness_authz_...` |
+
+It is a filter with known gaps, not a guarantee, and **no privacy filter: names, e-mail addresses, card numbers and
+other personal data are still sent**. Also sent: secrets shorter than 20 characters or made of words
+(`correct-horse-battery`), a secret in the form of a UUID, and one in compressed data. In the place
+of a record id, about 24 in 100 random 24-digit hex secrets look like a MongoDB id and are sent, 11 in 100 of 27 letters and digits
+(KSUID) and 1 in 100 of 25 (CUID); elsewhere none. Masked although harmless: other long
+random ids, which the model can then tell apart but not write out. On this
+repository's own text fewer than 1 token in 1,000 was masked wrongly.
+
+A model may repeat a placeholder in a payload, a path or a header it proposes. Such a request is **not sent**: it
+is refused as blocked, before it uses budget, and the unsafe agent is told to replay the stored exchange, which
+holds the real value. The placeholder `[REDACTED-SECRET]`, which every model sees, is refused in the same way when a
+model proposes it, on this machine too. The harness itself still replays stored captures that contain it, for example in
+a retest of a known issue.
 
 The deterministic `POST /scan/confidential` is a separate scan that reports
 secrets and PII in captured traffic; it does not redact anything.
@@ -432,9 +536,8 @@ secrets and PII in captured traffic; it does not redact anything.
   manifest record the state under `model_egress`. That flag covers every role that uses
   `ollama.base_url`; a coordinator you route to another provider with a `provider:` key gets
   the same redacted prompts and is its own egress decision. Every prompt that leaves this
-  machine also has its cookies, credential headers, bearer tokens,
-  JWTs, API-key-shaped strings and the run's session and identity secrets replaced by
-  numbered placeholders (`harness/cloud_redaction.py`); the run manifest and
+  machine is masked further, as described above; the number of masked values per kind is in the
+  run's model metrics (`cloud_redacted_by_kind`), the values never are. The run manifest and
   `/health/details` record it as `cloud_redaction: true`. Many testing
   contracts forbid off-host egress, so confirm before enabling either.
 - **Third-party lookups.** Passive analysis also looks up component names at
@@ -454,8 +557,9 @@ secrets and PII in captured traffic; it does not redact anything.
   `engagement_store/llm-recordings/` in the export, listed with its SHA-256 in
   `export_manifest.json`) and then deletes it with the engagement's other data. Without an
   engagement it goes to `ollama.record.directory` (default `harness/llm-recordings/`), which
-  nothing deletes for you: remove it with the engagement's other data. The host-keyed
-  evidence wipe (`DELETE /engagement/{host}/evidence`) does not touch recordings. The texts
+  nothing deletes by age: remove it with the engagement's other data. The host-keyed
+  evidence wipe (`DELETE /engagement/{host}/evidence`) removes the recordings of the host's
+  finished runs. The texts
   are the redacted prompts above, redacted again when written (the export does not redact
   them a second time); no request header is written, but personal data and unlisted secrets
   the model saw are in the file.
@@ -485,7 +589,12 @@ secrets and PII in captured traffic; it does not redact anything.
   written for that many days (`--days N` overrides the config), and `--apply`
   closes them, export first. Nothing runs it automatically. The per-host
   `DELETE /engagement/{host}/evidence` wipe (also behind
-  `server.enable_wipe_endpoint`) still acts on the current store only.
+  `server.enable_wipe_endpoint`) acts on the current store only. It removes every row about
+  the host, including cases that left no finding, the evidence no other host names, and what
+  the host's finished runs wrote beside the store: handoff, change log, recording, leads,
+  journal and cached analyses (with cached analyses from before the host was recorded). The
+  answer lists what went, what could not be removed and what is kept: run manifests, the
+  unsafe-run index and the audit log. Another port is another host.
   Active file-upload / stored-XSS tests may **leave artifacts on the target** and
   nothing removes them automatically. The run's change log (`<run_id>.changes.json`
   beside the run manifest) lists every non-read request the target accepted; use it
@@ -562,7 +671,14 @@ tab only), and use:
   `runs.output_dir` (the newest 300 files, including runs of earlier server
   processes), with status, target, profile, start and end time, duration,
   requests and counts (finding records, unproven records, confirmed issues as
-  the run recorded them). Filter by text and status. Open one for its summary
+  the run recorded them). `done` is green only when the model review took place, and amber
+  when only a limit you set ended it ("reviewed 200 of 412: the limit
+  engagement.capture_review_limit was reached"); a run
+  that is `incomplete` or `error` says how many exchanges or agents were not reviewed and
+  why, and its count of findings is marked. When the server stops answering, a banner
+  gives the time of the last answer and running runs read "was running at"; after a
+  restart the list shows the stored state, with **resumable** where a run can be
+  continued. Filter by text and status. Open one for its summary
   and phases, **Findings** (each record's CONFIRMED / SUSPECTED / LEAD state
   and proof status exactly as the findings API gives them, with counts),
   **Coverage**, **Reports**, **Events** (the run's full event log, redacted;
@@ -574,7 +690,8 @@ tab only), and use:
   write-ups, the run's findings and result JSON, and the run's own manifest,
   handoff and target change log. The report, SARIF, leads and write-ups cover
   every stored finding on the host, not only that run. There is no HTML report.
-- **New run**: an in-scope host (`server.allowed_hosts`), budget (nodes, steps,
+- **New run**: an entry of `server.allowed_hosts` (a host, `host:port`, or IPv6, in
+  brackets when it has a port) and the base URL it fills in, budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
   that request only), declarations, resume and seed exchanges. Active discovery
   starts **off** here (the API's own default is on). **Operating profile**:
@@ -611,13 +728,14 @@ tab only), and use:
   mode `auto` with their task and report, server limit changes made
   while it ran (the run keeps its own) and leads by tier
   (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
-  Each pending approval is shown in full with its own **Approve** (asks first)
+  Each pending approval is shown in full (what a yes lets out, credentials masked
+  and named, **Show it whole** for a body that was cut) with its own **Approve** (asks first)
   and **Deny**; there is no "approve all", and the server records your token,
   not anything the page sends, as the answering actor. An approval labelled
   **Harness proof replay** (agent `harness:proof`) is not the agent's own call:
-  the harness wants to replay a lead to prove it, and the card shows the lead,
-  the first write's method and URL and the most writing requests the replay may
-  send; denied or unanswered, nothing is replayed and the lead stays a lead.
+  the harness wants to prove a lead, and the card shows the lead, the requests
+  and the most writing requests the proof may send; denied or unanswered, no
+  write is sent and the lead stays a lead.
   **Sandbox bash and browser tools** says whether a run against the acknowledged
   target would get them now and, when off, the first unmet condition (the
   setting `unsafe_agent.shell_tools` is off, no live egress proof record (with

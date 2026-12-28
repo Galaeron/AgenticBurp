@@ -46,6 +46,7 @@ from .injection_targets import (
     select_targets, tested_inputs)
 from .nosql_validator import _shape, _with_segment, path_id_segments
 from .readiness import Refusal
+from .request_inputs import body_value
 from .routing import LabelRule
 
 SQL, LDAP, XPATH = "sql", "ldap", "xpath"
@@ -156,14 +157,8 @@ def current_value(exchange: HttpExchange, loc: str, param: str) -> str:
     if loc == QUERY:
         pairs = parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True)
     else:
-        try:
-            doc = json.loads(exchange.request_body or "")
-        except (TypeError, ValueError):
-            doc = None
-        if isinstance(doc, dict):
-            value = doc.get(param)
-            return "" if isinstance(value, (dict, list, bool, type(None))) else str(value)
-        pairs = parse_qsl(exchange.request_body or "", keep_blank_values=True)
+        value = body_value(exchange, param)
+        return "" if value is None else str(value)
     return next((v for k, v in pairs if k == param), "")
 
 
@@ -255,7 +250,7 @@ class InbandInjectionValidator(Validator):
         alone = bool(getattr(finding, "parameter_only", False))
         path_only = alone and (finding.parameter_location or "").strip().lower() == _PATH
         targets, coverage = (([], "") if path_only else
-                             select_targets(finding, candidates, _MAX_PARAMS))
+                             select_targets(finding, candidates, _MAX_PARAMS, exchange=exchange))
         if not read_only and guessed_body(exchange):
             coverage = coverage or PARTIAL_COVERAGE
         points = [(loc, param, current_value(exchange, loc, param)) for loc, param in targets]
@@ -266,7 +261,7 @@ class InbandInjectionValidator(Validator):
         # case names one segment; with two candidates a verdict cannot say which.
         tested = (((_PATH, (finding.parameter_name or "").strip()),)
                   if path_only and len(points) == 1 else tested_inputs(finding, targets))
-        note = coverage_note(coverage, finding)
+        note = coverage_note(coverage, finding, exchange)
         if not points:
             return self._result("skipped", language, "the captured request has no query or body parameter, "
                                 "nor an id-like path segment, to inject into" + note)

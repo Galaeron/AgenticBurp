@@ -37,6 +37,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlencode, urlunsplit
 
 from harness import destructive_urls
+from harness.document_base import document_base, resolve
 from harness.models import HttpExchange
 
 log = logging.getLogger("harness.feature_workflow")
@@ -223,7 +224,7 @@ class _FormParser(HTMLParser):
 
     def __init__(self, base_url: str):
         super().__init__(convert_charrefs=True)
-        self.base_url = base_url
+        self.base_url = self.link_base = base_url
         self.forms: list[FormAction] = []
         self.links: list[str] = []
         self._cur: FormAction | None = None
@@ -240,7 +241,8 @@ class _FormParser(HTMLParser):
         a = {k.lower(): (v or "") for k, v in attrs}
         if tag == "form":
             method = (a.get("method") or "GET").upper()
-            action = urljoin(self.base_url, a.get("action") or self.base_url)
+            # A form without an action goes to the page itself, whatever its <base>.
+            action = resolve(self.link_base, a["action"]) if a.get("action") else self.base_url
             self._cur = FormAction(method=method, action=action,
                                    enctype=a.get("enctype") or "application/x-www-form-urlencoded")
             self._submitter_captured = False
@@ -291,7 +293,7 @@ class _FormParser(HTMLParser):
         elif tag == "a":
             href = a.get("href") or ""
             if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
-                self.links.append(urljoin(self.base_url, href))
+                self.links += filter(None, [resolve(self.link_base, href)])
 
     def handle_data(self, data):
         # A textarea's text is its current value (form templates). A browser drops
@@ -329,6 +331,7 @@ class _FormParser(HTMLParser):
 
 def extract_forms(html: str, base_url: str) -> list[FormAction]:
     p = _FormParser(base_url)
+    p.link_base = document_base(html, base_url)
     try:
         p.feed(html or "")
     except Exception as e:  # boundary: a malformed doc must not sink the crawl
@@ -340,6 +343,7 @@ def extract_forms(html: str, base_url: str) -> list[FormAction]:
 
 def extract_links(html: str, base_url: str) -> list[str]:
     p = _FormParser(base_url)
+    p.link_base = document_base(html, base_url)
     try:
         p.feed(html or "")
     except Exception:  # boundary: HTMLParser on hostile markup; mining keeps what it parsed
@@ -365,7 +369,7 @@ def extract_json_links(body: str, base_url: str) -> list[str]:
         if isinstance(o, dict):
             for k, v in o.items():
                 if isinstance(v, str) and k.lower() in _JSON_LINK_KEYS and ("/" in v):
-                    out.append(urljoin(base_url, v))
+                    out.extend(filter(None, [resolve(base_url, v)]))
                 elif isinstance(v, (dict, list)):
                     _walk(v)
         elif isinstance(o, list):

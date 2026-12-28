@@ -14,11 +14,10 @@ capture already used (this is active testing, gated by validators.active_enabled
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit, parse_qsl, unquote, quote
+from urllib.parse import urlsplit, parse_qsl, quote
 
 import httpx
 
@@ -29,10 +28,9 @@ from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from . import effects as fx
-from .injection_targets import (param_targets, select_targets, coverage_note, tested_inputs,
+from .injection_targets import (param_targets, mutate, select_targets, coverage_note, tested_inputs,
                                 NAMED_PARAMETER_UNTESTED)
-from harness.validators.sqlmap import (_mutate_query_param, _mutate_json_param, _mutate_form_param,
-                               _looks_like_json, _content_type_of)
+from .request_inputs import body_inputs, body_value, leaf_name
 
 _URL_PARAM_NAMES = {"url", "uri", "target", "callback", "webhook", "dest", "destination",
                     "fetch", "link", "src", "source", "host", "endpoint", "proxy", "feed",
@@ -89,25 +87,10 @@ def _candidate_params(exchange: HttpExchange) -> list[tuple[str, str]]:
     for k, v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True):
         if k.lower() in _URL_PARAM_NAMES or _URL_VALUE.match(v or ""):
             out.append(("query", k))
-    body = exchange.request_body or ""
-    if _looks_like_json(body, _content_type_of(exchange)):
-        try:
-            obj = json.loads(body)
-            if isinstance(obj, dict):
-                for k, v in obj.items():
-                    if k.lower() in _URL_PARAM_NAMES or (isinstance(v, str) and _URL_VALUE.match(v)):
-                        out.append(("body", k))
-        except (ValueError, json.JSONDecodeError):
-            pass
-    else:
-        for pair in body.split("&"):
-            k, _, v = pair.partition("=")
-            # Match a form-body param by name OR by value shape, symmetric with
-            # the query/JSON branches above. A url-encoded http(s):// value
-            # (e.g. stockApi=http%3A%2F%2F... on a stock-check form) is a URL
-            # sink even when its NAME is not in the known-name list.
-            if k.lower() in _URL_PARAM_NAMES or _URL_VALUE.match(unquote(v or "")):
-                out.append(("body", k))
+    for k in body_inputs(exchange):
+        value = body_value(exchange, k)
+        if leaf_name(k).lower() in _URL_PARAM_NAMES or (isinstance(value, str) and _URL_VALUE.match(value)):
+            out.append(("body", k))
     return out
 
 
@@ -165,14 +148,7 @@ class SsrfValidator(Validator):
                                 guardrail=guardrail.to_dict() if guardrail else None)
 
     def _mutated(self, exchange: HttpExchange, loc: str, param: str, value: str):
-        url, body = exchange.url, (exchange.request_body or "")
-        if loc == "query":
-            url = _mutate_query_param(url, param, value) or url
-        elif _looks_like_json(body, _content_type_of(exchange)):
-            body = _mutate_json_param(body, param, value) or body
-        else:
-            body = _mutate_form_param(body, param, value) or body
-        return url, body
+        return mutate(exchange, loc, param, value)
 
     async def _send(self, method: str, url: str, headers: dict, body: str,
                     unsent: list | None = None, label: str = ""):
@@ -246,7 +222,7 @@ class SsrfValidator(Validator):
         # Every URL-shaped parameter is tried (no cap), plus the one the finding
         # names when it is not URL-shaped; a per-parameter dispatch tries only it.
         cands, coverage = select_targets(finding, shaped, len(shaped) + 1,
-                                         available=param_targets(exchange))
+                                         available=param_targets(exchange), exchange=exchange)
         if not cands:
             return self._no_ssrf_target(finding)
         tested = tested_inputs(finding, cands)
@@ -383,7 +359,7 @@ class SsrfValidator(Validator):
             evidence=f"Tried {len(cands)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in cands)}); no collaborator hit and the "
                      f"response did not depend on internal-target reachability."
-                     + coverage_note(run.coverage, run.finding),
+                     + coverage_note(run.coverage, run.finding, run.exchange),
             control_outcome=run.coverage, tested_parameters=run.tested)
 
     # A served vs a closed loopback port on the same host: identical URL strings

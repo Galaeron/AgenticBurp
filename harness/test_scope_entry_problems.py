@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from harness import store
+from harness import scope_lock, store
 from harness.config_schema import validate_config
 from harness.scope_lock import entry_problem, host_in_scope, scope_problems
 from harness.testing_fixtures.server_app import make_app, server_of
@@ -90,6 +90,28 @@ class ReportedToTheOperatorTests(unittest.TestCase):
         self.assertIn("*.shop.test", named[0])
         clean = validate_config({"server": {"allowed_hosts": ["ok.test"]}}).warnings       # CONTROL
         self.assertEqual([w for w in clean if w.startswith("server.allowed_hosts:")], [])
+
+    def test_a_refusal_names_what_differs_and_never_widens_the_scope(self):
+        hosts = ["shop.test", "lab.test:3000", "[::1]:8443", "2001:db8::1", "tls.test:443"]
+        cases = {"https://shop.test/": "", "http://shop.test:9999/a": "", "http://lab.test:3000/": "", "http://[::1]:8443/": "",
+                 "https://[2001:db8::1]/": "", "https://tls.test:443/": "",
+                 "http://lab.test/": "only on port 3000, written out in the URL; the URL names no port",
+                 "http://lab.test:3001/": "the URL's port is 3001", "http://[::1]:8444/": "only on port 8443",
+                 "https://tls.test/": "only on port 443", "http://sub.shop.test/": "host 'sub.shop.test' is not in server.allowed_hosts",
+                 "http://shop.gov/": "government", "ftp://shop.test/": "not an http(s) URL", "http://[::1/": "not an http(s) URL",
+                 "http://u:p@shop.test/": "without a user name"}
+        for url, why in cases.items():
+            with self.subTest(url=url):
+                reason = scope_lock.refusal_reason(url, hosts)
+                self.assertIn(why, reason)
+                # The reason only words the decision; the one matcher makes it.
+                self.assertEqual(not reason, scope_lock.host_in_scope(url, hosts, active_mode=True))
+        self.assertIn("server.allowed_hosts is empty", scope_lock.refusal_reason("http://shop.test/", []))
+
+    def test_an_investigation_starts_on_every_kind_of_entry(self):
+        from harness.server_routes_investigate import _norm_host
+        self.assertEqual([_norm_host(h) for h in ("Shop.Test:80", "[::1]:8443", "::1", "[::1]", "http://[::1]:1/", "[::1")],
+                         ["shop.test", "::1", "::1", "::1", "::1", ""])
 
     def test_health_details_the_ui_and_the_refusal_say_so(self):
         for hosts, count in ((["https://shop.test"], 1), (["other.test"], 0)):             # and CONTROL

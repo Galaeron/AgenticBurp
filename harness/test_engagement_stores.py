@@ -23,6 +23,7 @@ import yaml
 from harness import data_maintenance, data_maintenance_cli, store, store_layout, store_maintenance
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.server_app import make_app, server_of
+from harness.testing_fixtures.fake_store import module_temp_store
 
 _A, _B = "acme-2026", "globex-2026"
 _URL_A = "https://a.example/api/1"
@@ -52,6 +53,9 @@ def _rows(path: Path, sql: str, params=()) -> list:
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class _StoreFixture(unittest.TestCase):

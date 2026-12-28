@@ -179,7 +179,7 @@ class ApproverTests(unittest.TestCase):
         run(ex.execute("advance_phase", {}))
         run(ex.execute("http_send", {"base_ref": ref, "method": "POST",
                                      "query": {"token": "S3CRET-Q"}, "body": "pw=S3CRET-B",
-                                     "headers": {"X-Api-Key": "S3CRET-H"}}))
+                                     "headers": {"X-Note": "S3CRET-H"}}))
         self.assertEqual(len(entries), 1)
         run_id, entry = entries[0]
         self.assertEqual(run_id, "run-1")

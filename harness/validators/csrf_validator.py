@@ -447,12 +447,14 @@ class CsrfValidator(Validator):
         # origin.
         attacker_url = f"{scheme}://csrf-poc-attacker.localhost/csrf-poc-attacker"
 
+        admission = getattr(self.run_context, "admission", None)
         try:
             result = await driver.cross_site_submit(
                 attacker_url=attacker_url, victim_url=victim_url, victim_method=method,
                 form_fields=fields, readback_url=readback_url,
                 cookie_name=cookie_name, cookie_value=cookie_value,
-                cookie_domain=cookie_domain, same_site=None)
+                cookie_domain=cookie_domain, same_site=None,
+                **({"admission": admission} if admission is not None else {}))
         except Exception as e:  # boundary: logged at debug
             log.debug("CSRF cross-site PoC attempt errored: %s", e)
             return None

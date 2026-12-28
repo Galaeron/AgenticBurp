@@ -11,8 +11,9 @@ gates as a built-in negative control.
 
 Corpus exchanges must carry an `id` (== HttpExchange.capture_id) that matches the
 manifest exchange_ids; the *.ided.json corpora and testing/labels/*.labels.json
-are built to that contract. Passive shipped-default config: analysis replays the
-captured request/response, so the target app need not be running.
+are built to that contract. The configuration is the one a run loads
+(config.yaml + config.local.yaml) with target traffic forced off: analysis replays
+the captured request/response, so the target app need not be running.
 """
 from __future__ import annotations
 
@@ -66,9 +67,8 @@ def _git_dirty() -> bool:
 
 
 def _load_config() -> dict:
-    import yaml
-    cfg = yaml.safe_load((_TESTING_DIR.parent / "harness" / "config.yaml").read_text()) or {}
-    return cfg
+    """The configuration a run would load, local overrides included, replay only."""
+    return rbe.load_run_config()
 
 
 def _descriptors(exchanges: list[dict]) -> list[dict]:
@@ -123,6 +123,9 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
       - any exchange failed (`o.error` is truthy) -- one failure is enough;
       - the run never even started/finished all its exchanges (fewer
         outcomes came back than `n_expected`);
+      - any exchange came back degraded, with partial inference or with an
+        agent error: the model did not answer, so the deterministic checks'
+        findings must not stand in for it (`rbe.model_failure_reasons`);
       - zero exchanges completed successfully;
       - `stored_findings` is empty even though there were exchanges to
         analyze -- a run that persisted NOTHING is not distinguishable
@@ -144,7 +147,8 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
     has_findings = any(getattr(o, "findings", None) for o in outcomes)
     stored_empty = not stored_findings
 
-    reasons: list[str] = []
+    model_failures = rbe.model_failure_reasons(outcomes)
+    reasons: list[str] = list(model_failures)
     if failed:
         reasons.append(f"{failed} of {n_seen} exchange(s) errored")
     if missing:
@@ -164,9 +168,9 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
     if silent_stage_skips:
         reasons.append(f"{silent_stage_skips} completed exchange(s) dispatched no agents")
 
-    degraded = bool(failed or missing or silent_stage_skips)
+    degraded = bool(failed or missing or silent_stage_skips or model_failures)
     eligible = not (
-        failed or missing
+        failed or missing or model_failures
         or (n_expected > 0 and completed == 0)
         or (n_expected > 0 and stored_empty)
     )
@@ -185,13 +189,12 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
 
 
 def _inputs_identity(corpus_path, manifest, config, *, git_revision: str,
-                      model_digest: str | None = None) -> dict:
+                      model_digest: dict[str, str] | None = None) -> dict:
     """Deterministic run-inputs identity, computed entirely
     OFFLINE: corpus bytes + the resolved config dict + the manifest's own
-    content hash + git revision (+ a dirty-worktree flag) + a model digest
-    WHEN one is actually supplied -- never fabricated; recorded as the
-    explicit "unavailable" sentinel otherwise (same discipline as
-    `eval_adapter._resolve_instrumentation`'s UNAVAILABLE fields).
+    content hash + git revision (+ a dirty-worktree flag) + the digest of each
+    model the run called, as its server lists it -- never fabricated; "unknown"
+    otherwise.
 
     `manifest_hash` is kept as its own field (not just folded into the
     combined hash) so nothing that relied on the old bare
@@ -205,11 +208,27 @@ def _inputs_identity(corpus_path, manifest, config, *, git_revision: str,
         "manifest_hash": manifest.hash,
         "git_revision": git_revision,
         "git_dirty": _git_dirty(),
-        "model_digest": model_digest if model_digest else "unavailable",
+        "model_digest": model_digest if model_digest else rbe.UNKNOWN,
     }
     identity_hash = hashlib.sha256(
         json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
     return {**identity, "identity_hash": identity_hash}
+
+
+def _instrumentation(outcomes) -> dict:
+    """Model identity, calls and tokens of one run from its outcomes; "unknown" where a
+    call reported none, or no call was recorded at all."""
+    def total(name):
+        values = [getattr(o, name, None) for o in outcomes]
+        return rbe.UNKNOWN if not calls or None in values else sum(values)
+    calls = sum(getattr(o, "model_calls", None) or 0 for o in outcomes)
+    return {"model_calls": total("model_calls"), "prompt_tokens": total("prompt_tokens"),
+            "completion_tokens": total("completion_tokens"), "total_tokens": total("tokens_spent"),
+            "model": ", ".join(sorted(_digests(outcomes))) or rbe.UNKNOWN}
+
+
+def _digests(outcomes) -> dict[str, str]:
+    return {m: d for o in outcomes for m, d in (getattr(o, "model_digests", None) or {}).items()}
 
 
 def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
@@ -244,9 +263,8 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
 
-    identity = _inputs_identity(corpus_path, manifest, config, git_revision=git_revision)
-
     runs: list[dict] = []
+    identities: list[dict] = []
     orig_db = store._DB_PATH
     orig_cache = cache._cache
     try:
@@ -261,6 +279,9 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
             t0 = time.monotonic()
             outcomes = asyncio.run(_one_run(exchanges, config, force_agents=force_agents))
             stored = store.all_host_findings(host)
+            identity = _inputs_identity(corpus_path, manifest, config, git_revision=git_revision,
+                                        model_digest=_digests(outcomes))
+            identities.append(identity)
             health = assess_run_health(outcomes, stored, n_expected=len(exchanges))
             artifact = eval_adapter.build_eval_artifact(
                 host=host, stored_findings=stored, exchanges=descriptors, manifest=manifest,
@@ -268,7 +289,7 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
                 gate_uncorroborated_catchall=gate_catchall,
                 git_revision=git_revision, run_id=f"{manifest.corpus}-run{i}",
                 corpus_id=manifest.corpus, inputs_hash=identity["identity_hash"],
-                complete=health["eligible"],
+                complete=health["eligible"], instrumentation=_instrumentation(outcomes),
                 validate_against_store=True)
             artifact["elapsed_seconds"] = round(time.monotonic() - t0, 1)
             artifact["run_health"] = health
@@ -278,19 +299,26 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
         cache._cache = orig_cache
 
     controls = rescore_run.baseline_controls(manifest, precision_gate=0.5, recall_gate=0.5)
+    # Repeats of one measurement share every input, the model's digest included.
+    same_inputs = len({i["identity_hash"] for i in identities}) <= 1
     certified = sum(1 for r in runs if r.get("run_health", {}).get("eligible"))
     return {
         "corpus": manifest.corpus, "host": host, "git_revision": git_revision,
         "n_runs": n_runs, "quarantine_leads": quarantine,
         "runs": runs, "baseline_controls": controls,
         "aggregate": _aggregate(runs),
-        "inputs_identity": identity,
+        "inputs_identity": identities[0] if identities else None,
+        "same_inputs": same_inputs,
         "certified": certified,
-        "all_runs_eligible": bool(runs) and certified == len(runs),
+        "all_runs_eligible": bool(runs) and certified == len(runs) and same_inputs,
     }
 
 
 def _aggregate(runs: list[dict]) -> dict:
+    """Means over the eligible runs only; a run that did not measure the model keeps its
+    own numbers in `runs`, with the reason, and enters no mean."""
+    all_runs, runs = runs, [r for r in runs if (r.get("run_health") or {}).get("eligible")]
+
     def series(fam, metric):
         vals = []
         for r in runs:
@@ -306,7 +334,8 @@ def _aggregate(runs: list[dict]) -> dict:
             if vals:
                 out[f"{fam}.{metric}"] = {"mean": round(sum(vals) / len(vals), 3),
                                           "values": vals}
-    out["elapsed_seconds"] = [r.get("elapsed_seconds") for r in runs]
+    out["elapsed_seconds"] = [r.get("elapsed_seconds") for r in all_runs]
+    out["n_runs_used"] = len(runs)
     return out
 
 
@@ -328,8 +357,13 @@ def main(argv=None) -> int:
     print(f"  exact_class precision={agg.get('exact_class.precision')} recall={agg.get('exact_class.recall')}")
     print(f"  baseline discriminating={result['baseline_controls']['discriminating']}")
     print(f"  certified={result['certified']}/{result['n_runs']} all_runs_eligible={result['all_runs_eligible']}")
+    for i, run in enumerate(result["runs"]):
+        for reason in run["run_health"]["reasons"]:
+            print(f"  run {i}: {reason}")
+    if not result["same_inputs"]:
+        print("  the inputs (corpus, configuration or model) changed between the runs")
     print(f"  elapsed={agg.get('elapsed_seconds')}  -> {args.out}")
-    return 0
+    return 0 if result["all_runs_eligible"] else 2
 
 
 if __name__ == "__main__":

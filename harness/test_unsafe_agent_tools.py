@@ -304,7 +304,14 @@ class RulePathTests(unittest.TestCase):
 
 class CheckAndCallbackTests(_Tools):
     class _Leg:
+        """A coded check that sends one write through its run."""
         name = "leg"
+        run_context = None
+
+        async def validate(self, finding, exchange):
+            out = await self.run_context.target_transport().send(
+                "POST", exchange.url, capability=self.name, body="q=b")
+            raise RuntimeError(out.outcome)
 
     class _Registry:
         """A registry with one coded check, and a callback listener."""
@@ -313,7 +320,9 @@ class CheckAndCallbackTests(_Tools):
                                              "url.return_value": "http://127.0.0.1:9/t1"})
 
         def for_lead(self, lead, exchange, run_context=None):
-            return [CheckAndCallbackTests._Leg()] if lead.vulnerability_class == "sql_injection" else []
+            leg = CheckAndCallbackTests._Leg()
+            leg.run_context = run_context
+            return [leg] if lead.vulnerability_class == "sql_injection" else []
 
     async def test_run_check_refuses_without_an_exchange_a_check_or_budget(self):
         ex = self.executor(registry=self._Registry(), max_sends=1)
@@ -333,6 +342,7 @@ class CheckAndCallbackTests(_Tools):
         got = await self.step(ex, "run_check", {"base_ref": self.base_ref(ex, "POST"), "class": "sql_injection"})
         self.assertIn("declined", got["refused"])
         self.assertEqual([(r.tool, r.method) for r in asked.requests], [("run_check", "POST")])
+        self.assertEqual((asked.requests[0].requests[0].body, _Site.hits), ("q=b", []))
 
     async def test_callbacks_need_a_listener_and_the_operators_setting(self):
         self.assertIn("no callback listener", (await self.step(self.executor(), "callback_url"))["refused"])

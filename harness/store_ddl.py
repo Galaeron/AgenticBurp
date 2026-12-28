@@ -250,6 +250,13 @@ CREATE TABLE IF NOT EXISTS finding_inputs (
 # The severity a finding had before a confirmation or noise gate lowered it: one row
 # per findings row that was lowered. Additive side table (migration 5); findings is
 # not altered. Rollback: DROP TABLE finding_severity.
+_VALIDATION_LEGS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS validation_run_legs (
+    run_id INTEGER PRIMARY KEY,
+    legs_json TEXT NOT NULL
+);
+"""
+
 _FINDING_SEVERITY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS finding_severity (
     fingerprint TEXT NOT NULL,

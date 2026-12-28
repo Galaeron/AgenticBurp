@@ -12,7 +12,9 @@ would leave the host. `redact_pair` strips them from a system/user prompt pair:
 - the run's session and identity secrets: the header values of every live
   session (`track` registers each SessionManager) and of every identity in
   `identity_headers`, wherever they appear;
-- API-key-shaped strings (sk-..., AKIA..., ghp_..., xox?-..., AIza..., glpat-...).
+- API-key-shaped strings (sk-..., AKIA..., ghp_..., xox?-..., AIza..., glpat-...);
+- with `ollama.mask_unlabelled_secrets` (on by default), what no name or format above shows:
+  private keys, more issuers' formats and random-looking strings (unlabelled_secrets).
 
 Each distinct value gets one placeholder for the whole pair, numbered by kind
 (`[REDACTED-COOKIE-1]`, `[REDACTED-BEARER-2]` ...), so the model can still tell
@@ -26,7 +28,7 @@ import threading
 import weakref
 from dataclasses import dataclass, field
 
-from harness import identity_headers, security
+from harness import identity_headers, security, unlabelled_secrets
 
 # A known secret shorter than this is not replaced as a bare substring: a short
 # value ("1", "yes") would otherwise blank ordinary words in the prompt.
@@ -35,11 +37,15 @@ _MIN_KNOWN_LEN = 8
 _MANAGERS: "weakref.WeakSet" = weakref.WeakSet()
 _MANAGERS_LOCK = threading.Lock()
 
-_COOKIE_LINE_RE = re.compile(r"(?im)^(\s*(set-cookie|cookie)\s*:\s*)(.*)$")
-_HEADER_LINE_RE = re.compile(r"(?m)^(\s*([A-Za-z][A-Za-z0-9_-]*)\s*:[ \t]*)(\S.*)$")
+# Each pattern passes over the text once: blank lines and repeated token heads in a page
+# must not make a long prompt slow (test_unlabelled_secrets holds them to that).
+_COOKIE_LINE_RE = re.compile(r"(?im)^([^\S\n]*(set-cookie|cookie)\s*:\s*)(.*)$")
+_HEADER_LINE_RE = re.compile(r"(?m)^([^\S\n]*([A-Za-z][A-Za-z0-9_-]*)\s*:[ \t]*)(\S.*)$")
 _JSON_PAIR_RE = re.compile(r'("([A-Za-z][A-Za-z0-9_ -]*)"\s*:\s*")((?:[^"\\]|\\.)*)(")')
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9\-._~+/]{8,}=*)")
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
+# Group 1: what stands before the token in the same run of characters.
+_JWT_RE = re.compile(r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]++\.eyJ[A-Za-z0-9_-]{4,}+\.)([A-Za-z0-9_-]*?)"
+                     r"\b(eyJ[A-Za-z0-9_-]{4,}+\.eyJ[A-Za-z0-9_-]{4,}+\.[A-Za-z0-9_-]*+)")
 _API_KEY_RE = re.compile(
     r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}"
     r"|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
@@ -97,6 +103,8 @@ class Redactor:
     known: list[str] = field(default_factory=list)
     mapping: dict[str, str] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
+    unlabelled: bool = False        # ollama.mask_unlabelled_secrets
+    _depth: int = 0                 # inside this many encoded values
 
     def placeholder(self, value: str, kind: str) -> str:
         if _PLACEHOLDER_RE.match(value) or value in (security.SECRET_VALUE_PLACEHOLDER,
@@ -148,22 +156,34 @@ class Redactor:
 
         text = _JSON_PAIR_RE.sub(json_pair, text)
         text = _BEARER_RE.sub(lambda m: m[1] + self.placeholder(m[2], "BEARER"), text)
-        text = _JWT_RE.sub(lambda m: self.placeholder(m[0], "JWT"), text)
+        text = _JWT_RE.sub(lambda m: m[1] + self.placeholder(m[2], "JWT"), text)
         text = _API_KEY_RE.sub(lambda m: self.placeholder(m[0], "APIKEY"), text)
         known = [v for v in self.known if isinstance(v, str) and len(v) >= _MIN_KNOWN_LEN]
         if known:
             # One pass, longest value first, so a replacement is never matched again.
             pattern = "|".join(re.escape(v) for v in sorted(set(known), key=len, reverse=True))
             text = re.sub(pattern, lambda m: self.placeholder(m[0], "SESSION"), text)
+        if self.unlabelled:
+            text = unlabelled_secrets.mask(text, self.placeholder, self._inside, self._depth)
         return text
+
+    def _inside(self, text: str) -> str:
+        """The text an encoded value holds, redacted like the prompt itself."""
+        self._depth += 1
+        try:
+            return self.text(text)
+        finally:
+            self._depth -= 1
 
     @property
     def total(self) -> int:
         return sum(self.counts.values())
 
 
-def redact_pair(system_prompt, user_prompt, *, known=None) -> tuple:
+def redact_pair(system_prompt, user_prompt, *, known=None, unlabelled: bool = True) -> tuple:
     """(system_prompt, user_prompt, counts) with every secret replaced. One
-    placeholder map covers both prompts. `known` defaults to `known_secrets()`."""
-    redactor = Redactor(known=list(known_secrets() if known is None else known))
+    placeholder map covers both prompts. `known` defaults to `known_secrets()`;
+    `unlabelled` is `ollama.mask_unlabelled_secrets`."""
+    redactor = Redactor(known=list(known_secrets() if known is None else known),
+                        unlabelled=unlabelled)
     return redactor.text(system_prompt), redactor.text(user_prompt), dict(redactor.counts)

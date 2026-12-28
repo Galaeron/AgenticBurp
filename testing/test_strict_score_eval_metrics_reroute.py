@@ -101,17 +101,28 @@ GOLDEN_EVIDENCE_NEVER_SUPPORTED = {'metric': 'evidence_supported_precision_recal
 GOLDEN_EVIDENCE_EMPTY = {'metric': 'evidence_supported_precision_recall', 'status': 'computed', 'per_class': [{'class': 'auth_bypass', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'business_logic', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'command_injection', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'csrf', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'idor', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'info_disclosure', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'jwt', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'path_traversal', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'security_misconfiguration', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'sqli', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'ssrf', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'ssti', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}, {'class': 'xss', 'support': 0, 'tp': 0, 'fp': 0, 'fn': 0, 'precision': None, 'recall': None, 'f1': None}], 'overall': {'tp': 0, 'fp': 0, 'fn': 0, 'precision': 0.0, 'recall': 0.0, 'f1': 0.0}}
 
 
+def _today(golden, **counts):
+    """A pinned report under the product's class names (scorer 2.0.0): two label names
+    are renamed and the rows sorted by the new name. Every figure stays as pinned."""
+    names = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
+    rows = [{**r, "class": names.get(r["class"], r["class"])} for r in golden["per_class"]]
+    return {**golden, "per_class": sorted(rows, key=lambda r: r["class"]), **counts}
+
+
+_NONE_UNMAPPED = {"n_unmapped": 0, "n_unjudged_on_positives": 0}
+
+
 class ScoreExactClassByteIdenticalTest(unittest.TestCase):
     """score_exact_class must return, field-for-field, exactly what the
     pre-reroute inline arithmetic returned on this fixture."""
 
     def test_mixed_fixture_matches_pinned_pre_reroute_golden(self):
         report = score_exact_class(MANIFEST, PREDICTIONS)
-        self.assertEqual(report, GOLDEN_EXACT_CLASS)
+        self.assertEqual(report, _today(GOLDEN_EXACT_CLASS, **_NONE_UNMAPPED))
 
     def test_empty_corpus_matches_pinned_pre_reroute_golden(self):
         report = score_exact_class(EMPTY_MANIFEST, {})
-        self.assertEqual(report, GOLDEN_EXACT_CLASS_EMPTY)
+        self.assertEqual(report, _today(GOLDEN_EXACT_CLASS_EMPTY, **_NONE_UNMAPPED))
 
 
 class ScoreEvidenceSupportedByteIdenticalTest(unittest.TestCase):
@@ -126,15 +137,15 @@ class ScoreEvidenceSupportedByteIdenticalTest(unittest.TestCase):
 
     def test_always_supported_hook_matches_pinned_pre_reroute_golden(self):
         report = score_evidence_supported(MANIFEST, PREDICTIONS, _always_supported)
-        self.assertEqual(report, GOLDEN_EVIDENCE_ALWAYS_SUPPORTED)
+        self.assertEqual(report, _today(GOLDEN_EVIDENCE_ALWAYS_SUPPORTED))
 
     def test_never_supported_hook_matches_pinned_pre_reroute_golden(self):
         report = score_evidence_supported(MANIFEST, PREDICTIONS, _never_supported)
-        self.assertEqual(report, GOLDEN_EVIDENCE_NEVER_SUPPORTED)
+        self.assertEqual(report, _today(GOLDEN_EVIDENCE_NEVER_SUPPORTED))
 
     def test_empty_corpus_with_hook_matches_pinned_pre_reroute_golden(self):
         report = score_evidence_supported(EMPTY_MANIFEST, {}, _always_supported)
-        self.assertEqual(report, GOLDEN_EVIDENCE_EMPTY)
+        self.assertEqual(report, _today(GOLDEN_EVIDENCE_EMPTY))
 
 
 class ZeroDenominatorNegativeControlTest(unittest.TestCase):
@@ -156,9 +167,9 @@ class ZeroDenominatorNegativeControlTest(unittest.TestCase):
         rows = {r["class"]: r for r in report["per_class"]}
         # auth_bypass: tp=fp=fn=support=0 for every metric -- a genuinely
         # undefined class for this fixture, must stay None everywhere.
-        self.assertIsNone(rows["auth_bypass"]["precision"])
-        self.assertIsNone(rows["auth_bypass"]["recall"])
-        self.assertIsNone(rows["auth_bypass"]["f1"])
+        self.assertIsNone(rows["auth"]["precision"])
+        self.assertIsNone(rows["auth"]["recall"])
+        self.assertIsNone(rows["auth"]["f1"])
         # idor: tp=0, fp=1, fn=0, support=0 -- precision has a real (nonzero)
         # denominator (0.0, not None); recall's denominator (support) is 0,
         # so recall must be None, not a fabricated 0.0.
@@ -183,8 +194,8 @@ class ZeroDenominatorNegativeControlTest(unittest.TestCase):
         # precision/recall, matching the micro convention instead of the
         # per-class one required by the spec.
         real_rows = {r["class"]: r for r in score_exact_class(MANIFEST, PREDICTIONS)["per_class"]}
-        tp, fp = real_rows["auth_bypass"]["tp"], real_rows["auth_bypass"]["fp"]
-        fn, support = real_rows["auth_bypass"]["fn"], real_rows["auth_bypass"]["support"]
+        tp, fp = real_rows["auth"]["tp"], real_rows["auth"]["fp"]
+        fn, support = real_rows["auth"]["fn"], real_rows["auth"]["support"]
         self.assertEqual((tp, fp, fn, support), (0, 0, 0, 0))
         wrong_precision = eval_metrics.precision(tp, fp, on_zero=0.0)
         wrong_recall = eval_metrics.recall(tp, fn, on_zero=0.0)
@@ -196,10 +207,10 @@ class ZeroDenominatorNegativeControlTest(unittest.TestCase):
         # and recall to `None`, not `0.0`.
         self.assertEqual(wrong_precision, 0.0)
         self.assertEqual(wrong_recall, 0.0)
-        self.assertNotEqual(wrong_precision, real_rows["auth_bypass"]["precision"])
-        self.assertNotEqual(wrong_recall, real_rows["auth_bypass"]["recall"])
-        self.assertIsNone(real_rows["auth_bypass"]["precision"])
-        self.assertIsNone(real_rows["auth_bypass"]["recall"])
+        self.assertNotEqual(wrong_precision, real_rows["auth"]["precision"])
+        self.assertNotEqual(wrong_recall, real_rows["auth"]["recall"])
+        self.assertIsNone(real_rows["auth"]["precision"])
+        self.assertIsNone(real_rows["auth"]["recall"])
 
     def test_swapped_tp_fp_would_have_failed_the_golden_test(self):
         # A bugged reroute that swapped the tp/fp (or tp/fn) arguments --

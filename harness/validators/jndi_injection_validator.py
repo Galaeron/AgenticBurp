@@ -230,7 +230,7 @@ class JndiInjectionValidator(Validator):
             params = candidates[:self.max_params]
             coverage = "" if len(candidates) <= self.max_params else PARTIAL_COVERAGE
         else:
-            params, coverage = select_targets(finding, candidates, self.max_params)
+            params, coverage = select_targets(finding, candidates, self.max_params, exchange=exchange)
             if getattr(finding, "parameter_only", False):
                 headers = []          # a per-parameter dispatch tests that input alone
         return [(HEADER, h) for h in headers] + list(params), coverage

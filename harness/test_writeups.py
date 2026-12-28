@@ -55,6 +55,7 @@ class WriteupCallerTests(unittest.TestCase):
 
     # --- acceptance: proven cross-owner read --------------------------------------
     def test_proven_cross_owner_read_names_field_principals_and_exact_request(self):
+        self.h.fx.one_refusal = True    # a stranger is refused with a 403 too
         self._prove_cross_owner_read()
         w = self._writeup()
         md = w["markdown"]

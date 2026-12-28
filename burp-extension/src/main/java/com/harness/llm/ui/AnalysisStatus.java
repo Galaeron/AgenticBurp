@@ -14,6 +14,8 @@ public class AnalysisStatus {
         // X08: the harness returned a result but flagged it degraded -- some
         // model agents or stages failed, so an absent finding is not a clean miss.
         DEGRADED("Degraded", "Analysis finished, but model agents or stages failed"),
+        // No agent answered, or none was allowed to run: no findings says nothing here.
+        NOT_REVIEWED("Not reviewed", "The model reviewed nothing; only the deterministic checks ran"),
         ERROR("Error", "Analysis failed"),
         CANCELLED("Cancelled", "Analysis was cancelled");
         
@@ -29,20 +31,38 @@ public class AnalysisStatus {
         public String getDescription() { return description; }
 
         public boolean isTerminal() {
-            return this == COMPLETED || this == DEGRADED || this == ERROR || this == CANCELLED;
+            return this == COMPLETED || this == DEGRADED || this == NOT_REVIEWED || this == ERROR || this == CANCELLED;
         }
     }
 
     /**
-     * Terminal status for a returned analysis: DEGRADED when the harness flagged
+     * Terminal status for a returned analysis: NOT_REVIEWED when no agent reviewed the
+     * exchange, DEGRADED when the harness flagged
      * the result degraded or partial (X08), otherwise COMPLETED. An older server
      * that sends neither field reads as COMPLETED, as before.
      */
     public static Status completionStatus(com.harness.llm.model.AnalysisModels.AnalysisResponse response) {
-        if (response != null && (response.degraded || response.partial_inference)) {
+        String review = response == null || response.review == null ? null : response.review.status;
+        if ("failed".equals(review)) {
+            return Status.NOT_REVIEWED;
+        }
+        if (response != null && (response.degraded || response.partial_inference || "incomplete".equals(review))) {
             return Status.DEGRADED;
         }
         return Status.COMPLETED;
+    }
+
+    /**
+     * What the result says about its model review, for the detail view and the saved report;
+     * "" when the review was complete or an older server said nothing about it.
+     */
+    public static String reviewLine(com.harness.llm.model.AnalysisModels.AnalysisResponse response) {
+        if (response == null || response.review == null || response.review.status == null
+                || "complete".equals(response.review.status)) {
+            return "";
+        }
+        return ("failed".equals(response.review.status) ? "NOT REVIEWED by the model: " : "Model review incomplete: ")
+                + response.review.reason + ". An absent finding is not a clean result.";
     }
     
     private final String requestLabel;

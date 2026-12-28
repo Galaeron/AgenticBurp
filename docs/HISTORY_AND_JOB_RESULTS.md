@@ -22,6 +22,27 @@ in the server process only: 15 minutes after they finish, at most the 50 newest,
 survives a restart (404; the findings do). At most 16 run at once; the next is refused
 with 503. The evidence wipe removes a host's finished ones (`analysis_jobs`).
 
+An analysis carries `review`: `status` is `complete`, `incomplete` (some agents failed) or
+`failed` (no agent answered, or none was allowed to run), with the counts and the reason.
+When a setting of yours alone kept it from being complete, `limit` names that setting.
+An investigation's result carries `model_review` with the same three states over its
+exchanges and agent probes, and a fourth, `limited`: only limits you set left something
+unreviewed, and `limits` lists each `{setting, reason, exchanges}`. A finished investigation
+is `done` when that review is complete or `limited`; `incomplete` when part of it did not
+take place for another reason, or a limit came before anything was reviewed; and `error`
+when the review failed for every exchange (its
+result is kept: the deterministic checks ran). The run list, the manifest, the handoff,
+`/report` (an opening note about the newest run) and the SARIF export
+(`runs[0].properties.newest_run`) say the same.
+
+Lists of investigations read a stored summary of each job, never a result, so they do not
+check whether a stored result is intact; reading that one job does. A job saved by an
+earlier build gets its summary the first time a list needs it. The job database has
+numbered migrations like the main store: an older build must not be started on it later.
+
+An investigation reads as finished only once its result, manifest and job row are stored. That
+happens in a thread, and a cancel that arrives meanwhile changes nothing.
+
 Investigation polling at `/engagement/{host}/investigate/{job_id}` includes small
 results inline. A larger result remains available through `result_ref`, an
 authenticated API location. Polling includes `result_available`,

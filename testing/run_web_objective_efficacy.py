@@ -324,6 +324,7 @@ def orchestrate(manifest: dict[str, Any], targets: dict[str, str], *, mode: str,
     excluded = run.pop("_excluded_verified", [])
     degraded = run.pop("_degraded_attempts", [])
     scorecard = wob.score(manifest, run, artifact_root=output_dir)
+    scorecard["scope"] = SCOPE_NOTE
     scorecard["excluded_verified_attempts"] = excluded
     scorecard["degraded_attempts"] = degraded
     scorecard["invalid_oracle_entries"] = invalid_oracle
@@ -341,6 +342,11 @@ def orchestrate(manifest: dict[str, Any], targets: dict[str, str], *, mode: str,
     return {"scorecard": scorecard, "run": run, "attempts": attempts}
 
 
+# What the numbers can show; in the scorecard and first in the digest.
+SCOPE_NOTE = ("The harness is told which flaw to look for, so this result shows whether a named flaw "
+              "can be proven, not whether it would be found.")
+
+
 def render_summary(scorecard: dict[str, Any]) -> str:
     """A short shareable markdown digest of a scorecard."""
     obj = scorecard.get("objective", {})
@@ -348,6 +354,8 @@ def render_summary(scorecard: dict[str, Any]) -> str:
     gates = scorecard.get("gates", {})
     lines = [
         f"# Web-objective efficacy — {scorecard.get('run_id', '')}",
+        "",
+        SCOPE_NOTE,
         "",
         f"- Mode: `{scorecard.get('mode', '')}`",
         f"- **Eligible: {scorecard.get('eligible')}** "

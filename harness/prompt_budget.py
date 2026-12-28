@@ -43,6 +43,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Protocol
 
 from harness import prompts
@@ -317,12 +318,26 @@ def relevant_rules(rules: str, agent: PromptAgent, exchange: "HttpExchange") -> 
     return head + sep + "\n".join(kept), dropped
 
 
-def relevant_specialty(specialty: str, exchange: "HttpExchange") -> tuple[str, list[str]]:
+def _by_member(text: str, headings: tuple[str, ...]) -> list[str]:
+    """`text` cut before each of `headings` (a family's member headings) but the first."""
+    starts = sorted({at for h in headings if (at := text.find(h)) >= 0})
+    return [text[a:b] for a, b in pairwise([0, *starts[1:], len(text)])]
+
+
+def relevant_specialty(specialty: str, exchange: "HttpExchange",
+                       headings: tuple[str, ...] = ()) -> tuple[str, list[str]]:
     """`specialty` without its headed sections that share no keyword with the
-    exchange, and the omitted headings (see omitted_sections_note).
+    exchange, and the omitted headings (see omitted_sections_note). With a family's member
+    `headings` each member's text is filtered on its own, so a section left out at the end
+    of one does not take the start of the next with it.
 
     Only prompts written as `HEADING:` sections are filtered; the text before the
     first heading is always kept, and a prose-only specialty is returned as is."""
+    members = _by_member(specialty, headings)
+    if len(members) > 1:
+        parts = [relevant_specialty(m, exchange) for m in members]
+        dropped = [name for _text, names in parts for name in names]
+        return ("".join(text for text, _names in parts), dropped) if dropped else (specialty, [])
     heads = list(_HEADING_RE.finditer(specialty))
     if not heads:
         return specialty, []
@@ -355,6 +370,22 @@ def _shorten(text: str, keep: int) -> str:
         return text
     return (text[:keep].rstrip() + f"\n...[{len(text) - keep} more characters of this "
             "guidance omitted to fit the model context window]\n")
+
+
+def _shorten_shares(text: str, keep: int, headings: tuple[str, ...]) -> str:
+    """`_shorten` for a text of several specialties, one behind each heading: each keeps an
+    equal share, and what a short one leaves goes to the others. Cutting the end off instead
+    would leave the last specialties out of the prompt altogether."""
+    pieces = _by_member(text, headings)
+    if len(text) <= keep or len(pieces) < 2:
+        return _shorten(text, keep)
+    left, shares = keep, [0] * len(pieces)
+    for rank, i in enumerate(sorted(range(len(pieces)), key=lambda i: len(pieces[i]))):
+        shares[i] = min(len(pieces[i]), left // (len(pieces) - rank))
+        left -= shares[i]
+    kept = [p if share >= len(p) else p[:share].rstrip() + "...\n" for p, share in zip(pieces, shares, strict=True)]
+    return ("".join(kept) + f"\n[{len(text) - keep} more characters of these specialties' guidance "
+            "omitted to fit the model context window; report on each of them all the same.]\n")
 
 
 # --- agent prompts ---------------------------------------------------------
@@ -498,7 +529,8 @@ def _drop_unneeded_parts(fit: _PromptFit, exchange, prior_context: str) -> bool:
             return True
 
     # 3. specialty sections nothing in the exchange matches
-    specialty, omitted = relevant_specialty(agent.specialty_prompt, exchange)
+    specialty, omitted = relevant_specialty(agent.specialty_prompt, exchange,
+                                             getattr(agent, "member_headings", ()))
     if omitted:
         fit.specialty, fit.sections = specialty, omitted
         fit.elided.append({"part": "specialty_sections", "omitted": omitted})
@@ -548,13 +580,14 @@ def _cut_specialty_text(fit: _PromptFit) -> bool:
     """Shorten the specialty text to the most that fits, down to
     _MIN_SPECIALTY_CHARS; True when the prompts then fit."""
     full = fit.specialty
+    headings = getattr(fit.agent, "member_headings", ())
 
     def fits_at(n: int) -> bool:
-        fit.specialty = _shorten(full, n)
+        fit.specialty = _shorten_shares(full, n, headings)
         return fit.fits()
     lo = _MIN_SPECIALTY_CHARS
     if fits_at(lo):
         lo = _largest_fitting(lo, len(full) - 1, fits_at)
-    fit.specialty = _shorten(full, lo)
+    fit.specialty = _shorten_shares(full, lo, headings)
     fit.elided.append({"part": "specialty_text", "original_chars": len(full), "kept_chars": lo})
     return fit.fits()

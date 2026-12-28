@@ -139,8 +139,16 @@ class _Shop(BaseHTTPRequestHandler):
             u["coupon"] = code
             return self.reply(200, {"status": "success", "data": self.basket_doc(u)})
         if self.path == "/api/2fa/disable":
-            if data.get("password") != _PASSWORD[self.caller()] and "no_stepup" not in modes:
+            if self.server.switched_off_by_another > 0:    # another check writes meanwhile
+                self.server.switched_off_by_another -= 1
+                u["mfa"] = False
+                if "soft_refusal" in modes:
+                    return self.reply(200, {"status": "error", "message": "password required"})
                 return self.reply(403, {"error": "password required"})
+            if data.get("password") != _PASSWORD[self.caller()] and "no_stepup" not in modes:
+                if "no_stepup_once" not in modes:
+                    return self.reply(403, {"error": "password required"})
+                modes.discard("no_stepup_once")
             u["mfa"] = False
             return self.reply(200, {"status": "success"})
         if self.path == "/api/2fa/setup":
@@ -191,6 +199,7 @@ class _Fixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Shop)
         self.server.users, self.server.modes, self.server.received = {}, set(), []
+        self.server.switched_off_by_another = 0
         self.server.next_id = 100
         self.server.lock = threading.Lock()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -376,6 +385,41 @@ class MfaDisableTests(_Fixture):
         self.assertIn("re-enabled", result.summary)
         self.assertTrue(self.user()["mfa"])
         self.assertFalse(run.change_log.failed_restores())
+
+    async def test_the_proof_is_repeated_from_the_restored_state(self):
+        self.server.modes.add("no_stepup")
+        result, _run = await self.dispatch("mfa_disable_stepup", "POST", "/api/2fa/disable",
+                                           {"password": "pw-a"}, captured=self.flow())
+        self.assertIn("The repeat from the restored state did the same", result.summary)
+        self.assertEqual([p for _m, p in self.writes()], ["/api/2fa/disable", "/api/2fa/setup"] * 2)
+
+    async def test_a_refused_disable_while_another_check_switches_it_off_is_no_proof(self):
+        for soft in (False, True):
+            for times in (1, 2):
+                with self.subTest(soft=soft, times=times):
+                    self.server.modes = {"soft_refusal"} if soft else set()
+                    self.server.received.clear()
+                    self.user()["mfa"] = True
+                    self.server.switched_off_by_another = times
+                    result, _run = await self.dispatch("mfa_disable_stepup", "POST", "/api/2fa/disable",
+                                                       {"password": "pw-a"}, captured=self.flow())
+                    # Once: the repeat from the restored state is refused and decides.
+                    self.assertEqual(result.status, "not_confirmed" if times == 1 else "inconclusive",
+                                     result.summary)
+                    self.assertTrue(self.user()["mfa"], "2FA was left off")
+
+    async def test_an_accepted_disable_that_does_not_repeat_is_undecided(self):
+        self.server.modes.add("no_stepup_once")
+        result, _run = await self.dispatch("mfa_disable_stepup", "POST", "/api/2fa/disable",
+                                           {"password": "pw-a"}, captured=self.flow())
+        self.assertEqual(result.status, "inconclusive", result.summary)
+        self.assertTrue(self.user()["mfa"])
+
+    async def test_a_ceiling_without_room_for_the_repeat_writes_nothing(self):
+        self.server.modes.add("no_stepup")
+        result, _run = await self.dispatch("mfa_disable_stepup", "POST", "/api/2fa/disable",
+                                           {"password": "pw-a"}, captured=self.flow(), ceiling=3)
+        self.assertEqual((result.status, self.writes()), ("skipped", []), result.summary)
 
     async def test_unrestorable_disable_is_named(self):
         self.server.modes.add("no_stepup")

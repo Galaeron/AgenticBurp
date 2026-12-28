@@ -32,6 +32,16 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
     `testing/blind-target-2/ANSWER_KEY.md`), so good scores there may reflect
     tuning, not capability. Measure against an untuned app
     (WebGoat/DVWA/PortSwigger); runbook in [USER_MANUAL.md](USER_MANUAL.md) §7.
+  - **Recall was measured on traffic that already held the attack.** The recorded captures were made by
+    sending the exploit requests (for PixelMart: `testing/test-target/capture_exchanges.py`), so a recall
+    figure says how often a model *recognised* an attack it was shown. How often the harness *finds* one
+    starting from ordinary traffic is not measured by any recorded figure.
+  - **The recorded figures cannot be recomputed from this repository.** The figures in
+    `testing/SCORECARD.md` and `reviews/*/benchmark/` rest on captures (git-ignored: they carry session
+    tokens), model caches and per-run result files that are not committed. The reports stand as written;
+    read them as reported, not as reproducible. They were also scored by earlier scorers, which left
+    findings of unknown classes out of precision and did not notice a model that had stopped answering;
+    do not compare them with a run scored since 2026-12-25.
   - Note: the live-leg tests pass the loopback fixture host as each validator's
     `allowed_hosts` themselves, so they do not depend on `server.allowed_hosts`.
 - **[partial] The coverage ledger still under-reports what exists.** `harness/
@@ -154,7 +164,9 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token and
   Proxy-Authorization headers. It scans no values: personal data (names, e-mail,
   phone, address, card and ID numbers) and a secret under an unlisted name or in
-  prose reach the model as captured. The exact classes are in USER_MANUAL §5, and
+  prose reach the model as captured. A prompt that leaves this machine is also searched for
+  unlabelled secrets (`ollama.mask_unlabelled_secrets`, with the gaps USER_MANUAL §5 lists), but
+  personal data is sent there too. The exact classes are in USER_MANUAL §5, and
   `harness/test_data_handling_docs.py` checks them against `security.py`.
 - **[mitigated] Cloud egress is opt-in and refused by default (SEC-1).**
   `cloud_reasoning` sends the real, name-redacted content off-host, and a model server

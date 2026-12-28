@@ -32,6 +32,7 @@ from harness.ollama_client import ModelEndpointRefusedError, OllamaClient
 from harness.run_context import AddressPins, CancelToken, DestinationBlocked, RunContext
 from harness.test_destination_policy_callers import _DestinationFixture, _Resolver
 from harness.testing_fixtures.polling import wait_until
+from harness.testing_fixtures.fake_store import module_temp_store
 
 REFUSED = ("169.254.169.254", "100.64.0.1", "100.100.100.200", "fd00:ec2::254",
            "64:ff9b::a9fe:a9fe", "64:ff9b:1:a9fe:a9:fe00::", "::ffff:169.254.169.254",
@@ -39,6 +40,9 @@ REFUSED = ("169.254.169.254", "100.64.0.1", "100.100.100.200", "fd00:ec2::254",
            "2001:0:4136:e378:8000:63bf:5601:5601")     # Teredo client 169.254.169.254
 ALLOWED = ("127.0.0.1", "::1", "::ffff:127.0.0.1", "10.0.0.5", "192.168.1.20",
            "172.16.0.9", "8.8.8.8", "2002:808:808::1")
+
+
+setUpModule, tearDownModule = module_temp_store()   # a wipe opens the exchange cache
 
 
 class AddressRuleTests(unittest.TestCase):

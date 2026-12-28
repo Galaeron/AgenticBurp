@@ -2,7 +2,7 @@
 "use strict";
 (() => {
   const UI = window.HarnessUI;
-  const { S, RENDER, h, $, fmtClock, pre, badge, api } = UI;
+  const { S, RENDER, h, $, fmtClock, pre, badge, api, update } = UI;
 
   // --- agents --------------------------------------------------------------
   // One shape for /activity events and for activity.* events of a run's event log.
@@ -41,23 +41,23 @@
       const lb = b[1].events.length ? b[1].events[b[1].events.length - 1].ts : 0;
       return lb - la || a[0].localeCompare(b[0]);
     });
-    const log = h("div");
-    const drawLog = () => {
-      const rows = events.filter((e) => !S.agentFilter || agentsOf(e).includes(S.agentFilter)).slice(-500).reverse();
-      log.replaceChildren(h("h3", { text: S.agentFilter ? "Activity of " + S.agentFilter : "All activity" }),
-        h("table", {}, h("thead", {}, h("tr", {}, ["Time", "Agent", "Kind", "Level", "Message"].map((t) => h("th", { text: t })))),
-          h("tbody", {}, rows.map((e) => h("tr", {}, h("td", { text: fmtClock(e.ts) }), h("td", { text: agentsOf(e).join(", ") }),
-            h("td", { class: "mono", text: e.kind }), h("td", {}, badge(e.level, { warn: "warn", error: "bad" }[e.level] || "muted")),
-            h("td", { text: e.message }))))));
+    const rows = events.filter((e) => !S.agentFilter || agentsOf(e).includes(S.agentFilter)).slice(-500).reverse();
+    const log = h("div", {}, h("h3", { text: S.agentFilter ? "Activity of " + S.agentFilter : "All activity" }),
+      h("table", {}, h("thead", {}, h("tr", {}, ["Time", "Agent", "Kind", "Level", "Message"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, rows.map((e) => h("tr", { "data-key": e.seq }, h("td", { text: fmtClock(e.ts) }), h("td", { text: agentsOf(e).join(", ") }),
+          h("td", { class: "mono", text: e.kind }), h("td", {}, badge(e.level, { warn: "warn", error: "bad" }[e.level] || "muted")),
+          h("td", { text: e.message }))))));
+    const pick = (name) => (ev) => {
+      const panel = ev.currentTarget.closest("[data-key=agent-panel]");
+      S.agentFilter = S.agentFilter === name ? "" : name;
+      update(panel.parentNode, agentPanel(events, roster));
     };
-    drawLog();
-    return h("div", {},
+    return h("div", { "data-key": "agent-panel" },
       h("div", { class: "agents" }, cards.map(([name, a]) => {
         const last = a.events[a.events.length - 1];
         const busy = last && now - last.ts < 20;
         return h("div", { class: "agent" + (busy ? " busy" : "") + (S.agentFilter === name ? " sel" : ""), title: a.info.description || "",
-          onclick: () => { S.agentFilter = S.agentFilter === name ? "" : name; drawLog();
-            for (const c of document.querySelectorAll(".agent")) c.classList.toggle("sel", c.dataset.name === S.agentFilter); }, "data-name": name },
+          onclick: pick(name), "data-key": name },
           h("div", { class: "row" }, h("span", { class: "name", text: name }), busy ? badge("active", "ok") : badge("idle", "muted"),
             a.info.specialty ? badge(a.info.specialty, "") : null),
           a.info.model ? h("div", { class: "note mono", text: a.info.model }) : null,
@@ -98,7 +98,7 @@
       events = activityOf(await UI.pollRunEvents(S.agentSource));
     }
     const body = $("agents-body");
-    if (body) body.replaceChildren(agentPanel(events, S.agents));
+    if (body) update(body, agentPanel(events, S.agents));
   }
   // --- a run's event log (the run detail's Events tab) -------------------------
   async function pollRunEvents(id) {
@@ -115,24 +115,24 @@
   function runEventsView(id) {
     const log = S.runEvents[id] || { events: [] };
     const families = [...new Set(log.events.map((e) => String(e.kind).split(".")[0]))].sort();
-    const fam = h("select", {}, h("option", { value: "", text: "All kinds" }), families.map((f) => h("option", { value: f, text: f })));
-    const q = h("input", { type: "text", value: S.evQ, placeholder: "Filter text" });
-    fam.value = families.includes(S.evFam) ? S.evFam : "";
-    const table = h("div");
-    const detail = h("div");
-    const draw = () => {
-      S.evFam = fam.value; S.evQ = q.value;
-      const rows = log.events.filter((e) => (!fam.value || String(e.kind).startsWith(fam.value + "."))
-        && (!q.value || JSON.stringify(e).toLowerCase().includes(q.value.toLowerCase()))).slice(-500).reverse();
-      table.replaceChildren(h("table", {},
-        h("thead", {}, h("tr", {}, ["Time", "Kind", "Source", "Message"].map((t) => h("th", { text: t })))),
-        h("tbody", {}, rows.map((e) => h("tr", { class: "click", onclick: () => detail.replaceChildren(pre(e)) },
-          h("td", { text: fmtClock(e.time) }), h("td", { class: "mono", text: e.kind }), h("td", { text: e.source }),
-          h("td", { text: (e.payload && (e.payload.message || e.payload.summary)) || "" }))))));
-    };
-    fam.addEventListener("change", draw); q.addEventListener("input", draw); draw();
+    const family = families.includes(S.evFam) ? S.evFam : "";
+    const fam = h("select", { onchange: (e) => { S.evFam = e.currentTarget.value; UI.drawRun(); } },
+      h("option", { value: "", text: "All kinds" }), families.map((f) => h("option", { value: f, text: f })));
+    fam.value = family;
+    const q = h("input", { type: "text", value: S.evQ, placeholder: "Filter text", oninput: (e) => { S.evQ = e.currentTarget.value; UI.drawRun(); } });
+    const rows = log.events.filter((e) => (!family || String(e.kind).startsWith(family + "."))
+      && (!S.evQ || JSON.stringify(e).toLowerCase().includes(S.evQ.toLowerCase()))).slice(-500).reverse();
+    // The opened event itself, not its place in the log: it stays when the log drops it.
+    const open = S.evOpen;
     return h("div", {}, h("p", { class: "note", text: log.events.length + " event(s) recorded by this server process for the run (audit, activity, telemetry and every other harness event; redacted)." }),
-      h("div", { class: "row" }, fam, q), table, detail);
+      h("div", { class: "row" }, fam, q),
+      h("table", {},
+        h("thead", {}, h("tr", {}, ["Time", "Kind", "Source", "Message"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, rows.map((e) => h("tr", { "data-key": e.seq, class: "click" + (open && open.seq === e.seq ? " sel" : ""),
+          onclick: () => { S.evOpen = e; UI.drawRun(); } },
+          h("td", { text: fmtClock(e.time) }), h("td", { class: "mono", text: e.kind }), h("td", { text: e.source }),
+          h("td", { text: (e.payload && (e.payload.message || e.payload.summary)) || "" }))))),
+      h("div", { "data-key": "event|" + (open ? open.seq : "") }, open ? pre(open) : null));
   }
   Object.assign(UI, { agentPanel, activityOf, refreshAgents, pollRunEvents, runEventsView });
 })();

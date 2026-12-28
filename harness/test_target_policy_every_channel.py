@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 import httpx
 
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness import admitted_socket, driver_capture, egress_proxy, scope_lock, wire_raw
 from harness import run_context_destination, tool_runner_sandbox
 from harness.browser_driver import PlaywrightDriver, playwright_available
@@ -31,7 +32,6 @@ from harness.target_request_policy import TargetRequestPolicy
 from harness.test_browser_driver import _fake_playwright
 from harness.test_browser_credential_isolation_callers import _html, _Origin, _redirect
 from harness.test_unsent_not_negative_rvp import _RvpBase
-from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.crypto_validator import CryptoValidator
 from harness.validators.csrf_validator import CsrfValidator

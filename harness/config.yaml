@@ -172,6 +172,14 @@ ollama:
   # With base_url at openrouter.ai: every request asks for providers that neither train on
   # prompts nor keep them. A model without such a provider is refused by the service.
   private_routing: true
+  # In a prompt that leaves this machine, also mask secrets that nothing labels: private
+  # keys, the key formats of common issuers, and random-looking strings of 20 or more
+  # characters wherever they stand (a value, a path, prose, a script). Ids, content hashes
+  # and class names stay readable (USER_MANUAL section 5). A prompt to a model on this
+  # machine or in own_hosts is never changed. This is no privacy filter: personal data
+  # (names, e-mail addresses, card numbers) is STILL SENT. false: cookies, credential
+  # headers, tokens and the run's own session values are masked, as without this setting.
+  mask_unlabelled_secrets: true
   # Money limit for one run's model calls, in US dollars (null: none). At the limit no
   # further call is sent; the run finishes with what it has and says so. A call's cost is
   # what the reply states (openrouter.ai does), else its tokens at price_per_million, in
@@ -1302,6 +1310,14 @@ validators:
   graphql:
     enabled: true
     timeout: 10.0
+    # OFF by default: more requests. When introspection is refused, ask for misspelt field
+    # names, read the real ones in the server's "Did you mean ..." error texts, and ask the
+    # same credential-field question with them. Read-only queries, never a mutation. Only a
+    # returned credential value confirms; recovered names alone are an observation.
+    suggestions: false
+    # Sends of that step per check (hard cap 60). POSTs also count toward
+    # mutating_ceiling_by_check.graphql, so a POST-only server needs that entry raised too.
+    max_suggestion_sends: 30
   # Rate-limit / lockout leg (V4): replays the captured auth request min_attempts
   # times via authorize_burst and confirms "no rate limiting" only if all reach
   # the server un-throttled. Needs validators.max_burst_size >= min_attempts to
@@ -1367,6 +1383,16 @@ validators:
   # entry (client_trust with no entry: 2 more writes than its captured attempt used).
   encoding_parity:
     enabled: false
+  # HTTP request smuggling. raw_wire: true sends the probes with their exact framing on a socket
+  # of their own (Content-Length and Transfer-Encoding as written) and can confirm; false keeps
+  # the probes on the ordinary client, which can only name a candidate. Off by default: on a
+  # vulnerable front end the smuggled prefix can reach another user's request. Use it on a
+  # target nobody else is using. At most 13 requests, and 31 more for a probe that looks like a hit.
+  http_request_smuggling:
+    enabled: true
+    timeout: 30.0
+    max_redirects: 0
+    raw_wire: false
   # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
   # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
   # identity, then with no credentials, plus a control URL nobody opened. Confirms only when

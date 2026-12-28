@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from harness import api_surface_data, api_surface_sensitive
 from harness.api_surface_data import (
@@ -158,7 +158,7 @@ class _MiningMixin:
             # HTML responses. The js_endpoint_extractor catches path-like strings
             # but misses proper HTML anchors that use relative hrefs or query params.
             if _looks_html_body(body):
-                for href in _extract_html_links(body, self.base_url):
+                for href in _extract_html_links(body, urljoin(self.base_url, p)):
                     if not self._budget_left():
                         return
                     parsed = urlparse(href)

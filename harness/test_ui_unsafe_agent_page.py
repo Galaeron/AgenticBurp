@@ -101,6 +101,13 @@ class UnsafeAgentPageTests(unittest.TestCase):
         self.assertIn("Sub-agents (1)", report["steps"]["started"]["text"])
         self.assertIn("test /item " + HOSTILE, report["steps"]["started"]["text"])
 
+    def test_the_supervisors_reviews_show_reason_advice_and_next_step_as_text(self):
+        text = self.flow["steps"]["started"]["text"]
+        for part in ("Supervisor reviews (2 of at most 3)", "Model review-model; 2 turns and 70 tokens",
+                     "6 steps in a row brought nothing new", "Probe: crawl /admin " + HOSTILE,
+                     "What would tell: a page", "crawl {}", "the call failed"):
+            self.assertIn(part, text)
+
     def test_the_target_is_read_only_and_run_limits_start_as_the_servers_with_no_cap(self):
         self.assertEqual(self.flow["target"], {"value": "https://captured.example/", "readonly": True})
         # Prefilled from GET /settings' effective limits (sends changed at run time: 60, not the
@@ -128,6 +135,16 @@ class UnsafeAgentPageTests(unittest.TestCase):
         sent_after = [r["path"] for r in self.flow["requests"][self.flow["requestsAfterDecline"]:]]
         self.assertEqual(sent_after[0], RUN + "/cancel")
         self.assertNotIn(RUN + "/cancel", [r["path"] for r in self.flow["requests"][:self.flow["requestsAfterDecline"]]])
+
+    def test_a_request_shows_what_a_yes_lets_out_and_can_be_read_whole(self):
+        shown, whole = (self.flow["steps"][s]["text"] for s in ("started", "whole"))
+        self.assertIn("What Approve lets out:DELETE https://captured.example/api/x?all=1\n  body: cut " + HOSTILE,
+                      shown)
+        self.assertNotIn("body_omitted", shown)     # the fields the text repeats are not listed again
+        self.assertIn("the whole body " + HOSTILE, whole)
+        self.assertNotIn("body: cut", whole)
+        # Only the request that was cut short offers it.
+        self.assertEqual([b for b, _ in self.flow["steps"]["started"]["buttons"]].count("Show it whole"), 1)
 
     def test_a_proof_replay_approval_is_its_own_kind_with_the_lead_details(self):
         text = self.flow["steps"]["started"]["text"]

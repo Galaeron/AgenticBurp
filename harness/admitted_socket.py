@@ -17,6 +17,7 @@ from __future__ import annotations
 import socket
 from typing import Any, Callable
 
+from harness import withheld_values
 from harness.run_context_destination import DestinationBlocked
 from harness.scope_lock import parse_scope_url
 
@@ -45,7 +46,7 @@ def _denial(ctx: Any, url: str, capability: str) -> str:
         return "run cancelled"
     if not ctx.scope.in_scope(url):
         return "destination is out of scope"
-    reason = ctx.target_policy.denial_reason(url)
+    reason = ctx.target_policy.denial_reason(url) or withheld_values.withheld_reason(url)
     if reason:
         return reason
     decision = ctx.gate.authorize(validator_name=capability, method="GET", url=url)
@@ -70,6 +71,13 @@ def open_socket(ctx: Any, url: str, *, capability: str, timeout: float,
         address = ctx.address_pins.address_now(host) if ctx.address_pins is not None else host
     except DestinationBlocked as e:
         raise SocketRefused(str(e)) from e
+    admission = getattr(ctx, "admission", None)
+    if admission is not None:       # an unsafe agent run: a socket cannot wait for an answer
+        refused = admission.admit_now("GET", url, capability=capability)
+        if refused is not None:
+            raise SocketRefused(refused.reason)
     if not ctx.budget.reserve(1):
+        if admission is not None:
+            admission.give_back()
         raise SocketRefused("request budget exhausted")
     return (connect or socket.create_connection)((address, port), timeout=timeout)

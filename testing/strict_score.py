@@ -2,22 +2,16 @@
 strict_score.py -- versioned strict exact-class scorer + indiscriminate
 baselines.
 
-Why: ``testing/score.py`` maps a finding's raw ``vulnerability_class``
-string to a COARSE OWASP-2021 bucket (e.g. A03:Injection covers SQLi AND
-XSS AND SSTI AND command injection together), and its SSRF keyword list
-includes the bare substring ``"request forgery"`` -- so a literal
-``"cross-site request forgery"`` finding silently counts as SSRF (`csrf`
-itself is not even in its vocabulary). Under that scheme an indiscriminate
-detector that alerts on every exchange, or that fires every class on every
-exchange, looks high-recall: any finding of any class satisfies a coarse
-bucket's TP.
+Why: ``testing/score.py`` answers per COARSE OWASP-2021 category (A03:Injection
+covers SQLi AND XSS AND SSTI AND command injection together). Under that scheme
+an indiscriminate detector looks high-recall: any finding of any class of a
+category satisfies the category's TP.
 
-This module keeps ``testing/score.py`` UNCHANGED (it stays the explicit
-coarse/historical metric -- see its own ``METRIC_SCOPE``) and adds a strict
-scorer on top of the exact-class label manifest
-(``testing.labels.manifest``). It classifies a raw ``vulnerability_class``
-string to ONE exact alias from ``labels.manifest.EXACT_CLASSES`` (or
-``None``), and reports THREE metric families side by side, never merged:
+This module is the strict scorer on top of the exact-class label manifest
+(``testing.labels.manifest``). Classes are read by the product's own table
+(``class_table`` over ``harness/categories.py``), the one reading both scorers
+and the harness share. It reports THREE metric families side by side, never
+merged:
 
   * ``any_alert_coverage``   -- the OLD coarse notion, kept and clearly
     labelled as *coverage*, not recall: did the exchange get >=1 finding of
@@ -26,9 +20,12 @@ string to ONE exact alias from ``labels.manifest.EXACT_CLASSES`` (or
     metric below.
   * ``exact_class``          -- strict exact-class precision/recall/F1,
     micro and per-class. A TP requires a predicted exact class that is
-    literally in that exchange's ``expected_classes``; any other predicted
-    class on that exchange is an FP (see ``score_exact_class`` for the
-    "doubly so" tested-negative-control bookkeeping); a positive exchange
+    literally in that exchange's ``expected_classes``. On a NEGATIVE exchange
+    every prediction is an FP, a class outside the label vocabulary and a
+    class text the product does not know included: dropping those overstates
+    precision. On a positive exchange another class of the label vocabulary is
+    an FP; a finding the labels could not have named is counted in
+    ``n_unjudged_on_positives``, not judged. A positive exchange
     with none of its expected classes predicted is a miss (FN) for each
     unmatched expected class.
   * ``evidence_supported``   -- DEFINED here (see ``score_evidence_supported``
@@ -68,6 +65,7 @@ or third-party dependency.
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Callable
 
@@ -77,6 +75,9 @@ _TESTING_DIR = Path(__file__).resolve().parent
 if str(_TESTING_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTING_DIR))
 
+from class_table import (  # noqa: E402
+    UNMAPPED, is_unmapped, label_class, prediction_key, product_class,
+)
 from labels.manifest import EXACT_CLASSES, Manifest  # noqa: E402
 # precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
 # Bare top-level import (not `from testing import eval_metrics`) to match how
@@ -87,7 +88,7 @@ from labels.manifest import EXACT_CLASSES, Manifest  # noqa: E402
 # directly off `testing/` with the same sys.path trick.
 import eval_metrics  # noqa: E402
 
-SCORER_VERSION = "1.0.0"
+SCORER_VERSION = "2.0.0"
 
 # What a caller passes in: exchange_id -> raw vulnerability_class strings a
 # predictor emitted for that exchange (may be empty/absent -- absent and
@@ -102,85 +103,66 @@ Predictions = dict[str, list[str]]
 EvidenceGradeHook = Callable[[str, str, str], str]
 
 
-# --- exact-class classifier --------------------------------------------------
-# Ordered most-specific label phrases first is a READABILITY choice, not a
-# correctness requirement: classify_exact() below picks the LONGEST matching
-# keyword across ALL classes, not the first list entry that matches, so the
-# result does not depend on this tuple's order (that is what makes it
-# "order-safe" -- a future edit that reorders this list, or adds an
-# overlapping keyword to the wrong class, cannot silently resurrect the
-# "cross-site request forgery" -> ssrf bug: csrf's specific phrase is
-# strictly longer than any generic "request forgery"-shaped ssrf keyword,
-# so it always wins on specificity regardless of list position). No keyword
-# below is also a substring of a keyword for a different class; the
-# longest-match rule is defense in depth on top of that.
-_EXACT_CLASS_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("csrf", ("cross-site request forgery", "cross site request forgery", "csrf", "xsrf")),
-    ("ssrf", ("server-side request forgery", "server side request forgery", "ssrf")),
-    ("sqli", ("sql injection", "nosql injection", "sqli", "sql")),
-    ("xss", ("cross-site scripting", "cross site scripting", "xss", "scripting")),
-    ("ssti", ("server-side template injection", "server side template injection",
-              "ssti", "template injection")),
-    ("command_injection", ("os command injection", "os command", "command injection",
-                           "cmdi", "shell injection", "shell command")),
-    ("idor", ("insecure direct object reference", "insecure direct object", "idor", "bola",
-              "broken object level authorization", "broken object-level authorization",
-              "object-level authorization")),
-    ("path_traversal", ("path traversal", "directory traversal", "local file inclusion",
-                        "file inclusion", "lfi")),
-    ("jwt", ("json web token", "jwt", "alg none", "algorithm none", "signature bypass",
-             "token forgery")),
-    ("auth_bypass", ("authentication bypass", "auth bypass", "login bypass",
-                     "session fixation", "mfa bypass", "credential stuffing")),
-    ("security_misconfiguration", ("security misconfiguration", "misconfig",
-                                   "default credential", "directory listing", "verbose error",
-                                   "cors misconfig", "open redirect", "missing security header")),
-    ("info_disclosure", ("information disclosure", "info disclosure", "sensitive data exposure",
-                         "data exposure", "sensitive information", "source code disclosure")),
-    ("business_logic", ("business logic", "workflow abuse", "logic flaw",
-                        "price manipulation", "quantity manipulation")),
-)
+# --- exact-class reading ------------------------------------------------------
 
-# The keyword table's classes must be exactly the manifest's controlled
-# vocabulary -- a mismatch here would mean this module could classify to an
-# alias the manifest schema itself rejects (or silently never predict one
-# EXACT_CLASSES alias). Checked at import time so drift fails loudly.
-assert frozenset(c for c, _ in _EXACT_CLASS_KEYWORDS) == EXACT_CLASSES, (
-    "strict_score._EXACT_CLASS_KEYWORDS classes must match labels.manifest.EXACT_CLASSES exactly")
-
-
-def _normalize(s: str) -> str:
-    """Lower-case and treat ``_``/``-`` as spaces, so ``sql_injection``,
-    ``sql-injection`` and ``"SQL Injection"`` all match one keyword."""
-    return (s or "").lower().replace("_", " ").replace("-", " ")
+# The label vocabulary under the product's class names: the classes a manifest can
+# expect, so the ones a prediction on a positive exchange can be judged against.
+LABEL_CLASSES: frozenset[str] = frozenset(label_class(c) for c in EXACT_CLASSES)
 
 
 def classify_exact(vulnerability_class: str) -> str | None:
-    """Map a raw ``vulnerability_class`` string to ONE exact alias in
-    ``EXACT_CLASSES``, or ``None`` if it matches none of them.
-
-    Picks the LONGEST matching keyword across every class (not the first
-    class whose keyword list matches) -- see the module-level comment above
-    ``_EXACT_CLASS_KEYWORDS`` for why that makes this order-safe."""
-    c = _normalize(vulnerability_class)
-    if not c:
-        return None
-    best_class: str | None = None
-    best_len = -1
-    for exact_class, keywords in _EXACT_CLASS_KEYWORDS:
-        for kw in keywords:
-            if len(kw) > best_len and kw in c:
-                best_class = exact_class
-                best_len = len(kw)
-    return best_class
+    """The product's class for a raw ``vulnerability_class`` string, or ``None`` when
+    the product knows none (the finding then counts as unmapped, never as nothing)."""
+    return product_class(vulnerability_class)
 
 
 def _predicted_classes(raw: list[str]) -> set[str]:
-    """Dedup unit: distinct exact classes a raw prediction list resolves
-    to, as a set. Two raw strings that both classify to ``sqli`` (or the
-    same raw string repeated) contribute exactly one ``sqli`` -- this is
-    what keeps duplicate predictions from inflating recall."""
-    return {c for c in (classify_exact(r) for r in raw) if c is not None}
+    """Dedup unit: the distinct classes a raw prediction list resolves to. Two
+    raw strings that both read as ``sqli`` (or the same raw string repeated)
+    contribute exactly one ``sqli``; each distinct unmapped text contributes one
+    ``unmapped:<text>``."""
+    return {prediction_key(r) for r in raw}
+
+
+def _row_class(key: str) -> str:
+    """The per-class row a predicted class is counted in."""
+    return UNMAPPED if is_unmapped(key) else key
+
+
+def _tally(expected_hits, over_predictions, *, tested_negative=None) -> dict:
+    """Per-class rows and the micro total from the counted hits and false positives.
+
+    ``expected_hits`` is one ``(class, hit)`` per expected class of a record,
+    ``over_predictions`` one row class per false positive."""
+    tp, fn, fp = Counter(), Counter(), Counter(over_predictions)
+    for cls, hit in expected_hits:
+        (tp if hit else fn)[cls] += 1
+    rows = []
+    for c in sorted(LABEL_CLASSES | set(fp)):
+        # recall(tp, fn) == tp / support exactly: support is tp + fn.
+        prec = eval_metrics.precision(tp[c], fp[c], on_zero=None)
+        rec = eval_metrics.recall(tp[c], fn[c], on_zero=None)
+        f1 = eval_metrics.f1(prec, rec)
+        row = {"class": c, "support": tp[c] + fn[c], "tp": tp[c], "fp": fp[c], "fn": fn[c]}
+        if tested_negative is not None:
+            row["fp_on_tested_negative_control"] = tested_negative[c]
+        row.update(precision=round(prec, 3) if prec is not None else None,
+                   recall=round(rec, 3) if rec is not None else None,
+                   f1=round(f1, 3) if f1 is not None else None)
+        rows.append(row)
+    total_tp, total_fp, total_fn = sum(tp.values()), sum(fp.values()), sum(fn.values())
+    micro_p = eval_metrics.precision(total_tp, total_fp, on_zero=0.0)
+    micro_r = eval_metrics.recall(total_tp, total_fn, on_zero=0.0)
+    return {"per_class": rows,
+            "overall": {"tp": total_tp, "fp": total_fp, "fn": total_fn,
+                        "precision": round(micro_p, 3), "recall": round(micro_r, 3),
+                        "f1": round(eval_metrics.f1(micro_p, micro_r), 3)}}
+
+
+def _is_false(record, key: str) -> bool:
+    """Whether a prediction that names no expected class is a false positive: always on
+    a negative record; on a positive one only when the labels could have named it."""
+    return record.status == "negative" or key in LABEL_CLASSES
 
 
 # --- metric family: any-alert coverage (the old coarse notion) --------------
@@ -213,74 +195,41 @@ def score_exact_class(manifest: Manifest, predictions: Predictions) -> dict:
     """Strict exact-class precision/recall/F1, micro and per-class.
 
     For every scorable (positive + negative) record:
-      * each of its ``expected_classes`` that IS among the exchange's
-        (deduplicated) predicted classes is a TP for that class; each that
-        is NOT is a miss (FN) for that class -- this is exchange-level: a
-        positive exchange with zero matching predictions racks up one FN
-        per expected class it carries, never a single blanket miss that
-        would hide a partially-correct multi-class prediction.
-      * every predicted class NOT in ``expected_classes`` is an FP for that
-        class, whether the exchange is a negative control or a positive
-        exchange the predictor over-alerted on. When that FP's class is
-        also in the record's ``tested_negative_classes`` it is doubly bad
-        (a documented, specifically-tested negative control was violated,
-        not just an untested absence of evidence) -- surfaced via the
-        separate ``fp_on_tested_negative_control`` counters rather than by
-        literally double-counting it into tp/fp/fn (a precision fraction
-        needs each false positive counted exactly once to stay meaningful).
-    """
-    classes = sorted(EXACT_CLASSES)
-    tp = {c: 0 for c in classes}
-    fp = {c: 0 for c in classes}
-    fn = {c: 0 for c in classes}
-    support = {c: 0 for c in classes}
-    fp_on_tested_negative = {c: 0 for c in classes}
+      * each expected class among the exchange's (deduplicated) predicted
+        classes is a TP for that class; each that is not is a miss (FN), so a
+        partially-correct multi-class prediction stays visible.
+      * every other predicted class is an FP (see ``_is_false``). An FP whose
+        class is in the record's ``tested_negative_classes`` violated a
+        documented control: it is also counted in
+        ``fp_on_tested_negative_control``, never twice in tp/fp/fn.
+
+    ``n_unmapped`` counts the predictions (deduplicated per exchange) whose class
+    text the product does not know; ``n_unjudged_on_positives`` those on a
+    positive exchange that the labels cannot judge."""
+    hits: list[tuple[str, bool]] = []
+    false_positives: list[str] = []
+    fp_on_tested_negative: Counter = Counter()
+    n_unmapped = n_unjudged = 0
 
     for record in manifest.scorable():
         predicted = _predicted_classes(predictions.get(record.exchange_id, []))
-        expected = set(record.expected_classes)
-        tested_negative = set(record.tested_negative_classes)
+        expected = {label_class(c) for c in record.expected_classes}
+        tested_negative = {label_class(c) for c in record.tested_negative_classes}
+        hits += [(c, c in predicted) for c in sorted(expected)]
+        n_unmapped += sum(is_unmapped(c) for c in predicted)
+        for c in predicted - expected:
+            if not _is_false(record, c):
+                n_unjudged += 1
+                continue
+            false_positives.append(_row_class(c))
+            if c in tested_negative:
+                fp_on_tested_negative[c] += 1
 
-        for c in expected:
-            support[c] += 1
-            if c in predicted:
-                tp[c] += 1
-            else:
-                fn[c] += 1
-
-        for c in predicted:
-            if c not in expected:
-                fp[c] += 1
-                if c in tested_negative:
-                    fp_on_tested_negative[c] += 1
-
-    rows = []
-    for c in classes:
-        # support[c] == tp[c] + fn[c] by construction (the loop above
-        # increments support[c] exactly once per expected-class occurrence,
-        # alongside either tp[c] or fn[c] -- see the per-record loop above),
-        # so recall(tp[c], fn[c]) == tp[c] / support[c] exactly.
-        prec = eval_metrics.precision(tp[c], fp[c], on_zero=None)
-        rec = eval_metrics.recall(tp[c], fn[c], on_zero=None)
-        f1 = eval_metrics.f1(prec, rec)
-        rows.append({
-            "class": c, "support": support[c], "tp": tp[c], "fp": fp[c], "fn": fn[c],
-            "fp_on_tested_negative_control": fp_on_tested_negative[c],
-            "precision": round(prec, 3) if prec is not None else None,
-            "recall": round(rec, 3) if rec is not None else None,
-            "f1": round(f1, 3) if f1 is not None else None,
-        })
-
-    TP, FP, FN = sum(tp.values()), sum(fp.values()), sum(fn.values())
-    micro_p = eval_metrics.precision(TP, FP, on_zero=0.0)
-    micro_r = eval_metrics.recall(TP, FN, on_zero=0.0)
-    micro_f1 = eval_metrics.f1(micro_p, micro_r)
     return {
         "metric": "exact_class_precision_recall",
-        "per_class": rows,
-        "overall": {"tp": TP, "fp": FP, "fn": FN,
-                    "precision": round(micro_p, 3), "recall": round(micro_r, 3),
-                    "f1": round(micro_f1, 3)},
+        **_tally(hits, false_positives, tested_negative=fp_on_tested_negative),
+        "n_unmapped": n_unmapped,
+        "n_unjudged_on_positives": n_unjudged,
         "fp_on_tested_negative_control_total": sum(fp_on_tested_negative.values()),
     }
 
@@ -316,66 +265,26 @@ def score_evidence_supported(manifest: Manifest, predictions: Predictions,
                      "score_evidence_supported(), without reshaping this API."),
         }
 
-    classes = sorted(EXACT_CLASSES)
-    tp = {c: 0 for c in classes}
-    fp = {c: 0 for c in classes}
-    fn = {c: 0 for c in classes}
-    support = {c: 0 for c in classes}
+    hits: list[tuple[str, bool]] = []
+    false_positives: list[str] = []
 
     for record in manifest.scorable():
-        raw = predictions.get(record.exchange_id, [])
         by_class: dict[str, list[str]] = {}
-        for r in raw:
-            c = classify_exact(r)
-            if c is not None:
-                by_class.setdefault(c, []).append(r)
-        expected = set(record.expected_classes)
+        for r in predictions.get(record.exchange_id, []):
+            by_class.setdefault(prediction_key(r), []).append(r)
+        supported = {c for c, raws in by_class.items()
+                     if any(evidence_grade_hook(record.exchange_id, c, r) == "supported"
+                            for r in raws)}
+        expected = {label_class(c) for c in record.expected_classes}
+        hits += [(c, c in supported) for c in sorted(expected)]
+        # An over-prediction the hook could not support is already visible as an
+        # exact_class FP; nothing was proven, so it is no FP here.
+        false_positives += [_row_class(c) for c in supported - expected if _is_false(record, c)]
 
-        for c in expected:
-            support[c] += 1
-            raws = by_class.get(c, [])
-            graded_supported = any(
-                evidence_grade_hook(record.exchange_id, c, r) == "supported" for r in raws)
-            if graded_supported:
-                tp[c] += 1
-            else:
-                fn[c] += 1
-
-        for c, raws in by_class.items():
-            if c not in expected:
-                if any(evidence_grade_hook(record.exchange_id, c, r) == "supported" for r in raws):
-                    fp[c] += 1
-                # An over-prediction the hook could not support is already
-                # visible as an exact_class FP; it does not also inflate
-                # the evidence-supported FP count (nothing was proven).
-
-    rows = []
-    for c in classes:
-        # support[c] == tp[c] + fn[c] by construction here too (the loop
-        # above increments support[c] exactly once per expected-class
-        # occurrence, alongside either tp[c] or fn[c]), so
-        # recall(tp[c], fn[c]) == tp[c] / support[c] exactly.
-        prec = eval_metrics.precision(tp[c], fp[c], on_zero=None)
-        rec = eval_metrics.recall(tp[c], fn[c], on_zero=None)
-        f1 = eval_metrics.f1(prec, rec)
-        rows.append({
-            "class": c, "support": support[c], "tp": tp[c], "fp": fp[c], "fn": fn[c],
-            "precision": round(prec, 3) if prec is not None else None,
-            "recall": round(rec, 3) if rec is not None else None,
-            "f1": round(f1, 3) if f1 is not None else None,
-        })
-
-    TP, FP, FN = sum(tp.values()), sum(fp.values()), sum(fn.values())
-    micro_p = eval_metrics.precision(TP, FP, on_zero=0.0)
-    micro_r = eval_metrics.recall(TP, FN, on_zero=0.0)
-    micro_f1 = eval_metrics.f1(micro_p, micro_r)
     return {
         "metric": "evidence_supported_precision_recall",
         "status": "computed",
-        "per_class": rows,
-        "overall": {"tp": TP, "fp": FP, "fn": FN,
-                    "precision": round(micro_p, 3), "recall": round(micro_r, 3),
-                    "f1": round(micro_f1, 3)},
+        **_tally(hits, false_positives),
     }
 
 
@@ -447,7 +356,7 @@ def baseline_always_alert(manifest: Manifest, fixed_class: str = "sqli") -> Pred
     wrong (FP) on every other positive exchange plus every negative one."""
     if fixed_class not in EXACT_CLASSES:
         raise ValueError(f"fixed_class must be one of {sorted(EXACT_CLASSES)}, got {fixed_class!r}")
-    return {r.exchange_id: [fixed_class] for r in manifest.scorable()}
+    return {r.exchange_id: [label_class(fixed_class)] for r in manifest.scorable()}
 
 
 def baseline_all_classes(manifest: Manifest) -> Predictions:
@@ -457,5 +366,5 @@ def baseline_all_classes(manifest: Manifest) -> Predictions:
     every exchange also racks up an FP for every class it was NOT
     positive/expected for (12 FPs per single-class positive exchange, 13
     per negative exchange)."""
-    all_classes = sorted(EXACT_CLASSES)
+    all_classes = sorted(LABEL_CLASSES)
     return {r.exchange_id: list(all_classes) for r in manifest.scorable()}

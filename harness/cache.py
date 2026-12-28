@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Any
 from pathlib import Path
 from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 import sqlite3
 from threading import Lock
@@ -271,6 +272,11 @@ class ExchangeCache:
                     access_count INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            # The host an entry was analysed for, so a wipe of one host finds it. ""
+            # on an entry written before the column.
+            for table in ("cache_entries", "hypothesis_cache_entries"):
+                if "host" not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN host TEXT NOT NULL DEFAULT ''")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_hypothesis_cache_created
                 ON hypothesis_cache_entries(created_at)
@@ -480,8 +486,8 @@ class ExchangeCache:
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO cache_entries 
-                        (exchange_hash, response_json, created_at, ttl_seconds, model, prompt_versions_json)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        (exchange_hash, response_json, created_at, ttl_seconds, model, prompt_versions_json, host)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             exchange_hash,
@@ -490,6 +496,7 @@ class ExchangeCache:
                             self._TTL_SECONDS,
                             model,
                             json.dumps(prompt_versions),
+                            urlsplit(exchange.url).netloc.lower(),
                         )
                     )
                     log.debug(f"Cached result for exchange {exchange_hash[:16]}...")
@@ -647,8 +654,8 @@ class ExchangeCache:
                         """
                         INSERT OR REPLACE INTO hypothesis_cache_entries
                         (exchange_hash, payload_json, created_at, ttl_seconds, model,
-                         prompt_versions_json, config_fingerprint)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                         prompt_versions_json, config_fingerprint, host)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             exchange_hash,
@@ -658,6 +665,7 @@ class ExchangeCache:
                             model,
                             json.dumps(prompt_versions),
                             config_fingerprint,
+                            urlsplit(exchange.url).netloc.lower(),
                         )
                     )
                     log.debug(f"Cached hypothesis for exchange {exchange_hash[:16]}...")
@@ -754,6 +762,13 @@ class ExchangeCache:
                 (getattr(self._stats, field), field)
             )
     
+    def delete_host(self, host: str) -> int:
+        """Drop the entries analysed for `host`, and those written before the host was
+        recorded: nothing shows whose traffic they quote. How many went."""
+        with self._lock, self._connection() as conn:
+            return sum(conn.execute(f"DELETE FROM {table} WHERE host IN (?, '')", ((host or "").lower(),)).rowcount
+                       for table in ("cache_entries", "hypothesis_cache_entries"))
+
     def clear(self) -> None:
         """Clear all cached entries."""
         with self._lock:

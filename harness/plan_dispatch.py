@@ -133,12 +133,18 @@ def _undispatchable_reason(registry, names: tuple[str, ...], finding, exchange, 
     return f"{', '.join(n for n in names if n in validators)} declined this request shape"
 
 
-def _record(plan: TestPlan, report) -> bool:
+def _record(plan: TestPlan, hits: list) -> bool:
+    """Record the plan's result: a confirming report when there is one, else the first;
+    every report's input and control go with it, so none stands in for the others."""
     from harness import store
+    from harness.coverage_status import leg_of
+    report = next((r for r in hits if r.confirmed), hits[0])
     ok, reason = store.record_plan_dispatch(
         plan.id, status=report.status, validator=report.validator,
         summary=(report.summary or "")[:500], confidence=report.confidence,
-        confirmed=report.confirmed, evidence=(report.evidence or "")[:1000])
+        confirmed=report.confirmed, evidence=(report.evidence or "")[:1000],
+        tested=[leg_of(r, method=r.method, parameter=r.parameter, principal_id=r.principal_id)
+                for r in hits])
     if not ok and reason != "plan already has a result":
         log.warning("plan dispatch: could not record %s: %s", plan.id, reason)
     return ok
@@ -177,8 +183,8 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
 
     def _ran(plan, names):
         wanted = {_canon(plan.finding_class), _canon(plan.category or "")} - {""}
-        return next((vr for vr in validation_reports
-                     if vr.validator in names and _canon(vr.finding_class) in wanted), None)
+        return [vr for vr in validation_reports
+                if vr.validator in names and _canon(vr.finding_class) in wanted]
 
     dispatched = 0
     for plan in prioritize(plans):
@@ -189,9 +195,9 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
             if await asyncio.to_thread(store.mark_plan_not_dispatchable, plan.id, reason):
                 out["not_dispatchable"].append(plan.id)
             continue
-        hit = _ran(plan, names)
-        if hit is not None:
-            if await asyncio.to_thread(_record, plan, hit):
+        hits = _ran(plan, names)
+        if hits:
+            if await asyncio.to_thread(_record, plan, hits):
                 out["bound"].append(plan.id)
             continue
         source = by_class.get(plan.finding_class)
@@ -223,9 +229,9 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
         for proof in proofs:
             if proof.get("finding_ref") and proof.get("case_id"):
                 out["cases"].setdefault(proof["finding_ref"], proof["case_id"])
-        hit = _ran(plan, names)
-        if hit is not None:
-            if await asyncio.to_thread(_record, plan, hit):
+        hits = _ran(plan, names)
+        if hits:
+            if await asyncio.to_thread(_record, plan, hits):
                 out["dispatched"].append(plan.id)
             continue
         reason = _undispatchable_reason(registry, names, findings[0], exchange, agent)

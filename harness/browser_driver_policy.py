@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from harness import masked_values
 from harness.run_context_scope import ScopePolicy
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import cost
@@ -110,6 +111,9 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
             denial = f"the target policy could not be evaluated ({type(e).__name__})"
         if denial:
             return blocked(denial)
+
+    if masked := masked_values.refusal(url):
+        return blocked(masked)
 
     if is_navigation:
         if method_u != "GET":

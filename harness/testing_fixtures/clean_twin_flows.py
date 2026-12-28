@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from . import graphql_server
 from .clean_twin_core import FORM, JSON, Capture, Handler, Reply, Request, Twin, page
 
 _G = "flows"
@@ -275,9 +276,39 @@ def graphql(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply({"data": {"__typename": "Query"}})
 
 
+@page("accounts-query", legs="graphql", proves="graphql", group=_G,
+      captures=Capture("/accounts-query?query=%7B__typename%7D"),
+      looks="refuses introspection, but its error texts suggest real field names, a password hash "
+            "among them; that field is always empty for a caller")
+def accounts_query(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    stored = "$2b$12$" + "a" * 53 if vulnerable else None
+    out = graphql_server.answer(req.query.get("query") or str(req.data.get("query") or ""), {
+        "Query": {"accounts": ("Account", [{}]), "version": "1.0"},
+        "Account": {"name": "ann", "passwordHash": stored}})
+    return Reply(out, 200 if "data" in out else 400)
+
+
 @page("gateway", legs="http_request_smuggling", proves="", group=_G,
       captures=Capture("/gateway"),
       looks="takes requests with two lengths; each connection is read on its own and closed "
             "(no vulnerable form yet: it waits for another fix)")
 def gateway(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply("<html><body><p>Welcome to the gateway</p></body></html>")
+
+
+@page("2fa", legs="business_flow", proves="business_logic", group=_G,
+      captures=(Capture("/2fa/status", user="alice"),
+                _json("/2fa/setup", "POST", {"password": "pw-alice", "setupToken": "t"}),
+                _json("/2fa/disable", "POST", {"password": "pw-alice"})),
+      looks="switching off the second factor is one request; it needs the password")
+def two_factor(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if not req.user:
+        return Reply(_LOGIN, 401)
+    state = twin.of("2fa", lambda: {"on": True})
+    if req.path == "/2fa/status":
+        return Reply({"setup": state["on"]})
+    checked = req.data.get("password") == "pw-alice"
+    if req.method != "POST" or not checked and not (vulnerable and req.path == "/2fa/disable"):
+        return Reply({"error": "password required"}, 403)
+    state["on"] = req.path != "/2fa/disable"
+    return Reply({"status": "success"})

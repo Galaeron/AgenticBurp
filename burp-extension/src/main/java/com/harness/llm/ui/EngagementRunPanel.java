@@ -259,9 +259,25 @@ public final class EngagementRunPanel extends JPanel {
             String status = firstString(resp, "status");
             if (status != null) sb.append("Status: ").append(status).append('\n');
             if (resp.has("executed")) sb.append("Executed: ").append(resp.get("executed")).append('\n');
+            String review = reviewLine(resp);
+            if (review != null) sb.append("Model review: ").append(review).append('\n');
             sb.append('\n').append(pretty.toJson(resp));
         }
         return sb.toString();
+    }
+
+    /** The reply's model_review in one line; null when it has none (a plan, an older server). */
+    static String reviewLine(JsonObject resp) {
+        if (!resp.has("model_review") || !resp.get("model_review").isJsonObject()) return null;
+        JsonObject review = resp.getAsJsonObject("model_review");
+        String status = firstString(review, "status");
+        if (status == null) return null;
+        if (status.equals("complete")) return "complete";
+        String cause = firstString(review, "cause");
+        return (status.equals("failed") ? "NOT REVIEWED: " : status.equals("limited") ? "stopped at a limit: " : "incomplete: ")
+                + firstString(review, "reason")
+                + (cause == null || cause.isBlank() ? "" : ". First error: " + cause)
+                + ". An absent finding is not a clean result.";
     }
 
     private static String firstString(JsonObject o, String... keys) {

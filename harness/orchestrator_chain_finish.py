@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from harness import review_outcome
 from harness.orchestrator_chain_stages import (
     CoverageOut, DiscoveryOut, EngagementArgs, FinishOut, LegsOut, RoundsOut, WorklistOut, carry,
 )
@@ -271,6 +272,7 @@ class ChainFinishMixin:
 
         async def _retry_review(budgets, deadline):
             stats = new_review_stats()
+            review_outcome.name_deadline(args.run_context, own=False)   # the investigation's time only
             produced = await review_captured_exchanges(
                 self, disc.state, legs._all_captured, run_context=args.run_context,
                 seen=disc._reviewed_captures, errors=disc._retry_report.setdefault("errors", []),
@@ -509,8 +511,8 @@ class ChainFinishMixin:
         self._finish_model_errors(disc, args.run_context)
 
         health = await self._finish_health(disc, fin.coverage)
-        return self._finish_result(
-            args, disc, legs, wl, rounds_out, cov, health=health, chains=fin.chains,
+        return await asyncio.to_thread(   # the server answers others while a large result is put together
+            self._finish_result, args, disc, legs, wl, rounds_out, cov, health=health, chains=fin.chains,
             coverage=fin.coverage, final_report=fin._final_report,
             server_errors=server_errors.report, projection=_experiment_projection,
             dispositions=_experiment_dispositions, experiment_final_pass=_experiment_final_pass)
@@ -610,6 +612,9 @@ class ChainFinishMixin:
             # skipped a phase is declared degraded rather than presented as clean.
             "errors": disc._errors,
             "review_stats": disc._review_stats,
+            # Which exchanges and probes the model really reviewed, and why not the rest.
+            "model_review": review_outcome.run_summary(
+                args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **model_cost.result_of(args.run_context),
             **disc._instr.result_blocks(),  # instrumentation + top-level costs

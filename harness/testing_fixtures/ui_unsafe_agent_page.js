@@ -104,9 +104,14 @@ function route(method, url, data) {
       phase: "recon " + HOSTILE, budgets: { turns: [3, 40], sends: [1, 60], wrap_up: false }, pause: null,
       leads_by_tier: { lead: 2, "unsafe-reproduced": 1, confirmed: 1, [HOSTILE]: 1 }, agent_run_ids: ["a1"],
       agents: [{ agent: "one", started_by: "agent", status: "running", task: "test /item " + HOSTILE, report: "" }], stop_reason: null, error: "",
+      supervisor: { model: "review-model", max_reviews: 3, turns: 2, tokens: 70, reviews: [
+        { review: 1, agent: "one", turn: 9, reason: "6 steps in a row brought nothing new", decision: "change", why: "same path", error: "",
+          suggestions: [{ approach: "leave /item", probe: "crawl /admin " + HOSTILE, tells: "a page" }], next_step: { tool: "crawl", args: "{}", refused: "" } },
+        { review: 2, agent: "agent", turn: 20, reason: "again", decision: "failed", why: "", error: "the call failed", suggestions: [], next_step: null }] },
       limit_changes: [{ at: 3, source: "settings", limits: { max_sends: 900 }, previous: { max_sends: 60 } }] };
     srv.pending = [{ request_id: 7, agent: "agent-1", tool: "http_send", summary: "http_send POST /api/" + HOSTILE },
-      { request_id: 8, agent: "agent-2", tool: "http_send", summary: "http_send DELETE /api/x" },
+      { request_id: 8, agent: "agent-2", tool: "http_send", summary: "http_send DELETE /api/x",
+        detail: "DELETE https://captured.example/api/x?all=1\n  body: cut " + HOSTILE, body: "cut", requests: [{ body_omitted: 9 }], requests_total: 1 },
       { request_id: 9, agent: "harness:proof", tool: "http_send", summary: "lead L-3 proof POST /api/basket " + HOSTILE,
         lead_id: "L-3 " + HOSTILE, method: "POST", url: "https://captured.example/api/basket", sends: 6 }];
     return [200, view()];
@@ -116,6 +121,7 @@ function route(method, url, data) {
   const sub = m[2] || "";
   if (method === "GET" && !sub) return [200, view()];
   if (method === "GET" && sub === "approvals") return [200, { run_id: srv.run.run_id, pending: srv.pending }];
+  if (method === "GET" && sub === "approvals/8") return [200, { request_id: 8, detail: "the whole body " + HOSTILE }];
   const ap = sub.match(/^approvals\/(\d+)$/);
   if (method === "POST" && ap) {
     srv.pending = srv.pending.filter((p) => p.request_id !== Number(ap[1]));
@@ -175,6 +181,7 @@ const snap = (name) => { report.steps[name] = { text: page.textContent, buttons:
     srv.startRefusal = "";
     await click("Start unsafe agent run"); await answerModal(true);
     snap("started");
+    await click("Show it whole"); snap("whole");
     const approve = buttons(page).filter((b) => b.textContent === "Approve");
     report.approveButtons = approve.length;
     approve[0].fire("click"); await tick(); report.approveModal = await answerModal(true);

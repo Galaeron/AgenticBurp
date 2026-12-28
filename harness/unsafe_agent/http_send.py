@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from harness import request_meaning
 from harness.run_context import is_transport_controlled_header
 from harness.security import is_identity_credential_header
 from harness.crawler import _DESTRUCTIVE_NAVIGATION
@@ -71,7 +72,8 @@ class Request:
 
     @property
     def mutating(self) -> bool:
-        return self.method not in SAFE_METHODS
+        return request_meaning.writes(request_meaning.asked_methods(
+            self.method, self.url, self.headers, self.body))
 
 
 def is_active(args: dict) -> bool:
@@ -185,6 +187,8 @@ async def send(transport: Any, traffic: TrafficLog, request: Request, *,
     outcome = await transport.send(request.method, request.url, capability=CAPABILITY,
                                    session_ref=session_ref, headers=dict(request.headers),
                                    body=request.body, case_ref=case_ref, max_redirects=0)
+    if outcome.status is None and str(outcome.error or "").startswith("refused: "):
+        return {"refused": outcome.error}       # the run's admission step
     if outcome.status is None:
         return {"sent": outcome.executed, "refused": outcome.outcome,
                 "detail": (outcome.error or "")[:300]}
@@ -207,6 +211,17 @@ async def replay(transport: Any, target: PinnedTarget, request: dict, *,
                  session_ref: str | None = None) -> dict:
     """lead_proof's `send`: one stored request replayed to the pinned host.
     Returns the response in the stored exchange's keys."""
+    built = replay_request(target, request)
+    outcome = await transport.send(built.method, built.url, capability=CAPABILITY + ".proof",
+                                   session_ref=session_ref, headers=built.headers,
+                                   body=built.body, max_redirects=0)
+    if outcome.status is None:
+        raise SendRefused(f"proof replay not sent: {outcome.error or outcome.outcome}")
+    return {"response_status": outcome.status, "response_body": outcome.body or ""}
+
+
+def replay_request(target: PinnedTarget, request: dict) -> Request:
+    """The request a replay of `request` sends: the pinned host, no captured credentials."""
     url = str(request.get("url") or "")
     if not target.owns(url):
         raise SendRefused("a proof replay may only go to the pinned host")
@@ -215,9 +230,4 @@ async def replay(transport: Any, target: PinnedTarget, request: dict, *,
         raise SendRefused(f"method {method!r} is not replayed")
     headers = {k: v for k, v in (request.get("headers") or {}).items()
                if not _refused_header(k) and "redacted" not in str(v).lower()}
-    outcome = await transport.send(method, url, capability=CAPABILITY + ".proof",
-                                   session_ref=session_ref, headers=headers,
-                                   body=request.get("body") or None, max_redirects=0)
-    if outcome.status is None:
-        raise SendRefused(f"proof replay not sent: {outcome.outcome}")
-    return {"response_status": outcome.status, "response_body": outcome.body or ""}
+    return Request(method=method, url=url, headers=headers, body=request.get("body") or None)

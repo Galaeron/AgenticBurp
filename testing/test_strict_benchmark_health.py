@@ -243,7 +243,7 @@ class RunCorpusStrictHealthFalsifierTests(unittest.TestCase):
         for key in ("corpus_hash", "config_hash", "manifest_hash", "git_revision",
                    "git_dirty", "model_digest", "identity_hash"):
             self.assertIn(key, identity)
-        self.assertEqual(identity["model_digest"], "unavailable",
+        self.assertEqual(identity["model_digest"], "unknown",
                          "model digest must never be fabricated when not supplied")
         self.assertEqual(identity["git_revision"], "deadbeef")
         # Every run of the same corpus/config carries the SAME identity hash.

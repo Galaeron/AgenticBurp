@@ -172,8 +172,9 @@ class DesyncPair:
     """A CL.TE front/back pair on loopback (see the module docstring)."""
 
     def __init__(self, *, front_uses_te: bool = False,
-                 known_paths: tuple[str, ...] = ("/", "/cart")) -> None:
+                 known_paths: tuple[str, ...] = ("/", "/cart"), echo: bool = True) -> None:
         self.front_uses_te = front_uses_te
+        self.echo = echo        # the 404 page names the address
         self.known_paths = set(known_paths)
         self.back_paths: list[str] = []
         self._lock = threading.Lock()
@@ -217,7 +218,7 @@ class DesyncPair:
                     reader.exactly(n)
                 self.back_paths.append(path)
                 status = 200 if path.split("?")[0] in self.known_paths else 404
-                body = (b"shop page" if status == 200 else f"Cannot GET {path}".encode())
+                body = (b"shop page" if status == 200 else f"Cannot GET {path if self.echo else 'it'}".encode())
                 conn.sendall(_response(status, body))
         except (EOFError, OSError):
             pass

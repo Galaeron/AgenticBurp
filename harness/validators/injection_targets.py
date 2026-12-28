@@ -14,11 +14,10 @@ from __future__ import annotations
 import re
 
 from harness.models import HttpExchange
-from harness.validators.sqlmap_params import (
-    _query_top_level_params, _json_top_level_params, _form_top_level_params,
-    _mutate_query_param, _mutate_json_param, _mutate_form_param,
-    _looks_like_json, _content_type_of,
+from harness.validators.request_inputs import (
+    body_inputs, is_pointer, leaf_name, mutate_body, untested_inputs,
 )
+from harness.validators.sqlmap_params import _mutate_query_param, _query_top_level_params
 
 QUERY = "query"
 BODY = "body"
@@ -79,8 +78,9 @@ def protected_fields(names) -> set[str]:
 
 
 def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
-    """Every (location, param) worth injecting into -- query params first, then
-    JSON/form body params. Order is stable so a leg that stops at the first
+    """Every (location, param) worth injecting into -- query params first, then the
+    body's inputs (request_inputs: form and multipart fields, JSON values at any depth,
+    GraphQL variables), flat ones before nested ones. Order is stable so a leg that stops at the first
     confirmation is deterministic.
 
     A guessed body (`guessed_body`) names no parameter of the endpoint, so
@@ -88,15 +88,25 @@ def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for k in _query_top_level_params(exchange.url):
         out.append((QUERY, k))
-    body = exchange.request_body or ""
-    if body and not guessed_body(exchange):
-        if _looks_like_json(body, _content_type_of(exchange)):
-            for k in _json_top_level_params(body):
-                out.append((BODY, k))
-        else:
-            for k in _form_top_level_params(body):
-                out.append((BODY, k))
+    if exchange.request_body and not guessed_body(exchange):
+        out += [(BODY, k) for k in body_inputs(exchange)]
     return out
+
+
+def _named_target(named: str, loc: str | None, available: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """The input a finding means by `named`: its own name, else a nested one written as a path
+    ("filter.name", "variables.input.id") or, when only one input ends so, by its last key."""
+    reachable = [t for t in available if loc is None or t[0] == loc]
+    if hit := next((t for t in reachable if t[1] == named), None):
+        return hit
+    path = "/" + re.sub(r"\[(\w+)\]", r".\1", named).replace(".", "/").strip("/")
+    nested = [t for t in reachable if is_pointer(t[1])]
+    for matches in ([t for t in nested if t[1] == path],
+                    [t for t in nested if path.count("/") > 1 and t[1].endswith(path)],
+                    [t for t in nested if leaf_name(t[1]) == named]):
+        if len(matches) == 1:
+            return matches[0]
+    return None
 
 
 # control_outcome markers for a not_confirmed that is NOT a controlled negative for
@@ -113,7 +123,8 @@ _UNREACHABLE_LOCATIONS = {"header", "cookie", "path"}
 
 
 def select_targets(finding, candidates: list[tuple[str, str]], limit: int,
-                   *, available: list[tuple[str, str]] | None = None
+                   *, available: list[tuple[str, str]] | None = None,
+                   exchange: HttpExchange | None = None,
                    ) -> tuple[list[tuple[str, str]], str]:
     """Bound a leg's injection points without dropping the one the agent named.
 
@@ -122,6 +133,7 @@ def select_targets(finding, candidates: list[tuple[str, str]], limit: int,
     so a named parameter outside the leg's shape heuristic is still tested.
     Returns (targets, coverage): coverage is "" when a negative over `targets` is a
     controlled negative for this finding's case, else a marker for control_outcome.
+    With `exchange`, inputs of its body that no check can inject into count as left out.
     """
     available = list(candidates if available is None else available)
     named = (getattr(finding, "parameter_name", "") or "").strip()
@@ -130,7 +142,7 @@ def select_targets(finding, candidates: list[tuple[str, str]], limit: int,
         loc = _LOCATION_ALIASES.get(raw_loc)
         hit = None
         if raw_loc not in _UNREACHABLE_LOCATIONS:
-            hit = next((t for t in available if t[1] == named and (loc is None or t[0] == loc)), None)
+            hit = _named_target(named, loc, available)
         if getattr(finding, "parameter_only", False):
             # Per-parameter dispatch: test that point alone, so the verdict is
             # bound to it; a point the request lacks is not tested at all.
@@ -139,7 +151,8 @@ def select_targets(finding, candidates: list[tuple[str, str]], limit: int,
             return list(candidates[:limit]), NAMED_PARAMETER_UNTESTED
         rest = [t for t in candidates if t != hit]
         return [hit] + rest[:max(limit - 1, 0)], ""
-    return list(candidates[:limit]), ("" if len(candidates) <= limit else PARTIAL_COVERAGE)
+    left_out = len(candidates) > limit or bool(exchange is not None and untested_inputs(exchange))
+    return list(candidates[:limit]), PARTIAL_COVERAGE if left_out else ""
 
 
 def tested_inputs(finding, targets) -> tuple[tuple[str, str], ...]:
@@ -206,13 +219,15 @@ def case_target(confirmation: str, case_key) -> tuple[str, str] | None:
     return loc, name
 
 
-def coverage_note(coverage: str, finding) -> str:
+def coverage_note(coverage: str, finding, exchange: HttpExchange | None = None) -> str:
     """One evidence sentence saying why a negative does not refute this finding."""
     if coverage == NAMED_PARAMETER_UNTESTED:
         return (f" The parameter the finding names ({finding.parameter_name!r}) is not an "
                 f"injectable point this leg can reach, so this is not a negative for it.")
     if coverage == PARTIAL_COVERAGE:
-        return " Not every parameter was tested, so this is not a negative for the endpoint."
+        left = ", ".join(untested_inputs(exchange)[:3]) if exchange is not None else ""
+        return (" Not every parameter was tested" + (f" (left out: {left})" if left else "")
+                + ", so this is not a negative for the endpoint.")
     return ""
 
 
@@ -223,10 +238,8 @@ def mutate(exchange: HttpExchange, loc: str, param: str, value: str) -> tuple[st
     url, body = exchange.url, (exchange.request_body or "")
     if loc == QUERY:
         url = _mutate_query_param(url, param, value) or url
-    elif _looks_like_json(body, _content_type_of(exchange)):
-        body = _mutate_json_param(body, param, value) or body
     else:
-        body = _mutate_form_param(body, param, value) or body
+        body = mutate_body(exchange, param, value) or body
     return url, body
 
 

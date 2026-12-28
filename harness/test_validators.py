@@ -272,7 +272,8 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         with patch("harness.tool_runner.run_process", return_value=NoHit()):
             result = asyncio.run(validator.validate(self.finding, self.exchange))
         self.assertFalse(result.confirmed)
-        self.assertEqual(result.status, "not_confirmed")
+        # It exited 0, but sent no request and printed no verdict: nothing was tested.
+        self.assertEqual(result.status, "inconclusive")
 
     def test_timeout_with_bytes_partial_output_does_not_crash(self):
         """

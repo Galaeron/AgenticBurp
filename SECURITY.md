@@ -64,8 +64,10 @@ decision. Decision records are in [docs/adr/](docs/adr/README.md).
   model server elsewhere, a relay marked `ollama.forwards_remote`, a `-cloud` Ollama model or a
   remote provider, in safe or unsafe mode) has its cookies, credential
   headers, bearer tokens, JWTs, API-key-shaped strings and the run's session and identity
-  secrets replaced on the send path (`harness/cloud_redaction.py`); a secret in another
-  shape (an opaque value under an unrecognised name) still leaves the host. Mitigation: a
+  secrets replaced on the send path (`harness/cloud_redaction.py`), and with
+  `ollama.mask_unlabelled_secrets` (on by default) also private keys and random-looking strings
+  of 20 or more characters. A shorter secret, one made of words and one in the form of a UUID
+  still leave the host, and so does all personal data. Mitigation: a
   local model, or an egress policy you have confirmed (`ollama.allow_cloud_models` is off
   by default).
 - **A server you list as your own gets unmasked prompts.** `ollama.own_hosts` names model

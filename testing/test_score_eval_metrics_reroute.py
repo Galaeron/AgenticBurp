@@ -98,15 +98,15 @@ class ScoreByteIdenticalTest(unittest.TestCase):
 
     def test_mixed_fixture_matches_pinned_pre_reroute_golden(self):
         report = score.score(LABELED_FINDINGS, LABEL_CATEGORY)
-        self.assertEqual(report, GOLDEN_MIXED)
+        self.assertEqual(report, {**GOLDEN_MIXED, 'n_unmapped': 0})
 
     def test_empty_corpus_matches_pinned_pre_reroute_golden(self):
         report = score.score({}, {})
-        self.assertEqual(report, GOLDEN_EMPTY)
+        self.assertEqual(report, {**GOLDEN_EMPTY, 'n_unmapped': 0})
 
     def test_benign_only_corpus_matches_pinned_pre_reroute_golden(self):
         report = score.score({"BENIGN1": [], "BENIGN2": []}, {})
-        self.assertEqual(report, GOLDEN_BENIGN_ONLY)
+        self.assertEqual(report, {**GOLDEN_BENIGN_ONLY, 'n_unmapped': 0})
 
 
 class ZeroDenominatorNegativeControlTest(unittest.TestCase):

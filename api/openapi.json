@@ -181,6 +181,13 @@
             "title": "Components",
             "type": "array"
           },
+          "dropped_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped Items",
+            "type": "array"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/Finding"
@@ -489,6 +496,9 @@
             "title": "Proof Records",
             "type": "array"
           },
+          "review": {
+            "$ref": "#/components/schemas/AnalysisReview"
+          },
           "stage_outcomes": {
             "items": {
               "$ref": "#/components/schemas/StageOutcome"
@@ -535,6 +545,38 @@
           "summary"
         ],
         "title": "AnalysisResponse",
+        "type": "object"
+      },
+      "AnalysisReview": {
+        "description": "Whether one exchange's model review took place (review_outcome.of_analysis).\n\nstatus: complete | incomplete | failed; \"failed\" means no agent answered, or none was\nallowed to run, so \"no findings\" says nothing. \"\" in a response cached before the field\nexisted (only clean ones are cached). agents/failed count the model agents; reason says\nwhy it is not complete, and limit names the operator's setting when that alone is why.",
+        "properties": {
+          "agents": {
+            "default": 0,
+            "title": "Agents",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "limit": {
+            "default": "",
+            "title": "Limit",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "AnalysisReview",
         "type": "object"
       },
       "CloseEngagementRequest": {
@@ -6442,7 +6484,7 @@
     },
     "/engagement/{host}/evidence": {
       "delete": {
-        "description": "Opt-in, auth-gated wipe of everything this store\npersisted for `host`, via\nstore.wipe_engagement(host) -- see that function's docstring for the\ntable-by-table scope and the blob-sharing guard, and of the host's\nfinished investigation jobs and results (`investigation_jobs` in the\ncounts; a running job keeps its row) and finished analysis jobs\n(`analysis_jobs`). Ships OFF\n(server.enable_wipe_endpoint: false); an operator must deliberately\nflip it (git-ignored config.local.yaml overlay) to arm this endpoint.\nNo scheduler or retention policy runs here: this is a single explicit,\ndestructive, auth-gated action.\n\nAuth: gated the same as every other mutating route by\n_csrf_defense_middleware's Control 1 (the _mutation_token() bearer,\nrequired on every POST/PUT/PATCH/DELETE even from loopback) before this\nhandler ever runs, plus _require_auth here. Not scope-gated by\nserver.allowed_hosts -- deleting one's own stored data for a host is not\na probe of that host, so the scope check that governs live target\ntraffic does not apply here.",
+        "description": "Opt-in, auth-gated wipe of everything this store\npersisted for `host`, via\nstore.wipe_engagement(host) -- see that function's docstring for the\ntable-by-table scope and the blob-sharing guard, and of the host's\nfinished investigation jobs and results (`investigation_jobs` in the\ncounts; a running job keeps its row) and finished analysis jobs\n(`analysis_jobs`). It also removes what those runs left beside the store:\nhandoff and change-log files, recordings, leads, journal rows and cached\nanalyses (harness.host_wipe). The answer names it all: `wiped` (rows per\ntable), `files` (names removed), `not_removed` (files that could not be, and\nruns still going, whose files stay) and `kept`. Ships OFF\n(server.enable_wipe_endpoint: false); an operator must deliberately\nflip it (git-ignored config.local.yaml overlay) to arm this endpoint.\nNo scheduler or retention policy runs here: this is a single explicit,\ndestructive, auth-gated action.\n\nAuth: gated the same as every other mutating route by\n_csrf_defense_middleware's Control 1 (the _mutation_token() bearer,\nrequired on every POST/PUT/PATCH/DELETE even from loopback) before this\nhandler ever runs, plus _require_auth here. Not scope-gated by\nserver.allowed_hosts -- deleting one's own stored data for a host is not\na probe of that host, so the scope check that governs live target\ntraffic does not apply here.",
         "operationId": "wipe_engagement_evidence_engagement__host__evidence_delete",
         "parameters": [
           {
@@ -9679,7 +9721,7 @@
     },
     "/ui/api/runs/{job_id}": {
       "get": {
-        "description": "One run, its live progress, and once it is terminal its result.",
+        "description": "One run, its live progress, whether it can be resumed, and once it is terminal\nits result (left out with result=false, as the page's refresh asks).",
         "operationId": "ui_run_ui_api_runs__job_id__get",
         "parameters": [
           {
@@ -9689,6 +9731,16 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Result",
+              "type": "boolean"
             }
           },
           {
@@ -9884,7 +9936,7 @@
     },
     "/ui/api/runs/{job_id}/findings": {
       "get": {
-        "description": "The findings stored for this run's attempts so far (also while it runs), each\nwith the lifecycle_state and proof_status the store gives it and its bound proof's\nassessment (`proof`), their counts, the run's explored leads (by proof tier) and the\nprecise negatives tested clean (report_negatives, as the host's report lists them).",
+        "description": "The findings stored for this run's attempts so far (also while it runs), each\nwith the lifecycle_state and proof_status the store gives it and its bound proof's\nassessment (`proof`), their counts, the run's explored leads (by proof tier) and the\nprecise negatives tested clean and the checks left open (`partly_tested`), both as\nthe host's report lists them (report_negatives).",
         "operationId": "ui_run_findings_ui_api_runs__job_id__findings_get",
         "parameters": [
           {
@@ -10101,7 +10153,7 @@
     },
     "/unsafe-agent/runs/{run_id}/approvals": {
       "get": {
-        "description": "The confirmations the run waits on.",
+        "description": "The confirmations the run waits on, each with every request a yes lets out.",
         "operationId": "unsafe_agent_approvals_unsafe_agent_runs__run_id__approvals_get",
         "parameters": [
           {
@@ -10154,6 +10206,67 @@
       }
     },
     "/unsafe-agent/runs/{run_id}/approvals/{request_id}": {
+      "get": {
+        "description": "One pending confirmation with nothing cut out of its requests (credentials\nstay masked).",
+        "operationId": "unsafe_agent_approval_unsafe_agent_runs__run_id__approvals__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unsafe Agent Approval"
+      },
       "post": {
         "description": "Answer one pending confirmation; the actor is the authenticated caller.",
         "operationId": "unsafe_agent_answer_unsafe_agent_runs__run_id__approvals__request_id__post",
@@ -10228,7 +10341,7 @@
     },
     "/unsafe-agent/runs/{run_id}/cancel": {
       "post": {
-        "description": "Stop the run: run context, then tool process trees, then the task.",
+        "description": "Stop the run: run context, then tool process trees, then the task. The status\nis \"cancelling\" until its tools are proved ended, then \"cancelled\", or\n\"cancel_failed\" with what may still be sending.",
         "operationId": "unsafe_agent_cancel_unsafe_agent_runs__run_id__cancel_post",
         "parameters": [
           {

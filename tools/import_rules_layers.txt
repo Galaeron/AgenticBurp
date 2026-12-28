@@ -25,7 +25,9 @@ harness.cancel_guard
 harness.categories
 harness.config_*
 harness.control_outcome
+harness.coverage_status
 harness.destructive_urls
+harness.document_base
 harness.coverage_manifest
 harness.coverage_model*
 harness.coverage_summary
@@ -36,6 +38,7 @@ harness.events*
 harness.evidence
 harness.evidence_audit
 harness.evidence_redaction
+harness.masked_values
 harness.proof_assessment
 harness.exchange_text
 harness.finding_lifecycle
@@ -61,9 +64,12 @@ harness.principals
 harness.prompt_validator
 harness.prompts
 harness.protected_routes
+harness.random_strings
 harness.replay_dedupe
+harness.request_meaning
 harness.rate_limiter
 harness.read_bodies
+harness.record_ids
 harness.retry_policy
 harness.risk_allocator
 harness.route_globs
@@ -71,10 +77,12 @@ harness.route_templates
 harness.run_observations
 harness.scope_lock
 harness.security
+harness.withheld_values
 harness.source_identity
 harness.task_graph
 harness.telemetry
 harness.trust_fields
+harness.unlabelled_secrets
 harness.unsafe_mode
 harness.upload_files
 harness.volatile_params
@@ -90,7 +98,9 @@ harness.guardrails
 harness.intermediary_block
 harness.body_similarity
 harness.access_shown
+harness.issues_mechanism
 harness.mechanism_labels
+harness.placeholder_values
 harness.js_call_parser
 harness.policy_refusal
 harness.source_maps
@@ -244,11 +254,13 @@ harness.leads
 harness.objective_completion
 harness.orchestrator*
 harness.pattern_memory
+harness.retest_session
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
 harness.report_negatives
 harness.report_sections
+harness.review_outcome
 harness.run_handoff
 harness.run_manifest
 harness.traffic_marker_check
@@ -261,6 +273,7 @@ harness.severity_calibration
 [surface]
 # The HTTP server, its routes and its published contract.
 harness.api_contract
+harness.host_wipe
 harness.server*
 
 [tooling]

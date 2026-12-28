@@ -4,6 +4,27 @@
   const UI = window.HarnessUI;
   const { S, RENDER, h, $, kids, fmtTime, badge, setStatus, field, isRunning, api, act, show, overview, unsafeToggle, refusal } = UI;
 
+  // --- base URL ---
+  // A URL from a scope entry (host, host:port, IPv6 bare or in brackets) or from what the
+  // operator typed without a scheme: http for a port other than 443, else https.
+  function toUrl(text) {
+    const t = String(text || "").trim();
+    if (!t || t.includes("://")) return t;
+    const host = (t.match(/:/g) || []).length > 1 && !t.startsWith("[") ? "[" + t + "]" : t;
+    const port = /^(?:\[[^\]]*\]|[^:/?#]*):(\d+)/.exec(host);
+    const url = (port && port[1] !== "443" ? "http://" : "https://") + host;
+    return /[/?#]/.test(host) ? url : url + "/";
+  }
+  // The normalised URL, keeping a default port that was typed: a scope entry with that port
+  // matches only a URL that spells it out. Throws when `text` is not a URL.
+  function baseUrlOf(text) {
+    const url = new URL(text);
+    const typed = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*:(\d+)(?=[/?#]|$)/i.exec(text);
+    const href = typed && !url.port ? url.href.replace("//" + url.host, "//" + url.host + ":" + typed[1]) : url.href;
+    return { href, host: url.hostname.toLowerCase(), origin: url.origin };
+  }
+  const originOf = (text) => { try { return baseUrlOf(toUrl(text)).origin; } catch (e) { return ""; } };
+
   // --- new run -------------------------------------------------------------
   RENDER.start = async () => {
     const view = $("view-start");
@@ -14,8 +35,9 @@
     const d = ov.run_defaults || {};
     const bounds = ov.run_bounds || {};
     const hostSel = h("select", {}, hosts.map((x) => h("option", { value: x, text: x })));
-    const baseUrl = h("input", { type: "text", value: hosts[0] ? "https://" + hosts[0] + "/" : "", spellcheck: "false" });
-    hostSel.addEventListener("change", () => { baseUrl.value = "https://" + hostSel.value + "/"; refreshResume(); });
+    const baseUrl = h("input", { type: "text", value: toUrl(hosts[0]), spellcheck: "false" });
+    hostSel.addEventListener("change", () => { baseUrl.value = toUrl(hostSel.value); refreshResume(); });
+    baseUrl.addEventListener("change", () => { baseUrl.value = toUrl(baseUrl.value); refreshResume(); });
     const num = (name, extra) => h("input", { type: "number", value: d[name] ?? "", min: (bounds[name] || [])[0], max: (bounds[name] || [])[1], step: 1, ...(extra || {}) });
     const maxNodes = num("max_nodes"), stepBudget = num("step_budget"), chainRounds = num("max_chain_rounds"),
       maxProbes = num("discovery_max_probes"), maxEndpoints = h("input", { type: "number", min: 0, max: 100000, placeholder: "config default" });
@@ -55,7 +77,7 @@
       h("button", { class: "btn danger", type: "button", text: "Remove role", onclick: () => { S.roles.splice(i, 1); drawRoles(); } }))));
     drawRoles();
     const refreshResume = () => {
-      const terminal = S.runs.filter((j) => j.host === hostSel.value && !isRunning(j.status));
+      const terminal = S.runs.filter((j) => originOf(j.base_url) === originOf(baseUrl.value) && !isRunning(j.status));
       resumeSel.replaceChildren(h("option", { value: "", text: "New run (no resume)" }),
         terminal.map((j) => h("option", { value: j.job_id, text: j.job_id + " · " + j.status + " · " + fmtTime(j.started_at) })));
     };
@@ -69,10 +91,11 @@
     };
     const submit = async () => {
       result.replaceChildren();
+      const refuse = (why) => { setStatus(why, true); result.replaceChildren(h("div", { class: "alert bad", text: why })); };
       let url;
-      try { url = new URL(baseUrl.value.trim()); } catch (e) { setStatus("Base URL is not a URL", true); return; }
-      const host = url.hostname.toLowerCase();
-      if (!hosts.includes(host)) { setStatus("Host " + host + " is not in server.allowed_hosts; the server refuses it.", true); return; }
+      baseUrl.value = toUrl(baseUrl.value);
+      try { url = baseUrlOf(baseUrl.value); } catch (e) { refuse("Base URL '" + baseUrl.value + "' is not a URL: write scheme://host[:port]/, an IPv6 address in brackets"); return; }
+      const host = url.host;   // whether it is in scope is the server's decision: its refusal says why
       const profile = profileSel.value;
       if (profile && profiles[profile].turns_on.length && !profileAck.checked) { setStatus("Tick the profile confirmation first", true); return; }
       let body;
@@ -116,8 +139,9 @@
     view.replaceChildren(
       h("div", { class: "card" }, h("h2", { text: "New run" }),
         hosts.length ? null : h("div", { class: "alert bad", text: "No server.allowed_hosts configured: every run is refused. Set the scope in harness/config.local.yaml and restart the server." }),
+        (ov.scope_problems || []).map((p) => h("div", { class: "alert", text: "Scope entry " + p })),
         ov.active_enabled ? null : h("div", { class: "alert", text: "Active mode is off (validators.active_enabled). A run sends live traffic, so the server refuses it (403) until the master switch is turned on in Settings." }),
-        h("div", { class: "grid" }, field("In-scope host", hostSel, "server.allowed_hosts"), field("Base URL", baseUrl, "Its host must be the selected in-scope host."))),
+        h("div", { class: "grid" }, field("In-scope host", hostSel, "server.allowed_hosts"), field("Base URL", baseUrl, "scheme://host[:port]/ of an in-scope entry; an entry with a port needs that port here."))),
       h("div", { class: "card" }, h("h3", { text: "Operating profile" }), field("Profile", profileSel), profileInfo),
       h("div", { class: "card" }, h("h3", { text: "Unsafe mode" }), unsafe.el),
       h("div", { class: "card" }, h("h3", { text: "Budget" }),

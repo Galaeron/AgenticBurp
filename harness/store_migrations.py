@@ -384,6 +384,13 @@ def _m5_finding_severity(conn: sqlite3.Connection) -> None:
     _run_script(conn, store_ddl._FINDING_SEVERITY_SCHEMA)
 
 
+def _m6_validation_run_legs(conn: sqlite3.Connection) -> None:
+    """The validation_run_legs side table: which inputs a run tested and what each control
+    said (coverage_status.leg_of). Additive: an earlier run has no row and reads as one
+    leg with no recorded control."""
+    _run_script(conn, store_ddl._VALIDATION_LEGS_SCHEMA)
+
+
 # (number, name, function): the function is looked up on the facade by name when
 # it runs, so a patch on harness.store reaches it.
 _MIGRATIONS = (
@@ -392,6 +399,7 @@ _MIGRATIONS = (
     (3, "drop the unused work_items queue", "_m3_drop_work_items"),
     (4, "proof assessment side table", "_m4_proof_assessment"),
     (5, "findings keep the severity before a downgrade", "_m5_finding_severity"),
+    (6, "validation runs keep the inputs they tested", "_m6_validation_run_legs"),
 )
 LATEST_SCHEMA_VERSION = _MIGRATIONS[-1][0]
 _CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS\s+(\w+)", re.I)

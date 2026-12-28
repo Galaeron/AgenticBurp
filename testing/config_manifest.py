@@ -1,7 +1,6 @@
 """Regenerable safety-defaults manifest for harness/config.yaml.
 
-reconcile_benchmark reconciles SAVED benchmark runs against config.yaml (run-vs-config
-drift). This module guards a different axis: the shipped config's own safety/profile defaults. It
+This module guards the shipped config's own safety/profile defaults. It
 extracts the safety-critical toggles into a normalized manifest with a content hash,
 so a committed snapshot can be regenerated and compared -- a silent flip of a passive
 default (active_enabled, allow_mutating_replay, cloud egress, fail-open, quarantine)
@@ -22,10 +21,10 @@ from pathlib import Path
 from typing import Any
 
 _TESTING_DIR = Path(__file__).resolve().parent
-if str(_TESTING_DIR) not in sys.path:
-    sys.path.insert(0, str(_TESTING_DIR))
 
-from reconcile_benchmark import CONFIG_PATH, UNAVAILABLE  # noqa: E402
+CONFIG_PATH = _TESTING_DIR.parent / "harness" / "config.yaml"
+# What the manifest says for a key config.yaml does not set.
+UNAVAILABLE = "unavailable"
 
 # The snapshot the drift test compares against. Regenerated only via `--write`.
 SNAPSHOT_PATH = _TESTING_DIR / "config_safety_manifest.snapshot.json"

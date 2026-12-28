@@ -170,6 +170,7 @@ class ProofIdentityMigrationTests(unittest.TestCase):
             conn.execute("DROP TABLE proof_evidence_source")
             conn.execute("DROP TABLE proof_assessment")
             conn.execute("DROP TABLE finding_severity")
+            conn.execute("DROP TABLE validation_run_legs")
             conn.execute("DELETE FROM state_metadata WHERE name = 'plan-dispatch-schema'")
             conn.execute("DROP TABLE plane_dispatches")
             conn.execute("DELETE FROM state_metadata WHERE name = 'plane-dispatch-schema'")

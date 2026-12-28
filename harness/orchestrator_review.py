@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from harness import evidence
+from harness import evidence, review_outcome
 from harness.models import Finding, HttpExchange
 from harness.telemetry import record_error
 from harness.orchestrator_helpers import log
@@ -36,7 +36,7 @@ def _prompt_fits(resp) -> list[dict]:
     return fitted
 
 
-def _review_bookkeeping(captured, seen, *, errors, stats, stopped_by, reviewed,
+def _review_bookkeeping(captured, seen, *, errors, stats, stopped_by, reviewed, run_context=None,
                         produced, grouped, elided, tier_counts, outcome_out,
                         report_left: bool = True) -> None:
     """The end of one review_captured_exchanges call, however it ended: log it, report
@@ -53,7 +53,11 @@ def _review_bookkeeping(captured, seen, *, errors, stats, stopped_by, reviewed,
                  "the context window (review_stats.elided)", len(elided))
     remaining = 0
     if stopped_by and report_left:
-        remaining = sum(1 for _ in review_frontier(captured, seen=set(seen)))
+        left = [assessment_health.observation_key(ex) for ex in review_frontier(captured, seen=set(seen))]
+        remaining = len(left)
+        ledger = review_outcome.ledger_of(run_context)
+        if ledger is not None:
+            ledger.note_left(left, stopped_by)
         if remaining:
             log.info("review_captured_exchanges: %s reached, %d captured exchange(s) "
                      "not reviewed", stopped_by, remaining)
@@ -257,7 +261,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                               else "cancellation"))
         raise
     finally:
-        _review_bookkeeping(captured, run.seen, errors=errors, stats=stats,
+        _review_bookkeeping(captured, run.seen, errors=errors, stats=stats, run_context=run_context,
                             stopped_by=run.stopped_by, reviewed=run.reviewed,
                             produced=run.produced, grouped=run.grouped, elided=run.elided,
                             tier_counts=run.tier_counts, outcome_out=outcome_out,
@@ -319,6 +323,9 @@ async def _review_capture(run: _ReviewRun, ex, grouped_before: int) -> None:
         findings = list(run.resumed[unit_key].get("findings") or [])
         if run.summary_out is not None:
             run.summary_out["resumed"] = run.summary_out.get("resumed", 0) + 1
+        ledger = review_outcome.ledger_of(run.run_context)
+        if ledger is not None:
+            ledger.note_resumed(key)
     else:
         analyzed = await _analyze_capture(run, ex, key, tier, grouped_before, unit_key)
         if analyzed is None:
@@ -351,24 +358,35 @@ async def _analyze_capture(run: _ReviewRun, ex, key, tier, grouped_before: int,
             run.errors.append({"phase": "capture_review", "error": type(e).__name__})
         if run.model_failed is not None:
             run.model_failed.add(key)
+        _note_review(run, key, review_outcome.of_analysis(0, [], not_analyzed=f"analysis failed ({type(e).__name__})"))
         log.debug("review_captured_exchanges: analyze failed on %s: %s",
                   getattr(ex, "url", "?"), e)
         return None
     run.in_flight = None
     # A failed stage (none records one since the critique pass was removed)
     # is a failed model call too, so a retry round reviews it again.
-    if run.model_failed is not None and (
-            any(getattr(r, "raw_error", None) for r in resp.agent_reports)
-            or any(getattr(o, "status", None) == "failed"
-                   for o in getattr(resp, "stage_outcomes", None) or ())):
+    review = review_outcome.of_response(resp)
+    _note_review(run, key, review)
+    model_failed = (review["status"] != review_outcome.COMPLETE
+                    or any(getattr(r, "raw_error", None) for r in resp.agent_reports)
+                    or any(getattr(o, "status", None) == "failed"
+                           for o in getattr(resp, "stage_outcomes", None) or ()))
+    if run.model_failed is not None and model_failed:
         run.model_failed.add(key)
     findings = [f.model_dump() for r in resp.agent_reports for f in r.findings]
     fitted = _prompt_fits(resp)
     if fitted:
         run.elided.append({"capture": ex.url, "method": ex.method, "prompts": fitted})
-    if run.on_review is not None:
+    if run.on_review is not None and not model_failed:
+        # A capture whose review failed is not journaled: a resumed run reviews it again.
         run.on_review(unit_key, {"findings": findings})
     return findings
+
+
+def _note_review(run: _ReviewRun, key: str, block: dict) -> None:
+    ledger = review_outcome.ledger_of(run.run_context)
+    if ledger is not None:
+        ledger.note(key, block)
 
 
 def _unwind_in_flight(run: _ReviewRun) -> None:

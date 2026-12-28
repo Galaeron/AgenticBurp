@@ -43,6 +43,23 @@ public final class AnalysisStatusTest {
     }
 
     @Test
+    @DisplayName("a review in which no agent answered is NOT_REVIEWED, one with gaps DEGRADED, each with its reason")
+    void theReviewDecidesTheStatus() {
+        AnalysisResponse none = parse("{\"degraded\": true, \"review\": {\"status\": \"failed\", \"agents\": 2,"
+                + " \"failed\": 2, \"reason\": \"2 of 2 agent(s) failed: model gone\"}}");
+        assertEquals(AnalysisStatus.Status.NOT_REVIEWED, AnalysisStatus.completionStatus(none));
+        assertTrue(AnalysisStatus.Status.NOT_REVIEWED.isTerminal());
+        assertTrue(AnalysisStatus.reviewLine(none).startsWith("NOT REVIEWED by the model: 2 of 2 agent(s) failed: model gone"));
+        AnalysisResponse part = parse("{\"review\": {\"status\": \"incomplete\", \"reason\": \"1 of 2 agent(s) failed\"}}");
+        assertEquals(AnalysisStatus.Status.DEGRADED, AnalysisStatus.completionStatus(part));
+        assertTrue(AnalysisStatus.reviewLine(part).contains("1 of 2 agent(s) failed"));
+        // Control: a complete review is COMPLETED and says nothing extra.
+        AnalysisResponse all = parse("{\"review\": {\"status\": \"complete\", \"agents\": 2, \"reason\": \"\"}}");
+        assertEquals(AnalysisStatus.Status.COMPLETED, AnalysisStatus.completionStatus(all));
+        assertEquals("", AnalysisStatus.reviewLine(all));
+    }
+
+    @Test
     @DisplayName("negative control: a healthy result stays COMPLETED")
     void healthyIsCompleted() {
         AnalysisResponse r = parse("{\"degraded\": false, \"partial_inference\": false, \"agent_errors\": []}");

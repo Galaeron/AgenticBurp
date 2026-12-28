@@ -29,6 +29,13 @@ Sends. Before a command, up to PER_COMMAND_SENDS of the run's remaining sends
 are reserved and given to the proxy as its cap; after it, the requests the proxy
 let through are charged and the rest is given back. Commands run one at a time.
 
+Ending. A cancel or a pause of the run ends a command that is running: its process tree
+and container are stopped and proved gone before the run says it is cancelled or paused
+(tool_runner.call_cancellable); when that fails, the run says so.
+
+Rules. The proxy also applies the operator's path rules to every request, and counts a
+method override as the method it asks for; an older proxy image is refused.
+
 Writes. `bash {"command", "writes": true}` asks the operator first through the
 tool gate (the same confirmation an http_send write needs); refused or
 unanswered, the command does not run. Without it, and always for the browser,
@@ -96,6 +103,8 @@ class Launch:
     stderr: str
     decisions: list[dict] = field(default_factory=list)
     timed_out: bool = False
+    stopped: bool = False       # ended by the run's pause or cancel
+    counted: bool = True        # the proxy's decision lines were read
 
 
 def setting_on(config: Any) -> bool:
@@ -165,23 +174,27 @@ def launch_in_sandbox(argv: list[str], *, image: str, host: str, port: int, run_
                       allow_writes: bool, timeout: float = COMMAND_TIMEOUT,
                       target_url: str = "", receipt: dict | None = None,
                       argv_for: Callable[[str], list[str]] | None = None,
-                      entrypoint: str = "") -> Launch:
+                      entrypoint: str = "", cancel: Any = None, rules: list | None = None,
+                      approved: bool = False) -> Launch:
     """Run `argv` in `image` behind an agent-mode egress proxy pinned to (host, port).
 
     Raises EgressProxyUnavailable (nothing launched) when the proxy cannot be set
     up or does not pin the host; ToolCleanupFailed when the container cannot be
     proved removed. `argv_for(proxy_url)`, when given, builds the argv once the
     proxy's address is known (the browser's proxy flag); `entrypoint` replaces
-    the image's (the live proof runs its probe with the sqlmap image's python)."""
+    the image's (the live proof runs its probe with the sqlmap image's python).
+    `cancel` (polled) ends the command. `rules` and `approved` are for the proxy
+    (egress_proxy.AgentPolicy)."""
     from harness import tool_runner, tool_runner_sandbox
     net = tool_runner_sandbox.ProxyNetwork(
         docker=tool_runner.DOCKER, image=tool_runner_sandbox.settings().proxy_image,
         destinations=[(host, port)], run_id=run_id, tool_tag=tool_tag,
         min_interval=tool_runner_sandbox._pacing_interval(), host_alias=tool_runner._HOST_ALIAS,
-        marker=marker, agent={"max_requests": max_requests, "allow_writes": allow_writes})
+        marker=marker, agent={"max_requests": max_requests, "allow_writes": allow_writes,
+                              "rules": list(rules or ()), "approved": bool(approved)})
     net.up()
     try:
-        problem = net.pin_problem(host)
+        problem = net.pin_problem(host) or net.policy_problem()
         if problem:
             raise tool_runner_sandbox.EgressProxyUnavailable(problem)
         egress = tool_runner.EgressPolicy(allowed_hosts=(host,)).through_proxy(
@@ -193,7 +206,7 @@ def launch_in_sandbox(argv: list[str], *, image: str, host: str, port: int, run_
                 argv_for(net.proxy_url) if argv_for else list(argv), name,
                 timeout=timeout, add_host=False,
                 extra=["--entrypoint", entrypoint] if entrypoint else None, egress=egress,
-                cancel=None,
+                cancel=cancel,
                 receipt=receipt, max_output=MAX_OUTPUT_BYTES, category=TERMS_CATEGORY,
                 phase="exploitation", target_url=target_url)
             result = Launch(rc, out, err)
@@ -201,10 +214,17 @@ def launch_in_sandbox(argv: list[str], *, image: str, host: str, port: int, run_
             partial = getattr(exc, "result", None)
             result = Launch(None, str(getattr(partial, "stdout", "") or ""),
                             str(getattr(partial, "stderr", "") or ""), timed_out=True)
+        except tool_runner.ToolRunCancelled as exc:
+            partial = getattr(exc, "result", None)
+            result = Launch(None, str(getattr(partial, "stdout", "") or ""),
+                            str(getattr(partial, "stderr", "") or ""), stopped=True)
     finally:
         net.down()
         net.write_log(tool_runner_sandbox.settings().log_dir)
-    result.decisions = list(net.decisions)
+    if net.leftover:
+        raise tool_runner.ToolCleanupFailed(
+            f"the egress proxy container {net.leftover} could not be proved removed")
+    result.decisions, result.counted = list(net.decisions), net.counted
     return result
 
 
@@ -237,6 +257,9 @@ class AgentShell:
     check: Callable[[], str] | None = None
     image: str = AGENT_IMAGE
     timeout: float = COMMAND_TIMEOUT
+    # Set by the run: whether it is paused or cancelled, and the proxy's path rules.
+    stopped: Callable[[], bool] = lambda: False
+    rules: list[dict] = field(default_factory=list)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def refusal(self) -> str:
@@ -269,8 +292,10 @@ class AgentShell:
         return [], lambda proxy: browser_argv(url, proxy), url
 
     async def run(self, tool: str, args: dict, budgets: Any, *, agent: str = "agent",
-                  writes_approved: bool = False) -> dict:
-        """Run one bash or browser call; the result the agent sees."""
+                  writes_approved: bool = False, approved: bool = False) -> dict:
+        """Run one bash or browser call; the result the agent sees. `approved`: the
+        operator was shown this command and said yes."""
+        from harness import tool_runner, tool_runner_sandbox
         entry: dict = {"run_id": self.run_id, "agent": agent, "tool": tool,
                        "command": str(args.get("command") or args.get("path") or "")[:500],
                        "writes": bool(writes_approved)}
@@ -282,6 +307,8 @@ class AgentShell:
         except ShellRefused as e:
             return self._refused(entry, f"refused: {e}")
         async with self._lock:
+            if self.stopped():
+                return self._refused(entry, "refused: the run is paused or cancelled")
             remaining = budgets.limits.max_sends - budgets.sends
             if remaining <= 0:
                 return self._refused(entry, f"refused: send budget spent ({budgets.sends} of "
@@ -290,14 +317,16 @@ class AgentShell:
             budgets.sends += reserved
             _, host, port = container_origin(self.target)
             try:
-                launch = await asyncio.to_thread(
+                launch = await tool_runner.call_cancellable(
                     self.launcher, argv, image=self.image, host=host, port=port,
                     run_id=self.run_id, tool_tag=f"agent_{tool}:{agent}", marker=self.marker,
                     max_requests=reserved, allow_writes=bool(writes_approved),
-                    timeout=self.timeout, target_url=url, argv_for=argv_for)
+                    timeout=self.timeout, target_url=url, argv_for=argv_for,
+                    cancel=self.stopped, rules=self.rules,
+                    approved=bool(approved or writes_approved))
             except Exception as e:  # boundary: a sandbox failure refuses or pauses, never a crash
-                budgets.sends -= reserved
-                from harness import tool_runner, tool_runner_sandbox
+                if not isinstance(e, tool_runner.ToolCleanupFailed):    # it may have sent
+                    budgets.sends -= reserved
                 if isinstance(e, tool_runner_sandbox.EgressProxyUnavailable):
                     return self._refused(entry, f"refused: no sandbox: {str(e)[:300]}")
                 if isinstance(e, (tool_runner.ToolCleanupFailed,
@@ -308,7 +337,8 @@ class AgentShell:
                     return self._refused(entry, f"refused: {str(e)[:300]}")
                 raise
             counts = _proxy_counts(launch.decisions)
-            budgets.sends -= reserved - min(reserved, counts["sends"])
+            if launch.counted:      # else the whole share counts as sent
+                budgets.sends -= reserved - min(reserved, counts["sends"])
         return self._result(entry, launch, counts)
 
     def _refused(self, entry: dict, reason: str) -> dict:
@@ -323,6 +353,8 @@ class AgentShell:
                         "writes": counts["writes"]}
         if launch.timed_out:
             result["timed_out"] = f"stopped after {self.timeout:.0f}s"
+        if launch.stopped:
+            result["stopped"] = "the run was paused or cancelled: the command was ended"
         if counts["refused"]:
             result["refused_requests"] = counts["refused"]
             if counts["refused"].get("write_needs_approval"):

@@ -204,7 +204,7 @@ class SstiValidator(Validator):
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope",
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
-        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
+        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS, exchange=exchange)
         if not targets:
             return self._skip("no parameter to inject a template expression into")
         run = self._ssti_setup(finding, exchange, targets, coverage)
@@ -485,5 +485,5 @@ class SstiValidator(Validator):
             summary="No template expression was evaluated -- parameters are reflected literally, if at all",
             evidence=f"Tried {len(run.targets)} parameter(s) across {len(_SYNTAXES)} engine syntaxes; "
                      f"the arithmetic product never appeared between the nonce boundaries."
-                     + coverage_note(run.coverage, run.finding),
+                     + coverage_note(run.coverage, run.finding, run.exchange),
             control_outcome=run.coverage))

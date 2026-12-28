@@ -40,6 +40,7 @@ from .base import Validator, ValidationResult
 from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets, coverage_note,
                                 tested_inputs, NAMED_PARAMETER_UNTESTED)
+from .request_inputs import leaf_name
 
 _FILE_PARAM_NAMES = {"file", "filename", "path", "filepath", "page", "template", "doc",
                      "document", "download", "load", "read", "include", "view", "img",
@@ -84,7 +85,7 @@ def _file_shaped(exchange: HttpExchange) -> list[tuple[str, str]]:
     out = []
     for loc, param in param_targets(exchange):
         val = qs.get(param, "") if loc == "query" else ""
-        if param.lower() in _FILE_PARAM_NAMES or _FILE_VALUE.search(val or ""):
+        if leaf_name(param).lower() in _FILE_PARAM_NAMES or _FILE_VALUE.search(val or ""):
             out.append((loc, param))
     return out
 
@@ -196,7 +197,7 @@ class PathTraversalValidator(Validator):
             # The path segment is always tried, so a path-located finding is covered.
             finding = finding.model_copy(update={"parameter_name": ""})
         targets, coverage = select_targets(
-            finding, _file_shaped(exchange) or params, _MAX_PARAMS, available=params)
+            finding, _file_shaped(exchange) or params, _MAX_PARAMS, available=params, exchange=exchange)
         if has_segment:
             targets.append((_PATHSEG, ""))
         return targets, coverage
@@ -432,6 +433,6 @@ class PathTraversalValidator(Validator):
             summary="No system-file contents returned -- traversal appears blocked or not a file read",
             evidence=f"Tried {len(run.targets)} injection point(s) ({run.points}) across {len(_PREFIXES)} traversal "
                      f"encodings; neither /etc/passwd nor win.ini contents appeared.{skipped}"
-                     + coverage_note(run.coverage, run.finding),
+                     + coverage_note(run.coverage, run.finding, run.exchange),
             control_outcome=run.coverage, tested_parameters=tested,
             guardrail=held.to_dict() if held else None)

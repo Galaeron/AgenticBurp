@@ -6,7 +6,9 @@
 <title>AgenticVibe harness</title>
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/app.js" defer></script>
+<script src="/ui/refresh.js" defer></script>
 <script src="/ui/runs.js" defer></script>
+<script src="/ui/run_reports.js" defer></script>
 <script src="/ui/start.js" defer></script>
 <script src="/ui/agents.js" defer></script>
 <script src="/ui/settings.js" defer></script>
@@ -28,6 +30,7 @@
     <button type="button" data-tab="connection" class="tab">Connection</button>
   </nav>
   <div id="status" class="status" role="status" aria-live="polite"></div>
+  <div id="conn-banner" class="conn-banner" role="alert" hidden></div>
   <div id="unsafe-banner" class="unsafe-banner" role="alert" hidden></div>
 </header>
 <main>

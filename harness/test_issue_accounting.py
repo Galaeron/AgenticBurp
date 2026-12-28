@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import httpx
+from harness.testing_fixtures.payload_answers import by_payload
 from harness.assessment_health import confirmed_issue_accounting
 from harness.store import stored_proof_artifacts_resolve
 from harness.run_manifest import RunManifest
@@ -104,9 +105,9 @@ class SqlErrorOnlyCallerTests(_CallerBase, unittest.TestCase):
     def run_probe(self, responses):
         ex=_exchange('http://shop.invalid/search?q=ordinary')
         ex.response_body='ordinary search results'
-        remaining=iter(responses)
+        answer=by_payload(*responses)
         async def request(client, method, url, **kwargs):
-            status, body=next(remaining)
+            status, body=answer(url)
             return httpx.Response(status,text=body,request=httpx.Request(method,url))
         return self._validate('sqlmap',SqlmapValidator(allowed_hosts=['shop.invalid'],quick_only=True),
                               _finding('sqli'),ex,request)
@@ -129,9 +130,7 @@ class SqlErrorOnlyCallerTests(_CallerBase, unittest.TestCase):
         self.assertFalse(reports[0].confirmed)
 
     def test_true_false_differential_still_confirms(self):
-        # The differential is repeated in reverse order before it confirms.
-        reports=self.run_probe([(200,'matching rows '*80),(200,'no matching rows'),
-                                (200,'no matching rows'),(200,'matching rows '*80)])
+        reports=self.run_probe([(200,'matching rows '*80),(200,'no matching rows')])
         self.assertEqual(reports[0].status,'confirmed')
         self.assertTrue(reports[0].confirmed)
 

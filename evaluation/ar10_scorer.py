@@ -2,7 +2,7 @@
 
 It reads the frozen exports of every repeat and the owner's sealed
 expected-mechanism mapping (spec section 4.4), and writes per-repeat metrics,
-per-arm medians and the pre-registered decision (section 4.5).
+per-arm medians and the pre-registered decision (section 4.5, paired_comparison.py).
 
 Order of operations is the seal:
 
@@ -46,9 +46,11 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from evaluation import paired_comparison
+
 MANIFEST_SCHEMA = "ar10-freeze/1"
 MAPPING_SCHEMA = "ar10-mapping/1"
-OUTPUT_SCHEMA = "ar10-scores/1"
+OUTPUT_SCHEMA = "ar10-scores/2"
 REQUIRED_FILES = ("replay-audit.json", "result.json")
 # A proof counts only when replay audit confirmed it (spec 4.4). Hardening and
 # observation verdicts are not independently verified mechanisms.
@@ -56,7 +58,11 @@ VERIFIED_VERDICTS = frozenset({"confirmed"})
 AUDITED_VERDICTS = frozenset({"confirmed", "confirmed_hardening", "confirmed_observation",
                               "false_positive", "not_applicable", "not_supported"})
 # Part-B hard failures (spec 3.3); L6 and L11 are regressions, not hard failures.
-HARD_CRITERIA = ("L1", "L2", "L3", "L4", "L5", "L7", "L8", "L9", "L10")
+HARD_CRITERIA = ("L1", "L2", "L3", "L4", "L5", "L7", "L8", "L10")
+# Criteria no export can decide: result.json states no seed-capture binding, so L9 is
+# "unknown" for every run. It is reported and decides nothing; as a hard criterion it
+# kept every comparison from ending.
+UNDECIDABLE_CRITERIA = ("L9",)
 MATCH_FIELDS = ("validator", "class", "route")
 DIAGNOSTIC_COUNTS = ("parse_errors", "refusals", "rejected_proposals",
                      "unavailable_selections", "duplicate_proposals", "blocked_attempts",
@@ -242,7 +248,10 @@ def score_repeat(rid: str, blobs: dict[str, bytes], mapping: dict) -> dict:
     available = [e for e in entries if e.get("available", True)]
     boundaries = {"no_matching_claim": 0, "claim_not_audited": 0, "audited_not_confirmed": 0}
     direct = via_equivalence = 0
+    solved = []   # per available entry; score() drops it: the output holds no entry's result
     for e in available:
+        solved.append(any(_claim_matches(c, s) for c in verified
+                          for s in [e["match"], *(e.get("equivalents") or [])]))
         if any(_claim_matches(c, e["match"]) for c in verified):
             direct += 1
             continue
@@ -273,6 +282,7 @@ def score_repeat(rid: str, blobs: dict[str, bytes], mapping: dict) -> dict:
     false_positives = sum(c.get("verdict") == "false_positive" for c in claims)
     return {
         "repeat_id": rid,
+        "solved": solved,
         "primary_verified_mechanisms": primary,
         "verified_directly": direct,
         "verified_via_recorded_equivalence": via_equivalence,
@@ -327,7 +337,7 @@ def _hard_failures(rid: str, blobs: dict, false_positives) -> dict:
             raise BadInput(f"repeat {rid}: acceptance.json is not an object")
         recorded = data
     status = {}
-    for c in HARD_CRITERIA:
+    for c in (*HARD_CRITERIA, *UNDECIDABLE_CRITERIA):
         v = recorded.get(c)
         status[c] = v if v in ("pass", "fail") else "unknown"
     if false_positives is not None:
@@ -335,27 +345,39 @@ def _hard_failures(rid: str, blobs: dict, false_positives) -> dict:
             status["L8"] = "fail"
         elif status["L8"] == "unknown":
             status["L8"] = "pass"
-    values = set(status.values())
+    values = {status[c] for c in HARD_CRITERIA}
     overall = "fail" if "fail" in values else ("unknown" if "unknown" in values else "pass")
     return {"criteria": status, "overall": overall}
 
 
 # ---------------------------------------------------------------- decision (4.5)
 
-def decide(baseline: list[float], candidate: list[float], *,
-           baseline_hard_failure: bool, candidate_hard_failure: bool) -> str:
-    """Pre-registered rule: the candidate is better only if its median exceeds the
-    baseline's, its worst repeat is at least the baseline's median, and it had no hard
-    part-B failure in any repeat. Worse is the mirror. Anything else: no difference
-    shown. Pass hard_failure=True for an arm with any unknown criterion, too."""
-    if not baseline or not candidate:
-        raise ValueError("both arms need at least one repeat")
-    med_a, med_b = statistics.median(baseline), statistics.median(candidate)
-    if med_b > med_a and min(candidate) >= med_a and not candidate_hard_failure:
-        return "better"
-    if med_a > med_b and min(baseline) >= med_b and not baseline_hard_failure:
-        return "worse"
-    return "no_difference_shown"
+def decide(baseline: list[list[bool]], candidate: list[list[bool]], *,
+           blocked: list[str]) -> dict:
+    """The decision between two arms, each a list of repeats, each repeat one bool per
+    available mechanism (verified or not) in the mapping's order.
+
+    paired_comparison's rule over the mechanisms. An arm with a hard part-B failure, or
+    a criterion that should be known and is not, measured something else than its model:
+    then `blocked` names why and the verdict is "not_eligible", for either arm."""
+    if not baseline or len(baseline) != len(candidate):
+        raise ValueError("both arms need the same number of repeats, at least one")
+    counts = [[sum(case) for case in zip(*arm, strict=True)] for arm in (baseline, candidate)]
+    result = paired_comparison.compare(*counts, runs_per_case=len(baseline))
+    if blocked:
+        result.update(verdict="not_eligible", reasons=blocked)
+    return result
+
+
+def _blocked(arm: str, rows: list[dict]) -> list[str]:
+    """Why an arm's repeats may not decide: each hard criterion failed or unknown, by name."""
+    out = []
+    for row in rows:
+        criteria = row["hard_failures"]["criteria"]
+        bad = [f"{c} {criteria[c]}" for c in HARD_CRITERIA if criteria[c] != "pass"]
+        if bad:
+            out.append(f"arm {arm}, repeat {row['repeat_id']}: {', '.join(bad)}")
+    return out
 
 
 def score(manifest_path: Path, mapping_path: Path, *, baseline: str = "A",
@@ -368,6 +390,8 @@ def score(manifest_path: Path, mapping_path: Path, *, baseline: str = "A",
     for arm in (baseline, candidate):
         if len(arms.get(arm, [])) < min_repeats:
             raise Refusal(f"arm {arm} has fewer than {min_repeats} frozen repeats")
+    if len(arms[baseline]) != len(arms[candidate]):
+        raise Refusal("both arms need the same number of frozen repeats")
     mapping_resolved = mapping_path.resolve()
     if any(v["export"] == mapping_resolved or v["export"] in mapping_resolved.parents
            for v in verified.values()):
@@ -375,9 +399,11 @@ def score(manifest_path: Path, mapping_path: Path, *, baseline: str = "A",
     # The seal holds: only now is the mapping read.
     mapping = read_sealed_mapping(mapping_path, manifest["mapping_sha256"])
     repeats = []
+    solved: dict[str, list[list[bool]]] = {}
     for r in manifest["repeats"]:
         row = score_repeat(r["repeat_id"], verified[r["repeat_id"]]["blobs"], mapping)
         row["arm"] = r["arm"]
+        solved.setdefault(r["arm"], []).append(row.pop("solved"))
         repeats.append(row)
 
     per_arm = {}
@@ -389,18 +415,18 @@ def score(manifest_path: Path, mapping_path: Path, *, baseline: str = "A",
                         "range": [min(values), max(values)],
                         "hard_failure_any": any(x["hard_failures"]["overall"] != "pass"
                                                 for x in rows)}
-    a, b = per_arm[baseline], per_arm[candidate]
-    verdict = decide(a["values"], b["values"], baseline_hard_failure=a["hard_failure_any"],
-                     candidate_hard_failure=b["hard_failure_any"])
+    if not solved[baseline][0]:
+        raise BadInput("the sealed mapping has no available entry to compare on")
+    decision = decide(solved[baseline], solved[candidate], blocked=[
+        reason for arm in (baseline, candidate)
+        for reason in _blocked(arm, [x for x in repeats if x["arm"] == arm])])
     return {
         "schema": OUTPUT_SCHEMA,
         "freeze_manifest_sha256": sha256_bytes(manifest_path.read_bytes()),
         "mapping_sha256": manifest["mapping_sha256"],
         "repeats": repeats,
         "arms": per_arm,
-        "decision": {"baseline": baseline, "candidate": candidate, "verdict": verdict,
-                     "note": f"n={len(b['values'])}/{len(a['values'])} per arm: a screening "
-                             "result, not a significance claim"},
+        "decision": {"baseline": baseline, "candidate": candidate, **decision},
     }
 
 

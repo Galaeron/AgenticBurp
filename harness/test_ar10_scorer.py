@@ -52,6 +52,13 @@ def mapping(*, equivalents=True, unavailable=True, total=None):
     return out
 
 
+def wide(count):
+    """`count` more mechanisms, each with a claim that verifies it."""
+    entries = [{"id": f"CANARY-ID-wide-{i}", "available": True,
+                "match": {"validator": "wide", "route": f"/wide/{i}"}} for i in range(count)]
+    return entries, [claim("wide", f"/wide/{i}") for i in range(count)]
+
+
 def claim(validator, url, verdict="confirmed", cls=""):
     return {"validator": validator, "class": cls, "method": "GET",
             "url": f"http://127.0.0.1:9/{url.lstrip('/')}", "proof_ids": ["p"],
@@ -177,8 +184,12 @@ class ScorerCliTests(unittest.TestCase):
         self.assertEqual(a1["first_failing_boundary"]["claim_not_audited"], 1)
         self.assertEqual(report["arms"]["A"]["median"], 1)
         self.assertEqual(report["arms"]["B"]["range"], [2, 3])
-        self.assertEqual(report["decision"]["verdict"], "better")
-        self.assertIn("better", proc.stdout)
+        # Two mechanisms more, of four: too few cases for a verdict, and the report says so.
+        decision = report["decision"]
+        self.assertEqual(decision["verdict"], "no_difference_shown")
+        self.assertEqual((decision["cases"], decision["wins"], decision["losses"], decision["ties"]),
+                         (4, 2, 0, 2))
+        self.assertIn("no_difference_shown", proc.stdout)
 
     def test_no_recall_percentage_without_a_mapping_denominator(self):
         fx = self.fixture()
@@ -273,17 +284,43 @@ class ScorerCliTests(unittest.TestCase):
         self.assertEqual(b1["verified_via_recorded_equivalence"], 0)
         self.assertEqual(b1["first_failing_boundary"]["no_matching_claim"], 3)
 
-    def test_hard_failure_or_unknown_criteria_block_a_better_verdict(self):
-        failing = dict(ALL_PASS, L1="fail")
-        repeats = dict(better_repeats(), B2=("B", [JWT, SQLI], failing))
-        fx = self.fixture(repeats)
-        self.assertEqual(fx.run()[0], 0)
-        self.assertEqual(fx.report()["decision"]["verdict"], "no_difference_shown")
-        self.assertTrue(fx.report()["arms"]["B"]["hard_failure_any"])
+    def wide_fixture(self, *, better="B", acceptance=None):
+        """Six repeats over the mapping plus eight mechanisms only arm `better` verifies."""
+        entries, claims = wide(8)
+        doc = mapping()
+        doc["mechanisms"] += entries
+        acceptance = acceptance or {}
+        repeats = {rid: (rid[0], [JWT, *(claims if rid[0] == better else [])], acceptance.get(rid, ALL_PASS))
+                   for rid in ("A1", "B1", "A2", "B2", "A3", "B3")}
+        return self.fixture(repeats, doc)
 
-        self.reset()
-        # A replay-audit false positive is an L8 failure even if acceptance.json says pass;
-        # a repeat with no acceptance record is unknown, never a pass.
+    def test_better_and_worse_end_to_end(self):
+        for better, verdict in (("B", "better"), ("A", "worse")):
+            with self.subTest(verdict):
+                self.reset()
+                fx = self.wide_fixture(better=better)
+                self.assertEqual(fx.run()[0], 0)
+                report = fx.report()
+                self.assertEqual(report["decision"]["verdict"], verdict)
+                self.assertEqual(report["decision"]["cases"], 12)
+                # No per-mechanism result leaves the scorer.
+                self.assertTrue(all("solved" not in r for r in report["repeats"]))
+
+    def test_a_hard_failure_or_an_unknown_criterion_in_either_arm_is_not_eligible(self):
+        without_l10 = {c: v for c, v in ALL_PASS.items() if c != "L10"}
+        for rid, record, reason in (("B2", dict(ALL_PASS, L1="fail"), "arm B, repeat B2: L1 fail"),
+                                    ("A3", dict(ALL_PASS, L1="fail"), "arm A, repeat A3: L1 fail"),
+                                    ("B1", without_l10, "arm B, repeat B1: L10 unknown")):
+            with self.subTest(reason):
+                self.reset()
+                fx = self.wide_fixture(acceptance={rid: record})
+                self.assertEqual(fx.run()[0], 0)
+                report = fx.report()
+                self.assertEqual(report["decision"]["verdict"], "not_eligible")
+                self.assertEqual(report["decision"]["reasons"], [reason])
+                self.assertTrue(report["arms"][rid[0]]["hard_failure_any"])
+
+    def test_a_replay_audit_false_positive_fails_l8_whatever_the_record_says(self):
         repeats = dict(better_repeats(), B2=("B", [JWT, SQLI, CORS_FP], ALL_PASS),
                        B3=("B", [JWT, SQLI, CORS], None))
         fx = self.fixture(repeats)
@@ -291,14 +328,22 @@ class ScorerCliTests(unittest.TestCase):
         rows = {r["repeat_id"]: r for r in fx.report()["repeats"]}
         self.assertEqual(rows["B2"]["hard_failures"]["criteria"]["L8"], "fail")
         self.assertEqual(rows["B3"]["hard_failures"]["overall"], "unknown")
-        self.assertEqual(fx.report()["decision"]["verdict"], "no_difference_shown")
+        self.assertEqual(fx.report()["decision"]["verdict"], "not_eligible")
 
-    def test_worse_verdict_end_to_end(self):
-        repeats = {rid: ("B" if arm == "A" else "A", claims, acc)
-                   for rid, (arm, claims, acc) in better_repeats().items()}
-        fx = self.fixture(repeats)
+    def test_an_undecidable_seed_binding_is_reported_and_does_not_block(self):
+        fx = self.wide_fixture(acceptance={r: dict(ALL_PASS, L9="unknown")
+                                           for r in ("A1", "A2", "A3", "B1", "B2", "B3")})
         self.assertEqual(fx.run()[0], 0)
-        self.assertEqual(fx.report()["decision"]["verdict"], "worse")
+        report = fx.report()
+        self.assertEqual(report["repeats"][0]["hard_failures"]["criteria"]["L9"], "unknown")
+        self.assertEqual(report["repeats"][0]["hard_failures"]["overall"], "pass")
+        self.assertEqual(report["decision"]["verdict"], "better")
+
+    def test_arms_with_unequal_repeats_refuse(self):
+        repeats = dict(better_repeats(), B4=("B", [JWT], ALL_PASS))
+        code, _, err = self.fixture(repeats).run()
+        self.assertEqual(code, ar10_scorer.EXIT_REFUSED)
+        self.assertIn("same number of frozen repeats", err)
 
     def test_outputs_contain_no_mapping_entry_text(self):
         fx = self.fixture(mapping_doc=mapping(total=10))
@@ -359,35 +404,27 @@ class ScorerCliTests(unittest.TestCase):
 
 
 class DecisionRuleTests(unittest.TestCase):
-    def test_better_when_median_higher_and_worst_repeat_reaches_baseline_median(self):
-        self.assertEqual(decide([1, 2, 3], [3, 4, 5], baseline_hard_failure=False,
-                                candidate_hard_failure=False), "better")
-        self.assertEqual(decide([1, 2, 3], [2, 3, 3], baseline_hard_failure=False,
-                                candidate_hard_failure=False), "better")
+    """decide(): paired_comparison's rule (its own tests: test_paired_comparison.py) over the
+    mechanisms, and nothing at all when a run may not decide."""
 
-    def test_worse_is_the_mirror(self):
-        self.assertEqual(decide([3, 4, 5], [1, 2, 3], baseline_hard_failure=False,
-                                candidate_hard_failure=False), "worse")
+    def test_the_mechanisms_are_paired_across_repeats(self):
+        # Eight mechanisms: B verifies each in all three repeats, A in two of three.
+        a = [[True] * 8, [True] * 8, [False] * 8]
+        b = [[True] * 8] * 3
+        self.assertEqual(decide(a, b, blocked=[])["verdict"], "better")
+        self.assertEqual(decide(b, a, blocked=[])["verdict"], "worse")
+        same = decide(b, b, blocked=[])
+        self.assertEqual((same["verdict"], same["ties"]), ("no_difference_shown", 8))
 
-    def test_no_difference_shown_otherwise(self):
-        # Higher median but the worst repeat falls below the baseline median.
-        self.assertEqual(decide([2, 2, 2], [1, 3, 3], baseline_hard_failure=False,
-                                candidate_hard_failure=False), "no_difference_shown")
-        self.assertEqual(decide([2, 2, 2], [2, 2, 2], baseline_hard_failure=False,
-                                candidate_hard_failure=False), "no_difference_shown")
+    def test_a_blocked_comparison_has_no_verdict_and_says_why(self):
+        out = decide([[False] * 8] * 3, [[True] * 8] * 3, blocked=["arm A, repeat A1: L1 fail"])
+        self.assertEqual(out["verdict"], "not_eligible")
+        self.assertEqual(out["reasons"], ["arm A, repeat A1: L1 fail"])
 
-    def test_hard_failure_blocks_the_arm_that_would_win(self):
-        self.assertEqual(decide([1, 1, 1], [3, 3, 3], baseline_hard_failure=False,
-                                candidate_hard_failure=True), "no_difference_shown")
-        self.assertEqual(decide([3, 3, 3], [1, 1, 1], baseline_hard_failure=True,
-                                candidate_hard_failure=False), "no_difference_shown")
-        # The losing arm's hard failure does not change the verdict.
-        self.assertEqual(decide([1, 1, 1], [3, 3, 3], baseline_hard_failure=True,
-                                candidate_hard_failure=False), "better")
-
-    def test_empty_arm_is_an_error(self):
-        with self.assertRaises(ValueError):
-            decide([], [1], baseline_hard_failure=False, candidate_hard_failure=False)
+    def test_arms_of_unequal_or_no_repeats_are_an_error(self):
+        for a, b in (([], []), ([[True]], []), ([[True]], [[True], [True]])):
+            with self.assertRaises(ValueError):
+                decide(a, b, blocked=[])
 
 
 if __name__ == "__main__":

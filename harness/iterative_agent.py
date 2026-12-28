@@ -41,13 +41,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.TargetTransport
 
-from harness import circuit_breaker, global_throttle, iterative_budget, policy_refusal, prompt_budget, prompts
+from harness import (circuit_breaker, global_throttle, iterative_budget, masked_values, policy_refusal,
+                     prompt_budget, prompts)
 from harness.iterative_budget import StepEntry as _StepEntry
 from harness.iterative_fence import ProbeFence
 from harness.models import (Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding,
                             session_principal_ids)
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
-from harness.security import SECRET_HEADER_NAMES  # the one classifier behind redact_headers
+from harness.security import is_secret_header_name  # the one classifier behind redact_headers
 from harness.security import is_identity_credential_header
 from harness.run_context import transport_for  # The single TargetTransport
 from harness.run_context import is_transport_controlled_header
@@ -164,10 +165,10 @@ def _set_header_denial(name: str, value: str) -> str | None:
 
 def _header_value_view(name: object, value: object) -> str:
     """How a header value the model set is shown in a prompt line: an excerpt,
-    except for names security.SECRET_HEADER_NAMES treats as secret (Authorization,
+    except for names security.is_secret_header_name treats as secret (Authorization,
     Cookie, X-API-Key, ...), which show only a fingerprint of the value so two
     different tokens still read as two different attempts."""
-    if str(name).lower() in SECRET_HEADER_NAMES:
+    if is_secret_header_name(str(name)):
         return "<redacted #" + hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()[:8] + ">"
     return _excerpt(value)
 
@@ -488,6 +489,8 @@ class IterativeAgent:
         The action applies to `current` -- the (url, body) accumulated by this
         run's earlier steps -- or, when that is None, to the captured exchange.
         Returns (None, reason) if invalid."""
+        if masked_values.proposed(*(json.dumps(action.get(k)) for k in ("name", "param", "value"))):
+            return None, masked_values.REASON
         method = exchange.method.upper()
         url, body = current if current is not None else (exchange.url, exchange.request_body or "")
         headers = dict(headers_state)

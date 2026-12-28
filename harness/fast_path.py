@@ -341,8 +341,9 @@ _QUERY_PARAM_PATTERNS: list[tuple[_ParamNameRule, list[str]]] = [
 
 # Request header patterns
 _REQUEST_HEADER_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
-    # CORS headers in requests
-    (re.compile(r'Origin|Access-Control-Request-Method|Access-Control-Request-Headers', re.IGNORECASE), ['cors']),
+    # No CORS or XML rule here: browsers send Origin, Sec-Fetch-* and an Accept naming
+    # application/xml with ordinary requests. See select_agents_by_cors_response and
+    # select_agents_by_xml_content.
 
     # JSON content type. nosql added: a JSON-bodied request is the
     # precondition for MongoDB-operator-style injection the same way a
@@ -362,16 +363,6 @@ _REQUEST_HEADER_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     # anywhere (URL, header, or body), reachable only via the coordinator.
     (re.compile(r'multipart/form-data', re.IGNORECASE),
      ['file_upload']),
-    
-    # XML content (XXE, injection). Found missing during a live audit:
-    # an XML Content-Type is THE textbook precondition for XXE, yet xxe
-    # was never in this list at all -- only xss/misconfig, so the one
-    # agent actually equipped to test for XXE never saw XML-bodied
-    # requests unless the coordinator happened to pick it (see fast_path's
-    # own design principle: a confident fast_path match must be a
-    # SUPERSET of what the coordinator would pick, not a narrower one).
-    (re.compile(r'application/xml|text/xml', re.IGNORECASE),
-     ['xss', 'xxe']),
     
     # GraphQL
     (re.compile(r'application/graphql', re.IGNORECASE), 
@@ -454,10 +445,6 @@ _RESPONSE_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     (re.compile(r'"data":\s*\{|"errors":\s*\[', re.IGNORECASE), ['graphql']),
     (re.compile(r'__schema|__type|introspection|"query":', re.IGNORECASE), ['graphql']),
     (re.compile(r'"__typename"|GraphQL|graphql', re.IGNORECASE), ['graphql']),
-    
-    # CORS-related patterns
-    (re.compile(r'Access-Control-Allow-Origin|Access-Control-Allow-Credentials|Access-Control-Allow-Headers|Access-Control-Allow-Methods|Access-Control-Expose-Headers|Access-Control-Max-Age|Vary: Origin', re.IGNORECASE), ['cors']),
-    (re.compile(r'origin.*\*|allow-origin.*null|credentials.*true', re.IGNORECASE), ['cors']),
     
     # Recon patterns - discovery files and endpoints. info_disclosure added
     # alongside recon: an exposed .git/.env/README isn't just "attack
@@ -616,6 +603,32 @@ def select_agents_by_request_headers(headers: dict[str, str]) -> set[str]:
                 agents.update(agent_list)
                 break
     return agents
+
+
+def _header(headers: dict[str, str] | None, name: str) -> str:
+    return next((str(v or "") for k, v in (headers or {}).items() if k.lower() == name), "")
+
+
+def select_agents_by_cors_response(headers: dict[str, str]) -> set[str]:
+    """The CORS agent, only for a response that allows an origin (reflected, listed, null or
+    any). A request's Origin or a response's Vary: Origin says nothing about the policy."""
+    return {"cors"} if _header(headers, "access-control-allow-origin").strip() else set()
+
+
+# application/xml, text/xml and the +xml types that are data (soap+xml, atom+xml), not the
+# markup and image types every page load returns.
+_XML_TYPE_RE = re.compile(r"^\s*(?:application|text)/(?!xhtml\+)(?:[\w.-]+\+)?xml\b", re.IGNORECASE)
+_XML_BODY_RE = re.compile(r"^\ufeff?\s*<\?xml\b", re.IGNORECASE)
+
+
+def select_agents_by_xml_content(exchange: HttpExchange) -> set[str]:
+    """The agents that test XML handling, only when the request carries an XML body or the
+    response is XML. An Accept header that would take XML is not a signal."""
+    body = exchange.request_body or ""
+    sent = bool(body.strip()) and bool(_XML_TYPE_RE.match(_header(exchange.request_headers, "content-type"))
+                                       or _XML_BODY_RE.match(body))
+    return {"xss", "xxe"} if sent or _XML_TYPE_RE.match(
+        _header(exchange.response_headers, "content-type")) else set()
 
 
 def select_agents_by_method(method: str) -> set[str]:
@@ -811,8 +824,13 @@ def _strong_signals(exchange: HttpExchange) -> list[tuple[set[str], str]]:
         signals.append((req_header_agents,
                         f"Request headers: {list(exchange.request_headers.keys())[:3]}..."))
 
+    xml_agents = select_agents_by_xml_content(exchange)
+    if xml_agents:
+        signals.append((xml_agents, "XML body"))
+
     # 4. Response headers
-    resp_header_agents = select_agents_by_response_headers(exchange.response_headers)
+    resp_header_agents = (select_agents_by_response_headers(exchange.response_headers)
+                          | select_agents_by_cors_response(exchange.response_headers))
     if resp_header_agents:
         signals.append((resp_header_agents,
                         f"Response headers: {list(exchange.response_headers.keys())[:3]}..."))

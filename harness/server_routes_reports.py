@@ -30,6 +30,53 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     return router
 
 
+def _newest_run(srv: HarnessServer, url: str) -> dict | None:
+    """The newest finished investigation of `url`'s host, as its stored summary. Blocking."""
+    from harness import store
+    from harness.job_status import host_matches
+    host = store.host_of(url)
+    try:
+        stored = srv._stored_job_summaries()
+    except HTTPException:
+        return None   # the report does not depend on the job store
+    return next((j for j in stored if j["status"] in srv._TERMINAL_STATUSES
+                 and (host_matches(j["host"], host) or host_matches(host, j["host"]))), None)
+
+
+def review_notice(job: dict | None) -> str:
+    """The report's opening note about the newest run on the host: "" when the model
+    reviewed all of it, or when no run (or one that recorded no review) is known."""
+    from harness import review_outcome
+    if job is None:
+        return ""
+    line = review_outcome.line((job.get("result_summary") or {}).get("model_review"))
+    if not line:
+        return ""
+    return (f"> **Newest run `{job['job_id']}` ({job['status']}): {' '.join(line.split())}** "
+            "An absent finding is not a clean result for what was not reviewed.\n\n")
+
+
+def _report_preface(srv: HarnessServer, url: str, engagement_id: str) -> str:
+    """What the shared site report opens with; "" for a named engagement's. Blocking."""
+    if engagement_id:
+        return ""
+    return ("> Shared site history (unnamed engagement). Use engagement_id to select a named partition.\n\n"
+            + review_notice(_newest_run(srv, url)))
+
+
+def _sarif_properties(srv: HarnessServer, url: str, engagement_id: str) -> dict:
+    """Which partition a SARIF export covers and, for the shared one, the host's newest run
+    with its model review. Blocking."""
+    if engagement_id:
+        return {"engagement_id": engagement_id, "state_partition": "explicit-engagement"}
+    out: dict = {"engagement_id": "", "state_partition": "shared-site-history"}
+    run = _newest_run(srv, url)
+    if run is not None:
+        out["newest_run"] = {"run_id": run["job_id"], "status": run["status"],
+                             "model_review": (run.get("result_summary") or {}).get("model_review")}
+    return out
+
+
 def _add_report_export_routes(srv: HarnessServer, router: APIRouter) -> None:
     """The report and its SARIF export."""
     @router.get("/report")
@@ -53,13 +100,13 @@ def _add_report_export_routes(srv: HarnessServer, router: APIRouter) -> None:
         # Pass the effective config so an operator's reporting.* surfacing gates
         # (config.local.yaml) actually apply to this live report; all gates ship
         # OFF, so the default report is byte-identical.
+        preface = await asyncio.to_thread(_report_preface, srv, url, engagement_id)
         markdown = await asyncio.to_thread(
             report_generator.generate_report_for_host, url, srv.orchestrator.effort_budget.ledger,
             config=srv.config,
             engagement_id=engagement_id,
             captured_principal=captured_principal_id,
-            preface=("" if engagement_id else
-                     "> Shared site history (unnamed engagement). Use engagement_id to select a named partition.\n\n"),
+            preface=preface,
         )
         return PlainTextResponse(markdown, media_type="text/markdown")
 
@@ -104,8 +151,7 @@ def _add_report_export_routes(srv: HarnessServer, router: APIRouter) -> None:
                                           engagement_id=engagement_id, captured_principal=captured_principal_id)
         source_revision = evidence_ledger.Provenance.capture().code_version
         doc = sarif_adapter.export_issues_to_sarif(exports, source_revision=source_revision)
-        doc["runs"][0]["properties"]["engagement_id"] = engagement_id
-        doc["runs"][0]["properties"]["state_partition"] = "explicit-engagement" if engagement_id else "shared-site-history"
+        doc["runs"][0]["properties"].update(await asyncio.to_thread(_sarif_properties, srv, url, engagement_id))
         return JSONResponse(doc)
 
 

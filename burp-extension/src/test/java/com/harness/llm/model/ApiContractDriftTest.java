@@ -48,6 +48,7 @@ class ApiContractDriftTest {
         SCHEMA_OF.put(AnalysisModels.TestPlan.class, "TestPlan");
         SCHEMA_OF.put(AnalysisModels.ValidationSubmission.class, "PlaneValidationSubmission");
         SCHEMA_OF.put(AnalysisModels.AnalysisResponse.class, "AnalysisResponse");
+        SCHEMA_OF.put(AnalysisModels.AnalysisReview.class, "AnalysisReview");
         SCHEMA_OF.put(AnalysisModels.UrlEstimateItem.class, "UrlEstimateItem");
         SCHEMA_OF.put(AnalysisModels.EstimateRequest.class, "EstimateRequest");
         SCHEMA_OF.put(AnalysisModels.EstimateResponse.class, "EstimateResponse");
@@ -189,7 +190,7 @@ class ApiContractDriftTest {
             if (!paths.has(parts[1]) || !paths.getAsJsonObject(parts[1]).has(parts[0])) missing.add(route);
         }
         assertEquals(List.of(), missing, "HarnessClient calls unsafe-agent routes the server does not have");
-        assertEquals(8, com.harness.llm.HarnessClient.UNSAFE_AGENT_ROUTES.size());
+        assertEquals(9, com.harness.llm.HarnessClient.UNSAFE_AGENT_ROUTES.size());
         // Negative control: a route the server does not have is reported.
         assertFalse(paths.has("/unsafe-agent/runs/{run_id}/approve-all"));
     }

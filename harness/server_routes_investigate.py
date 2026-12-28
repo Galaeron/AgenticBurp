@@ -10,10 +10,12 @@ gets its own state."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import logging
 import time as _time
 import uuid as _uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +24,7 @@ from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
 import harness.arrival_dedupe as _arrival_dedupe
 import harness.run_manifest as _run_manifest
-from harness import security, store, tool_runner_tags
+from harness import review_outcome, security, store, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness import traffic_marker, traffic_marker_check
@@ -98,8 +100,12 @@ def _norm_host(raw: str) -> str:
     # Accept either a bare hostname (the route {host} path param) or a
     # full URL (base_url); urlsplit on a bare host with no scheme puts it
     # in .path, not .hostname, so fall back to stripping a port manually.
-    parsed = urlsplit(raw if "//" in raw else f"//{raw}")
-    host = parsed.hostname
+    if "//" not in raw and raw.count(":") > 1 and not raw.startswith("["):
+        raw = f"[{raw}]"   # a bare IPv6 address, as a scope entry spells it
+    try:
+        host = urlsplit(raw if "//" in raw else f"//{raw}").hostname
+    except ValueError:
+        return ""
     if host is None:
         host = raw.split(":", 1)[0].split("/", 1)[0]
     return host.lower()
@@ -142,13 +148,13 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
             status_code=400,
             detail=f"route host {host!r} does not match base_url host {target_host!r}")
     allowed_hosts = {(h or "").lower() for h in (srv.orchestrator.allowed_hosts or [])}
-    from harness.scope_lock import host_in_scope, scope_problems
-    if not host_in_scope(req.base_url, allowed_hosts, active_mode=True):
-        problems = "".join(f"; {p}" for p in scope_problems(srv.orchestrator.allowed_hosts))
+    from harness.scope_lock import refusal_reason
+    refused = refusal_reason(req.base_url, allowed_hosts)
+    if refused:
         raise HTTPException(
             status_code=403,
             detail=f"target {req.base_url!r} is not in pre-authorized scope "
-                   f"(server.allowed_hosts); investigate cannot grant new scope{problems}")
+                   f"(server.allowed_hosts); investigate cannot grant new scope: {refused}")
     # Last before the job exists, after the cheap refusals: an unusable traffic
     # marker, or a send path that drops it, is a 409.
     try:
@@ -348,22 +354,73 @@ class _InvestigateJob:
     roles: list
     coverage_checkpoint: dict | None
     declarations_source: dict | None
+    result: dict | None = None   # what the engagement returned, until the job record holds it
 
-    def finish_manifest(self, status, *, result=None, error=None):
+    def _store_terminal(self, record: dict) -> dict:
+        """Write the end of the run -- handoff, manifest, then the job's stored row -- from
+        `record`, the job as it will be once all of it is stored. Worker thread."""
         from harness import run_handoff
-        run_context = self.run_context
-        run_handoff.finish(run_context, status, result)
+        run_context, status, result = self.run_context, record["status"], record["result"]
         try:
+            run_handoff.finish(run_context, status, result)
             # The run's request-ceiling outcome (stop_reason budget_exhausted).
-            self.manifest.finish(status, result=security.sanitize_data(result), error=error,
+            self.manifest.finish(status, result=security.sanitize_data(result), error=record["error"],
                                  request_ceiling=run_context.budget.state(),
                                  cancel=run_context.cancel.state())
         except Exception as exc:  # boundary: error recorded on the result
             # Artifact persistence loss is not an unhandled async task failure.
             # Keep cancellation visible, but never advertise a completed durable
             # record when its terminal manifest could not be written.
-            self.job['delivery_error'] = 'manifest persistence failed; execution record is incomplete'
+            record['delivery_error'] = 'manifest persistence failed; execution record is incomplete'
             log.warning('job manifest persistence failed (%s)', type(exc).__name__)
+        self.srv._save_job_status(record)
+        return record
+
+    def _ended(self, status: str, result: dict | None, error: str | None = None) -> dict:
+        """The job's record once it has ended. The Task and RunContext references are gone
+        from it (the run_context's "async with" in run() already closed its transport), so
+        they're eligible for GC. The job dict itself, including its result/error/
+        manifest_path, stays in _INVESTIGATE_JOBS for _JOB_MEMORY_SECONDS and in the job
+        store for _JOB_RETENTION_SECONDS (or until the retained-terminal-job cap); see
+        _evict_expired_jobs()."""
+        kept = {k: v for k, v in self.job.items() if k != "finishing"}
+        return {**kept, "status": status, "result": result, "error": error,
+                "result_available": result is not None, "finished_at": _time.time(),
+                "task": None, "run_context": None}
+
+    def _end(self, status: str, make_result, error: str | None) -> dict:
+        """The stored record of the ended job; one whose result could not be made ends too,
+        without one. Worker thread."""
+        try:
+            result, lost = make_result(), None
+        except Exception as exc:  # boundary: error recorded on the result
+            log.warning("job %s: its result could not be made (%s)", self.job["job_id"], type(exc).__name__)
+            result, lost = None, "the result could not be made; execution record is incomplete"
+        record = self._ended(status, result, error)
+        if lost:
+            record["delivery_error"] = lost
+        return self._store_terminal(record)
+
+    async def _finish(self, status: str, make_result, error: str | None = None):
+        """End the job: `make_result()` and the storing run in one thread of their own, so
+        the server keeps answering, and only then does the job read as ended. Nothing stops
+        it once begun: the cancel route leaves a job alone that is `finishing`, and a
+        cancellation that still arrives (the server going down) waits for the thread."""
+        self.job["finishing"] = True
+        # Not the shared pool: a run's leftover blocking work there must not hold up its end.
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job-finish")
+        stored = asyncio.wrap_future(pool.submit(
+            contextvars.copy_context().run, self._end, status, make_result, error))
+        pool.shutdown(wait=False)
+        while not stored.done():
+            try:
+                await asyncio.wait({stored})
+            except asyncio.CancelledError:
+                continue
+        try:
+            self.job.update(stored.result())
+        finally:
+            self.job.pop("finishing", None)
 
     async def run(self):
         job, run_context = self.job, self.run_context
@@ -374,20 +431,28 @@ class _InvestigateJob:
             # Finding persistence and diagnostics name run_context explicitly
             # No task-local run binding to establish here.
             async with run_context:
-                job["result"] = await self._investigate()
-            await self._record_done()
+                result = self.result = await self._investigate()
+            # Until the record below is stored a cancel still ends the job as cancelled.
+            result.setdefault("request_count", run_context.budget.used)
+            await asyncio.to_thread(self._add_accounting, result)
+            # `done` only when the model review took place, or only a limit of the operator
+            # ended it; else `incomplete` or `error`, with the counts and the reason in the
+            # result's model_review.
+            status, error = review_outcome.job_status(result)
+            await self._finish(status, lambda: result, error)
         except asyncio.CancelledError:
-            self._record_cancelled()
+            # The operator's cancel named its cause already; a task cancelled
+            # without one was stopped by the server going down.
+            from harness.run_context import CANCEL_SHUTDOWN
+            run_context.cancel.cancel(reason=CANCEL_SHUTDOWN)
+            await self._finish("cancelled", self._cancelled_result)
             raise
         except Exception as e:  # boundary: a failed job must report, never crash the server
             from harness.run_context import CANCEL_ERROR
             run_context.cancel.cancel(reason=CANCEL_ERROR)   # nothing of the run sends on
-            job["status"] = "error"
-            job["error"] = security.safe_error_summary(e)
-            self.finish_manifest("error", error=job["error"])
+            why = security.safe_error_summary(e)
+            await self._finish("error", lambda: self.result, why)
             log.warning("investigate job %s failed (%s)", job["job_id"], type(e).__name__)
-        finally:
-            self._release()
 
     async def _investigate(self) -> dict:
         req, coverage_checkpoint = self.req, self.coverage_checkpoint
@@ -406,32 +471,32 @@ class _InvestigateJob:
             **({'owners': req.owners} if req.owners else {}),
             **({'coverage_checkpoint': coverage_checkpoint} if coverage_checkpoint is not None else {}))
 
-    async def _record_done(self):
-        srv, req, job, run_context = self.srv, self.req, self.job, self.run_context
-        job["result"].setdefault("run_id", run_context.run_id)
+    def _add_accounting(self, result: dict) -> None:
+        """Complete the engagement's result with the run's stored findings and their
+        accounting. Worker thread."""
+        srv, job, run_context = self.srv, self.job, self.run_context
+        result.setdefault("run_id", run_context.run_id)
         if self.declarations_source is not None:
-            job["result"].setdefault("declarations_source", self.declarations_source)
-        job["result"].setdefault("cache_namespace", run_context.cache_namespace)
-        job["result"].setdefault("request_count", run_context.budget.used)
-        job["result"]["arrival_dedupe"] = _arrival_dedupe.state(run_context)
+            result.setdefault("declarations_source", self.declarations_source)
+        result.setdefault("cache_namespace", run_context.cache_namespace)
+        result["arrival_dedupe"] = _arrival_dedupe.state(run_context)
         # Use the persisted, proof-resolved projection of this run and the
         # attempts it resumed. Raw model flags and repeated validator records
         # are not issue counts.
         from harness.assessment_health import headline_counts
         from harness.issues import count_units
         attempts = job["attempt_run_ids"]
-        rows = await asyncio.to_thread(srv._attempt_findings, req.base_url, attempts)
-        proven, accounting = await asyncio.to_thread(
-            srv._attempt_accounting, attempts, [*rows, *job["result"].get("findings", [])])
-        job["result"]["attempt_run_ids"] = list(attempts)
-        job["result"]["confirmed_issues"] = len(proven)
-        job["result"]["confirmed_issue_refs"] = proven
-        job['result']['issue_accounting'] = accounting
+        rows = srv._attempt_findings(self.req.base_url, attempts)
+        proven, accounting = srv._attempt_accounting(attempts, [*rows, *result.get("findings", [])])
+        result["attempt_run_ids"] = list(attempts)
+        result["confirmed_issues"] = len(proven)
+        result["confirmed_issue_refs"] = proven
+        result['issue_accounting'] = accounting
         # The per-case vulnerability groups and their root causes, each
         # beside its unit; the records' three counts in finding_summary.
-        job['result'].update(headline_counts(accounting))
-        job['result']['confirmed_issues_unit'] = 'proof_bound_cases'
-        job["result"]["finding_summary"] = {
+        result.update(headline_counts(accounting))
+        result['confirmed_issues_unit'] = 'proof_bound_cases'
+        result["finding_summary"] = {
             "records": len(rows), "proof_bound_confirmed_cases": len(proven),
             "unproven_records": sum(not (r.get("confirmed") and r.get("proof_status") == "resolved") for r in rows),
             "scoreboard_mapping": "not supplied", "issue_counts": accounting['counts'],
@@ -440,60 +505,36 @@ class _InvestigateJob:
         # run's own severities are untouched).
         from harness.severity_calibration import job_summary
         if (severity := job_summary(rows, srv.config)) is not None:
-            job["result"]["severity_calibration"] = severity
-        job["status"] = "done"
-        self.finish_manifest("done", result=job["result"])
+            result["severity_calibration"] = severity
 
-    def _record_cancelled(self):
-        srv, job, run_context = self.srv, self.job, self.run_context
-        job_id = job["job_id"]
-        job["status"] = "cancelled"
-        # The operator's cancel named its cause already; a task cancelled
-        # without one was stopped by the server going down.
-        from harness.run_context import CANCEL_SHUTDOWN
-        run_context.cancel.cancel(reason=CANCEL_SHUTDOWN)
+    def _cancelled_result(self) -> dict:
+        """The partial result of a cancelled job. Worker thread (_finish)."""
+        srv, run_context, job_id = self.srv, self.run_context, self.job["job_id"]
         # Persist evidence already produced by this run even if the chain
         # never returned its final result. Recovery never resumes execution.
-        attempts = job["attempt_run_ids"]
-        job['result'] = {'partial': True, 'run_id': run_context.run_id,
+        attempts = self.job["attempt_run_ids"]
+        result = {'partial': True, 'run_id': run_context.run_id,
                          'cancel_reason': run_context.cancel.reason,
                          'attempt_run_ids': list(attempts),
                          'request_count': run_context.budget.used,
-                         # Synchronous on purpose: an await here could be
-                         # cancelled again and lose the partial result. Terminal path.
                          'findings': srv._attempt_findings(self.req.base_url, attempts)}
         # r9's last attempt was cancelled and reported no count at all. The
         # accounting is best effort here: it must never hide the cancel.
         try:
             from harness.assessment_health import headline_counts
-            proven, accounting = srv._attempt_accounting(attempts, job['result']['findings'])
-            job['result'].update(
+            proven, accounting = srv._attempt_accounting(attempts, result['findings'])
+            result.update(
                 confirmed_issues=len(proven), confirmed_issue_refs=proven,
                 issue_accounting=accounting, confirmed_issues_unit='proof_bound_cases',
                 **headline_counts(accounting))
         except Exception as exc:  # boundary: error recorded on the result
-            job['result']['accounting_error'] = type(exc).__name__
+            result['accounting_error'] = type(exc).__name__
             log.warning("cancelled job %s: issue accounting failed (%s)", job_id, type(exc).__name__)
         # R11-4b: the same instrumentation block (phase_timings, sqlmap_targeting,
         # ...) and costs a finished job reports, from the engagement's recorder;
         # the phase the cancel interrupted is closed as interrupted. Best effort.
-        job['result'].update(_cancelled_instrumentation(run_context, job_id))
-        self.finish_manifest("cancelled", result=job['result'])
-
-    def _release(self):
-        job = self.job
-        job["finished_at"] = _time.time()
-        # The job just reached a terminal state -- release the
-        # Task and RunContext references (the run_context's "async with"
-        # in run() already closed its transport) so they're eligible for
-        # GC. The job dict itself, including its result/error/
-        # manifest_path, stays in _INVESTIGATE_JOBS for _JOB_MEMORY_SECONDS
-        # and in the job store for _JOB_RETENTION_SECONDS (or until the
-        # retained-terminal-job cap); see _evict_expired_jobs().
-        job["task"] = None
-        job["run_context"] = None
-        job['result_available'] = job.get('result') is not None
-        self.srv._save_job_status(job)
+        result.update(_cancelled_instrumentation(run_context, job_id))
+        return result
 
     def ensure_cancelled(self, task):
         # Cancellation before the coroutine's first step never enters its
@@ -502,11 +543,7 @@ class _InvestigateJob:
         if task.cancelled() and job['status'] in self.srv._RUNNING_STATUSES:
             from harness.run_context import CANCEL_SHUTDOWN
             self.run_context.cancel.cancel(reason=CANCEL_SHUTDOWN)
-            job.update(status='cancelled', finished_at=_time.time(), task=None, run_context=None)
-            try:
-                self.finish_manifest('cancelled')
-            finally:
-                self.srv._save_job_status(job)
+            job.update(self._store_terminal(self._ended('cancelled', None)))   # no result: small
 
 
 def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
@@ -560,12 +597,9 @@ def _add_job_reads_routes(srv: HarnessServer, router: APIRouter) -> None:
         """List investigation jobs for a host (newest-first status only)."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        srv._evict_expired_jobs()
-        durable = {j['job_id']: j for j in srv._job_store().list(host)}
-        durable.update({jid: j for jid, j in srv._INVESTIGATE_JOBS.items() if j['host'] == host})
-        jobs = list(durable.values())
-        jobs.sort(key=lambda j: j.get("started_at") or 0, reverse=True)
-        return {"host": host, "jobs": [srv._job_public(j) for j in jobs]}
+        srv._evict_memory_jobs()
+        stored = await asyncio.to_thread(srv._stored_job_summaries)
+        return {"host": host, "jobs": [srv._job_listed(j) for j in srv._listed_jobs(stored) if j["host"] == host]}
 
     @router.get("/engagement/{host}/investigate/{job_id}")
     async def engagement_investigate_status(host: str, job_id: str,
@@ -573,15 +607,21 @@ def _add_job_reads_routes(srv: HarnessServer, router: APIRouter) -> None:
         """Poll a job; the full investigate_engagement result is included once done."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        srv._evict_expired_jobs()
-        job = srv._INVESTIGATE_JOBS.get(job_id) or srv._job_store().get(job_id)
-        if not job or job["host"] != host:
+        srv._evict_memory_jobs()
+
+        def read():
+            srv._maintain_job_store()
+            found = srv._INVESTIGATE_JOBS.get(job_id) or srv._job_store().get(job_id)
+            return srv._job_public(found, include_result=True) if found and found["host"] == host else None
+        # In a worker: a finished job's result is redacted, hashed and checked for each reply.
+        job = await asyncio.to_thread(read)
+        if job is None:
             # An evicted/expired job_id lands here too (its dict was
             # dropped by _evict_expired_jobs), same as a job_id that never
             # existed -- see _evict_expired_jobs's docstring for why this is a
             # single documented 404 rather than a distinct "410 Gone".
             raise HTTPException(status_code=404, detail="unknown job")
-        return srv._job_public(job, include_result=True)
+        return job
 
     @router.get("/engagement/{host}/investigate/{job_id}/result")
     async def engagement_investigate_result(host: str, job_id: str,
@@ -627,7 +667,8 @@ def _add_cancel_routes(srv: HarnessServer, router: APIRouter) -> None:
         task = job.get("task")
         if task is None and job['status'] in srv._RUNNING_STATUSES:
             raise HTTPException(status_code=409, detail='job belongs to another live process; cancellation was not sent')
-        if task is not None and not task.done():
+        # A run that is storing its end is past cancelling: its stored row stays as written.
+        if task is not None and not task.done() and not job.get("finishing"):
             context = job.get("run_context")
             if context is not None:
                 from harness.run_context import CANCEL_OPERATOR
@@ -642,7 +683,7 @@ def _add_cancel_routes(srv: HarnessServer, router: APIRouter) -> None:
                 # Stop the job's tool process trees (and, on Linux, any process
                 # still carrying its run tag) without waiting on them here.
                 await asyncio.to_thread(tool_runner_tags.kill_run, context.run_id)
-        return srv._job_public(job)
+        return await asyncio.to_thread(srv._job_public, job)
 
 
 def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:

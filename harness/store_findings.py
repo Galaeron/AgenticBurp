@@ -443,7 +443,8 @@ def _host_finding_rows(host: str, engagement_id: str, captured_principal: str | 
                       f.oracle_verified, f.verification_state, f.oracle_capsule_id,
                       f.exchange_id, f.run_id, f.captured_principal_id,
                       p.validator, p.workflow_state_id, i.policy_fingerprint, es.evidence_source,
-                      p.observed_result, sv.original_severity, pa.assessment_json
+                      p.observed_result, sv.original_severity, pa.assessment_json,
+                      p.executed = 1 AND p.attack_artifact_id != ''
                FROM findings f
                LEFT JOIN finding_suppressions s ON s.fingerprint = f.fingerprint
                LEFT JOIN proof_records p ON p.proof_id = f.proof_id AND f.proof_id != ''
@@ -471,7 +472,7 @@ def _host_finding_record(row, engagement_id: str) -> dict:
      finding_id, case_id, proof_id, method, rv, ploc, pname, principal, suppressed,
      oracle_verified, vstate, capsule_id, exchange_id, run_id, captured_principal_id,
      validator, workflow_state_id, policy_fingerprint, evidence_source, observed_result,
-     original_severity, assessment_json) = row
+     original_severity, assessment_json, proof_live) = row
     impact = _impact_facts(assessment_json)
     return {
         "url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
@@ -510,6 +511,8 @@ def _host_finding_record(row, engagement_id: str) -> dict:
         # mechanism from the store alone. '' when unlinked or never fingerprinted.
         "validator": validator or "", "workflow_state_id": workflow_state_id or "",
         "policy_fingerprint": policy_fingerprint or "",
+        # Whether the linked proof names an attack exchange the harness executed.
+        "proof_live": bool(proof_live),
         # The linked proof's evidence source ("tool_reported"), only when it has one.
         **({"evidence_source": evidence_source} if evidence_source else {}),
         # What the linked proof observed (secret shapes masked), so issues.header_policy

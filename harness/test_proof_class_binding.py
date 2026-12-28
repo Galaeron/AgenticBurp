@@ -62,7 +62,7 @@ class AgentRouteTests(_CallerCase, unittest.TestCase):
         def handler(method, path, headers, body):
             if headers.get("authorization") == "Bearer alice-token":
                 return 200, {}, "Order 7 for alice, 12 Orchard Lane"
-            return 403, {}, "forbidden"
+            return (403, {}, "forbidden") if headers.get("authorization") else (401, {}, "login required")
         app = LoopbackApp(handler)
         app.__enter__()
         self.addCleanup(app.__exit__)

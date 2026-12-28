@@ -120,7 +120,7 @@
         (r.limit_changes || []).length ? ["Server limit changes while running (this run keeps its own)", UL.changesTable(r.limit_changes)] : null,
         ["Pending approvals", r.pending_approvals ?? 0], ["Stop reason", r.stop_reason ?? "—"],
         r.error ? ["Error", r.error] : null, ["Started", fmtTime(r.started_at)], ["Finished", fmtTime(r.finished_at)]]),
-      agentsTable(r.agents), h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
+      agentsTable(r.agents), supervisorTable(r.supervisor), h("h3", { text: "Leads by tier" }), leadsTable(r.leads_by_tier));
   }
   // Mode auto: the sub-agents, their task and what they reported (their own words, not findings).
   function agentsTable(agents) {
@@ -130,17 +130,48 @@
       h("tbody", {}, agents.map((a) => h("tr", {},
         [a.agent, a.started_by, a.status, a.task, a.report].map((v) => h("td", { text: String(v ?? "") })))))));
   }
+  // The supervisor's reviews of agents the harness measured as stuck, and what each agent did next.
+  function supervisorTable(s) {
+    if (!s || !Array.isArray(s.reviews)) return null;
+    const advice = (v) => [v.why, v.error].concat((v.suggestions || []).map((x, i) =>
+      (i + 1) + ". " + x.approach + " Probe: " + x.probe + " What would tell: " + x.tells)).filter(Boolean).join("\n");
+    const next = (n) => !n ? "—" : n.ended !== undefined ? "none: " + n.ended
+      : n.tool + " " + n.args + (n.refused ? " → " + n.refused : "");
+    return h("div", {}, h("h3", { text: "Supervisor reviews (" + s.reviews.length + " of at most " + s.max_reviews + ")" }),
+      h("p", { class: "note", text: "Model " + s.model + "; " + s.turns + " turns and " + s.tokens
+        + " tokens of this run's budgets. Advice only: it proves nothing and changes no rule or budget." }),
+      s.reviews.length ? h("table", {},
+        h("thead", {}, h("tr", {}, ["Agent", "At turn", "Reason", "Answer", "Advice", "Next step"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, s.reviews.map((v) => h("tr", {},
+          [v.agent, v.turn, v.reason, v.decision, advice(v), next(v.next_step)].map((x) => h("td", { text: String(x ?? "") })))))) : null);
+  }
   // A lead proof's replay asks once before it sends writes (agent PROOF_AGENT, with the lead,
   // the first write's method and URL, and how many writing sends it may make); every other
   // request is the agent's own tool call.
   const PROOF_AGENT = "harness:proof";
   const isProof = (p) => p.agent === PROOF_AGENT;
   const PROOF_KEYS = new Set(["lead_id", "method", "url", "sends"]);
+  // `detail` is the server's own text of everything a yes lets out (methods, addresses with
+  // query, headers, bodies or the whole command; credentials masked, and named). The fields it
+  // repeats are not shown twice.
+  const IN_DETAIL = new Set(["detail", "requests", "requests_total", "headers", "body", "body_length", "body_omitted",
+    "command", "masked", "sent_as", "identity", "method", "url"]);
+  const rest = (p) => fields(p).filter(([k]) => !(p.detail && IN_DETAIL.has(k)));
+  const cutShort = (p) => (p.requests || []).some((r) => r.body_omitted) || p.requests_total > (p.requests || []).length;
+  function detailView(p) {
+    if (!p.detail) return null;
+    const text = h("pre", { class: "report", text: p.detail }), note = h("div");
+    const whole = cutShort(p) ? h("button", { class: "btn", type: "button", text: "Show it whole", onclick: async () => {
+      try { text.textContent = (await api("GET", path(U.runId, "approvals", p.request_id))).detail; whole.remove(); }
+      catch (e) { note.replaceChildren(h("div", { class: "alert bad", text: refusal(e) })); }
+    } }) : null;
+    return h("div", {}, h("p", { class: "note", text: "What Approve lets out:" }), text, whole, note);
+  }
   function requestView(p) {
-    if (!isProof(p)) return h("div", {}, h("div", { class: "row" }, badge("Agent tool call", "")), kv(fields(p)));
+    if (!isProof(p)) return h("div", {}, h("div", { class: "row" }, badge("Agent tool call", "")), kv(rest(p)), detailView(p));
     return h("div", {}, h("div", { class: "row" }, badge("Harness proof replay", "unsafe")),
       kv([["Lead", p.lead_id], ["Method", p.method], ["URL", p.url], ["Writing sends (at most)", p.sends],
-        ...fields(p).filter(([k]) => !PROOF_KEYS.has(k))]),
+        ...rest(p).filter(([k]) => !PROOF_KEYS.has(k))]), detailView(p),
       h("p", { class: "note", text: "The harness replays this lead to prove it; approving lets the replay send these "
         + "writes to the target. Denied or unanswered, nothing is replayed and the lead stays a lead." }));
   }

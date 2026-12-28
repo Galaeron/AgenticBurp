@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 # Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness import run_context as _run_context_mod
-from harness import global_throttle, identity_headers, run_queue, scope_discovery, store
+from harness import global_throttle, identity_headers, review_outcome, run_queue, scope_discovery, store
 from harness.models import HttpExchange
 from harness.orchestrator_chain_coverage import ChainCoverageMixin
 from harness.orchestrator_chain_discovery import ChainDiscoveryMixin
@@ -43,6 +43,12 @@ from harness.run_context import transport_for
 
 if TYPE_CHECKING:  # names used only in annotations
     from harness.objective_profiles import ObjectiveTask
+
+
+def _target_review(target: dict) -> dict:
+    """The review block of one funded target; one that was not fetched or analyzed got none."""
+    return target.get("review") or review_outcome.of_analysis(
+        0, [], not_analyzed=f"not fetched or analyzed: {target.get('error')}")
 
 
 class ChainMixin(
@@ -153,6 +159,7 @@ class ChainMixin(
         p = urlsplit(base_url)
         origin = f"{p.scheme}://{p.netloc}"
         rounds: list[dict] = []
+        reviews: list[dict] = []
         seen_urls: set[str] = set()   # don't re-fetch the same target across rounds
 
         async with (owned if owned is not None else contextlib.nullcontext(enclosing)) as parent_run, _driver_scope(parent_run, driver_ceiling) as run:
@@ -173,6 +180,7 @@ class ChainMixin(
                 analyzed = await self._driver_execute_targets(run, _tt, funded, origin, seen_urls)
                 # SUMMARIZE this round (the condensed feedback the next plan reacts to).
                 rounds.append(self._summarize_round(rnd, host, analyzed))
+                reviews.extend(_target_review(a) for a in analyzed)
                 if not analyzed:  # nothing new was funded/runnable -> converged
                     break
             remaining = run.budget.remaining
@@ -185,6 +193,7 @@ class ChainMixin(
 
         after = await self.plan_engagement(host, max_targets=max_targets, base_url=base_url)
         return {"host": host, "executed": True, "rounds": rounds, "run": run_info,
+                "model_review": review_outcome.summary(reviews),
                 "targets_after": after["targets"], "guidance": after["guidance"],
                 "summary": (await self._engagement_summary(host))}
 
@@ -234,7 +243,7 @@ class ChainMixin(
                 result = await self.analyze(exchange, retain_observation=False,
                                             run_context=run)
                 n = len([f for r in result.agent_reports for f in r.findings])
-                analyzed.append({"url": url, "findings": n})
+                analyzed.append({"url": url, "findings": n, "review": review_outcome.of_response(result)})
             except Exception as e:  # boundary: error outcome recorded
                 analyzed.append({"url": url, "error": e.__class__.__name__})
         return analyzed

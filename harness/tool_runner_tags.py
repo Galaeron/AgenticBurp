@@ -69,6 +69,21 @@ def unregister(tag: str, tree: object) -> None:
                 del _LIVE[tag]
 
 
+_UNSTOPPED: dict[str, list[str]] = {}     # run tag -> tools that could not be proved stopped
+
+
+def note_unstopped(what: str) -> None:
+    """Keep that a tool of the current run may still be running."""
+    with _LIVE_LOCK:
+        _UNSTOPPED.setdefault(current_run_tag(), []).append(what[:300])
+
+
+def unstopped(tag: str) -> list[str]:
+    """What could not be proved stopped under run tag `tag`."""
+    with _LIVE_LOCK:
+        return list(_UNSTOPPED.get(tag, ()))
+
+
 def live_trees(tag: str | None = None) -> int:
     """Tool trees running now (under `tag`, or under any tag)."""
     with _LIVE_LOCK:

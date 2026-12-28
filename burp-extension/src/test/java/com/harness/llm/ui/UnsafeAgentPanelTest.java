@@ -381,6 +381,26 @@ public final class UnsafeAgentPanelTest {
     }
 
     @Test
+    @DisplayName("approvals: what a yes lets out is shown to its end, and can be read whole")
+    void approvalShowsWhatLeaves() {
+        runServed();
+        String body = "x".repeat(6000) + "END";
+        replies.put("GET " + RUN + "/approvals", "{\"run_id\": \"r1\", \"pending\": [{\"request_id\": 12,"
+                + " \"agent\": \"agent\", \"tool\": \"http_send\", \"summary\": \"http_send POST /a?to=all\","
+                + " \"detail\": \"POST http://shop.test/a?to=all\\n  body: " + body + "\\u202e\"}]}");
+        replies.put("GET " + RUN + "/approvals/12", "{\"request_id\": 12, \"agent\": \"agent\","
+                + " \"tool\": \"http_send\", \"summary\": \"s\", \"detail\": \"the whole of it\"}");
+        panel.addCaptured(List.of(exchange("http://shop.test/a")));
+        panel.startClicked();
+        panel.pollNow();
+        assertTrue(panel.selectApproval(12));
+        assertTrue(panel.requestText().contains("POST http://shop.test/a?to=all\n  body: xxx"), panel.requestText());
+        assertTrue(panel.requestText().endsWith("END"), "the end of a long body is shown, without format characters");
+        panel.wholeClicked();
+        assertTrue(panel.requestText().contains("the whole of it"), panel.requestText());
+    }
+
+    @Test
     @DisplayName("approvals: a proof replay with missing fields still shows and can be denied")
     void proofApprovalWithMissingFields() {
         runServed();
@@ -513,6 +533,28 @@ public final class UnsafeAgentPanelTest {
         String only = UnsafeAgentPanel.render(v);
         assertTrue(only.contains("Confirmed: 0\n"), only);
         assertTrue(only.contains("below confirmed"), only);
+    }
+
+    @Test
+    @DisplayName("supervisor: each review shows its reason, advice and the agent's next step; nothing while it is off")
+    void supervisorReviewsRender() {
+        String off = view("running", "");
+        assertFalse(UnsafeAgentPanel.render(new com.google.gson.Gson().fromJson(off, RunView.class)).contains("Supervisor"));
+        RunView v = new com.google.gson.Gson().fromJson("{\"run_id\":\"r\",\"supervisor\":{}}", RunView.class);
+        assertFalse(UnsafeAgentPanel.render(v).contains("Supervisor"));
+        v = new com.google.gson.Gson().fromJson("{\"run_id\":\"r\",\"supervisor\":{\"model\":\"m\",\"max_reviews\":3,"
+                + "\"turns\":2,\"tokens\":70,\"reviews\":[{\"agent\":\"one\",\"turn\":9,\"reason\":\"6 steps brought nothing new\","
+                + "\"decision\":\"change\",\"why\":\"same path\",\"error\":\"\",\"suggestions\":[{\"approach\":\"leave /item\","
+                + "\"probe\":\"crawl\\u0007 /admin\",\"tells\":\"a page\"}],\"next_step\":{\"tool\":\"crawl\",\"args\":\"{}\","
+                + "\"refused\":\"no\"}},{\"agent\":\"agent\",\"turn\":20,\"reason\":\"again\",\"decision\":\"failed\","
+                + "\"error\":\"the call failed\",\"suggestions\":[],\"next_step\":{\"ended\":\"cancelled\"}}]}}", RunView.class);
+        String text = UnsafeAgentPanel.render(v);
+        for (String part : List.of("2 of at most 3 reviews, model m, 2 turns and 70 tokens",
+                "one at turn 9: 6 steps brought nothing new -> change - same path", "probe: crawl",
+                "tells: a page", "next: crawl {} -> no", "-> failed - the call failed", "next: none, cancelled")) {
+            assertTrue(text.contains(part), part + " in " + text);
+        }
+        assertFalse(text.contains("\u0007"), "control characters are dropped");
     }
 
     @Test

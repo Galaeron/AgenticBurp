@@ -311,6 +311,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
         self.model_output_capped_retry_count = 0
         self.model_output_capped_recovered_count = 0
         self._context_windows: dict[str, int] = {}
+        self.model_cloud_redacted_by_kind: dict[str, int] = {}
         self._context_probed_at: dict[str, float] = {}
         self._max_prompt_tokens: dict[str, int] = {}
         self._context_warned: set[tuple[str, str]] = set()
@@ -494,8 +495,11 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
         """The prompt pair with cookies, tokens and the run's session secrets
         replaced (cloud_redaction); counted for the run's metrics."""
         from harness import cloud_redaction
-        system_prompt, user_prompt, counts = cloud_redaction.redact_pair(system_prompt, user_prompt)
+        system_prompt, user_prompt, counts = cloud_redaction.redact_pair(
+            system_prompt, user_prompt, unlabelled=self.access.mask_unlabelled)
         self.model_cloud_call_count += 1
+        for kind, count in counts.items():
+            self.model_cloud_redacted_by_kind[kind] = self.model_cloud_redacted_by_kind.get(kind, 0) + count
         self.model_cloud_redacted_count += sum(counts.values())
         return system_prompt, user_prompt
 

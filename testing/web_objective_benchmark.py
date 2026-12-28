@@ -17,9 +17,16 @@ import argparse
 import json
 import math
 import re
+import sys
 from collections import Counter
 from pathlib import Path, PureWindowsPath
 from typing import Any
+
+_TESTING_DIR = str(Path(__file__).resolve().parent)
+if _TESTING_DIR not in sys.path:
+    sys.path.insert(0, _TESTING_DIR)
+
+from class_table import label_class, prediction_key  # noqa: E402
 
 
 SCHEMA_VERSION = "1.0.0"
@@ -86,14 +93,24 @@ def _findings(record: dict[str, Any]) -> list[Any]:
 
 
 def _is_confirmed(finding: Any) -> bool:
-    return isinstance(finding, dict) and finding.get("verification_state") in {
-        "verified", "confirmed"}
+    """The harness writes a confirmation as ``confirmed: true`` on the finding
+    (models.Finding); ``verification_state`` is its stricter, separate axis and stays
+    "candidate" on a finding a check confirmed without an oracle capsule."""
+    return isinstance(finding, dict) and (
+        finding.get("confirmed") is True
+        or finding.get("verification_state") in {"verified", "confirmed"})
+
+
+def _names_class(finding: dict[str, Any], expected_class: str) -> bool:
+    """Whether the finding's class is the expected one, both read by the product's table."""
+    raw = finding.get("vulnerability_class")
+    return raw == expected_class or prediction_key(raw) == label_class(expected_class)
 
 
 def _case_confirmed(record: dict[str, Any], expected_class: str) -> bool:
     """A confirmation is class-bound; unrelated confirmed noise is not a TP."""
     return any(
-        _is_confirmed(f) and f.get("vulnerability_class") == expected_class
+        _is_confirmed(f) and _names_class(f, expected_class)
         for f in _findings(record)
     )
 
@@ -102,7 +119,7 @@ def _wrong_class_confirmed(record: dict[str, Any], expected_class: str) -> bool:
     """True when any confirmed finding is of a class other than the expected one,
     including alongside a correct confirmation in the same record."""
     return any(
-        _is_confirmed(f) and f.get("vulnerability_class") != expected_class
+        _is_confirmed(f) and not _names_class(f, expected_class)
         for f in _findings(record)
     )
 

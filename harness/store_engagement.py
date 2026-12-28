@@ -238,9 +238,11 @@ def mark_chain_detected(url: str, signature: str, *, engagement_id: str = "") ->
 #   supported       - positive evidence exists, but nothing independently confirmed it
 #                     (a validation_runs row of status "supported", or "observed": an
 #                     evidence-only capability's result, which can never confirm)
-#   blocked         - the only validation attempt errored out (tool missing, timeout, etc.)
-#   tested_clean    - independently tested and no evidence found
-#   not_tested      - a specialist flagged this category but no validation was ever run
+#   blocked         - every validation attempt errored out (tool missing, timeout, etc.)
+#   tested_clean    - every planned test ran, confirmed nothing, and its control held
+#   partly_tested   - something was tested, but not everything planned was shown clean; the
+#                     entry's `tested` and `not_tested` lists name both sides
+#   not_tested      - flagged by a specialist, but no validation ran or none reached a result
 #   not_dispatched  - no exchange on this host ever triggered this specialist at all
 #   not_applicable  - analyst override; see set_coverage_override
 
@@ -287,6 +289,8 @@ def coverage_report(host: str) -> list[dict]:
     carrying a status and (where applicable) a pointer to the specific
     evidence row that produced it -- so the status is auditable, not just
     asserted."""
+    from harness.coverage_status import RunRow, summarize
+    from harness.security import redact_secrets_in_url
     conn = store_schema._connect()
     try:
         overrides = dict(
@@ -299,19 +303,24 @@ def coverage_report(host: str) -> list[dict]:
             conn.execute("SELECT DISTINCT agent FROM findings WHERE host = ?", (host,))
         }
         rows = conn.execute(
-            """SELECT tp.category, tp.plan_id, vr.status, vr.confirmed, vr.summary, vr.id
+            """SELECT tp.category, tp.plan_id, tp.url, tp.capability, vr.id, vr.status, vr.confirmed,
+                      vr.summary, l.legs_json, n.note
                FROM test_plans tp
                LEFT JOIN validation_runs vr ON vr.plan_id = tp.plan_id
+               LEFT JOIN validation_run_legs l ON l.run_id = vr.id
+               LEFT JOIN plan_dispatch_notes n ON n.plan_id = tp.plan_id
                WHERE tp.host = ? AND tp.category != ''
-               ORDER BY vr.created_at DESC""",
+               ORDER BY vr.created_at DESC, vr.id DESC, tp.created_at DESC""",
             (host,),
         ).fetchall()
     finally:
         conn.close()
 
-    by_category: dict[str, list[tuple]] = {}
-    for category, plan_id, status, confirmed, summary, run_id in rows:
-        by_category.setdefault(category, []).append((plan_id, status, confirmed, summary, run_id))
+    by_category: dict[str, list[RunRow]] = {}
+    for category, plan_id, url, capability, run_id, status, confirmed, summary, tested, note in rows:
+        by_category.setdefault(category, []).append(
+            RunRow(plan_id, redact_secrets_in_url(url or ""), capability or "", run_id, status or "",
+                   bool(confirmed), summary or "", tested or "", note or ""))
 
     report = []
     for category in CANONICAL_CATEGORIES:
@@ -321,23 +330,16 @@ def coverage_report(host: str) -> list[dict]:
             continue
 
         runs = by_category.get(category, [])
-        confirmed_run = next((r for r in runs if r[2]), None)
-        supported_run = next((r for r in runs if r[1] in ("supported", "observed")), None)
-        error_run = next((r for r in runs if r[1] == "error"), None)
-        clean_run = next((r for r in runs if r[1] in ("rejected", "not_confirmed")), None)
+        positive = (next((r for r in runs if r.confirmed), None)
+                    or next((r for r in runs if r.status in ("supported", "observed")), None))
+        cell = None if positive else summarize(runs)
 
-        if confirmed_run:
-            report.append({"category": category, "status": "confirmed", "evidence":
-                            {"plan_id": confirmed_run[0], "validation_run_id": confirmed_run[4], "summary": confirmed_run[3]}})
-        elif supported_run:
-            report.append({"category": category, "status": "supported", "evidence":
-                            {"plan_id": supported_run[0], "validation_run_id": supported_run[4], "summary": supported_run[3]}})
-        elif error_run:
-            report.append({"category": category, "status": "blocked", "reason": error_run[3], "evidence":
-                            {"plan_id": error_run[0], "validation_run_id": error_run[4]}})
-        elif clean_run:
-            report.append({"category": category, "status": "tested_clean", "evidence":
-                            {"plan_id": clean_run[0], "validation_run_id": clean_run[4], "summary": clean_run[3]}})
+        if positive:
+            report.append({"category": category, "status": "confirmed" if positive.confirmed else "supported",
+                           "evidence": {"plan_id": positive.plan_id, "validation_run_id": positive.run_id,
+                                        "summary": positive.summary}})
+        elif cell:
+            report.append({"category": category, **cell})
         elif category in dispatched:
             note = ("no active validation capability exists for this category yet"
                     if category in _NO_ACTIVE_VALIDATOR else

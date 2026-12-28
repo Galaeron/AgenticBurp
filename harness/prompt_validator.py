@@ -41,8 +41,8 @@ class ValidationConfig:
     # system prompts outright (http_request_smuggling at 306 lines,
     # recon at 221) purely for being verbosely formatted, developer-
     # authored, code-reviewed prose -- not for any actual malformation.
-    # System prompts get a generous ceiling (500 -- comfortable headroom
-    # above the current real maximum of 306, so a normal future edit to
+    # System prompts get a generous ceiling (first 500 -- comfortable headroom
+    # above the single-agent maximum of 306 -- so a normal future edit to
     # an agent's specialty_prompt doesn't immediately retrip this);
     # excess line count for TRUSTED, reviewed content is a "something
     # is probably a bug" signal at a much higher threshold than for user
@@ -53,7 +53,10 @@ class ValidationConfig:
     # failure and changing it without the same live-verification this
     # fix had would be exactly the kind of unverified guess this
     # project's own standards call out.
-    max_system_prompt_lines: int = 500
+    # A family call composes its members' prompts into one (agent_families): the longest,
+    # server_side with all six members, is about 700 lines. test_family_prompt_limits runs
+    # every family at full size through these limits.
+    max_system_prompt_lines: int = 1000
     max_user_prompt_lines: int = 200
     
     # Token limits (approximate, based on characters)

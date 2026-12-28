@@ -28,6 +28,7 @@ from strict_score import (  # noqa: E402
     baseline_all_classes,
     baseline_always_alert,
     baseline_silent,
+    LABEL_CLASSES,
     classify_exact,
     passes_precision_gate,
     passes_recall_gate,
@@ -75,14 +76,13 @@ class ClassifierTest(unittest.TestCase):
 
     def test_every_exact_class_alias_classifies_to_itself(self):
         # Sanity/regression property the baselines below rely on: predicting
-        # the literal alias string round-trips through the classifier.
-        for c in EXACT_CLASSES:
+        # the literal class name round-trips through the classifier.
+        self.assertEqual(len(LABEL_CLASSES), len(EXACT_CLASSES))
+        for c in LABEL_CLASSES:
             self.assertEqual(classify_exact(c), c, f"{c!r} did not classify to itself")
 
     def test_csrf_is_not_shadowed_by_ssrf(self):
-        # score.py's SSRF keyword list includes the bare substring "request
-        # forgery", so "cross-site request forgery" could be counted as SSRF.
-        # Must map to csrf here.
+        # Both names hold "request forgery".
         self.assertEqual(classify_exact("cross-site request forgery"), "csrf")
         self.assertEqual(classify_exact("Cross Site Request Forgery"), "csrf")
         self.assertEqual(classify_exact("CSRF"), "csrf")
@@ -99,6 +99,47 @@ class ClassifierTest(unittest.TestCase):
     def test_unrecognised_string_classifies_to_none(self):
         self.assertIsNone(classify_exact("totally unrelated free text"))
         self.assertIsNone(classify_exact(""))
+
+
+class EveryFalseFindingCountsTest(unittest.TestCase):
+    """Findings of a class the labels or the product do not know are findings."""
+
+    def setUp(self):
+        self.manifest = _manifest([_record("P", expected=["sqli"])]
+                                  + [_record(f"N{i}", status="negative") for i in range(8)])
+
+    def exact(self, predictions):
+        return score(self.manifest, {"P": ["SQL Injection"], **predictions})["exact_class"]
+
+    def test_96_invented_findings_on_clean_pages_lower_precision(self):
+        clean = self.exact({})
+        self.assertEqual((clean["overall"]["precision"], clean["n_unmapped"]), (1.0, 0))
+        noisy = self.exact({f"N{i}": [f"Invented Weakness {i}-{j}" for j in range(12)] for i in range(8)})
+        self.assertEqual(noisy["overall"]["fp"], 96)
+        self.assertEqual(noisy["n_unmapped"], 96)
+        self.assertEqual(noisy["overall"]["precision"], round(1 / 97, 3))
+        self.assertEqual(noisy["overall"]["recall"], 1.0)
+        row = next(r for r in noisy["per_class"] if r["class"] == "unmapped")
+        self.assertEqual((row["fp"], row["support"]), (96, 0))
+
+    def test_a_product_class_outside_the_label_names_is_false_on_a_negative(self):
+        report = self.exact({"N0": ["CORS misconfiguration"], "N1": ["xxe"]})
+        self.assertEqual((report["overall"]["fp"], report["n_unmapped"]), (2, 0))
+        self.assertEqual({r["class"] for r in report["per_class"] if r["fp"]}, {"cors", "xxe"})
+
+    def test_on_a_positive_page_the_labels_cannot_judge_it(self):
+        report = self.exact({"P": ["SQL Injection", "cors", "Invented Weakness", "xss"]})
+        self.assertEqual(report["overall"]["fp"], 1)   # xss: the labels could have named it
+        self.assertEqual((report["n_unjudged_on_positives"], report["n_unmapped"]), (2, 1))
+
+    def test_an_xss_finding_does_not_satisfy_an_sqli_label(self):
+        report = self.exact({"P": ["Reflected XSS"]})
+        self.assertEqual((report["overall"]["tp"], report["overall"]["fn"]), (0, 1))
+
+    def test_a_supported_unmapped_claim_on_a_negative_counts_against_the_evidence_figure(self):
+        report = score(self.manifest, {"P": ["sqli"], "N0": ["Invented Weakness"]},
+                       evidence_grade_hook=lambda *a: "supported")["evidence_supported"]
+        self.assertEqual((report["overall"]["tp"], report["overall"]["fp"]), (1, 1))
 
 
 class WrongClassIsNotATPTest(unittest.TestCase):

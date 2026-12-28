@@ -76,8 +76,8 @@ class _ReadOnlyGate:
 
 
 class _AgentBudget:
-    """The run's request budget for a browser: each request also takes a send of the
-    agents' budget, and none goes out once that is spent."""
+    """The run's request budget for a browser. The browser router asks the run's admission
+    step about each request, which takes a send of the agents' budget."""
 
     def __init__(self, ex: "Executor"):
         self.sends, self.run = ex.budgets, ex.run_context.budget
@@ -89,10 +89,7 @@ class _AgentBudget:
         return max(0, left if run_left is None else min(left, run_left))
 
     def reserve(self, n: int = 1, label: str = "") -> bool:
-        if self.remaining < n or not self.run.reserve(n, label="unsafe_agent.browse"):
-            return False
-        self.sends.sends += n
-        return True
+        return self.run.reserve(n, label="unsafe_agent.browse")
 
 
 class _RecordingRun:
@@ -130,7 +127,7 @@ class _RecordingRun:
         if why:
             self.not_read[urlsplit(request.url).path or "/"] = why
             return ExecutionOutcome(outcome="out_of_scope", final_url=request.url)
-        if self.ex.budgets.take_send():
+        if self.ex.budgets.sends_spent():
             return ExecutionOutcome(outcome="budget_exhausted", final_url=request.url)
         outcome = await self.ex.run_context.executor().execute(
             request, capability="unsafe_agent.crawl", session_ref=session_ref, max_redirects=0)

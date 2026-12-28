@@ -45,7 +45,7 @@ from . import effects as fx
 from harness.client_routes import fragment_route
 from harness.route_templates import PAGE, ROUTE, SEGMENT
 from . import route_candidates
-from .injection_targets import NAMED_PARAMETER_UNTESTED, tested_inputs
+from .injection_targets import NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE, coverage_note, tested_inputs
 from .route_candidates import Candidate
 
 log = logging.getLogger("harness.browser_xss_validator")
@@ -198,24 +198,31 @@ class BrowserXssValidator(Validator):
 
     def _candidates(self, exchange: HttpExchange, a: int, b: int, only: str | None,
                     location: str, run_context,
-                    routes=route_candidates.UNRESOLVED) -> list[Candidate]:
-        """Every URL this validation loads, bounded by max_visits.
+                    routes=route_candidates.UNRESOLVED, named: str = "") -> tuple[list[Candidate], int]:
+        """(the URLs to load, how many more there were): every URL this validation loads, bounded by max_visits.
 
         A per-parameter dispatch tests its one input: a query parameter as before,
         or a client-side route input (`route`: a parameter in the URL's fragment
         route; `page`: a parameter of the page's own query, loaded as the HTML
-        document). Otherwise the query candidates are kept and taken in turn with
+        document). Otherwise the query parameter the finding names (`named`) comes first with
+        all its payloads, then the other query parameters are taken in turn with
         the parameters of the URL's own fragment route and of each page route a
         crawled view showed issuing this request (client_routes.py)."""
         if only is not None and location == route_candidates.QUERY:
-            return self._query_candidates(exchange, a, b, only)[: self.max_visits]
+            return self._query_candidates(exchange, a, b, only)[: self.max_visits], 0
         dom = route_candidates.dom_payloads(a, b)
         if only is not None:
-            return route_candidates.per_parameter(exchange.url, location, only, dom)[: self.max_visits]
-        groups = [self._query_candidates(exchange, a, b)]
+            return route_candidates.per_parameter(exchange.url, location, only, dom)[: self.max_visits], 0
+        by_name: dict[str, list[Candidate]] = {}
+        for c in self._query_candidates(exchange, a, b):
+            by_name.setdefault(c.parameter, []).append(c)
+        first = by_name.pop(named, [])
+        groups = list(by_name.values())
         groups += route_candidates.own_route(exchange.url, dom)
         groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
-        return route_candidates.interleave(groups, self.max_visits)
+        every = route_candidates.interleave(groups, len(first) + sum(map(len, groups)))
+        every = first + [c for c in every if c.url not in {f.url for f in first}]
+        return every[: self.max_visits], max(len(every) - self.max_visits, 0)
 
     @staticmethod
     def _executed(c: Candidate, obs, how: str, expected: str, a: int, b: int) -> tuple[str, str]:
@@ -297,7 +304,12 @@ class BrowserXssValidator(Validator):
         rc = self.run_context
         # The stored route map is read off the event loop, here.
         routes = await route_candidates.resolve_routes(exchange, rc)
-        candidates = self._candidates(exchange, a, b, only, location, rc, routes)
+        named, coverage = self._named_query(finding, exchange)
+        candidates, left = self._candidates(exchange, a, b, only, location, rc, routes, named)
+        if only is not None:
+            coverage = ""
+        elif left and not coverage and not named:
+            coverage = PARTIAL_COVERAGE
         if not candidates:
             return ValidationResult(
                 validator=self.name, status="skipped", finding_class="xss",
@@ -311,7 +323,24 @@ class BrowserXssValidator(Validator):
             confirmed = await self._xss_visit(sweep, c)
             if confirmed is not None:
                 return confirmed
-        return self._xss_unconfirmed(sweep, candidates)
+        result = self._xss_unconfirmed(sweep, candidates)
+        if coverage and not result.control_outcome:
+            result.control_outcome = coverage
+            result.evidence += coverage_note(coverage, finding)
+        return result
+
+    @staticmethod
+    def _named_query(finding: Finding, exchange: HttpExchange) -> tuple[str, str]:
+        """(the query parameter the finding names, or ""; the coverage marker when it names an
+        input that no candidate here can carry)."""
+        name = (getattr(finding, "parameter_name", "") or "").strip()
+        location = (getattr(finding, "parameter_location", "") or "").strip().lower()
+        if not name or location in (ROUTE, SEGMENT, PAGE):
+            return "", ""
+        present = {k for k, _v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True)}
+        if location in ("", "query", "url") and name in present:
+            return name, ""
+        return "", NAMED_PARAMETER_UNTESTED
 
     def _xss_unreachable(self, finding: Finding, exchange: HttpExchange, only: str,
                          location: str) -> ValidationResult | None:

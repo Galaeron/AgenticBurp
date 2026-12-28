@@ -15,11 +15,12 @@ if TYPE_CHECKING:  # names used only in annotations
 
 def sample(url="https://example.com/api/x", vulnerability_class="sqli", severity="critical",
            confidence=0.9, summary="s", evidence="e", suggested_test="t",
-           owasp_category=None, basis="derived", confirmed=False, agent="sqli_agent"):
+           owasp_category=None, basis="derived", confirmed=False, agent="sqli_agent",
+           **proof):
     return {"url": url, "vulnerability_class": vulnerability_class, "severity": severity,
             "confidence": confidence, "summary": summary, "evidence": evidence,
             "suggested_test": suggested_test, "owasp_category": owasp_category,
-            "basis": basis, "confirmed": confirmed, "agent": agent}
+            "basis": basis, "confirmed": confirmed, "agent": agent, **proof}
 
 
 class TestConfidenceAndBasisLabels(unittest.TestCase):
@@ -113,8 +114,8 @@ class TestReportStructure(unittest.TestCase):
         # confirmed exploit (SQLi) -- not bundled into one undifferentiated
         # "confirmed" pile.
         findings = [
-            sample(vulnerability_class="sqli", confirmed=True),
-            sample(vulnerability_class="cors", confirmed=True),
+            sample(vulnerability_class="sqli", confirmed=True, validator="inband_injection", proof_live=True),
+            sample(vulnerability_class="cors", confirmed=True, validator="cors_validator", proof_live=True),
         ]
         report = generate_markdown_report("example.com", findings)
         self.assertIn("## Confirmed Findings", report)
@@ -133,7 +134,7 @@ class TestReportStructure(unittest.TestCase):
         # Purely additive: a report with no observation-class confirmations
         # renders exactly as before -- no empty "Confirmed Observations"
         # section, no subheadings clutter.
-        findings = [sample(vulnerability_class="sqli", confirmed=True)]
+        findings = [sample(vulnerability_class="sqli", confirmed=True, proof_live=True)]
         report = generate_markdown_report("example.com", findings)
         self.assertNotIn("### Confirmed Exploits", report)
         self.assertNotIn("### Confirmed Observations", report)

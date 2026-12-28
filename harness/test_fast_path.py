@@ -423,9 +423,34 @@ class TestClosedDispatchCoverageGaps(unittest.TestCase):
         agents = select_agents_by_request_headers({"Content-Type": "multipart/form-data; boundary=----X"})
         self.assertIn("file_upload", agents)
 
-    def test_xml_content_type_selects_xxe(self):
-        agents = select_agents_by_request_headers({"Content-Type": "application/xml"})
-        self.assertIn("xxe", agents)
+    def test_xml_body_or_xml_response_selects_xxe(self):
+        for sent in (dict(request_headers={"content-type": "application/soap+xml; charset=utf-8"}, request_body="<a/>"),
+                     dict(request_headers={"Content-Type": "text/plain"}, request_body="<?xml version='1.0'?><a/>"),
+                     dict(response_headers={"Content-Type": "application/xml"})):
+            with self.subTest(sent=sent):
+                agents, _ = select_fast_path_agents(HttpExchange(
+                    url="https://example.com/x", method="POST", **sent), {"xxe", "xss", "cors"})
+                self.assertIn("xxe", agents or [])
+
+    BROWSER = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+               "Origin": "https://example.com", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate"}
+
+    def _browser_exchange(self, **response_headers):
+        return HttpExchange(url="https://example.com/x", method="GET", request_headers=self.BROWSER,
+                            response_headers={"Vary": "Origin", "Content-Type": "application/xhtml+xml",
+                                              **response_headers})
+
+    def test_headers_every_browser_sends_leave_routing_to_the_coordinator(self):
+        agents, reason = select_fast_path_agents(self._browser_exchange(), {"xxe", "xss", "cors"})
+        self.assertEqual((agents, reason), (None, ""))
+        preflight = HttpExchange(url="https://example.com/x", method="GET",
+                                 request_headers={"Access-Control-Request-Method": "PUT", "Content-Type": "text/xml"})
+        self.assertIsNone(select_fast_path_agents(preflight, {"xxe", "xss", "cors"})[0])
+
+    def test_a_response_that_allows_an_origin_selects_cors(self):
+        for value in ("*", "null", "https://example.com"):
+            exchange = self._browser_exchange(**{"access-control-allow-origin": value})
+            self.assertEqual(select_fast_path_agents(exchange, {"xxe", "xss", "cors"})[0], ["cors"])
 
     def test_command_param_name_selects_command_injection(self):
         agents = select_agents_by_query_params("cmd=ls")

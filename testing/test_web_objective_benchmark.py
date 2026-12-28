@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import copy
 import json
+import sqlite3
 import unittest
 from pathlib import Path
 
+from harness import store
+from harness.testing_fixtures.clean_twin_run import run_twin
 from testing.web_objective_benchmark import (
     BenchmarkContractError, score, validate_manifest,
 )
@@ -69,6 +72,44 @@ class ManifestTests(unittest.TestCase):
         manifest["cases"][1]["expected_vulnerable"] = True
         with self.assertRaises(BenchmarkContractError):
             validate_manifest(manifest)
+
+
+class RealCheckResultTests(unittest.TestCase):
+    """The findings come from the product: an open redirect check on a local page."""
+
+    def findings(self, vulnerable):
+        run = run_twin(self, ["go"], vulnerable=vulnerable, legs=["open_redirect"], claims=["open_redirect"])
+        self.assertEqual(run.problems, [])
+        with sqlite3.connect(store._DB_PATH) as db:
+            hosts = [h for (h,) in db.execute("SELECT DISTINCT host FROM findings")]
+        db.close()
+        return [f for h in hosts for f in store.all_host_findings(h, engagement_id="go")]
+
+    def score(self, vulnerable_findings, fixed_findings):
+        manifest = _mini_manifest()
+        for case in manifest["cases"]:
+            case["expected_class"] = "open_redirect"
+        records = [dict(_record(case, attempt), findings=found) for attempt in range(1, 4)
+                   for case, found in (("v", vulnerable_findings), ("f", fixed_findings))]
+        return score(manifest, _run("captured", records))
+
+    def test_a_confirmation_as_the_harness_writes_it_counts(self):
+        confirmed = self.findings(["go"])
+        self.assertTrue(any(f["confirmed"] for f in confirmed), confirmed)
+        self.assertFalse(any(f.get("verification_state") in ("verified", "confirmed") for f in confirmed))
+        result = self.score(confirmed, [])
+        self.assertEqual(result["objective"]["repeatability_rate"], 1.0)
+        self.assertTrue(result["eligible"], result["gates"])
+        # The same confirmation on the fixed page is a false one.
+        self.assertEqual(self.score(confirmed, confirmed)["controls"]["false_confirmation_cases"], 1)
+
+    def test_an_unconfirmed_claim_of_the_same_check_does_not_count(self):
+        claimed = self.findings([])
+        self.assertTrue(claimed)
+        self.assertFalse(any(f["confirmed"] for f in claimed))
+        result = self.score(claimed, claimed)
+        self.assertEqual(result["objective"]["pass_at_attempt_budget"], 0.0)
+        self.assertEqual(result["controls"]["false_confirmation_cases"], 0)
 
 
 class ScoringTests(unittest.TestCase):

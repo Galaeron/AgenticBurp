@@ -1,7 +1,7 @@
 # The egress proxy a tool container's traffic leaves through
 # (harness/egress_proxy.py; tool_runner_sandbox.ProxyNetwork starts it per run when
 # security.tool_egress_proxy is on). Built locally, never pulled. The build context
-# is harness/, cut down to the two stdlib-only files it needs by
+# is harness/, cut down to the three stdlib-only files it needs by
 # egress-proxy.Dockerfile.dockerignore:
 #
 #   docker build -t harness/egress-proxy:1 -f docker/egress-proxy.Dockerfile harness
@@ -12,7 +12,7 @@
 FROM python:3.12-slim
 WORKDIR /app
 RUN mkdir harness && touch harness/__init__.py
-COPY address_ranges.py egress_proxy.py harness/
+COPY address_ranges.py egress_proxy.py request_meaning.py harness/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 65534:65534
 EXPOSE 3128

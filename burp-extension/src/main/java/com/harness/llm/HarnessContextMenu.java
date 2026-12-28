@@ -164,7 +164,7 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
         private final java.util.function.BiConsumer<String, Object> onSuccess;
         private final java.util.function.BiConsumer<String, String> onFailure;
         private final java.util.function.BooleanSupplier attemptRediscoverySupplier;
-        private java.util.function.IntSupplier analysisTimeoutSupplier = () -> 600;
+        private java.util.function.IntSupplier analysisTimeoutSupplier = () -> HarnessClient.DEFAULT_ANALYSIS_TIMEOUT_SECONDS;
         private ValidationExecutor validationExecutor;
         private final AnalysisPool pool = new AnalysisPool();
         /** Analyses not finished yet, with whether the operator cancelled each. */
@@ -187,7 +187,8 @@ public class HarnessContextMenu implements ContextMenuItemsProvider {
         /** Read fresh from the panel's timeout field on every call, the
          * same way baseUrl is re-read on every Test Connection click --
          * so editing the field takes effect on the next send without
-         * needing to reconstruct anything. Defaults to 600s if never set. */
+         * needing to reconstruct anything. Defaults to
+         * HarnessClient.DEFAULT_ANALYSIS_TIMEOUT_SECONDS if never set. */
         public void setAnalysisTimeoutSupplier(java.util.function.IntSupplier analysisTimeoutSupplier) {
             this.analysisTimeoutSupplier = analysisTimeoutSupplier;
         }

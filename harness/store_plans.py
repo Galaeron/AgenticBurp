@@ -14,6 +14,7 @@ import hashlib
 import json
 import hmac
 import secrets
+from collections.abc import Sequence
 
 from harness.models import HttpExchange, TestPlan, ValidationSubmission
 from harness import store_findings
@@ -209,7 +210,16 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
     return ""
 
 
-def persist_validation_submission(submission: ValidationSubmission) -> tuple[bool, str]:
+def _record_legs(conn, run_id: int | None, tested: Sequence[dict]) -> None:
+    """Keep the inputs of validation run `run_id` (coverage_status.leg_of), if it named any."""
+    if tested:
+        conn.execute("INSERT INTO validation_run_legs VALUES (?, ?)", (run_id, json.dumps(list(tested))))
+
+
+def persist_validation_submission(submission: ValidationSubmission, *,
+                                  tested: Sequence[dict] = ()) -> tuple[bool, str]:
+    """Record an in-process result against its plan. `tested`: the inputs it tested and
+    what each control said (coverage_status.leg_of), read by the coverage ledger."""
     conn = store_schema._connect()
     try:
         row = conn.execute(
@@ -229,13 +239,13 @@ def persist_validation_submission(submission: ValidationSubmission) -> tuple[boo
         # Any other status is stored as given: "observed" is a capability that
         # cannot confirm reporting what it saw (confirmed is False, so the
         # coverage ledger reads it as supported evidence, never confirmed/refuted).
-        conn.execute(
+        _record_legs(conn, conn.execute(
             """INSERT INTO validation_runs
                (plan_id, status, confidence, confirmed, summary, evidence, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (submission.plan_id, submission.status, submission.confidence, int(submission.confirmed),
              submission.summary, submission.evidence, time.time()),
-        )
+        ).lastrowid, tested)
         conn.execute("UPDATE test_plans SET status = ? WHERE plan_id = ?", (submission.status, submission.plan_id))
         conn.commit()
         return True, "accepted"
@@ -373,7 +383,7 @@ def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, st
 
 def record_plan_dispatch(plan_id: str, *, status: str, validator: str, summary: str = "",
                          confidence: float = 0.0, confirmed: bool = False,
-                         evidence: str = "") -> tuple[bool, str]:
+                         evidence: str = "", tested: Sequence[dict] = ()) -> tuple[bool, str]:
     """Bind a harness-side validator run to a still-proposed plan (plan_dispatch).
 
     A planner plan names a capability, not the validator that implements it, so
@@ -381,7 +391,8 @@ def record_plan_dispatch(plan_id: str, *, status: str, validator: str, summary: 
     even when that validator ran on the same finding. The result is recorded
     under the same confirmation policy as persist_validation_submission: a
     capability that cannot confirm records `observed`. Only a `proposed` plan is
-    bound, so a Burp or earlier result is never overwritten."""
+    bound, so a Burp or earlier result is never overwritten. `tested`: every input the
+    validator tested for this plan (coverage_status.leg_of)."""
     conn = store_schema._connect()
     try:
         row = conn.execute("SELECT capability, status FROM test_plans WHERE plan_id = ?",
@@ -395,12 +406,12 @@ def record_plan_dispatch(plan_id: str, *, status: str, validator: str, summary: 
             return False, "confirmed result has invalid status"
         out_status = "observed" if observed else status
         note = f"dispatched by the harness via {validator}"
-        conn.execute(
+        _record_legs(conn, conn.execute(
             """INSERT INTO validation_runs
                (plan_id, status, confidence, confirmed, summary, evidence, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (plan_id, out_status, confidence, int(bool(confirmed) and not observed),
-             f"{note}: {summary}" if summary else note, evidence or "", time.time()))
+             f"{note}: {summary}" if summary else note, evidence or "", time.time())).lastrowid, tested)
         conn.execute("UPDATE test_plans SET status = ? WHERE plan_id = ?", (out_status, plan_id))
         conn.execute("INSERT OR REPLACE INTO plan_dispatch_notes VALUES (?, ?, ?)",
                      (plan_id, note, time.time()))

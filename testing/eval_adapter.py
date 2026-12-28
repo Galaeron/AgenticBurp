@@ -228,10 +228,10 @@ def attribute_findings(
         vulnerability_class, candidate_exchange_ids, reason}, ...]}`.
     """
     pair_index: dict[tuple[str, str], list[str]] = {}
-    known_ids: set[str] = set()
+    known_ids: dict[str, None] = {}   # ordered: a set's order changes with every process
     for ex in exchanges:
         eid = str(ex["id"])
-        known_ids.add(eid)
+        known_ids[eid] = None
         pair = ((ex.get("method") or "").upper(), ex.get("url") or "")
         pair_index.setdefault(pair, []).append(eid)
 
@@ -554,6 +554,9 @@ def rescore_saved_run(
         complete=_source_complete(saved), instrumentation=saved.get("instrumentation"),
         proofs=proofs, cases=cases, artifacts=artifacts, observations=observations,
     )
+    # The time of the run whose numbers these are, not of this recomputation: scoring one
+    # file twice gives the same bytes. None when the source recorded none.
+    artifact["provenance"]["created_at"] = (saved.get("provenance") or {}).get("created_at")
     artifact["rescored_from"] = {
         "original_kind": saved.get("kind"),
         "original_provenance": saved.get("provenance"),
