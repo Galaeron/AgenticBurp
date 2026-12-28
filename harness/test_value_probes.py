@@ -430,8 +430,9 @@ class ChanceTests(unittest.TestCase):
         rng = random.Random(13)
         for name, page in pages.items():
             with self.subTest(name, page="by chance"):
-                # Half of the time right: at most 2 ** -8 for a full proof, after a first hit.
-                self.assertLessEqual(self.confirmed(name, lambda p=page: by_chance(rng, p, 0.5)), 3)
+                # It has the flaw, half of the time: 2 ** -8 after a first hit, so 1.6 of 400 at most on
+                # average, and more than 10 once in a million runs of this test.
+                self.assertLessEqual(self.confirmed(name, lambda p=page: by_chance(rng, p, 0.5)), 10)
             with self.subTest(name, page="by turns"):
                 def turns(p=page):
                     turn = itertools.count()
@@ -502,8 +503,7 @@ class ClosingRepeatsTests(unittest.TestCase):
             examined = len(sent) - 2 * vp.READ_REPEATS - 1
             result, sent = drive(name, changing(first, later, examined), listener, **kw)
             self.assertEqual(result.status, "not_confirmed", result.summary)
-            if name != "page_directives" or listener:       # it goes on with the next directive
-                self.assertRegex(result.summary, r"not every time|\(ssrf\)")
+            self.assertRegex(result.summary, r"not every time|\(ssrf\)")
             self.assertGreater(len(sent), examined)
 
     def test_the_text_we_sent_comes_back_later(self):

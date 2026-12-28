@@ -98,7 +98,7 @@ class PageDirectivesValidator(ValueProbeValidator):
             out = await probe.ask(sent.value)
             if sent.computed(out):
                 case = await self._judge(probe, what, make, sent, out)
-                if case.kind != NEGATIVE:
+                if case.kind != NEGATIVE or case.unsteady:      # an unsteady page gets no second try
                     return case
                 negative = case
             elif make is edge and sent.gone.search(out.body or ""):
@@ -122,7 +122,7 @@ class PageDirectivesValidator(ValueProbeValidator):
             new = make(twin=True)
             return new.value, lambda answer: not new.computed(answer)
         if not await probe.proves(attack, control):
-            return Case(NEGATIVE, f"{what} seemed to be processed, but not every time")
+            return Case(NEGATIVE, f"{what} seemed to be processed, but not every time", unsteady=True)
         return Case(CONFIRMED, f"{what} is processed ({sent.value!r})",
                     f"The answer held what only the processor writes and not the directive. The twin {other.value!r} did "
                     f"not give it. {probe.repeats} requests a side in a random order, each with new words, all agreed.",

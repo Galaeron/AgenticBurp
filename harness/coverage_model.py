@@ -31,6 +31,7 @@ import re
 
 from harness.categories import canonicalize
 from harness.wstg_ids import is_current_wstg_id
+from harness.coverage_model_catalog_values import VALUE_ROWS  # noqa: F401
 from harness.coverage_model_catalog import (  # noqa: F401
     CHECKS_BY_ID, CHECK_CATALOG, _CALLER_INDEPENDENT_CHECKS,
 )

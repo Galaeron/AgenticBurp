@@ -85,6 +85,7 @@ class Case:
     baseline: Any = None
     untested: list[str] = field(default_factory=list)   # what of this input was not asked, and why
     guardrail: dict | None = None
+    unsteady: bool = False      # it failed its repeats: the page answers by turns or by chance
 
 
 class Stop(Exception):
