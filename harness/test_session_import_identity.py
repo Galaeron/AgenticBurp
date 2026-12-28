@@ -62,13 +62,24 @@ class RotationTests(unittest.TestCase):
         # The role and its requests have one and the same Cookie header: a run knows a login by it.
         self.assertEqual([r["headers"] for r in body["roles"]], [{"Cookie": "sid=fake-3; theme=dark"}])
         self.assertEqual({e["request_headers"]["Cookie"] for e in body["seed_exchanges"]}, {"sid=fake-3; theme=dark"})
-        self.assertEqual(imported.notes, [])
+        # That it is one login is a conclusion: the operator is told.
+        [note] = imported.notes
+        self.assertIn("cookie sid got a new value 2 time(s) and is taken as one login", note)
+        self.assertNotIn("fake-", note)
+
+    def test_a_renewal_that_the_token_itself_shows_needs_no_note(self):
+        old, new = (token(sub="alice", exp=int(NOW) + n) for n in (500, 900))
+        imported = load(row(BASE + "/a", headers=cookie(f"sid={old}"), answer_headers=sets(f"sid={new}")),
+                        row(BASE + "/b", headers=cookie(f"sid={new}")))
+        self.assertEqual((set(owners(imported).values()), imported.notes), ({"identity-1"}, []))
 
     def test_a_change_at_a_sign_in_sign_out_or_switch_of_user_stays_two_identities(self):
         password = '{"username": "bob", "password": "fake-pw"}'
         for name, change in {
                 "sign-in": row(BASE + "/enter", "POST", body=password), "sign-out": row(BASE + "/logout"),
                 "log-out in two words": row(BASE + "/user/sign-out"), "switch": row(BASE + "/admin/impersonate/7"),
+                "magic link": row(BASE + "/magic/fake"), "delegation": row(BASE + "/delegation", "POST"),
+                "invitation": row(BASE + "/invite/fake"),
                 "callback": row(BASE + "/auth/callback?code=1"), "user named": row(BASE + "/act", "POST", body="user=bob"),
                 "user in the address": row(BASE + "/act?as=bob"), "session created": row(BASE + "/sessions", "POST")}.items():
             with self.subTest(name):

@@ -48,7 +48,8 @@ _PER_REQUEST = frozenset({"digest", "ntlm", "negotiate", "hawk", "aws4-hmac-sha2
 _SCHEMES = frozenset({"basic", "bearer", "token", "apikey", "jwt"})
 _URL_CREDENTIAL = re.compile(r"^(?:x[-_])?(?:api[-_]?key|access[-_]?token|auth[-_]?token|id[-_]?token|jwt)$", re.I)
 
-_USER_CHANGE = frozenset("logout logoff signout signoff callback saml sso switch impersonate become su sudo assume".split())
+_USER_CHANGE = frozenset("logout logoff signout signoff callback saml sso switch impersonate become su sudo assume "
+                         "magic magiclink invite invitation activate delegate delegation".split())
 _SIGN_IN = _USER_CHANGE | frozenset("login logon signin signon oauth oauth2 oidc authorize authenticate register "
                                     "signup session sessions".split())
 _WORD = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+")
@@ -288,6 +289,7 @@ class _Trace:
     expires: dict[Atom, float | None] = field(default_factory=dict)
     ended: dict[Atom, int] = field(default_factory=dict)        # where an answer took one back
     segment: list[int] = field(default_factory=list)            # changes of user before each request
+    renewed: Counter[Slot] = field(default_factory=Counter)     # values taken as one login, without a JWT to say so
 
 
 def _trace(captures: list[Capture]) -> _Trace:
@@ -314,6 +316,7 @@ def _trace(captures: list[Capture]) -> _Trace:
             trace.replaced.discard(atom)
             if old is not None and old != found.value and _keeps_login(capture, old, found.value):
                 trace.same.join((slot, old), atom)
+                trace.renewed[slot] += _user_of(old) is None or _user_of(found.value) is None
                 trace.replaced.add((slot, old))
     for atom in list(trace.last):       # tokens that name the same user are one login's
         user = _user_of(atom[1])
@@ -439,6 +442,12 @@ def _separate_notes(identities: list[Identity]) -> list[str]:
             for (kind, name), n in count.items() if n > 1]
 
 
+def _renewed_notes(trace: _Trace) -> list[str]:
+    return [f"{kind} {plain(name)} got a new value {n} time(s) and is taken as one login that was renewed. If you became "
+            "another user there without a password, record each user on its own."
+            for (kind, name), n in trace.renewed.items() if n]
+
+
 def group(captures: list[Capture], now: float) -> tuple[list[Identity], list[str]]:
     """Give every capture its owner; (the identities in order of appearance, notes)."""
     login_cookies = frozenset(
@@ -467,7 +476,7 @@ def group(captures: list[Capture], now: float) -> tuple[list[Identity], list[str
                 identity.cookies.pop(name, None)
         identity.expired = next(filter(None, (_ending(s, v, trace, now) for s, v in identity.values.items())), "")
         identities.append(identity)
-    return identities, _separate_notes(identities)
+    return identities, _separate_notes(identities) + _renewed_notes(trace)
 
 
 # --- the request a run gets ------------------------------------------------------------
