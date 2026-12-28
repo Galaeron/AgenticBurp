@@ -49,7 +49,17 @@ Branch `claude/p09-token-keys`, from `414b66b3`. All three parts are built, both
   says `LEFT CHANGED`.
 
 ## Checks
-Linux, Python 3.14.6, `harness/requirements.lock`, Playwright 1.63.0. The results of the full run on the final code are added in the next commit.
+Linux, Python 3.14.6, `harness/requirements.lock`, Playwright 1.63.0. Clean worktree:
+- `python -m harness.suite full --strict-skips` on `0d24fe9`, the final code: exit 0, 1196 s; 686 modules, 10,709 tests, 10 skipped,
+  0 failed; native 38 passed; evaluation 445 and 60 passed.
+- The same on the first commit: exit 1, 3 modules failed. Two were this batch's and are fixed: the unused-module check did not see the
+  key-source module's loader, and the test-collection check did not see a test class's base. The third is a wall-clock limit:
+  `test_record_ids.test_a_megabyte_of_ids`, 1.02 s against 1.0 s, with other work running beside it. It failed once more
+  beside four other test processes, and passed 4 of 4 alone, here and on the base. Not changed.
+- `python -m harness.suite smoke`: exit 0, 302 tests. `python -m unittest harness.test_orchestrator_precondition`: 74, OK.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `python -m harness.config_settings_gen --check`: no findings.
+- 43 deliberate breaks, one at a time, all caught on the final code. In the first round of 42, 6 survived; tests were added, and one
+  led to a stricter rule (another page, no answer or a lone server error is undecided, not a refusal).
 
 ## Not tested
 Windows; a live target; a real XML signature library (the fixtures sign with an HMAC over the text, as the existing SAML tests do);
