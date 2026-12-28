@@ -55,7 +55,12 @@ by the finding: set `mutating_ceiling_by_check: {ssti: 8, execution_proof: 20}` 
 - Stored template values, raw bytes in a body, and an object with something attached (a signature) are not tested, and say so or are skipped.
 
 ## Verification (Python 3.14.6, Linux)
-- Full suite on the final code: running; the result follows in the next commit.
+- `python -m harness.suite full` in a clean worktree at `658a09df` (the last code commit): **exit 1**. 705 modules, 11,119 tests, 198 skipped,
+  2 modules failed; the native tier (38) and the evaluation tests (445 and 60) passed.
+- The two are `test_browser_experiments` (20 failures) and `test_suite_skips` (2, its Chromium check). Run alone on the base `afaf1210` in this
+  container they fail with the same counts, so this batch did not cause them; why they fail here was not looked into.
+- An earlier full run found two faults of this batch, both repaired: a new clean-twin page took an address of `checkout`, and legs built without
+  validators raised an error.
 - ruff, mypy, import rules, error policy, history references and the settings stub: clean.
 - Broken on purpose, a test failed each time: the twin's control, the call itself, the repeats, the late look, the shown text, the
   replay gate, the write ceiling, the input limit, the resend guard, the off switch.
