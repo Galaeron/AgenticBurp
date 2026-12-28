@@ -539,3 +539,27 @@ per object per run, under the per-object lock other write legs use.
   optional no-token write and read; restore: read, write, read. At most 4 writes, 9 sends.
 
 Tests: `harness/test_optimistic_lock.py` (a loopback document store, ETag and field modes).
+
+# SAML signature acceptance (`saml_signature`, WSTG-ATHN-12, CWE-347)
+
+`harness/validators/saml_signature_validator.py` posts a captured, signed login of the operator's own test account
+to the same service again. Each post opens a session of its own; only what that session reads decides.
+
+| Post | Number | With `wrapping` |
+|---|---|---|
+| the captured message unchanged; the message without its assertion; without its signature; with changed content | 4 | same |
+| the altered message alone, which must be refused | - | 1 |
+| the signed original beside an altered copy: up to 3 arrangements, until one confirms | - | 3 |
+| the captured message again, when an arrangement logged in | - | 1 |
+
+- Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and
+  `validators.mutating_ceiling_by_check.saml_signature` >= 4. `validators.saml_signature.wrapping` (false) needs **9**;
+  below that the first four run and the result says that wrapping was not tested.
+- The altered copy keeps the captured subject and issuer. It differs in one display attribute (a name, a title, a
+  town) that the account page shows; the copy holds a random value there. The page showing the random value means
+  the service read the unsigned copy: confirmed. The captured value means it read the signed original: refused. Neither,
+  or no such attribute: a lead.
+- A service may copy the attribute into the account's profile. The last post puts the captured value back; when the
+  page does not show that, the result says `LEFT CHANGED`.
+
+Tests: `harness/test_saml_signature_leg.py`, `harness/test_saml_wrapping.py`.

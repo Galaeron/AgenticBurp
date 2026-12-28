@@ -114,6 +114,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["graphql"]["suggestions"] = True
         # Only the pages that take their time: elsewhere it would add requests to every input.
         validators["timing_proof"]["enabled"] = any(p.group == "timing" for p in known)
+        validators["jwt_forge"]["key_sources"] = validators["saml_signature"]["wrapping"] = True
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):

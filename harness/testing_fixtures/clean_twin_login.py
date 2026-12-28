@@ -191,13 +191,13 @@ _ANN = "ann@shop.invalid"
 _SIGNATURE = re.compile(r"<ds:Signature\b.*?</ds:Signature>", re.S)
 
 
-def _saml(vulnerable: bool) -> tuple[Capture, ...]:
+def _single_sign_on(page_root: str, attributes: str = "") -> tuple[Capture, ...]:
     """The operator's captured single sign-on post: a signed assertion for ann."""
     unsigned = ('<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a-1" Version="2.0" '
                 'IssueInstant="2026-11-29T10:00:00Z"><saml:Issuer>https://idp.invalid</saml:Issuer>'
                 '<saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">'
                 f'{_ANN}</saml:NameID></saml:Subject><saml:AuthnStatement AuthnInstant="2026-11-29T10:00:00Z" '
-                'SessionIndex="_s-91"/></saml:Assertion>')
+                f'SessionIndex="_s-91"/>{attributes}</saml:Assertion>')
     mac = hmac.new(_IDP_KEY, unsigned.encode(), hashlib.sha256).hexdigest()
     signature = ('<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignatureValue>'
                  f"{mac}</ds:SignatureValue></ds:Signature>")
@@ -205,8 +205,12 @@ def _saml(vulnerable: bool) -> tuple[Capture, ...]:
            'xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_r-1" Version="2.0" '
            'IssueInstant="2026-11-29T10:00:00Z"><saml:Issuer>https://idp.invalid</saml:Issuer>'
            + unsigned.replace("<saml:Subject>", signature + "<saml:Subject>", 1) + "</samlp:Response>")
-    return (Capture("/saml/acs", "POST", type=FORM, body=urlencode(
-        {"SAMLResponse": base64.b64encode(xml.encode()).decode(), "RelayState": "/saml/home"})),)
+    return (Capture(f"{page_root}/acs", "POST", type=FORM, body=urlencode(
+        {"SAMLResponse": base64.b64encode(xml.encode()).decode(), "RelayState": f"{page_root}/home"})),)
+
+
+def _saml(vulnerable: bool) -> tuple[Capture, ...]:
+    return _single_sign_on("/saml")
 
 
 @page("saml", legs="saml_signature", proves="saml_signature_bypass", group=_G, captures=_saml,
@@ -231,4 +235,38 @@ def saml(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     if req.path == "/saml/home" and user:
         return Reply(f"<html><body>Welcome {html.escape(user)} <a href='/saml/logout'>Log out</a>"
                      "<p>Your private dashboard.</p></body></html>")
+    return Reply("", 302, headers={"Location": "/login"})
+
+
+_CALLED = re.compile(r'Name="displayName"><saml:AttributeValue>([^<]*)<')
+
+
+def _saml_named(vulnerable: bool) -> tuple[Capture, ...]:
+    return _single_sign_on("/partner", '<saml:AttributeStatement><saml:Attribute Name="displayName">'
+                           "<saml:AttributeValue>Ann Example</saml:AttributeValue></saml:Attribute>"
+                           "</saml:AttributeStatement>")
+
+
+@page("partner", legs="saml_signature", proves="saml_signature_bypass", group=_G, captures=_saml_named,
+      looks="logs in from a message with two assertions, one unsigned; it reads only the one whose signature it checked")
+def partner(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    sessions = twin.of("partner", dict)
+    if req.path == "/partner/acs" and req.method == "POST":
+        try:
+            xml = base64.b64decode(req.form.get("SAMLResponse", "")).decode()
+        except ValueError:
+            xml = ""
+        found = re.findall(r"<saml:Assertion\b.*?</saml:Assertion>", xml, re.S)
+        signed = [a for a in found if (given := re.search(r"<ds:SignatureValue>([0-9a-f]+)<", a)) and hmac.compare_digest(
+            hmac.new(_IDP_KEY, _SIGNATURE.sub("", a).encode(), hashlib.sha256).hexdigest(), given[1])]
+        sid = secrets.token_hex(16)
+        if signed:
+            read = found[0] if vulnerable else signed[0]    # the flaw: checks one, reads the first
+            names = re.findall(r"<saml:NameID[^>]*>([^<]*)</saml:NameID>", read)
+            sessions[sid] = (names[0], (_CALLED.findall(read) or [""])[0])
+        return Reply("", 302, headers={"Location": "/partner/home", "Set-Cookie": f"partner_session={sid}; Path=/"})
+    user = sessions.get(req.cookies.get("partner_session", ""))
+    if req.path == "/partner/home" and user:
+        return Reply(f"<html><body>Welcome {html.escape(user[1])} ({html.escape(user[0])}) "
+                     "<a href='/partner/logout'>Log out</a><p>Your partner orders.</p></body></html>")
     return Reply("", 302, headers={"Location": "/login"})

@@ -54,6 +54,15 @@ def _oob(s: Any, f: "ValidatorFactory") -> dict:
             "oob_callbacks_enabled": True if flag is None else flag}
 
 
+def _jwt_forge(s: Any, f: "ValidatorFactory") -> dict:
+    kwargs = _scoped(10.0)(s, f)
+    if setting(s, "key_sources", False) is True:
+        module, oob = importlib.import_module("harness.validators.jwt_key_sources"), _oob(s, f)
+        kwargs["key_sources"] = module.KeySources(
+            oob["collaborator"], oob_callbacks_enabled=oob["oob_callbacks_enabled"])
+    return kwargs
+
+
 def _browser(s: Any, f: "ValidatorFactory") -> dict:
     return {"timeout": _t(s, 15.0), "allowed_hosts": f.allowed_hosts,
             "wait_ms": int(setting(s, "wait_ms", 1200)), "max_visits": int(setting(s, "max_visits", 8)),
@@ -133,7 +142,7 @@ SPECS: dict[str, _Spec] = {
         "target_email": setting(s, "target_email", None), "mailbox_url": setting(s, "mailbox_url", None),
         "email_race_rounds": int(setting(s, "email_race_rounds", 6))}),
     "deserialization": (".deserialization_validator:DeserializationValidator", lambda s, f: {}),
-    "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _scoped(10.0)),
+    "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _jwt_forge),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
     "xxe": (".xxe_validator:XxeValidator", _oob),
     "command_injection": (".command_injection_validator:CommandInjectionValidator",
@@ -167,7 +176,8 @@ SPECS: dict[str, _Spec] = {
     "password_change_session": (".password_change_validator:PasswordChangeSessionValidator",
                                 _scoped(10.0)),
     # The captured SAML ACS post's assertion, unsigned or altered. Writes (POSTs).
-    "saml_signature": (".saml_signature_validator:SamlSignatureValidator", _scoped(10.0)),
+    "saml_signature": (".saml_signature_validator:SamlSignatureValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "wrapping": setting(s, "wrapping", False) is True}),
     "stored_xss": (".stored_xss_validator:StoredXssValidator", _scoped(10.0)),
     "verb_tamper": (".verb_tamper_validator:VerbTamperValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),

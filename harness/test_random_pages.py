@@ -1,6 +1,6 @@
-"""A page that answers by chance or by turns is no NoSQL, SQL, LDAP or XPath injection.
+"""A page that answers by chance or by turns is no injection and no unverified token.
 
-The parts of the nosql and inband_injection checks that confirm are driven against made-up
+The parts of the nosql, inband_injection and jwt_forge checks that confirm are driven against made-up
 answers, many times: a proof that rests on a few repeats in a fixed order was passed by a
 page that answers 200 or 400 at random about once in twenty runs.
 """
@@ -14,6 +14,8 @@ from urllib.parse import unquote
 
 from harness.models import Finding, HttpExchange
 from harness.validators import inband_injection_validator as iv
+from harness.validators import jwt_forge_validator as jv
+from harness.validators import jwt_key_sources as ks
 from harness.validators import nosql_validator as nv
 
 RUNS = 400
@@ -198,6 +200,63 @@ class RandomPageInbandTests(unittest.TestCase):
                 return _answer(200, "you have an error in your sql syntax" if payload == "7'" else "one")
             with self.subTest(last):
                 self.assertEqual(_inband(page, iv.SQL)[:2], (None, False))
+
+
+_CLAIMS = {"sub": "ann", "plan": "basic"}
+_KEY = b"a key no list holds 5e1c"
+_PAGE = (200, '{"shop": "open", "offers": ["rug", "chair", "table"], "town": "Springfield"}')
+_DENIED = (401, '{"error": "invalid token"}')
+
+
+class _JwtLeg(jv.JwtForgeValidator):
+    """The check with `page(token)` in place of the target."""
+
+    def __init__(self, page, key_sources=None):
+        run = SimpleNamespace(observations=None, experiment_context=None, key_source_tokens={})
+        super().__init__(allowed_hosts=["t.test"], run_context=run, key_sources=key_sources)
+        self.page = page
+
+    async def _probe(self, url, headers):
+        return self.page(headers.get("Authorization", "").removeprefix("Bearer "))
+
+
+def _jwt(page, key_sources=None):
+    token = jv.jwt_weak_secret.sign({"alg": "HS256", "typ": "JWT"}, _CLAIMS, _KEY)
+    exchange = HttpExchange(url="http://t.test/me", method="GET", request_body="",
+                            request_headers={"Authorization": f"Bearer {token}"})
+    finding = Finding(vulnerability_class="jwt", confidence=0.5, severity="high", summary="s", evidence="e",
+                      suggested_test="t", basis="derived", finding_id="f")
+    return asyncio.run(_JwtLeg(page, key_sources).validate(finding, exchange)), token
+
+
+class RandomPageTokenTests(unittest.TestCase):
+    def setUp(self):
+        artifacts = patch.object(jv.ValidationResult, "with_artifacts", lambda self, **kw: self)
+        artifacts.start()
+        self.addCleanup(artifacts.stop)
+
+    def test_a_page_that_refuses_by_chance_is_never_confirmed(self):
+        for name, sources in (("off", None), ("key sources", ks.KeySources(oob_callbacks_enabled=False))):
+            for share in (0.5, 0.75, 0.9):
+                with self.subTest(sources=name, share=share):
+                    rng, seen = random.Random(11), set()
+                    for _ in range(RUNS // 4):
+                        seen.add(_jwt(lambda token: _PAGE if rng.random() < share else _DENIED, sources)[0].status)
+                    self.assertNotIn("confirmed", seen)
+                    self.assertIn("inconclusive", seen)     # it came as far as the closing repeats
+
+    def test_an_unchecked_signature_is_confirmed_every_time(self):
+        for _ in range(20):
+            self.assertEqual(_jwt(lambda token: _PAGE if token else _DENIED)[0].status, "confirmed")
+
+    def test_an_accepted_forgery_is_confirmed_every_time(self):
+        def page(token):    # alg:none passes, a wrong signature does not
+            real = jv.jwt_weak_secret.sign({"alg": "HS256", "typ": "JWT"}, _CLAIMS, _KEY)
+            return _PAGE if token and (token.endswith(".") or token == real) else _DENIED
+        for _ in range(20):
+            result, _token = _jwt(page)
+            self.assertEqual(result.status, "confirmed", result.summary)
+            self.assertIn("alg:none", result.summary)
 
 
 if __name__ == "__main__":

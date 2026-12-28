@@ -1342,6 +1342,21 @@ validators:
     enabled: true
     timeout: 10.0
     max_sends: 140
+  # Forged variants of a captured JWT (GET only). `key_sources` (off): also tokens that say
+  # where their key is: an address in jku / x5u, served by the collaborator listener (which
+  # the target must reach) only while the case runs, and key names (kid) that a careless
+  # lookup turns into a known key. Up to 14 more GETs per token (16 more to confirm), 3 tokens in a run.
+  jwt_forge:
+    enabled: true
+    timeout: 10.0
+    key_sources: false
+  # A captured SAML login posted again without its signature or with changed content; writes
+  # (docs/WRITE_CHECKS.md). `wrapping` (off): also with the signed assertion moved and an
+  # altered copy beside it; mutating_ceiling_by_check.saml_signature must then be >= 9.
+  saml_signature:
+    enabled: true
+    timeout: 10.0
+    wrapping: false
   # Denied GET through another path spelling, X-Original-URL / X-Rewrite-URL or a
   # claimed loopback address. Confirms only when another configured identity is allowed
   # to read the path and the answers match; otherwise reports an observation.
