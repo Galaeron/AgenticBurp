@@ -84,7 +84,8 @@ class World:
     files: dict[str, File] = field(default_factory=dict)
     lists_files: bool = False
     # "", "quota", "error_200" (an error text with a 200), "alike" (the first table's rows for
-    # every name), "random" (that, for half of the requests)
+    # every name; one file for every name), "random" (that or nothing, by chance), "once"
+    # (the rows for the first request only), "no_filter" (a row whatever id is asked for)
     quirk: str = ""
     quota_after: int = 0
 
@@ -94,9 +95,11 @@ class World:
     # -- one table for the three databases ----------------------------------------------
     def rows(self, name: str, who: str) -> list[Row] | None:
         table = self.tables.get(name)
-        if self.quirk == "alike" or (self.quirk == "random" and random.random() < 0.5):
+        if self.quirk == "random" and random.random() < 0.5:
+            return None
+        if self.quirk in ("alike", "random"):
             table = next(iter(self.tables.values()))
-        if table is None:
+        if table is None or (self.quirk == "once" and len(self.asked) > 1):
             return None
         return [{k: v for k, v in row.items() if not table.columns or k in table.columns}
                 for row in table.rows if table.policy(row, who)]
@@ -139,7 +142,7 @@ class World:
             return 404, {}, json.dumps({"code": "PGRST205", "details": None, "hint": None,
                                         "message": f"Could not find the table 'public.{name}' in the schema cache"})
         for column, wanted in query.items():
-            if wanted.startswith("eq."):
+            if wanted.startswith("eq.") and self.quirk != "no_filter":
                 rows = [r for r in rows if str(r.get(column)) == wanted[3:]]
         return 200, {}, json.dumps(rows[:int(query.get("limit", 1000))])
 
@@ -211,7 +214,7 @@ class World:
                                for k in self._listed(query))
             return 200, xml, ("<?xml version='1.0'?><ListBucketResult xmlns='http://s3.amazonaws.com/doc/2006-03-01/'>"
                               f"{contents}</ListBucketResult>")
-        file = self.files.get(key)
+        file = self.files.get(key) if self.quirk != "alike" else next(iter(self.files.values()))
         return (200, {"ETag": f'"{file.etag}"'}, "") if file and file.public else (403, xml, denied)
 
 

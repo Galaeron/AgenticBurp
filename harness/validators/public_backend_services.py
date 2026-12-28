@@ -75,13 +75,13 @@ def row_url(project: Project, name: str, row_id: str = "", id_field: str = "id")
         base = f"{project.origin}/{'/'.join(map(_segment, project.prefix))}/databases/(default)/documents/{_segment(name)}"
         return f"{base}/{_segment(row_id)}" if row_id else f"{base}?pageSize=1"
     if row_id:
-        return f"{project.origin}/{_segment(name)}/{_segment(row_id)}.json"
-    return f"{project.origin}/{_segment(name)}.json?orderBy=%22%24key%22&limitToFirst=1"
+        return f"{project.origin}/{quote(name, safe='/')}/{_segment(row_id)}.json"
+    return f"{project.origin}/{quote(name, safe='/')}.json?orderBy=%22%24key%22&limitToFirst=1"
 
 
 def shallow_url(project: Project, name: str, row_id: str = "") -> str:
     """Realtime Database: the names below a path, without their values."""
-    path = f"{_segment(name)}/{_segment(row_id)}" if row_id else _segment(name)
+    path = quote(name, safe="/") + (f"/{_segment(row_id)}" if row_id else "")
     return f"{project.origin}/{path}.json?shallow=true"
 
 

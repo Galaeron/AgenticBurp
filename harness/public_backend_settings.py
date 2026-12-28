@@ -61,6 +61,8 @@ _TABLE = re.compile(r"\.from\(\s*" + _NAME + r"\s*\)\s*\.(?:select|insert|update
 _STORE = re.compile(r"\bstorage\s*\.from\(\s*" + _NAME)
 _COLLECTION = re.compile(r"(?:\bcollection\(\s*[\w$.()]+\s*,\s*|\.collection\(\s*|\bdoc\(\s*[\w$.()]+\s*,\s*)"
                          r"[\"'`]([A-Za-z0-9_][A-Za-z0-9_-]{0,99})(?=[\"'`/])")
+# The last part of a path when it is a record's id, not a list's name.
+_RECORD = re.compile(r"\d+|-[A-Za-z0-9_-]{15,}|[A-Za-z0-9_-]{20,}")
 _REFERENCE = re.compile(r"(?:\bref\(\s*[\w$.()]+\s*,\s*|\.ref\(\s*)[\"'`]/?([A-Za-z0-9_][A-Za-z0-9_/-]{0,199})")
 
 
@@ -206,7 +208,10 @@ def names_in_address(project: Project, url: str) -> list[str]:
         return [segments[6]] if len(segments) > 6 and re.fullmatch(r"[\w-]{1,100}", segments[6]) else []
     if project.kind == REALTIME and segments and segments[-1].endswith(".json"):
         parts = [*segments[:-1], segments[-1][:-len(".json")]]
-        return [parts[0]] if parts[0] and not parts[0].startswith(".") else []
+        if len(parts) > 1 and _RECORD.fullmatch(parts[-1]):    # one record: the path above it is the list
+            parts.pop()
+        ok = all(re.fullmatch(r"[\w-]{1,100}", p) for p in parts) and len(parts) <= 8
+        return ["/".join(parts)] if ok else []
     return []
 
 
@@ -260,7 +265,7 @@ class Found:
     def _names(text: str) -> dict[str, list[str]]:
         return {SUPABASE: list(dict.fromkeys(_TABLE.findall(text))),
                 FIRESTORE: list(dict.fromkeys(_COLLECTION.findall(text))),
-                REALTIME: list(dict.fromkeys(n.split("/")[0] for n in _REFERENCE.findall(text)))}
+                REALTIME: list(dict.fromkeys(n.strip("/") for n in _REFERENCE.findall(text)))}
 
     def _firebase(self, text: str, source: str) -> list[Project]:
         out: list[Project] = []
@@ -332,6 +337,13 @@ class Found:
             kept = self.loose.setdefault(kind, [])
             kept.extend(n for n in names if n not in kept)
         self._loose_keys.extend(k for k in other._loose_keys if k not in self._loose_keys)
+
+    def joined(self, earlier: "Found | None") -> "Found":
+        """This one with what an earlier crawl found, that one's order first."""
+        if earlier is None:
+            return self
+        earlier.merge(self)
+        return earlier
 
     def settled(self) -> list[Seen]:
         """The projects, with what other texts name given to a project when the run knows

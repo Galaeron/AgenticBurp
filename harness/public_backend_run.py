@@ -7,7 +7,7 @@ validators/public_backend_validator.py. With the switch off nothing is read and 
 from __future__ import annotations
 
 from harness.models import HttpExchange
-from harness.public_backend_settings import SUPABASE, Found
+from harness.public_backend_settings import SUPABASE, Found, project_at
 from harness.validators import public_backend_validator as check
 from harness.validators.public_backend_known import Knowledge
 
@@ -28,11 +28,13 @@ def _named(rc, exchanges: list[HttpExchange]) -> Found:
     if (crawled := getattr(rc, "public_backends", None)) is not None:
         found.merge(crawled)
     for exchange in exchanges:
-        project = found.mine_address(exchange.url, "captured traffic")
-        found.mine(exchange.response_body or "", exchange.url.split("?", 1)[0])
+        project = project_at(exchange.url)     # its paths name files and rows: only the host is told
+        source = project.origin if project else exchange.url.split("?", 1)[0]
+        found.mine_address(exchange.url, source)
+        found.mine(exchange.response_body or "", source)
         for name, value in (exchange.request_headers or {}).items():
             if name.lower() == "apikey" and (project is None or project.kind == SUPABASE):
-                found.offer_key(value or "", "captured traffic", project)
+                found.offer_key(value or "", source, project)
     return found
 
 

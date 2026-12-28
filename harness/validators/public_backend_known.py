@@ -44,7 +44,10 @@ _SHOWN_FIELDS = re.compile(
     r"description|summary|excerpt|bio|about|body|content|text|caption|comment|review|rating|"
     r"price|stock|sku|quantity|count|likes|views|followers|following|version|"
     r"avatar.*|.*(?:avatar|image|photo|picture|thumbnail|logo|icon|banner|cover)(?:url)?|"
-    r"website|homepage|url|link)$")
+    r"website|homepage|url|link|github|twitter|instagram|linkedin|facebook|mastodon|social|"
+    r"location|city|region|company|organi[sz]ation|jobtitle|position|occupation|profession|skills?|languages|pronouns|"
+    r"points|score|rank|level|xp|karma|reputation|badges?|"
+    r".*id)$")                               # a key to another row is no private value
 _MOMENT = re.compile(r"(?:_at|At|_on|On|_?[dD]ate|_?[tT]ime|_?[tT]imestamp)$")
 _SIGNED = re.compile(r"[?&](?:X-Amz-Signature|X-Goog-Signature|Signature|sig|token|sv)=", re.I)
 _PUBLISHED = frozenset({"public", "ispublic", "published", "ispublished", "visibility", "shared", "isshared"})
@@ -92,6 +95,7 @@ def shown_by_name(name: str) -> bool:
 def published(row: dict) -> bool:
     """A row that says about itself that it is meant for everybody."""
     return any(plain(k) in _PUBLISHED and str(v).strip().lower() in ("true", "1", "public", "yes", "published")
+               or plain(k) in ("status", "state") and str(v).strip().lower() in ("public", "published")
                for k, v in row.items() if not isinstance(v, (dict, list)))
 
 
@@ -336,7 +340,7 @@ class Knowledge:
         holds that identity's account id. An address made for everybody is not one."""
         exchange = capture.exchange
         project = project_at(exchange.url)
-        if project is None or project.kind in (FIRESTORE, REALTIME) or capture.who == ANONYMOUS \
+        if project is None or project.kind in (FIRESTORE, REALTIME) \
                 or (exchange.method or "GET").upper() not in ("GET", "HEAD"):
             return
         key, addresses = _object_addresses(project, exchange.url)
@@ -353,7 +357,7 @@ class Knowledge:
     def candidates(self, table: str, limit: int = 2) -> list[Known]:
         """The identities' rows worth asking `table` for: those seen under its name, then the
         account's own row in a table of accounts."""
-        want = stem(table)
+        want = stem(table.rsplit("/", 1)[-1])
         out: list[Known] = []
         for known in self.rows:
             fits = known.table == want or (want in _ACCOUNT_TABLES and known.row_id in self.accounts.get(known.owner, ()))

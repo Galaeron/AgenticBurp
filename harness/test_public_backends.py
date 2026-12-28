@@ -6,6 +6,7 @@ look-alikes that stay unconfirmed, scope, limits, and what is kept of an answer.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import unittest
@@ -230,6 +231,29 @@ class LookAlikeTests(Base):
     def test_a_row_that_says_it_is_published(self):
         row = {**ORDER, "is_public": True}
         self.assertObservedOnly(self.supabase(Table([row]), self.own(row)))
+        # Said in one of the two answers only.
+        self.assertObservedOnly(self.supabase(Table([row]), self.own(ORDER)))
+        self.assertObservedOnly(self.supabase(Table([row], columns=("id", "user_id", "address")), self.own(row)))
+
+    def test_a_declared_owner_and_only_shown_fields(self):
+        row = {"id": 41, "display_name": "Alice of Testville 1", "created_at": "Monday, 5 January 2026"}
+        config = self.owners({"path": "/rest/v1/orders/41", "owner": "alice"})
+        self.assertObservedOnly(self.supabase(Table([row]), lambda h: [], config=config), "orders, fields")
+
+    def test_rows_that_name_alice_and_are_made_to_be_shown(self):
+        for row in ({"id": 5, "user_id": fake.ALICE, "product_id": 55121, "stars": 4, "text": "Works well since 2019"},
+                    {"id": 6, "user_id": fake.ALICE, "username": "alice_1", "points": 45120, "city": "New Testville"},
+                    {"id": 7, "user_id": fake.ALICE, "lead": "How I built a shed in 3 days", "status": "published"}):
+            with self.subTest(row):
+                self.assertObservedOnly(self.supabase(Table([row]), self.own(row)), "orders, fields")
+
+    def test_the_same_value_in_another_row(self):
+        other = {**ORDER, "id": 77}
+        self.assertObservedOnly(self.supabase(None, world=World({"orders": Table([other])}, quirk="no_filter")))
+
+    def test_an_answer_given_only_once(self):
+        out = self.supabase(None, world=World({"orders": Table(fake.ORDERS)}, quirk="once"))
+        self.assertEqual(out.of("confirmed"), [])
 
     def test_a_row_seen_logged_in_that_names_nobody(self):
         row = {k: v for k, v in ORDER.items() if k != "user_id"}
@@ -248,9 +272,9 @@ class LookAlikeTests(Base):
         self.assertObservedOnly(self.supabase(None, world=World({"orders": Table(fake.ORDERS)}, quirk="alike")))
 
     def test_a_service_that_answers_at_random(self):
-        # By chance one run in 70 at most could pass; 12 runs, two of them passing: 1 in 70.
+        # A run passes by chance once in 512: the first answer and all eight after it must fit.
         confirmed = sum(len(self.supabase(None, world=World({"orders": Table(fake.ORDERS)}, quirk="random")).of("confirmed"))
-                        for _ in range(12))
+                        for _ in range(6))
         self.assertLessEqual(confirmed, 1)
 
     def test_another_customers_project_gets_nothing(self):
@@ -291,6 +315,10 @@ class FileTests(Base):
                 out = self.files(World(files={"a.png": File(), FILE_KEY: File()}, lists_files=True), place)
                 self.assertIn("(listing)", out.of("confirmed")[0]["summary"])
                 self.assertTrue(all("max-keys=1" in p or "maxresults=1" in p for m, _, p, _ in out.sent if m == "GET"))
+
+    def test_a_store_that_has_every_file(self):
+        out = self.files(World(files={FILE_KEY: File(public=True)}, quirk="alike"))
+        self.assertObservedOnly(out)
 
     def test_a_listing_without_a_known_file_is_an_observation(self):
         out = self.files(World(files={"a.png": File()}, lists_files=True))
@@ -434,7 +462,7 @@ class PrivacyTests(Base):
             root.removeHandler(handler)
             root.setLevel(level)
         self.assertTrue(any("open_orders" in p and "id=eq" not in p for *_, p, _ in out.sent), "a stranger's row was asked for")
-        with store._connect() as db:
+        with contextlib.closing(store._connect()) as db:
             tables = [r[0] for r in db.execute("select name from sqlite_master where type='table'")]
             kept = "\n".join(repr(tuple(r)) for t in tables for r in db.execute(f'select * from "{t}"'))
         self.assertIn("the answer itself was not stored", kept)
@@ -449,6 +477,7 @@ class PrivacyTests(Base):
         create = RunContext.create
         def with_spies(**kw):
             ctx = create(**kw)
+            ctx.change_log = SimpleNamespace(record_send=lambda **kw: seen.append(kw["response_body"]) if kw["response_body"] else None)
             ctx.observations = ctx.route_feed = ctx.server_errors = ctx.self_ownership = spy
             return ctx
         with patch.object(RunContext, "create", side_effect=with_spies):

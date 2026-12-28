@@ -153,6 +153,15 @@ class ReaderTests(unittest.TestCase):
                          'c.storage.from("avatars").upload(f);Buffer.from("zzz").toString();c.from("notes").insert(n)')
         self.assertEqual(seen.names, ["orders", "notes"])
 
+    def test_a_realtime_path_is_asked_as_named_not_above(self):
+        at = "https://shop-demo.firebaseio.com"
+        for path, name in (("/orders.json", "orders"), ("/orders/41.json", "orders"), ("/shops/x1/orders/41.json", "shops/x1/orders"),
+                           (f"/users/{fake.ALICE}.json", "users"), ("/.settings/rules.json", None)):
+            project = settings.project_at(at + path)
+            self.assertEqual(settings.names_in_address(project, at + path), [name] if name else [], path)
+        seen, = self.one(f'x="{at}";onValue(ref(db,`shops/x1/orders/${{id}}`),f)')
+        self.assertEqual(seen.names, ["shops/x1/orders"])
+
     def test_names_of_a_split_application_go_to_its_only_project(self):
         for projects, names in ((1, ["orders"]), (2, [])):
             found = settings.Found()
@@ -165,6 +174,16 @@ class ReaderTests(unittest.TestCase):
         found = settings.Found()
         found.mine(f'a="https://{fake.REF}.supabase.co",b="https://{fake.OTHER_REF}.supabase.co",k="{fake.ANON_KEY}"', "a.js")
         self.assertEqual({s.project.name: s.key for s in found.settled()}, {fake.REF: fake.ANON_KEY, fake.OTHER_REF: ""})
+
+        found = settings.Found()
+        found.mine(f'a="https://{fake.OTHER_REF}.supabase.co",k="{fake.ANON_KEY}"', "a.js")
+        self.assertEqual([s.key for s in found.settled()], [""])
+
+    def test_nothing_is_read_unless_switched_on(self):
+        for section, on in (({}, False), ({"enabled": False}, False), ({"enabled": True}, True)):
+            run = SimpleNamespace(config={"validators": {"public_backends": section}})
+            self.assertEqual(settings.collector(run) is not None, on)
+        self.assertIsNone(settings.collector(None))
 
     def test_a_users_token_is_no_project_key(self):
         self.assertEqual(settings.key_kind(fake.ALICE_TOKEN), "")
