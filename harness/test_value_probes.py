@@ -22,8 +22,10 @@ from harness.testing_fixtures import value_engines as engines
 from harness.testing_fixtures.fake_run import bind_run
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import argument_option_validator as av
+from harness.validators import call_proof
 from harness.validators import code_eval_validator as cv
 from harness.validators import page_directives_validator as pv
+from harness.validators import random_order
 from harness.validators import value_probe as vp
 
 
@@ -98,11 +100,11 @@ def drive(name, page, listener=None, **kw):
         return asyncio.run(leg.validate(finding(leg.mechanism_class), exchange)), sent
 
 
-def evaluated(language, source):
+def evaluated(language, source, **kw):
     """A page that puts the value into `source` ({}) and evaluates the whole."""
     def page(value):
         try:
-            return f"<p>{engines.evaluate(language, source.format(value))}</p>"
+            return f"<p>{engines.evaluate(language, source.format(value), **kw)}</p>"
         except engines.BadSource:
             return 500, "error"
     return page
@@ -110,14 +112,16 @@ def evaluated(language, source):
 
 class CodeEvalTests(unittest.TestCase):
     def test_every_language_and_place_is_confirmed(self):
-        for language, named in (("js", "JavaScript"), ("python", "Python or Ruby"), ("php", "PHP")):
+        for language, named in (("js", "JavaScript"), ("python", "Python"), ("ruby", "Ruby"), ("php", "PHP")):
             joint = "." if language == "php" else "+"
             for source, place in (("{}", "as a whole"), ("'Hi '" + joint + "'{}'", "inside a single"),
                                   ('"Hi "' + joint + '"{}"', "inside a double")):
                 with self.subTest(language=language, place=place):
                     result, sent = drive("code_eval", evaluated(language, source))
                     self.assertEqual(result.status, "confirmed", result.summary)
+                    named = named if source == "{}" or language in ("js", "php") else "Python or Ruby"
                     self.assertIn(f"{named} expression {place}", result.summary)
+                    self.assertEqual("no closed formula language" in result.evidence, source == "{}")
                     self.assertEqual(result.mechanism_classes, ("code_eval",))
                     self.assertEqual(result.impact_facts, {"code_execution": True})
                     self.assertEqual(sent[-1], "ann")
@@ -133,6 +137,22 @@ class CodeEvalTests(unittest.TestCase):
                 self.assertNotIn(str(x * y), sent.value)
                 self.assertIsNone(re.search(r"[A-Za-z]\s*\(", sent.value), sent.value)
                 self.assertEqual(len(sent.value), len(cv.expression(form).value))
+
+    def test_a_closed_formula_language_is_a_lead_as_a_whole_value_only(self):
+        """As jexl and simpleeval do: joins text and numbers, knows none of the language's names."""
+        for language in ("js", "python", "php"):
+            result, sent = drive("code_eval", evaluated(language, "{}", closed=True))
+            self.assertEqual(result.status, "not_confirmed", result.summary)
+            self.assertIn("a field for formulas", result.summary)
+            self.assertLessEqual(len(sent), 12)
+            self.assertEqual(drive("code_eval", evaluated(language, "'{}'", closed=True))[0].status, "confirmed")
+
+    def test_the_repeats_read_the_languages_own_name_too(self):
+        for language in ("js", "python", "ruby", "php"):
+            page = evaluated(language, "{}")
+            examined = len(drive("code_eval", page)[1]) - 2 * vp.READ_REPEATS - 1
+            result, _sent = drive("code_eval", changing(page, evaluated(language, "{}", closed=True), examined))
+            self.assertIn("not every time", result.summary)
 
     def test_look_alikes_stay_unconfirmed(self):
         pages = {"echo": lambda v: v, "encoded echo": html.escape,
@@ -423,7 +443,15 @@ def by_chance(rng, vulnerable, share):
 
 
 class ChanceTests(unittest.TestCase):
-    """Pages that would confirm if they answered so every time."""
+    """Pages that would confirm if they answered so every time. The order of the repeats comes from a
+    fixed seed, so no run differs from the last."""
+
+    def setUp(self):
+        rng = random.Random(20261228)
+        for module in (random_order, call_proof):
+            order = patch.object(module, "secrets", SimpleNamespace(SystemRandom=lambda: rng))
+            order.start()
+            self.addCleanup(order.stop)
 
     def confirmed(self, name, make, runs=RUNS, **kw):
         return sum(drive(name, make(), **kw)[0].status == "confirmed" for _ in range(runs))

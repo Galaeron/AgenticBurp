@@ -15,6 +15,11 @@ rendered as a template they are plain text; where the value sits inside a templa
 expression, the same value that also closes and opens the delimiters computes too, and the
 input is then a lead for `ssti`, not this class. No shell computes a parenthesis after a
 quoted word. An input that takes a bare sum and nothing more is a calculator: a lead.
+
+A field may be meant for a whole expression in a closed formula language, and some of those join
+text too. So where the value is the whole expression, the product is not enough: the proof
+also reads something only the general language has (_OWN), by name and without a call. Inside a
+quoted string the product is enough: ending the string is never meant.
 """
 from __future__ import annotations
 
@@ -30,6 +35,11 @@ from .value_probe import CONFIRMED, LEAD, NEGATIVE, Case, Probe, ValueProbeValid
 _JOINS = {"JavaScript": "{q}+({x}{op}{y})+{q}",
           "Python or Ruby": "{q}+{q}%d{q}%({x}{op}{y})+{q}",
           "PHP": "{q}.({x}{op}{y}).{q}"}
+# language -> what only it has: (its name, the form that reads it, what it writes).
+_OWN = {"JavaScript": (("JavaScript", "{q}+({x}{op}{y})+(typeof globalThis)+{q}", "object"),),
+        "Python or Ruby": (("Python", "{q}+{q}%d{q}%({x}{op}{y})+().__class__.__name__+{q}", "tuple"),
+                           ("Ruby", "{q}+{q}%d{q}%({x}{op}{y})+RUBY_ENGINE+{q}", "(?:j|truffle)?ruby")),
+        "PHP": (("PHP", "{q}.({x}{op}{y}).PHP_INT_SIZE.{q}", "[48]"),)}
 _PLACES = (("as a whole expression", "'", "'"), ("inside a single-quoted string", "", "'"),
            ("inside a double-quoted string", "", '"'))
 # Template delimiters tried on a hit, for the engines whose expressions join text that way.
@@ -54,24 +64,27 @@ class Expression:
     value: str
     product: str        # what only an evaluator can write
     literal: str        # what must not come back
+    written: re.Pattern[str]    # `product`, with what the language's own name writes behind it
 
     def computed(self, out: Any) -> bool:
-        return self.product in (out.body or "")
+        return self.written.search(out.body or "") is not None
 
     def shown(self, out: Any) -> bool:
         return self.computed(out) and not returned(self.literal, out.body)
 
 
-def expression(form: Form, op: str = "*", template: tuple[str, str] | None = None) -> Expression:
+def expression(form: Form, op: str = "*", template: tuple[str, str] | None = None,
+               own: tuple[str, str, str] | None = None) -> Expression:
     """`form` with new operands; `op` other than * makes the twin, `template` puts the
-    multiplication between those delimiters instead."""
+    multiplication between those delimiters instead, `own` reads a name of the language as well."""
     a, b, x, y = word(), word(), 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
     literal = f"{x}{op}{y}"
     if template is None:
-        middle = _JOINS[form.language].format(q=form.quote, x=x, y=y, op=op)
+        middle = (own[1] if own else _JOINS[form.language]).format(q=form.quote, x=x, y=y, op=op)
     else:
         middle = f"{form.quote}{template[1]}{template[0]}{literal}{template[1]}{template[0]}{form.quote}"
-    return Expression(f"{form.outer}{a}{middle}{b}{form.outer}", f"{a}{x * y}{b}", literal)
+    return Expression(f"{form.outer}{a}{middle}{b}{form.outer}", f"{a}{x * y}{b}", literal,
+                      re.compile(f"{a}{x * y}(?:{own[2]}){b}" if own else f"{a}{x * y}{b}"))
 
 
 class CodeEvalValidator(ValueProbeValidator):
@@ -117,18 +130,29 @@ class CodeEvalValidator(ValueProbeValidator):
                 return Case(LEAD, f"{inside.value!r} is computed as well, so a template engine does it: this is "
                                   "template injection (ssti), not an evaluator")
 
+        own = None
+        if form.outer:
+            for own in _OWN[form.language]:
+                sent = expression(form, own=own)
+                out = await probe.ask(sent.value)
+                if sent.shown(out):
+                    what = f"{sent.value!r} gave {found[0]!r}" if (found := sent.written.search(out.body or "")) else what
+                    break
+            else:
+                return Case(LEAD, f"{what}, but nothing that only a programming language has was read: a field for formulas "
+                                  "in a closed language does that by design. Check by hand what else it takes")
+
         def attack() -> tuple[str, Any]:
-            new = expression(form)
+            new = expression(form, own=own)
             return new.value, new.shown
 
         def control() -> tuple[str, Any]:
-            new = expression(form, ":")
+            new = expression(form, ":", own=own)
             return new.value, lambda answer: not new.computed(answer)
         if not await probe.proves(attack, control):
             return Case(NEGATIVE, f"{what}, but not every time: the page answers by turns or by chance")
-        by_design = (" The whole value is an expression here: where the field is meant to take a formula, check "
-                     "whether its language is a closed one." if form.outer else "")
-        return Case(CONFIRMED, f"a {form.language} expression {form.place} is evaluated ({what})",
+        read = f" It also read a name that only {own[0]} has, so this is no closed formula language." if own else ""
+        return Case(CONFIRMED, f"a {own[0] if own else form.language} expression {form.place} is evaluated ({what})",
                     f"The request held the two numbers and not their product; the multiplication did not come back. The "
                     f"twin {other.value!r} did not give a product. {probe.repeats} requests a side in a random order, each "
-                    f"with new words and numbers, all agreed.{by_design}", out, (twin,))
+                    f"with new words and numbers, all agreed.{read}", out, (twin,))

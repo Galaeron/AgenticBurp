@@ -391,6 +391,8 @@ command injection, all off as shipped; each needs `active_enabled`:
   in a secret random order, all agree. Anything less is a lead or a negative.
 - **`argument_option` asks only where there is evidence:** a finding of this or the command class names the input, or its name
   and the captured answer both fit a converter, an archiver, a fetch, a version-control or a lookup tool.
+- **Formula fields.** Where the whole value is evaluated, a sum joined to text is not enough: the proof also reads a name that only
+  JavaScript, Python, Ruby or PHP itself has. A closed formula language stays a lead.
 - **Neighbours.** Where a template engine computes the value, or a shell reads it, the result is a lead that names `ssti` or
   `command_injection`; a page that calls any address it is given is a lead for `ssrf`.
 - **Limits.** 12 requests an input (`max_requests_per_input`, can only be lowered) and 20 inputs a run (`max_inputs`), and 17 more
