@@ -167,7 +167,7 @@ At most three implementers at once. `R2` to `R5` are the remaining groups of the
 | 5 | P09, P10, P11 |
 | 6 | P12 |
 | 7 | P13, P15, P16 |
-| 8 | P17, P18, P19 |
+| 8 | P17, P18 (framing, XSSI, XS-Leaks), P19; then P18b (storage secrets, CSP bypass, service worker, browser cache) |
 | 9 | P20, P21, P23 |
 | 10 | P14, P22, P24 |
 | 11 | P25, P26, P27 |
