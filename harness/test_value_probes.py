@@ -20,10 +20,14 @@ import httpx
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures import value_engines as engines
 from harness.testing_fixtures.fake_run import bind_run
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import argument_option_validator as av
 from harness.validators import code_eval_validator as cv
 from harness.validators import page_directives_validator as pv
 from harness.validators import value_probe as vp
+
+
+setUpModule, tearDownModule = module_temp_store()
 
 LEGS = {"code_eval": cv.CodeEvalValidator, "argument_option": av.ArgumentOptionValidator,
         "page_directives": pv.PageDirectivesValidator}

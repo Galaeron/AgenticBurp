@@ -12,10 +12,13 @@ import httpx
 
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.fake_run import bind_run
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.value_engines import called_by_a_parser, called_by_a_preview, called_by_a_shell
 from harness.validators import call_proof
 from harness.validators import command_injection_validator as cmdi
 from harness.validators import xxe_validator as xxe
+
+setUpModule, tearDownModule = module_temp_store()
 
 
 class Listener:
