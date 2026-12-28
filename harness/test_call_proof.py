@@ -216,6 +216,20 @@ class ChanceTests(unittest.TestCase):
     async def no_wait(listener, tokens, timeout=0):
         return next((t for t in tokens if t in listener.hits), None)
 
+    def test_a_called_control_names_a_plain_fetch_also_when_a_repeat_of_the_payload_was_missed(self):
+        async def verdict(called):
+            listener = Listener()
+
+            async def send(value):
+                if value.startswith(called):
+                    listener.call(value)
+                return "ok"
+            return (await call_proof.closing_calls(listener, send, "run ".__add__, "say ".__add__, timeout=0.05,
+                                                   repeats=3)).verdict
+        for called, expected in (("run", call_proof.PROVEN), ("say", call_proof.ANY_ADDRESS),
+                                 (("run", "say"), call_proof.ANY_ADDRESS), ("none", call_proof.NOT_EVERY_TIME)):
+            self.assertEqual(asyncio.run(verdict(called)), expected, called)
+
     def test_a_page_that_calls_now_and_then(self):
         rng = random.Random(22)
         for share in (0.3, 0.5, 0.8):

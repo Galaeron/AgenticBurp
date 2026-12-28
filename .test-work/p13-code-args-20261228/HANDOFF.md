@@ -1,6 +1,7 @@
 # P13 handoff: values that end up as code, as an option of a program, or as a page directive
 
-Branch `claude/p13-code-args`, from `2d3e5ea5`. All three parts are built; every switch is off.
+Branch `claude/p13-code-args`, from `2d3e5ea5`, with `claude/tender-darwin-8xspa9` at `5c915f63` merged in. All three parts are built; every
+switch is off. A fix of `command_injection` and `xxe` is in a commit of its own (`76ad92ec`), see below.
 
 ## What is there
 - `harness/validators/value_probe.py`: what the three share. One input at a time, its limits, writes and restore, the closing repeats, the words.
@@ -9,8 +10,9 @@ Branch `claude/p13-code-args`, from `2d3e5ea5`. All three parts are built; every
 - `callback_listener.py`: the choice of our listener, moved out of `jwt_key_sources.py`, which now calls it. No change there otherwise.
 - `RunContext.probed_inputs`: the inputs examined in this run and their results. An input asked again in the same run is not sent again
   unless it was confirmed.
-- Tests: `test_value_probes.py`, `test_value_probe_drive.py` (through the coverage drive), `test_clean_twin_values.py`. Fixtures:
-  `value_engines.py` (a tiny interpreter, programs as texts, readers of directives), `clean_twin_values.py` (11 pages, 4 with a vulnerable form).
+- `call_proof.py`: the closing repeats of a call to our listener, shared with `command_injection` and `xxe`.
+- Tests: `test_value_probes.py`, `test_call_proof.py`, `test_value_probe_drive.py` (through the coverage drive), `test_clean_twin_values.py`. Fixtures:
+  `value_engines.py` (a tiny interpreter, programs as texts, readers of directives), `clean_twin_values.py` (12 pages, 5 with a vulnerable form).
   All three checks are on in the active runs of every clean-twin group.
 
 ## How the three neighbours are kept apart
@@ -22,6 +24,26 @@ Branch `claude/p13-code-args`, from `2d3e5ea5`. All three parts are built; every
 - **Directive or fetch.** The twin holds the same kind of address in an element nobody knows. Called too: a lead that names `ssrf`.
 - A result names its own class. `code_eval` and `argument_option` are also asked for findings labelled as command injection; what they
   confirm there is filed as a finding of their own class and is never that finding's proof.
+
+## The fix: a call is no proof by itself
+A page that fetches every address it finds in a text also calls the one in a payload, and `command_injection` and the out-of-band half of `xxe`
+confirmed that. Now the payload and a control of the same length, with an address and nothing to run, go out in a random order, each
+with an address of its own. All are sent first and waited for once, so a late call counts for its own request; the wait for a control is as long
+as for the payload. Any call to a control: a lead for `ssrf`.
+- GET: 8 a side, not the 3 asked for. With 3 a side, a page that fetches half the time passes once in 64 tries. Writes: 3 a side, against the ceiling.
+- `random_order`, not `follows`: with an address for each request one wait does, where `follows` would wait up to 10 s for every control.
+- **Cost.** OOB `xxe` now needs 6 in `mutating_ceiling_by_check.xxe`; at the shipped ceiling of 1 it stays inconclusive. A shell injection into
+  a program that itself fetches addresses stays a lead, because the control is fetched too; `timing_proof` can still prove it.
+
+| Check that uses the listener | Control |
+|---|---|
+| `command_injection`, `xxe` | had none; fixed |
+| `code_eval` and its two neighbours | the shared proof |
+| `jndi_injection` | has one: the same address without the lookup, sent once and not repeated |
+| JWT `jku`, `x5u` | has them: a second key and a garbage signature; a fetch alone is a lead |
+| `ssrf` | needs none: the fetch is the claim |
+| `deserialization_oob` | needs none: the address is inside a base64 pickle, no readable text |
+| Burp plane, `xxe_validation` | had none, not changed: the payloads are sent by the Java extension |
 
 ## Requests
 | Case | Requests |
@@ -52,11 +74,11 @@ Branch `claude/p13-code-args`, from `2d3e5ea5`. All three parts are built; every
 - **Programs covered** (19): curl, wget, aria2c, tar, bsdtar, zip, ImageMagick, ffmpeg, pandoc, wkhtmltopdf, git, svn, hg, whois, nmap, ping, dig, nslookup,
   traceroute. curl, wget, tar, zip, convert, ffmpeg, pandoc and git were compared with the installed programs; the others come from memory.
   Not covered: unzip, 7z, Ghostscript (no text that is clearly their own).
-- **Link preview.** It is in the unit tests, not in the clean twin: a page that fetches any address is really open to SSRF, so it is no safe page.
+- **Link preview.** In the clean twin its safe form lists the addresses and the vulnerable form fetches them, because that is a real `ssrf`. One test runs every
+  active check on the vulnerable form: only `ssrf` may confirm.
 - `max_requests_per_input` can be lowered, not raised. HEAD is not used: these proofs read a body.
 - `execution_planes.py` no longer exists, so nothing was added there.
-- `testing/class_table.py` and both golden fixtures lacked P12's class and row, and `testing.test_class_table` failed on the base for it. I
-  added them with mine. No recorded entry changed: 0 of 173,817 decisions, and no label that had a route.
+- The recorded fixtures are the merged branch's, recorded again on top. No entry changed: 0 of 181,629 decisions, and no label that had a route.
 
 ## Checks
 RESULTS
@@ -75,6 +97,9 @@ a value shown on another page than the one that took it.
 - A confirmation of the three rests on 16 repeats in a secret random order; a template, a shell or a plain fetch behind the same sign
   is reported as a lead for that class.
 
+- `command_injection` and `xxe` confirm a call to the harness's listener only when a control with the same kind of address and nothing to run is not
+  called. A page that fetches any address in a text is now a lead for `ssrf`. For a write this needs 6 more in the check's write ceiling.
+
 ## Questions for the owner
 1. A template that computes the value inside its own expression is only a lead for `ssti`, and the `ssti` check cannot prove that place today. Should
    it learn that form? Recommended: yes, as a small batch of its own.
@@ -82,3 +107,6 @@ a value shown on another page than the one that took it.
    check that. Keep, or make it a lead? Recommended: keep. The brief's calculators take no quotes and stay leads.
 3. Severity if confirmed: `argument_injection` 9.4, `page_directive_injection` 8.2. The proof itself shows only a version text or a date.
    Recommended: keep, as for `jndi_injection`; the proven part is scored L/L/N.
+4. `jndi_injection` sends its control once. Should it use the shared proof as well? Recommended: yes, in a later batch; it needs a resolver that answers now
+   and then to go wrong, which is rare.
+5. The Burp plane's `xxe_validation` needs a control payload in the Java extension. Recommended: until then let it report `supported`, not `confirmed`.
