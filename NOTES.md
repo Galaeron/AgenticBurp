@@ -2,8 +2,9 @@
 
 ## 2026-12-28: rounds 3 and 4 of the full borrow plan, on `claude/tender-darwin-8xspa9`
 - `main` is `be57535c`: round 2 (R2b, R2c, R3, R4, R5, P03, P04, P06), merged after Windows CI run 51858323608 passed.
-- Round 3 is `fc07a870`: P07, P08, P10, R5b, R6 and the repair of confirmations on pages that answer at random. The owner approved
-  its merge once Windows passes. Run 52302615360 failed only on two speed limits; its second attempt decides.
+- Round 3 is `fc07a870`: P07, P08, P10, R5b, R6 and the repair of confirmations on pages that answer at random. Its Windows runs
+  (52302615360, twice) failed on speed limits and on a test that fails by chance in 3 % of runs; both repaired later.
+  It goes into main with round 4, which contains it: `5c915f63`, Windows run 52369994445, approved if that passes.
 - Round 4, on top of it: P09 (token keys), P11 (browser messages), P12 (public backends), `jwt_forge` proven by order, and
   the two speed tests measured against the machine. Running on own branches: P13, P15, P16 (wave 7).
 - The plan: [PLAN.md](.test-work/full-borrow-20261225/PLAN.md), 53 batches; rules in its CONTRACT.md. P05 is stopped; the
@@ -16,8 +17,8 @@
   P06's advice with a real model, a clean-machine install.
 
 ## Next (exact)
-1. When run 52302615360 passes, merge `fc07a870` into main. After it: rebuild and prove the egress proxy image, load the
-   new jar (R6). Then full suite and Windows on this branch's tip, and ask the owner to approve round 4 (one round each).
+1. When run 52369994445 passes, merge `5c915f63` into main. After it: rebuild and prove the egress proxy image, load the
+   new jar (R6), archive the sessions of P09, P11 and P12. Round 5 needs an approval of its own.
 2. Owner, to upgrade to round 2: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.
