@@ -25,6 +25,11 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   asks, as a visitor without a login, for what the run's own scripts and captures name. Only a test identity's own private row
   or file confirms. Reads only; a host outside `server.allowed_hosts` gets nothing, and on a host that serves every customer the
   project must also be in `shared_projects`. A server-only key seen in the page is reported masked and never used.
+- `validators.browser_messages` (off): opens a page in the headless browser and tests three flaws that exist only there: a window
+  of another site that can make the page run script, or gets the user's data as an answer; an address part that moves the page's
+  own request to another path; and the page's own script sending the visitor to any site. Every request that is not a read stays in
+  the browser. At most 20 page loads a run.
+- Two speed tests counted seconds and failed on a slow build machine with unchanged code; they now measure that machine first.
 
 ### Excluded paths and the time window hold for every sender
 
