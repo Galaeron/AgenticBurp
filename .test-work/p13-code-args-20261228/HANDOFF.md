@@ -1,7 +1,7 @@
 # P13 handoff: values that end up as code, as an option of a program, or as a page directive
 
-Branch `claude/p13-code-args`, from `2d3e5ea5`, with `claude/tender-darwin-8xspa9` at `5c915f63` merged in. All three parts are built; every
-switch is off. A fix of `command_injection` and `xxe` is in a commit of its own (`76ad92e2`), see below.
+Branch `claude/p13-code-args`, from `2d3e5ea5`, with `claude/tender-darwin-8xspa9` at `4043e7aa` merged in. All three parts are built; every
+switch is off. The fix of the checks that take a call to our listener as proof is in commits of its own (`76ad92e2`, `f28a83fb`), see below.
 
 ## What is there
 - `harness/validators/value_probe.py`: what the three share. One input at a time, its limits, writes and restore, the closing repeats, the words.
@@ -10,7 +10,7 @@ switch is off. A fix of `command_injection` and `xxe` is in a commit of its own 
 - `callback_listener.py`: the choice of our listener, moved out of `jwt_key_sources.py`, which now calls it. No change there otherwise.
 - `RunContext.probed_inputs`: the inputs examined in this run and their results. An input asked again in the same run is not sent again
   unless it was confirmed.
-- `call_proof.py`: the closing repeats of a call to our listener, shared with `command_injection` and `xxe`.
+- `call_proof.py`: the closing repeats of a call to our listener, shared with `command_injection`, `xxe` and `deserialization_oob`.
 - Tests: `test_value_probes.py`, `test_call_proof.py`, `test_value_probe_drive.py` (through the coverage drive), `test_clean_twin_values.py`. Fixtures:
   `value_engines.py` (a tiny interpreter, programs as texts, readers of directives), `clean_twin_values.py` (12 pages, 5 with a vulnerable form).
   All three checks are on in the active runs of every clean-twin group.
@@ -26,16 +26,26 @@ switch is off. A fix of `command_injection` and `xxe` is in a commit of its own 
   confirm there is filed as a finding of their own class and is never that finding's proof.
 
 ## The fix: a call is no proof by itself
-A page that fetches every address it finds in a text also calls the one in a payload, and `command_injection` and the out-of-band half of `xxe`
-confirmed that. Now the payload and a control of the same length, with an address and nothing to run, go out in a random order, each
-with an address of its own. All are sent first and waited for once, so a late call counts for its own request; the wait for a control is as long
-as for the payload. Any call to a control: a lead for `ssrf`.
+A page that fetches addresses it finds in a text also calls the one in a payload, and `command_injection`, the out-of-band half of `xxe` and the
+pickle beacon of `deserialization_oob` confirmed that. Now the payload and its controls go out in a random order, each with an address of its
+own. All are sent first and waited for once, so a late call counts for its own request; the wait for a control is as long as for the
+payload. Any call to a control: a lead for `ssrf`.
+- **Two kinds of control**, both among the repeats, on a write too: the payload's words without a sign (`,curl -s <address>`), and its very signs
+  without a program (`;<address>`). In XML: an entity of plain text, and the same words in a comment. For the beacon: a pickle that only
+  holds the text. So a page that takes an address only at the end of a line, or none after a comma, is no longer confirmed.
 - GET: 8 a side, not the 3 asked for. With 3 a side, a page that fetches half the time passes once in 64 tries. Writes: 3 a side, against the ceiling.
 - `random_order`, not `follows`: with an address for each request one wait does, where `follows` would wait up to 10 s for every control.
-- **Cost.** OOB `xxe` now needs 6 in `mutating_ceiling_by_check.xxe`; at the shipped ceiling of 1 it stays inconclusive. A shell injection into
+- **Cost.** OOB `xxe` and a beacon in a POST now need 6 in their entry of `mutating_ceiling_by_check`; at the shipped ceiling of 1 it stays inconclusive. A shell injection into
   a program that itself fetches addresses stays a lead, because the control is fetched too; `timing_proof` can still prove it.
 
 The other checks that use the listener were read for the same question; the result went to the orchestrating session by message.
+
+## A formula field is no evaluator
+Where the value is the whole expression, a product between two words is what a closed formula language gives too. There the proof also reads a name
+that only the language itself has, without a call: `typeof globalThis`, `().__class__.__name__`, `RUBY_ENGINE`, `PHP_INT_SIZE`. It is part of the closing
+repeats. Otherwise: a lead. Inside a quoted string the product is enough, because ending a string is never meant.
+Run against the real languages (not in the tests): eval of Node 22, Python 3.13, Ruby 3.3 and PHP 8.3 confirmed, each under its own name; jexl, mathjs,
+expr-eval, jsonata, simpleeval and Symfony ExpressionLanguage not. `/bin/sh` with curl and wget: every payload form of `command_injection` confirmed.
 
 ## Requests
 | Case | Requests |
@@ -70,7 +80,7 @@ The other checks that use the listener were read for the same question; the resu
   active check on the vulnerable form: only `ssrf` may confirm.
 - `max_requests_per_input` can be lowered, not raised. HEAD is not used: these proofs read a body.
 - `execution_planes.py` no longer exists, so nothing was added there.
-- The recorded fixtures are the merged branch's, recorded again on top. No entry changed: 0 of 181,629 decisions, and no label that had a route.
+- The recorded fixtures are the merged branch's, recorded again on top. No entry changed: 0 of the recorded decisions, and no label that had a route.
 
 ## Checks
 RESULTS
@@ -89,13 +99,11 @@ a value shown on another page than the one that took it.
 - A confirmation of the three rests on 16 repeats in a secret random order; a template, a shell or a plain fetch behind the same sign
   is reported as a lead for that class.
 
-- `command_injection` and `xxe` confirm a call to the harness's listener only when a control with the same kind of address and nothing to run is not
+- `command_injection`, `xxe` and `deserialization_oob` confirm a call to the harness's listener only when no control with the same kind of address and nothing to run is
   called. A page that fetches any address in a text is now a lead for `ssrf`. For a write this needs 6 more in the check's write ceiling.
 
-## Questions for the owner
+## Questions for the owner (both answered: 1 as a later batch, 2 keep)
 1. A template that computes the value inside its own expression is only a lead for `ssti`, and the `ssti` check cannot prove that place today. Should
    it learn that form? Recommended: yes, as a small batch of its own.
-2. A field that takes a whole expression by design in a closed formula language that joins text would be confirmed as `code_eval`; the evidence says to
-   check that. Keep, or make it a lead? Recommended: keep. The brief's calculators take no quotes and stay leads.
-3. Severity if confirmed: `argument_injection` 9.4, `page_directive_injection` 8.2. The proof itself shows only a version text or a date.
+2. Severity if confirmed: `argument_injection` 9.4, `page_directive_injection` 8.2. The proof itself shows only a version text or a date.
    Recommended: keep, as for `jndi_injection`; the proven part is scored L/L/N.
