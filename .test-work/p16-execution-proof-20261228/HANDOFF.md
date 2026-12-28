@@ -1,0 +1,77 @@
+# P16 handoff: one call to our own listener
+
+Branch `claude/p16-execution-proof`, from `afaf1210`. Both parts are built, each behind a switch of its own, both off.
+
+## The payloads (all of them: `harness/validators/execution_proof_table.py`)
+| Entry | Asked after | Single effect | Documented where | Payload, `A` is the address | Inert twin | "Code execution"? |
+|---|---|---|---|---|---|---|
+| Smarty | `{89*97}` or `{{89*97}}` computed | fetches | Smarty manual, `{fetch}` | `{fetch file='A'}` | `{'A'\|default:''}` | no: the engine's own loader ran |
+| Laravel Blade | `{{89*97}}` | fetches | Laravel, HTTP Client and Displaying Data | `{{ Http::get('A') }}` | `{{ urldecode('A') }}` | yes, PHP |
+| ERB | `<%= 89*97 %>` | fetches | Ruby, ERB and `Net::HTTP.get` | `<%= Net::HTTP.get(URI('A')) %>` | `<%= Kernel.String(URI('A')) %>` | yes, Ruby |
+| Haml or Slim | `#{89*97}` | fetches | Haml, Ruby Interpolation | `#{Net::HTTP.get(URI('A'))}` | `#{Kernel.String(URI('A'))}` | yes, Ruby |
+| Java object | value recognised by its bytes | resolves | Java serialization specification, ch. 6; serialized form of `HashMap` and `URL` | `HashMap` with one `URL` key, stored hash code -1 | same bytes, stored hash code 1 | no: "the server builds objects from the user's bytes" |
+
+`A` is new and random for each request; any other form of address raises. `test_execution_proof_table.py` walks through the
+table and breaks each condition once. Every byte of the Java object is explained in that test.
+
+## Left out, and why (`LEFT_OUT` in the table)
+- Jinja2, Jakarta expression language: no loading function; the known ways leave the sandbox or use reflection.
+- Mako, Tornado: need an import first. Twig, FreeMarker, Velocity: include asks the application's own loader, not an address.
+- Thymeleaf: a fragment by address works only where the application added a resolver.
+- EJS, Pug and other JavaScript engines: `fetch()` answers later, and an unhandled failure ends the whole Node.js process.
+- PHP and .NET objects: no single lookup or fetch from the language's own classes. The passive result stays and says so.
+- ERB, Haml: `net/http` is not loaded by the payload (that would be a second action). An application without it shows nothing.
+
+## How it proves
+One payload, then (if its address was called) its twin, then 3 of each in a secret random order through `random_order.follows`.
+Every payload must call, no twin may, and all twins are looked at again at the end for a late call. For templates an answer that
+shows the address back as text between our marks also counts against it. A lost, throttled or refused answer ends the input
+undecided; nothing is resent, whatever `transport.backoff` says. No call and no verified way to the listener is "undecided".
+
+**What 3 a side is worth.** Something that opens addresses strictly by turns passes the last six with a chance of 1 in 20 once the
+first pair fitted; one that opens half of them by chance passes all eight with 1 in 256. For templates the shown text closes
+this; for objects it does not. `validators.execution_proof.repeats` goes up to 8 (1 in 12,870 by turns, 18 requests).
+
+## Requests for each input
+| Case | Requests |
+|---|---|
+| nothing calls | 1 per payload that fits (1 or 2 today, limit 4) |
+| the twin is called too | 2 |
+| confirmed | 8, plus 1 for each payload tried before it |
+| a write | 1 more: the captured request, last. Needs 9 free writes before each payload |
+
+At most 6 inputs a run, both checks together, one request at a time. `ssti` still sends its own 3 to 8 first. The write count is shared
+by the finding: set `mutating_ceiling_by_check: {ssti: 8, execution_proof: 20}` for a POST template; 9 is enough for an object.
+
+## Deviations and decisions to look at
+- A lookup needs a domain delegated to our listener: new settings `collaborator.dns_zone` and `dns_port`, empty as shipped. Without them the
+  Java case is "not tested" and says what to set. Naming the domain is its approval; there is no second record as for LDAP.
+- ERB, Haml and Blade have no loader of their own: their expressions are Ruby or PHP, and the function is the language's or framework's
+  documented one. I read "functions the engine itself offers" to include that. If not, delete three lines of the table.
+- `allow_mutating_replay` is needed for a GET; the ceiling entry only for a write, because the gate counts writes.
+- `ssti` keeps its own severity and its `code_execution` impact fact, which it already set on the computed product alone. The
+  new sentence never says more than the call showed. The Java finding is capped at High.
+- No new class and no new check name, so the class table and both golden fixtures are unchanged.
+- Stored template values, raw bytes in a body, and an object with something attached (a signature) are not tested, and say so or are skipped.
+
+## Verification (Python 3.14.6, Linux)
+- Full suite on the final code: running; the result follows in the next commit.
+- ruff, mypy, import rules, error policy, history references and the settings stub: clean.
+- Broken on purpose, a test failed each time: the twin's control, the call itself, the repeats, the late look, the shown text, the
+  replay gate, the write ceiling, the input limit, the resend guard, the off switch.
+- The Java bytes equal what the serializer of OpenJDK 21 writes for the same map. Written only; nothing was read back.
+
+## Not tested
+- No real engine, no real object reader and no live target. The forms come from the documentation; the fixtures know only the table.
+- A real delegated domain, a resolver on port 53, and a target behind a proxy.
+- Windows.
+
+## Changelog lines
+- `validators.ssti.execution_proof` and `validators.deserialization.execution_proof` (off): show that an input runs a function, by one call to
+  the harness's own listener and nothing else. Templates: Smarty, Blade, ERB, Haml and Slim. Objects: Java, by a lookup. Confirmed only
+  when the call follows the payload and never its inert twin.
+- `collaborator.dns_zone` and `collaborator.dns_port`: a domain of your own whose lookups reach the listener.
+
+## Questions for the owner
+1. Should the Ruby and PHP entries stay, given the reading above?
+2. Three or more repeats for objects? Three is what the brief says; five would make "by turns" 1 in 252.
