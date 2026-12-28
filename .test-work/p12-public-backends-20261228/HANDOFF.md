@@ -10,8 +10,11 @@ Branch `claude/p12-public-backends`, from `fc07a870`. Switch: `validators.public
   what it reports. `public_backend_cross.py`: a refused row as the second identity, decided by `CrossIdentityValidator` itself.
 - `harness/public_backend_run.py`: called once from the legs stage. Findings go straight to the result, never into the engagement's
   endpoints, so no other check sends to those hosts. Report: `crawl_loop.public_backends`.
-- Transport: `TypedRequest.answer_note`. Evidence stores that note instead of the body, no observer of the run is shown the answer, nothing is resent.
-- Passive plumbing, only with the switch on: the crawler feeds the reader; supplied captures of another origin are kept aside; both are journaled.
+- Transport: `TypedRequest.answer_note`, honoured for the capability `public_backends` only and ignored for every other. Evidence says
+  "body withheld" and stores the note; address, status, headers and size stay on record. No observer of the run is shown the body, an
+  error text does not quote it, nothing is resent.
+- Passive plumbing, only with the switch on: the crawler feeds the reader; supplied captures of another origin are
+  kept aside, from hosts in scope only, at most 50 of 262,144 characters, dropped once the check has read them. The journal holds the first, never the second.
 - `harness/token_text.py`: four small helpers moved out of `session_import_identity.py` and `secret_disclosure.py`, unchanged.
 - Class `public_backend_exposure` (CWE-862), row `AV-BACKEND-PUBLIC-01` (WSTG-CONF-11), CVSS, write-up, manual. Requirements 89 to 90.
 
@@ -29,7 +32,9 @@ No writes. At most 60 requests, 3 projects, 12 names a project, 2 known rows a t
 ## Deviations
 - **Shared hosts need one more entry.** Firestore, Firebase Storage, `storage.googleapis.com` and path-style S3 answer for every customer. The
   brief's "first path part is the project found" would also admit a stranger's bucket that a page names. Such a project is asked only when
-  its name is in `validators.public_backends.shared_projects`. Stricter than the brief.
+  `<service>/<name>` is in `validators.public_backends.shared_projects` (`google_storage/my-bucket`); a name counts for one service. The
+  shared hosts are listed once, in `SHARED_HOSTS`. A host counts as the application's own only when that very host is listed. Accepted by the
+  coordinating session.
 - **Supabase bucket listings are not asked for**: the call is a POST, which the gate counts as a write. A known file is asked by HEAD.
 - **A shown owner is required.** "Seen in the identity's logged-in answer" also holds for a catalogue. A row counts as an identity's own when it
   is its account, an owner field names the account, it carries the identity's address, self_ownership saw it created, or `authz.owners` says so.
@@ -49,6 +54,7 @@ No writes. At most 60 requests, 3 projects, 12 names a project, 2 known rows a t
 - The second-identity read covers Supabase and Firestore. Realtime Database takes its login in the address, which a run's session cannot carry.
 - Row ids are read from `id`, `uuid`, `uid`, `_id`, `guid`; Firestore subcollections are asked at their top collection.
 - A Realtime Database child without a known id is read whole (one record); its size cannot be bounded.
+- A resumed run has no captures of other origins; the check then rests on what the application itself returned.
 - An entry in `server.allowed_hosts` admits that host for the whole run, not for this check alone.
 
 ## Where the answer forms come from
@@ -59,9 +65,15 @@ the status Firebase Storage gives a missing file, and Google Storage taking `lis
 
 ## Checks
 Linux, Python 3.14.6, `harness/requirements.lock`, clean worktree:
-- `python -m harness.suite full --strict-skips` on `54d6f2ca`: running when this was written, result to follow.
+- `python -m harness.suite full --strict-skips` on `41ca7a47`: exit 1; 696 modules, 10,958 tests, 10 skipped (Windows or Docker only), 1,079 s.
+  Four tests failed, all because the new class had no recorded entry: two in `test_validator_capability_golden`, one in
+  `test_validator_routing_golden`, one in the evaluation tier's `testing/test_class_table.py`. Fixed in `805ea5fa`: the fixtures only gain entries
+  (1,953 decisions, all "disabled"; 27 routes), none changed or removed; the class is under A01. Those three modules pass there.
+  **The full suite was not run again after that fix**, so there is no green full run.
+- On `805ea5fa`: `python -m harness.suite smoke` exit 0; `python -m unittest harness.test_orchestrator_precondition` 74, OK; this batch's
+  own modules 55 and 10, OK.
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `harness.config_settings_gen --check`: no findings.
-- 49 deliberate breaks, one at a time: every one is caught. In earlier rounds 12 survived; 11 got a test, and one was a condition that a
+- 62 deliberate breaks, one at a time: every one is caught. In earlier rounds 14 survived; 13 got a test, and one was a condition that a
   second one already covered, which I removed.
 
 ## Not tested
@@ -75,5 +87,5 @@ Any real provider; Windows; a run with a real model; a resumed run end to end (t
 - The run transport can keep an answer from storage and from every observer (`TypedRequest.answer_note`).
 
 ## Questions for the owner
-- Is the extra entry for shared hosts wanted?
-- Should the recorded-session import keep captures of other in-scope origins for this check?
+- None open. Decided by the coordinating session: the entry for shared hosts stays; the recorded-session import may keep captures of
+  other in-scope origins for this check in a later batch.
