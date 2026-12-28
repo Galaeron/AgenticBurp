@@ -810,4 +810,5 @@ class _EngagementLegs:
         args = self.args
         return list(shape_precondition_legs(node, exchange, args.roles, args.base_url,
                                             gate=run_gate(args.run_context))) + [
-            (f.vulnerability_class, exchange) for f in java_object_finding(exchange, self.val._deser)]
+            (f.vulnerability_class, exchange) for f in java_object_finding(
+                exchange, getattr(getattr(self, "val", None), "_deser", None))]
