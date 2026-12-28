@@ -83,10 +83,16 @@ expr-eval, jsonata, simpleeval and Symfony ExpressionLanguage not. `/bin/sh` wit
 - The recorded fixtures are the merged branch's, recorded again on top. No entry changed: 0 of the recorded decisions, and no label that had a route.
 
 ## Checks
-RESULTS
+Linux, Python 3.14.6, `harness/requirements.lock`, Playwright 1.63.0, a worktree of its own:
+- `python -m harness.suite full` on `ca96e6fb`, the final code: exit 0, 1214 s; 709 modules, 11,208 tests, 10 skipped, 0 failed; native 38 passed;
+  evaluation 445 and 60 passed. Earlier runs on earlier commits ended with exit 1. Causes, all fixed: the length limit of the catalog module, three
+  test doubles or pages that called any address, a chance limit set too tight, and two test modules without a temporary store.
+- `python -m harness.suite smoke` (302 tests) and `python -m unittest harness.test_orchestrator_precondition` (74): OK, run before the last merge; the full run holds all of these modules.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `tools/error_policy.py`, `tools/history_refs.py`, `python -m harness.config_settings_gen --check`: no findings.
+- 81 deliberate breaks of the new code and the fix, one at a time: every one makes a test fail. Those that first survived got a test.
 
 ## Not tested
-Windows; a live target; a real evaluator, program behind a page, web server or cache (the fixtures imitate them); a listener that is not on loopback;
+Windows; a live target; a real web server or cache that reads includes (the fixtures imitate them); a listener that is not on loopback;
 a value shown on another page than the one that took it.
 
 ## Proposed changelog lines
