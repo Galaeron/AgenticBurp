@@ -553,6 +553,13 @@ class ValidatorsAccessBypassSettings(BaseModel):
     duplicate_parameters: bool
 
 
+class ValidatorsArgumentOptionSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
 class ValidatorsAuthSequenceSettings(BaseModel):
     confirm_lookup: bool
     timeout: int | float | None
@@ -586,6 +593,13 @@ class ValidatorsChallengeEchoSettings(BaseModel):
     confirm: bool
     active_submit: bool
     max_submissions: int
+
+
+class ValidatorsCodeEvalSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
 
 
 class ValidatorsCommandInjectionSettings(BaseModel):
@@ -675,6 +689,13 @@ class ValidatorsOptimisticLockSettings(BaseModel):
     token_required_paths: list[Any]
 
 
+class ValidatorsPageDirectivesSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
 class ValidatorsPathTraversalSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -728,6 +749,9 @@ class ValidatorsSettings(BaseModel):
     command_injection: ValidatorsCommandInjectionSettings
     timing_proof: ValidatorsTimingProofSettings
     query_injection: ValidatorsQueryInjectionSettings
+    code_eval: ValidatorsCodeEvalSettings
+    argument_option: ValidatorsArgumentOptionSettings
+    page_directives: ValidatorsPageDirectivesSettings
     authz_reads: ValidatorsAuthzReadsSettings
     graphql_authz: ValidatorsGraphqlAuthzSettings
     jndi_injection: ValidatorsJndiInjectionSettings
@@ -1202,6 +1226,12 @@ def validator_section(validators: ValidatorsSettings, name: Literal['command_inj
 def validator_section(validators: ValidatorsSettings, name: Literal['timing_proof']) -> ValidatorsTimingProofSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['query_injection']) -> ValidatorsQueryInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['code_eval']) -> ValidatorsCodeEvalSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['argument_option']) -> ValidatorsArgumentOptionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['page_directives']) -> ValidatorsPageDirectivesSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['authz_reads']) -> ValidatorsAuthzReadsSettings: ...
 @overload

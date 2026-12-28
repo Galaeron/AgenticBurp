@@ -102,7 +102,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
 # out-of-band callback on a unique token: safe to overlap on a GET/HEAD/OPTIONS cell.
 _SHARED_LEG_CONFIRMATIONS = frozenset({
     "cross_identity", "jwt_forge", "ssrf", "ssti", "command_injection", "path_traversal",
-    "jndi_injection", "query_injection", "authz_reads", "graphql_authz",
+    "jndi_injection", "query_injection", "code_eval", "argument_option", "page_directives", "authz_reads", "graphql_authz",
     "inband_injection", "access_bypass", "graphql",
     "open_redirect", "csp", "cors", "nosql", "header_injection", "listing_exposure",
     "filter_bypass", "metrics_exposure", "sensitive_file", "well_known",

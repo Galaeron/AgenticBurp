@@ -70,6 +70,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # public-backends (P12): a hosted database or file store the page reads itself hands a
     # test identity's private data to a visitor (CWE-862): public_backend_validator.
     "public_backend_exposure",
+    # P13: a value evaluated as code (CWE-95), taken as a program's option (CWE-88) or read as
+    # a server-side or edge-side include (CWE-97): code_eval, argument_option, page_directives.
+    "code_eval", "argument_injection", "page_directive_injection",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -300,6 +303,22 @@ _SYNONYMS: dict[str, str] = {
     "lucene query injection": "query_language_injection",
     "cypher injection": "query_language_injection",
     "filter expression injection": "query_language_injection",
+    "code_eval": "code_eval", "code evaluation": "code_eval", "eval injection": "code_eval",
+    "eval_injection": "code_eval", "dynamic code evaluation": "code_eval",
+    "server-side code evaluation": "code_eval", "server side code evaluation": "code_eval",
+    "argument_injection": "argument_injection", "argument injection": "argument_injection",
+    "option injection": "argument_injection", "option_injection": "argument_injection",
+    "command argument injection": "argument_injection",
+    "parameter injection into a program": "argument_injection",
+    "page_directive_injection": "page_directive_injection", "page directive injection": "page_directive_injection",
+    "ssi injection": "page_directive_injection", "ssi_injection": "page_directive_injection",
+    "server-side includes injection": "page_directive_injection",
+    "server side includes injection": "page_directive_injection",
+    "server-side include injection": "page_directive_injection",
+    "server side include injection": "page_directive_injection",
+    "esi injection": "page_directive_injection", "esi_injection": "page_directive_injection",
+    "edge-side include injection": "page_directive_injection",
+    "edge side include injection": "page_directive_injection",
     "public_backend_exposure": "public_backend_exposure",
     "public backend exposure": "public_backend_exposure",
     "missing row level security": "public_backend_exposure", "public storage bucket": "public_backend_exposure",
