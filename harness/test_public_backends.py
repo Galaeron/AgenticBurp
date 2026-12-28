@@ -16,7 +16,8 @@ from unittest.mock import patch
 from harness import global_throttle, public_backend_run, public_backend_settings as settings, store
 from harness.models import HttpExchange
 from harness.role_crawl import RoleSession
-from harness.run_context import AddressPins, RunContext
+from harness.run_context import AddressPins, RunContext, ScopePolicy, TypedRequest
+from harness.run_context_send import WITHHELD, send_failed
 from harness.testing_fixtures import public_backends as fake
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.public_backends import File, Hosted, Names, Table, World
@@ -178,11 +179,11 @@ class ConfirmTests(Base):
         texts = lambda h: ['initializeApp({apiKey:"%s",projectId:"shop-demo"});getDocs(collection(db,"orders"))' % fake.GOOGLE_KEY]
         captures = lambda h: [capture(f"{APP}/api/orders", [ORDER])]
         go = lambda table, **kw: self.check(World({"orders": table}), texts, captures, hosts=[fake.FIRESTORE], **kw)
-        out = go(Table(fake.ORDERS), shared=["shop-demo"])
+        out = go(Table(fake.ORDERS), shared=["firestore/shop-demo"])
         self.assertIn("orders (fields address, phone", out.of("confirmed")[0]["summary"])
         self.assertTrue(all(p.startswith("/v1/projects/shop-demo/databases/(default)/documents/") for _, _, p, _ in out.sent))
         self.assertTrue(all(h["x-goog-api-key"] == fake.GOOGLE_KEY and "key=" not in p for _, _, p, h in out.sent))
-        self.assertEqual(go(Table(fake.ORDERS, fake.owner_only), shared=["shop-demo"]).of("confirmed"), [])
+        self.assertEqual(go(Table(fake.ORDERS, fake.owner_only), shared=["firestore/shop-demo"]).of("confirmed"), [])
 
     def test_realtime_database(self):
         texts = lambda h: [f'const c={{databaseURL:"{h.at(fake.REALTIME)}"}};onValue(ref(db,"orders/"+id),f)']
@@ -265,6 +266,13 @@ class LookAlikeTests(Base):
         row = {k: v for k, v in ORDER.items() if k != "user_id"}
         self.assertObservedOnly(self.supabase(Table([row]), self.own(row)))
 
+    def test_an_owner_field_with_a_display_name_names_nobody(self):
+        me = capture(f"{APP}/api/me", {"id": fake.ALICE, "display_name": "Alice", "email": "alice@tests.example"})
+        for owner, found in (("Alice", 0), ("alice@tests.example", 1)):
+            row = {"id": 41, "owner": owner, "address": ORDER["address"]}
+            out = self.supabase(Table([row]), lambda h, row=row: [me, *self.own(row)(h)])
+            self.assertEqual(len(out.of("confirmed")), found, owner)
+
     def test_same_id_other_values(self):
         other = {**ORDER, "address": "7 Elsewhere Way", "phone": "+44 7000 000007"}
         self.assertObservedOnly(self.supabase(Table([other])))
@@ -295,8 +303,8 @@ SIGNED = "?X-Amz-Signature=0123456789abcdef"
 
 
 class FileTests(Base):
-    PLACES = {"s3": (fake.S3, "/", ()), "s3 by path": (fake.S3_PATH, "/shop-uploads/", ("shop-uploads",)),
-              "google": (fake.GCS, "/shop-uploads/", ("shop-uploads",)), "azure": (fake.AZURE, "/shop-uploads/", ())}
+    PLACES = {"s3": (fake.S3, "/", ()), "s3 by path": (fake.S3_PATH, "/shop-uploads/", ("s3/shop-uploads",)),
+              "google": (fake.GCS, "/shop-uploads/", ("google_storage/shop-uploads",)), "azure": (fake.AZURE, "/shop-uploads/", ())}
 
     def files(self, world: World, place: str = "s3", *, signed: str = SIGNED, page: str = "", shared=None) -> Outcome:
         host, prefix, names = self.PLACES[place]
@@ -347,7 +355,7 @@ class FileTests(Base):
                                  response_headers={"ETag": File().etag})]
         for world, found in ((World(files={FILE_KEY: File(public=True)}), 1), (World(files={FILE_KEY: File()}), 0),
                              (World(files={FILE_KEY: File()}, lists_files=True), 1)):
-            out = self.check(world, lambda h: [], captures, hosts=[fake.FIRE_STORAGE], shared=["shop-demo.appspot.com"])
+            out = self.check(world, lambda h: [], captures, hosts=[fake.FIRE_STORAGE], shared=["firebase_storage/shop-demo.appspot.com"])
             self.assertEqual(len(out.of("confirmed")), found, out.text)
 
     def test_supabase_storage_is_asked_by_head_and_never_listed(self):
@@ -374,6 +382,12 @@ class SecondIdentityTests(Base):
         self.assertTrue(all(i.startswith("eq.") and i[3:].isdigit() for i in ids), ids)
         self.assertEqual(len(set(ids)), 3)      # alice's, bob's and one that nobody has
 
+    def test_the_applications_own_login_is_never_sent_to_the_provider(self):
+        captures = lambda h: [capture(f"{APP}/api/orders", [ORDER]), capture(f"{APP}/api/orders", [fake.ORDERS[2]], who="bob")]
+        out = self.supabase(Table(fake.ORDERS, fake.logged_in), captures)
+        self.assertTrue(out.sent)
+        self.assertEqual({h["authorization"] for *_, h in out.sent}, {f"Bearer {fake.ANON_KEY}"})
+
     def test_a_rule_per_owner_holds(self):
         out = self.supabase(Table(fake.ORDERS, fake.owner_only), self.both)
         self.assertEqual(out.of("confirmed") + out.of("supported"), [], out.text)
@@ -393,10 +407,22 @@ class ScopeAndLimitTests(Base):
         self.assertEqual(out.report.projects[0].guardrail["code"], "scope")
 
     def test_a_shared_host_needs_the_projects_name_too(self):
-        out = FileTests.files(self, World(files={FILE_KEY: File(public=True)}), "google", shared=["another-bucket"])
-        self.assertEqual((out.sent, out.names), ([], []))
-        self.assertObservedOnly(out, "serves every customer", "add shop-uploads to validators.public_backends.shared_projects")
+        # Another bucket, the bare name, and the same name at another service.
+        for named in ("google_storage/another-bucket", "shop-uploads", "s3/shop-uploads"):
+            out = FileTests.files(self, World(files={FILE_KEY: File(public=True)}), "google", shared=[named])
+            self.assertEqual((out.sent, out.names), ([], []), named)
+        self.assertObservedOnly(out, "serves every customer", "add google_storage/shop-uploads to validators.public_backends.shared_projects")
     PLACES = FileTests.PLACES
+
+    def test_a_wider_entry_does_not_make_a_host_the_applications_own(self):
+        bucket = settings.project_at(f"http://{fake.S3}/a.png")
+        wide = f"*.{fake.S3.partition('.')[2]}"
+        self.assertFalse(ScopePolicy(frozenset({wide})).in_scope(bucket.origin))    # such an entry matches nothing today
+        run = SimpleNamespace(scope=SimpleNamespace(allowed_hosts=frozenset({wide}), in_scope=lambda url: True))
+        self.assertIn("wider entry", check._not_allowed(run, bucket, [])[0])
+        self.assertEqual(check._not_allowed(run, bucket, ["s3/shop-uploads"]), ("", None))
+        run.scope.allowed_hosts = frozenset({fake.S3})
+        self.assertEqual(check._not_allowed(run, bucket, []), ("", None))
 
     def test_every_address_is_checked_against_the_project(self):
         bucket = settings.project_at("https://storage.googleapis.com/shop-uploads/a.png")
@@ -457,7 +483,7 @@ class ScopeAndLimitTests(Base):
     def test_at_most_three_projects(self):
         def captures(h):
             return [capture(f"{h.at(fake.S3_PATH)}/bucket-{n}/a.png", "", who="") for n in range(5)]
-        out = self.check(World(), lambda h: [], captures, hosts=[fake.S3_PATH], shared=[f"bucket-{n}" for n in range(5)])
+        out = self.check(World(), lambda h: [], captures, hosts=[fake.S3_PATH], shared=[f"s3/bucket-{n}" for n in range(5)])
         self.assertEqual([p.status for p in out.report.projects].count("tested"), check.MAX_PROJECTS)
 
     def test_the_runs_own_ceiling_holds(self):
@@ -487,9 +513,46 @@ class PrivacyTests(Base):
             tables = [r[0] for r in db.execute("select name from sqlite_master where type='table'")]
             kept = "\n".join(repr(tuple(r)) for t in tables for r in db.execute(f'select * from "{t}"'))
         self.assertIn("the answer itself was not stored", kept)
+        # The send itself stays on record: what was asked, the status, the size, and that a body is missing.
+        blobs = [json.loads(raw) for _, raw in store.iter_evidence_blobs()]
+        answers = [b for b in blobs if "status" in b and str(b["body"]).startswith(WITHHELD)]
+        self.assertTrue(answers and all(isinstance(a["status"], int) and a["headers"] for a in answers))
+        self.assertIn('"bytes": ', kept)
+        self.assertIn("/rest/v1/open_orders", kept)
         for value in (*fake.STRANGER, ORDER["address"], ORDER["phone"], "2 Bob Road"):
             for where, text in (("finding", out.text), ("evidence", kept), ("log", "\n".join(logs))):
                 self.assertNotIn(value, text, where)
+
+    def test_only_this_check_may_withhold_an_answer(self):
+        async def ask(capability: str, hosted) -> tuple[list[str], list[str], list[str]]:
+            """What the change log saw, what evidence kept of a single send, and of a burst."""
+            ctx = RunContext.create(allowed_hosts=["127.0.0.1"])
+            seen: list[str] = []
+            ctx.change_log = SimpleNamespace(record_send=lambda **kw: seen.append(kw["response_body"]))
+            request = TypedRequest("GET", f"{hosted.app.base}/shop-uploads/?list", answer_note=lambda status, body: "nothing to see")
+            kept: list[str] = []
+            with patch("harness.store.put_evidence_blob", side_effect=lambda raw: kept.append(raw.decode()) or "ref"):
+                try:
+                    await ctx.target_transport().execute(request, capability=capability, case_ref="case-x")
+                    single, kept[:] = list(kept), []
+                    await ctx.target_transport().execute_burst([request, request], capability=capability, case_ref="case-x",
+                                                                 sync="last_byte")
+                finally:
+                    await ctx.aclose()
+            return seen[:1], single, kept
+        for capability, withheld in ((check.LEG, True), ("cross_identity", False), ("", False)):
+            with self.subTest(capability), Hosted(World()) as hosted:
+                logged, *stored = asyncio.run(ask(capability, hosted))
+                for shown in (logged, *stored):
+                    self.assertEqual("AccessDenied" not in "".join(shown), withheld)
+                for shown in stored:
+                    self.assertEqual(any(WITHHELD in text for text in shown), withheld)
+
+    def test_an_error_text_never_quotes_a_withheld_answer(self):
+        call = SimpleNamespace(answer_note=lambda s, b: "", refuse=lambda *a, **kw: a[4])
+        self.assertNotIn("Stranger", send_failed(None, call, "http://a.example/", ValueError("bad line: 9 Stranger Street")))
+        call.answer_note = None
+        self.assertIn("bad line", send_failed(None, call, "http://a.example/", ValueError("bad line")))
 
     def test_no_observer_of_the_run_is_shown_an_answer(self):
         seen: list[str] = []

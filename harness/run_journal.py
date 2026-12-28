@@ -272,20 +272,19 @@ def rekey_captures(state, stored_identities: dict, roles) -> int:
     return moved
 
 
-def _backends_payload(rc, roles) -> dict:
+def _backends_payload(rc) -> dict:
     """What validators.public_backends reads of the crawl; {} while it is off. A public key
-    is every visitor's; a secret one is only ever there masked."""
-    named, elsewhere = getattr(rc, "public_backends", None), getattr(rc, "other_origin", None)
-    return {**({"public_backends": named.to_dict()} if named is not None else {}),
-            **({"other_origin": [pack_exchange(c.model_dump(), roles) for c in elsewhere]} if elsewhere else {})}
+    is every visitor's; a secret one is only ever there masked. The captures of other origins
+    are never written."""
+    named = getattr(rc, "public_backends", None)
+    return {"public_backends": named.to_dict()} if named is not None else {}
 
 
-def _backends_restored(stored: dict, roles) -> dict:
-    from harness.models import HttpExchange
+def _backends_restored(stored: dict) -> dict:
     from harness.public_backend_settings import Found
     named = stored.get("public_backends")
     return {"public_backends": Found.from_dict(named) if named is not None else None,
-            "other_origin": [HttpExchange(**unpack_exchange(c, roles)) for c in stored.get("other_origin") or []]}
+            "other_origin": []}
 
 
 def discovery_payload(state, rc, roles) -> dict:
@@ -309,7 +308,7 @@ def discovery_payload(state, rc, roles) -> dict:
             "withheld_operations": list(getattr(rc, "withheld_operations", None) or []),
             "discovery_bounds": list(getattr(rc, "discovery_bounds", None) or []),
             "source_maps": list(getattr(rc, "source_maps", None) or []),
-            **_backends_payload(rc, roles),
+            **_backends_payload(rc),
         },
     }
 
@@ -331,7 +330,7 @@ def restore_discovery(payload: dict, roles):
         withheld_operations=list(stored.get("withheld_operations") or []),
         discovery_bounds=list(stored.get("discovery_bounds") or []),
         source_maps=list(stored.get("source_maps") or []),
-        identity_probes=[], **_backends_restored(stored, roles))
+        identity_probes=[], **_backends_restored(stored))
     state = EngagementState.from_dict(payload["state"])
     moved = rekey_captures(state, payload.get("identities") or {}, roles)
     if moved:

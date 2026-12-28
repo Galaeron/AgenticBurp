@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable, cast
 
 import contextlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 
@@ -31,6 +31,9 @@ def split_set_cookie(value: str) -> list[str]:
 # Typed request + outcome
 # ---------------------------------------------------------------------------
 
+WITHHOLDING_CAPABILITIES = frozenset({"public_backends"})
+
+
 @dataclass
 class TypedRequest:
     method: str
@@ -51,8 +54,17 @@ class TypedRequest:
     random_name: bool = False
     # The answer may hold the data of people who are no part of the test (a database asked as
     # nobody). `answer_note(status, body)` is then the only thing kept of it: evidence stores
-    # that text, no observer of the run is shown the body, nothing is resent.
+    # that text and says that the body was withheld, no observer of the run is shown the body,
+    # nothing is resent. Everything else of the send is recorded as ever. Only the
+    # capabilities in WITHHOLDING_CAPABILITIES may ask for it: for others it is ignored.
     answer_note: "Callable[[int, str], str] | None" = field(default=None, compare=False, repr=False)
+
+
+def without_unearned_note(request: "TypedRequest", capability: str) -> "TypedRequest":
+    """`request`, its answer_note taken off unless `capability` may withhold an answer."""
+    if getattr(request, "answer_note", None) is None or capability in WITHHOLDING_CAPABILITIES:
+        return request
+    return replace(request, answer_note=None)
 
 
 @dataclass

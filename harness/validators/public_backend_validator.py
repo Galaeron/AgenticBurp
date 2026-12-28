@@ -10,7 +10,7 @@ and HEAD, one row a table, the smallest page of a listing, no file's content.
 Scope. These hosts are another company's. Nothing is sent, and no name is looked up, unless
 the host itself is in `server.allowed_hosts`. On a host that serves every customer (Firestore,
 Firebase Storage, storage.googleapis.com, path-style S3) that entry cannot say whose data is
-meant, so the project's or bucket's name must also be in
+meant, so `<service>/<name>` must also be in
 `validators.public_backends.shared_projects`; each address sent is checked against it.
 
 Confirmed only when the answer to nobody holds a row (or names a file) the run knows to be a
@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from harness import guardrails
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from harness.public_backend_settings import (
     DATABASES, FIRESTORE, LABEL, REALTIME, SUPABASE, Found, Project, Secret, Seen)
@@ -397,17 +397,22 @@ class _ProjectCheck:
 # -- the run ---------------------------------------------------------------------------------------
 
 def _not_allowed(run, project: Project, shared_projects: list[str]) -> tuple[str, dict | None]:
-    """Why nothing may be sent to a project; ("", None) when it may."""
+    """Why nothing may be sent to a project; ("", None) when it may. A host is a project's own
+    only when that very host is listed: a wider entry says nothing about whose project it is."""
+    setting = "validators.public_backends.shared_projects"
     if not run.scope.in_scope(project.origin + "/"):
         why = (f"{project.host} is another company's host and not in scope. If this {LABEL[project.kind]} is the "
                f"tested application's own, add {project.host} to server.allowed_hosts")
         if project.shared:
-            why += f" and {project.name} to validators.public_backends.shared_projects"
+            why += f" and {project.entry} to {setting}"
         return why, guardrails.make("scope", reason=why).to_dict()
-    if project.shared and project.name not in shared_projects:
+    entries = scope_lock.configured_entries(getattr(run.scope, "hosts", None) or run.scope.allowed_hosts)
+    exact = any(e is not None and e.host == project.host for e in map(scope_lock.parse_scope_entry, filter(None, entries)))
+    if (project.shared or not exact) and project.entry not in shared_projects:
         why = (f"{project.host} serves every customer of the provider, so its entry in server.allowed_hosts does not "
-               f"say that {project.name} is the tested application's own. If it is, add {project.name} to "
-               f"validators.public_backends.shared_projects")
+               f"say that {project.name} is the tested application's own" if project.shared else
+               f"{project.host} is in scope only through a wider entry of server.allowed_hosts")
+        why += f". If it is the application's own, add {project.entry} to {setting}"
         return why, guardrails.make("scope", reason=why).to_dict()
     return "", None
 
