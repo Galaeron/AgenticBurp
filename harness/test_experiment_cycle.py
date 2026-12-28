@@ -27,7 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from harness import experiment, experiment_planner, experiment_semantic, store, task_graph
+from harness import experiment, experiment_planner, store, task_graph
 from harness.application_semantic_model import (ApplicationSemanticModel, BusinessObject,
                                                 ChainingHypothesis)
 from harness.store import stored_proof_artifacts_resolve
@@ -41,6 +41,7 @@ from harness.test_workflow_engine import _Context, _out
 from harness.workflow_engine import Workflow, WorkflowResult, WorkflowStep, execute_workflow
 from harness.workflow_steps import StepResult, StepStatus
 from harness.config_model import refresh_settings
+from harness.testing_fixtures import experiment_semantic
 from harness.testing_fixtures.fake_store import module_temp_store
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"

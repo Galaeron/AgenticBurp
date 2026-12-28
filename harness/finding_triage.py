@@ -211,6 +211,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "query_language_injection", "query language injection",
     # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read)
     "workflow_circumvention", "workflow circumvention",
+    # public_backend_validator: a hosted database or file store read as a visitor
+    "public_backend_exposure", "public backend exposure",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
@@ -218,6 +220,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "uniqueness_race", "uniqueness race",
     # Lost update (optimistic_lock_validator -- stale version write, read-back)
     "lost_update", "lost update", "optimistic_lock_bypass",
+    # Flaws inside the browser (browser_messages_validator -- computed marker, held requests)
+    "web_messaging", "web messaging", "postmessage",
+    "client_request_path", "client-side path traversal", "client side path traversal",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -315,9 +320,12 @@ PROVISIONAL_MARKERS = frozenset({
     "query_language_injection", "query language injection",
     "header_identity_trust", "header identity trust",
     "workflow_circumvention", "workflow circumvention",
+    "public_backend_exposure", "public backend exposure",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",
     "lost_update", "lost update", "optimistic_lock_bypass",
+    "web_messaging", "web messaging", "postmessage",
+    "client_request_path", "client-side path traversal", "client side path traversal",
 })
 
 # A leg that is fixture-verified only although its finding class is live-verified
@@ -327,6 +335,8 @@ PROVISIONAL_MARKERS = frozenset({
 PROVISIONAL_LEGS = frozenset({
     # graphql_authz_validator: class idor (live through cross_identity), no live run
     "graphql_authz",
+    # browser_messages_validator: also proves open_redirect and dom_xss (live through others)
+    "browser_messages",
 })
 
 

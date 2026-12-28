@@ -388,6 +388,9 @@ _GATE_ROUTED_EXCEPTIONS = {
     # command_injection/ssti replay the captured method for their
     # injection payload but likewise route through GatedAsyncClient.
     "command_injection_validator.py", "ssti_validator.py",
+    # timing_case (proof by delay) replays the captured method through the run's
+    # TargetTransport only, after gate.classify / mutating_headroom -- verified below.
+    "timing_case.py",
     # path_traversal/open_redirect replay the captured method for their
     # file-read / redirect-follow probe, gate-routed.
     "path_traversal_validator.py", "open_redirect_validator.py",
@@ -643,6 +646,13 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # redacted record of a capture that was read, not sent. Verified to send nothing in
             # test_the_split_off_mixins_hold_no_sender_of_their_own.
             "auth_sequence_checks.py",
+            # public_backend_known.py: which held captures were reads, and self_ownership's
+            # record of them. Pure: no client, gate call or transport.
+            "public_backend_known.py",
+            # browser_messages_validator.py: the only exchange.method reference is a DEFENSIVE
+            # GUARD, `(exchange.method or "GET").upper() != "GET"`: anything but a captured GET is
+            # skipped. The page is opened by the browser driver, which only navigates with GET.
+            "browser_messages_validator.py",
         }
 
         violations = []
@@ -722,6 +732,13 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         api_sec = (here / "validators" / "api_security_validator.py").read_text()
         race = (here / "validators" / "race_condition_validator.py").read_text()
         sqlmap_src = (here / "validators" / "sqlmap.py").read_text()
+
+        timing = (here / "validators" / "timing_case.py").read_text(encoding="utf-8")
+        for needed in ("self.run.target_transport().execute(", "self.run.gate.classify(",
+                       "self.run.gate.mutating_headroom(", "gate.config.allow_mutating_replay"):
+            self.assertIn(needed, timing)
+        for sender in ("httpx", "GatedAsyncClient", "open_connection", "import socket", "urllib.request"):
+            self.assertNotIn(sender, timing)
 
         self.assertIn("GatedAsyncClient", api_sec,
                        "api_security_validator.py uses exchange.method but doesn't import GatedAsyncClient")

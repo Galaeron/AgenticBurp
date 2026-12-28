@@ -238,7 +238,30 @@ class ChainLegsMixin:
         _precondition.leg_log = bound.leg_log
         legs._precondition = _precondition
         await self._legs_step_workflow_misuse(args, disc, legs, bound)
+        await self._legs_step_public_backends(args, disc, legs, bound)
         return legs
+
+    async def _legs_step_public_backends(self, args, disc, legs, bound) -> None:
+        """Hosted databases and file stores the page talks to itself (validators.public_backends,
+        off by default). Its findings lie on another company's host, so they go to the result
+        as they are: as endpoints of this engagement, other checks would send there."""
+        legs.public_backends = None
+        from harness import public_backend_run
+        from harness.validators import public_backend_validator as check
+        try:
+            report = await public_backend_run.run(
+                args, disc.rc, legs._all_captured,
+                lambda exchange: bound.case(check.FINDING_CLASS, exchange).case_id)
+            if report is None:
+                return
+            found = []
+            for finding, res, exchange in check.finding_records(report):
+                if res is not None:
+                    await bound.apply(finding, res, check.LEG, 0.9, exchange)
+                found.append(finding)
+            legs.public_backends = {"report": report.to_dict(), "findings": found}
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "public_backends", "error": type(e).__name__})
 
     async def _legs_step_workflow_misuse(self, args, disc, legs, bound) -> None:
         """The declared workflows' misuse blocks (skip, repeat, switch principal), after

@@ -2,8 +2,8 @@
 something the run already saw but no capture kept.
 
 The run transport hands every answered hop here (before a redirect is followed),
-so a 3xx whose off-scope follow is refused still teaches something. Three facts are
-kept, both bounded and best-effort: an observer error never fails a send. Each
+so a 3xx whose off-scope follow is refused still teaches something. Four facts are
+kept, all bounded and best-effort: an observer error never fails a send. Each
 answer's status and Retry-After also go to the origin's back-off
 (global_throttle.observe_response), so a 429/503 slows that origin's next send.
 
@@ -18,6 +18,9 @@ answer's status and Retry-After also go to the origin's back-off
 - Refused files: the URL (no query) of each GET of a file-like name the target
   refused (REFUSED_FILE_STATUSES). The file-filter bypass check retries a bypass it proved on
   them (BN-3).
+
+- Named hosts: the host names the target itself gave, in a redirect or in the alternative
+  names of its certificate (virtual_hosts asks for those that are in scope).
 
 Nothing here names an application: parameters, paths and keys are learned from
 whatever the target answered.
@@ -42,6 +45,7 @@ MAX_SCANNED_BODY = 512 * 1024
 # The server refused this file by name: not "log in first" (401) and not "absent" (404).
 REFUSED_FILE_STATUSES = frozenset({403, 406, 415, 451})
 MAX_REFUSED_FILES = 500
+MAX_NAMED_HOSTS = 200
 _FILE_NAME = re.compile(r"/[^/]*[^/.][^/]*\.[A-Za-z0-9]{1,8}$")
 
 _PEM_RE = re.compile(
@@ -126,6 +130,14 @@ def public_keys_in(body: str) -> list[tuple[str, str, str]]:
     return out[:MAX_KEYS_PER_BODY]
 
 
+def certificate_names(der: bytes) -> list[str]:
+    """The DNS names a certificate (DER) is valid for, without wildcards."""
+    from cryptography import x509
+    certificate = x509.load_der_x509_certificate(der)
+    names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    return [n for n in names.get_values_for_type(x509.DNSName) if not n.startswith("*")][:MAX_NAMED_HOSTS]
+
+
 class RunObservations:
     """The run's passive store of the facts above. Thread-safe; every method
     swallows its own errors so a send never fails here."""
@@ -135,6 +147,8 @@ class RunObservations:
         self._targets: dict[tuple[str, str, str], list[str]] = {}
         self._keys: list[tuple[str, str, str, str]] = []   # (source url, kind, kid, material)
         self._refused: dict[str, None] = {}                # file URLs, in order seen
+        self._hosts: dict[str, str] = {}                   # host name -> where it was named
+        self._certificates: set[str] = set()               # origins whose certificate was read
 
     def observe(self, *, method: str, url: str, status, headers, body_fn) -> None:
         try:
@@ -144,6 +158,7 @@ class RunObservations:
             if (method or "GET").upper() == "GET" and status in REDIRECT_STATUSES:
                 location = next((v for k, v in (headers or {}).items()
                                  if (k or "").lower() == "location"), "")
+                self.record_named_host(_host(urljoin(url, location.strip()[:4096])), "redirect")
                 for name, value in allowed_redirect_targets(url, status, location):
                     self.record_redirect_target(url, name, value)
             if (method or "GET").upper() == "GET" and status in REFUSED_FILE_STATUSES:
@@ -166,6 +181,32 @@ class RunObservations:
                 known = self._targets[key] = []
             if value not in known and len(known) < MAX_TARGETS_PER_PARAM:
                 known.append(value)
+
+    def record_named_host(self, host: str, source: str) -> None:
+        name = scope_lock.canonical_host(host or "") or ""
+        with self._lock:
+            if "." in name and len(self._hosts) < MAX_NAMED_HOSTS:
+                self._hosts.setdefault(name, source)
+
+    def named_hosts(self) -> dict[str, str]:
+        """Host names the target gave, and where: "redirect" or "certificate"."""
+        with self._lock:
+            return dict(self._hosts)
+
+    def observe_certificate(self, url: str, response) -> None:
+        """The names in the certificate the answer came with, once per origin. Never raises."""
+        try:
+            origin = _origin(url)
+            if not origin.startswith("https:") or origin in self._certificates:
+                return
+            self._certificates.add(origin)
+            stream = response.extensions.get("network_stream")
+            tls = stream.get_extra_info("ssl_object") if stream is not None else None
+            raw = tls.getpeercert(binary_form=True) if tls is not None else None
+            for name in certificate_names(raw) if raw else ():
+                self.record_named_host(name, "certificate")
+        except Exception:  # boundary: passive observation; never fail the send
+            pass
 
     def record_refused_file(self, url: str) -> None:
         parts = urlsplit(url)

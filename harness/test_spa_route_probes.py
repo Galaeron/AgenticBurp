@@ -45,6 +45,7 @@ from harness.role_crawl import RoleSession
 from harness.browser_driver import view_key
 from harness.spa_navigation import crawl_views
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.chromium import chromium_available
 
 _HARNESS = Path(__file__).resolve().parent
 ROLES = [RoleSession("anonymous", {})]
@@ -112,21 +113,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _chromium_available() -> bool:
-    try:
-        from playwright.async_api import async_playwright
-
-        async def check():
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                await browser.close()
-        asyncio.run(check())
-        return True
-    except Exception:
-        return False
-
-
-_CHROMIUM = _chromium_available()
+_CHROMIUM = chromium_available()
 
 
 def _config(enabled=("browser_xss", "dom_xss")) -> dict:

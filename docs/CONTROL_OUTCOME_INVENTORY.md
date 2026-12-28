@@ -28,7 +28,7 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 
 | Validator / path | Held only when |
 |---|---|
-| `jwt_forge`, all forgeries rejected | the captured token's own replay (`r_sent`) was seen accepted, and the garbage control and every forgery were rejected. Without that replay the outcome stays unset. |
+| `jwt_forge`, all forgeries rejected | the captured token's own replay (`r_sent`) was seen accepted, and the garbage control and every forgery were rejected. Without that replay the outcome stays unset. With `key_sources`, a key-source case that was sent and stays undecided unsets it, and an address that was fetched before the token was refused makes it `inconclusive`. |
 | `sequence.validate_from_read`, no field persisted | the write answered 2xx and the independent re-read shows every injected field |
 | `auth_sequence`, session fixation (rotation and adoption) | every probe that ran held (fixation-20261201). F1, when a pre-login cookie existed and the successful login (<400) replaced it: the NEW id alone reached an authenticated page (anonymous denied) and the OLD id alone was denied there. F2, for every session cookie the login sets: a login presenting a made-up id got a fresh one, the fresh id alone reached an authenticated page and the made-up id alone was denied there. A rotation alone, a positive control that failed (no page shows the new id authenticated) or a failed old-id read is unset. A URL-carried session id is never held, and one the login replaced no longer blocks the cookie probes' held control (owner, 2026-12-02). |
 | `auth_sequence`, session id in the URL (WSTG-SESS-04, CWE-598) | confirmed only: a read carrying just the URL id answered as the logged-in user, the anonymous read was denied, and the same read with a made-up URL id was denied. Anything else is an observation, never a negative. |
@@ -36,7 +36,7 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 | `auth_sequence`, weak password | the policy-rejection message was observed |
 | `auth_sequence`, username enumeration via lookup | the account known to exist got a 2xx that matched the non-existent account's answer |
 | `file_upload`, .html stored and served inert | always. The stored copy was served back with our marker, and the inert content type or attachment disposition was observed on that copy. |
-| `saml_signature`, every variant refused | the original assertion's session read the authenticated-only page (an anonymous read of it denied), the broken control was refused, and every variant sent was refused with a denial. A broken control that logs in is `control_failed`; a failed positive control is `not_run`. |
+| `saml_signature`, every variant refused | the original assertion's session read the authenticated-only page (an anonymous read of it denied), the broken control was refused, and every variant sent was refused with a denial. A broken control that logs in is `control_failed`; a failed positive control is `not_run`. With `wrapping`, an undecided arrangement unsets it, and a login that does not show which copy was read makes it `inconclusive`. |
 | `query_injection`, refuted (fuzzy search) | the true cell broadened, its paired false cell narrowed and the true cell repeated, and then the syntax-inert twin broadened too. A clean negative (no broadening pair) stays unset. |
 | `cross_identity`, `write_integrity` (pre-existing) | unchanged. Already `control_held` or `inconclusive`. |
 
@@ -58,6 +58,8 @@ These are absence-of-signal negatives:
 - `inband_injection`, `graphql`, `access_bypass`: every negative (no differential, no schema, no spelling served)
   (`graphql`: `inconclusive` when the introspection answer was denied, throttled or asked for a login; with `suggestions` on also when a query was held back, and `partial_coverage` when the run refused the POST)
 - `nosql`: the operator differential, which keeps its coverage marker, and an operator login that is not admin
+  With `validators.timing_proof` on, an input of `inband_injection`, `nosql` or `command_injection` that a proof
+  by delay left undecided makes the negative `partial_coverage` (not tested).
 - `file_upload`: rejected (4xx), not retrievable, or marker absent
 - `auth_sequence`:
   - fixation N/A, either with no cookie or with a minted token
@@ -75,6 +77,8 @@ or no-leg classes) or return a passive "held" audit:
 - `header_injection`, `http_request_smuggling`, `oauth`, `password_change`, `race_condition`
 - `rate_limit`, `recon`, `reset_token`, `security_headers`, `subdomain_takeover`
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
+- `public_backends` (no control outcome: it reports a confirmation or an observation, never a
+  held control; a second identity's read is `cross_identity`'s own result)
 - `workflow_misuse` (`control_held` for a refused or unreached end state behind passed
   positive and prefix controls; `inconclusive` / `not_run` otherwise)
 - `uniqueness_race` (`control_held` when N concurrent creates stored one object behind a
@@ -85,6 +89,9 @@ or no-leg classes) or return a passive "held" audit:
   version-conflict error behind a passed positive control and the read still shows the
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
+- `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
+  builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
+  `inconclusive` when a message handler could not be read and nothing ran)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

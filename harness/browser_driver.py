@@ -80,6 +80,7 @@ from harness.browser_driver_uploads import (  # noqa: E402
     _BENIGN_TEXT, _MAX_FILLED_FIELDS, _SUBMIT_CONTROL, _submit_script_form, _await_hold,
     _upload_refusal, _upload_file_input, UPLOAD_CAPABILITY, view_key,
 )
+from harness.browser_driver_probe import PageObservation, PageProbe, PageRequest  # noqa: E402,F401
 from harness.browser_driver_clicks import (  # noqa: E402
     _CLICK_STATE_JS, _MAX_RECIPE_CLICKS, _click_control, _run_recipe_clicks, _quiet_off,
     _end_click,
@@ -640,6 +641,36 @@ class PlaywrightDriver:
                     await _quietly(browser.close())
         finally:
             await router.aclose()
+
+    @contextlib.asynccontextmanager
+    async def page_probe(self, url: str, *, scope: "ScopePolicy | None" = None, headers: dict | None = None,
+                         cancel=None, gate: "SafetyGate | None" = None,
+                         budget: "RequestBudget | None" = None, run_context=None,
+                         page_seconds: float = 15.0, wait_ms: int = 1200):
+        """A browser for validators.browser_messages: yields a PageProbe, whose contexts load one
+        page at a time behind the SAME identity router as `visit`, with the probe's own refusals in
+        front of it (browser_driver_probe). `headers` decides the launch only; each context names
+        its identity. Raises ImportError without Playwright, BrowserNotUsed as `visit` reports it."""
+        from playwright.async_api import async_playwright
+        effective_scope = scope if scope is not None else ScopePolicy(
+            allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
+
+        def make_router(identity: dict | None) -> _IdentityRouter:
+            return _IdentityRouter(url=url, headers=identity, scope=effective_scope, cancel=cancel,
+                                   gate=gate, budget=budget, timeout_s=page_seconds,
+                                   label="browser_driver.page_probe", run_context=run_context)
+        async with async_playwright() as p:
+            launcher = make_router(headers)
+            browser = await self._open_browser(p, launcher)
+            probe = PageProbe(url, new_context=lambda: browser.new_context(service_workers="block"),
+                              close_context=_close_context, make_router=make_router,
+                              page_seconds=page_seconds, wait_ms=wait_ms)
+            try:
+                yield probe
+            finally:
+                await probe.aclose()
+                await _quietly(launcher.aclose())
+                await _quietly(browser.close())
 
     async def cross_site_submit(self, *, attacker_url: str, victim_url: str,
                                 readback_url: str, victim_method: str = "POST",

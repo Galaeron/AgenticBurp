@@ -144,6 +144,14 @@ class EngagementFormTemplatesSettings(BaseModel):
     max_forms: int
 
 
+class EngagementHiddenInputsSettings(BaseModel):
+    enabled: bool
+    max_requests_per_endpoint: int
+    max_requests: int
+    bodies: bool
+    vhosts: bool
+
+
 class EngagementLateHoursSettings(BaseModel):
     repeat_suppression: bool
     skip_untestable_shapes: bool
@@ -186,6 +194,7 @@ class EngagementSettings(BaseModel):
     discovery_recursion_depth: int
     discovery_recursion_max_requests: int
     discovery_state_changing: bool
+    hidden_inputs: EngagementHiddenInputsSettings
     coverage_leg_budget: int
     coverage_parameter_field_cap: int
     capture_review_limit: int
@@ -561,6 +570,13 @@ class ValidatorsAuthzReadsSettings(BaseModel):
     account_ids: dict[str, Any]
 
 
+class ValidatorsBrowserMessagesSettings(BaseModel):
+    enabled: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBusinessFlowSettings(BaseModel):
     enabled: bool
     read_backs: list[str]
@@ -642,6 +658,12 @@ class ValidatorsJndiInjectionSettings(BaseModel):
     modes: list[str]
 
 
+class ValidatorsJwtForgeSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    key_sources: bool
+
+
 class ValidatorsOneTimeCredentialSettings(BaseModel):
     enabled: bool
     burst_size: int
@@ -670,6 +692,11 @@ class ValidatorsPrototypePollutionSettings(BaseModel):
     timeout: int | float
 
 
+class ValidatorsPublicBackendsSettings(BaseModel):
+    enabled: bool
+    shared_projects: list[Any]
+
+
 class ValidatorsQueryInjectionSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -690,6 +717,12 @@ class ValidatorsResetTokenSettings(BaseModel):
     samples: int
 
 
+class ValidatorsSamlSignatureSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    wrapping: bool
+
+
 class ValidatorsSettings(BaseModel):
     enabled: bool
     active_enabled: bool
@@ -700,6 +733,7 @@ class ValidatorsSettings(BaseModel):
     sqlmap: ValidatorsSqlmapSettings
     cross_identity: ValidatorsCrossIdentitySettings
     command_injection: ValidatorsCommandInjectionSettings
+    timing_proof: ValidatorsTimingProofSettings
     query_injection: ValidatorsQueryInjectionSettings
     authz_reads: ValidatorsAuthzReadsSettings
     graphql_authz: ValidatorsGraphqlAuthzSettings
@@ -709,6 +743,8 @@ class ValidatorsSettings(BaseModel):
     open_redirect: ValidatorsOpenRedirectSettings
     verb_tamper: ValidatorsVerbTamperSettings
     inband_injection: ValidatorsInbandInjectionSettings
+    jwt_forge: ValidatorsJwtForgeSettings
+    saml_signature: ValidatorsSamlSignatureSettings
     access_bypass: ValidatorsAccessBypassSettings
     graphql: ValidatorsGraphqlSettings
     rate_limit: ValidatorsRateLimitSettings
@@ -724,9 +760,11 @@ class ValidatorsSettings(BaseModel):
     business_flow: ValidatorsBusinessFlowSettings
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
+    public_backends: ValidatorsPublicBackendsSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
+    browser_messages: ValidatorsBrowserMessagesSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -747,6 +785,13 @@ class ValidatorsSqlmapSettings(BaseModel):
 class ValidatorsSstiSettings(BaseModel):
     enabled: bool
     timeout: int | float
+
+
+class ValidatorsTimingProofSettings(BaseModel):
+    enabled: bool
+    max_delay_seconds: int
+    max_requests_per_input: int
+    max_inputs: int
 
 
 class ValidatorsToctouSettings(BaseModel):
@@ -1162,6 +1207,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['cross_ident
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['command_injection']) -> ValidatorsCommandInjectionSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['timing_proof']) -> ValidatorsTimingProofSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['query_injection']) -> ValidatorsQueryInjectionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['authz_reads']) -> ValidatorsAuthzReadsSettings: ...
@@ -1179,6 +1226,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['open_redire
 def validator_section(validators: ValidatorsSettings, name: Literal['verb_tamper']) -> ValidatorsVerbTamperSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['inband_injection']) -> ValidatorsInbandInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['jwt_forge']) -> ValidatorsJwtForgeSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['saml_signature']) -> ValidatorsSamlSignatureSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['access_bypass']) -> ValidatorsAccessBypassSettings: ...
 @overload
@@ -1210,11 +1261,15 @@ def validator_section(validators: ValidatorsSettings, name: Literal['identity_dr
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['workflow_misuse']) -> ValidatorsWorkflowMisuseSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['one_time_credential']) -> ValidatorsOneTimeCredentialSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_lock']) -> ValidatorsOptimisticLockSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_messages']) -> ValidatorsBrowserMessagesSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

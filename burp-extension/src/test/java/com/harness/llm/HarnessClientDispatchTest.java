@@ -21,6 +21,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -110,6 +112,7 @@ public final class HarnessClientDispatchTest {
     /** The harness's status for each refusal code (server._PLANE_REFUSALS). */
     private static final java.util.Map<String, Integer> STATUS = java.util.Map.ofEntries(
             java.util.Map.entry("unknown_plan", 404),
+            java.util.Map.entry("target_policy", 409),
             java.util.Map.entry("not_dispatched", 409), java.util.Map.entry("dispatch_nonce_mismatch", 409),
             java.util.Map.entry("duplicate_submission", 409), java.util.Map.entry("plan_terminal", 409),
             java.util.Map.entry("dispatch_nonce_required", 422), java.util.Map.entry("wrong_execution_plane", 422),
@@ -223,5 +226,32 @@ public final class HarnessClientDispatchTest {
         }
         assertEquals(Integer.MAX_VALUE, HarnessClient.parseDispatch(
                 json(head + ", \"request_budget\": 99999999999}")).policy.requestBudget());
+    }
+
+    private static com.harness.llm.logic.EngagementLimits limits(String value) throws Exception {
+        return HarnessClient.parseDispatch(json("{\"dispatch_nonce\": \"" + NONCE + "\"" + value + "}")).limits;
+    }
+
+    @Test
+    @DisplayName("the dispatch's engagement limits are read; absent or null is no limit, an unreadable one sends nothing")
+    void engagementLimitsAreReadOrRefused() throws Exception {
+        for (String none : List.of("", ", \"engagement_limits\": null")) {
+            assertNull(limits(none).refusal("https://any.example/logout"));
+        }
+        var set = limits(", \"engagement_limits\": {\"window_seconds\": 60, \"only_host\": \"shop.example\","
+                + " \"excluded_path_prefixes\": [\"/logout\"]}");
+        assertNull(set.refusal("https://shop.example/a"));
+        assertNotNull(set.refusal("https://shop.example/%6cogout"));
+        assertNotNull(set.refusal("https://other.example/a"));
+        assertNotNull(limits(", \"engagement_limits\": {\"window_seconds\": 0, \"only_host\": null,"
+                + " \"excluded_path_prefixes\": []}").refusal("https://shop.example/a"));
+        for (String bad : List.of("[]", "{}", "\"x\"", "7",
+                "{\"window_seconds\": \"soon\", \"only_host\": null, \"excluded_path_prefixes\": []}",
+                "{\"window_seconds\": null, \"only_host\": null, \"excluded_path_prefixes\": [7]}",
+                "{\"window_seconds\": null, \"only_host\": null, \"excluded_path_prefixes\": \"/logout\"}",
+                "{\"window_seconds\": null, \"only_host\": null}")) {
+            var e = assertThrows(HarnessClient.HarnessException.class, () -> limits(", \"engagement_limits\": " + bad), bad);
+            assertEquals("malformed", e.getFailureKind(), bad);
+        }
     }
 }

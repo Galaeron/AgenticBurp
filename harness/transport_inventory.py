@@ -145,6 +145,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "every browser request, aborts held writes, and sends the rest through "
                        "run_context._target_client under browser_driver's scope/egress policy."),
 
+    TransportSite("browser_driver_probe.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="tools", constructs_client=False,
+                  note="Page probes for validators.browser_messages: sits in front of the identity "
+                       "router and only holds or answers in the browser; it sends nothing itself. Its "
+                       "loopback socket reserves a port and never listens."),
+
     # ---- egress: public intelligence APIs, NOT the target ----
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),
@@ -186,6 +192,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                   note="lazy-chunk fetches and one GET probe per bundle-named API candidate, "
                        "all through run_context.target_transport().execute (scope, gate, "
                        "budget, pins); refuses without a run, active_enabled or scope."),
+    TransportSite("hidden_inputs.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
+                  owner="hidden inputs (engagement.hidden_inputs)",
+                  constructs_client=False,
+                  note="every request of the three searches goes through one TargetTransport of "
+                       "the run (_Step.send); hidden_params, learned_bodies and virtual_hosts "
+                       "are handed that send and open nothing."),
     TransportSite("crawler.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="astra-identity (T03/T08)",
                   constructs_client=False,

@@ -26,7 +26,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 HARNESS = REPO / "harness"
 EVAL_MODULES = ("ar10_acceptance", "ar10_freeze", "ar10_scorer", "ablation_harness",
-                "eval_health", "eval_repeat", "paired_comparison", "score_provenance")
+                "eval_health", "paired_comparison", "score_provenance")
 EXCLUDED_PACKAGES = ("harness.testing_fixtures",)
 
 

@@ -17,6 +17,20 @@
 # here (see CLAUDE.md/AGENTS.md config hazard).
 operating_profile: "none"
 
+# Rules of engagement (USER_MANUAL section 2 says what each key stops and what it does not).
+# Nothing is set as shipped. Uncomment in config.local.yaml what was agreed.
+# engagement_terms:
+#   start: 2027-01-11
+#   end: 2027-01-22                 # this day still counts
+#   daily_hours: "08:00-18:00"
+#   timezone: "+01:00"              # "UTC" (default) or a fixed offset
+#   excluded_hosts: ["pay.example.com"]
+#   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
+#   max_phase: "scanning"           # "recon", "scanning" or "exploitation"
+# transport:
+#   excluded_path_prefixes: ["/logout"]   # crawls and autonomous runs then refuse to start
+#   captured_only: true                   # no request to the target at all
+
 # TargetTransport verifies HTTPS certificates and hostnames by default for both
 # session and anonymous clients. Add a local proxy CA through an absolute PEM
 # path in config.local.yaml. Fixture bypasses are explicit loopback origins only;
@@ -661,6 +675,24 @@ engagement:
   # request the target did not refuse is in the run's change log. Addresses that end the
   # session or delete are not requested either way. Active testing must be on as well.
   discovery_state_changing: false
+  # Inputs a page accepts but never shows (harness/hidden_inputs.py), looked for after
+  # discovery; what is found becomes a request the existing checks get, never a finding.
+  # enabled: parameters of GET endpoints. Names from a built-in list and from the run's own
+  # answers are tried in groups; a name counts only when it changes the answer in 12 of 12
+  # requests and random names in 0 of 12. Names that read as an act are never sent.
+  # bodies: the JSON body of POST/PUT/PATCH routes found without one, learned from the
+  # server's own error messages. A WRITE: also needs validators.active_enabled and
+  # allow_mutating_replay; at most 6 per route (validators.mutating_ceiling_by_check:
+  # {hidden_bodies: 6}). A PUT or PATCH only where the object can be read and put back.
+  # vhosts: other sites at the same address, asked for by Host header. Only names in the
+  # scope list, or that the target itself named and that are in scope.
+  # max_requests bounds the three together. DEFAULT OFF: they send active traffic.
+  hidden_inputs:
+    enabled: false
+    max_requests_per_endpoint: 150
+    max_requests: 3000
+    bodies: false
+    vhosts: false
   coverage_leg_budget: 80
   # Case-granular driving (coverage_drive_cases) dispatches ssti, command injection
   # and sqlmap once per parameter; coverage_parameter_field_cap caps how many
@@ -1184,6 +1216,19 @@ validators:
   command_injection:
     enabled: true
     timeout: 10.0
+  # Proof by delay (validators/timing_case.py): when the SQL, NoSQL or command injection check
+  # found nothing any other way, ask the input to wait and see whether the answers follow.
+  # Fixed statements that only wait; every one has a zero-delay twin, sent in a random order.
+  # OFF by default: each delay holds one of the target's workers or database connections for
+  # up to max_delay_seconds (2 to 10). While an input is tested no other request of the
+  # harness goes to that host, and the first 5xx, 429 or lost connection ends it. An input it
+  # could not decide is reported as not tested. A POST also needs allow_mutating_replay and
+  # room for 19 requests in the check's mutating_ceiling_by_check.
+  timing_proof:
+    enabled: false
+    max_delay_seconds: 4
+    max_requests_per_input: 24     # at least 19: the page alone, one statement, one case
+    max_inputs: 20                 # in one run, the three checks together
   # Query-language injection (WSTG-INJT-06 LDAP, WSTG-INJT-09 XPath, AV-QLI-01
   # JSONPath/OData/Lucene/Cypher): per scalar input, the captured value twice and a
   # no-match value, then a balanced always-true / always-false pair per family and
@@ -1297,6 +1342,21 @@ validators:
     enabled: true
     timeout: 10.0
     max_sends: 140
+  # Forged variants of a captured JWT (GET only). `key_sources` (off): also tokens that say
+  # where their key is: an address in jku / x5u, served by the collaborator listener (which
+  # the target must reach) only while the case runs, and key names (kid) that a careless
+  # lookup turns into a known key. Up to 14 more GETs per token (16 more to confirm), 3 tokens in a run.
+  jwt_forge:
+    enabled: true
+    timeout: 10.0
+    key_sources: false
+  # A captured SAML login posted again without its signature or with changed content; writes
+  # (docs/WRITE_CHECKS.md). `wrapping` (off): also with the signed assertion moved and an
+  # altered copy beside it; mutating_ceiling_by_check.saml_signature must then be >= 9.
+  saml_signature:
+    enabled: true
+    timeout: 10.0
+    wrapping: false
   # Denied GET through another path spelling, X-Original-URL / X-Rewrite-URL or a
   # claimed loopback address. Confirms only when another configured identity is allowed
   # to read the path and the answers match; otherwise reports an observation.
@@ -1457,6 +1517,19 @@ validators:
   # docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false
+  # Hosted databases and file stores the page talks to itself (AV-BACKEND-PUBLIC-01, CWE-862):
+  # Supabase, Firebase Realtime Database, Firestore, Firebase Storage, S3, Google and Azure
+  # storage. Asks once a run, as a visitor without a login, for what the run's own captures and
+  # scripts name; GET and HEAD only, one row a table, at most 3 projects, 12 names a project and
+  # 60 requests. Confirms only a test identity's own private row or file. OFF by default; needs
+  # active_enabled and the project's own host in server.allowed_hosts. On a host that serves
+  # every customer (firestore.googleapis.com, firebasestorage.googleapis.com,
+  # storage.googleapis.com, s3.<region>.amazonaws.com) also list it in
+  # shared_projects as <service>/<name>, e.g. google_storage/my-bucket (services: firestore,
+  # firebase_storage, google_storage, s3). See docs/USER_MANUAL.md.
+  public_backends:
+    enabled: false
+    shared_projects: []
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
   # on every other file this run saw refused below the same directory (at most 40 GETs),
@@ -1501,6 +1574,18 @@ validators:
   optimistic_lock:
     enabled: false
     token_required_paths: []
+  # Flaws that exist only inside the browser, on a captured page (GET): messages from another
+  # window (WSTG-CLNT-11), an address part that moves the page's own request to another path,
+  # and one the page's script navigates to. Off by default; needs active_enabled and a
+  # browser (browser_xss.cdp_endpoint, or a local one). It sends page loads only: a write the
+  # page tries is held in the browser. At most 6 loads per part and page, and 12 more where a page
+  # answers our window and the answer may be the user's data. max_pages (20) and
+  # page_timeout (15 s) are also the most it accepts. wait_ms: how long a page may work.
+  browser_messages:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

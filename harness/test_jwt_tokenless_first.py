@@ -25,6 +25,7 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators import jwt_forge_validator as jfv
 from harness.validators.jwt_forge_validator import JwtForgeValidator, _answers_materially_same
+from harness.validators.random_order import READ_REPEATS
 
 
 def _b64url(raw: bytes) -> str:
@@ -179,11 +180,11 @@ class TokenlessFirstTests(unittest.TestCase):
         result, target = self._run(self._gated_unverified_route)
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertTrue(result.confirmed)
-        # Before E10 this flow sent garbage, tokenless and the proof baseline: also 3.
-        self.assertEqual(target.total, 3)
-        self.assertEqual(target.counts[""], 1, "the tokenless control is reused, not resent")
+        # Garbage, tokenless and the proof baseline, then the first two again to rule out chance.
+        self.assertEqual(target.total, 3 + 2 * READ_REPEATS)
+        self.assertEqual(target.counts[""], 1 + READ_REPEATS, "the tokenless control is reused, not resent")
         self.assertEqual(target.counts[_VALID], 1, "the replay is the proof baseline, sent once")
-        self.assertIn("probes sent: 3", result.evidence)
+        self.assertIn(f"probes sent: {3 + 2 * READ_REPEATS}", result.evidence)
         # baseline (captured token), attack (garbage token), control (tokenless): distinct.
         roles = [result.baseline_artifact_id, result.attack_artifact_id,
                  *result.control_artifact_ids]

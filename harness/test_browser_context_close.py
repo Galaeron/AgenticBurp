@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from harness import browser_driver
+from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 
 
 class _Context:
@@ -71,20 +72,6 @@ class CloseOrderTests(unittest.TestCase):
         self.assertEqual(source.count("await _close_context(context)"), 4)
 
 
-def _chromium_available() -> bool:
-    try:
-        from playwright.async_api import async_playwright
-
-        async def probe():
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                await browser.close()
-        asyncio.run(probe())
-        return True
-    except Exception:
-        return False
-
-
 class _Slow(BaseHTTPRequestHandler):
     hits: list[str] = []
 
@@ -104,7 +91,7 @@ class _Slow(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-@unittest.skipUnless(_chromium_available(), "headless Chromium is not installed")
+@unittest.skipUnless(chromium_available(), NOT_INSTALLED)
 class RealBrowserCloseTests(unittest.TestCase):
 
     def test_a_visit_with_handlers_in_flight_leaves_no_pending_route_task(self):

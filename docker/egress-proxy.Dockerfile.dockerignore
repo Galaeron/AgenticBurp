@@ -1,4 +1,7 @@
 *
 !address_ranges.py
 !egress_proxy.py
+!engagement_terms.py
 !request_meaning.py
+!scope_lock.py
+!target_request_policy.py

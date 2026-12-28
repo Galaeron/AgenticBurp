@@ -127,6 +127,8 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
     # graphql-authz-20261201: GraphQL object-level authorization (class idor).
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
+    # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
+    "WSTG-CLNT-11": ("Web Messaging", "web_messaging", "browser_messages"),
 }
 
 
@@ -163,6 +165,8 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-ATHZ-EXPAND-01": ("idor", "authz_reads"),
     # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
     # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
+    # public-backends (P12): CONF-11's row looks at the application's own answers.
+    "AV-BACKEND-PUBLIC-01": ("public_backend_exposure", "public_backends"),
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
     # race-unique-otc-20261201: BUSL-05, ATHN-11 and SESS-07 row ids are taken by the
     # generic race, 2FA-bypass and decode-only expiry legs; each is an external ref.
@@ -172,6 +176,8 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # optimistic-lock-20261201: stale version write (CWE-362); WSTG has no optimistic-
     # concurrency sub-test and BUSL-05 is the generic race row.
     "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
+    "AV-CLNT-PATH-01": ("client_request_path", "browser_messages"),
+    "AV-CLNT-REDIRECT-01": ("open_redirect", "browser_messages"),
 }
 
 
@@ -415,7 +421,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 89)
+        self.assertEqual(rep["totals"]["requirements"], 93)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

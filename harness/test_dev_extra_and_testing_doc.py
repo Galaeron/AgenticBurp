@@ -177,7 +177,8 @@ class TestingDocTests(unittest.TestCase):
         self.assertEqual(ci_doc_problems(self.doc, self.jobs), [])
 
     def test_the_documented_install_path_is_the_declared_one(self):
-        self.assertIn('python -m pip install -e ".[dev]"', self.doc)
+        self.assertIn('python -m pip install -e ".[dev]" -c harness/requirements.lock', self.doc)
+        self.assertNotIn('install -e ".[dev]"\n', self.doc)   # without the lock: untested versions
         self.assertIn("python -m playwright install chromium", self.doc)
         self.assertNotIn("Flask==3.1.3\n```", self.doc)  # Flask now comes from the dev extra
 

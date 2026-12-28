@@ -48,6 +48,7 @@ from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, case_target
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.chromium import chromium_available
 from harness.testing_fixtures.fake_run import enclosed_case
 
 # An active leg sends only through a run; each test runs in one.
@@ -145,21 +146,7 @@ class _SpaHandler(BaseHTTPRequestHandler):
         pass
 
 
-def _chromium_available() -> bool:
-    try:
-        from playwright.async_api import async_playwright
-
-        async def probe():
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                await browser.close()
-        asyncio.run(probe())
-        return True
-    except Exception:
-        return False
-
-
-_CHROMIUM = _chromium_available()
+_CHROMIUM = chromium_available()
 
 
 def _config(enabled=("browser_xss", "dom_xss")) -> dict:

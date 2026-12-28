@@ -118,6 +118,10 @@ PROFILES: dict[str, Profile] = {
               note="stored XSS keeps UI:R: a victim must load the page"),
     "dom_xss": _p("L", "L", "N", _LLN, ui="R", s="C"),
     "csrf": _p("N", "L", "N", _NLN, ui="R"),
+    # browser_messages: the base is a page that answers any origin with the user's data; a
+    # message that ran script records message_script_executed.
+    "web_messaging": _p("L", "L", "N", _LNN, ui="R"),
+    "client_request_path": _p("N", "L", "N", _NLN, ui="R"),
     "open_redirect": _p("L", "L", "N", _NLN, ui="R"),
     "cors": _p("H", "N", "N", _LNN, ui="R"),
     "websocket": _p("H", "L", "N", _LNN, ui="R"),
@@ -139,6 +143,9 @@ PROFILES: dict[str, Profile] = {
     # the operator's end state (or counter) read back. One object's state, so I:L by
     # default proof; I:H only as the "if confirmed" default (money or approval flows).
     "workflow_circumvention": _p("L", "H", "N", _NLN, pr="L"),
+    # public_backends: a visitor reads one test identity's private row or file (C:L proven);
+    # C:H is the "if confirmed" default, since a missing rule opens every row alike.
+    "public_backend_exposure": _p("H", "N", "N", _LNN, pr="N"),
     # optimistic_lock: a stale-version write accepted on one object the run identity may
     # write (PR:L). One object's state is overwritten (I:L, also the class default); AC:H
     # because a lost update needs another writer's edit to interleave with the attacker's.
@@ -299,6 +306,8 @@ FACTS: tuple[Fact, ...] = (
          r"^Stored XSS confirmed", c="L", i="L"),
     Fact("script_executed", "the payload ran in a real browser",
          validators=("browser_xss", "dom_xss"), c="L", i="L"),
+    Fact("message_script_executed", "a message from another origin ran script in the page",
+         r"^Web message from another origin ran script", c="L", i="L", s="C", ui="R"),
     Fact("active_upload", "an uploaded file is served as active content",
          r"^File upload bypass confirmed: \.html file stored and served as an active",
          c="L", i="L", s="C", ui="R"),

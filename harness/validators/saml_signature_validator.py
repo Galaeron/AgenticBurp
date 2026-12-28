@@ -25,16 +25,20 @@ after building it; a variant that would differ is not sent). A status code alone
 never confirms: only the authenticated read does. The SAML message, the subject and
 the session cookies are never printed.
 
+With validators.saml_signature.wrapping (off by default) and every variant refused, the
+signed original is also posted beside an altered copy: saml_wrapping.py.
+
 The ACS post is a POST, so the safety gate needs validators.active_enabled AND
 validators.allow_mutating_replay; the four posts are charged to
-validators.mutating_ceiling_by_check.saml_signature, which must be >= 4. The
-shipped defaults send nothing.
+validators.mutating_ceiling_by_check.saml_signature, which must be >= 4 (>= 9 for the
+wrapping arrangements to run too). The shipped defaults send nothing.
 """
 from __future__ import annotations
 
 import json
 import re
 import secrets
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -46,12 +50,14 @@ from harness.saml_surface import (
     encode_saml_message, strip_signatures, subject_identifiers,
 )
 from . import effects as fx
+from . import saml_wrapping
 from .base import Validator, ValidationResult
 from .readiness import Ready, Refusal
 
 FINDING_CLASS = "saml_signature_bypass"
 CWE = "CWE-347"
 POSTS_NEEDED = 4
+WRAPPING_POSTS_NEEDED = POSTS_NEEDED + saml_wrapping.MAX_POSTS
 _MAX_READ_CANDIDATES = 6
 VARIANTS = ("signature_removed", "content_altered")
 
@@ -180,10 +186,11 @@ class SamlSignatureValidator(Validator):
         return Ready(reason)
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 run_context=None):
+                 run_context=None, wrapping: bool = False):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
+        self.wrapping = wrapping
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         low = (finding.vulnerability_class or "").strip().lower()
@@ -218,7 +225,53 @@ class SamlSignatureValidator(Validator):
                                 guardrail=guardrails.from_readiness(
                                     {"status": status, "reason_code": code, "reason": reason},
                                     self.name, gate_config=run.gate.config))
-        return await self._run(exchange)
+        logins: list[saml_wrapping.Login] = []
+        result = await self._run(exchange, logins)
+        if not self.wrapping or result.status != "not_confirmed" or not logins:
+            return result
+        return await self._wrapped(result, logins[0])
+
+    async def _wrapped(self, plain: ValidationResult, login) -> ValidationResult:
+        """`plain` (every variant refused) with what the wrapping arrangements showed."""
+        ceiling = self.run_context.gate.mutating_headroom(None, self.name)[2]
+        if ceiling < WRAPPING_POSTS_NEEDED:
+            found = saml_wrapping.Wrapped(untested=(
+                f"it needs validators.mutating_ceiling_by_check.saml_signature >= {WRAPPING_POSTS_NEEDED}, "
+                f"which is {ceiling}"))
+        else:
+            found = await saml_wrapping.examine(self, login)
+        where, read = (urlsplit(u).path for u in (login.exchange.url, login.read_url))
+        left = (f" LEFT CHANGED: the account page may still show the altered {found.what}; check the test account."
+                if found.left_changed else "")
+        if found.accepted:
+            result = self._result(
+                "confirmed", f"SAML SP at POST {where} accepts signature wrapping ({found.accepted}): beside a validly "
+                f"signed assertion it reads an altered, unsigned copy, and GET {read} shows the altered value "
+                f"({CWE}).",
+                f"{CWE}. The message held the captured signed assertion and a copy with another {found.what}; both name "
+                f"the captured account. Its session read GET {read} as that account, showing the copy's random value, "
+                f"which is in no signed message. The altered message alone was refused; the captured message logged in "
+                f"before and after with its own value. {found.posts} more posts. Assertion, subject, values and cookies "
+                f"redacted.{left}", confidence=0.9)
+            return result.with_artifacts(baseline=login.original, attack=found.attack, controls=(found.control,))
+        notes = [f"refused or read from the signed original: {', '.join(found.refused)}" if found.refused else "",
+                 f"undecided: {found.undecided}" if found.undecided else "",
+                 f"not tested: {found.untested}" if found.untested else ""]
+        text = f"Signature wrapping ({found.posts} more posts): " + "; ".join(filter(None, notes)) + "."
+        result = replace(plain, evidence=f"{plain.evidence} {text}{left}")
+        if found.untested or found.undecided:
+            result = replace(result, limitation=text)
+        if found.undecided:
+            result = replace(result, control_outcome="")
+        if found.leads:
+            result = replace(
+                result, control_outcome="inconclusive",
+                summary=f"OBSERVATION (not confirmed): SAML SP at POST {where} logs in from a message that holds a signed "
+                        f"assertion and an altered copy ({', '.join(found.leads)}); nothing on GET {read} shows which "
+                        f"of the two it read. {plain.summary}",
+                manual_verification=f"Post the same arrangement with another {found.what or 'value'} in the unsigned copy "
+                                    f"and look for it in the account: if it is there, the signature protects nothing.")
+        return result
 
     # --- sends ---------------------------------------------------------------
     async def _post(self, exchange, fields, xml_text, case_ref):
@@ -261,7 +314,20 @@ class SamlSignatureValidator(Validator):
                 out.append(url)
         return out[:_MAX_READ_CANDIDATES + 2]
 
-    async def _run(self, exchange) -> ValidationResult:
+    async def _account_page(self, exchange, original, fields, cookies, identifiers):
+        """(url, the anonymous read, the session's read, both texts) of the first page that shows the
+        account to the captured login and not to an anonymous read; None when there is none."""
+        from .auth_sequence_validator import _shows_account, _token_denial
+        for url in self._read_candidates(exchange, original, fields):
+            out, resp = await self._read(url, cookies)
+            if resp is None or not _shows_account(resp, identifiers):
+                continue
+            a_out, a_resp = await self._read(url, {})
+            if a_resp is not None and _token_denial(a_resp, identifiers):
+                return url, a_out, out, (resp.text, a_resp.text)
+        return None
+
+    async def _run(self, exchange, logins: list) -> ValidationResult:
         from .auth_sequence_validator import _shows_account, _token_denial
         fields = acs_post_fields(exchange) or {}
         xml_text = decode_saml_message(fields.get("SAMLResponse", "")) or ""
@@ -284,16 +350,8 @@ class SamlSignatureValidator(Validator):
                                 f"capture a fresh login.", raw=raw, control_outcome="not_run",
                                 limitation="positive control failed (original assertion "
                                            "did not log in)")
-        read_url, anon_out, o_read = None, None, None
-        for url in self._read_candidates(exchange, original, fields):
-            out, resp = await self._read(url, o_cookies)
-            if resp is None or not _shows_account(resp, identifiers):
-                continue
-            a_out, a_resp = await self._read(url, {})
-            if a_resp is not None and _token_denial(a_resp, identifiers):
-                read_url, anon_out, o_read = url, a_out, out
-                break
-        if read_url is None:
+        account = await self._account_page(exchange, original, fields, o_cookies, identifiers)
+        if account is None:
             raw["original"] = {"post": o_how, "session": True, "authenticated_read": False}
             return self._result("inconclusive", f"SAML check at {where}: the positive control "
                                 f"failed: the original assertion's session showed the account on "
@@ -301,6 +359,9 @@ class SamlSignatureValidator(Validator):
                                 f"authenticated-only read for the oracle).",
                                 raw=raw, control_outcome="not_run",
                                 limitation="no authenticated-only read for the session oracle")
+        read_url, anon_out, o_read, pages = account
+        logins.append(saml_wrapping.Login(exchange, fields, xml_text, facts, identifiers, case_ref, read_url,
+                                          original, pages[0], pages[1], _alter_signed_content))
         read_path = urlsplit(read_url).path
         raw["original"] = {"post": o_how, "session": True, "authenticated_read": True,
                            "read": read_path}

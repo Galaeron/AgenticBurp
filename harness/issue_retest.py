@@ -294,12 +294,13 @@ def find_issue(target: str, issue_id: str, *, engagement_id: str = "") -> issues
 async def run_retest(target: str, issue_id: str, *, config=None, engagement_id: str = "",
                      session_headers: dict | None = None) -> dict:
     """Load config, find the issue, retest it and record the outcome."""
-    from harness import config_model, engagement_terms, global_throttle
+    from harness import config_model, engagement_terms, global_throttle, target_request_policy
     from harness.validators.registry import ValidatorRegistry
     loaded = config if config is not None else config_model.load_config()
     settings = config_model.settings_from(loaded)
     global_throttle.configure(settings.throttle.max_requests_per_second)
     engagement_terms.set_default(engagement_terms.EngagementTerms.from_section(settings.engagement_terms))
+    target_request_policy.set_default(target_request_policy.TargetRequestPolicy.from_config(settings))
     issue = find_issue(target, issue_id, engagement_id=engagement_id)
     if issue is None:
         return {"issue_id": issue_id, "outcome": COULD_NOT_TEST,

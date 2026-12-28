@@ -1,118 +1,191 @@
-"""P1.6: structural regression guard for the scored-tier provenance status job
-in .github/workflows/scored.yml.
+"""How the CI workflows are wired, read from the committed YAML (no CI run can be started here).
 
-Can't run a real CI trigger from here, so this parses the committed workflow
-YAML and asserts the four-status contract stays wired: the status job always
-runs after `scored`, treats skipped/cancelled as not_run (never as passing),
-and fails the job when scored genuinely failed -- so a future edit can't
-silently collapse "didn't run" and "ran and passed" back into one green
-checkmark without this test going red.
+Each rule is a function from parsed workflows to a list of problems. The committed files must
+give none; a copy with the rule taken out must give one, so a rule cannot stop checking unseen.
 """
 from __future__ import annotations
 
+import copy
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
 _WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+_FULL_MINUTES, _OTHER_MINUTES = 150, 30
 
 
 def _load(name: str) -> dict:
     return yaml.safe_load((_WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
-def _triggers(workflow: dict) -> dict:
-    return workflow[True]      # YAML 1.1 reads the key `on` as true
+def _all_workflows() -> dict[str, dict]:
+    return {p.name: _load(p.name) for p in sorted(_WORKFLOWS.iterdir()) if p.suffix in (".yml", ".yaml")}
+
+
+def _triggers(workflow: dict) -> set[str]:
+    on = workflow[True]      # YAML 1.1 reads the key `on` as true
+    return {on} if isinstance(on, str) else set(on)
 
 
 def _labels(job: dict) -> list:
-    runs_on = job["runs-on"]
+    runs_on = job.get("runs-on", [])
+    if isinstance(runs_on, dict):   # {group: ..., labels: ...}
+        runs_on = [*([runs_on["group"]] if "group" in runs_on else []), *_labels({"runs-on": runs_on.get("labels", [])})]
     return runs_on if isinstance(runs_on, list) else [runs_on]
 
 
-class TestScoredStatusJobWiring(unittest.TestCase):
+def _self_hosted(job: dict) -> bool:
+    """Not provably a GitHub-hosted machine: any label that is not one of GitHub's own, an
+    expression, or a called workflow that names its runner elsewhere."""
+    labels = _labels(job)
+    return not labels or any(not str(label).startswith(("ubuntu-", "windows-", "macos-")) for label in labels)
+
+
+def self_hosted_problems(workflows: dict[str, dict]) -> list[str]:
+    """A job on a self-hosted runner whose workflow anything but a person can start."""
+    return [f"{name}: {job_name} can be started by {', '.join(sorted(others))}"
+            for name, workflow in workflows.items() if (others := _triggers(workflow) - {"workflow_dispatch"})
+            for job_name, job in workflow["jobs"].items() if _self_hosted(job)]
+
+
+def time_limit_problems(workflows: dict[str, dict]) -> list[str]:
+    return [f"{name}: {job_name} has timeout-minutes {job.get('timeout-minutes')}"
+            for name, workflow in workflows.items() for job_name, job in workflow["jobs"].items()
+            if job.get("timeout-minutes") != (_FULL_MINUTES if (name, job_name) == ("ci.yml", "full")
+                                              else _OTHER_MINUTES)]
+
+
+# What a failed unit test must not hide, by the command each step runs.
+_AFTER_A_FAILURE = ("harness.suite native", "harness.coverage_manifest --check", "harness.suite evaluation")
+_TESTS = ("harness.suite discover", "harness.suite unit", "harness.suite native", "harness.suite evaluation")
+
+
+def _step(ci: dict, command: str) -> dict:
+    return next((s for s in ci["jobs"]["full"]["steps"] if command in s.get("run", "")), {})
+
+
+def _linux_step(ci: dict) -> dict:
+    return next(s for s in ci["jobs"]["linux-process-tests"]["steps"] if "harness.suite modules" in s.get("run", ""))
+
+
+def hidden_result_problems(ci: dict) -> list[str]:
+    problems = [f"`{command}` does not run after a failed step" for command in _AFTER_A_FAILURE
+                if _step(ci, command).get("if") != "${{ !cancelled() }}"]
+    # The other half: the job must stay red.
+    return problems + [f"`{s.get('run', s.get('uses'))}` may fail unnoticed"
+                       for s in [ci["jobs"]["full"], *ci["jobs"]["full"]["steps"]] if "continue-on-error" in s]
+
+
+def strict_skip_problems(ci: dict) -> list[str]:
+    runs = {command: _step(ci, command) for command in _TESTS}
+    runs["harness.suite modules"] = _linux_step(ci)
+    return [f"`{command}` does not run with --strict-skips" for command, step in runs.items()
+            if "--strict-skips" not in step.get("run", "")]
+
+
+class WorkflowRuleTests(unittest.TestCase):
     def setUp(self):
-        self.config = _load("scored.yml")
-        self.jobs = self.config["jobs"]
+        self.workflows = _all_workflows()
+        self.broken = copy.deepcopy(self.workflows)
 
-    def test_scored_status_job_exists_and_depends_on_scored(self):
-        self.assertIn("scored-status", self.jobs)
-        job = self.jobs["scored-status"]
-        needs = job.get("needs")
-        needs = [needs] if isinstance(needs, str) else (needs or [])
-        self.assertIn("scored", needs)
+    def test_the_committed_workflows_keep_every_rule(self):
+        self.assertLessEqual({"ci.yml", "scored.yml"}, set(self.workflows))
+        self.assertEqual(self_hosted_problems(self.workflows), [])
+        self.assertEqual(time_limit_problems(self.workflows), [])
+        self.assertEqual(hidden_result_problems(self.workflows["ci.yml"]), [])
+        self.assertEqual(strict_skip_problems(self.workflows["ci.yml"]), [])
 
-    def test_scored_status_job_always_runs(self):
-        """Negative control against the historical bug this closes: without
-        `if: always()`, a skipped/failed `scored` job would make this status
-        job itself skip, and a skipped status report is exactly the
-        "unavailable reads as fine" failure mode being fixed."""
-        job = self.jobs["scored-status"]
-        self.assertEqual(str(job.get("if", "")).strip(), "always()")
+    def test_a_self_hosted_job_starts_by_hand_only(self):
+        self.assertTrue(_self_hosted(self.workflows["scored.yml"]["jobs"]["scored"]))   # the check sees it
+        for trigger in ("pull_request", "pull_request_target", "schedule", "push", "workflow_run", "issue_comment"):
+            with self.subTest(trigger=trigger):
+                self.broken["scored.yml"][True] = {"workflow_dispatch": None, trigger: None}
+                self.assertEqual(self_hosted_problems(self.broken), [f"scored.yml: scored can be started by {trigger}"])
+        self.broken["scored.yml"][True] = "push"
+        self.assertEqual(len(self_hosted_problems(self.broken)), 1)
 
-    def test_status_script_maps_all_four_outcomes(self):
-        script = self.jobs["scored-status"]["steps"][0]["run"]
-        # The four distinct status labels the plan requires must all appear,
-        # each attached to a real GitHub Actions job-result case.
-        for needle in ("STATUS=\"historical\"", "STATUS=\"failed\"", "STATUS=\"not_run\""):
-            self.assertIn(needle, script)
-        self.assertIn('"${{ needs.scored.result }}"', script)
+    def test_a_self_hosted_job_in_another_workflow_is_seen(self):
+        for runs_on in ("self-hosted", ["self-hosted", "gpu"], {"group": "mine"}, {"labels": ["gpu"]},
+                        "${{ inputs.where }}", None):
+            with self.subTest(runs_on=runs_on):
+                job = {"uses": "./elsewhere.yml"} if runs_on is None else {"runs-on": runs_on}
+                self.broken["ci.yml"]["jobs"] = {"new": job}
+                self.assertEqual(len(self_hosted_problems(self.broken)), 1)
 
-    def test_skipped_and_cancelled_map_to_not_run_not_passing(self):
-        script = self.jobs["scored-status"]["steps"][0]["run"]
-        lines = script.splitlines()
+    def test_a_missing_or_other_time_limit_is_seen(self):
+        for name, workflow in self.workflows.items():
+            for job_name in workflow["jobs"]:
+                with self.subTest(job=job_name):
+                    broken = copy.deepcopy(self.workflows)
+                    del broken[name]["jobs"][job_name]["timeout-minutes"]
+                    self.assertEqual(time_limit_problems(broken), [f"{name}: {job_name} has timeout-minutes None"])
 
-        def _status_after(marker: str) -> str:
-            idx = next(i for i, l in enumerate(lines) if marker in l)
-            # STATUS="..." is set on the next non-blank line in each case arm.
-            for l in lines[idx:idx + 2]:
-                if "STATUS=" in l:
-                    return l.strip()
-            raise AssertionError(f"no STATUS= line found after {marker!r}")
+    def test_a_step_that_a_failure_hides_is_seen(self):
+        for command in _AFTER_A_FAILURE:
+            with self.subTest(command=command):
+                broken = copy.deepcopy(self.workflows["ci.yml"])
+                del _step(broken, command)["if"]
+                self.assertEqual(hidden_result_problems(broken), [f"`{command}` does not run after a failed step"])
+        _step(self.broken["ci.yml"], "harness.suite unit")["continue-on-error"] = True
+        self.assertEqual(len(hidden_result_problems(self.broken["ci.yml"])), 1)
 
-        self.assertIn('STATUS="not_run"', _status_after("skipped)"))
-        self.assertIn('STATUS="not_run"', _status_after("cancelled)"))
-        self.assertIn('STATUS="historical"', _status_after("success)"))
-        self.assertIn('STATUS="failed"', _status_after("failure)"))
+    def test_a_test_step_that_accepts_any_skip_is_seen(self):
+        for command in (*_TESTS, "harness.suite modules"):
+            with self.subTest(command=command):
+                broken = copy.deepcopy(self.workflows["ci.yml"])
+                step = _step(broken, command) or _linux_step(broken)
+                step["run"] = step["run"].replace(" --strict-skips", "")
+                self.assertEqual(strict_skip_problems(broken), [f"`{command}` does not run with --strict-skips"])
 
-    def test_status_script_exits_nonzero_only_on_failed(self):
-        script = self.jobs["scored-status"]["steps"][0]["run"]
-        self.assertIn('if [ "$STATUS" = "failed" ]; then', script)
-        self.assertIn("exit 1", script)
 
+class ScoredTierTests(unittest.TestCase):
+    def setUp(self):
+        self.job = _load("scored.yml")["jobs"]["scored"]
+
+    def test_it_is_the_only_job_and_names_its_files_before_it_installs_anything(self):
+        self.assertEqual(list(_load("scored.yml")["jobs"]), ["scored"])
+        runs = [s["run"] for s in self.job["steps"] if "run" in s]
+        self.assertIn("The scored tier needs", runs[0])
+        self.assertIn("score.py", runs[-1])
+
+    def test_it_stops_in_one_line_when_a_file_is_missing(self):
+        script = next(s for s in self.job["steps"] if "The scored tier needs" in s.get("run", ""))
+        self.assertEqual(script["shell"], "python")
+        files = ("testing/test-target/corpus/pixelmart_exchanges.json",
+                 "testing/test-target/fixture/detection_fixture.json")
+        with tempfile.TemporaryDirectory() as folder:
+            for present in range(3):
+                if present:
+                    path = Path(folder) / files[present - 1]
+                    path.parent.mkdir(parents=True)
+                    path.write_text("{}", encoding="utf-8")
+                done = subprocess.run([sys.executable, "-c", script["run"]], cwd=folder, capture_output=True,
+                                      text=True, timeout=120)
+                with self.subTest(present=present):
+                    self.assertEqual(done.returncode, 0 if present == 2 else 1, done.stderr)
+                    self.assertEqual(len(done.stdout.splitlines()), 1)
+                    for name in files:
+                        self.assertIn(name, done.stdout)
+                    self.assertEqual(done.stdout.count(files[1]), 1 if present == 2 else 2)
+
+    def test_the_files_are_the_ones_the_scorer_reads(self):
+        fixture = (_WORKFLOWS.parent.parent / "testing/test-target/detection_fixture.py").read_text(encoding="utf-8")
+        for name in ('"corpus" / "pixelmart_exchanges.json"', 'FIXTURE_DIR / "detection_fixture.json"',
+                     'FIXTURE_DIR = HERE / "fixture"'):
+            self.assertIn(name, fixture)
+
+
+class OtherWiringTests(unittest.TestCase):
     def test_orphan_test_tripwire_still_collectable_by_full_suite(self):
-        """P1.6 must not silently drop the test_no_orphan_test_files.py
-        tripwire while editing this workflow. It is a plain test_*.py file
-        picked up by unittest discover -- confirm the file (and its
-        discoverable test class) still exist, and that the `full` tier still
-        runs full discovery (which is what actually executes it) on every
-        push/PR (Rule 2)."""
-        orphan_test = Path(__file__).resolve().parent / "test_no_orphan_test_files.py"
-        self.assertTrue(orphan_test.exists())
-        full_steps = _load("ci.yml")["jobs"]["full"]["steps"]
-        discover_cmds = [s.get("run", "") for s in full_steps]
-        self.assertTrue(any("unittest discover" in cmd for cmd in discover_cmds))
-
-
-class TestScoredTierIsItsOwnWorkflow(unittest.TestCase):
-    """A job that waits for a runner nobody attached keeps its whole workflow run from
-    finishing, and a run holds its concurrency group until it finishes."""
-
-    def test_ci_runs_only_on_hosted_runners(self):
-        jobs = _load("ci.yml")["jobs"]
-        self.assertIn("full", jobs)
-        self.assertEqual({name for name, job in jobs.items() if "self-hosted" in _labels(job)}, set())
-        # CONTROL: the check sees the GPU job where it is.
-        self.assertIn("self-hosted", _labels(_load("scored.yml")["jobs"]["scored"]))
-
-    def test_the_scored_workflow_keeps_its_three_triggers(self):
-        triggers = _triggers(_load("scored.yml"))
-        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch", "pull_request"})
-        self.assertIn("labeled", triggers["pull_request"]["types"])
-        condition = _load("scored.yml")["jobs"]["scored"]["if"]
-        for needle in ("'schedule'", "'workflow_dispatch'", "'run-scored'"):
-            self.assertIn(needle, condition)
+        """test_no_orphan_test_files.py is an ordinary test module: it runs because `full`
+        runs every harness module on every trigger."""
+        self.assertTrue((Path(__file__).resolve().parent / "test_no_orphan_test_files.py").exists())
+        self.assertIn("schedule", _step(_load("ci.yml"), "harness.suite discover")["if"])
+        self.assertIn("schedule", _step(_load("ci.yml"), "harness.suite unit")["if"])
 
     def test_the_linux_process_job_runs_modules_that_exist(self):
         import re

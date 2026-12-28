@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from harness import masked_values, withheld_values
@@ -159,6 +160,9 @@ class _IdentityRouter:
         # HELD -- dropped, never sent -- whatever the gate says; reads take the
         # normal route, and each request the policy refuses is listed.
         self.click_hold: dict | None = None
+        # page_probe (browser_driver_probe.Interceptor): asked first; it may answer or drop
+        # a request, never allow one.
+        self.probe: Any = None
         extra, cookies = _extra_headers_and_cookies(headers, url)
         # A page loaded with a placeholder for a credential shows what nobody's session sees.
         self.withheld = withheld_values.withheld_reason(url, headers)
@@ -243,13 +247,13 @@ class _IdentityRouter:
         self._clients.clear()
 
     def _decide(self, url: str, method: str, resource_type: str, is_navigation: bool,
-                *, account: bool) -> BrowserRequestDecision:
+                *, account: bool, headers: dict | None = None) -> BrowserRequestDecision:
         if self.withheld and ScopePolicy.origin_of(url) == self.run_origin:
             return BrowserRequestDecision(allow=False, attach_credentials=False, reason=f"not sent: {self.withheld}")
         return evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
             run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
-            gate=self.gate if account else None, budget=self.budget if account else None)
+            headers=headers, gate=self.gate if account else None, budget=self.budget if account else None)
 
     async def _decide_send(self, url: str, method: str, resource_type: str, is_navigation: bool,
                            headers: dict, body) -> BrowserRequestDecision:
@@ -258,11 +262,11 @@ class _IdentityRouter:
         admission = getattr(self.run_context, "admission", None) \
             or getattr(self.budget, "admission", None)
         if admission is None:
-            return self._decide(url, method, resource_type, is_navigation, account=True)
+            return self._decide(url, method, resource_type, is_navigation, account=True, headers=headers)
         decision = evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
             run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
-            gate=self.gate, budget=None)
+            headers=headers, gate=self.gate, budget=None)
         if not decision.allow:
             return decision
         refused = await admission.admit(method, url, headers, body, capability="browser")
@@ -290,6 +294,8 @@ class _IdentityRouter:
             if self.obs is not None:
                 self.obs.cancelled = True
             await _quietly(route.abort())
+            return
+        if self.probe is not None and await self.probe.intercept(route, request):
             return
         if self.hold is not None and (request.method or "GET").upper() not in _HELD_READS:
             await self._hold_write(route, request, self.hold)

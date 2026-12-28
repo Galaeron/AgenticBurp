@@ -536,6 +536,7 @@ class ChainFinishMixin:
             "per_principal": disc._per_principal,
             "spa_views": getattr(disc.rc, "spa_views", None) or [],
             "form_templates": getattr(disc.rc, "form_templates", None),
+            **({"hidden_inputs": disc.hidden_inputs} if disc.hidden_inputs else {}),
             "recrawl": wl._recrawl_report,
             "phase_schedule": disc._queue.report() if disc._queue.active else None,
             "review_overlap": wl._overlap.report() if wl._overlap is not None else None,
@@ -568,7 +569,8 @@ class ChainFinishMixin:
         from harness import model_cost
         return {
             "assessment": health,
-            "findings": collect_result_findings(disc.state, args.base_url, projection["findings"]),
+            "findings": collect_result_findings(disc.state, args.base_url, [
+                *projection["findings"], *((legs.public_backends or {}).get("findings") or ())]),
             **wl._resume_report(),
             "summary": disc.state.summary(),
             "worklist": disc.state.result_worklist(50),
@@ -578,7 +580,8 @@ class ChainFinishMixin:
             "worklist_summary": wl.worklist_summary,
             "chains": chains,
             "chain_rounds": rounds_out.rounds,
-            "crawl_loop": self._finish_crawl_loop(args, disc, wl, final_report),
+            "crawl_loop": {**self._finish_crawl_loop(args, disc, wl, final_report),
+                           **({"public_backends": legs.public_backends["report"]} if legs.public_backends else {})},
             # engagement.server_errors: the 5xx answers this run's own sends drew, and
             # the disclosures and injection leads followed up from them.
             "server_errors": server_errors,

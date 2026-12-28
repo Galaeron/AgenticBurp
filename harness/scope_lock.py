@@ -199,6 +199,16 @@ def parse_scope_entry(entry: str, *, extended: bool = False) -> ScopeEntry | Non
         return None
 
 
+def ascii_entry(entry: str) -> str:
+    """An extended scope entry with its host name as it is contacted; an entry already in
+    ASCII, or one that cannot be read, as it is."""
+    parsed = None if entry.isascii() else parse_scope_entry(entry, extended=True)
+    if parsed is None or parsed.host is None:
+        return entry
+    return (f"{parsed.scheme}://" if parsed.scheme else "") + ("*." if parsed.subdomains else "") \
+        + parsed.host + (f":{parsed.port}" if parsed.port else "")
+
+
 # Government and military names are never in scope, whatever the configuration says.
 # This is the owner's rule: the .gov/.mil top-level domains, their second-level forms under a
 # country code (gov.uk, mil.br), and national spellings of the same.

@@ -308,9 +308,11 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         adaptive_pacing.configure(self.settings.throttle.adaptive.model_dump())
         # The engagement terms every tool run is checked against (tool_runner);
         # sends get them from the run's TargetRequestPolicy.
-        from harness import engagement_terms
+        from harness import engagement_terms, target_request_policy
+        from harness.target_request_policy import TargetRequestPolicy
         engagement_terms.set_default(
             engagement_terms.EngagementTerms.from_section(self.settings.engagement_terms))
+        target_request_policy.set_default(TargetRequestPolicy.from_config(self.settings))
         # Tool containers behind the egress-proxy allowlist (off by default); the
         # decision lines go beside the run's other artifacts.
         from harness import run_handoff, tool_runner_sandbox

@@ -128,6 +128,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                             "Data Query Logic", _A03),
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
+    # public-backends (P12): no rule limits the rows or files of a hosted back end.
+    "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
     # race-unique-otc-20261201: a used one-time code accepted again is a replay of a
     # captured authenticator (CWE-294); a refresh token the server rotated (so meant to be
     # dead) still minting access is an expiration failure (CWE-613), not a replay of
@@ -138,6 +140,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # (the shared-resource race; the stale-token write is the unsynchronized access).
     "lost_update": CweRef(362, "Concurrent Execution using Shared Resource with Improper "
                                "Synchronization ('Race Condition')", _A04),
+    # browser_messages: a handler that does not refuse a foreign origin's message, and a page
+    # that a link makes send a write the user never asked for, with the user's credentials.
+    "web_messaging": CweRef(346, "Origin Validation Error", _A07),
+    "client_request_path": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

@@ -45,6 +45,7 @@ import yaml
 from harness import cache, engagement_builder, spa_navigation, store
 from harness.role_crawl import RoleSession
 from harness.spa_navigation import UPLOAD_CAPABILITY
+from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 
 _HARNESS = Path(__file__).resolve().parent
 LOW = RoleSession("user", {"Authorization": "Bearer low-token"}, name="low-user")
@@ -128,20 +129,6 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _chromium_available() -> bool:
-    try:
-        from playwright.async_api import async_playwright
-
-        async def probe():
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                await browser.close()
-        asyncio.run(probe())
-        return True
-    except Exception:
-        return False
-
-
 def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
@@ -157,7 +144,7 @@ async def _hash_change_probe(adapter, target):
     await adapter.open(target)
 
 
-@unittest.skipUnless(_chromium_available(), "Chromium (playwright) not available")
+@unittest.skipUnless(chromium_available(), NOT_INSTALLED)
 class MountedViewCrawlTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

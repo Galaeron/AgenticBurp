@@ -3,12 +3,12 @@ split from run_context.py. Import these names from harness.run_context. This mod
 never imports that facade at import time.
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Callable, cast
 
 
 import contextlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 
@@ -31,6 +31,9 @@ def split_set_cookie(value: str) -> list[str]:
 # Typed request + outcome
 # ---------------------------------------------------------------------------
 
+WITHHOLDING_CAPABILITIES = frozenset({"public_backends"})
+
+
 @dataclass
 class TypedRequest:
     method: str
@@ -40,6 +43,28 @@ class TypedRequest:
     # Non-empty when this send IS a cleanup step: the change log records it as a
     # restore_send with this reference (the cleanup it belongs to).
     restore_ref: str = ""
+    # Set for a proof by delay (validators/timing_case.py): the seconds the target is asked
+    # to wait, 0 for none. The time is then taken at the socket (run_context_send.timed_send),
+    # the read may last that much longer, a cancel of the run ends it, nothing is resent.
+    wait_seconds: float | None = None
+    # Ask the URL's address for the site of this name (virtual_hosts): the Host header sent,
+    # checked by run_context_send.host_name_refusal. No session, no redirect is followed.
+    # `random_name` marks the random name such an answer is compared with.
+    host_name: str = ""
+    random_name: bool = False
+    # The answer may hold the data of people who are no part of the test (a database asked as
+    # nobody). `answer_note(status, body)` is then the only thing kept of it: evidence stores
+    # that text and says that the body was withheld, no observer of the run is shown the body,
+    # nothing is resent. Everything else of the send is recorded as ever. Only the
+    # capabilities in WITHHOLDING_CAPABILITIES may ask for it: for others it is ignored.
+    answer_note: "Callable[[int, str], str] | None" = field(default=None, compare=False, repr=False)
+
+
+def without_unearned_note(request: "TypedRequest", capability: str) -> "TypedRequest":
+    """`request`, its answer_note taken off unless `capability` may withhold an answer."""
+    if getattr(request, "answer_note", None) is None or capability in WITHHOLDING_CAPABILITIES:
+        return request
+    return replace(request, answer_note=None)
 
 
 @dataclass
@@ -61,6 +86,8 @@ class ExecutionOutcome:
     # The response's own bytes (the decoded body as httpx holds it, no copy), or
     # None for a stub client's response that carries only `.text`.
     body_bytes: bytes | None = field(default=None, repr=False, compare=False)
+    # How long the target took over the final hop (the harness's own pacing excluded).
+    elapsed_ms: float | None = field(default=None, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:

@@ -164,7 +164,7 @@ class UnsafeAgentTests(_Sends):
     def executor(self, launcher=None) -> Executor:
         target = precondition.PinnedTarget.from_url(self.site.base + "/")
         tools = shell.AgentShell(target=target, run_id="r", audit=lambda entry: None, launcher=launcher,
-                                 check=lambda: "") if launcher else None
+                                 check=lambda: "", policy=self.run_context.target_policy) if launcher else None
         ex = Executor(target=target, transport=self.run_context.target_transport(), traffic=TrafficLog(),
                       budgets=Budgets(limits=Limits(max_sends=50)), phase_gate=PhaseGate(active_enabled=True),
                       tool_gate=ToolGate(known=TOOLS), run_context=self.run_context, run_id="r", shell=tools)

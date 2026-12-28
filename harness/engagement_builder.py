@@ -42,6 +42,11 @@ from harness.role_crawl import RoleSession
 
 log = logging.getLogger("harness.engagement_builder")
 
+# How many supplied captures one run reads (session_import chooses within it).
+MAX_SEED_CAPTURES = 200
+# Captures of another in-scope origin held for validators.public_backends, until it has run.
+MAX_KEPT_ASIDE, MAX_KEPT_ASIDE_CHARS = 50, 262_144
+
 
 def _host_of(base_url: str) -> str:
     return urlsplit(base_url).netloc or base_url
@@ -362,9 +367,11 @@ class _CaptureOwnership:
         return not self.identity_cookies(seen_cookies)
 
 
-def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[str]) -> list[tuple]:
+def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[str],
+                elsewhere: list | None = None) -> list[tuple]:
     """Each in-scope, same-origin supplied capture with the roles that own it (the most
-    specific declarations); the rest are recorded in `seed_errors`."""
+    specific declarations); the rest are recorded in `seed_errors`. One of another origin
+    whose host is in scope is also put in `elsewhere`, when given: it never joins this engagement's surface."""
     from harness.models import HttpExchange
     from harness.run_context import ScopePolicy
     origin = ScopePolicy.origin_of(base_url)
@@ -375,6 +382,9 @@ def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[s
             ex = item if isinstance(item, HttpExchange) else HttpExchange(**item)
             if ScopePolicy.origin_of(ex.url) != origin or not scope.in_scope(ex.url):
                 seed_errors.append("capture ignored: outside engagement origin/scope")
+                if (elsewhere is not None and scope.in_scope(ex.url) and len(elsewhere) < MAX_KEPT_ASIDE
+                        and len(ex.response_body or "") <= MAX_KEPT_ASIDE_CHARS):
+                    elsewhere.append(ex)
                 continue
             owners = [(index, r) for index, r in enumerate(roles)
                       if ownership.owns(r.headers, ex.request_headers)]
@@ -447,6 +457,8 @@ def _fuse_seeds(state, result, seeds: list[tuple], session_refs) -> None:
                 session_ref=session_refs[index] if session_refs is not None else None,
                 observed_at=ex.captured_at, source="seed_capture")
             principal_id = role_crawl._matrix_principal_id(owner)
+            if ex.response_status is None and ep.access_by_principal.get(principal_id, {}).get("status") is not None:
+                continue    # no recorded answer: what the principal was answered elsewhere stands
             ep.record_principal_observation(principal_id, **observation)
             access.record(principal_id, **observation)
         state.record_template(ex.url, ex.method, ex)
@@ -504,16 +516,18 @@ async def build_engagement(
     # browser crawl's views, links and per-view calls, the HTML and scripts the
     # crawler fetched, and HTML or script captures supplied as seeds.
     client_routes = ClientRouteMap()
-    supplied = list(seed_exchanges or [])[:200]
+    supplied = list(seed_exchanges or [])[:MAX_SEED_CAPTURES]
     harvests: list = []
     capture_config = _typed_capture_config(driver_capture_config)
     seed_errors, spa_views = await _browser_captures(
         base_url, roles, run_context, capture_config, supplied, client_routes,
         per_principal=per_principal, extra_views=extra_views, harvests=harvests)
     scope = ScopePolicy(allowed_hosts=allowed_hosts or [])
-    seeds = _bind_seeds(supplied, roles, base_url, scope, seed_errors)
-    if len(seed_exchanges or []) > 200:
-        seed_errors.append("supplied captures truncated to 200")
+    from harness import public_backend_settings
+    elsewhere: list | None = [] if public_backend_settings.collector(run_context) is not None else None
+    seeds = _bind_seeds(supplied, roles, base_url, scope, seed_errors, elsewhere)
+    if len(seed_exchanges or []) > MAX_SEED_CAPTURES:
+        seed_errors.append(f"supplied captures truncated to {MAX_SEED_CAPTURES}")
     result = await role_crawl.crawl_roles(
         base_url, roles, allowed_hosts=allowed_hosts, max_pages=crawl_max_pages,
         max_endpoints=max_endpoints, id_fill=id_fill, active_discovery=active_discovery,
@@ -529,6 +543,8 @@ async def build_engagement(
     state = engagement.EngagementState(host=host or _host_of(base_url))
     state.ingest_role_crawl(result.to_dict())
     result.errors.extend(seed_errors)
+    if elsewhere:
+        result.other_origin = elsewhere
     _fold_client_routes(state, result, client_routes, seeds)
     _fuse_seeds(state, result, seeds, session_refs)
     # Forms on the HTML documents the run fetched, as request templates

@@ -67,6 +67,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A declared workflow's step skipped, repeated or done by another principal and the
     # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
     "workflow_circumvention",
+    # public-backends (P12): a hosted database or file store the page reads itself hands a
+    # test identity's private data to a visitor (CWE-862): public_backend_validator.
+    "public_backend_exposure",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -78,6 +81,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_id_in_url",
     # GraphQL schema introspection and credential fields (graphql_validator).
     "graphql",
+    # Flaws inside the browser (browser_messages_validator): a message handler that takes
+    # messages from any origin (CWE-346, WSTG-CLNT-11), and a page whose own request goes to
+    # another path when its address says so (client-side path traversal, AV-CLNT-PATH-01).
+    "web_messaging", "client_request_path",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -297,6 +304,9 @@ _SYNONYMS: dict[str, str] = {
     "lucene query injection": "query_language_injection",
     "cypher injection": "query_language_injection",
     "filter expression injection": "query_language_injection",
+    "public_backend_exposure": "public_backend_exposure",
+    "public backend exposure": "public_backend_exposure",
+    "missing row level security": "public_backend_exposure", "public storage bucket": "public_backend_exposure",
     "workflow_circumvention": "workflow_circumvention",
     "workflow circumvention": "workflow_circumvention",
     "circumvention of work flows": "workflow_circumvention",
@@ -370,6 +380,15 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "payment_tamper": "business_logic", "payment tamper": "business_logic",
     "coupon_misuse": "business_logic", "coupon misuse": "business_logic",
     "mfa_disable_stepup": "business_logic", "mfa disable stepup": "business_logic",
+    # browser_messages_validator's classes; its redirect by script is an open redirect.
+    "web_messaging": "web_messaging", "web messaging": "web_messaging",
+    "postmessage": "web_messaging", "post message": "web_messaging",
+    "insecure postmessage": "web_messaging", "cross window messaging": "web_messaging",
+    "postmessage origin validation": "web_messaging",
+    "missing postmessage origin check": "web_messaging",
+    "client_request_path": "client_request_path", "client side path traversal": "client_request_path",
+    "client_side_path_traversal": "client_request_path", "cspt": "client_request_path",
+    "client side redirect": "open_redirect", "dom based open redirect": "open_redirect",
 }
 
 
@@ -394,7 +413,7 @@ def _normalize(text: str) -> str:
 # The canonical set before the finding-dedup classes were added (legacy fingerprint).
 _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
-    "graphql"}
+    "graphql", "web_messaging", "client_request_path"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:

@@ -26,7 +26,7 @@ from harness import (access_matrix, admitted_socket, identity_headers, issue_ret
 from harness.models import Finding, HttpExchange
 from harness.role_crawl import RoleSession
 from harness.run_context_requests import TypedRequest
-from harness.test_browser_context_close import _chromium_available
+from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 from harness.testing_fixtures.fake_store import module_temp_store, temp_store
 from harness.validators.base import ValidationResult
 from harness.validators.sqlmap import SqlmapValidator
@@ -328,7 +328,7 @@ class ChannelTests(unittest.IsolatedAsyncioTestCase):
                 await validator._validate_request(finding, HttpExchange(url="http://shop.invalid/?q=1", method="GET"), None, {})
             gate.assert_called_once()
 
-    @unittest.skipUnless(_chromium_available(), "headless Chromium is not installed")
+    @unittest.skipUnless(chromium_available(), NOT_INSTALLED)
     async def test_a_browser_visit_as_a_withheld_identity_is_not_sent(self):
         from harness.browser_driver import PlaywrightDriver
         target = Target(self)

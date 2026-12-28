@@ -2,14 +2,14 @@
 
 Synthetic tests (always run) prove the sanitizer removes ground-truth annotations
 while preserving realistic disclosed source, plus the mandatory byte-identical
-negative control. The real-corpus audit is skip-guarded on file presence -- the
-benchmark exchange JSONs live untracked/git-ignored under C:/tmp and
-reviews/2026-09-23/benchmark/, so they run in the owner's tree and skip cleanly
-in a fresh checkout.
+negative control. The corpus-file audit runs on made-up files; the recorded
+benchmark corpora are not in the repository and are not audited here.
 """
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -18,10 +18,6 @@ if str(_TESTING_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTING_DIR))
 
 import corpus_sanitize as cs  # noqa: E402
-
-_ROOT = _TESTING_DIR.parent
-_BENCH = _ROOT / "reviews" / "2026-09-23" / "benchmark"
-_PIXELMART = Path("C:/tmp/pixelmart_exchanges.json")
 
 
 class SanitizeTextTests(unittest.TestCase):
@@ -110,27 +106,35 @@ class AuditExchangesTests(unittest.TestCase):
         self.assertTrue(cs.audit_exchanges(cleaned)["clean"])
 
 
-class RealCorpusAuditTests(unittest.TestCase):
-    """Audits the actual (untracked) benchmark corpora when present."""
+class CorpusFileAuditTests(unittest.TestCase):
+    """audit_corpus_file on made-up corpus files, in each shape a capture is stored in."""
 
-    @unittest.skipUnless(_PIXELMART.exists(), "pixelmart corpus absent (untracked, C:/tmp)")
-    def test_pixelmart_is_flagged_contaminated(self):
-        report = cs.audit_corpus_file(_PIXELMART)
-        # Label seeding surfaced this: TP10 discloses app.py source with BUG:/ANSWER_KEY.
-        self.assertFalse(report["clean"], "expected PixelMart to carry ground-truth annotations")
-        self.assertGreater(report["total_marker_hits"], 0)
+    LEAKY = {"label": "TP10: path traversal", "response_body":
+             "@app.get('/file')\ndef read(name):\n    # BUG: no check of the name\n    return open(name).read()\n"}
+    CLEAN = {"label": "TP1: login", "response_body": "<form action='/login'><input name='user'></form>"}
 
-    @unittest.skipUnless((_BENCH / "dvwa_exchanges.json").exists(),
-                         "dvwa corpus absent (untracked)")
-    def test_dvwa_corpus_is_clean(self):
-        report = cs.audit_corpus_file(_BENCH / "dvwa_exchanges.json")
-        self.assertTrue(report["clean"], "DVWA corpus unexpectedly carries annotations")
+    def _audit(self, document) -> dict:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "made_up_exchanges.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            report = cs.audit_corpus_file(path)
+        self.assertEqual(report["corpus"], str(path))
+        return report
 
-    @unittest.skipUnless((_BENCH / "webgoat_exchanges.json").exists(),
-                         "webgoat corpus absent (untracked)")
-    def test_webgoat_corpus_is_clean(self):
-        report = cs.audit_corpus_file(_BENCH / "webgoat_exchanges.json")
-        self.assertTrue(report["clean"], "WebGoat corpus unexpectedly carries annotations")
+    def test_a_corpus_that_discloses_annotated_source_is_flagged(self):
+        nested = {"id": "x-2", "response": {"body": self.LEAKY["response_body"]}}
+        for document in ([self.CLEAN, self.LEAKY, nested], {"exchanges": [self.CLEAN, self.LEAKY, nested]},
+                         {"captures": [self.CLEAN, self.LEAKY, nested]}):
+            with self.subTest(shape=type(document).__name__):
+                report = self._audit(document)
+                self.assertFalse(report["clean"])
+                self.assertEqual(report["n_exchanges"], 3)
+                self.assertEqual(report["contaminated_exchange_ids"], ["TP10: path traversal", "x-2"])
+                self.assertEqual(report["total_marker_hits"], 2)
+
+    def test_a_corpus_without_annotations_is_clean(self):
+        report = self._audit({"exchanges": [self.CLEAN, dict(self.CLEAN, label="TN1")]})
+        self.assertEqual((report["clean"], report["n_exchanges"]), (True, 2))
 
 
 if __name__ == "__main__":

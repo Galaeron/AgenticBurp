@@ -100,6 +100,7 @@ class DiscoveryOut(_StageOutput):
     state: Any = UNSET                         # engagement.EngagementState
     rc: Any = UNSET                            # role_crawl result: endpoints, captured, errors
     feature_caps: list = UNSET                 # set only when the feature crawl ran
+    hidden_inputs: Any = UNSET                 # hidden_inputs' report; None when it is off
     workflow_results: list = UNSET
     objective_task: Any = UNSET                # args.objective_task, else the run's
     discovery_max_endpoints: int | None = UNSET  # resolved from config when the call gave None
@@ -177,6 +178,7 @@ class LegsOut(_StageOutput):
     validators: EngagementValidators = UNSET
     ownership: Any = UNSET
     workflow_results: list = UNSET             # discovery's, replaced by declared workflows
+    public_backends: Any = UNSET               # its report; None when it is off
     _all_captured: list = UNSET
     _as_finding: Callable = UNSET
     _bind_stored: Callable = UNSET

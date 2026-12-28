@@ -65,6 +65,14 @@ write. It is active and inert by default: it runs only when
   where the run already saw a POST create, with no DELETE route, gets no override
   POST (inconclusive, with the reason).
 
+## Learning a request body (`hidden_bodies`)
+
+Not a check: `engagement.hidden_inputs.bodies` (off) sends up to 6 writes per route to learn its JSON body from the
+server's error messages ([USER_MANUAL](USER_MANUAL.md) section 3). It starts with `{}`, spends the ceiling
+`mutating_ceiling_by_check.hidden_bodies` (6 by default, the undo included) and stops at the first accepted request.
+An accepted POST stays in place, named in the change log. After a PUT or PATCH the object is read again whatever was
+answered, written back when it differs, and checked; a failure is a `restore_failed` entry.
+
 ## Live trial (in `config.local.yaml`, never `config.yaml`)
 
 ```yaml
@@ -87,6 +95,15 @@ confirmed and controlled, the refusals, a restore failure, and the registry,
 confirmation and chain callers); `harness/test_oracle_gaps_write_integrity.py`
 (parameter pollution against a split parser, PUT/PATCH authorship, the opt-in and
 its login read-back, each with a negative control).
+
+# Proof by delay on a POST (`validators.timing_proof`)
+
+Off by default. A POST the gate counts as a write is asked to wait only with
+`validators.allow_mutating_replay` and room for at least 19 requests in the ceiling of the check
+that asks (`inband_injection`, `nosql`, `command_injection`); that check's own probes count too, so
+in practice the ceiling must be 20 and the check must have sent none. The first four requests and
+the last are the captured one; the others carry a statement that only waits. Nothing is deleted: a
+POST that stores its input stores these too. PUT, PATCH, DELETE and sign-ins are never used.
 
 # Multi-step business flows (`business_flow`, R11-7)
 
@@ -522,3 +539,27 @@ per object per run, under the per-object lock other write legs use.
   optional no-token write and read; restore: read, write, read. At most 4 writes, 9 sends.
 
 Tests: `harness/test_optimistic_lock.py` (a loopback document store, ETag and field modes).
+
+# SAML signature acceptance (`saml_signature`, WSTG-ATHN-12, CWE-347)
+
+`harness/validators/saml_signature_validator.py` posts a captured, signed login of the operator's own test account
+to the same service again. Each post opens a session of its own; only what that session reads decides.
+
+| Post | Number | With `wrapping` |
+|---|---|---|
+| the captured message unchanged; the message without its assertion; without its signature; with changed content | 4 | same |
+| the altered message alone, which must be refused | - | 1 |
+| the signed original beside an altered copy: up to 3 arrangements, until one confirms | - | 3 |
+| the captured message again, when an arrangement logged in | - | 1 |
+
+- Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and
+  `validators.mutating_ceiling_by_check.saml_signature` >= 4. `validators.saml_signature.wrapping` (false) needs **9**;
+  below that the first four run and the result says that wrapping was not tested.
+- The altered copy keeps the captured subject and issuer. It differs in one display attribute (a name, a title, a
+  town) that the account page shows; the copy holds a random value there. The page showing the random value means
+  the service read the unsigned copy: confirmed. The captured value means it read the signed original: refused. Neither,
+  or no such attribute: a lead.
+- A service may copy the attribute into the account's profile. The last post puts the captured value back; when the
+  page does not show that, the result says `LEFT CHANGED`.
+
+Tests: `harness/test_saml_signature_leg.py`, `harness/test_saml_wrapping.py`.

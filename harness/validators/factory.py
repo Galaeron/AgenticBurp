@@ -54,11 +54,27 @@ def _oob(s: Any, f: "ValidatorFactory") -> dict:
             "oob_callbacks_enabled": True if flag is None else flag}
 
 
+def _jwt_forge(s: Any, f: "ValidatorFactory") -> dict:
+    kwargs = _scoped(10.0)(s, f)
+    if setting(s, "key_sources", False) is True:
+        module, oob = importlib.import_module("harness.validators.jwt_key_sources"), _oob(s, f)
+        kwargs["key_sources"] = module.KeySources(
+            oob["collaborator"], oob_callbacks_enabled=oob["oob_callbacks_enabled"])
+    return kwargs
+
+
 def _browser(s: Any, f: "ValidatorFactory") -> dict:
     return {"timeout": _t(s, 15.0), "allowed_hosts": f.allowed_hosts,
             "wait_ms": int(setting(s, "wait_ms", 1200)), "max_visits": int(setting(s, "max_visits", 8)),
             "cdp_endpoint": setting(s, "cdp_endpoint", None) or None,
             "proof_controls": f.validators.structured_proof_controls}
+
+
+def _timing(f: "ValidatorFactory") -> Any:
+    """validators.timing_proof (off by default): sql, nosql and command injection may prove
+    by delay when nothing else did (timing_case.py)."""
+    from .timing_case import TimingSettings
+    return TimingSettings.of(f.section("timing_proof"))
 
 
 def _parity(f: "ValidatorFactory") -> bool:
@@ -126,10 +142,11 @@ SPECS: dict[str, _Spec] = {
         "target_email": setting(s, "target_email", None), "mailbox_url": setting(s, "mailbox_url", None),
         "email_race_rounds": int(setting(s, "email_race_rounds", 6))}),
     "deserialization": (".deserialization_validator:DeserializationValidator", lambda s, f: {}),
-    "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _scoped(10.0)),
+    "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _jwt_forge),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
     "xxe": (".xxe_validator:XxeValidator", _oob),
-    "command_injection": (".command_injection_validator:CommandInjectionValidator", _oob),
+    "command_injection": (".command_injection_validator:CommandInjectionValidator",
+                          lambda s, f: {**_oob(s, f), "timing": _timing(f)}),
     "ssti": (".ssti_validator:SstiValidator", _scoped(10.0)),
     "idor_read": (".idor_read_validator:IdorReadValidator", _scoped(10.0)),
     # Header identity trust, hidden owner filters and expansion parameters on a run
@@ -159,7 +176,8 @@ SPECS: dict[str, _Spec] = {
     "password_change_session": (".password_change_validator:PasswordChangeSessionValidator",
                                 _scoped(10.0)),
     # The captured SAML ACS post's assertion, unsigned or altered. Writes (POSTs).
-    "saml_signature": (".saml_signature_validator:SamlSignatureValidator", _scoped(10.0)),
+    "saml_signature": (".saml_signature_validator:SamlSignatureValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "wrapping": setting(s, "wrapping", False) is True}),
     "stored_xss": (".stored_xss_validator:StoredXssValidator", _scoped(10.0)),
     "verb_tamper": (".verb_tamper_validator:VerbTamperValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
@@ -167,7 +185,7 @@ SPECS: dict[str, _Spec] = {
         "restore_routes": f.validators.write_integrity.restore_routes or ()}),
     "csrf": (".csrf_validator:CsrfValidator", lambda s, f: {
         **_scoped(10.0)(s, f), "other_session_token": setting(s, "other_session_token", False) is True}),
-    "nosql": (".nosql_validator:NosqlValidator", _scoped(10.0)),
+    "nosql": (".nosql_validator:NosqlValidator", lambda s, f: {**_scoped(10.0)(s, f), "timing": _timing(f)}),
     # Query-language injection: a balanced true/false matrix judged on record
     # identities. Default off.
     "query_injection": (".query_injection_validator:QueryInjectionValidator", lambda s, f: {
@@ -177,7 +195,7 @@ SPECS: dict[str, _Spec] = {
     # In-band SQL / LDAP / XPath differentials over the run transport (no sqlmap).
     "inband_injection": (".inband_injection_validator:InbandInjectionValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "max_sends": int(setting(s, "max_sends", 140))}),
+        "max_sends": int(setting(s, "max_sends", 140)), "timing": _timing(f)}),
     # A denied GET through another path spelling, a rewrite header or a claimed
     # loopback address.
     "access_bypass": (".access_bypass_validator:AccessBypassValidator", lambda s, f: {
@@ -234,11 +252,20 @@ SPECS: dict[str, _Spec] = {
     # exchange; the entry names the leg.
     "workflow_misuse": (".workflow_misuse_validator:WorkflowMisuseValidator",
                         lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    # Runs once from the engagement's legs stage (public_backend_run), as a visitor without
+    # a login, on hosted databases and file stores the run's texts name. Default off.
+    "public_backends": (".public_backend_validator:PublicBackendValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "shared_projects": s.shared_projects or ()}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
     # An instruction inside quoted text, asked for with a harmless marker. POSTs.
     "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", _scoped(10.0)),
+    # Messages, request paths and redirects inside the page; the browser is browser_xss's.
+    "browser_messages": (".browser_messages_validator:BrowserMessagesValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -279,7 +306,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary"})
+    "prompt_canary", "public_backends", "browser_messages"})
 
 
 def validator_class(name: str):

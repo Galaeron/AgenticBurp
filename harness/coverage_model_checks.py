@@ -266,6 +266,12 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs only from a declared workflow's misuse block, not per endpoint"
 
 
+def _public_backend_only(_endpoint: dict) -> tuple[bool, str]:
+    """public_backends runs once per engagement on the hosted back ends the run's texts name,
+    so no endpoint of the application has a cell for it."""
+    return False, "runs once per engagement on the page's hosted back ends, not per endpoint"
+
+
 def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
     """A POST create whose captured body names a unique-looking
     field (email, username, login, handle); the leg re-checks the capture itself."""
@@ -299,6 +305,19 @@ def _is_refresh_grant(endpoint: dict) -> tuple[bool, str]:
     if "refreshtoken" not in keys and "refresh_token" not in body:
         return False, "the capture carries no refresh token"
     return True, "a refresh request: a rotated refresh token can be presented again"
+
+
+_NOT_A_PAGE = re.compile(r"\.(?:js|mjs|css|map|json|xml|txt|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|pdf|zip)$|/graphql$", re.I)
+
+
+def _is_page_read(endpoint: dict) -> tuple[bool, str]:
+    """browser_messages: a GET that may be a page. Whether the captured answer is one a browser
+    runs scripts in is decided at readiness from the capture itself."""
+    if "GET" not in (endpoint.get("methods") or ()):
+        return False, "no GET a browser opens as a page"
+    if _NOT_A_PAGE.search((endpoint.get("path") or "").split("?", 1)[0]):
+        return False, "a file or an API address, not a page"
+    return True, "a GET that may be a page with script (its type is checked at readiness)"
 
 
 def _is_object_update(endpoint: dict) -> tuple[bool, str]:

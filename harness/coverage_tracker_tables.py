@@ -307,6 +307,9 @@ _LEG_CONFIRMATIONS = {
     # a version token on the capture, allow_mutating_replay and
     # mutating_ceiling_by_check.optimistic_lock >= 3.
     "optimistic_lock",
+    # Browser messages (WSTG-CLNT-11, AV-CLNT-PATH-01, AV-CLNT-REDIRECT-01): page loads only,
+    # every write of the page held in the browser; readiness needs a captured GET of a page.
+    "browser_messages",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",
@@ -327,6 +330,9 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
     "workflow_misuse": "runs only from engagement.declared_workflows misuse blocks (the "
                        "operator's end_state and counter oracle), never on a captured endpoint; "
                        "the row applies to no endpoint cell",
+    "public_backends": "runs once per engagement on the hosted databases and file stores the run's "
+                       "texts name, on hosts of another company, never on a captured endpoint; the "
+                       "row applies to no endpoint cell",
     "subdomain_takeover": "fetches third-party hosts named in a response body (outside the "
                           "engagement scope) and does no DNS lookup, so its negative does not "
                           "answer CONF-10; the row applies to every endpoint, one skip each",

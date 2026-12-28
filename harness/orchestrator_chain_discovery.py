@@ -32,6 +32,7 @@ class ChainDiscoveryMixin:
         self._discovery_step_resume(args, disc)
         self._discovery_step_seed(args, disc)
         await self._discovery_step_feature_crawl(args, disc)
+        await self._discovery_step_hidden_inputs(args, disc)
         self._discovery_step_registry(args, disc)
         return disc
 
@@ -341,6 +342,33 @@ class ChainDiscoveryMixin:
             except Exception as e:  # boundary: feature crawl is additive -- never sink the run
                 log.warning("investigate_engagement: feature crawl failed: %s", e)
                 disc._errors.append({"phase": "feature_crawl", "error": f"{type(e).__name__}: {e}"})
+
+    async def _discovery_step_hidden_inputs(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
+        """engagement.hidden_inputs (default off): parameters, bodies and virtual hosts no
+        capture shows. Journaled as one unit, so a resumed run does not send its writes again."""
+        settings, disc.hidden_inputs = self.settings.engagement.hidden_inputs, None
+        if not settings.enabled:
+            return
+        from harness import hidden_inputs
+        try:
+            stored = (disc._journal_read(lambda: disc._journal.get("hidden_inputs"), None)
+                      if disc._resuming else None)
+            if stored is None:
+                found, disc.hidden_inputs = await hidden_inputs.discover(
+                    disc.state, args.base_url, args.run_context, settings,
+                    deadline=disc._investigation_deadline)
+                disc._journal_put("hidden_inputs", {
+                    "report": disc.hidden_inputs,
+                    "found": [{**vars(f), "exchange": run_journal.pack_exchange(f.exchange, args.roles)}
+                              for f in found]})
+            else:
+                disc.hidden_inputs = stored["report"]
+                found = [hidden_inputs.Handover(**{**f, "exchange": run_journal.unpack_exchange(
+                    f["exchange"], args.roles)}) for f in stored["found"]]
+            hidden_inputs.apply(disc.state, disc.rc, found)
+        except Exception as e:  # boundary: additive, like the feature crawl
+            log.warning("investigate_engagement: hidden inputs failed: %s", type(e).__name__)
+            disc._errors.append({"phase": "hidden_inputs", "error": f"{type(e).__name__}: {e}"})
 
     def _discovery_step_registry(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
         """The run's one execution registry."""

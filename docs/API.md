@@ -22,6 +22,7 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `GET /telemetry` / `GET /run-provenance` | Run telemetry; code version, config fingerprint and model of the running server |
 | `POST /engagement/{host}/run` | Graph-driven engagement: plan worklist, optionally execute |
 | `POST /engagement/{host}/investigate` | Background graph investigation job |
+| `POST /ui/api/session-import` | Read a recorded session (HAR, Postman, Burp XML) and preview what a run would take from it ([manual](USER_MANUAL.md#starting-a-run-from-a-recorded-session)); with `include_run`, also the run's `roles` and `seed_exchanges`, credentials included. Sends nothing unless `check_sessions` is set |
 | `GET /engagement/{host}/investigate` | List a host's investigation jobs (newest first) |
 | `GET /engagement/{host}/investigate/{job_id}` | Poll one job; the full result once done |
 | `GET /engagement/{host}/investigate/{job_id}/result` | The job's result as authenticated, redacted JSON chunks with a SHA-256 |
@@ -94,7 +95,10 @@ the call runs), `why`, `suggestions` (`approach`, `probe`, `tells`), `error` and
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns
 `{plan_id, dispatch_nonce, policy: {active_enabled, allow_mutating_replay}, request_budget}`: the live
 values of the two flags and the run request ceiling (`runs.max_requests`). The plane sends mutating
-requests only when both flags are on, and stops at the budget. `POST /validation-results` accepts a
+requests only when both flags are on, and stops at the budget. A plan whose request the engagement's limits
+deny (`engagement_terms`, `transport.excluded_path_prefixes`, captured-only) is refused with `target_policy`,
+the reason in `message`. Otherwise `engagement_limits` (null when no limit is set) holds what the plane checks on
+every send: `{window_seconds, only_host, excluded_path_prefixes}`; a jar from before this field ignores it. `POST /validation-results` accepts a
 result only under the plan's current, unconsumed nonce, for a plan that holds no verdict.
 `POST /test-plans/{id}/observations` takes the same nonce, executor and binding with one typed
 observation for the plan's capability (e.g. `csp_clickjacking`); the harness judges it with its own
@@ -110,7 +114,7 @@ CNAME chain plus the captured answer; the local leg sends nothing either). `POST
 | Status | Reason codes |
 |---|---|
 | 404 | `unknown_plan` |
-| 409 | `not_dispatched`, `dispatch_nonce_mismatch`, `duplicate_submission`, `plan_terminal` |
+| 409 | `target_policy`, `not_dispatched`, `dispatch_nonce_mismatch`, `duplicate_submission`, `plan_terminal` |
 | 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid`, `observation_mismatch`, `observations_required` |
 
 The harness and the Burp jar must be upgraded together: an older harness fails the dispatch with a version hint.

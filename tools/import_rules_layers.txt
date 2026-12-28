@@ -54,10 +54,14 @@ harness.model_activity
 harness.model_key_env
 harness.models
 harness.naming
+harness.public_backend_settings
+harness.token_text
 harness.objective_profiles
 harness.openapi_ingest
 harness.ownership_declarations
+harness.origin_quiet
 harness.path_keys
+harness.timing_proof
 harness.payload_library
 harness.plane_verdict
 harness.principals
@@ -183,6 +187,12 @@ harness.credential_endpoint_detector
 harness.driver_capture
 harness.feature_workflow
 harness.form_capture
+harness.answer_difference
+harness.hidden_inputs
+harness.hidden_names
+harness.hidden_params
+harness.learned_bodies
+harness.virtual_hosts
 harness.missing_auth_probe
 harness.role_crawl
 harness.role_crawl_candidates
@@ -255,6 +265,8 @@ harness.objective_completion
 harness.orchestrator*
 harness.pattern_memory
 harness.retest_session
+harness.session_import*
+harness.public_backend_run
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
@@ -275,6 +287,7 @@ harness.severity_calibration
 harness.api_contract
 harness.host_wipe
 harness.server*
+harness.start_lines
 
 [tooling]
 # Developer and CI entry points and test support: nothing imports them.
@@ -284,6 +297,7 @@ harness.config_settings_gen
 harness.coverage_evidence_case
 harness.suite
 harness.suite_parallel
+harness.suite_skips
 harness.supply_chain
 harness.verification_snapshot
 

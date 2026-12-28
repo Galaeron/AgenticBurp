@@ -131,6 +131,7 @@ WEB_UI_ROUTES = [
     ('GET', '/ui/run_reports.js', 'server_routes_ui', 'ui_run_reports_js'),
     ('GET', '/ui/runs.js', 'server_routes_ui', 'ui_runs_js'),
     ('GET', '/ui/start.js', 'server_routes_ui', 'ui_start_js'),
+    ('GET', '/ui/start_import.js', 'server_routes_ui', 'ui_start_import_js'),
     ('GET', '/ui/agents.js', 'server_routes_ui', 'ui_agents_js'),
     ('GET', '/ui/settings.js', 'server_routes_ui', 'ui_settings_js'),
     ('GET', '/ui/tools.js', 'server_routes_ui', 'ui_tools_js'),
@@ -147,6 +148,7 @@ WEB_UI_ROUTES = [
     ('GET', '/ui/api/runs/{job_id}/findings', 'server_routes_ui', 'ui_run_findings'),
     ('GET', '/ui/api/runs/{job_id}/reports', 'server_routes_ui', 'ui_run_reports'),
     ('POST', '/ui/api/engagement/{host}/investigate', 'server_routes_ui', 'ui_profile_investigate'),
+    ('POST', '/ui/api/session-import', 'server_routes_import', 'session_import_preview'),
 ]
 
 

@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from harness import cloud_redaction, masked_values, unlabelled_secrets
 from harness.testing_fixtures import secret_sample as sample
+from harness.testing_fixtures.machine_speed import allowance
 from harness.unsafe_agent.traffic import TrafficLog, stored_doc
 
 
@@ -249,14 +250,14 @@ class SpeedTests(unittest.TestCase):
         for name, text in (("prose", manual), ("json", api), ("secrets", many),
                            ("one value", "".join(sample.secrets_of("base64", 24000, held=False)))):
             with self.subTest(name):
-                self.assertLess(self._seconds(text), 1.0)
+                self.assertLess(self._seconds(text), allowance(1.0))
 
     def test_hostile_text(self):
         for unit in ("\n", " ", "\\", "%", "%25", "%41", "ab\\/", "-", "a-", "aB1/", "aBx9-_", "-eyJaaaa",
                      "eyJaaaa.", "-----BEGIN PRIVATE KEY-----", "-----BEGIN ", "9", "ab\nc", "ab\\n", '"a":"\\"',
                      "a", "3f2504e0-4f89-", "sha256-", "rO0AB", "etag: "):
             with self.subTest(unit=unit):
-                self.assertLess(self._seconds(unit), 1.0)
+                self.assertLess(self._seconds(unit), allowance(1.0))
 
     def test_the_rewritten_patterns_match_what_the_old_ones_did(self):
         old_cookie = re.compile(r"(?im)^(\s*(set-cookie|cookie)\s*:\s*)(.*)$")

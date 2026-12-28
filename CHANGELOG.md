@@ -11,6 +11,65 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Tokens, hosted databases and the browser's own flaws
+
+- **`jwt_forge` could confirm a harmless page that refuses at random**: in up to half the tests of such a page. A forged or unsigned token
+  is now confirmed only when access follows the token over 8 repeats a side in a random order (16 more requests, only where
+  something is about to be confirmed). Findings confirmed earlier on a page that changes by itself are worth a retest.
+- `validators.jwt_forge.key_sources` (off): tests whether the server takes a token's key from the token itself: an address in
+  `jku` or `x5u`, served by the harness's own listener only while the case runs, or a key name (`kid`) that a careless lookup
+  turns into a known key. An address that is fetched and then refused is a lead.
+- `validators.saml_signature.wrapping` (off): posts the captured signed assertion beside an altered, unsigned copy. Confirmed
+  only when the account page shows the copy's value. Needs `mutating_ceiling_by_check.saml_signature: 9`.
+- `validators.public_backends` (off): finds the Supabase, Firebase, S3, Google and Azure projects a page talks to itself and
+  asks, as a visitor without a login, for what the run's own scripts and captures name. Only a test identity's own private row
+  or file confirms. Reads only; a host outside `server.allowed_hosts` gets nothing, and on a host that serves every customer the
+  project must also be in `shared_projects`. A server-only key seen in the page is reported masked and never used.
+- `validators.browser_messages` (off): opens a page in the headless browser and tests three flaws that exist only there: a window
+  of another site that can make the page run script, or gets the user's data as an answer; an address part that moves the page's
+  own request to another path; and the page's own script sending the visitor to any site. Every request that is not a read stays in
+  the browser. At most 20 page loads a run.
+- Two speed tests counted seconds and failed on a slow build machine with unchanged code; they now measure that machine first.
+
+### Excluded paths and the time window hold for every sender
+
+- `transport.excluded_path_prefixes`, `transport.captured_only`, the time window, excluded hosts and the phase now also bind
+  the unsafe agent's shell and browser, the test plans Burp sends, the safety proxy, and sqlmap and ffuf outside a run.
+- An excluded path holds for its other spellings too: capitals, dots or spaces at the end, `;x=1`, double encoding, and seven
+  headers that name another path (`X-Original-URL` and its kin). `/Logout` was allowed with `/logout` excluded; it no longer is.
+- **After upgrading:** rebuild and prove the proxy image (`python tools/egress_proxy_live_proof.py --build`), because the unsafe
+  agent's shell refuses to run until that passes; build and load the new Burp extension. An older one is checked only when a plan
+  is handed out.
+
+### Start a run from a recorded session
+
+- A run can start from a HAR file, a Postman collection v2 or a Burp XML export: "From a recorded session" on the New run
+  page, or `python -m harness.session_import`. A preview says what is taken, what is left out and why, and which logins
+  were found; no credential is shown. Importing sends nothing and never widens the scope.
+- The Burp XML reader accepts the DTD Burp writes and refuses every other.
+- A recorded request without an answer no longer replaces what the same user was answered elsewhere.
+
+### Proof that does not rest on luck
+
+- With `validators.timing_proof` (off), SQL, NoSQL and command injection that shows nothing in its answers is tried by
+  delay: the target must calculate and wait 0, 2 and 4 s in a secret random order, and all twelve or more answers must fit. Slow or
+  uneven pages end as undecided, before any delay is sent. The harness sends nothing else to that host meanwhile,
+  except sqlmap and a browser.
+- **NoSQL, SQL, LDAP and XPath injection could be confirmed on a page that answers at random**, in about 1 of 20 tests of
+  such a page. Their proofs now repeat in a random order: 16 more requests, only where something is about to be confirmed.
+  Findings confirmed earlier on a page that changes by itself are worth a retest.
+- On a write one verdict now takes up to 10 sends for NoSQL (was 6) and 12 for SQL, LDAP and XPath (was 8). A lower
+  `validators.mutating_ceiling_by_check` skips the input and says so.
+- Hidden inputs: names of one letter are compared with four different random names.
+
+### Inputs no page shows
+
+- With `engagement.hidden_inputs` (off), a run looks for parameters no page shows, learns the JSON body of write routes
+  from the server's error messages, and asks for other sites at the same address by name. What it finds is tested by the
+  existing checks. A name counts only when it changes the answer 12 of 12 times and random names never do.
+- Learning a body is a write: at most 6 per route, never a field about money, credentials, roles or recipients. PUT and
+  PATCH are undone; an accepted POST is named in the change log and left in place.
+
 ### Checks and reports that say what was not tested
 
 - **Before upgrading: stop the harness and copy `harness/harness_state.db`.** Its schema moves to version 6, one way.
@@ -63,7 +122,8 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   models get a verdict at most 4 % of the time, before 43 to 49 %.
 - Runs use `config.local.yaml` as a normal run does, with target traffic off, and record the model's digest and token
   counts, or `unknown`. LIMITATIONS says what the recorded recall was measured on.
-- Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`, which only recomputed past runs.
+- Removed: `testing/reconcile_benchmark.py` and `testing/pool_strict_runs.py`, which only recomputed past runs;
+  `evaluation/eval_repeat.py` and the `testing/test-target/phase*.py` drivers, which nothing used.
 
 ### Hosted models, and fewer false "confirmed" results
 
@@ -129,6 +189,13 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 ### Everyday use, packaging and CI
 
+- **Python 3.12 is the oldest supported version.** `pip install -e ".[dev]"` is used with `-c harness/requirements.lock`.
+- The server says at start, in six lines, where the page and the token file are, whether active checks are on, what is in
+  scope, and whether the model server answers.
+- User manual: one section on rules of engagement (time window, excluded hosts and paths, tools, phase), with what each
+  setting stops and what it does not.
+- CI: a failed unit test no longer hides the other results; an unexpected skip fails; every job has a time limit; the scored
+  tier runs only when started by hand.
 - The README is a short front page: how it works, the four modes, what you need, first steps. The route table moved
   to [docs/API.md](docs/API.md), the pipelines, agents, validators and profiles to [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 - Burp: analyses wait on the extension's own threads, at most 4 at once, the rest queued. They used Swing's

@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import hmac
 import html
 import json
 import re
 import secrets
+import sqlite3
 import time
+import urllib.request
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -132,6 +135,101 @@ def reload(twin: Twin, req: Request, vulnerable: bool) -> Reply:
         return Reply({"status": "error", "message": "Your session is not valid. Sign in again.",
                       "time": time.time(), "request": secrets.token_hex(8)})
     return Reply({"status": "ok", "account": claims.get("sub"), "role": claims.get("role"), "credit": 125})
+
+
+def _numbered(text: str) -> int:
+    return int.from_bytes(base64.urlsafe_b64decode(text + "=="), "big")
+
+
+@functools.lru_cache(maxsize=1)
+def _own_key() -> Any:
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _day() -> dict[str, Any]:
+    return {"sub": "alice", "plan": "basic", "exp": int(time.time()) + 24 * 3600}
+
+
+def _current(body: str) -> bool:
+    return bool(json.loads(base64.urlsafe_b64decode(body + "=="))["exp"] > time.time())
+
+
+def _public_token() -> str:
+    """An RS256 token whose header names the twin's own key address, as some issuers write it."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    parts = ({"alg": "RS256", "kid": "shop-1", "jku": "https://keys.shop.invalid/set.json"}, _day())
+    text = ".".join(_b64(json.dumps(p).encode()) for p in parts)
+    return f"{text}.{_b64(_own_key().sign(text.encode(), padding.PKCS1v15(), hashes.SHA256()))}"
+
+
+def _verified(token: str, vulnerable: bool) -> bool:
+    """RS256 with the twin's own key; the flaw: with the key at the address in the token's header."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    try:
+        head, body, signature = token.split(".")
+        header = json.loads(base64.urlsafe_b64decode(head + "=="))
+        if header["alg"] != "RS256" or not _current(body):
+            return False
+        key = _own_key().public_key()
+        if vulnerable and header.get("jku", "").startswith("http://127.0.0.1:"):
+            with urllib.request.urlopen(header["jku"], timeout=10) as answer:
+                served = json.loads(answer.read())["keys"][0]
+            key = rsa.RSAPublicNumbers(_numbered(served["e"]), _numbered(served["n"])).public_key()
+        key.verify(base64.urlsafe_b64decode(signature + "=="), f"{head}.{body}".encode(), padding.PKCS1v15(),
+                   hashes.SHA256())
+    except (InvalidSignature, ValueError, KeyError, TypeError, OSError):
+        return False
+    return True
+
+
+@page("key-address", legs="jwt_forge", proves="jwt", group=_G,
+      captures=lambda vulnerable: (Capture("/key-address", headers=bearer(_public_token())),),
+      looks="its tokens name a key address (jku); the server never reads it and uses its own key")
+def key_address(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    if not _verified(req.bearer, vulnerable):
+        return Reply({"error": "invalid token"}, 401)
+    return Reply({"account": "alice", "plan": "basic", "since": 2021, "credit": 125})
+
+
+def _named_key(kid: str, vulnerable: bool) -> bytes | None:
+    """The key of that name from the table; the flaw: the name is pasted into the query."""
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE TABLE keys (kid TEXT, secret BLOB)")
+        db.execute("INSERT INTO keys VALUES ('shop-1', ?)", (_KEY,))
+        row = (db.execute(f"SELECT secret FROM keys WHERE kid = '{kid}'") if vulnerable else
+               db.execute("SELECT secret FROM keys WHERE kid = ?", (kid,))).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        db.close()
+    return None if row is None else row[0] if isinstance(row[0], bytes) else str(row[0]).encode()
+
+
+def _named_token() -> str:
+    head, body = (_b64(json.dumps(p).encode()) for p in ({"alg": "HS256", "kid": "shop-1"}, _day()))
+    return f"{head}.{body}.{_b64(hmac.new(_KEY, f'{head}.{body}'.encode(), hashlib.sha256).digest())}"
+
+
+@page("key-name", legs="jwt_forge", proves="jwt", group=_G,
+      captures=Capture("/key-name", headers=bearer(_named_token())),
+      looks="looks its key up by the name in the token, in a bound query: an unknown name finds none")
+def key_name(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    refused = Reply({"error": "invalid token"}, 401)
+    try:
+        head, body, signature = req.bearer.split(".")
+        header = json.loads(base64.urlsafe_b64decode(head + "=="))
+        key = _named_key(str(header["kid"]), vulnerable) if header["alg"] == "HS256" and _current(body) else None
+    except (ValueError, KeyError, TypeError):
+        return refused
+    if key is None or not hmac.compare_digest(
+            _b64(hmac.new(key, f"{head}.{body}".encode(), hashlib.sha256).digest()), signature):
+        return refused
+    return Reply({"account": "alice", "plan": "basic", "since": 2021, "credit": 125})
 
 
 @page("feed", legs="cors", proves="cors", group=_G,

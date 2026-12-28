@@ -105,8 +105,8 @@ def create_app(config: LoadedConfig | dict | None = None, *, explicit_keys=None,
 
 
 def main(argv=None) -> int:
-    """`python -m harness.server`: build the app and serve it; exit 2, without
-    serving, when the configuration is invalid."""
+    """`python -m harness.server`: build the app, say where to go (start_lines) and
+    serve it; exit 2, without serving, when the configuration is invalid."""
     try:
         loaded = load_typed_config()
         app = create_app(loaded)
@@ -114,6 +114,8 @@ def main(argv=None) -> int:
         print(f"harness.server: refusing to start: {e}", file=sys.stderr)
         return 2
     import uvicorn
+    from harness import start_lines
+    start_lines.announce(app.state.harness_server, TOKEN_LOCKFILE_PATH)
     server_cfg = loaded.typed.server
     uvicorn.run(app, host=server_cfg.host, port=server_cfg.port, reload=False)
     return 0

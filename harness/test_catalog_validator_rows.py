@@ -46,9 +46,11 @@ def _registered_names() -> set[str]:
                                                 "uniqueness_race": {"enabled": True},
                                                 "one_time_credential": {"enabled": True},
                                                 "optimistic_lock": {"enabled": True},
+                                                "browser_messages": {"enabled": True},
                                                 "query_injection": {"enabled": True},
                                                 "jndi_injection": {"enabled": True},
-                                                "prompt_canary": {"enabled": True}}})
+                                                "prompt_canary": {"enabled": True},
+                                                "public_backends": {"enabled": True}}})
         return set(reg.validators)
     finally:
         reset_default_gate()
@@ -120,7 +122,7 @@ class DriveLegTableTests(unittest.TestCase):
             self.assertIn(name, _LEG_CONFIRMATIONS)
         self.assertEqual(set(UNDRIVEN_ROW_CONFIRMATIONS),
                          {"crypto", "recon", "web_cache_poisoning", "subdomain_takeover",
-                          "workflow_misuse"})
+                          "workflow_misuse", "public_backends"})
         for name, why in UNDRIVEN_ROW_CONFIRMATIONS.items():
             self.assertNotIn(name, _LEG_CONFIRMATIONS)
             self.assertTrue(why.strip(), name)

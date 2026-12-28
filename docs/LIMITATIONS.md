@@ -111,6 +111,20 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   address pin. The normal pipeline passes a run context and uses the scoped path;
   `transport_inventory.RAW_CLIENT_ALLOWLIST` lists every remaining raw client with
   its reason, and a test fails on any new one.
+- **[partial] The rules of engagement bind the harness, not you.** Excluded paths and hosts, the window,
+  `max_phase` and captured-only mode ([USER_MANUAL](USER_MANUAL.md#rules-of-engagement)) hold for the harness's own
+  requests, the unsafe agent with its shell and browser, test plans that Burp runs and the safety proxy. What they
+  do not reach:
+  - requests you send yourself in a browser or with Burp's own tools, unless they pass the safety proxy;
+  - a test plan already handed to an extension older than the harness, which is checked when it is handed out only;
+  - in Burp, with hosts excluded, a plan may send to its own host alone, so a comparison with a request to another
+    host is refused even when that host is allowed;
+  - the validators called without a run (the entry above); sqlmap and ffuf refuse to start without one while an
+    excluded path or captured-only mode is set, and are stopped when the window closes;
+  - an answer still coming in, or a WebSocket through the safety proxy, when the window closes: what was opened in time
+    is not cut off;
+  - the meaning of a path to the target: an excluded path covers its other encodings, not another route to the same
+    page.
 - **[by-design] Scope is hostname-only.** The port is not part of the check, so
   anything else on the same host is technically in scope. Documented in
   `config.yaml`.
@@ -222,11 +236,11 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   doc map, ARCHITECTURE and testing READMEs removed/repointed; the `config.yaml`
   reference to an uncommitted `ab_routing_recall.py` softened.
 - **[open] CI cannot run the real-model gate.** The scored tier needs a GPU /
-  self-hosted runner and a locally-built fixture, so it only runs on manual/
-  scheduled dispatch; PR CI runs the scoring *math* and component tests. The
+  self-hosted runner and a locally-built fixture, so it runs only when
+  started by hand; PR CI runs the scoring *math* and component tests. The
   stubbed root `SCORECARD.md` is not an accuracy artifact and is git-ignored.
-- **[open] Supported-Python matrix is informal.** CI pins 3.14; core runs on
-  3.11–3.13; the 3.12 proxy-extra `typing-extensions` conflict is fenced in
+- **[open] Supported-Python matrix is informal.** CI pins 3.14; 3.12 is the
+  oldest version the lock installs on, and 3.12 and 3.13 are not run in CI; the 3.12 proxy-extra `typing-extensions` conflict is fenced in
   USER_MANUAL §8.
 
 ## Architecture debt (roadmap, not bugs)

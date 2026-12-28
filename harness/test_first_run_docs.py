@@ -82,9 +82,8 @@ class StepListTests(unittest.TestCase):
 
 
 def python_range_problems(text: str) -> list[str]:
-    problems = [f"does not say {needle!r}" for needle in ("Python 3.11 or newer", "3.14") if needle not in text]
-    if "Python 3.12+" in text:
-        problems.append("still says 'Python 3.12+'")
+    problems = [f"does not say {needle!r}" for needle in ("Python 3.12 or newer", "3.14") if needle not in text]
+    problems += [f"still says {old!r}" for old in ("Python 3.12+", "3.11") if old in text]
     return problems
 
 
@@ -92,11 +91,11 @@ class PythonAndInstallTests(unittest.TestCase):
     def test_the_guard_catches_the_pre_fix_prerequisite(self):
         stale = "- **Python 3.12+** with dependencies (FastAPI, httpx, PyYAML, pydantic)"
         self.assertEqual(python_range_problems(stale),
-                         ["does not say 'Python 3.11 or newer'", "does not say '3.14'", "still says 'Python 3.12+'"])
+                         ["does not say 'Python 3.12 or newer'", "does not say '3.14'", "still says 'Python 3.12+'"])
 
     def test_the_python_range_is_the_one_pyproject_and_ci_declare(self):
         floor = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["requires-python"]
-        self.assertEqual(floor, ">=3.11")
+        self.assertEqual(floor, ">=3.12")
         ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
         versions = {str(step["with"]["python-version"]) for job in ci.values() for step in job.get("steps", [])
                     if isinstance(step, dict) and "python-version" in (step.get("with") or {})}

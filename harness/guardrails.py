@@ -101,7 +101,8 @@ OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
                                   "with a role header (X-Role: admin ...)")}
 # Legs that need a callback listener (validators.oob_callbacks_enabled): leg -> every
 # case needs one (True), or only the out-of-band cases do and the in-band ones run.
-CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False}
+CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False,
+                 "jwt_forge": False}
 
 
 @dataclass(frozen=True)

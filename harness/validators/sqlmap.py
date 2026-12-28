@@ -392,6 +392,9 @@ class SqlmapValidator(SqlmapProbes, Validator):
                 refusal = "the run's request budget is exhausted"
             elif not run.scope.in_scope(exchange.url):
                 refusal = "the URL is outside the run's scope"
+        else:
+            from harness.target_request_policy import unjudged_tool_denial
+            refusal = unjudged_tool_denial()
         if refusal:
             held = (guardrails.make("scope", reason=refusal)
                     if refusal == "the URL is outside the run's scope" else None)

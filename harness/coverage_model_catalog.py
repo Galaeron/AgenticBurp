@@ -11,12 +11,13 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create,
+    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create, _public_backend_only,
     _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read,
     _is_authed_read, _is_denied_get, _is_file_upload_write, _is_get, _is_graphql, _is_graphql_endpoint,
-    _is_object_scoped, _is_object_update, _is_registration, _is_saml_acs, _is_websocket_endpoint,
+    _is_object_scoped, _is_object_update, _is_page_read, _is_registration, _is_saml_acs,
+    _is_websocket_endpoint,
     _issues_session_cookie,
 )
 
@@ -703,7 +704,11 @@ CHECK_CATALOG: tuple[Check, ...] = (
     Check("WSTG-CLNT-04", "Open redirect", Phase.PARAMETER,
           "open_redirect", _has_url_param, "open_redirect",
           "Test redirect parameters for off-site redirection",
-          "Open redirection"),
+          "Open redirection",
+          # A bare label stays this row's; a redirect by script has its own (AV-CLNT-REDIRECT-01).
+          specific_classes=(
+              "open_redirect", "open redirect", "url redirect", "unvalidated redirect",
+          )),
     Check("WSTG-INJT-05.6", "NoSQL injection", Phase.PARAMETER,
           "nosql", _accepts_input, "nosql",
           "Test for NoSQL query manipulation",
@@ -1014,6 +1019,24 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
           )),
+    # public-backends (P12): what the browser reads from a hosted database or file store
+    # itself. Internal id: CONF-11's row covers the application's own cloud storage headers.
+    Check("AV-BACKEND-PUBLIC-01", "Hosted database or file store readable without a login",
+          Phase.ENDPOINT, "public_backend_exposure", _public_backend_only, "public_backends",
+          "With only the key every visitor gets, ask one row of each table, collection or path "
+          "the scripts and captures name, the smallest page of a bucket's listing, and the "
+          "headers of a known file; confirm only a test identity's own private row or file, "
+          "while the same request for a made-up name does not answer so.",
+          "Configuration and deployment",
+          external_refs=(
+              ExternalRef("CWE", "CWE-862", "https://cwe.mitre.org/data/definitions/862.html",
+                          "Missing Authorization"),
+              ExternalRef("WSTG", "WSTG-CONF-11",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage",
+                          "Test Cloud Storage"),
+          ),
+          specific_classes=("public_backend_exposure", "public backend exposure",
+                            "missing row level security", "public storage bucket")),
     # Uniqueness checked in code, not by an index. Internal
     # id: BUSL-05's row id is the generic race leg's; WSTG-BUSL-05 is its external ref.
     Check("AV-RACE-UNIQUE-01", "Uniqueness race (concurrent creates with one unique value)",
@@ -1089,6 +1112,51 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "lost_update", "lost update", "optimistic_lock_bypass", "optimistic lock bypass",
               "optimistic locking", "unenforced optimistic locking", "stale version write",
           )),
+    # browser-messages-20261228: three ways into a page that no answer of the server shows.
+    # One leg, one row per proof; every load is a read, and it is off by default.
+    Check("WSTG-CLNT-11", "Web messages from any origin", Phase.ENDPOINT,
+          "web_messaging", _is_page_read, "browser_messages",
+          "Read what the page's message handlers take, send messages of that shape from a page "
+          "at another origin, and confirm only when a computed marker runs in the target's own "
+          "origin, in two browser contexts, and not with a harmless value; a page that answers "
+          "any origin with the user's data is low severity",
+          "DOM-based vulnerabilities (web messages)",
+          external_refs=(
+              ExternalRef("CWE", "CWE-346", "https://cwe.mitre.org/data/definitions/346.html",
+                          "Origin Validation Error"),
+          ),
+          specific_classes=(
+              "web_messaging", "web messaging", "postmessage", "insecure postmessage",
+          )),
+    Check("AV-CLNT-PATH-01", "Client-side path traversal (the page's own request moved)",
+          Phase.ENDPOINT, "client_request_path", _is_page_read, "browser_messages",
+          "Put a random word, then the same with a step up, into each address part that shows up "
+          "in the path of a request the page sends; confirm only a write that carries the user's "
+          "credentials and goes to another path, held in the browser and never sent; a moved "
+          "read is a lead",
+          "DOM-based vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-352", "https://cwe.mitre.org/data/definitions/352.html",
+                          "Cross-Site Request Forgery (CSRF)"),
+          ),
+          specific_classes=(
+              "client_request_path", "client-side path traversal", "client side path traversal",
+              "client_side_path_traversal", "cspt",
+          )),
+    Check("AV-CLNT-REDIRECT-01", "Redirect by the page's own script", Phase.ENDPOINT,
+          "open_redirect", _is_page_read, "browser_messages",
+          "Put a random host into each address part the page's script may navigate to; confirm "
+          "only when the top window goes to exactly that host, in two browser contexts, and not "
+          "with a harmless value; the navigation is stopped in the browser",
+          "DOM-based open redirection",
+          external_refs=(
+              ExternalRef("CWE", "CWE-601", "https://cwe.mitre.org/data/definitions/601.html",
+                          "URL Redirection to Untrusted Site ('Open Redirect')"),
+          ),
+          specific_classes=(
+              "client-side redirect", "client_side_redirect", "client side redirect",
+              "dom-based open redirect", "dom based open redirect",
+          )),
 )
 
 # Rows whose verdict does not depend on the caller (Check.caller_independent).
@@ -1116,6 +1184,8 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     # The probe touches the server process's Object.prototype, whoever sends it.
     "WSTG-INJT-22",
     "WSTG-INJT-11",
+    # The page's own script, whoever opens it.
+    "WSTG-CLNT-11", "AV-CLNT-PATH-01", "AV-CLNT-REDIRECT-01",
     # Owner answer 2026-12-02 (q36): LDAP and XPath query injection, as NoSQL's INJT-05.6.
     # Owner answer 2026-12-24 (13): the generic families' row (AV-QLI-01) too.
     "WSTG-INJT-06", "WSTG-INJT-09", "AV-QLI-01",

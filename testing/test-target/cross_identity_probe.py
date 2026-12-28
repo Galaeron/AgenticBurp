@@ -2,7 +2,7 @@
 Live, non-LLM-guessed cross-identity IDOR proof for PixelMart's TP3
 (profile IDOR) and TP4 (order IDOR) -- see ANSWER_KEY.md #3/#4.
 
-Every prior scoring pass (phase_real_run_v5.py and friends) fed each
+Every prior scoring pass (runs of the deleted phase_real_run drivers) fed each
 captured exchange through orchestrator.analyze() independently, so a
 "CONFIRMED" IDOR was never more than an LLM's guess from a single
 exchange -- even though capture_exchanges.py already logs in as two real,

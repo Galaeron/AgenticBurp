@@ -332,6 +332,10 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Crawl loop: route feedback re-crawls new routes as every principal, and the
     # per-principal crawl multiplies crawl traffic -- both active target traffic.
     "engagement.recrawl.enabled",
+    # Hidden parameters, learned request bodies (writes) and virtual hosts.
+    "engagement.hidden_inputs.enabled",
+    "engagement.hidden_inputs.bodies",
+    "engagement.hidden_inputs.vhosts",
     "engagement.crawl_per_principal",
     # Retry rounds sweep the worklist again until the deadline -- active traffic.
     "engagement.retry_rounds.enabled",
@@ -344,6 +348,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # browser file-input capture attaches a file and triggers the upload.
     "engagement.form_templates.baseline",
     "driver_capture.file_uploads",
+    # Proofs by delay ask the target to wait.
+    "validators.timing_proof.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

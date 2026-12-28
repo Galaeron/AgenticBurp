@@ -697,7 +697,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     def test_jwt_kid_confusion_through_run_context(self):
         from harness.run_context import RunContext
         ctx = RunContext.create(
-            allowed_hosts=["127.0.0.1"], max_requests=8,
+            allowed_hosts=["127.0.0.1"], max_requests=24,     # 16 of them prove what is confirmed
             gate_config={"active_enabled": True})
         validator = JwtForgeValidator(allowed_hosts=["127.0.0.1"], run_context=ctx)
         async def scenario():

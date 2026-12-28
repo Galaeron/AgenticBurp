@@ -11,7 +11,7 @@ done (**unverified**; it is an owner step, recorded per release).
 
 ### 1. Python
 
-Python 3.11 or newer (`requires-python` in `pyproject.toml`). CI runs **Python 3.14**
+Python 3.12 or newer (`requires-python` in `pyproject.toml`). CI runs **Python 3.14**
 and the lock file is frozen from it, so prefer 3.14 (see §8).
 
 ### 2. Install from the lock
@@ -152,6 +152,9 @@ Load the resulting `*-all.jar` in Burp Suite → Extensions.
 python -m harness.server     # start the harness on 127.0.0.1:8787
 ```
 
+It says in six lines where the page and the token file are, whether active checks are on, which hosts
+are in scope, where this manual is and, a moment later, whether the model server answers and what to do if not.
+
 `$HARNESS_TOKEN` is the pairing token the Burp extension uses: your
 `server.auth_token` or `HARNESS_BEARER_TOKEN` if you set one, else the ephemeral
 token the server writes to `harness/.harness_token.lock` at every start. Every
@@ -229,6 +232,51 @@ nothing to the target.) Known limitation: scope is matched by **hostname only**
 technically in scope. This is **not** Burp's own target scope; you must set it
 here separately. See [LIMITATIONS.md](LIMITATIONS.md).
 
+### Rules of engagement
+
+What you agreed with the owner of the target goes into `harness/config.local.yaml`, so that the harness
+keeps to it. Leave out what you do not need; every key is empty as shipped. Restart the server after a change.
+
+```yaml
+engagement_terms:
+  start: 2027-01-11                 # a date, or a date with a time: "2027-01-11T09:00:00+01:00"
+  end: 2027-01-22                   # this day still counts
+  daily_hours: "08:00-18:00"        # "22:00-06:00" runs past midnight
+  timezone: "+01:00"                # "UTC" or a fixed offset; no summer time
+  excluded_hosts: ["pay.example.com", "*.partner.example.com"]
+  forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
+  max_phase: "scanning"             # "recon", "scanning" or "exploitation"
+transport:
+  excluded_path_prefixes: ["/logout", "/admin/delete"]
+  # captured_only: true             # no request to the target at all
+```
+
+| Setting | What it stops | What it does not stop |
+|---|---|---|
+| `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
+| `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
+| `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
+| `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect, in another spelling (`/%6cogout`, `/Logout`, `/logout.`), with a path parameter (`/logout;x=1`) or named by a rewrite header such as `X-Original-URL`. **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/logout.html` (only whole path parts count); an action named in the query, such as `/?do=logout` |
+| `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
+
+These settings bind every program that sends for the harness:
+
+| Sender | How the settings hold |
+|---|---|
+| The harness itself | Each request is checked just before it leaves, those that sqlmap and ffuf make inside a run included. Outside a run nobody can check them, so the two do not start while `captured_only` or an excluded path is set |
+| The [unsafe agent](UNSAFE_MODE_GUIDE.md) | It does not start with `captured_only`, the `passive-only` profile, an excluded target or `max_phase: "recon"`, nor outside the window. The requests of its shell commands and browser are checked one by one in the egress proxy. No approval rule and no "yes" of yours lifts a setting. `max_phase: "scanning"` turns the shell off |
+| A test plan that Burp runs | The harness refuses to hand out a plan whose request is not allowed, and says why. The extension then checks each request: the time left, the excluded paths and, when hosts are excluded, that it goes to the plan's own host. **An extension older than the harness does not make this second check**: load the new jar |
+| The safety proxy ([PROXY_SETUP](../PROXY_SETUP.md)) | Each request that goes through it is checked, with the same configuration files; restart it after a change |
+
+After an update, rebuild the egress proxy image and prove it again: `python tools/egress_proxy_live_proof.py --build`.
+Until then the agent's shell and browser refuse to run.
+
+They do not bind what you send yourself, in your browser or with Burp's own tools (Repeater, Intruder, Scanner),
+unless you route it through the safety proxy; nor calls to the model server or to the
+[public lookups](#5-data-handling-important-for-client-engagements).
+Terms the harness cannot read (a wrong date, an unknown phase) stop the server at the start.
+
 ## 3. Enabling active testing
 
 Active validators send live requests, so they are gated behind an explicit
@@ -279,6 +327,36 @@ The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
 
+**Databases and file stores the page talks to itself.** Many pages read a hosted database or
+file store directly (Supabase, Firebase, S3, Google or Azure storage) with a key every visitor
+gets. `validators.public_backends.enabled: true` (off as shipped; needs `active_enabled`) asks once
+a run, as a visitor without a login, for the tables, paths and files the run's own scripts and
+captures name. It never guesses a name, writes, lists more than one entry or fetches a file.
+
+- **Scope.** These are another company's hosts. Add the project's own host to
+  `server.allowed_hosts` (`<project>.supabase.co`, `<database>.firebaseio.com`,
+  `<bucket>.s3.<region>.amazonaws.com`, `<account>.blob.core.windows.net`). Until then the result
+  only says which host was seen and what to add.
+- **Hosts every customer shares** (`firestore.googleapis.com`, `firebasestorage.googleapis.com`,
+  `storage.googleapis.com`, `s3.<region>.amazonaws.com`): the host does not say whose data it is, so
+  also name your project or bucket with its service, e.g.
+  `shared_projects: [firestore/my-project, google_storage/my-bucket]` (also `firebase_storage/`, `s3/`). List only your own.
+- **What confirms.** The answer to nobody holds a row the run knows to be a test identity's own,
+  with a value nothing else shows to be public, or a private file of that identity. The run needs that
+  identity's logged-in answer, or an owner under `authz.owners` with the provider's host as key and a
+  path such as `/rest/v1/orders/41`. An answer from the provider itself reaches a run through the
+  `seed_exchanges` of the API, with the provider's host in scope; the import of a recorded session
+  does not supply it yet. A resumed run no longer has it.
+- **Everything else** a visitor can read is an observation with the field names: you decide whether it
+  is meant to be public. The report is under `crawl_loop.public_backends` in the result.
+- With two identities whose own logins at the provider were captured, a Supabase or Firestore row nobody gets is
+  also asked for as the other identity, by the rules of the cross-identity check.
+- A key that must stay on the server (a `service_role` key, a private key) is reported masked and never used.
+- Limits: 3 projects, 12 names a project, 60 requests a run. A 429 or a quota answer ends that project. A
+  Supabase bucket's listing needs a POST and is not asked for.
+- Rows are not stored: evidence keeps field names, the row count and a keyed hash of the identity's own
+  value.
+
 **GraphQL with introspection switched off.** `validators.graphql.suggestions: true` (off as
 shipped) lets the GraphQL check go on when the endpoint refuses its schema: it asks for
 misspelt field names, reads the real ones in error texts such as `Did you mean "users"?`, and
@@ -290,6 +368,67 @@ read its own. The names alone are listed as an observation (at most 20), and a
 page that merely repeats what it is sent gives none. Queries go as GET; a server that takes only
 POST also needs `validators.allow_mutating_replay` and a raised
 `validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
+
+**Flaws that exist only inside the browser.** `validators.browser_messages.enabled: true` (off as
+shipped; it also needs `validators.active_enabled` and a browser) opens captured pages and looks at
+three things no answer of the server shows:
+
+- *Messages from other windows.* The page's message handlers are read, then a page of ours at another
+  origin sends messages of that shape. Confirmed when a computed marker runs in the target's own
+  origin. A page that answers any origin with the signed-in user's data is a low finding; only the
+  field names are kept. For that the page is opened 6 times with the login and 6 times without, in
+  random order: the value must come every time with it and never without. A page that picks a value by
+  chance passes at most once in 924 tries. With fewer than 12 loads left it stays a lead. A handler
+  whose source cannot be read, and that ran nothing, is not decided.
+- *The path of the page's own requests.* An address part such as `?id=../x` that moves such a request
+  to another path is a lead. It is a finding when the request is a write that carries the user's
+  cookies or token header.
+- *Redirects by script.* Confirmed when the page itself takes the window to a random host. When a
+  `javascript:` address runs instead, the finding is DOM XSS.
+
+The target only receives page loads: a write the page tries is held in the browser, a redirect is stopped
+there, and our own page is answered inside the browser too. Each proof is repeated in a fresh browser
+context, and the same steps with a harmless value must show nothing. At most 6 loads per part (12 more for
+the proof just named), 20 in a run (about two to four pages), one at a time, 15 s each. What was left out is said in the result. A page
+that needs a click before it listens is not covered.
+
+**Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
+and command injection checks ask an input to wait, when nothing else confirmed. The statements are
+built in and only wait. It confirms when twelve answers in a random order follow the delay that was
+asked for (0, half, all of `max_delay_seconds`), and one that does not fit ends it. Know the cost:
+
+- each delay holds one of the target's workers or database connections, about 28 seconds in all for
+  a proven input at the shipped 4 seconds, and one short request per statement for a safe one;
+- while an input is tested, no other request of the harness goes to that host. sqlmap and the
+  browser send on their own and are not held back: run them apart from it;
+- the first 5xx, 429 or lost connection ends the input. Only a quick 500 to the first request of a
+  statement, as a page gives for a database error, moves on to the next one, three times at most.
+  An input that met one and was not proven is "not tested", never "clean". So is a slow or uneven page.
+
+A POST also needs `validators.allow_mutating_replay` and room for 19 requests in the check's
+`mutating_ceiling_by_check`; PUT, PATCH, DELETE and sign-ins are never tested this way. SQL Server,
+SQLite and Windows command shells are not covered.
+
+### Inputs a page accepts but never shows (off by default)
+
+```yaml
+engagement:
+  hidden_inputs:
+    enabled: true        # parameters of GET endpoints; also the switch for the two below
+    bodies: true         # writes: also needs validators.allow_mutating_replay
+    vhosts: true
+```
+
+After discovery the run looks for parameters no page mentions, for the JSON body of a write route found without one, and
+for other sites at the same address. What it finds is an input, not a finding: the existing checks then test it. The
+result lists it under `crawl_loop.hidden_inputs`, with the proof, the request count and why a search ended early.
+A parameter costs about 75 requests, an endpoint without one about 20 (`max_requests_per_endpoint`, `max_requests`).
+
+- A POST the server accepts while its body is being learned may have created something. It is not deleted; the change log names it.
+- A PUT or PATCH is tried only on an object that can be read and wholly written back, and is written back.
+- Fields about money, credentials, roles or recipients are never filled, so a route that insists on one stays without a body.
+- Other host names must be in `server.allowed_hosts`, one entry each. A site found this way is only reported: start an
+  engagement on it (your machine must resolve the name).
 
 ### Reading what was not tested
 
@@ -653,9 +792,9 @@ validation against that host.
 ## 8. Supported Python
 
 Developed and CI-tested on **Python 3.14** (Windows); the lockfile
-(`harness/requirements.lock`) is frozen from that environment. The core harness
-also runs on 3.11–3.13. On **3.12**, installing the optional proxy extra
-(`harness/requirements-proxy.txt`, `mitmproxy`) can hit a `typing-extensions`
+(`harness/requirements.lock`) is frozen from that environment. Python 3.12 is the oldest
+version the lock installs on; 3.12 and 3.13 are not tested in CI. On **3.12**, installing the
+optional proxy extra (`harness/requirements-proxy.txt`, `mitmproxy`) can hit a `typing-extensions`
 conflict — the core install (no proxy extra) is unaffected; skip the proxy extra
 or use a different interpreter for it. See [TESTING.md](TESTING.md).
 
@@ -748,3 +887,30 @@ A run sends live traffic, so it is refused (403) until the master switch is on
 and the target is in scope. The page holds no data and loads without a token;
 every `/ui/api/*` read and every change needs the token and passes the same
 cross-site and Origin checks as any other client.
+
+### Starting a run from a recorded session
+
+Browse the application once, as each user you want to test with, and hand the recording over: **New run**, "From a
+recorded session", or the command
+
+```sh
+python -m harness.session_import walk.har --target https://app.example/ --name identity-1=alice --out run.json
+```
+
+It reads HAR 1.1/1.2 (in a browser, export *with sensitive data*: without it there are no logins), Postman collections
+v2.0/v2.1 with an environment (`--environment FILE`) and Burp's "Save items" XML; the content decides which. `--out` writes
+the body for `POST /engagement/{host}/investigate`. That file holds the credentials: only you can read it (delete it afterwards).
+
+- The preview lists the requests by route, what was left out and why, and the identities. A credential is shown as its kind
+  and a short mark. Reading sends nothing, and the recording is not stored; what a run keeps goes with
+  `DELETE /engagement/{host}/evidence`.
+- Only the target's own origin is taken, and only within `server.allowed_hosts`. A file never adds to the scope.
+- Requests with one login are one identity; a renewed session cookie counts with its latest value. Where the recording does
+  not show that two values are one login, they stay two identities: name each, or drop one (`--drop identity-2`). Dropping one
+  also drops its sign-in. Every role is `user` unless you say otherwise.
+- An identity whose cookie or JWT is past its date is dropped and named. `--check-sessions` (the page has a tick box) also
+  sends one request per identity to `transport.session_probe`; it needs active mode and that setting, else "not known".
+- A run reads 200 captures; one of every method and route is kept first. Limits: 50 MB a file, 20,000 requests.
+- Requests are sent again with the identity's latest cookies; one without a login is sent with no cookie at all.
+- Postman: a variable without a value leaves its request out and is named; scripts are never run; bearer, basic and API-key
+  authentication are read, any other kind leaves the request out.

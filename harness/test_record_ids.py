@@ -7,9 +7,11 @@ import json
 import random
 import time
 import unittest
+from unittest.mock import patch
 
 from harness import cloud_redaction, record_ids
-from harness.testing_fixtures import secret_sample as sample
+from harness.testing_fixtures import machine_speed, secret_sample as sample
+from harness.testing_fixtures.machine_speed import allowance
 
 
 def clean(text: str) -> str:
@@ -116,7 +118,14 @@ class PlaceTests(unittest.TestCase):
                 started = time.process_time()
                 clean(text[:1_000_000])
                 best = min(best, time.process_time() - started)
-            self.assertLess(best, 1.0)
+            self.assertLess(best, allowance(1.0))
+
+
+class AllowanceTests(unittest.TestCase):
+    def test_a_limit_is_stretched_for_a_slow_machine_and_only_so_far(self):
+        for took, allowed in ((0.01, 1.0), (machine_speed.REFERENCE_SECONDS * 2, 2.0), (60.0, machine_speed.MOST)):
+            with self.subTest(took=took), patch.object(machine_speed, "_work", lambda took=took: took):
+                self.assertAlmostEqual(allowance(1.0), allowed)
 
 
 if __name__ == "__main__":

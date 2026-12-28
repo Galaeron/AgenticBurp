@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harness.models import AnalysisResponse, TestPlan
+from harness.models import AnalysisResponse, HttpExchange, TestPlan
 
 
 class _Reply(BaseModel):
@@ -98,14 +98,23 @@ class PlaneTrafficMarker(_Reply):
     value: str
 
 
+class PlaneEngagementLimits(_Reply):
+    """The engagement's limits the Burp plane checks on every send of a dispatched plan."""
+    window_seconds: Optional[int] = None
+    only_host: Optional[str] = None
+    excluded_path_prefixes: list[str] = []
+
+
 class PlaneDispatch(_Reply):
     """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.
-    traffic_marker null = the marker is off (traffic_marker.enabled: false)."""
+    traffic_marker null = the marker is off (traffic_marker.enabled: false).
+    engagement_limits null = no engagement limit is set."""
     plan_id: str
     dispatch_nonce: str
     policy: PlanePolicy
     request_budget: Optional[int] = None
     traffic_marker: Optional[PlaneTrafficMarker] = None
+    engagement_limits: Optional[PlaneEngagementLimits] = None
 
 
 class ValidationResultAck(_Reply):
@@ -188,6 +197,68 @@ class AnalysisJob(_Reply):
     error: Optional[str] = None
     error_status: Optional[int] = None
     result: Optional[AnalysisResponse] = None
+
+
+class ImportedCredential(_Reply):
+    """One credential of an identity: its kind and a keyed mark, never its value."""
+    kind: str
+    mark: str
+
+
+class ImportedIdentity(_Reply):
+    """One login of a recording, as the preview of POST /ui/api/session-import shows it."""
+    id: str
+    credentials: list[ImportedCredential]
+    requests: int
+    expired: str            # which credential has ended; "" when none is known to
+    session: str            # what transport.session_probe said; "" when it was not asked
+    kept: bool
+    name: str
+
+
+class ImportedRoute(_Reply):
+    method: str
+    route: str
+    requests: Optional[int] = None
+
+
+class ImportedReason(_Reply):
+    """Requests left out for one reason (session_import.REASONS)."""
+    reason: str
+    text: str
+    requests: int
+
+
+class SessionImportPreview(_Reply):
+    """What a run would take from a recording. Holds no credential value."""
+    target: str
+    formats: list[str]      # har, postman or burp, one for each file
+    entries: int
+    taken: int
+    requests: list[ImportedRoute]
+    without_answer: int
+    left_out: list[ImportedReason]
+    routes_not_taken: list[ImportedRoute]
+    out_of_scope_hosts: dict[str, int]
+    other_origins: dict[str, int]
+    missing_variables: dict[str, int]
+    scripts: int
+    anonymous_requests: int
+    identities: list[ImportedIdentity]
+    notes: list[str]
+
+
+class SessionImportRun(_Reply):
+    """The fields of POST /engagement/{host}/investigate the recording fills. Holds credentials."""
+    base_url: str
+    roles: list[dict[str, Any]]
+    seed_exchanges: list[HttpExchange]
+
+
+class SessionImportReply(_Reply):
+    """POST /ui/api/session-import."""
+    preview: SessionImportPreview
+    run: Optional[SessionImportRun] = None      # only with include_run
 
 
 def documented(model) -> dict:
