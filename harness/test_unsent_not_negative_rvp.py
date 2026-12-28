@@ -42,6 +42,7 @@ from harness.validators.rate_limit_validator import RateLimitValidator
 from harness.validators.reset_token_validator import ResetTokenValidator
 from harness.validators.toctou_validator import ToctouValidator
 from harness.validators.verb_tamper_validator import VerbTamperValidator
+from harness.testing_fixtures.value_engines import called_by_unpickling
 from harness.testing_fixtures.fake_run import enclosed_case
 
 # An active leg sends only through a run; each test runs in one.
@@ -327,7 +328,7 @@ def _unpickling_target(collab, sent, *, executes=True, fail=lambda i, url: None)
                     raw = base64.b64decode(value + "===")
                 except Exception:
                     continue
-                collab.hits.update(t for t in collab.issued if t.encode() in raw)
+                collab.hits.update(t for t in collab.issued if t.encode() in raw and called_by_unpickling(raw))
         if exc is not None:
             raise exc("synthetic read failure", request=httpx.Request(method, u))
         return _response(method, u, text="<p>welcome back</p>")

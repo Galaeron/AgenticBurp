@@ -1213,7 +1213,9 @@ validators:
   # OOB command-injection leg: injects a shell payload whose only effect is to
   # fetch a unique collaborator URL, and confirms on the callback (blind-safe, no
   # destructive payload). Registered here; runs only under active_enabled, and a
-  # non-GET replay also needs allow_mutating_replay.
+  # non-GET replay also needs allow_mutating_replay. A callback is repeated against the same address
+  # where nothing can run before it confirms: 16 more requests for a GET, 6 more writes otherwise
+  # (xxe and the pickle beacon too), which count against mutating_ceiling_by_check; refused, the result stays open.
   command_injection:
     enabled: true
     timeout: 10.0
@@ -1246,6 +1248,35 @@ validators:
     max_sends_per_input: 24
     # Scalar inputs tried per request (a named or per-parameter case always comes first).
     max_inputs: 3
+  # Three neighbours of ssti and command_injection, OFF by default (P13). Each examines one input
+  # at a time, with at most max_requests_per_input requests (12 is also the highest value) and
+  # max_inputs inputs a run. Only for something about to be confirmed come 17 more: attack and
+  # control 8 times each in a random order, and the captured request. GETs; a POST, PUT or PATCH
+  # also needs allow_mutating_replay and 19 in the check's own mutating_ceiling_by_check entry.
+  # `timeout` is the wait for a call to the harness's listener. See docs/USER_MANUAL.md.
+  #
+  # Code evaluation (AV-CODE-EVAL-01, CWE-95): a product of two random numbers between two random
+  # words, as a JavaScript, Python, Ruby or PHP expression. No function call, import, file or wait.
+  code_eval:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
+  # Program option (AV-ARG-OPTION-01, CWE-88): the option for a program's own version or usage
+  # text, and for a fetch tool --url with an address of the harness's listener. Only on an input
+  # a finding names, or whose name and answer both fit such a program.
+  argument_option:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
+  # Page directives (WSTG-INJT-08, CWE-97): server-side includes that print a date or choose a
+  # branch, and edge-side includes. Never exec, never an include of a file or of another host.
+  page_directives:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
   # Read-only authorization checks (authz-reads-20261201), judged by who owns what comes
   # back: identity from a request header (X-User-Id ...; CWE-290, AV-ATHN-HDR-01), hidden
   # owner filters on collection reads (?userId= ...; CWE-639), duplicated / retyped ids

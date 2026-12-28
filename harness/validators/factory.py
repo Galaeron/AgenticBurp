@@ -54,6 +54,13 @@ def _oob(s: Any, f: "ValidatorFactory") -> dict:
             "oob_callbacks_enabled": True if flag is None else flag}
 
 
+def _value_probe(s: Any, f: "ValidatorFactory") -> dict:
+    """code_eval, argument_option and page_directives (value_probe.py)."""
+    return {**_oob(s, f), "timeout": _t(s, 5.0),
+            "max_requests_per_input": int(setting(s, "max_requests_per_input", 12)),
+            "max_inputs": int(setting(s, "max_inputs", 20))}
+
+
 def _jwt_forge(s: Any, f: "ValidatorFactory") -> dict:
     kwargs = _scoped(10.0)(s, f)
     if setting(s, "key_sources", False) is True:
@@ -209,6 +216,10 @@ SPECS: dict[str, _Spec] = {
     "inband_injection": (".inband_injection_validator:InbandInjectionValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
         "max_sends": int(setting(s, "max_sends", 140)), "timing": _timing(f)}),
+    # A value that ends up as code, as an option of a program or as a page directive. Default off.
+    "code_eval": (".code_eval_validator:CodeEvalValidator", _value_probe),
+    "argument_option": (".argument_option_validator:ArgumentOptionValidator", _value_probe),
+    "page_directives": (".page_directives_validator:PageDirectivesValidator", _value_probe),
     # A denied GET through another path spelling, a rewrite header or a claimed
     # loopback address.
     "access_bypass": (".access_bypass_validator:AccessBypassValidator", lambda s, f: {
@@ -319,7 +330,8 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary", "public_backends", "browser_messages"})
+    "prompt_canary", "public_backends", "browser_messages",
+    "code_eval", "argument_option", "page_directives"})
 
 
 def validator_class(name: str):

@@ -573,3 +573,40 @@ to the same service again. Each post opens a session of its own; only what that 
   page does not show that, the result says `LEFT CHANGED`.
 
 Tests: `harness/test_saml_signature_leg.py`, `harness/test_saml_wrapping.py`.
+
+# A call to the listener, repeated (`command_injection`, `xxe`, `deserialization_oob`)
+
+A page that fetches every address in a text calls the one in a payload as well. So once a payload's address was called,
+`harness/validators/call_proof.py` sends the payload and its controls in a random order, each with an address of its own. All of the
+payload's must be called and none of a control's. Pages differ in which addresses they take, so there are two kinds of control, both sent:
+the payload's words without a sign (`,curl -s <address>`; in XML an entity of plain text), and its very signs without a program
+(`;<address>`; in XML the same words in a comment). For the pickle beacon it is a pickle that only holds the text.
+
+- A GET: 8 of each. A write: 3 of each, so **6** more writes, counted against the check's
+  `validators.mutating_ceiling_by_check` entry. A repeat the ceiling refuses leaves the result `inconclusive`.
+- A control that was called is a lead for server-side request forgery, never a confirmation of the class.
+- Where the value is handed to a program that itself fetches addresses, the control is called too, so a real injection there stays a
+  lead; `validators.timing_proof` can still prove it.
+
+Tests: `harness/test_call_proof.py`.
+
+# Values that end up as code, as an option or as a page directive (`code_eval`, `argument_option`, `page_directives`)
+
+`harness/validators/value_probe.py` holds what the three share. They read by default: a GET, or a POST the gate itself
+calls a read. Any other POST, PUT or PATCH is a write and is sent only with `validators.allow_mutating_replay` and an entry
+of the check's own in `validators.mutating_ceiling_by_check` with room for **19** requests; without them nothing is sent. HEAD
+and DELETE are never replayed.
+
+| Part of one input | Requests |
+|---|---|
+| the examination | at most 12 |
+| the closing repeats, only for something about to be confirmed | 3 of the attack and 3 of its controls, in a random order (a read: 8 and 8) |
+| the captured request, last | 1 |
+
+- The ceiling is per finding, so 20 pays for one input of a write; the others are named as not tested.
+- A PUT or PATCH always ends with the captured request, which puts the value back, whatever the result. When it is
+  refused or not answered, the result says `LEFT CHANGED` and the change log `restore_failed`.
+- A POST cannot be undone: the result says `LEFT CHANGED` and how many POSTs with test values were sent.
+- The values store nothing but themselves: words, numbers, a version option, a directive, an address of the listener.
+
+Tests: `harness/test_value_probes.py`, `harness/test_clean_twin_values.py`.

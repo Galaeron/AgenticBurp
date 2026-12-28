@@ -295,6 +295,9 @@ _LEG_CONFIRMATIONS = {
     # Query-language injection (WSTG-INJT-06, -09, AV-QLI-01): GET/HEAD query inputs;
     # a POST search body needs allow_mutating_replay (capability_for_check).
     "query_injection",
+    # Values that end up as code, as a program's option or as a page directive (P13): GETs, plus
+    # captured writes only when the write gates admit them.
+    "code_eval", "argument_option", "page_directives",
     # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
     "authz_reads",
     # graphql-authz (WSTG-APIT-99): query operations only; a POSTed query needs

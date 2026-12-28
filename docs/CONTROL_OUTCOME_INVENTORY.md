@@ -45,6 +45,7 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 | Validator / path | Outcome |
 |---|---|
 | `nosql`, "negative control unexpectedly reached an administrator page" | `control_failed` |
+| `command_injection`, `xxe` and `deserialization_oob`, an address of our listener was called and so was one in a control with nothing to run | `control_failed`, a lead for `ssrf`. A repeat that was not called or not sent: `inconclusive` |
 | `sqlmap`, nonzero exit without its tested-parameter verdict | status `inconclusive`, `not_run` (was `not_confirmed`) |
 
 ## Results left unset (unknown, never refutes)
@@ -81,6 +82,8 @@ or no-leg classes) or return a passive "held" audit:
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
 - `public_backends` (no control outcome: it reports a confirmation or an observation, never a
   held control; a second identity's read is `cross_identity`'s own result)
+- `code_eval`, `argument_option`, `page_directives` (`partial_coverage` when an input or the calls to the listener were
+  not tested, else unset: a value that was not processed is absence of a signal, never a held control)
 - `workflow_misuse` (`control_held` for a refused or unreached end state behind passed
   positive and prefix controls; `inconclusive` / `not_run` otherwise)
 - `uniqueness_race` (`control_held` when N concurrent creates stored one object behind a

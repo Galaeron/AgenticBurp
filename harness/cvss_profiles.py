@@ -101,6 +101,11 @@ PROFILES: dict[str, Profile] = {
     "command_injection": _p("H", "H", "H", _LLL),
     "deserialization": _p("H", "H", "H", _LLL),
     "ssti": _p("H", "H", "H", _LLN),
+    "code_eval": _p("H", "H", "H", _LLN),
+    "argument_injection": _p("H", "H", "L", _LLN,
+                             note="a version text or a call proves the option, not what other options allow"),
+    "page_directive_injection": _p("H", "L", "N", _LLN,
+                                   note="a date or an include of our own proves the directive, not a file or command"),
     "jndi_injection": _p("H", "H", "H", _LLN,
                          note="a lookup callback proves reachability, not code execution"),
     "prototype_pollution": _p("L", "L", "L", _NLN),
@@ -237,6 +242,8 @@ FACTS: tuple[Fact, ...] = (
          c="H", i="H", a="H", impact=True),
     Fact("template_evaluated", "a template expression was evaluated server-side",
          r"^(?:Stored )?SSTI confirmed", c="H", i="H", a="H", impact=True),
+    Fact("code_evaluated", "an expression was evaluated by the application's own language",
+         r"^Server-side code evaluation in the ", c="H", i="H", a="H", impact=True),
     Fact("objects_built", "the server builds objects from the user's bytes (no code execution shown)",
          r"^Unsafe deserialization confirmed: the server builds objects", c="L", i="L"),
     Fact("jndi_lookup", "a JNDI lookup reached the collaborator (no code execution shown)",
@@ -433,7 +440,7 @@ def fact_label(name: str) -> str:
 # row carries a dict, these come from it alone and their wording is not read; every
 # other fact (labels, crossings, caps) still comes from the wording.
 STRUCTURED_FACTS = frozenset({
-    "os_command_executed", "code_executed", "template_evaluated", "sql_query_output",
+    "os_command_executed", "code_executed", "code_evaluated", "template_evaluated", "sql_query_output",
     "sql_boolean_differential", "query_boolean_differential", "arbitrary_file_read", "records_read",
     "query_other_owner_records", "sensitive_field", "redirect_token_leak"})
 _MANY_RECORDS = 10   # records_read / query_other_owner_records: min_count
@@ -446,7 +453,7 @@ def structured_facts(impact: dict, *, validator: str = "", cls: str = "") -> tup
     leg = f"{validator} {cls}"
     found = []
     if impact.get("code_execution") is True:
-        found.append("code_executed" if "deserializ" in leg else
+        found.append("code_executed" if "deserializ" in leg else "code_evaluated" if "code_eval" in leg else
                      "template_evaluated" if "ssti" in leg else "os_command_executed")
     if impact.get("data_read") is True:
         found.append("sql_query_output" if ("sqlmap" in leg or "sqli" in leg)

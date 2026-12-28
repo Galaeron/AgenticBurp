@@ -5,7 +5,8 @@ collaborator).
 The command_injection agent can only GUESS that a parameter reaches a shell. This
 proves it out-of-band the same way the SSRF/XXE legs do: inject a shell payload
 whose only effect is to fetch a unique collaborator URL, send the request, and
-watch for the target to CALL BACK. A callback is proof the injected command ran
+watch for the target to CALL BACK. A callback that comes for the payload every time and never
+for the same address without shell syntax (call_proof.py) is proof the injected command ran
 -- confirmed command injection -- with zero reliance on the response body (blind
 injection included) and without running any payload that reads, writes, or
 destroys anything on the target (the fetch is the whole payload).
@@ -27,9 +28,11 @@ import httpx
 
 import harness.collaborator as _collab
 from harness import global_throttle, guardrails
+from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, CallProof, closing_calls, repeats_for, wait_for_any as _wait_for_any
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from . import effects as fx
 from .injection_targets import (current_value, param_targets, mutate, replay_headers, select_targets,
@@ -50,6 +53,16 @@ _TEMPLATES = (
     "&curl -s {u}",
     "\ncurl -s {u}\n",
 )
+# The same address in the same place with nothing a shell runs or splits at: each sign that
+# starts or ends a command is a comma or a blank. A page that fetches addresses out of a text
+# takes it as readily, so an address called here too is no injection (call_proof.py).
+_OOB_CONTROL = {tmpl: control for tmpl, control in zip(_TEMPLATES, (
+    ",curl -s {u}", ",wget -qO- {u}", ",curl -s {u}", ",,curl -s {u} ", ",curl -s {u} ", ",curl -s {u}",
+    " curl -s {u} "), strict=True)}
+# The very signs of each payload around the address and no program: a shell takes the address for
+# the name of a command, finds none and calls nothing; a page sees the same surroundings.
+_OOB_SIGNS = {tmpl: signs for tmpl, signs in zip(_TEMPLATES, (
+    ";{u}", ";{u}", "|{u}", "$({u})", "`{u}`", "&{u}", "\n{u}\n"), strict=True)}
 # Bound the fan-out: params x templates sends per finding.
 _MAX_PARAMS = 6
 # G2b: what holds the out-of-band half when validators.oob_callbacks_enabled is false.
@@ -86,24 +99,6 @@ def judge_sleep_timing(baseline_ms: int, short_ms: int, long_ms: int,
     if both_slower and tracks:
         return "timing"
     return "slow" if both_slower else "rejected"
-
-
-async def _wait_for_any(collab, tokens: list[str], timeout: float) -> str | None:
-    """The first of `tokens` the listener saw a callback for, after ONE wait of at
-    most `timeout` seconds. A listener without `wait_for_any` is polled token by
-    token against a shared deadline, each token getting an equal slice of what is
-    left, so the total stays within `timeout`."""
-    wait_any = getattr(collab, "wait_for_any", None)
-    if wait_any is not None:
-        return await wait_any(tokens, timeout=timeout)
-    deadline = time.monotonic() + timeout
-    for index, token in enumerate(tokens):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        if await collab.wait_for_hit(token, timeout=remaining / (len(tokens) - index)):
-            return token
-    return None
 
 
 @dataclass
@@ -295,21 +290,24 @@ class CommandInjectionValidator(Validator):
         if unusable is not None:
             return unusable
         probes = await self._cmdi_send_out_of_band(run, collab)
-        hit = await _wait_for_any(collab, list(probes), self.timeout) if probes else None
         finding, targets = run.finding, run.targets
-        if hit is not None:
+        waiting = list(probes)
+        hit = await _wait_for_any(collab, waiting, self.timeout) if waiting else None
+        doubtful: ValidationResult | None = None
+        while hit is not None:
             loc, param, tmpl, sent = probes[hit]
-            nonce = secrets.token_hex(6)
-            proof = await self._cmdi_proof(run, loc, param, sent, f"HV{nonce[:6]}", nonce[6:])
-            return ValidationResult(
-                self.name, "confirmed", "command_injection", confidence=0.95,
-                summary=f"OS command injection confirmed: a shell payload placed in the {loc} "
-                        f"parameter {param!r} executed on the server.",
-                evidence=f"Injected a metacharacter-prefixed fetch (`{tmpl.format(u='<collaborator>')}`) "
-                         f"into {param!r}; the target ran it and called back out-of-band (blind-safe).",
-                tested_parameters=tested_inputs(finding, targets),
-                impact_facts={"code_execution": True},
-            ).with_artifacts(**proof)
+            closing = await self._cmdi_close(run, collab, loc, param, tmpl)
+            if closing.verdict == PROVEN:
+                return await self._cmdi_called(run, loc, param, tmpl, sent, closing)
+            if doubtful is None or closing.verdict == ANY_ADDRESS:
+                doubtful = self._cmdi_doubtful(run, loc, param, closing)
+            if closing.verdict == UNSENT:
+                break
+            # One case an input: the calls of its other payloads say the same.
+            waiting = [t for t in waiting if probes[t][:2] != (loc, param)]
+            hit = await _wait_for_any(collab, waiting, 0.05) if waiting else None
+        if doubtful is not None:
+            return doubtful
         if run.unsent:
             return self._cmdi_incomplete(run)
         unavailable = _collab.unavailable_result(collab, run.exchange.url, self.name, "command_injection")
@@ -322,6 +320,46 @@ class CommandInjectionValidator(Validator):
                      f"no collaborator hit within the window. Waited once for {len(probes)} "
                      f"callback(s) (timeout {self.timeout:g} s)." + coverage_note(run.coverage, finding, run.exchange),
             control_outcome=run.coverage, tested_parameters=tested_inputs(finding, targets))
+
+    async def _cmdi_close(self, run: _CmdiRun, collab, loc: str, param: str, tmpl: str) -> CallProof:
+        """The payload that called against the same address without shell syntax (call_proof.py)."""
+        async def send(value: str):
+            url, body = mutate(run.exchange, loc, param, value)
+            sent = await self._cmdi_send(run, url, body, f"closing repeat via {loc} {param!r}")
+            return None if sent[0] == "refused" else sent
+        return await closing_calls(collab, send, lambda u: tmpl.format(u=u), lambda u: _OOB_CONTROL[tmpl].format(u=u),
+                                   lambda u: _OOB_SIGNS[tmpl].format(u=u), timeout=self.timeout, repeats=repeats_for(run.method))
+
+    async def _cmdi_called(self, run: _CmdiRun, loc: str, param: str, tmpl: str, sent,
+                           closing: CallProof) -> ValidationResult:
+        """Every address of the payload was called and none of its controls: confirmed."""
+        proof = await self._cmdi_proof(run, loc, param, sent, "", "", closing.controls[0])
+        return ValidationResult(
+            self.name, "confirmed", "command_injection", confidence=0.95,
+            summary=f"OS command injection confirmed: a shell payload placed in the {loc} "
+                    f"parameter {param!r} executed on the server.",
+            evidence=f"Injected a metacharacter-prefixed fetch (`{tmpl.format(u='<collaborator>')}`) "
+                     f"into {param!r}; the target ran it and called back out-of-band (blind-safe). "
+                     f"{len(closing.attacks)} repeats, each with an address of its own, all called back; no address "
+                     f"without shell syntax (`{_OOB_CONTROL[tmpl].format(u='<collaborator>').strip()}`) or with it and without "
+                     f"a program (`{_OOB_SIGNS[tmpl].format(u='<collaborator>').strip()}`), sent as often in a random order, "
+                     f"did.",
+            tested_parameters=tested_inputs(run.finding, run.targets),
+            impact_facts={"code_execution": True},
+        ).with_artifacts(**proof)
+
+    def _cmdi_doubtful(self, run: _CmdiRun, loc: str, param: str, closing: CallProof) -> ValidationResult:
+        """An address was called, but not because a shell ran the payload, or that is not shown."""
+        fetches = closing.verdict == ANY_ADDRESS
+        return ValidationResult(
+            self.name, "inconclusive" if closing.verdict == UNSENT else "not_confirmed", "command_injection",
+            confidence=0.0, control_outcome=CONTROL_FAILED if fetches else INCONCLUSIVE,
+            summary=f"LEAD, not command injection: the address of a payload in the {loc} parameter {param!r} was called, "
+                    f"but {closing.why}." + (" Check the parameter for server-side request forgery (ssrf)."
+                                             if fetches else ""),
+            evidence="Each repeat had an address of its own, so a late call counts for its own request.",
+            limitation=closing.why, tested_parameters=tested_inputs(run.finding, run.targets),
+            guardrail=run.held[0] if run.held else None)
 
     def _cmdi_collaborator_unusable(self, run: _CmdiRun, collab) -> ValidationResult | None:
         """The result when no callback could be recorded (disabled, unreachable, stopped); else None."""
