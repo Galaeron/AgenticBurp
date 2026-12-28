@@ -1,6 +1,6 @@
 # P15 handoff: more query languages, values of the wrong type, repeated parameters
 
-Branch `claude/p15-more-queries`, from `24fbc2e5`. Switches, all false: `validators.query_injection.more_languages`,
+Branch `claude/p15-more-queries`, from `24fbc2e5`, with `4043e7aa` (P16) merged in. Switches, all false: `validators.query_injection.more_languages`,
 `validators.type_confusion.enabled`, `validators.repeated_parameters.enabled`. **Redis is left out**; why is below.
 
 ## What is there
@@ -9,9 +9,9 @@ Branch `claude/p15-more-queries`, from `24fbc2e5`. Switches, all false: `validat
 - `type_confusion_validator.py`: class `type_confusion` (CWE-1287), row `AV-TYPE-01`.
 - `repeated_parameters_validator.py`: class `repeated_parameter` (CWE-235), row `WSTG-INJT-04`.
 - Shared: `probe_leg.py` (gates, sender, result), `probe_inputs.py` (JSON fields, what counts as a search by POST, page size, limits),
-  `foreign_records.py` (whose record an answer holds). `RunContext.probed_inputs` counts inputs a run.
+  `foreign_records.py` (whose record an answer holds), `session_owner.py` (whose session a login gave). `RunContext.probed_inputs` counts inputs a run.
 - `coverage_model_catalog_inputs.py`: the two new rows; the catalog file itself is at its 1,200 lines.
-- Clean twin: group `inputs`, 13 pages, 7 with a flawed form; the three checks are on in all its active runs.
+- Clean twin: group `inputs`, 19 pages, 7 with a flawed form; the three checks are on in all its active runs.
 
 ## How it proves
 - **Languages.** The old matrix, then the closing proof: the true cell against the false cell or the twin, 8 a side in a secret random order.
@@ -19,9 +19,15 @@ Branch `claude/p15-more-queries`, from `24fbc2e5`. Switches, all false: `validat
   application's own error lists the operator, or a lower-case `ne` widens too. A field that a capture shows holding an object gets none.
 - **Types.** One of three: a record (or another identity's answer) the right type is refused; a check (401, 403, a failure answer)
   that a wrong value and a missing field do not pass and the odd type does; the owned login accepting an odd type in place of its password.
+  The login's session must also be shown to be the account's: a JWT with the same `sub`, or a read the run knows
+  (`transport.session_probe.path`, a captured GET of that identity) that answers it as it answers the right login, and not a visitor so.
+  That read must belong to the account (it names it, is a `/me`, or answers another identity differently): a page every session is shown alike
+  would let a guest pass. Without one, a lead that says what is missing. The first and the last session it got are both asked.
+  A check passed with a right value the run knew is medium at most, and the evidence says so.
   Controls: the value in its right type, the odd value as text (for `0` also the empty text), the field left out.
 - **Repeated names.** The wanted value alone does not give its data, the pair does. A record counts only when it carries data of its own: not an
-  error, not a mask, not the caller's record under another id. Which value the application uses is in `raw_output` as `inputs[].reads`.
+  error, not a mask, not the caller's record under another id. State words and codes, times, empty and stand-in values, refusing text and
+  the id repeated are never data; one other value that differs has to remain. A record whose only data is a state counts when it equals what its owner was served. Which value the application uses is in `raw_output` as `inputs[].reads`.
 - "Somebody else's": `authz.owners`, the ownership ledger, an answer another run identity was served, or a value the address was seen
   refusing whose records carry it. Without any of these a repeated name is learned and reported as not tested.
 
@@ -33,7 +39,7 @@ Branch `claude/p15-more-queries`, from `24fbc2e5`. Switches, all false: `validat
 | `more_languages`, nothing found | 19 in a query, 23 in a JSON field; at most 24, then the input is "not decided" |
 | `more_languages`, confirmed | at most 24 + 16 |
 | `type_confusion`, nothing found / confirmed | 7 to 13 / 20 to 25; at most 24 + 16 |
-| its login | 8 / at most 20 |
+| its login | 8 / at most 20, and 3 to 9 GETs that the write ceiling does not hold |
 | `repeated_parameters`, nothing found / confirmed | 4 to 11 / 22 to 26; at most 24 + 16 |
 
 One run asks 20 inputs for each of the three. On a POST everything fits the write ceiling, closing repeats included.
@@ -71,12 +77,15 @@ pair compares the property with itself), and libraries that take `{"NE": value}`
 
 ## Checks
 Linux, Python 3.14.6, `harness/requirements.lock`:
-- FULL_SUITE
+- `python -m harness.suite full --strict-skips` on SUITE_COMMIT
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `harness.config_settings_gen --check`: no findings.
-- Golden fixtures: capability 20,181 entries kept and 434 added, all of the two new rows; routing 60 added, all of the 20 new labels. None moved.
-- 50 deliberate breaks, one at a time. 14 survived at first; 13 got a test. The last (computing the JSON fields while the switch is off) changes no request.
+- Golden fixtures: capability 20,181 entries kept and 434 added, all of the two new rows; routing 60 added, all of the 20 new labels. None moved, compared with `4043e7aa`.
+- 71 deliberate breaks, one at a time. 21 survived at first; 20 got a test. The last (computing the JSON fields while the switch is off) changes no
+  request. One more showed a piece of code that did nothing (withholding the login's answer from evidence, which the transport allows one other
+  check only); it is removed. The general redaction masks the token and the cookie; a test reads the stored evidence.
 - Pages that answer by chance or by turns, 300 runs of each of 18 cases (old and new families, a POST search, both
-  other checks, the login): none confirmed.
+  other checks, the login): none confirmed. The order has a fixed seed in the tests. With the secret order a page strictly by turns
+  passed 2 of 24,000 runs, the 1 in 12,870 of `random_order`; without the proof 49 to 300 of the 300 pass.
 
 ## Not tested
 A real store of any of the languages; Windows; a live target; a run with a real model; Chromium was not needed.
@@ -89,5 +98,4 @@ A real store of any of the languages; Windows; a live target; a run with a real 
 - `validators.repeated_parameters` (off, WSTG-INJT-04): a value refused alone and given beside an allowed one. Also reports which of two values the application uses.
 
 ## Questions for the owner
-- Should Redis stay out?
-- Is an odd type accepted by a check the caller could pass anyway (it knows the right value) a finding of this class, as built, or a lead?
+None open. Answered: Redis stays out; a check passed without its value is a finding, medium at most.

@@ -348,7 +348,7 @@ class _LoginCase:
         login = self.login
         body = json.dumps({**login.fields, login.pass_key: password})
         out = await self.sender.request(TypedRequest("POST", login.url, headers={"Content-Type": login.content_type},
-                                                     body=body, answer_note=_login_note))
+                                                     body=body))
         self.last = login.credential_headers(out.status, out.body, out.headers)
         return out
 
@@ -439,12 +439,6 @@ class _LoginCase:
                         f"{what}, which does not hold the password, logs in like the right one (HTTP {out.status}), and its session {how}; "
                         f"{repeats} times each way in a random order. {CWE}.",
             "baseline": self.right, "attack": out, "controls": [wrong]}
-
-
-def _login_note(status: int, body: str) -> str:
-    """What evidence keeps of a login's answer: never the token."""
-    doc = json_object(body)
-    return f"HTTP {status}; " + (f"fields {', '.join(sorted(map(str, doc)))}" if doc is not None else f"{len(body)} characters")
 
 
 def _login_shape(body: str | None) -> Any:

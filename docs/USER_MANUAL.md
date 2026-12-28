@@ -441,7 +441,8 @@ Three switches, each also needs `active_enabled`:
   another. The result also says which of two values the application uses.
 
 The last two compare what comes back with who owns it: declare `authz.owners`, or give the run captures of a second
-identity. Without either, most inputs are reported as not tested. They read; a captured POST search or the login also needs
+identity. Without either, most inputs are reported as not tested. For the login, set `transport.session_probe.path` to a
+page of the account (or capture one), so that a guest's session is not taken for the account's. They read; a captured POST search or the login also needs
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
 `type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
 

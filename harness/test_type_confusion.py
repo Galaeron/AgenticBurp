@@ -359,17 +359,19 @@ class LoginTests(unittest.TestCase):
 
     def test_a_token_is_neither_stored_nor_shown(self):
         from harness import store, store_writer
-        page = pages.login(lambda p: "" if isinstance(p, str) else "alice")
-        with App(page) as app:
-            exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
-            result, _ = run(leg, exchange, CLS, login=LOGIN, captured=[capture(app.base, page, "/api/me")])
-        self.assertTrue(result.confirmed, result.summary)
-        token = f"{1:032x}"[:-1]
-        self.assertNotIn(token, result.summary + result.evidence + result.raw_output)
-        store_writer.drain_deferred_writes()
-        for path in store._DB_PATH.parent.rglob("*"):
-            if path.is_file():
-                self.assertNotIn(token.encode(), path.read_bytes(), path.name)
+        for html in (False, True):
+            page = pages.login(lambda p: "" if isinstance(p, str) else "alice", html=html)
+            login = {**LOGIN, "token_pointer": "", "cookie": "sid"} if html else LOGIN
+            with self.subTest(html=html), App(page) as app:
+                exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+                result, _ = run(leg, exchange, CLS, login=login, captured=[capture(app.base, page, "/api/me")])
+                self.assertTrue(result.confirmed, result.summary)
+                token = "0" * 31
+                self.assertNotIn(token, result.summary + result.evidence + result.raw_output)
+                store_writer.drain_deferred_writes()
+                kept = store._DB_PATH.read_bytes()
+                self.assertIn(b"api/login", kept)       # the evidence is there, the token is not
+                self.assertNotIn(token.encode(), kept)
 
     def test_a_login_that_checks_the_type_is_not_confirmed(self):
         result, sent = self.login(login_page())
