@@ -42,10 +42,15 @@ A flaw in every part of one page takes 15 or 16 loads, so 20 loads cover two to 
 - Evidence keeps marker text only; other text a page logs is counted, not stored.
 - `execution_planes.py`, named in the contract, no longer exists. `docs/WRITE_CHECKS.md` is unchanged: the check never writes.
 - The two golden fixtures gained entries for the new labels and rows. A comparison showed no existing entry changed.
+  `confirmed_golden.json` moved in its cell counts only: three more rows give 24 more cells there.
+- WSTG-CLNT-04 now names its own labels, because a second row has its class: a bare `open_redirect` stays with it.
 - The clean twin's active run of this group leaves the `csp` leg out: the pages send no policy, which `csp` reports correctly.
 
 ## Checks
-- `python -m harness.suite full --strict-skips` on `e0c8aec9`: still running when this line was written; result to follow.
+- `python -m harness.suite full --strict-skips` on `e0c8aec9`: exit 1, 1,416 s; 688 modules, 10,715 tests, 10 skipped, 4 modules
+  failed. Three were mine and are fixed: `test_confirmed_golden`, `test_coverage_shared_class_attribution`, `test_coverage_split`.
+  `test_unlabelled_secrets` missed its one-second limit (1.12 s) on the busy machine; it passes alone and was not touched.
+- The same on the fixed code: result to follow.
 - 45 deliberate breaks, one at a time. Three survived the first round (holding a write, whose login an answer belongs to, the
   active switch) and got tests; one of my own tests was red at the time and hid some results, so those breaks were repeated.
   All are caught now except one with no effect: the check's entry in the factory's list of legs that are off by default. The

@@ -704,7 +704,11 @@ CHECK_CATALOG: tuple[Check, ...] = (
     Check("WSTG-CLNT-04", "Open redirect", Phase.PARAMETER,
           "open_redirect", _has_url_param, "open_redirect",
           "Test redirect parameters for off-site redirection",
-          "Open redirection"),
+          "Open redirection",
+          # A bare label stays this row's; a redirect by script has its own (AV-CLNT-REDIRECT-01).
+          specific_classes=(
+              "open_redirect", "open redirect", "url redirect", "unvalidated redirect",
+          )),
     Check("WSTG-INJT-05.6", "NoSQL injection", Phase.PARAMETER,
           "nosql", _accepts_input, "nosql",
           "Test for NoSQL query manipulation",
