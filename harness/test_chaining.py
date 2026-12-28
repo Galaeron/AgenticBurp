@@ -225,6 +225,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "otp_reuse", "refresh_token_reuse",
         # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
         "lost_update",
+        # Browser messages: standalone flaws of one page, no chain rule yet.
+        "web_messaging", "client_request_path",
         # An introspection finding has a rule through its graphql_introspection tag only.
         "graphql",
     })

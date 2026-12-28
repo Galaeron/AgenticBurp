@@ -145,6 +145,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "every browser request, aborts held writes, and sends the rest through "
                        "run_context._target_client under browser_driver's scope/egress policy."),
 
+    TransportSite("browser_driver_probe.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="tools", constructs_client=False,
+                  note="Page probes for validators.browser_messages: sits in front of the identity "
+                       "router and only holds or answers in the browser; it sends nothing itself. Its "
+                       "loopback socket reserves a port and never listens."),
+
     # ---- egress: public intelligence APIs, NOT the target ----
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),

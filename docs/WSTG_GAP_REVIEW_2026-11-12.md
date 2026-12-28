@@ -128,13 +128,13 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CLNT-01 | DOM XSS | V | `dom_xss_validator` |
 | CLNT-02 | JavaScript execution | P | dom_xss `javascript:` sinks |
 | CLNT-03 | HTML injection | N | XSS legs require script execution |
-| CLNT-04 | Client-side URL redirect | P | `open_redirect_validator` is server-side Location only |
+| CLNT-04 | Client-side URL redirect | P | `open_redirect_validator` is server-side Location only; redirects by script: `browser_messages_validator` (off by default) |
 | CLNT-05 | CSS injection | N | — |
 | CLNT-06 | Client-side resource manipulation | N | — |
 | CLNT-07 | CORS | V | `cors_validator` (catalog files it as CONF-08) |
 | CLNT-09 | Clickjacking | D | csp_validator XFO / frame-ancestors (not in catalog) |
 | CLNT-10 | WebSockets | V | `websocket_validator` cross-origin handshake (not in catalog) |
-| CLNT-11 | Web messaging | N | — |
+| CLNT-11 | Web messaging | V | `browser_messages_validator` (off by default) |
 | CLNT-12 | Browser storage | N | — |
 | CLNT-13 | XSSI | N | — |
 | CLNT-14 | Reverse tabnabbing | N | — |

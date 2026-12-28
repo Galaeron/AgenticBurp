@@ -543,6 +543,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "filter_bypass_validator": ("path_traversal",), "open_redirect": ("open_redirect",),
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
+    "browser_messages": ("web_messaging", "client_request_path", "open_redirect", "dom_xss"),
     "deserialization_validator": ("deserialization",),
     "prototype_pollution": ("prototype_pollution",),
     "deserialization_oob": ("deserialization",),

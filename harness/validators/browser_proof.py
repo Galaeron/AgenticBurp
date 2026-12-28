@@ -48,6 +48,8 @@ def benign_url(url: str, payload: str) -> tuple[str, str]:
 
 
 def _observation(obs) -> dict:
+    if hasattr(obs, "evidence_fields"):
+        return obs.evidence_fields()
     if is_dataclass(obs) and not isinstance(obs, type):
         return asdict(obs)
     return {k: v for k, v in vars(obs).items() if not k.startswith("_")} if hasattr(obs, "__dict__") else {}
@@ -111,3 +113,17 @@ async def name_browser_proof(result, *, validator, driver, run_context, attack_u
         control = _record(rc, case_ref, tool, control_url, control_obs, headers)
     return result.with_artifacts(baseline=baseline or None, attack=attack or None,
                                  controls=(control,) if control else ())
+
+
+def name_page_proof(result, *, validator, run_context, headers, baseline, attack, controls):
+    """Name the loads a browser_messages confirmation rests on. They were all made before the
+    verdict (its controls are part of the proof), so nothing more is sent here."""
+    rc, case_ref = case_run(run_context)
+    if rc is None:
+        return result
+    tool = f"{validator.name}.visit"
+
+    def record(obs) -> str:
+        return _record(rc, case_ref, tool, obs.url, obs, headers)
+    return result.with_artifacts(baseline=record(baseline) or None, attack=record(attack) or None,
+                                 controls=tuple(filter(None, map(record, controls))))

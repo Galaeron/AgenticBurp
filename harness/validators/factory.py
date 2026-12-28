@@ -261,6 +261,11 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
     # An instruction inside quoted text, asked for with a harmless marker. POSTs.
     "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", _scoped(10.0)),
+    # Messages, request paths and redirects inside the page; the browser is browser_xss's.
+    "browser_messages": (".browser_messages_validator:BrowserMessagesValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -301,7 +306,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary", "public_backends"})
+    "prompt_canary", "public_backends", "browser_messages"})
 
 
 def validator_class(name: str):

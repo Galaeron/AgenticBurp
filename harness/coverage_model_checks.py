@@ -307,6 +307,19 @@ def _is_refresh_grant(endpoint: dict) -> tuple[bool, str]:
     return True, "a refresh request: a rotated refresh token can be presented again"
 
 
+_NOT_A_PAGE = re.compile(r"\.(?:js|mjs|css|map|json|xml|txt|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|pdf|zip)$|/graphql$", re.I)
+
+
+def _is_page_read(endpoint: dict) -> tuple[bool, str]:
+    """browser_messages: a GET that may be a page. Whether the captured answer is one a browser
+    runs scripts in is decided at readiness from the capture itself."""
+    if "GET" not in (endpoint.get("methods") or ()):
+        return False, "no GET a browser opens as a page"
+    if _NOT_A_PAGE.search((endpoint.get("path") or "").split("?", 1)[0]):
+        return False, "a file or an API address, not a page"
+    return True, "a GET that may be a page with script (its type is checked at readiness)"
+
+
 def _is_object_update(endpoint: dict) -> tuple[bool, str]:
     """optimistic_lock: a PUT or PATCH of one object. Whether the capture carries a
     version token (If-Match or a version field) is decided at readiness from the capture

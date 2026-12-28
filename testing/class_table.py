@@ -27,7 +27,8 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 # OWASP Top 10 2021 category of every product class, for the coarse scorer (score.py).
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
-        "idor", "bfla", "path_traversal", "csrf", "websocket"),
+        "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
+        "public_backend_exposure"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
@@ -42,7 +43,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A07:Auth-Failures": (
         "auth", "jwt", "oauth", "saml_signature_bypass", "session_fixation", "session_timeout",
         "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
-        "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust"),
+        "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
+        "web_messaging"),
     "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "api_security"),
     "A10:SSRF": ("ssrf",),
 }
