@@ -1,7 +1,7 @@
 # P13 handoff: values that end up as code, as an option of a program, or as a page directive
 
 Branch `claude/p13-code-args`, from `2d3e5ea5`, with `claude/tender-darwin-8xspa9` at `5c915f63` merged in. All three parts are built; every
-switch is off. A fix of `command_injection` and `xxe` is in a commit of its own (`76ad92ec`), see below.
+switch is off. A fix of `command_injection` and `xxe` is in a commit of its own (`76ad92e2`), see below.
 
 ## What is there
 - `harness/validators/value_probe.py`: what the three share. One input at a time, its limits, writes and restore, the closing repeats, the words.
@@ -35,15 +35,7 @@ as for the payload. Any call to a control: a lead for `ssrf`.
 - **Cost.** OOB `xxe` now needs 6 in `mutating_ceiling_by_check.xxe`; at the shipped ceiling of 1 it stays inconclusive. A shell injection into
   a program that itself fetches addresses stays a lead, because the control is fetched too; `timing_proof` can still prove it.
 
-| Check that uses the listener | Control |
-|---|---|
-| `command_injection`, `xxe` | had none; fixed |
-| `code_eval` and its two neighbours | the shared proof |
-| `jndi_injection` | has one: the same address without the lookup, sent once and not repeated |
-| JWT `jku`, `x5u` | has them: a second key and a garbage signature; a fetch alone is a lead |
-| `ssrf` | needs none: the fetch is the claim |
-| `deserialization_oob` | needs none: the address is inside a base64 pickle, no readable text |
-| Burp plane, `xxe_validation` | had none, not changed: the payloads are sent by the Java extension |
+The other checks that use the listener were read for the same question; the result went to the orchestrating session by message.
 
 ## Requests
 | Case | Requests |
@@ -54,7 +46,7 @@ as for the payload. Any call to a control: a lead for `ssrf`.
 | `page_directives`, nothing processed | 3, and 1 with a listener |
 | any, examination | at most 12 |
 | any, about to be confirmed | 17 more: 8 of the attack and 8 of its controls in a random order, and the captured request |
-| a write | at most 19, then the captured request for a PUT or PATCH; needs an entry of 19 or 20 |
+| a write | at most 19, the captured request included; needs an entry of 19 or 20 |
 
 ## Chance
 - A page that ignores what it is sent and shows the wanted text half of the time: 0 confirmations in 400 runs, for each check and also at 3 of 4.
@@ -107,6 +99,3 @@ a value shown on another page than the one that took it.
    check that. Keep, or make it a lead? Recommended: keep. The brief's calculators take no quotes and stay leads.
 3. Severity if confirmed: `argument_injection` 9.4, `page_directive_injection` 8.2. The proof itself shows only a version text or a date.
    Recommended: keep, as for `jndi_injection`; the proven part is scored L/L/N.
-4. `jndi_injection` sends its control once. Should it use the shared proof as well? Recommended: yes, in a later batch; it needs a resolver that answers now
-   and then to go wrong, which is rare.
-5. The Burp plane's `xxe_validation` needs a control payload in the Java extension. Recommended: until then let it report `supported`, not `confirmed`.
