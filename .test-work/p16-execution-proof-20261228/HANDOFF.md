@@ -57,7 +57,11 @@ of the 20 writes the gate allows, so it is not tested on a finding that already 
 - Stored template values, raw bytes in a body, and an object with something attached (a signature) are not tested, and say so or are skipped.
 
 ## Verification (Python 3.14.6, Linux)
-- Full suite on the final code: running; the result follows in the next commit.
+- `python -m harness.suite full` once on `f223a6b3`, the last code commit (base `c94c9bac` merged in): **exit 1**. 705 modules, 11,127 tests,
+  198 skipped, 3 modules failed; the native tier (38) and the evaluation tests (445 and 60) passed. None of the three comes from this batch:
+  - `test_browser_experiments` (20) and `test_suite_skips` (2): this container's Chromium; they pass in the verifier's container.
+  - `test_rules_of_engagement_doc` (1, `test_forbidden_tools_are_not_launched`): fails the same way on `c94c9bac` alone. ffuf is still not launched, but
+    the new refusal about `discovery_state_changing` now comes before the one the test looks for. Left for the base branch.
 - An earlier full run found two faults of this batch, both repaired: a new clean-twin page took an address of `checkout`, and legs built without
   validators raised an error.
 - ruff, mypy, import rules, error policy, history references and the settings stub: clean.
