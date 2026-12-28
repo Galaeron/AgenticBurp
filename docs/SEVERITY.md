@@ -112,7 +112,9 @@ The profile defaults, and the score of the "if confirmed" vector:
 | Class | AC | PR | UI | S | Default C/I/A | Base C/I/A | If confirmed |
 |---|---|---|---|---|---|---|---|
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| code_eval | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
 | crypto | H | N | N | U | L/N/N | L/N/N | 3.7 low |
@@ -136,6 +138,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | open_redirect | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
 | public_backend_exposure | L | N | N | U | H/N/N | L/N/N | 7.5 high |
@@ -209,6 +212,7 @@ of their fixtures, the structured facts equal the wording-derived ones.
 | `os_command_executed` | `OS command injection confirmed` | H/H/H, *impact* |
 | `code_executed` | `Insecure deserialization RCE confirmed` | H/H/H, *impact* |
 | `template_evaluated` | `SSTI confirmed` or `Stored SSTI confirmed` | H/H/H, *impact* |
+| `code_evaluated` | `Server-side code evaluation in the ...` (code_eval) | H/H/H, *impact* |
 | `jndi_lookup` | `JNDI lookup injection ... confirmed` | C:L/I:L. A callback is not code execution |
 | `sql_query_output` | a UNION column marker returned as data | C:H, *impact* |
 | `sql_boolean_differential` | boolean differential (the leg's own probe, its false predicate the held control) | C:H/I:L, *impact*: blind extraction is possible (owner answer 2026-12-02), so it stays High |
