@@ -58,7 +58,7 @@ from harness import traffic_marker
 if TYPE_CHECKING:
     from harness.config_settings import TransportSettings, ValidatorsSettings
 
-from harness import adaptive_pacing, transport_politeness  # noqa: E402
+from harness import adaptive_pacing, origin_quiet, transport_politeness  # noqa: E402
 # Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings never import this module: each reads a name tests patch
 # on its owner (run_context_sessions._clock, run_context_destination._target_client
@@ -82,7 +82,7 @@ from harness.run_context_send import (  # noqa: E402
     SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome,
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
-    _session_expired_message, _take_send,  # noqa: F401
+    _session_expired_message, _take_send, timed_send,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -410,6 +410,10 @@ class TargetTransport:
         kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
                   max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
                   allow_framing_headers=allow_framing_headers)
+        if request.wait_seconds is not None:    # a proof by delay judges each answer: never resent
+            outcome = await self._execute(request, **kw)
+            self.observe(request, outcome, capability=capability, case_ref=case_ref)
+            return outcome
         # transport.backoff may resend a bodiless read (transport_politeness).
         outcome = await transport_politeness.with_retries(
             self.ctx, request, capability, lambda: self._execute(request, **kw))
@@ -462,14 +466,19 @@ class TargetTransport:
             if isinstance(hop, ExecutionOutcome):
                 return hop
             client = client_for(self, call, hop)
-            started = time.perf_counter()
             try:
-                async with transport_politeness.in_flight(self.ctx, url, capability):
-                    resp = await client.request(method, hop.url, headers=hop.send_headers or None,
-                                                content=hop.body if isinstance(hop.body, str) else None)
+                async with (origin_quiet.entered(ScopePolicy.origin_of(hop.url), lambda: (
+                                self.ctx.cancel.cancelled and not allow_cancelled_cleanup)),
+                            transport_politeness.in_flight(self.ctx, url, capability)):
+                    started = time.perf_counter()
+                    if request.wait_seconds is not None:
+                        resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
+                    else:
+                        resp = await client.request(method, hop.url, headers=hop.send_headers or None,
+                                                    content=hop.body if isinstance(hop.body, str) else None)
+                        elapsed_ms = (time.perf_counter() - started) * 1000.0
             except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
             await after_response(self, call, hop, resp)
             if resp.status_code in _REDIRECT_CODES and resp.headers.get("location") and _hop < max_redirects:
                 nxt = urljoin(url, resp.headers["location"])
@@ -496,10 +505,12 @@ class TargetTransport:
         is retried. A BurstOutcomes list (one ExecutionOutcome per request, in
         order) whose `.dispatch` records the mode run and the release spread."""
         from harness import transport_burst
-        return await transport_burst.execute_burst(
-            self, list(requests), capability=capability, session_ref=session_ref,
-            session_refs=session_refs, case_ref=case_ref, sync=sync,
-            allow_cancelled_cleanup=allow_cancelled_cleanup)
+        requests = list(requests)
+        async with origin_quiet.together(self.ctx, requests[0].url if requests else ""):
+            return await transport_burst.execute_burst(
+                self, requests, capability=capability, session_ref=session_ref,
+                session_refs=session_refs, case_ref=case_ref, sync=sync,
+                allow_cancelled_cleanup=allow_cancelled_cleanup)
 
     # -- E5a: session health ----------------------------------------------------
 
@@ -760,6 +771,8 @@ class RunContext:
     review_ledger: object = field(default=None, repr=False, compare=False)
     # Why a request was not sent for want of a withheld value (withheld_values.fill).
     withheld_refusals: list = field(default_factory=list, repr=False, compare=False)
+    # Inputs proofs by delay were tried on in this run (validators/timing_case.py): key -> result.
+    timing_inputs: dict = field(default_factory=dict, repr=False, compare=False)
     # R11-4b: the instrumentation.RunInstrumentation of the engagement that owns this
     # run, set by investigate_engagement, so a job cancelled before the engagement
     # returned still reports its phase_timings. None: no engagement started.

@@ -57,6 +57,7 @@ harness.naming
 harness.objective_profiles
 harness.openapi_ingest
 harness.ownership_declarations
+harness.origin_quiet
 harness.path_keys
 harness.timing_proof
 harness.payload_library

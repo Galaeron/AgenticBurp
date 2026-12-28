@@ -40,6 +40,10 @@ class TypedRequest:
     # Non-empty when this send IS a cleanup step: the change log records it as a
     # restore_send with this reference (the cleanup it belongs to).
     restore_ref: str = ""
+    # Set for a proof by delay (validators/timing_case.py): the seconds the target is asked
+    # to wait, 0 for none. The time is then taken at the socket (run_context_send.timed_send),
+    # the read may last that much longer, a cancel of the run ends it, nothing is resent.
+    wait_seconds: float | None = None
 
 
 @dataclass
@@ -61,6 +65,8 @@ class ExecutionOutcome:
     # The response's own bytes (the decoded body as httpx holds it, no copy), or
     # None for a stub client's response that carries only `.text`.
     body_bytes: bytes | None = field(default=None, repr=False, compare=False)
+    # How long the target took over the final hop (the harness's own pacing excluded).
+    elapsed_ms: float | None = field(default=None, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:

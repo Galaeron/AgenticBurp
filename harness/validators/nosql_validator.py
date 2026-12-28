@@ -53,6 +53,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -66,9 +67,10 @@ from .routing import LabelRule
 from .base import ValidationResult, Validator
 from .readiness import Refusal
 from .injection_targets import (
-    BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
+    BODY, PARTIAL_COVERAGE, QUERY, coverage_note, current_value, guessed_body, mutate, param_targets,
     protected_fields, replay_headers, select_targets, tested_inputs)
 from .request_inputs import body_value, is_pointer, leaf_name, mutate_body
+from .timing_case import NOSQL, OFF, Point, TimingProof, TimingSettings
 from .sqlmap import _content_type_of, _looks_like_json
 
 _MAX_PARAMS = 3
@@ -320,6 +322,15 @@ def _with_segment(url: str, index: int, value: str) -> str:
                        parts.fragment))
 
 
+def path_point(exchange: HttpExchange, index: int, tested: tuple[tuple[str, str], ...] = ()) -> Point:
+    """One path segment as an input of a proof by delay."""
+    value = unquote(urlsplit(exchange.url).path.split("/")[index])
+
+    def build(text: str) -> tuple[str, str]:
+        return _with_segment(exchange.url, index, text), exchange.request_body or ""
+    return Point(f"path segment {value!r}", value, build, tested, in_path=True)
+
+
 def boolean_families(value: str) -> list[tuple[str, tuple[str, str, str, str]]]:
     """(label, (true, false, neutral-or, neutral-and)) JavaScript suffix families
     for a path value, each member the same length so an echo cannot tell them
@@ -381,7 +392,9 @@ class NosqlValidator(Validator):
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
-    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
+    def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
+                 timing: TimingSettings = OFF):
+        self.timing = timing
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
@@ -492,8 +505,21 @@ class NosqlValidator(Validator):
                 return verdict
             if verdict:
                 decided_segments.append(index)
-        return self._nosql_unconfirmed(op, note, coverage, targets, decided, decided_segments,
-                                       tried_segments)
+        return await self._by_delay(finding, exchange, targets, segments, self._nosql_unconfirmed(
+            op, note, coverage, targets, decided, decided_segments, tried_segments))
+
+    async def _by_delay(self, finding: Finding, exchange: HttpExchange, targets: list, segments: list[int],
+                        result: ValidationResult) -> ValidationResult:
+        """No operator and no suffix changed an answer: ask a server-side JavaScript filter
+        to wait (validators.timing_proof). Never on a sign-in: each request is an attempt."""
+        if not self.timing.enabled or result.status != "not_confirmed" or _login_boundary(exchange):
+            return result
+        points = [Point(f"{loc} parameter {param!r}", current_value(exchange, loc, param),
+                        partial(mutate, exchange, loc, param), tested_inputs(finding, targets))
+                  for loc, param in targets]
+        points += [path_point(exchange, i) for i in segments]
+        return await TimingProof(NOSQL, self.name, "nosql", self.timing, self.run_context,
+                                 finding, exchange).extend(result, points)
 
     def _nosql_setup(self, finding: Finding, exchange: HttpExchange,
                      note: str) -> _NosqlProbe | ValidationResult:

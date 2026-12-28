@@ -88,6 +88,15 @@ confirmation and chain callers); `harness/test_oracle_gaps_write_integrity.py`
 (parameter pollution against a split parser, PUT/PATCH authorship, the opt-in and
 its login read-back, each with a negative control).
 
+# Proof by delay on a POST (`validators.timing_proof`)
+
+Off by default. A POST the gate counts as a write is asked to wait only with
+`validators.allow_mutating_replay` and room for at least 19 requests in the ceiling of the check
+that asks (`inband_injection`, `nosql`, `command_injection`); that check's own probes count too, so
+in practice the ceiling must be 20 and the check must have sent none. The first four requests and
+the last are the captured one; the others carry a statement that only waits. Nothing is deleted: a
+POST that stores its input stores these too. PUT, PATCH, DELETE and sign-ins are never used.
+
 # Multi-step business flows (`business_flow`, R11-7)
 
 `harness/validators/business_flow_validator.py` replays the run's own captured

@@ -12,6 +12,7 @@ mixins; searching only that file misses the implementation.
 | Discovery and request templates | `api_surface_discovery.py`, `role_crawl.py`, `openapi_ingest.py` | `test_api_surface_discovery.py`, `test_role_crawl.py` |
 | Invocation isolation, scope and credentials | `run_context.py` (`TargetTransport`; the per-send policy in `run_context_send.py`), `transport_inventory.py`, `safety_gate.py`, `scope_lock.py` | `test_run_context.py`, `test_offscope_host_lock.py` |
 | Synchronised race bursts (`transport.burst_sync`) | `transport_burst.py` (`TargetTransport.execute_burst`), callers in `validators/race_condition_validator.py`, `toctou_validator.py`, `business_flow_validator.py` | `test_transport_burst.py` |
+| Proof by delay (`validators.timing_proof`) | `timing_proof.py` (the judge), `validators/timing_case.py` (statements, requests), `origin_quiet.py` (one request in flight), `run_context_send.timed_send` | `test_timing_proof.py`, `test_timing_case.py`, `test_clean_twin_timing.py` |
 | Stateful workflows | `workflow_engine.py`, `feature_workflow.py` | `test_workflow_engine.py` |
 | Coverage applicability/proof state | `coverage_model.py`, `coverage_tracker.py`, `evidence.py` | `test_coverage_tracker.py`, `test_coverage_cases.py` |
 | Escalation and second-order pairs | `chain_linker.py`, `chaining.py`, `second_order.py` | `test_chain_linker.py`, `test_second_order.py` |

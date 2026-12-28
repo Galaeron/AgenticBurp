@@ -1184,6 +1184,19 @@ validators:
   command_injection:
     enabled: true
     timeout: 10.0
+  # Proof by delay (validators/timing_case.py): when the SQL, NoSQL or command injection check
+  # found nothing any other way, ask the input to wait and see whether the answers follow.
+  # Fixed statements that only wait; every one has a zero-delay twin, sent in a random order.
+  # OFF by default: each delay holds one of the target's workers or database connections for
+  # up to max_delay_seconds (2 to 10). While an input is tested no other request of the
+  # harness goes to that host, and the first 5xx, 429 or lost connection ends it. An input it
+  # could not decide is reported as not tested. A POST also needs allow_mutating_replay and
+  # room for 19 requests in the check's mutating_ceiling_by_check.
+  timing_proof:
+    enabled: false
+    max_delay_seconds: 4
+    max_requests_per_input: 24     # at least 19: the page alone, one statement, one case
+    max_inputs: 20                 # in one run, the three checks together
   # Query-language injection (WSTG-INJT-06 LDAP, WSTG-INJT-09 XPath, AV-QLI-01
   # JSONPath/OData/Lucene/Cypher): per scalar input, the captured value twice and a
   # no-match value, then a balanced always-true / always-false pair per family and

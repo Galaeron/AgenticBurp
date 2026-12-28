@@ -58,6 +58,8 @@ These are absence-of-signal negatives:
 - `inband_injection`, `graphql`, `access_bypass`: every negative (no differential, no schema, no spelling served)
   (`graphql`: `inconclusive` when the introspection answer was denied, throttled or asked for a login; with `suggestions` on also when a query was held back, and `partial_coverage` when the run refused the POST)
 - `nosql`: the operator differential, which keeps its coverage marker, and an operator login that is not admin
+  With `validators.timing_proof` on, an input of `inband_injection`, `nosql` or `command_injection` that a proof
+  by delay left undecided makes the negative `partial_coverage` (not tested).
 - `file_upload`: rejected (4xx), not retrievable, or marker absent
 - `auth_sequence`:
   - fixation N/A, either with no cookie or with a minted token
