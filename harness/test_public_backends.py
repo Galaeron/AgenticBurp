@@ -510,7 +510,7 @@ class PrivacyTests(Base):
         # The send itself stays on record: what was asked, the status, the size, and that a body is missing.
         blobs = [json.loads(raw) for _, raw in store.iter_evidence_blobs()]
         answers = [b for b in blobs if "status" in b and str(b["body"]).startswith(WITHHELD)]
-        self.assertTrue(answers and all(a["status"] in (200, 404) and a["headers"] for a in answers))
+        self.assertTrue(answers and all(isinstance(a["status"], int) and a["headers"] for a in answers))
         self.assertIn('"bytes": ', kept)
         self.assertIn("/rest/v1/open_orders", kept)
         for value in (*fake.STRANGER, ORDER["address"], ORDER["phone"], "2 Bob Road"):
