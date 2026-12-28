@@ -105,6 +105,16 @@ in practice the ceiling must be 20 and the check must have sent none. The first 
 the last are the captured one; the others carry a statement that only waits. Nothing is deleted: a
 POST that stores its input stores these too. PUT, PATCH, DELETE and sign-ins are never used.
 
+# One call to our listener on a POST (`validators.ssti.execution_proof`, `validators.deserialization.execution_proof`)
+
+Both are off. They replay the captured request, whatever its method, with a payload in one input. The payload's
+only effect is that the target loads or looks up one address of our own listener; the inert twin has none.
+A GET needs `allow_mutating_replay` too. A write also needs `mutating_ceiling_by_check.execution_proof`: 9 for one
+payload that is confirmed (8, and the captured request once more, so that the last value the target got is its
+own), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
+same finding, so set 20 for it. A payload is sent only when all of that still fits. If the captured request
+could not be sent again, the finding says `RESIDUAL STATE`.
+
 # Multi-step business flows (`business_flow`, R11-7)
 
 `harness/validators/business_flow_validator.py` replays the run's own captured

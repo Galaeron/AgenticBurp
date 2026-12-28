@@ -11,6 +11,7 @@ import threading
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
@@ -20,6 +21,8 @@ from harness import collaborator, global_throttle
 from harness.config_model import ConfigError, parse_config
 from harness.config_schema import resolve_operating_profile
 from harness.models import Finding, HttpExchange
+from harness.orchestrator_chain_legs import _EngagementLegs
+from harness.orchestrator_helpers import java_object_finding
 from harness.run_context import RunContext
 from harness.testing_fixtures.execution_engines import decoded, fetch, look_up, object_host, read_object, render
 from harness.testing_fixtures.fake_store import module_temp_store
@@ -50,6 +53,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
         self.app.sent.clear()
+        self.addCleanup(global_throttle.throttle.reset_origin_politeness)
         self.listener = collaborator.Collaborator(settings=collaborator.Settings(dns_zone=ZONE))
         self.addCleanup(self.listener.stop)
 
@@ -62,8 +66,8 @@ class Base(unittest.TestCase):
         fetch(self.listener.url(token))
         self.assertTrue(self.listener.record_preflight(token, self.app.base))
 
-    def context(self, *, mutating=True, ceilings=None, max_requests=None, active=True):
-        return RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=max_requests, gate_config={
+    def context(self, *, mutating=True, ceilings=None, max_requests=None, active=True, config=None):
+        return RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=max_requests, config=config, gate_config={
             "active_enabled": active, "allow_mutating_replay": mutating,
             "mutating_ceiling_by_check": {"ssti": 20, CAPABILITY: 20} if ceilings is None else ceilings})
 
@@ -281,6 +285,18 @@ class TemplateTests(Base):
             self.assertIn("Execution proof undecided", result.evidence)
             self.assertEqual(len(self.carrying()), 1)
 
+    def test_the_back_off_never_repeats_a_payload(self):
+        """transport.backoff resends other reads after a 429; a payload goes out once."""
+        def page(method, raw, headers, body):
+            if CARRIES.search(unquote(raw)):
+                return 429, {"Retry-After": "0"}, ""
+            return 200, {}, render("smarty", value_of(raw))
+        self.page[0] = page
+        ctx = self.context(config={"transport": {"backoff": {**yaml.safe_load(
+            (Path(__file__).parent / "config.yaml").read_text(encoding="utf-8"))["transport"]["backoff"], "enabled": True}}})
+        self.assertTrue(self.ssti(ctx=ctx).confirmed)
+        self.assertEqual(len(self.carrying()), 1)
+
     def test_an_input_is_asked_once_and_a_run_has_a_limit(self):
         self.reachable()
         self.template_page("smarty", loads=False)
@@ -450,6 +466,30 @@ class ObjectTests(Base):
         return ValidatorFactory({"validators": {"deserialization": {"execution_proof": on}}}).build("deserialization")
 
 
+class RoutingTests(Base):
+    """Who hands a captured Java object to the check, and that nobody does while it is off."""
+
+    def test_the_analysis_and_the_engagement_route_it_only_when_on(self):
+        java, pickled, plain = (HttpExchange(url=self.app.base + "/home", method="GET", response_status=200,
+                                             request_headers={"Cookie": f"state={value}"})
+                                for value in (CAPTURED, "gASVEwAAAAAAAAB9lIwFdGhlbWWUjARkYXJrlHMu", "abc"))
+        for on in (True, False):
+            leg = self.leg("deserialization_oob", on=on)
+            for name, exchange in (("java", java), ("pickle", pickled), ("plain", plain)):
+                with self.subTest(on=on, value=name):
+                    found = java_object_finding(exchange, leg)
+                    self.assertEqual([f.vulnerability_class for f in found],
+                                     ["deserialization"] if on and name == "java" else [])
+                    legs = _EngagementLegs.__new__(_EngagementLegs)
+                    legs.args = SimpleNamespace(roles=[], base_url=self.app.base, run_context=self.context(),
+                                                objective_class=None)
+                    legs.val = SimpleNamespace(_deser=leg)
+                    node = {"method": "GET", "path": "/home"}
+                    routed = [cls for cls, _ in legs._shape_legs(node, exchange)]
+                    self.assertEqual(routed.count("deserialization"), int(name == "pickle" or (on and name == "java")))
+        self.assertEqual(java_object_finding(java, None), [])
+
+
 class ProofTests(Base):
     """Each part of the proof is needed: without it a harmless page would be confirmed."""
 
@@ -481,6 +521,20 @@ class ProofTests(Base):
             return True
         with mock.patch.object(stage, "follows", always):
             self.assertTrue(self.java().confirmed)
+
+    def test_a_twin_that_is_called_late_counts(self):
+        def read(value):
+            found = object_host(decoded(value))
+            if found and found[1] == -1:
+                self.lookup(found[0])
+            elif found:                 # after the wait for its call is over
+                timer = threading.Timer(0.8, self.lookup, found[:1])
+                timer.start()
+                self.addCleanup(timer.join)
+        self.object_page(read)
+        result = self.java()
+        self.assertFalse(result.confirmed)
+        self.assertIn("late", result.summary)
 
     def test_three_a_side_in_the_shared_random_order(self):
         self.object_page(lambda value: None if read_object(value, self.lookup) else None)
