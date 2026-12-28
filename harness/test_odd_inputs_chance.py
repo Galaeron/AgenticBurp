@@ -1,6 +1,9 @@
-"""Pages that answer by chance or by turns are never confirmed, and a real flaw is every time (P15).
+"""Pages that answer by chance or by turns are not confirmed, and a real flaw is every time (P15).
 
-Several hundred runs of each part, in process, without waiting.
+Several hundred runs of each part, in process, without waiting. A page that answers strictly by turns
+fits the secret order of the closing proof once in 12,870 tries (random_order.py; 2 in 24,000 runs
+measured), so a test of 300 runs that asked for none would fail by itself now and then. Without the
+closing proof 49 to 300 of the 300 are confirmed.
 """
 import itertools
 import random
@@ -15,6 +18,7 @@ from harness.validators.repeated_parameters_validator import RepeatedParametersV
 from harness.validators.type_confusion_validator import TypeConfusionValidator
 
 RUNS = 300
+BY_LUCK = 2
 BASE = "http://127.0.0.1:9"
 
 
@@ -64,7 +68,7 @@ class ChanceTests(unittest.TestCase):
                         ("chance, mostly all", lambda n: steady(FEW, by_chance([ALL, ALL, ALL, NONE, FEW], n), 3)),
                         ("turns", lambda n: steady(FEW, by_turns([NONE, ALL]), 2 + n % 3))):
                     with self.subTest(name, more=more, in_json=in_json):
-                        self.assertEqual(self.confirmed(query(more), exchange, "query language injection", make), 0)
+                        self.assertLessEqual(self.confirmed(query(more), exchange, "query language injection", make), BY_LUCK)
 
     def test_a_post_search_with_fewer_repeats(self):
         exchange = search_capture(BASE, pages.search(pages.plain), True, method="POST")
@@ -80,9 +84,9 @@ class ChanceTests(unittest.TestCase):
                 ("chance", exchange, lambda n: steady(OWN, by_chance([OTHER, NO], n), 1)),
                 ("turns", exchange, lambda n: steady(OWN, by_turns([NO, OTHER]), 1 + n % 3)),
                 ("a check by chance", code, lambda n: steady(granted, by_chance([granted, NO], n), 1)),
-                ("a check by turns", code, lambda n: steady(granted, by_turns([NO, granted]), 1 + n % 3))):
+                ("a check by turns", code, lambda n: steady(granted, by_turns([NO, NO, granted]), 1 + 3 * (n % 2)))):
             with self.subTest(name):
-                self.assertEqual(self.confirmed(types, shown, "type_confusion", make), 0)
+                self.assertLessEqual(self.confirmed(types, shown, "type_confusion", make), BY_LUCK)
 
     def test_a_login_by_chance(self):
         right, wrong = (200, {"token": "t" * 40, "user": "alice"}), (401, {"error": "wrong"})
@@ -96,7 +100,7 @@ class ChanceTests(unittest.TestCase):
         for name, make in (("chance", lambda n: steady(OWN, by_chance([OTHER, NO, OWN], n), 1)),
                            ("turns", lambda n: steady(OWN, by_turns([NO, OTHER]), 1 + n % 5))):
             with self.subTest(name):
-                self.assertEqual(self.confirmed(repeated, exchange, "repeated_parameter", make), 0)
+                self.assertLessEqual(self.confirmed(repeated, exchange, "repeated_parameter", make), BY_LUCK)
 
     def every_time(self, check, exchange, cls, page):
         self.assertTrue(all(result.confirmed for result, _ in run_many(check, exchange, cls, [page] * 30)))
