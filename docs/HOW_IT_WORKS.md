@@ -85,7 +85,7 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
 - **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port
 - **Replay/forge:** jwt_forge (incl. guessable HMAC secrets; with `key_sources`, keys named by the token: jku, x5u, kid), sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token
-- **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint)
+- **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint), browser_messages (messages from other windows, moved requests, redirects by script; default OFF)
 - **Cross-identity:** cross_identity (Autorize-style, default OFF, opt-in)
 
 Mutating validators are gated by `safety_gate.py` -- hard ceilings on burst size and allowed methods that config cannot raise.

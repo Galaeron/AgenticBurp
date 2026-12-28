@@ -577,6 +577,13 @@ class ValidatorsAuthzReadsSettings(BaseModel):
     account_ids: dict[str, Any]
 
 
+class ValidatorsBrowserMessagesSettings(BaseModel):
+    enabled: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBusinessFlowSettings(BaseModel):
     enabled: bool
     read_backs: list[str]
@@ -781,6 +788,7 @@ class ValidatorsSettings(BaseModel):
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
+    browser_messages: ValidatorsBrowserMessagesSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1290,6 +1298,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_
 def validator_section(validators: ValidatorsSettings, name: Literal['one_time_credential']) -> ValidatorsOneTimeCredentialSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_lock']) -> ValidatorsOptimisticLockSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_messages']) -> ValidatorsBrowserMessagesSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

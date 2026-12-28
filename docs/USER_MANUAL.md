@@ -339,12 +339,14 @@ captures name. It never guesses a name, writes, lists more than one entry or fet
   only says which host was seen and what to add.
 - **Hosts every customer shares** (`firestore.googleapis.com`, `firebasestorage.googleapis.com`,
   `storage.googleapis.com`, `s3.<region>.amazonaws.com`): the host does not say whose data it is, so
-  also name your project or bucket, e.g. `shared_projects: [my-project]`. List only your own.
+  also name your project or bucket with its service, e.g.
+  `shared_projects: [firestore/my-project, google_storage/my-bucket]` (also `firebase_storage/`, `s3/`). List only your own.
 - **What confirms.** The answer to nobody holds a row the run knows to be a test identity's own,
   with a value nothing else shows to be public, or a private file of that identity. The run needs that
   identity's logged-in answer, or an owner under `authz.owners` with the provider's host as key and a
   path such as `/rest/v1/orders/41`. An answer from the provider itself reaches a run through the
-  `seed_exchanges` of the API; a recording leaves other origins out.
+  `seed_exchanges` of the API, with the provider's host in scope; the import of a recorded session
+  does not supply it yet. A resumed run no longer has it.
 - **Everything else** a visitor can read is an observation with the field names: you decide whether it
   is meant to be public. The report is under `crawl_loop.public_backends` in the result.
 - With two identities whose own logins at the provider were captured, a Supabase or Firestore row nobody gets is
@@ -387,6 +389,29 @@ read its own. The names alone are listed as an observation (at most 20), and a
 page that merely repeats what it is sent gives none. Queries go as GET; a server that takes only
 POST also needs `validators.allow_mutating_replay` and a raised
 `validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
+
+**Flaws that exist only inside the browser.** `validators.browser_messages.enabled: true` (off as
+shipped; it also needs `validators.active_enabled` and a browser) opens captured pages and looks at
+three things no answer of the server shows:
+
+- *Messages from other windows.* The page's message handlers are read, then a page of ours at another
+  origin sends messages of that shape. Confirmed when a computed marker runs in the target's own
+  origin. A page that answers any origin with the signed-in user's data is a low finding; only the
+  field names are kept. For that the page is opened 6 times with the login and 6 times without, in
+  random order: the value must come every time with it and never without. A page that picks a value by
+  chance passes at most once in 924 tries. With fewer than 12 loads left it stays a lead. A handler
+  whose source cannot be read, and that ran nothing, is not decided.
+- *The path of the page's own requests.* An address part such as `?id=../x` that moves such a request
+  to another path is a lead. It is a finding when the request is a write that carries the user's
+  cookies or token header.
+- *Redirects by script.* Confirmed when the page itself takes the window to a random host. When a
+  `javascript:` address runs instead, the finding is DOM XSS.
+
+The target only receives page loads: a write the page tries is held in the browser, a redirect is stopped
+there, and our own page is answered inside the browser too. Each proof is repeated in a fresh browser
+context, and the same steps with a harmless value must show nothing. At most 6 loads per part (12 more for
+the proof just named), 20 in a run (about two to four pages), one at a time, 15 s each. What was left out is said in the result. A page
+that needs a click before it listens is not covered.
 
 **Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
 and command injection checks ask an input to wait, when nothing else confirmed. The statements are

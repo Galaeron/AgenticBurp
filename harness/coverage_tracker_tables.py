@@ -310,6 +310,9 @@ _LEG_CONFIRMATIONS = {
     # a version token on the capture, allow_mutating_replay and
     # mutating_ceiling_by_check.optimistic_lock >= 3.
     "optimistic_lock",
+    # Browser messages (WSTG-CLNT-11, AV-CLNT-PATH-01, AV-CLNT-REDIRECT-01): page loads only,
+    # every write of the page held in the browser; readiness needs a captured GET of a page.
+    "browser_messages",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",

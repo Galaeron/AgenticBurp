@@ -1553,8 +1553,9 @@ validators:
   # 60 requests. Confirms only a test identity's own private row or file. OFF by default; needs
   # active_enabled and the project's own host in server.allowed_hosts. On a host that serves
   # every customer (firestore.googleapis.com, firebasestorage.googleapis.com,
-  # storage.googleapis.com, s3.<region>.amazonaws.com) also list the project's or bucket's
-  # name in shared_projects. See docs/USER_MANUAL.md.
+  # storage.googleapis.com, s3.<region>.amazonaws.com) also list it in
+  # shared_projects as <service>/<name>, e.g. google_storage/my-bucket (services: firestore,
+  # firebase_storage, google_storage, s3). See docs/USER_MANUAL.md.
   public_backends:
     enabled: false
     shared_projects: []
@@ -1602,6 +1603,18 @@ validators:
   optimistic_lock:
     enabled: false
     token_required_paths: []
+  # Flaws that exist only inside the browser, on a captured page (GET): messages from another
+  # window (WSTG-CLNT-11), an address part that moves the page's own request to another path,
+  # and one the page's script navigates to. Off by default; needs active_enabled and a
+  # browser (browser_xss.cdp_endpoint, or a local one). It sends page loads only: a write the
+  # page tries is held in the browser. At most 6 loads per part and page, and 12 more where a page
+  # answers our window and the answer may be the user's data. max_pages (20) and
+  # page_timeout (15 s) are also the most it accepts. wait_ms: how long a page may work.
+  browser_messages:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

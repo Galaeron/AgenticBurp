@@ -32,6 +32,13 @@ LABEL = {SUPABASE: "Supabase project", REALTIME: "Firebase Realtime Database", F
 ORIGINS = {FIRESTORE: "https://firestore.googleapis.com",
            FIREBASE_STORAGE: "https://firebasestorage.googleapis.com"}
 
+# Every host that answers for all customers of its service, in this one place. There the
+# project's or bucket's name must also be declared, for that service (Project.entry).
+SHARED_HOSTS = {FIRESTORE: re.compile(r"^firestore\.googleapis\.com$"),
+                FIREBASE_STORAGE: re.compile(r"^firebasestorage\.googleapis\.com$"),
+                GCS: re.compile(r"^storage\.googleapis\.com$"),
+                S3: re.compile(r"^s3[.-](?:[a-z0-9.-]+\.)?amazonaws\.com(?:\.cn)?$")}
+
 MAX_TEXT = 5_000_000        # characters read of one text
 MAX_NAMES = 200             # kept per project; the check asks far fewer
 
@@ -41,7 +48,6 @@ _URL = re.compile(r"https?://[^\s\"'`<>\\(){}|^]+", re.I)
 _SUPABASE_HOST = re.compile(r"^([a-z0-9]{15,40})\.supabase\.(?:co|in|net)$")
 _REALTIME_HOST = re.compile(r"^([a-z0-9-]+)(?:\.[a-z0-9-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)$")
 _S3_VIRTUAL = re.compile(r"^([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\.s3[.-](?:[a-z0-9.-]+\.)?amazonaws\.com(?:\.cn)?$")
-_S3_PATH = re.compile(r"^s3[.-](?:[a-z0-9.-]+\.)?amazonaws\.com(?:\.cn)?$")
 _GCS_VIRTUAL = re.compile(r"^([a-z0-9][a-z0-9._-]{1,220}[a-z0-9])\.storage\.googleapis\.com$")
 _AZURE_HOST = re.compile(r"^([a-z0-9]{3,24})\.blob\.core\.windows\.net$")
 _CREATE = re.compile(r"createClient\)?\s*\(\s*[\"'`](https?://[^\"'`\s]+)[\"'`]\s*,\s*[\"'`]([^\"'`\s]{20,})[\"'`]")
@@ -97,6 +103,11 @@ class Project:
     @property
     def host(self) -> str:
         return (urlsplit(self.origin).hostname or "").lower()
+
+    @property
+    def entry(self) -> str:
+        """How this project is written in shared_projects: a name counts for one service only."""
+        return f"{self.kind}/{self.name}"
 
     @property
     def label(self) -> str:
@@ -166,14 +177,14 @@ def _bucket_at(host: str, origin: str, segments: list[str]) -> Project | None:
     for pattern, kind in ((_S3_VIRTUAL, S3), (_GCS_VIRTUAL, GCS)):
         if match := pattern.match(host):
             return Project(kind, origin, match[1])
-    if _S3_PATH.match(host) or host == "storage.googleapis.com":
-        kind = GCS if host == "storage.googleapis.com" else S3
+    if SHARED_HOSTS[S3].match(host) or SHARED_HOSTS[GCS].match(host):
+        kind = GCS if SHARED_HOSTS[GCS].match(host) else S3
         ok = _PROJECT_NAME.match(first) and not (kind == GCS and first in ("storage", "upload", "v0", "download"))
         return Project(kind, origin, first, (first,), shared=True) if ok else None
     if _AZURE_HOST.match(host):
         ok = _PROJECT_NAME.match(first) and len(segments) > 1
         return Project(AZURE, origin, first, (first,)) if ok else None
-    if host == "firebasestorage.googleapis.com" and segments[:2] == ["v0", "b"] and len(segments) > 2:
+    if SHARED_HOSTS[FIREBASE_STORAGE].match(host) and segments[:2] == ["v0", "b"] and len(segments) > 2:
         return Project(FIREBASE_STORAGE, origin, segments[2], ("v0", "b", segments[2]), shared=True)
     return None
 
@@ -194,7 +205,7 @@ def project_at(url: str) -> Project | None:
         return Project(SUPABASE, origin, match[1])
     if match := _REALTIME_HOST.match(host):
         return Project(REALTIME, origin, match[1])
-    if host == "firestore.googleapis.com" and segments[:2] == ["v1", "projects"] and len(segments) > 2:
+    if SHARED_HOSTS[FIRESTORE].match(host) and segments[:2] == ["v1", "projects"] and len(segments) > 2:
         return Project(FIRESTORE, origin, segments[2], ("v1", "projects", segments[2]), shared=True)
     return _bucket_at(host, origin, segments)
 

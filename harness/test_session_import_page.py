@@ -86,7 +86,9 @@ class ImportPageTests(unittest.TestCase):
         self.assertEqual([e["url"].removeprefix(BASE) for e in body["seed_exchanges"]], ["/", "/login", "/me", "/from-postman"])
         page.wait_for_selector("#run-body")
         self._assert_no_secret()
-        page.click("#tabs button[data-tab=start]")      # the next run does not start from it
+        # The next run does not start from it, and the form of the last run, which stays until the new one is drawn, says so.
+        self.assertEqual(page.text_content("#import-in-use"), "")
+        page.click("#tabs button[data-tab=start]")
         page.wait_for_selector("#import-read")
         self.assertEqual(page.inner_text("#import-in-use"), "")
         self.assertEqual(self.errors, [])

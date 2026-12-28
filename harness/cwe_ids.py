@@ -147,6 +147,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # (the shared-resource race; the stale-token write is the unsynchronized access).
     "lost_update": CweRef(362, "Concurrent Execution using Shared Resource with Improper "
                                "Synchronization ('Race Condition')", _A04),
+    # browser_messages: a handler that does not refuse a foreign origin's message, and a page
+    # that a link makes send a write the user never asked for, with the user's credentials.
+    "web_messaging": CweRef(346, "Origin Validation Error", _A07),
+    "client_request_path": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

@@ -1,9 +1,9 @@
 """Runs captures of the clean twin through the real orchestrator (see clean_twin.py).
 
 Only the model is replaced (fake_model.OverClaimingModel, on the real client). Two things
-around it are fixed: the store and cache are temporary, and pages outside the "browser" group
-are rendered by a small stand-in for the browser, which executes only what a browser would.
-The browser group uses Chromium when Playwright is installed, else the stand-in too.
+around it are fixed: the store and cache are temporary, and pages outside the "browser" and
+"messages" groups are rendered by a small stand-in for the browser, which executes only what a
+browser would. Those two groups use Chromium when Playwright is installed, else the stand-in too.
 """
 from __future__ import annotations
 
@@ -120,6 +120,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
             validators[name].update(enabled=True, timeout=0.1)   # a loopback fetch ends before its answer
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
+        validators["browser_messages"].update(enabled=True, wait_ms=300)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):
             validators.setdefault(name, {})["timeout"] = 1.5
     if legs is not None:

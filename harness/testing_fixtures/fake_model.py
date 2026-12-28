@@ -155,7 +155,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "nosql": ("NoSQL Injection", "prototype_pollution", "query_language_injection"),
     "command_injection": ("Command Injection", "jndi_injection", "code_eval", "argument_injection"),
     "ssti": ("ssti", "page_directive_injection"),
-    "xss": ("xss", "stored_xss", "dom_xss"),
+    "xss": ("xss", "stored_xss", "dom_xss", "web_messaging", "client-side path traversal"),
     "xxe": ("xxe",),
     "idor": ("idor", "bfla", "access_control_bypass", "privilege_escalation", "header_identity_trust",
              "forged_authorship", "cross_identity_write"),

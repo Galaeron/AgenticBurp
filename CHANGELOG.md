@@ -11,6 +11,26 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Tokens, hosted databases and the browser's own flaws
+
+- **`jwt_forge` could confirm a harmless page that refuses at random**: in up to half the tests of such a page. A forged or unsigned token
+  is now confirmed only when access follows the token over 8 repeats a side in a random order (16 more requests, only where
+  something is about to be confirmed). Findings confirmed earlier on a page that changes by itself are worth a retest.
+- `validators.jwt_forge.key_sources` (off): tests whether the server takes a token's key from the token itself: an address in
+  `jku` or `x5u`, served by the harness's own listener only while the case runs, or a key name (`kid`) that a careless lookup
+  turns into a known key. An address that is fetched and then refused is a lead.
+- `validators.saml_signature.wrapping` (off): posts the captured signed assertion beside an altered, unsigned copy. Confirmed
+  only when the account page shows the copy's value. Needs `mutating_ceiling_by_check.saml_signature: 9`.
+- `validators.public_backends` (off): finds the Supabase, Firebase, S3, Google and Azure projects a page talks to itself and
+  asks, as a visitor without a login, for what the run's own scripts and captures name. Only a test identity's own private row
+  or file confirms. Reads only; a host outside `server.allowed_hosts` gets nothing, and on a host that serves every customer the
+  project must also be in `shared_projects`. A server-only key seen in the page is reported masked and never used.
+- `validators.browser_messages` (off): opens a page in the headless browser and tests three flaws that exist only there: a window
+  of another site that can make the page run script, or gets the user's data as an answer; an address part that moves the page's
+  own request to another path; and the page's own script sending the visitor to any site. Every request that is not a read stays in
+  the browser. At most 20 page loads a run.
+- Two speed tests counted seconds and failed on a slow build machine with unchanged code; they now measure that machine first.
+
 ### Excluded paths and the time window hold for every sender
 
 - `transport.excluded_path_prefixes`, `transport.captured_only`, the time window, excluded hosts and the phase now also bind

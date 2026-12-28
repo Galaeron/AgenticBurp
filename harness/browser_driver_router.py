@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from harness import masked_values, withheld_values
@@ -159,6 +160,9 @@ class _IdentityRouter:
         # HELD -- dropped, never sent -- whatever the gate says; reads take the
         # normal route, and each request the policy refuses is listed.
         self.click_hold: dict | None = None
+        # page_probe (browser_driver_probe.Interceptor): asked first; it may answer or drop
+        # a request, never allow one.
+        self.probe: Any = None
         extra, cookies = _extra_headers_and_cookies(headers, url)
         # A page loaded with a placeholder for a credential shows what nobody's session sees.
         self.withheld = withheld_values.withheld_reason(url, headers)
@@ -290,6 +294,8 @@ class _IdentityRouter:
             if self.obs is not None:
                 self.obs.cancelled = True
             await _quietly(route.abort())
+            return
+        if self.probe is not None and await self.probe.intercept(route, request):
             return
         if self.hold is not None and (request.method or "GET").upper() not in _HELD_READS:
             await self._hold_write(route, request, self.hold)

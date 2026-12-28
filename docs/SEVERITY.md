@@ -77,7 +77,7 @@ its own variant account, and the run identity the proof names is the victim.
 
 **UI** is R for these classes, and N for every other class:
 
-- `xss`, `dom_xss`, `csrf`, `open_redirect`;
+- `xss`, `dom_xss`, `csrf`, `open_redirect`, `web_messaging`, `client_request_path`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -90,7 +90,8 @@ delivering) is not a base metric.
 - the class is browser-context: `xss`, `dom_xss` or `subdomain_takeover`;
 - the leg recorded one of these facts:
   - `ssrf_other_host`: the server fetched the collaborator, which is another host;
-  - `active_upload`: an uploaded file is served as active content, which also sets UI:R.
+  - `active_upload`: an uploaded file is served as active content, which also sets UI:R;
+  - `message_script_executed`: a message from another origin ran script in the page.
 
 **C, I and A** start from the class's `base` triad, which is what a bare confirmation
 proves:
@@ -114,6 +115,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| client_request_path | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | code_eval | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
@@ -158,6 +160,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
+| web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |
 | workflow_circumvention | L | L | N | U | L/H/N | N/L/N | 7.1 high |
 | xpath_injection | L | N | N | U | H/N/N | L/N/N | 7.5 high |
@@ -248,6 +251,7 @@ of their fixtures, the structured facts equal the wording-derived ones.
 | `stale_etag_accepted`, `stale_version_field_accepted`, `required_token_omitted` | the optimistic-lock leg's confirmations (stale If-Match ETag, stale version field, no token where declared required) | I:L (the base; one object's state) |
 | `stored_xss` | stored XSS | C:L/I:L |
 | `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |
+| `message_script_executed` | a message from another origin ran script in the page (browser_messages) | C:L/I:L, S:C, UI:R |
 | `active_upload` | an uploaded `.html` file is served as active content | C:L/I:L, S:C, UI:R |
 | `redirect_controlled` | open redirect | C:L/I:L |
 | `redirect_token_leak` | a token leaked through the redirect | Lifts the open-redirect cap. No leg writes this today |

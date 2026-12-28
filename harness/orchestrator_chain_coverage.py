@@ -39,7 +39,8 @@ _REGISTRY_LEGS = ("sqlmap", "csp", "cors", "header_injection", "http_request_smu
                   "saml_signature", "prototype_pollution", "jndi_injection",
                   "identity_drift", "query_injection", "authz_reads",
                   "graphql_authz", "uniqueness_race", "one_time_credential",
-                  "optimistic_lock", "code_eval", "argument_option", "page_directives")
+                  "optimistic_lock", "browser_messages",
+                  "code_eval", "argument_option", "page_directives")
 
 
 def _pid(r):

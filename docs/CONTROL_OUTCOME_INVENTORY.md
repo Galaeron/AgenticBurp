@@ -91,6 +91,9 @@ or no-leg classes) or return a passive "held" audit:
   version-conflict error behind a passed positive control and the read still shows the
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
+- `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
+  builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
+  `inconclusive` when a message handler could not be read and nothing ran)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer
