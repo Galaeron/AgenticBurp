@@ -44,6 +44,8 @@ log = logging.getLogger("harness.engagement_builder")
 
 # How many supplied captures one run reads (session_import chooses within it).
 MAX_SEED_CAPTURES = 200
+# Captures of another in-scope origin held for validators.public_backends, until it has run.
+MAX_KEPT_ASIDE, MAX_KEPT_ASIDE_CHARS = 50, 262_144
 
 
 def _host_of(base_url: str) -> str:
@@ -369,7 +371,7 @@ def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[s
                 elsewhere: list | None = None) -> list[tuple]:
     """Each in-scope, same-origin supplied capture with the roles that own it (the most
     specific declarations); the rest are recorded in `seed_errors`. One of another origin
-    is also put in `elsewhere`, when given: it never joins this engagement's surface."""
+    whose host is in scope is also put in `elsewhere`, when given: it never joins this engagement's surface."""
     from harness.models import HttpExchange
     from harness.run_context import ScopePolicy
     origin = ScopePolicy.origin_of(base_url)
@@ -380,7 +382,8 @@ def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[s
             ex = item if isinstance(item, HttpExchange) else HttpExchange(**item)
             if ScopePolicy.origin_of(ex.url) != origin or not scope.in_scope(ex.url):
                 seed_errors.append("capture ignored: outside engagement origin/scope")
-                if elsewhere is not None and ScopePolicy.origin_of(ex.url) != origin:
+                if (elsewhere is not None and scope.in_scope(ex.url) and len(elsewhere) < MAX_KEPT_ASIDE
+                        and len(ex.response_body or "") <= MAX_KEPT_ASIDE_CHARS):
                     elsewhere.append(ex)
                 continue
             owners = [(index, r) for index, r in enumerate(roles)

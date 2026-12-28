@@ -339,12 +339,14 @@ captures name. It never guesses a name, writes, lists more than one entry or fet
   only says which host was seen and what to add.
 - **Hosts every customer shares** (`firestore.googleapis.com`, `firebasestorage.googleapis.com`,
   `storage.googleapis.com`, `s3.<region>.amazonaws.com`): the host does not say whose data it is, so
-  also name your project or bucket, e.g. `shared_projects: [my-project]`. List only your own.
+  also name your project or bucket with its service, e.g.
+  `shared_projects: [firestore/my-project, google_storage/my-bucket]` (also `firebase_storage/`, `s3/`). List only your own.
 - **What confirms.** The answer to nobody holds a row the run knows to be a test identity's own,
   with a value nothing else shows to be public, or a private file of that identity. The run needs that
   identity's logged-in answer, or an owner under `authz.owners` with the provider's host as key and a
   path such as `/rest/v1/orders/41`. An answer from the provider itself reaches a run through the
-  `seed_exchanges` of the API; a recording leaves other origins out.
+  `seed_exchanges` of the API, with the provider's host in scope; the import of a recorded session
+  does not supply it yet. A resumed run no longer has it.
 - **Everything else** a visitor can read is an observation with the field names: you decide whether it
   is meant to be public. The report is under `crawl_loop.public_backends` in the result.
 - With two identities whose own logins at the provider were captured, a Supabase or Firestore row nobody gets is

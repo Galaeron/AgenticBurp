@@ -31,7 +31,7 @@ from typing import Any
 from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
                      run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
-from harness.run_context_requests import ExecutionOutcome, case_ref_of
+from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
 from harness.run_context_scope import ScopePolicy
 from harness.run_context_sessions import TransportHealth
 from harness.target_cookies import CookieCarry
@@ -163,6 +163,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                      allow_framing_headers: bool = False):
     """The call-level checks; a SendCall, or the refusal's ExecutionOutcome."""
     ctx = transport.ctx
+    request = without_unearned_note(request, capability)
     # accounting and the record's finding_ref: the caller's own case_ref,
     # never ambient. The record's case: the enclosing case_scope, if any.
     mutation_key = case_ref
@@ -412,7 +413,9 @@ def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     if isinstance(exc, origin_quiet.RunCancelled) and not exc.sent:
         return call.refuse(transport, "cancelled", url, "cancelled", str(exc))
     # transport error -> honest error artifact, never a crash
-    return call.refuse(transport, "error", url, f"error:{type(exc).__name__}", str(exc))
+    # (the text of a protocol error can quote the answer: a withheld one gives its kind only)
+    return call.refuse(transport, "error", url, f"error:{type(exc).__name__}",
+                       str(exc) if call.answer_note is None else f"no readable answer ({type(exc).__name__})")
 
 
 async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
@@ -474,25 +477,23 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
             pass
 
 
-_NOTED_HEADERS = frozenset({"content-type", "content-length", "content-range", "date", "retry-after", "server"})
+WITHHELD = "[body withheld: it may hold other people's data] "
 
 
-def _kept_answer(call: SendCall, resp) -> tuple[dict, str]:
-    """The headers and body evidence stores of an answer: all, or the caller's note of one
-    that holds other people's data. A note that fails keeps nothing."""
+def _kept_answer(call: SendCall, resp) -> str:
+    """The body evidence stores of an answer: all of it, or WITHHELD and the caller's note."""
     if call.answer_note is None:
-        return dict(resp.headers), resp.text
+        return resp.text
     try:
-        note = str(call.answer_note(resp.status_code, resp.text))
+        return WITHHELD + str(call.answer_note(resp.status_code, resp.text))
     except Exception:  # boundary: an answer nobody could read is not stored either
-        note = "(answer not stored)"
-    return {k: v for k, v in resp.headers.items() if k.lower() in _NOTED_HEADERS}, note
+        return WITHHELD + "(unreadable)"
 
 
 def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float):
     """The final hop's ok outcome, with the full request/response artifact."""
     ctx, session, body = transport.ctx, call.session, hop.body
-    kept_headers, kept_body = _kept_answer(call, resp)
+    kept_body = _kept_answer(call, resp)
     if ctx.self_ownership is not None and call.answer_note is None:
         ctx.self_ownership.observe(
             source="transport", method=hop.method, url=hop.url, status=resp.status_code,
@@ -506,7 +507,7 @@ def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float)
             hop.url, "ok", call.session_ref, status=resp.status_code, case_ref=call.case_ref,
             finding_ref=call.finding_ref, method=hop.method, req_headers=hop.send_headers,
             req_body=body if isinstance(body, str) else None,
-            resp_headers=kept_headers, resp_body=kept_body,
+            resp_headers=dict(resp.headers), resp_body=kept_body,
             capability=call.capability, elapsed_ms=elapsed_ms,
             size_bytes=_response_size(resp)))
 

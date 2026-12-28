@@ -1509,8 +1509,9 @@ validators:
   # 60 requests. Confirms only a test identity's own private row or file. OFF by default; needs
   # active_enabled and the project's own host in server.allowed_hosts. On a host that serves
   # every customer (firestore.googleapis.com, firebasestorage.googleapis.com,
-  # storage.googleapis.com, s3.<region>.amazonaws.com) also list the project's or bucket's
-  # name in shared_projects. See docs/USER_MANUAL.md.
+  # storage.googleapis.com, s3.<region>.amazonaws.com) also list it in
+  # shared_projects as <service>/<name>, e.g. google_storage/my-bucket (services: firestore,
+  # firebase_storage, google_storage, s3). See docs/USER_MANUAL.md.
   public_backends:
     enabled: false
     shared_projects: []

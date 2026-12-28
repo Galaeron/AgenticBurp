@@ -71,7 +71,7 @@ from harness.run_context_sessions import (  # noqa: E402
 )
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
-    split_set_cookie, _CASE_BOUND, _case_bound_class,
+    split_set_cookie, _CASE_BOUND, _case_bound_class, WITHHOLDING_CAPABILITIES, without_unearned_note,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
@@ -83,7 +83,7 @@ from harness.run_context_send import (  # noqa: E402
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
     _session_expired_message, _take_send, _SEARCH_CAPABILITIES, _headers_to_send, host_name_refusal,  # noqa: F401
-    timed_send, _CANCEL_POLL_S, _send_clock, _NOTED_HEADERS, _kept_answer,  # noqa: F401
+    timed_send, _CANCEL_POLL_S, _send_clock, WITHHELD, _kept_answer,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -401,6 +401,7 @@ class TargetTransport:
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
         the model-driven agent's path -- does not take it."""
+        request = without_unearned_note(request, capability)
         refused = self._marker_refusal(request, session_ref, case_ref)
         if refused is not None:
             self.observe(request, refused, capability=capability, case_ref=case_ref)

@@ -8,10 +8,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from harness import global_throttle, run_journal
+from harness import global_throttle, public_backend_run, run_journal
 from harness import public_backend_settings as settings
 from harness.engagement import EngagementState
-from harness.engagement_builder import _bind_seeds
+from harness.engagement_builder import MAX_KEPT_ASIDE, MAX_KEPT_ASIDE_CHARS, _bind_seeds
 from harness.models import HttpExchange
 from harness.run_context import AddressPins, RunContext, ScopePolicy
 from harness.testing_fixtures import public_backends as fake
@@ -69,9 +69,12 @@ class EngagementTests(unittest.TestCase):
                         ctx.address_pins = AddressPins(names)
                         seed = capture(f"{hosted.at(fake.SUPABASE)}/rest/v1/orders?select=*", [ORDER],
                                        headers={"apikey": fake.ANON_KEY})
-                        return await orch.investigate_engagement(
-                            app.base, ROLES, max_nodes=0, max_chain_rounds=0, active_discovery=False,
-                            seed_exchanges=[seed], run_context=ctx)
+                        with patch.object(public_backend_run, "run", side_effect=public_backend_run.run) as ran:
+                            found = await orch.investigate_engagement(
+                                app.base, ROLES, max_nodes=0, max_chain_rounds=0, active_discovery=False,
+                                seed_exchanges=[seed], run_context=ctx)
+                        self.assertFalse(getattr(ran.call_args.args[1], "other_origin", None))   # dropped once read
+                        return found
                 result = asyncio.run(drive())
                 return result, sorted(app.sent), list(hosted.asked), names.asked
 
@@ -101,12 +104,17 @@ class EngagementTests(unittest.TestCase):
 
 class KeptAsideTests(unittest.TestCase):
     def test_a_capture_of_another_origin_is_kept_only_when_asked_for(self):
-        ex = HttpExchange(url=f"http://{fake.SUPABASE}/rest/v1/orders", method="GET")
-        for kept in ([], None):
+        ex = HttpExchange(url=f"http://{fake.SUPABASE}/rest/v1/orders", method="GET", response_body="[]")
+        big = ex.model_copy(update={"response_body": "x" * (MAX_KEPT_ASIDE_CHARS + 1)})
+        def keep(supplied, kept, *hosts):
             errors: list[str] = []
-            seeds = _bind_seeds([ex], ROLES, "http://127.0.0.1:9", ScopePolicy(frozenset({"127.0.0.1"})), errors, kept)
-            self.assertEqual((seeds, len(errors)), ([], 1))
-            self.assertIn(kept, ([ex], None))
+            self.assertEqual(_bind_seeds(supplied, ROLES, "http://127.0.0.1:9", ScopePolicy(frozenset(hosts)), errors, kept), [])
+            self.assertEqual(len(errors), len(supplied))
+            return kept
+        self.assertEqual(keep([ex, big], [], "127.0.0.1", fake.SUPABASE), [ex])
+        self.assertIsNone(keep([ex], None, "127.0.0.1", fake.SUPABASE))
+        self.assertEqual(keep([ex], [], "127.0.0.1"), [])                      # a host out of scope
+        self.assertEqual(len(keep([ex] * (MAX_KEPT_ASIDE + 5), [], "127.0.0.1", fake.SUPABASE)), MAX_KEPT_ASIDE)
 
     def test_the_journal_carries_the_settings_and_no_login(self):
         found = settings.Found()
@@ -119,7 +127,8 @@ class KeptAsideTests(unittest.TestCase):
         self.assertNotIn(fake.SERVICE_KEY, json.dumps(payload))
         _, back = run_journal.restore_discovery(payload, ROLES)
         self.assertEqual(back.public_backends.to_dict(), found.to_dict())
-        self.assertEqual(back.other_origin[0].request_headers, ex.request_headers)
+        self.assertNotIn(ORDER["address"], json.dumps(payload))      # a capture of another origin is not written
+        self.assertEqual(back.other_origin, [])
         plain = run_journal.discovery_payload(EngagementState(host="x"), SimpleNamespace(), ROLES)
         self.assertFalse({"public_backends", "other_origin"} & set(plain["rc"]))
 

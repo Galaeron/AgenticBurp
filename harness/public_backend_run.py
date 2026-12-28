@@ -50,6 +50,8 @@ async def run(args, rc, captured, case_for) -> check.Report | None:
     if not ctx.gate.config.active_enabled:
         return check.Report(reason="not run: validators.active_enabled is off; nothing was sent")
     exchanges = _exchanges([*(captured or ()), *(getattr(rc, "other_origin", None) or ())])
+    if getattr(rc, "other_origin", None):
+        rc.other_origin = []            # held for this check only, which is their last reader
     found = _named(rc, exchanges)
     if not found.projects and not found.secrets:
         return check.Report(reason="no hosted database or file store is named in what the run holds")
