@@ -9,16 +9,19 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from harness import global_throttle, origin_quiet, timing_proof
+from harness import global_throttle, origin_quiet, run_context_destination, timing_proof, transport_burst, wire_raw
 from harness.config_model import ConfigError, parse_config
+from harness.config_schema import resolve_operating_profile
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext, TypedRequest
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.testing_fixtures.waiting_engines import install, script_wait, shell_wait, sql_wait, waited
 from harness.validators import timing_case
+from harness.validators.base import ValidationResult
 from harness.validators.factory import ValidatorFactory
 
 setUpModule, tearDownModule = module_temp_store()
@@ -269,6 +272,10 @@ class LimitTests(Base):
                 parse_config(config)
                 ValidatorFactory(config)
 
+    def test_the_passive_profile_switches_it_off(self):
+        config = {"validators": {"timing_proof": {"enabled": True}}}
+        self.assertIs(resolve_operating_profile(config, "passive-only")["validators"]["timing_proof"]["enabled"], False)
+
     def test_a_delay_is_never_above_ten_seconds(self):
         app = self.app(quiet_engine(ENGINES["shell bare"][2]))
         point = timing_case.Point("q", "lamp", lambda text: (app.base + "/p?q=" + text, ""))
@@ -338,9 +345,33 @@ class LimitTests(Base):
 
     def test_a_sign_in_is_never_asked_to_wait(self):
         app = self.app(lambda *a: SAME)
-        self.check(app, "/login", NOSQL, method="POST", body='{"username": "ann", "password": "x"}',
-                   ctx=self.context(mutating=True))
-        self.assertEqual(asked_to_wait(app), [])
+        validator = ValidatorFactory({"validators": {"timing_proof": {"enabled": True}}}).build(
+            "nosql", run_context=self.context(mutating=True))
+        for path, asked in (("/login", False), ("/search", True)):
+            app.sent.clear()
+            exchange = HttpExchange(url=app.base + path, method="POST",
+                                    request_body='{"username": "ann", "password": "x"}',
+                                    request_headers={"Content-Type": "application/json"})
+            result = ValidationResult("nosql", "not_confirmed", "nosql", summary="s")
+            asyncio.run(validator._by_delay(SimpleNamespace(finding_id=path), exchange, [("body", "username")], [],
+                                            result))
+            self.assertEqual(bool(asked_to_wait(app)), asked, path)
+
+    def test_a_path_gets_no_percent_sign(self):
+        app = self.app(quiet_engine(lambda v: 0))
+        result = self.check(app, "/item/ab12", SQL)
+        self.assertTrue(asked_to_wait(app))
+        self.assertIn("path segment 'ab12': not shown", result.summary)
+
+    def test_the_origin_is_held_for_the_whole_case(self):
+        held = []
+
+        def wait(value):
+            held.append(self.server.base in origin_quiet._holders)
+            return shell_wait(f"stock {value} home")
+        app = self.app(quiet_engine(wait))
+        self.assertTrue(self.check(app, "/p?q=lamp", COMMAND).confirmed)
+        self.assertEqual((held[-18:], origin_quiet._holders), ([True] * 18, {}))
 
 
 def elsewhere(coroutine):
@@ -384,6 +415,30 @@ class SendTests(Served):
         self.assertGreaterEqual(min(times), 140)
         # Two waits of half a second each lie between the requests, outside every time.
         self.assertLess(sum(times), whole - 700)
+
+    def test_opening_the_connection_is_outside_the_time(self):
+        app, ctx = self.app(lambda *_: SAME), self.context()
+        connect = run_context_destination._CancelSafeBackend.connect_tcp
+
+        async def slow_connect(*args, **kwargs):
+            await asyncio.sleep(0.4)
+            return await connect(*args, **kwargs)
+
+        async def go():
+            started = time.perf_counter()
+            outcome = await self.get(ctx, app.base + "/")
+            return outcome.elapsed_ms, (time.perf_counter() - started) * 1000
+        with mock.patch.object(run_context_destination._CancelSafeBackend, "connect_tcp", slow_connect):
+            elapsed, whole = asyncio.run(go())
+        self.assertLess(elapsed, whole - 380)
+
+    def test_the_answer_may_take_the_delay_longer(self):
+        def handler(*_):
+            time.sleep(0.6)
+            return SAME
+        app, ctx = self.app(handler), self.context()
+        ctx.timeout = 0.2
+        self.assertTrue(asyncio.run(self.get(ctx, app.base + "/", 20.0)).ok)
 
     def test_a_cancel_ends_a_waiting_request(self):
         release = threading.Event()
@@ -434,6 +489,40 @@ class SendTests(Served):
     async def burst(self, url):
         return await self.context().target_transport().execute_burst(
             [TypedRequest("GET", url) for _ in range(3)], capability="race_condition_validator")
+
+    def test_every_burst_counts_as_one_for_its_whole_length(self):
+        """No case can begin between the copies of a race check, however they are sent."""
+        origin, ctx, seen = "http://127.0.0.1:9", self.context(), []
+        url = origin + "/race"
+
+        async def note(*_args, **_kwargs):
+            seen.append(origin_quiet._in_flight[origin])
+        prepared = [SimpleNamespace(prepared=(TypedRequest("POST", url), None))]
+        race = SimpleNamespace(exchange=SimpleNamespace(url=url), n=2, method="POST", headers={}, content="",
+                               unanswered=[], refusals=[])
+        factory = ValidatorFactory(None)
+
+        async def go():
+            with mock.patch.object(transport_burst, "execute_burst", note):
+                await ctx.target_transport().execute_burst([TypedRequest("GET", url)], capability="x")
+            for name in ("_send_raw_h1", "_send_h2_single_packet"):
+                with mock.patch.object(wire_raw, name, note):
+                    await (wire_raw.send_raw_h1(ctx, "GET", url) if "raw" in name else
+                           wire_raw.send_h2_single_packet(ctx, [wire_raw.WireRequest("GET", url)]))
+            leg = factory.build("race_condition", run_context=ctx)
+            with mock.patch.object(leg, "_fire_together", note):
+                await leg._release(prepared, None)
+            leg = factory.build("toctou", run_context=ctx)
+
+            async def no_h2(*_):
+                return None
+            with mock.patch.object(leg, "_fire_h2", no_h2), mock.patch.object(leg, "_race_fire_one", note):
+                await leg._race_burst(race)
+            leg = factory.build("business_flow", run_context=ctx)
+            with mock.patch.object(leg, "_send", note):
+                await leg._race_sends(None, "POST", url, None, 2)
+        asyncio.run(go())
+        self.assertEqual(seen, [1] * 8)
 
     def test_an_origin_in_use_is_not_taken(self):
         async def go():

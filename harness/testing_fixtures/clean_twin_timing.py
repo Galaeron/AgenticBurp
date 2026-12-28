@@ -57,5 +57,7 @@ _safe("time-quote", lambda n, v: 4.05 if "'" in v or "(" in v else 0.05, "a fixe
 _safe("time-filter", lambda n, v: 4.05 if "sleep" in v.lower() else 0.05, "a filter that refuses the word, slowly",
       lambda n, v: Reply("<p>Blocked.</p>", 403) if "sleep" in v.lower() else Reply(_SAVED))
 _safe("time-cache", lambda n, v: 0.05 if n % 2 else 4.05, "every second answer comes from a cache")
-_safe("time-limit", lambda n, v: 0.05, "answers 429 after ten requests",
-      lambda n, v: Reply("", 429) if n >= 10 else Reply(_SAVED))
+# Only requests that ask for a wait: a page that refused everything would make every other
+# check of the run wait out the harness's own back-off, in real seconds.
+_safe("time-limit", lambda n, v: 0.05, "answers such requests with 429 once it has served ten",
+      lambda n, v: Reply("", 429) if n >= 10 and "sleep" in v.lower() else Reply(_SAVED))
