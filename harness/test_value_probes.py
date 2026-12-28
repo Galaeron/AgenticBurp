@@ -515,6 +515,12 @@ class ClosingRepeatsTests(unittest.TestCase):
             return engines.curl([value], lambda u: "")
         self.unconfirmed("argument_option", curl, lambda v: curl(v) + (f" {v}" if v == "--version" else ""))
 
+    def test_an_unsteady_page_gets_no_second_directive(self):
+        for _ in range(5):
+            result, sent = drive("page_directives", changing(engines.includes, lambda v: "", 2))
+            self.assertIn("not every time", result.summary)
+            self.assertFalse([v for v in sent if "timefmt" not in v and v != "ann"])
+
     def test_the_twin_does_it_too_later(self):
         code = evaluated("js", "{}")
         self.unconfirmed("code_eval", code, lambda v: code(v.replace(":", "*")))
