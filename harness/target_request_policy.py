@@ -49,6 +49,19 @@ def _canonical_path(path):
     return None if decoded is None else _normalized(decoded)
 
 
+def _trimmed(path):
+    """`path` with the dots and spaces at the end of each segment removed, as Windows does."""
+    def trim(segment):
+        bare = segment.rstrip(' ')
+        return bare if bare in ('.', '..') else segment.rstrip('. ')
+    return '/'.join(map(trim, path.split('/')))
+
+
+def _folded(path):
+    """`path` for a comparison without regard to capitals (the same steps as in Java)."""
+    return path.upper().lower()
+
+
 def _target_paths(path):
     """Every path a server may resolve this request path to, or None if ambiguous.
 
@@ -58,13 +71,15 @@ def _target_paths(path):
     lets a path-filter probe such as `name.bak%2500.md` be sent without it ever
     reaching an excluded path. Any other control character stays ambiguous.
     Path parameters (`/logout;x=1`) are read two ways as well: some servers drop them
-    from each segment, others take them as part of its name.
+    from each segment, others take them as part of its name. So are dots and spaces at
+    the end of a segment, which Windows servers drop.
     """
     decoded = _decoded_path(path)
     if decoded is None:
         return None
     texts = [decoded] if '\x00' not in decoded else [decoded.split('\x00', 1)[0], decoded.replace('\x00', '')]
     texts += ['/'.join(s.split(';', 1)[0] for s in text.split('/')) for text in texts if ';' in text]
+    texts += [trimmed for trimmed in map(_trimmed, texts) if trimmed not in texts]
     readings = tuple(_normalized(text) for text in texts)
     return None if None in readings else readings
 
@@ -123,9 +138,15 @@ class TargetRequestPolicy:
         if paths is None:
             return 'ambiguous target path'
         if any(prefix == '/' or path == prefix or path.startswith(prefix + '/')
-               for path in paths for prefix in self.excluded_path_prefixes):
+               for path in map(_folded, paths) for prefix in self._compared_prefixes()):
             return 'target endpoint excluded by path policy; no request sent'
         return self.rewrite_denial(url, headers) if headers else ''
+
+    def _compared_prefixes(self) -> set[str]:
+        """The excluded paths in the form request paths are compared in; one that is only
+        dots and spaces does not become "/" by it."""
+        trimmed = (_normalized(_trimmed(p)) or '/' for p in self.excluded_path_prefixes)
+        return {_folded(p) for p in (*self.excluded_path_prefixes, *(t for t in trimmed if t != '/'))}
 
     def rewrite_denial(self, origin: str, headers: Any) -> str:
         """Why a path that a rewrite header names may not be asked of `origin`, or ""."""
@@ -144,9 +165,12 @@ class TargetRequestPolicy:
 
         Bytes a URL cannot carry are percent-encoded first, so none of them is dropped or
         read as something else. Servers read a '#' two ways, as the end of the path or as
-        part of it: both readings must be allowed."""
+        part of it: both readings must be allowed. With no path excluded the target does not
+        matter, however unusual it is: the origin alone is judged."""
         if not self.restricts:
             return ""
+        if not self.excluded_path_prefixes:
+            return self.denial_reason(origin + "/")
         raw = target.encode("latin-1") if isinstance(target, str) else target
         for reading in dict.fromkeys((raw, raw.split(b"#", 1)[0])):
             reason = self.denial_reason(origin + quote(reading, safe=_WIRE_SAFE))

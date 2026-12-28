@@ -124,7 +124,7 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   - an answer still coming in, or a WebSocket through the safety proxy, when the window closes: what was opened in time
     is not cut off;
   - the meaning of a path to the target: an excluded path covers its other encodings, not another route to the same
-    page or another letter case.
+    page.
 - **[by-design] Scope is hostname-only.** The port is not part of the check, so
   anything else on the same host is technically in scope. Documented in
   `config.yaml`.

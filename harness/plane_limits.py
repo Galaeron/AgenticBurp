@@ -15,6 +15,7 @@ then judged at the dispatch alone.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 from typing import Any
 
 from harness import scope_lock
@@ -36,7 +37,9 @@ def refusal(policy: TargetRequestPolicy | None, url: str) -> str:
     """Why a plan aimed at `url` may not run now, or ""."""
     if policy is None:
         return UNREADABLE
-    return policy.denial_reason(url) if policy.restricts else ""
+    scheme, _, rest = url.partition("://")
+    host = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return policy.wire_denial(f"{scheme}://{host}", rest[len(host):].encode("utf-8"))
 
 
 def for_dispatch(policy: TargetRequestPolicy, url: str, *,

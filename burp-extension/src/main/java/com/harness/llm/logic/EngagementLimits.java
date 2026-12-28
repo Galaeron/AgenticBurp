@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -27,7 +28,8 @@ public final class EngagementLimits {
     public static final EngagementLimits NONE = new EngagementLimits(null, null, List.of());
 
     /** Headers that name the path a server answers for (harness/request_meaning.py, REWRITE_HEADERS). */
-    private static final Set<String> REWRITE_HEADERS = Set.of("x-original-url", "x-rewrite-url", "x-override-url");
+    private static final Set<String> REWRITE_HEADERS = Set.of("x-original-url", "x-original-uri", "x-rewrite-url",
+            "x-override-url", "x-forwarded-uri", "x-forwarded-path", "x-http-destinationurl");
 
     private final Long closesAtMillis;
     private final String onlyHost;
@@ -42,7 +44,13 @@ public final class EngagementLimits {
         this.clock = clock;
         this.closesAtMillis = windowSeconds == null ? null : clock.getAsLong() + windowSeconds * 1000;
         this.onlyHost = onlyHost;
-        this.excludedPaths = List.copyOf(excludedPaths);
+        Set<String> compared = new LinkedHashSet<>();
+        for (String path : excludedPaths) {
+            compared.add(folded(path));
+            String trimmed = normalized(trimmed(path));     // only dots and spaces: not "/" by it
+            if (trimmed != null && !trimmed.equals("/")) compared.add(folded(trimmed));
+        }
+        this.excludedPaths = List.copyOf(compared);
     }
 
     /** Why no request may go to `url` now, or null when it may. */
@@ -90,9 +98,14 @@ public final class EngagementLimits {
         // A NUL ends the path for some servers and is dropped by others.
         // Path parameters (/logout;x=1) are dropped by some servers and kept by others.
         String cutAtNul = cut(decoded, '\0'), withoutNul = decoded.replace("\0", "");
-        for (String reading : List.of(cutAtNul, withoutNul, withoutParameters(cutAtNul), withoutParameters(withoutNul))) {
+        Set<String> readings = new LinkedHashSet<>(List.of(cutAtNul, withoutNul,
+                withoutParameters(cutAtNul), withoutParameters(withoutNul)));
+        // So are dots and spaces at the end of a segment (Windows).
+        for (String reading : List.copyOf(readings)) readings.add(trimmed(reading));
+        for (String reading : readings) {
             String plain = normalized(reading);
             if (plain == null) return "the request's path is ambiguous";
+            plain = folded(plain);
             for (String prefix : excludedPaths) {
                 if (prefix.equals("/") || plain.equals(prefix) || plain.startsWith(prefix + "/")) {
                     return "the engagement's limits exclude this path (transport.excluded_path_prefixes)";
@@ -104,6 +117,21 @@ public final class EngagementLimits {
 
     private static String withoutParameters(String path) {
         return path.replaceAll(";[^/]*", "");
+    }
+
+    /** `path` with the dots and spaces at the end of each segment removed. */
+    private static String trimmed(String path) {
+        String[] segments = path.split("/", -1);
+        for (int i = 0; i < segments.length; i++) {
+            String bare = segments[i].replaceAll(" +$", "");
+            segments[i] = bare.equals(".") || bare.equals("..") ? bare : segments[i].replaceAll("[. ]+$", "");
+        }
+        return String.join("/", segments);
+    }
+
+    /** `path` for a comparison without regard to capitals. */
+    private static String folded(String path) {
+        return path.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
     }
 
     private static String hostOf(String authority) {

@@ -8,6 +8,7 @@ its answer. Each refusal has a control that passes; with nothing set nothing is 
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import datetime as dt
 import io
@@ -85,7 +86,7 @@ class OneMeaningTests(unittest.TestCase):
         rng = random.Random(20270115)
         limits = policy("/logout", "/admin/delete")
         pieces = ["/", "//", "/./", "/../", "%2f", "%2F", "%252f", "%2e%2e", "..", "\\", "%5c",
-                  "%00", "%zz", "%", "?", ";", "%3b", ";x=1", "a", "logout", "Logout", "%6cogout", "%256cogout",
+                  "%00", "%zz", "%", "?", ";", "%3b", ";x=1", "a", "logout", "Logout", ".", "%20", "%6cogout", "%256cogout",
                   "admin", "delete", "%64elete", "%c3%a9", "%ff", "-help", "%20", "+"]
         plain = TargetRequestPolicy.from_plain(json.loads(json.dumps(limits.to_plain())))
         agent = ep.AgentPolicy(max_requests=1, policy=plain, origin=ORIGIN)
@@ -105,6 +106,17 @@ class OneMeaningTests(unittest.TestCase):
         for target in (b"/logout\t", b"/log\tout", b"/caf\xe9", b"/a\x7f"):
             with self.subTest(target=target):
                 self.assertTrue(policy("/logout").wire_denial(ORIGIN, target))
+
+    def test_without_an_excluded_path_the_origin_alone_is_judged(self):
+        for target in ("/..\\..\\etc", "/%zz", "/a%0d%0ab", "/f%01"):
+            self.assertEqual(policy(end="2999-01-01").wire_denial(ORIGIN, target), "")
+            self.assertEqual(plane_limits.refusal(policy(end="2999-01-01"), ORIGIN + target), "")
+            for limits in (policy(**CLOSED), policy(excluded_hosts=["shop.test"]), policy("/logout"),
+                           TargetRequestPolicy(captured_only=True)):
+                self.assertTrue(limits.wire_denial(ORIGIN, target))
+                self.assertTrue(plane_limits.refusal(limits, ORIGIN + target))
+        for url in (ORIGIN, ORIGIN + "?a", ORIGIN + "/%4cOGOUT"):
+            self.assertEqual(bool(plane_limits.refusal(policy("/logout"), url)), "OGOUT" in url, url)
 
     def test_an_empty_policy_does_not_judge_a_target_at_all(self):
         for target in (b"/%zz", b"/a\\b", b"/a\x00b", b"*", b"/logout"):
@@ -228,9 +240,25 @@ class RewriteHeaderTests(unittest.TestCase):
         asyncio.run(go({}))
         self.assertIn("/a", origin.paths())
 
+    def test_a_header_a_check_sends_to_name_a_path_is_on_the_list(self):
+        from harness.validators import access_bypass_validator
+        sent = {name.lower() for name in access_bypass_validator._REWRITE_HEADERS}
+        shaped = re.compile(r"x-[a-z-]*(?:ur[li]|path|destination)", re.I)
+        for path in (ROOT / "harness").rglob("*.py"):
+            if path.name != "request_meaning.py" and not path.name.startswith("test_") and "testing_fixtures" not in path.parts:
+                sent |= {node.value.lower() for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                         if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                         and shaped.fullmatch(node.value)}
+        self.assertIn("x-original-url", sent)
+        self.assertLessEqual(sent, request_meaning.REWRITE_HEADERS)
+
+    def test_the_operators_rules_read_the_same_list(self):
+        for name in request_meaning.REWRITE_HEADERS:
+            self.assertEqual(request_meaning.asked_paths(ORIGIN + "/", {name: "/logout"}), ("/", "/logout"))
+
     def test_the_extension_knows_the_same_headers(self):
         java = (ROOT / "burp-extension/src/main/java/com/harness/llm/logic/EngagementLimits.java").read_text("utf-8")
-        named = re.search(r"REWRITE_HEADERS = Set\.of\((.*?)\)", java)[1]
+        named = re.search(r"REWRITE_HEADERS = Set\.of\((.*?)\)", java, re.S)[1]
         self.assertEqual(set(re.findall(r'"([^"]+)"', named)), set(request_meaning.REWRITE_HEADERS))
 
 
@@ -380,6 +408,16 @@ class EgressProxyTests(unittest.IsolatedAsyncioTestCase):
                 _Clocked.at[0] = NOON + dt.timedelta(hours=6)
                 self.assertEqual(await self.ask(), 403)
 
+    async def test_an_unusual_path_matters_only_to_an_excluded_one(self):
+        odd = ("/..\\..\\etc", "/%zz", "/a%0d%0ab", "/f%01")
+        for limits, status in ((policy(end="2999-01-01"), 200), (policy(excluded_hosts=["pay.test"]), 200),
+                               (policy("/logout", end="2999-01-01"), 403)):
+            self.limit(limits)
+            for target in odd:
+                self.assertEqual(await self.ask(target), status, target)
+        self.limit(policy(**CLOSED))
+        self.assertEqual(await self.ask(odd[0]), 403)
+
     async def test_the_window_closing_while_a_request_waits_its_turn(self):
         self.limit(TargetRequestPolicy(terms=_Clocked.from_mapping({"end": "2027-01-15T18:00:00Z"})))
 
@@ -501,6 +539,7 @@ class ShellTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(why, self.audit[-1]["refused"])
         for limits, tool, args in ((TargetRequestPolicy(), "bash", None), (policy("/logout"), "bash", None),
                                    (policy("/logout"), "browser", {"path": "/a"}),
+                                   (policy(end="2999-01-01"), "browser", {"path": "/%zz"}),
                                    (policy(daily_hours=around_now(open_now=True)), "bash", None)):
             result = await self.run_tool(self.shell(limits), tool, args)
             self.assertNotIn("refused", result)

@@ -8,7 +8,7 @@ the egress proxy its shell commands go through:
   the query or in a form, JSON or multipart body). A GET that asks for DELETE is a
   DELETE;
 - the path a server reads (`plain_path`): decoded, without path parameters, dot
-  segments and doubled slashes resolved. X-Original-URL and X-Rewrite-URL name a path
+  segments and doubled slashes resolved. X-Original-URL and its kin (REWRITE_HEADERS) name a path
   too (`asked_paths`).
 
 `Rows` are an operator's path rules as plain data; `strictest` applies them.
@@ -33,7 +33,10 @@ _OVERRIDE_HEADERS = frozenset({
     "http-method-override", "x-original-method", "x-override-method", "x-http-override-method"})
 _OVERRIDE_FIELDS = frozenset({"_method", "_httpmethod", "_http_method", "method_override",
                               "_method_override"})
-REWRITE_HEADERS = frozenset({"x-original-url", "x-rewrite-url", "x-override-url"})
+# Headers that name the path a server answers for. Java's EngagementLimits holds the same.
+REWRITE_HEADERS = frozenset({
+    "x-original-url", "x-original-uri", "x-rewrite-url", "x-override-url", "x-forwarded-uri",
+    "x-forwarded-path", "x-http-destinationurl"})
 _DECODE_ROUNDS = 5
 
 

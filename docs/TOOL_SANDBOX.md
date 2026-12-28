@@ -82,7 +82,7 @@ sends through (the run's remaining sends, at most 50 per command); the sends it 
 are charged to the run's budget. Above all of these stands the engagement's target policy
 (`transport.excluded_path_prefixes`, `captured_only`, `engagement_terms`): the launch hands it to
 the proxy, which judges each request at the moment it leaves with the code of the harness's own
-transport (`TargetRequestPolicy.wire_denial`), the paths that `X-Original-URL` and `X-Rewrite-URL` name
+transport (`TargetRequestPolicy.wire_denial`), the paths that rewrite headers (`X-Original-URL` and its kin) name
 and, with excluded hosts set, the `Host` header included. No rule and no approval lifts it; a proxy that
 cannot read it does not start. Such a refusal has the reason `target_policy: <why>`. The browser never gets writes. Commands run one at a time,
 stop after 60 s, keep 64 KiB per stream and show the model 4000 characters. Each command,
