@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
+import tempfile
 import unittest
 from collections import Counter
 from unittest import mock
@@ -110,7 +112,9 @@ class RouteTests(unittest.TestCase):
         unthrottled(self)
         from harness.testing_fixtures.fake_run import stub_marker_start_check
         stub_marker_start_check(self)
-        self.app = make_app({"server": {"allowed_hosts": ALLOWED}})
+        folder = tempfile.mkdtemp(prefix="session_import_run_")     # a started run writes its manifest
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.app = make_app({"server": {"allowed_hosts": ALLOWED}, "runs": {"output_dir": folder}})
         self.srv = server_of(self.app)
         self.client = auth_client(self.app)
 
