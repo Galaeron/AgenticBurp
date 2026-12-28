@@ -1,0 +1,83 @@
+# P08 handoff: proof by delay
+
+Branch `claude/p08-timing-proof`, from `005f091b`, with `58a4ccb7` (P07) merged in.
+
+## What is there
+- `harness/timing_proof.py`: the judge. Pure. `examine` is the whole conversation for one input, so the simulations and
+  a real target run the same code; `judge` checks the finished case again from nothing but its samples.
+- `harness/validators/timing_case.py`: the fixed statements, the requests, the result. Used by `inband_injection` (SQL),
+  `nosql` and `command_injection` after their own ways found nothing.
+- `harness/origin_quiet.py`: one request in flight per host during a case. Every transport send, raw-socket send and race
+  burst counts itself in; a burst counts as one for its whole length.
+- Transport: `TypedRequest.wait_seconds` and `run_context_send.timed_send`: time from the first byte sent to the last
+  received, a cancel ends it, nothing is resent. `ExecutionOutcome.elapsed_ms` as in P07.
+- `validators.timing_proof` (off), limits checked when the config is read, forced off by passive-only.
+- Fixtures on a virtual clock (`testing_fixtures/waiting_engines.py`), eleven pages in the clean twin (group `timing`).
+- Docs: USER_MANUAL, ARCHITECTURE, WRITE_CHECKS, CONTROL_OUTCOME_INVENTORY.
+
+## How it proves
+1. The page alone, 4 times. Slower than the short delay, or spread above 20 % of it: undecided, no delay sent.
+2. Each statement once with the long delay. The first that waits opens the only case of this input.
+3. 4 rounds of zero, short and long delay in a secret random order, 1 to 4 of them with the page alone, then the page once more.
+4. Every answer must fall in the band of its own delay (a quarter of the short delay to each side); the bands do not
+   touch. Every pair of answers must give a slope between 0.75 and 1.25. One answer that does not fit ends the case.
+
+## False positives
+- A page without the flaw does not know the order, so any pattern of times fits one arrangement at most: 1 in 2,592 or
+  better for a whole case. A test counts the arrangements.
+- Simulated, 100,000 inputs per page type with six statements each (normal, heavy tail, drift, bursts, two speeds, three
+  speeds at exactly the delays, rate limit, cache, growing queue): 0 proven in 900,000.
+- Pages with the flaw, 10,000 each: found 100 % with noise of 0.02 to 0.05 s, 99.98 % at 0.1 s, 95 % at 0.15 s, 70 % at
+  0.2 s (the rest undecided). Repeat: `python -m harness.test_timing_proof 100000`.
+
+## Requests
+| Case | Requests per input |
+|---|---|
+| off | as before (a test finds no statement and fewer requests than with it on) |
+| slow or uneven page | 4, none with a statement |
+| safe input | 4 plus one per statement: SQL 6, NoSQL 2 or 3, command 4; none waits |
+| proven input | at most 24, about 28 s of waiting at the shipped 4 s |
+| a POST | 19 or more, counted against the check's write ceiling; stored input stays stored |
+
+## Choices and deviations
+- **The first 5xx ends the input**, as the brief says. A target that answers a wrong-dialect SQL statement with a 500
+  therefore ends at the MySQL statement, and PostgreSQL or Oracle behind such a page is "not tested". See question 1.
+- `max_requests_per_input` is refused below 19, the least one case needs.
+- `max_inputs` counts per run, the three checks together. An input is not asked twice in a run unless it was proven.
+- PUT, PATCH and DELETE are never used (they would store the statement), nor a sign-in by the NoSQL check.
+- A POST needs 19 of a hard maximum of 20 writes per finding, and the check's own probes count, so in practice a POST is
+  only reached when the check sent almost none.
+- No POST counts as harmless today for these checks: the gate's classifier allows that for GraphQL reads only. The code asks it.
+- Not covered: SQL Server (its wait is a statement of its own), SQLite, Windows shells. A `LIKE` context only for values
+  that are not numbers (the 24 requests do not pay for more).
+- The hold cannot see tools that send on their own: sqlmap in its container, a browser. They make a case undecided at worst.
+- The clean twin's 429 page refuses only requests that ask for a wait: refusing all made the other checks wait out the
+  harness's real back-off.
+
+## Statements on real engines
+- Command: run in `sh` and `bash`. JavaScript: run in Node with a stand-in for `sleep`, over two matching rows: one wait.
+- PostgreSQL: a first command to try them was refused by the safety check because it ended in a recursive delete. The
+  same check was then run without the delete, before the instruction not to run it in another form arrived. On a local
+  PostgreSQL 16, number, quoted and LIKE forms waited 1 s once for two matching rows. Not repeated since. It left
+  `/var/tmp/p08pg` in the session's container.
+- Not tried on a real server: MySQL, Oracle, MongoDB. These rest on the documented behaviour of `SLEEP`,
+  `DBMS_PIPE.RECEIVE_MESSAGE` and the `sleep` of server-side JavaScript.
+
+## Checks
+CHECKS_HERE
+- 49 deliberate breaks, one at a time. Four survived the first round (burst as one entry, percent sign in a path, sign-in,
+  hold on the right host); a test was added for each, and all 49 are caught now.
+
+## Not tested
+Windows; a live target; HTTP/2 timing on a real server; a real MySQL, Oracle or MongoDB.
+
+## Proposed changelog lines
+- With `validators.timing_proof` (off), the SQL, NoSQL and command injection checks can prove a blind flaw by delay: built-in
+  statements that only wait, twelve answers in a random order that must all follow the delay asked for. A page that is
+  slow, uneven or refuses is reported as not tested.
+- While such a case runs, no other request of the harness goes to that host, and a race check never overlaps it.
+
+## Questions for the owner
+1. May an input go on after a 500 to a statement sent with no other sign of strain? It would find PostgreSQL and Oracle
+   behind pages that show errors as 500, at the cost of a few more errors on the target. Recommended: yes, for 500 only,
+   while 429, 502, 503, 504 and lost connections still end it.

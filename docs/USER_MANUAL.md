@@ -333,7 +333,7 @@ and command injection checks ask an input to wait, when nothing else confirmed. 
 built in and only wait. It confirms when twelve answers in a random order follow the delay that was
 asked for (0, half, all of `max_delay_seconds`), and one that does not fit ends it. Know the cost:
 
-- each delay holds one of the target's workers or database connections, about 24 seconds in all for
+- each delay holds one of the target's workers or database connections, about 28 seconds in all for
   a proven input at the shipped 4 seconds, and one short request per statement for a safe one;
 - while an input is tested, no other request of the harness goes to that host. sqlmap and the
   browser send on their own and are not held back: run them apart from it;
