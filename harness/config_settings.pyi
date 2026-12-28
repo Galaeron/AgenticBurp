@@ -709,6 +709,7 @@ class ValidatorsSettings(BaseModel):
     sqlmap: ValidatorsSqlmapSettings
     cross_identity: ValidatorsCrossIdentitySettings
     command_injection: ValidatorsCommandInjectionSettings
+    timing_proof: ValidatorsTimingProofSettings
     query_injection: ValidatorsQueryInjectionSettings
     authz_reads: ValidatorsAuthzReadsSettings
     graphql_authz: ValidatorsGraphqlAuthzSettings
@@ -756,6 +757,13 @@ class ValidatorsSqlmapSettings(BaseModel):
 class ValidatorsSstiSettings(BaseModel):
     enabled: bool
     timeout: int | float
+
+
+class ValidatorsTimingProofSettings(BaseModel):
+    enabled: bool
+    max_delay_seconds: int
+    max_requests_per_input: int
+    max_inputs: int
 
 
 class ValidatorsToctouSettings(BaseModel):
@@ -1170,6 +1178,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['sqlmap']) -
 def validator_section(validators: ValidatorsSettings, name: Literal['cross_identity']) -> ValidatorsCrossIdentitySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['command_injection']) -> ValidatorsCommandInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['timing_proof']) -> ValidatorsTimingProofSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['query_injection']) -> ValidatorsQueryInjectionSettings: ...
 @overload

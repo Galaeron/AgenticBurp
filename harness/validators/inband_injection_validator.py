@@ -35,19 +35,21 @@ import html
 import json
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
+from functools import partial
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import ValidationResult, Validator
 from .injection_targets import (
-    PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, mutate, param_targets, replay_headers,
+    PARTIAL_COVERAGE, QUERY, coverage_note, current_value, guessed_body, mutate, param_targets, replay_headers,
     select_targets, tested_inputs)
-from .nosql_validator import _shape, _with_segment, path_id_segments
+from .nosql_validator import _shape, _with_segment, path_id_segments, path_point
 from .readiness import Refusal
-from .request_inputs import body_value
 from .routing import LabelRule
+from .transport import bind_session
+from .timing_case import OFF, SQL as TIMED_SQL, Point, TimingProof, TimingSettings
 
 SQL, LDAP, XPATH = "sql", "ldap", "xpath"
 _CLASS = {SQL: "sqli", LDAP: "ldap_injection", XPATH: "xpath_injection"}
@@ -152,16 +154,6 @@ def error_probes(language: str, v: str) -> list[tuple[str, tuple[str, ...]]]:
     return [(v + q, (v + q + q, *numeric)) for q in ("'", '"')]
 
 
-def current_value(exchange: HttpExchange, loc: str, param: str) -> str:
-    """The captured value of one input as text ("" when absent or not a scalar)."""
-    if loc == QUERY:
-        pairs = parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True)
-    else:
-        value = body_value(exchange, param)
-        return "" if value is None else str(value)
-    return next((v for k, v in pairs if k == param), "")
-
-
 def _without_echo(body: str, payload: str, value: str) -> str:
     """`body` with every spelling of an echoed payload replaced by the captured value."""
     spellings = {payload, quote(payload), quote(payload, safe=""), quote_plus(payload),
@@ -206,11 +198,12 @@ class InbandInjectionValidator(Validator):
         return None
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
-                 max_sends: int = _MAX_SENDS):
+                 max_sends: int = _MAX_SENDS, timing: TimingSettings = OFF):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
         self.max_sends = max(_SENDS_PER_VERDICT, int(max_sends))
+        self.timing = timing
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         # A label that qualifies the class ("GraphQL SQL Injection") still names it.
@@ -277,9 +270,7 @@ class InbandInjectionValidator(Validator):
                     f"one verdict replays this {method} {_SENDS_PER_VERDICT} times; the per-finding "
                     f"write ceiling allows {left} more ({used}/{ceiling} used; raise "
                     f"validators.mutating_ceiling_by_check.{self.name})" + note)
-
         from harness.run_context import TypedRequest
-        from .transport import bind_session
         session_ref, headers = bind_session(ctx, replay_headers(exchange))
         counts = {"sent": 0}
 
@@ -337,13 +328,24 @@ class InbandInjectionValidator(Validator):
                 return result
             decided += 1 if complete else 0
         if not decided:
-            return self._result("skipped", language, "no input answered every probe of this check" + note)
-        return self._result(
+            unanswered = self._result("skipped", language, "no input answered every probe of this check" + note)
+            return await self._by_delay(finding, exchange, language, points, tested, unanswered)
+        return await self._by_delay(finding, exchange, language, points, tested, self._result(
             "not_confirmed", language,
             f"no {_NAME[language]} syntax error and no boolean differential on {decided} of "
             f"{len(points)} input(s) of {method} {exchange.url} ({counts['sent']} requests)." + note,
             confidence=0.6, tested=tested,
-            control_outcome=coverage or ("" if decided == len(points) else PARTIAL_COVERAGE))
+            control_outcome=coverage or ("" if decided == len(points) else PARTIAL_COVERAGE)))
+
+    async def _by_delay(self, finding, exchange, language, points, tested, result) -> ValidationResult:
+        """No error and no differential, or no answer to some probe: ask a SQL database to wait (validators.timing_proof)."""
+        if not self.timing.enabled or language != SQL:
+            return result
+        inputs = [path_point(exchange, int(param), tested) if loc == _PATH else
+                  Point(f"{loc} parameter {param!r}", value, partial(mutate, exchange, loc, param), tested)
+                  for loc, param, value in points]
+        return await TimingProof(TIMED_SQL, self.name, _CLASS[SQL], self.timing, self.run_context,
+                                 finding, exchange).extend(result, inputs)
 
     async def _syntax_error(self, probe, language, value, baseline):
         """((detail, evidence, attack, controls) | None, every probe answered)."""

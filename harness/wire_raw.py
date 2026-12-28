@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from harness import global_throttle
+from harness import global_throttle, origin_quiet
 from harness.admitted_socket import connect_address
 from harness import masked_values, traffic_marker, withheld_values
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
@@ -451,10 +451,17 @@ async def _read_h1_raw(reader: asyncio.StreamReader, method: str) -> WireRespons
     return WireResponse(status, headers, await reader.read(_BODY_LIMIT))
 
 
-async def send_raw_h1(ctx: "RunContext", method: str, url: str, *,
-                      headers=(), body: bytes = b"", capability: str,
-                      session_ref: str | None = None, case_ref: str = "",
-                      timeout: float = 10.0) -> WireResult:
+async def send_raw_h1(ctx: "RunContext", method: str, url: str, **kwargs: Any) -> WireResult:
+    """One byte-exact HTTP/1.1 request (_send_raw_h1), never while a proof by delay holds
+    the origin (origin_quiet)."""
+    async with origin_quiet.together(ctx, url):
+        return await _send_raw_h1(ctx, method, url, **kwargs)
+
+
+async def _send_raw_h1(ctx: "RunContext", method: str, url: str, *,
+                       headers=(), body: bytes = b"", capability: str,
+                       session_ref: str | None = None, case_ref: str = "",
+                       timeout: float = 10.0) -> WireResult:
     """Write one byte-exact HTTP/1.1 request on a fresh connection, read the first
     response, and close. Counts one request against the budget. The connection is
     never reused, so anything left over on it (a smuggled prefix) reaches only the
@@ -540,10 +547,17 @@ async def _h2_settle(reader, writer, conn, timeout: float) -> bool:
     return False
 
 
-async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], *,
-                                capability: str, session_ref: str | None = None,
-                                case_ref: str = "", timeout: float = 15.0,
-                                hold_ms: float = 50.0) -> WireResult:
+async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], **kwargs: Any) -> WireResult:
+    """One single-packet burst (_send_h2_single_packet), never while a proof by delay holds
+    the origin (origin_quiet)."""
+    async with origin_quiet.together(ctx, requests[0].url if requests else ""):
+        return await _send_h2_single_packet(ctx, requests, **kwargs)
+
+
+async def _send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], *,
+                                 capability: str, session_ref: str | None = None,
+                                 case_ref: str = "", timeout: float = 15.0,
+                                 hold_ms: float = 50.0) -> WireResult:
     """Send `requests` on ONE HTTP/2 connection so that their final frames leave
     in a single write: each request's HEADERS and all of its body but the last
     byte go first, then after `hold_ms` one write carries every request's closing

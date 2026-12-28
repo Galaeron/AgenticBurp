@@ -68,7 +68,7 @@ import secrets
 import string
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from harness import guardrails, run_changes
+from harness import guardrails, origin_quiet, run_changes
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from . import effects as fx
@@ -628,11 +628,12 @@ class BusinessFlowValidator(_MfaDisableMixin, Validator):
                 await release.wait()
                 return await self._send(case, method, url, body)
 
-            tasks = [asyncio.ensure_future(one()) for _ in range(copies)]
-            await asyncio.sleep(0)
-            release.set()
-            return [o if not isinstance(o, BaseException) else None
-                    for o in await asyncio.gather(*tasks, return_exceptions=True)], ""
+            async with origin_quiet.together(self.run_context, url):
+                tasks = [asyncio.ensure_future(one()) for _ in range(copies)]
+                await asyncio.sleep(0)
+                release.set()
+                return [o if not isinstance(o, BaseException) else None
+                        for o in await asyncio.gather(*tasks, return_exceptions=True)], ""
         from harness.run_context import TypedRequest
         burst = await self.run_context.executor().execute_burst(
             [TypedRequest(method, url, headers=dict(case.headers), body=body) for _ in range(copies)],

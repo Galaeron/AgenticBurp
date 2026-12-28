@@ -75,7 +75,7 @@ from .routing import LabelRule
 from .base import IMPACT_CONCURRENT_CLEAN, Validator, ValidationResult
 from . import effects as fx
 from .send_failures import SendFailures, attach_guardrail, burst_guardrail, refusal_guardrail
-from harness import guardrails
+from harness import guardrails, origin_quiet
 from harness.intermediary_block import throttled
 
 if TYPE_CHECKING:
@@ -783,7 +783,9 @@ class RaceConditionValidator(Validator):
         from harness import transport_burst
         mode = transport_burst.mode_for(self.run_context)
         if mode == transport_burst.GATHER:
-            return await self._fire_together(sends, on_error=on_error)
+            url = next((s.prepared[0].url for s in sends if getattr(s, "prepared", None)), "")
+            async with origin_quiet.together(self.run_context, url):
+                return await self._fire_together(sends, on_error=on_error)
         live = [(i, s.prepared) for i, s in enumerate(sends) if s is not None]
         results: list = [None] * len(sends)
         try:

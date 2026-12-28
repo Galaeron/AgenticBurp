@@ -328,6 +328,23 @@ page that merely repeats what it is sent gives none. Queries go as GET; a server
 POST also needs `validators.allow_mutating_replay` and a raised
 `validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
 
+**Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
+and command injection checks ask an input to wait, when nothing else confirmed. The statements are
+built in and only wait. It confirms when twelve answers in a random order follow the delay that was
+asked for (0, half, all of `max_delay_seconds`), and one that does not fit ends it. Know the cost:
+
+- each delay holds one of the target's workers or database connections, about 28 seconds in all for
+  a proven input at the shipped 4 seconds, and one short request per statement for a safe one;
+- while an input is tested, no other request of the harness goes to that host. sqlmap and the
+  browser send on their own and are not held back: run them apart from it;
+- the first 5xx, 429 or lost connection ends the input. Only a quick 500 to the first request of a
+  statement, as a page gives for a database error, moves on to the next one, three times at most.
+  An input that met one and was not proven is "not tested", never "clean". So is a slow or uneven page.
+
+A POST also needs `validators.allow_mutating_replay` and room for 19 requests in the check's
+`mutating_ceiling_by_check`; PUT, PATCH, DELETE and sign-ins are never tested this way. SQL Server,
+SQLite and Windows command shells are not covered.
+
 ### Inputs a page accepts but never shows (off by default)
 
 ```yaml

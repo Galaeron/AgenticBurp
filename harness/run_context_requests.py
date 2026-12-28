@@ -40,6 +40,10 @@ class TypedRequest:
     # Non-empty when this send IS a cleanup step: the change log records it as a
     # restore_send with this reference (the cleanup it belongs to).
     restore_ref: str = ""
+    # Set for a proof by delay (validators/timing_case.py): the seconds the target is asked
+    # to wait, 0 for none. The time is then taken at the socket (run_context_send.timed_send),
+    # the read may last that much longer, a cancel of the run ends it, nothing is resent.
+    wait_seconds: float | None = None
     # Ask the URL's address for the site of this name (virtual_hosts): the Host header sent,
     # checked by run_context_send.host_name_refusal. No session, no redirect is followed.
     # `random_name` marks the random name such an answer is compared with.

@@ -23,11 +23,13 @@ facade; it takes the transport and reads its run (`transport.ctx`).
 """
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, run_context_cookies,
-                     scope_lock, security, traffic_marker, transport_politeness, withheld_values)
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
+                     run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of
 from harness.run_context_scope import ScopePolicy
@@ -364,11 +366,49 @@ def client_for(transport, call: SendCall, hop: SendHop):
                                destination=hop.url, address_pins=ctx.address_pins)
 
 
+# The clock a timed send is measured with (a test patches it).
+_send_clock = time.perf_counter
+_CANCEL_POLL_S = 0.05
+
+
+async def timed_send(transport, client, hop: SendHop, wait_seconds: float):
+    """(response, milliseconds) of one send of a proof by delay. The time runs from the
+    first byte of the request to the last of the answer, as the HTTP layer reports them:
+    waiting for a connection, a TLS handshake and the harness's own queues are outside it.
+    A cancel of the run ends it at once (origin_quiet.RunCancelled)."""
+    marks: dict[str, float] = {}
+
+    async def trace(event: str, info) -> None:
+        if event.endswith("send_request_headers.started"):
+            marks["sent"] = _send_clock()
+            marks.pop("answered", None)
+        elif event.endswith("receive_response_body.complete"):
+            marks["answered"] = _send_clock()
+    started = _send_clock()
+    task = asyncio.ensure_future(client.request(
+        hop.method, hop.url, headers=hop.send_headers or None,
+        content=hop.body if isinstance(hop.body, str) else None,
+        timeout=float(transport.ctx.timeout) + wait_seconds, extensions={"trace": trace}))
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=_CANCEL_POLL_S)
+            if transport.ctx.cancel.cancelled and not task.done():
+                raise origin_quiet.RunCancelled("the run was cancelled while the target held the answer", sent=True)
+        response = task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    return response, (marks.get("answered", _send_clock()) - marks.get("sent", started)) * 1000.0
+
+
 def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     """The outcome of a hop whose send raised (DestinationBlocked: nothing was sent)."""
     if isinstance(exc, DestinationBlocked):
         return call.refuse(transport, "blocked", url, "destination_blocked", str(exc),
                            guardrail=_guardrails.make("destination_blocked", reason=str(exc)))
+    if isinstance(exc, origin_quiet.RunCancelled) and not exc.sent:
+        return call.refuse(transport, "cancelled", url, "cancelled", str(exc))
     # transport error -> honest error artifact, never a crash
     return call.refuse(transport, "error", url, f"error:{type(exc).__name__}", str(exc))
 
