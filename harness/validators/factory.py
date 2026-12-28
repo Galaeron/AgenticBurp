@@ -61,6 +61,13 @@ def _browser(s: Any, f: "ValidatorFactory") -> dict:
             "proof_controls": f.validators.structured_proof_controls}
 
 
+def _timing(f: "ValidatorFactory") -> Any:
+    """validators.timing_proof (off by default): sql, nosql and command injection may prove
+    by delay when nothing else did (timing_case.py)."""
+    from .timing_case import TimingSettings
+    return TimingSettings.of(f.section("timing_proof"))
+
+
 def _parity(f: "ValidatorFactory") -> bool:
     """validators.encoding_parity.enabled (off by default): sequence, write_integrity and
     client_trust retry a refused write in another body encoding (encoding_parity.py)."""
@@ -129,7 +136,8 @@ SPECS: dict[str, _Spec] = {
     "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _scoped(10.0)),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
     "xxe": (".xxe_validator:XxeValidator", _oob),
-    "command_injection": (".command_injection_validator:CommandInjectionValidator", _oob),
+    "command_injection": (".command_injection_validator:CommandInjectionValidator",
+                          lambda s, f: {**_oob(s, f), "timing": _timing(f)}),
     "ssti": (".ssti_validator:SstiValidator", _scoped(10.0)),
     "idor_read": (".idor_read_validator:IdorReadValidator", _scoped(10.0)),
     # Header identity trust, hidden owner filters and expansion parameters on a run
@@ -167,7 +175,7 @@ SPECS: dict[str, _Spec] = {
         "restore_routes": f.validators.write_integrity.restore_routes or ()}),
     "csrf": (".csrf_validator:CsrfValidator", lambda s, f: {
         **_scoped(10.0)(s, f), "other_session_token": setting(s, "other_session_token", False) is True}),
-    "nosql": (".nosql_validator:NosqlValidator", _scoped(10.0)),
+    "nosql": (".nosql_validator:NosqlValidator", lambda s, f: {**_scoped(10.0)(s, f), "timing": _timing(f)}),
     # Query-language injection: a balanced true/false matrix judged on record
     # identities. Default off.
     "query_injection": (".query_injection_validator:QueryInjectionValidator", lambda s, f: {
@@ -177,7 +185,7 @@ SPECS: dict[str, _Spec] = {
     # In-band SQL / LDAP / XPath differentials over the run transport (no sqlmap).
     "inband_injection": (".inband_injection_validator:InbandInjectionValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "max_sends": int(setting(s, "max_sends", 140))}),
+        "max_sends": int(setting(s, "max_sends", 140)), "timing": _timing(f)}),
     # A denied GET through another path spelling, a rewrite header or a claimed
     # loopback address.
     "access_bypass": (".access_bypass_validator:AccessBypassValidator", lambda s, f: {

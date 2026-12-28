@@ -41,7 +41,7 @@ ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_ro
                        "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
                        "server_routes_investigate", "server_routes_data", "server_routes_ui",
-                       "server_routes_unsafe_agent")
+                       "server_routes_unsafe_agent", "server_routes_import")
 
 
 def router_modules() -> tuple:
@@ -61,7 +61,7 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            # The web UI's static page (server_routes_ui.UI_FILES): no data in it;
                            # every /ui/api read and every write still needs the token.
                            "/ui", "/ui/app.css", "/ui/app.js", "/ui/refresh.js", "/ui/runs.js",
-                           "/ui/run_reports.js", "/ui/start.js",
+                           "/ui/run_reports.js", "/ui/start_import.js", "/ui/start.js",
                            "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_limits.js",
                            "/ui/unsafe_agent.js", "/ui/boot.js"})
 
@@ -73,6 +73,7 @@ _PLANE_REFUSALS = {
     "unknown_plan": (404, "unknown test plan"),
     "not_dispatched": (409, "the plan was not dispatched to the Burp plane"),
     "dispatch_nonce_mismatch": (409, "the dispatch nonce is not the plan's current one"),
+    "target_policy": (409, "the engagement's limits do not allow the plan's request"),
     "duplicate_submission": (409, "this dispatch already has a result"),
     "plan_terminal": (409, "the plan already holds a verdict"),
     "dispatch_nonce_required": (422, "the result carries no dispatch nonce"),
@@ -304,10 +305,10 @@ class HarnessServer:
             self._health_probe_cache.pop("probe", None)
         return probe, 0.0
 
-    def _plane_refusal(self, reason: str) -> HTTPException:
+    def _plane_refusal(self, reason: str, why: str = "") -> HTTPException:
         # A code without an entry is a refusal all the same: 409, never a 404.
         status, message = self._PLANE_REFUSALS.get(reason, (409, "refused"))
-        return HTTPException(status_code=status, detail={"reason": reason, "message": message})
+        return HTTPException(status_code=status, detail={"reason": reason, "message": why or message})
 
     @staticmethod
     def _cloud_run_refused(e) -> HTTPException:

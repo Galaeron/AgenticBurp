@@ -8,6 +8,9 @@ or send:
   - the run's target is the acknowledged one: its host equals the host of
     `engagement_terms.target`;
   - the target is an absolute http(s) URL with a host;
+  - the engagement's limits let the harness send to it: not captured-only operation or the
+    passive-only profile, not an excluded host, not `max_phase: recon`, and (when the run
+    starts or resumes) not outside the daily hours;
   - the model is a local one, or a cloud model while `ollama.allow_cloud_models`
     is true (the same switch safe mode honours; its prompts are then redacted
     on the send path, see cloud_redaction).
@@ -130,14 +133,38 @@ def start_refusal(settings: Any, target_url: str, *,
     if not acknowledged or target.host != acknowledged:
         return (f"refused: target host {target.host!r} is not the acknowledged target "
                 f"{terms.target!r} (engagement_terms.target)")
-    return ""
+    return _limit_refusal(settings, target)
+
+
+def _limit_refusal(settings: Any, target: PinnedTarget) -> str:
+    """Why the engagement's limits let nothing be sent to `target` at any time, or ""."""
+    from harness import config_model
+    from harness.target_request_policy import TargetRequestPolicy
+    try:
+        policy = TargetRequestPolicy.from_config(settings)
+    except ValueError as e:
+        return f"refused: the target policy cannot be read: {e}"
+    if policy.captured_only:
+        named = ("transport.captured_only is true"
+                 if config_model.section_of(settings, "transport").captured_only
+                 else "operating_profile is passive-only")
+        return f"refused: {named}: no request may be sent to the target"
+    reason = policy.terms.target_denial(target.origin) if policy.terms is not None else ""
+    return f"refused: {reason}" if reason else ""
+
+
+def _hours_refusal(settings: Any, now: _dt.datetime | None) -> str:
+    """Why no run may start at `now`: outside the window or the daily hours. Not part of
+    `start_refusal`, which the server asks again whenever a live run is looked at."""
+    reason = EngagementTerms.from_config(settings).window_denial(now)
+    return f"refused: {reason}" if reason else ""
 
 
 def admit(settings: Any, target_url: str, model_name: str, *,
           now: _dt.datetime | None = None) -> PinnedTarget:
     """The pinned target, or UnsafeAgentRefused naming why the agent may not start."""
-    reason = start_refusal(settings, target_url, now=now) or model_refusal(
-        model_name, cloud_allowed(settings))
+    reason = start_refusal(settings, target_url, now=now) or _hours_refusal(
+        settings, now) or model_refusal(model_name, cloud_allowed(settings))
     if reason:
         raise UnsafeAgentRefused(reason)
     return PinnedTarget.from_url(target_url)

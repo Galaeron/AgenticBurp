@@ -11,6 +11,37 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Excluded paths and the time window hold for every sender
+
+- `transport.excluded_path_prefixes`, `transport.captured_only`, the time window, excluded hosts and the phase now also bind
+  the unsafe agent's shell and browser, the test plans Burp sends, the safety proxy, and sqlmap and ffuf outside a run.
+- An excluded path holds for its other spellings too: capitals, dots or spaces at the end, `;x=1`, double encoding, and seven
+  headers that name another path (`X-Original-URL` and its kin). `/Logout` was allowed with `/logout` excluded; it no longer is.
+- **After upgrading:** rebuild and prove the proxy image (`python tools/egress_proxy_live_proof.py --build`), because the unsafe
+  agent's shell refuses to run until that passes; build and load the new Burp extension. An older one is checked only when a plan
+  is handed out.
+
+### Start a run from a recorded session
+
+- A run can start from a HAR file, a Postman collection v2 or a Burp XML export: "From a recorded session" on the New run
+  page, or `python -m harness.session_import`. A preview says what is taken, what is left out and why, and which logins
+  were found; no credential is shown. Importing sends nothing and never widens the scope.
+- The Burp XML reader accepts the DTD Burp writes and refuses every other.
+- A recorded request without an answer no longer replaces what the same user was answered elsewhere.
+
+### Proof that does not rest on luck
+
+- With `validators.timing_proof` (off), SQL, NoSQL and command injection that shows nothing in its answers is tried by
+  delay: the target must calculate and wait 0, 2 and 4 s in a secret random order, and all twelve or more answers must fit. Slow or
+  uneven pages end as undecided, before any delay is sent. The harness sends nothing else to that host meanwhile,
+  except sqlmap and a browser.
+- **NoSQL, SQL, LDAP and XPath injection could be confirmed on a page that answers at random**, in about 1 of 20 tests of
+  such a page. Their proofs now repeat in a random order: 16 more requests, only where something is about to be confirmed.
+  Findings confirmed earlier on a page that changes by itself are worth a retest.
+- On a write one verdict now takes up to 10 sends for NoSQL (was 6) and 12 for SQL, LDAP and XPath (was 8). A lower
+  `validators.mutating_ceiling_by_check` skips the input and says so.
+- Hidden inputs: names of one letter are compared with four different random names.
+
 ### Inputs no page shows
 
 - With `engagement.hidden_inputs` (off), a run looks for parameters no page shows, learns the JSON body of write routes

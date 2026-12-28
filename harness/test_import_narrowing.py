@@ -4,6 +4,7 @@ One test class per import path. Each has a widening case (refused, or ignored
 with a named reason) and a narrowing control (the import still works):
 
   Burp site-map export      burp_sitemap.load_exchanges
+  recorded session          session_import (HAR, Postman, Burp XML)
   OpenAPI / Swagger spec    api_surface_data._spec_base_path / _paths_from_spec,
                             openapi_ingest.operations_from_spec
   operating profile         config_schema.resolve_operating_profile
@@ -15,8 +16,6 @@ with a named reason) and a narrowing control (the import still works):
                             investigate route's opt-in (_apply_saved_declarations)
   agent plugins             agents.plugin entry points, agent_manager (a plugin
                             cannot take a built-in agent's name)
-
-There is no HAR importer in the tree; a new one belongs in this module.
 """
 from __future__ import annotations
 
@@ -30,7 +29,8 @@ from unittest import mock
 from urllib.parse import urlsplit
 
 from harness import (api_surface_data, burp_sitemap, config_model, config_schema,
-                     objective_profiles, openapi_ingest, ownership_declarations, store)
+                     objective_profiles, openapi_ingest, ownership_declarations, session_import, store)
+from harness.testing_fixtures import session_recordings
 from harness.testing_fixtures.fake_store import temp_store
 
 TARGET = "http://target.test:8080"
@@ -57,6 +57,22 @@ def _sitemap_item(host: str, path: str) -> str:
 
 def _sitemap(*items: str) -> str:
     return '<?xml version="1.0"?>\n<items burpVersion="2023">\n' + "\n".join(items) + "\n</items>"
+
+
+class RecordedSessionImportTests(unittest.TestCase):
+    def _import(self, *urls):
+        rows = [session_recordings.row(url, answer_headers=[("Location", "http://evil.example/")]) for url in urls]
+        return session_import.import_recordings([session_recordings.har(rows)], target=TARGET, allowed_hosts=["target.test"])
+
+    def test_a_host_or_origin_the_scope_does_not_cover_is_dropped_and_named(self):
+        out = self._import(TARGET + "/a", "http://evil.example/b", "http://target.test:9999/c")
+        self.assertEqual([c.exchange.url for c in out.captures], [TARGET + "/a"])
+        self.assertEqual((dict(out.hosts), dict(out.origins)), ({"evil.example": 1}, {"http://target.test:9999": 1}))
+        run = session_import.run_inputs(out, session_import.select(out))
+        self.assertEqual(set(run), {"base_url", "roles", "seed_exchanges"})     # nothing that sets scope or limits
+
+    def test_control_an_in_scope_import_keeps_every_request(self):
+        self.assertEqual(len(self._import(TARGET + "/a", TARGET + "/b").captures), 2)
 
 
 class BurpSitemapImportTests(unittest.TestCase):

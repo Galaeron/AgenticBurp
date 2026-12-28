@@ -35,7 +35,9 @@ written was not observed in this session.
 The proxy reads the same policy as the harness: `config.yaml` with
 `config.local.yaml` merged over it. At startup it logs the files it read
 and the effective `validators.active_enabled`, `allow_mutating_replay` and
-`server.allowed_hosts`. An overlay that is not valid YAML, not a mapping,
+`server.allowed_hosts`. The rules of engagement (excluded paths and hosts, window, `max_phase`,
+`captured_only`) come from the same files and hold for every request; a tunnel whose content is not
+HTTP is ended while one is set. An overlay that is not valid YAML, not a mapping,
 or has a repeated, misspelt or wrong-typed key stops it from starting.
 
 If `running()` logs `refusing to start` and raises `ProxyConfigurationError`,

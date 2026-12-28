@@ -19,6 +19,7 @@ from __future__ import annotations
 import secrets
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -31,8 +32,9 @@ from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from . import effects as fx
-from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
+from .injection_targets import (current_value, param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
+from .timing_case import COMMAND, OFF, Point, TimingProof, TimingSettings
 
 # Shell metacharacters that break out of the surrounding command, tried in order.
 # `{u}` is the collaborator URL. Covers POSIX (`;`, `|`, `$()`, backticks,
@@ -133,12 +135,14 @@ class CommandInjectionValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 collaborator=None, run_context=None, oob_callbacks_enabled: bool = True):
+                 collaborator=None, run_context=None, oob_callbacks_enabled: bool = True,
+                 timing: TimingSettings = OFF):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self._collab = collaborator
         self.oob_callbacks_enabled = bool(oob_callbacks_enabled)
         self.run_context = run_context
+        self.timing = timing
 
     def collab(self):
         return _collab.resolve(self._collab)
@@ -167,7 +171,20 @@ class CommandInjectionValidator(Validator):
         inband = await self._cmdi_step_inband(run)
         if inband is not None:
             return inband
-        return await self._cmdi_step_out_of_band(run, collab)
+        result = await self._cmdi_step_out_of_band(run, collab)
+        if not self.timing.enabled or result.status not in ("not_confirmed", "inconclusive"):
+            return result
+        return await self._cmdi_step_delay(run, result)
+
+    async def _cmdi_step_delay(self, run: _CmdiRun, result: ValidationResult) -> ValidationResult:
+        """Nothing printed a marker and nothing called back: ask the shell to wait
+        (validators.timing_proof)."""
+        points = [Point(f"{loc} parameter {param!r}", current_value(run.exchange, loc, param),
+                        partial(mutate, run.exchange, loc, param), tested_inputs(run.finding, run.targets))
+                  for loc, param in run.targets]
+        proof = TimingProof(COMMAND, self.name, "command_injection", self.timing, self.run_context,
+                            run.finding, run.exchange)
+        return await proof.extend(result, points, {"code_execution": True})
 
     async def _cmdi_send(self, run: _CmdiRun, url: str, body: str, label: str) -> tuple[str, str]:
         """("ok", text) when answered. Otherwise the send is recorded in

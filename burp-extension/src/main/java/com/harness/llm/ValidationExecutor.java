@@ -227,7 +227,7 @@ public final class ValidationExecutor {
     /**
      * The one way an executor sends. The request must be in Burp's target scope at this
      * moment, whichever exchange it was built from (an arm may replay one the operator picked
-     * from the pool); then the plan's dispatch policy decides (mutating methods need
+     * from the pool) and inside the engagement's limits; then the plan's dispatch policy decides (mutating methods need
      * active_enabled and allow_mutating_replay; every send counts against the request
      * budget). A redirect is returned, never followed, so no cookie leaves for another host.
      */
@@ -238,6 +238,9 @@ public final class ValidationExecutor {
             throw new PlaneRefusedException(dispatch.policy.stop(OUT_OF_SCOPE + netloc(request.url())
                     + " is not in Burp's target scope; the request to it was not sent."));
         }
+        String limited = dispatch.limits.refusal(request.url());
+        for (HttpHeader h : request.headers()) if (limited == null) limited = dispatch.limits.headerRefusal(h.name(), h.value());
+        if (limited != null) throw new PlaneRefusedException(dispatch.policy.stop(limited));
         String refusal = dispatch.policy.authorize(request.method());
         if (refusal != null) throw new PlaneRefusedException(refusal);
         return api.http().sendRequest(withMarker(dispatch, request));

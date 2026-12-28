@@ -128,17 +128,40 @@ class MessageTests(BrowserCase):
         self.assertLessEqual(self.loads(), bm.LOADS_PER_PART)
 
     def test_handlers_that_take_any_origin(self):
-        for name in ("no_check", "onmessage", "json_typed", "switch_eval", "goes_there"):
+        for name in ("no_check", "onmessage", "json_typed", "switch_eval", "goes_there", "bound_method"):
             with self.subTest(page=name):
                 self.assert_ran(self.judge(bp.MESSAGE_FLAWS[name], "web_messaging"))
 
     def test_an_origin_check_by_contains_or_ends_with_is_a_flaw(self):
         self.assert_ran(self.judge(bp.MESSAGE_FLAWS["contains"], "postMessage"))
-        for name in ("contains", "ends_with"):
+        ends, starts = r"agb[0-9a-f]+localhost:\d+", r"localhost\.agb[0-9a-f]+\.example:\d+"
+        for name, sender in (("contains", ends), ("ends_with", ends), ("pattern_from_start", starts),
+                             ("index_zero", starts), ("either", starts)):
             with self.subTest(page=name, host="localhost"):
                 result = self.judge(bp.MESSAGE_FLAWS[name], "postMessage", host="localhost")
                 self.assert_ran(result)
-                self.assertRegex(result.evidence, r"accepts http://agb[0-9a-f]+localhost:\d+, a name")
+                self.assertRegex(result.evidence, rf"accepts http://{sender}, a name")
+
+    def test_a_handler_that_cannot_be_read_is_no_verdict(self):
+        for name, page in bp.MESSAGE_UNREAD.items():
+            with self.subTest(page=name):
+                result = self.judge(page, "web_messaging")
+                self.assertEqual(result.status, "inconclusive", result.summary)
+                self.assertRegex(result.summary, "cannot be read|was not found")
+
+    def test_the_page_sees_the_functions_it_always_saw(self):
+        page = bp._handler(
+            "const seen = f => [f.name, f.length, /\\[native code\\]/.test(Function.prototype.toString.call(f))].join();\n"
+            "console.log([Function.prototype.bind, addEventListener, fetch].map(seen).join(' '));\n"
+            "console.log((function (a, b) { return this.x + a + b; }).bind({x: 1}, 2)(3));\n"
+            "console.log(String(Object.keys(Function.prototype)));")
+
+        async def go():
+            with Target({"/page": page}) as target:
+                url = f"http://127.0.0.1:{target.port}/page"
+                async with PlaywrightDriver(launch_timeout_ms=60_000).page_probe(url, page_seconds=60, wait_ms=100) as p:
+                    return (await (await p.context(None)).load(url)).console
+        self.assertEqual(asyncio.run(go()), ["bind,1,true addEventListener,2,true fetch,1,true", "6", ""])
 
     def test_look_alikes_stay_unconfirmed(self):
         for name, page in bp.MESSAGE_SAFE.items():
@@ -192,6 +215,7 @@ class MessageTests(BrowserCase):
         self.assertEqual((result.status, result.severity, result.severity_cap), ("confirmed", "low", "low"),
                          (result.summary, result.evidence))
         self.assertIn("user.email, user.plan", result.evidence)
+        self.assertEqual(self.loads(), 2 + 2 * bm.ANSWER_REPEATS)
         for value in ("alice@shop.example", "gold-7731"):
             self.assertNotIn(value, json.dumps([result.summary, result.evidence, result.raw_output]))
 

@@ -33,6 +33,17 @@ MESSAGE_FLAWS = {
     "switch_eval": _handler(
         "addEventListener('message', ({data}) => {\n  const {kind, code} = data;\n"
         "  switch (kind) { case 'ping': break; case 'run': eval(code); break; }\n});"),
+    "pattern_from_start": _handler("addEventListener('message', e => {\n"
+                                   f"  if (!/^http:\\/\\/localhost/.test(e.origin)) return;\n  {_WRITES}\n}});"),
+    "index_zero": _handler("addEventListener('message', e => {\n"
+                           "  if (e.origin.indexOf(location.protocol + '//' + location.hostname) === 0) {\n"
+                           f"    {_WRITES}\n  }}\n}});"),
+    # Reads like a check of the end; only the other name passes.
+    "either": _handler("const mine = 'http:' + '/' + '/' + location.hostname;\n"
+                       "addEventListener('message', e => {\n"
+                       f"  if (e.origin.slice(0, mine.length) !== mine) return;\n  {_WRITES}\n}});"),
+    "bound_method": _handler("class Widget {\n  constructor() { addEventListener('message', this.on.bind(this)); }\n"
+                             "  on(e) { out.innerHTML = e.data.html; }\n}\nnew Widget();"),
     "goes_there": _handler("addEventListener('message', e => { if (e.data.url) location.href = e.data.url; });"),
 }
 
@@ -60,6 +71,15 @@ MESSAGE_SAFE = {
     "busy": _handler(
         "addEventListener('message', e => { out.textContent = 'got ' + e.data.html; console.log(e.data); });\n"
         "setInterval(() => { console.log(String(Math.floor(Math.random() * 1e12))); }, 40);"),
+}
+
+# Nothing ran, and the handler gives nothing to build a message from: no verdict.
+MESSAGE_UNREAD = {
+    "bound_with_more": _handler("function on(kind, e) { if (e.data.t === 'x7') out.textContent = e.data.v; }\n"
+                                "addEventListener('message', on.bind(null, 'chat'));"),
+    "handed_on": _handler("const parts = [e => { if (e.data.t === 'x7') out.textContent = e.data.v; }];\n"
+                          "const run = parts[0]; const table = {go: run};\n"
+                          "addEventListener('message', e => table.go(e));"),
 }
 
 ANSWERS = _handler(  # the user's data, to whoever asks

@@ -46,6 +46,7 @@
     const owners = h("textarea", { placeholder: '[{"path": "/api/orders/{id}", "owner": "alice"}]' });
     const useSaved = h("input", { type: "checkbox" });
     const seeds = h("textarea", { placeholder: "[]" });
+    const recorded = UI.recordedSession(() => (baseUrl.value = toUrl(baseUrl.value)), originOf);
     const resumeSel = h("select");
     const profiles = (ov.operating_profiles || {}).profiles || {};
     const serverProfile = (ov.operating_profiles || {}).server_profile || "none";
@@ -123,6 +124,7 @@
           use_saved_declarations: useSaved.checked,
           seed_exchanges: parseJson(seeds, "Seed exchanges", []),
         };
+        recorded.addTo(body);
       } catch (e) { setStatus(e.message, true); return; }
       if (maxEndpoints.value !== "") body.discovery_max_endpoints = Number(maxEndpoints.value);
       if (resumeSel.value) body.resume_job_id = resumeSel.value;
@@ -132,6 +134,7 @@
       if (unsafe.isOn()) body.unsafe_mode = true;
       try {
         const job = await act("Starting " + (body.unsafe_mode ? "an UNSAFE MODE run" : "run") + " on " + host, () => api("POST", path, body));
+        recorded.done();
         S.runId = job.job_id; S.runTab = "summary";
         show("runs");
       } catch (e) { result.replaceChildren(h("div", { class: "alert bad", text: refusal(e) })); }
@@ -161,6 +164,7 @@
         h("label", { class: "inline" }, useSaved, "Use the declarations saved for this target (PUT /engagement/{host}/declarations)")),
       h("div", { class: "card" }, h("h3", { text: "Resume and seeds" }),
         field("Resume a terminal run", resumeSel, "Continues its coverage when the source and configuration are unchanged."),
+        recorded.el,
         field("Seed exchanges (JSON list of captured exchanges)", seeds)),
       h("div", { class: "card" }, h("button", { class: "btn primary", type: "button", text: "Start run", onclick: submit }), result));
   };

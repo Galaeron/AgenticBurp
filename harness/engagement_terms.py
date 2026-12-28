@@ -256,6 +256,22 @@ class EngagementTerms:
                         f"({first // 60:02d}:{first % 60:02d}-{last // 60:02d}:{last % 60:02d})")
         return ""
 
+    def seconds_left(self, now: _dt.datetime | None = None) -> int | None:
+        """Whole seconds until the window or the day's hours close; None when neither is
+        set, 0 when they are closed at `now`."""
+        if not (self.end or self.daily_hours):
+            return None
+        now = now or _dt.datetime.now(_dt.timezone.utc)
+        if self.window_denial(now):
+            return 0
+        closes = [self.end] if self.end else []
+        if self.daily_hours:
+            local = now.astimezone(self.timezone)
+            close = (local.replace(hour=0, minute=0, second=0, microsecond=0)
+                     + _dt.timedelta(minutes=self.daily_hours[1]))
+            closes.append(close if close > local else close + _dt.timedelta(days=1))
+        return int((min(closes) - now).total_seconds())
+
     def host_denial(self, url: str) -> str:
         if self.excluded_hosts and scope_lock.scope_matches(url, self.excluded_hosts,
                                                             extended=True):
@@ -268,13 +284,18 @@ class EngagementTerms:
                     f"{self.max_phase!r}")
         return ""
 
+    def target_denial(self, url: str) -> str:
+        """Why no request may be sent to `url` at any time, or "". Not logged."""
+        reason = self.host_denial(url)
+        if not reason and self._phase_denial("scanning"):
+            reason = "engagement max_phase 'recon' allows no target sends"
+        return reason
+
     def send_denial(self, url: str, *, now: _dt.datetime | None = None) -> str:
         """Why no request may be sent to `url` now, or "". Logged when refused."""
         if not self.active:
             return ""
-        reason = self.window_denial(now) or self.host_denial(url)
-        if not reason and self._phase_denial("scanning"):
-            reason = "engagement max_phase 'recon' allows no target sends"
+        reason = self.window_denial(now) or self.target_denial(url)
         if reason:
             refusals.record("send", url, reason)
             return "Refused by engagement terms: " + reason
@@ -307,6 +328,19 @@ class EngagementTerms:
             refusals.record("tool", category or "<uncategorised>", reason)
             return "Refused by engagement terms: " + reason
         return ""
+
+    def to_mapping(self) -> dict:
+        """The constraints as a mapping `from_mapping` reads back (JSON types; who agreed
+        to them is left out). Host names are written as they are contacted, so the reader
+        needs no name encoder."""
+        shown = self.describe()
+        zone = str(self.timezone)
+        return {"start": shown["start"], "end": shown["end"],
+                "daily_hours": shown["daily_hours"],
+                "timezone": zone if zone == "UTC" else zone.removeprefix("UTC"),
+                "excluded_hosts": [scope_lock.ascii_entry(e) for e in self.excluded_hosts],
+                "forbidden_tool_categories": shown["forbidden_tool_categories"],
+                "max_phase": shown["max_phase"]}
 
     def describe(self) -> dict:
         """Plain data for run manifests and the operator view."""

@@ -58,6 +58,8 @@ These are absence-of-signal negatives:
 - `inband_injection`, `graphql`, `access_bypass`: every negative (no differential, no schema, no spelling served)
   (`graphql`: `inconclusive` when the introspection answer was denied, throttled or asked for a login; with `suggestions` on also when a query was held back, and `partial_coverage` when the run refused the POST)
 - `nosql`: the operator differential, which keeps its coverage marker, and an operator login that is not admin
+  With `validators.timing_proof` on, an input of `inband_injection`, `nosql` or `command_injection` that a proof
+  by delay left undecided makes the negative `partial_coverage` (not tested).
 - `file_upload`: rejected (4xx), not retrievable, or marker absent
 - `auth_sequence`:
   - fixation N/A, either with no cookie or with a minted token
@@ -86,7 +88,8 @@ or no-leg classes) or return a passive "held" audit:
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
-  builds, as the plain value did; `not_run` when no page was opened; `""` otherwise)
+  builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
+  `inconclusive` when a message handler could not be read and nothing ran)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

@@ -21,7 +21,7 @@ Through the real tool_runner.run path with security.tool_egress_proxy on:
      same launch the agent uses (unsafe_agent.shell.launch_in_sandbox) with a cap
      of 3 requests: an in-scope GET carrying a forged marker passes and reaches
      the server with the run's marker instead, a POST is refused (no operator
-     approval), a CONNECT tunnel is refused, an out-of-scope name is refused, and
+     approval), an excluded path in another spelling is refused, a CONNECT tunnel is refused, an out-of-scope name is refused, and
      the fourth GET is refused (send budget); the server never sees the POST.
 Exit 0 only when every expectation holds; the report is printed as JSON. Every run
 writes the proof record (tool_runner_sandbox.PROOF_RECORD, in your home folder):
@@ -42,6 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from harness import tool_runner, tool_runner_sandbox, tool_runner_tags  # noqa: E402
+from harness.target_request_policy import TargetRequestPolicy  # noqa: E402
 from harness.unsafe_agent import shell  # noqa: E402
 
 ALIAS = tool_runner._HOST_ALIAS
@@ -105,7 +106,7 @@ def tunnel():
     except Exception as e:
         return type(e).__name__
 out = {"get": send(url + "/agent-get"), "post": send(url + "/agent-post", "POST", b"a=1"),
-       "connect": tunnel(), "out_of_scope": send("http://decoy.invalid/"),
+       "excluded": send(url + "/x/..//%61gent-excluded/a"), "connect": tunnel(), "out_of_scope": send("http://decoy.invalid/"),
        "get2": send(url + "/agent-get"), "get3": send(url + "/agent-get"),
        "get4_over_budget": send(url + "/agent-get")}
 print(json.dumps(out))
@@ -270,6 +271,8 @@ def _agent_stage(port: int) -> dict:
             ["-c", _AGENT_PROBE, f"http://{ALIAS}:{port}"], image="harness/sqlmap:1.10.9",
             host=ALIAS, port=port, run_id="egress-proof", tool_tag="agent-shell-proof",
             marker=AGENT_MARKER, max_requests=3, allow_writes=False, timeout=120,
+            policy=TargetRequestPolicy(excluded_path_prefixes=("/agent-excluded",)),
+            origin=f"http://127.0.0.1:{port}",
             entrypoint="python")
     except Exception as exc:  # boundary: a failed stage is reported, the proof goes on
         return {"error": f"{type(exc).__name__}: {str(exc)[-300:]}", "seen": list(SEEN)}
@@ -293,6 +296,7 @@ def _agent_checks(stage: dict) -> dict:
         and not any(s.get("method") == "POST" for s in seen),
         "agent_tunnel_refused": probe.get("connect") == 403,
         "agent_out_of_scope_refused": probe.get("out_of_scope") == 403,
+        "agent_excluded_path_refused": probe.get("excluded") == 403,
         "agent_budget_capped": probe.get("get4_over_budget") == 403
         and stage.get("allowed") == 3 and len(gets) == 3,
     }

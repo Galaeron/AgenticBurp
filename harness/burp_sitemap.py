@@ -1,7 +1,8 @@
 """
 Burp sitemap import -- seed the engagement surface from a human's browsing.
 
-EXPERIMENTAL -- not wired in. No production code imports this module yet.
+The Burp reader of the recorded-session importer (`session_import.py`), which applies the
+scope, the limits and the header rules a capture needs before a run may use it.
 
 The recurring frontier gap (sessions 11/13/15): route/vocabulary guessing
 provably cannot reach an app's real agent-role feature surface. A ticket created
@@ -21,10 +22,10 @@ counterpart to the stateful feature crawl (`feature_workflow.py`).
 
 Pure parsing: no network, no LLM. The XML is untrusted input, so parsing is
 defensive (a malformed item is skipped, never fatal) and hardened against XXE:
-`_safe_fromstring` uses defusedxml when installed and otherwise rejects any
-DTD/ENTITY declaration outright, blocking external-entity resolution and
-entity-expansion ("billion laughs") bombs. Scope-gating to allowed_hosts is
-applied on request.
+Burp puts a small DTD in front of its export that only declares elements and
+attributes. `_without_dtd` takes exactly that form out and refuses every other DTD,
+so the parser never sees one: no external entity, no entity expansion ("billion
+laughs"). Scope-gating to allowed_hosts is applied on request.
 """
 from __future__ import annotations
 
@@ -42,8 +43,6 @@ from harness.models import HttpExchange
 
 log = logging.getLogger("harness.burp_sitemap")
 
-EXPERIMENTAL = True
-
 # Prefer defusedxml (forbids DTDs/entities/entity-expansion bombs) when installed;
 # otherwise the DTD/ENTITY reject-guard below is the dependency-free equivalent.
 try:  # pragma: no cover - exercised whichever way the host is provisioned
@@ -51,19 +50,37 @@ try:  # pragma: no cover - exercised whichever way the host is provisioned
 except ImportError:
     _DEFUSED_ET = None
 
-# A Burp site-map export never legitimately carries a DTD or entity declaration.
-# Rejecting one up front deterministically blocks XXE external-entity resolution
-# AND billion-laughs entity expansion even on the stdlib parser (Bandit B313).
-_DOCTYPE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+# What may stand before the root element: a byte-order mark, white space, the XML
+# declaration and comments. A DTD is legal only there; later in the file "<!DOCTYPE" is
+# text of a captured page (inside CDATA) or a syntax error the parser reports.
+_PROLOG = re.compile(r"\ufeff?(?:\s++|<\?.*?\?>|<!--.*?-->)*+", re.S)
+_DTD = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.I)
+# The DTD of Burp's own export: <!DOCTYPE items [ ... ]> with element and attribute
+# declarations. No entity, no parameter entity (%), no external id.
+_BURP_DTD = re.compile(r"<!DOCTYPE\s+items\s*\[(?:\s*+<!(?:ELEMENT|ATTLIST)\s[^<>\[\]%&]*+>)*+\s*+\]\s*>")
+
+
+def _without_dtd(xml_text: str) -> str:
+    """`xml_text` without the DTD Burp itself writes; ValueError for any other."""
+    prolog = _PROLOG.match(xml_text)
+    at = prolog.end() if prolog else 0
+    if _DTD.match(xml_text, at):
+        known = _BURP_DTD.match(xml_text, at)
+        if known is None:
+            raise ValueError("refusing to parse a Burp export containing a DTD/ENTITY "
+                             "declaration (XXE / entity-expansion guard)")
+        xml_text = xml_text[:at] + xml_text[known.end():]
+        if _DTD.match(xml_text, _PROLOG.match(xml_text).end()):  # type: ignore[union-attr]
+            raise ValueError("refusing to parse a Burp export with a second DTD/ENTITY declaration")
+    return xml_text
 
 
 def _safe_fromstring(xml_text: str):
     """Parse XML with external-entity / entity-expansion attacks disabled. The
     Burp export is operator-supplied but still treated as untrusted input."""
-    probe = (xml_text or "").encode("utf-8", "ignore") if isinstance(xml_text, str) else (xml_text or b"")
-    if _DOCTYPE_RE.search(probe):
-        raise ValueError("refusing to parse a Burp export containing a DTD/ENTITY "
-                         "declaration (XXE / entity-expansion guard)")
+    if isinstance(xml_text, bytes):
+        xml_text = xml_text.decode("utf-8", "replace")
+    xml_text = _without_dtd(xml_text or "")
     if _DEFUSED_ET is not None:
         return _DEFUSED_ET.fromstring(xml_text)
     return ET.fromstring(xml_text)
@@ -85,6 +102,13 @@ class BurpItem:
     response_headers: dict = field(default_factory=dict)
     response_body: str = ""
     comment: str = ""
+    # As recorded, for the importer: every header line in order (a dict merges repeats), the
+    # answer's body before decoding, and Burp's own time text.
+    request_lines: list[tuple[str, str]] = field(default_factory=list)
+    response_lines: list[tuple[str, str]] = field(default_factory=list)
+    response_bytes: bytes = b""
+    sent: bool = True          # False: a site-map entry Burp never requested
+    time: str = ""
 
 
 def _text(elem, tag: str) -> str:
@@ -94,72 +118,67 @@ def _text(elem, tag: str) -> str:
     return child.text
 
 
-def _maybe_b64(elem, tag: str) -> str:
-    """Return the (decoded) text of a Burp request/response element. Burp marks
+def _maybe_b64(elem, tag: str) -> bytes:
+    """The (decoded) bytes of a Burp request/response element. Burp marks
     base64 payloads with base64="true"; a plaintext export has no attribute. A
     decode failure falls back to the raw text so a mangled item still parses as
     much as possible rather than being lost."""
     child = elem.find(tag)
     if child is None or child.text is None:
-        return ""
+        return b""
     raw = child.text
     if (child.get("base64") or "").lower() == "true":
         try:
-            return base64.b64decode(raw).decode("utf-8", "replace")
+            return base64.b64decode(raw)
         except (binascii.Error, ValueError):
-            return raw
-    return raw
+            pass
+    return raw.encode("utf-8", "replace")
+
+
+_HEAD_END = re.compile(rb"\r?\n\r?\n")
+
+
+def _split_bytes(raw: bytes) -> tuple[str, list[tuple[str, str]], bytes]:
+    """(start line, header lines in order, body) of a raw HTTP message, with CRLF or bare-LF
+    line ends. The body is what follows the first blank line, unchanged. A folded line (one
+    that starts with white space) stays joined to its header by the line break it had."""
+    end = _HEAD_END.search(raw)
+    head = (raw if end is None else raw[:end.start()]).decode("utf-8", "replace")
+    lines = head.replace("\r\n", "\n").split("\n")
+    pairs: list[tuple[str, list[str]]] = []
+    for line in lines[1:]:
+        if line[:1] in (" ", "\t") and pairs:
+            pairs[-1][1].append(line)
+        elif ":" in line:
+            name, _, value = line.partition(":")
+            pairs.append((name.strip(), [value.strip(" \t")]))
+    return lines[0], [(n, "\n".join(v)) for n, v in pairs], b"" if end is None else raw[end.end():]
+
+
+def _merged(lines: list[tuple[str, str]]) -> dict[str, str]:
+    """Header lines as a dict. Repeated headers are PRESERVED (weakness #9): Set-Cookie keeps
+    each cookie separate (newline-joined, since commas occur inside Expires dates) so a
+    multi-cookie session isn't silently reduced to one; other repeated headers are
+    combined per RFC 7230 (comma-joined)."""
+    seen: dict[str, list[str]] = {}
+    for name, value in lines:
+        seen.setdefault(name, []).append(value)
+    return {n: ("\n" if n.lower() == "set-cookie" else ", ").join(v) for n, v in seen.items()}
 
 
 def _split_message(raw: str) -> tuple[str, dict, str]:
-    """Split a raw HTTP message into (start_line, headers, body).
-
-    Handles CRLF and bare-LF separators. The header/body boundary is the first
-    blank line. Repeated headers are PRESERVED (weakness #9): Set-Cookie keeps each
-    cookie separate (newline-joined, since commas occur inside Expires dates) so a
-    multi-cookie session isn't silently reduced to one; other repeated headers are
-    combined per RFC 7230 (comma-joined)."""
+    """_split_bytes for text, with the headers as a dict."""
     if not raw:
         return "", {}, ""
-    # Normalise line endings so a bare-LF export parses the same as CRLF.
-    norm = raw.replace("\r\n", "\n")
-    head, sep, body = norm.partition("\n\n")
-    lines = head.split("\n")
-    start_line = lines[0] if lines else ""
-    headers: dict[str, str] = {}
-    for line in lines[1:]:
-        if ":" in line:
-            name, _, value = line.partition(":")
-            name = name.strip()
-            value = value.strip()
-            if name in headers:
-                joiner = "\n" if name.lower() == "set-cookie" else ", "
-                headers[name] = headers[name] + joiner + value
-            else:
-                headers[name] = value
-    return start_line, headers, body
+    start, lines, body = _split_bytes(raw.encode("utf-8", "replace"))
+    return start, _merged(lines), body.decode("utf-8", "replace")
 
 
-def _parse_request(raw: str) -> tuple[str, str, dict, str]:
-    """(method, request_target, headers, body) from a raw HTTP request."""
-    start, headers, body = _split_message(raw)
-    parts = start.split(" ")
-    method = parts[0].upper() if parts else "GET"
-    target = parts[1] if len(parts) > 1 else "/"
-    return method, target, headers, body
-
-
-def _parse_response(raw: str) -> tuple[int | None, dict, str]:
-    """(status, headers, body) from a raw HTTP response."""
-    start, headers, body = _split_message(raw)
-    status: int | None = None
-    parts = start.split(" ")
-    if len(parts) > 1:
-        try:
-            status = int(parts[1])
-        except ValueError:
-            status = None
-    return status, headers, body
+def _status_of(text: str) -> int | None:
+    try:
+        return int(text)
+    except ValueError:
+        return None
 
 
 def _build_url(protocol: str, host: str, port: int | None, path: str) -> str:
@@ -173,30 +192,31 @@ def _build_url(protocol: str, host: str, port: int | None, path: str) -> str:
     return f"{proto}://{netloc}{path}"
 
 
+def read_items(xml_text: str, max_items: int | None = None) -> tuple[list[BurpItem], int, int]:
+    """(items, malformed items skipped, items past `max_items`) of a Burp export's XML text.
+    ValueError when the text is not one."""
+    try:
+        root = _safe_fromstring(xml_text)
+    except ET.ParseError as e:
+        raise ValueError(f"not a parseable Burp XML export: {e}") from e
+    found = list(root.iter("item"))
+    kept = found if max_items is None else found[:max_items]
+    items: list[BurpItem] = []
+    for elem in kept:
+        try:
+            items.append(_item_from_elem(elem))
+        except Exception as e:  # boundary: one bad item must not sink the import
+            log.debug("burp_sitemap: skipped a malformed <item> (%s)", type(e).__name__)
+    return items, len(kept) - len(items), len(found) - len(kept)
+
+
 def parse_sitemap(source: str) -> list[BurpItem]:
     """Parse a Burp site-map XML export into decoded `BurpItem`s.
 
     `source` is the XML text itself, or a path to a `.xml` file. Malformed items
     are skipped with a debug log; a completely unparseable document raises
     ValueError so the caller knows the input was not a Burp export."""
-    xml_text = _read_source(source)
-    try:
-        # Hardened parse: defusedxml when present, else a DTD/ENTITY reject-guard --
-        # blocks XXE external-entity resolution and entity-expansion bombs.
-        root = _safe_fromstring(xml_text)
-    except ET.ParseError as e:
-        raise ValueError(f"not a parseable Burp XML export: {e}") from e
-
-    items: list[BurpItem] = []
-    for elem in root.iter("item"):
-        try:
-            item = _item_from_elem(elem)
-        except Exception as e:  # boundary: one bad item must not sink the import
-            log.debug("burp_sitemap: skipped a malformed <item>: %s", e)
-            continue
-        if item is not None:
-            items.append(item)
-    return items
+    return read_items(_read_source(source))[0]
 
 
 def _read_source(source: str) -> str:
@@ -216,7 +236,7 @@ def _read_source(source: str) -> str:
         raise ValueError(f"burp_sitemap source is neither XML nor a readable file: {e}") from e
 
 
-def _item_from_elem(elem) -> BurpItem | None:
+def _item_from_elem(elem) -> BurpItem:
     method_x = _text(elem, "method").strip().upper()
     protocol = _text(elem, "protocol").strip() or "http"
     host = _text(elem, "host").strip()
@@ -226,17 +246,16 @@ def _item_from_elem(elem) -> BurpItem | None:
         port: int | None = int(port_raw) if port_raw else None
     except ValueError:
         port = None
-    status_raw = _text(elem, "status").strip()
-    try:
-        status: int | None = int(status_raw) if status_raw else None
-    except ValueError:
-        status = None
+    status = _status_of(_text(elem, "status").strip())
 
     req_raw = _maybe_b64(elem, "request")
-    resp_raw = _maybe_b64(elem, "response")
-
-    r_method, r_target, req_headers, req_body = _parse_request(req_raw)
-    r_status, resp_headers, resp_body = _parse_response(resp_raw)
+    req_start, req_lines, req_body = _split_bytes(req_raw)
+    resp_start, resp_lines, resp_body = _split_bytes(_maybe_b64(elem, "response"))
+    parts = req_start.split(" ")
+    r_method, r_target = parts[0].upper(), parts[1] if len(parts) > 1 else "/"
+    resp_parts = resp_start.split(" ")
+    r_status = _status_of(resp_parts[1]) if len(resp_parts) > 1 else None
+    req_headers = _merged(req_lines)
 
     method = method_x or r_method or "GET"
     if r_target and r_target != "/" and (r_target.startswith("/") or "://" in r_target):
@@ -261,9 +280,11 @@ def _item_from_elem(elem) -> BurpItem | None:
     return BurpItem(
         url=url, method=method, path=path, host=host, port=port, protocol=protocol,
         status=status, mimetype=_text(elem, "mimetype").strip(),
-        request_headers=req_headers, request_body=req_body,
-        response_headers=resp_headers, response_body=resp_body,
+        request_headers=req_headers, request_body=req_body.decode("utf-8", "replace"),
+        response_headers=_merged(resp_lines), response_body=resp_body.decode("utf-8", "replace"),
         comment=_text(elem, "comment").strip(),
+        request_lines=req_lines, response_lines=resp_lines, response_bytes=resp_body,
+        sent=bool(req_raw.strip()), time=_text(elem, "time").strip(),
     )
 
 
@@ -289,7 +310,6 @@ def _host_allowed(url: str, allowed_hosts: list[str] | None) -> bool:
     # closed on an empty scope. A path that SENDS must not copy this default.
     if not allowed_hosts:
         return True
-    host = (urlsplit(url).hostname or "").lower()
     return scope_lock.host_in_scope(url, allowed_hosts)
 
 

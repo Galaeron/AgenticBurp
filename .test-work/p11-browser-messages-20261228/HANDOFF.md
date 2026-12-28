@@ -18,23 +18,31 @@ Branch `claude/p11-browser-messages`, from `414b66b3`. All three parts are built
 | Case | Loads |
 |---|---|
 | off | as without the check (a test compares them) |
-| messages: no handler / nothing ran / a flaw / answers with the user's data | 1 / 2 or 3 / 5 or 6 / 4 |
+| messages: no handler / nothing ran / a flaw | 1 / 2, or 3 when the handler reads the origin / 5 or 6 |
+| messages: the page answers: not the user's data / the user's | 3 to 14, most end after 3 to 5 / 13 to 15 |
 | request path: no part to change / not in a request / encoded / moved | 0 / 1 / 3 / 5 |
 | redirect: only a fragment / not followed / followed | 1 / 2 / 5 |
 
-A flaw in every part of one page takes 15 or 16 loads, so 20 loads cover two to four pages of a run.
+A flaw in every part of one page takes 15 or 16 loads, so 20 loads cover two to four pages of a run; one page
+that answers with the user's data uses most of them.
 
 ## Choices and deviations
 - **Our own page is not served over the network.** Its address is on a loopback port the driver holds, so nobody else can have it,
   and the driver answers it inside the browser. Nothing listens. The page is given out only for the navigation the probe
   itself makes; a target that asks for our origin (fetch, frame) gets nothing (`DriverTests`).
-- **A second sender address, not in the brief.** An origin check by "ends with" cannot be passed from a loopback port. When a
-  handler looks at the origin and refused the first messages, they are sent once more from a name built around the target's
-  (`agb1a2bshop.example` or `shop.example.agb1a2b.example`), answered in the browser too. For a target that is an IP address there
-  is none.
+- **Lookalike sender addresses, not in the brief.** An origin check by "ends with" cannot be passed from a loopback port. To a
+  handler that reads the origin, messages go from two names built around the target's (`agb1a2bshop.example`,
+  `shop.example.agb1a2b.example`), answered in the browser too. The likelier one goes first: the second form for `startsWith`, a
+  pattern with `^`, a scheme, or `indexOf(...) === 0`. For a target that is an IP address there is none.
+- Bound methods are read: the probe notes which function `bind` was given. `bind`, `addEventListener` and `fetch` are replaced by
+  proxies, so the page still sees their name, length and "[native code]". A handler bound with more arguments is not read.
+- A handler that cannot be read, or hands the whole message to a function that was not found, and ran nothing: `inconclusive`.
 - A message is posted to the target's exact origin, not to `*`.
-- The data a page answers with is a low finding only when the same values come in two contexts with the login and not in a
-  third without it. Everything else a page answers is a lead. Values are compared as digests and not stored.
+- The data a page answers with is a low finding only when it follows the login: the values seen first are fixed, then the page
+  is opened 6 times with and 6 times without the login, in secret random order (`random_order.follows`), each time in a fresh
+  context. The first misfit ends it. A value that does not depend on the login passes at most once in 924 tries, a random choice
+  between two values once in 4,096; that holds per field. These 12 loads may go over the 6 of a part, never over `max_pages`. Everything else
+  a page answers is a lead, also when too few loads are left. Values are compared as digests and not stored.
 - Values that read as an act (`logout`, `deleteItem`) are not sent. A script's GET to an address that acts when read is held.
 - A moved write counts as carrying the login when the capture has cookies and the page does not leave them out, or when the
   page sets a token header itself. A captured bearer token the page never sends does not count.
@@ -50,11 +58,8 @@ A flaw in every part of one page takes 15 or 16 loads, so 20 loads cover two to 
 - `python -m harness.suite full --strict-skips` on `e0c8aec9`: exit 1, 1,416 s; 688 modules, 10,715 tests, 10 skipped, 4 modules
   failed. Three were mine and are fixed: `test_confirmed_golden`, `test_coverage_shared_class_attribution`, `test_coverage_split`.
   `test_unlabelled_secrets` missed its one-second limit (1.12 s) on the busy machine; it passes alone and was not touched.
-- The same on the fixed code: result to follow.
-- 45 deliberate breaks, one at a time. Three survived the first round (holding a write, whose login an answer belongs to, the
-  active switch) and got tests; one of my own tests was red at the time and hid some results, so those breaks were repeated.
-  All are caught now except one with no effect: the check's entry in the factory's list of legs that are off by default. The
-  shipped `enabled: false` already decides that.
+- Second round, after the verifier's review (merge of `claude/tender-darwin-8xspa9` at `fc07a870`): result to follow.
+BREAKS_LINE
 
 ## Not tested
 Windows; a live target; a browser over CDP. An `https` target was tried by hand on loopback (all three sender addresses reach the
@@ -62,7 +67,9 @@ handler, only the "ends with" one passes it); no test in the suite does that.
 
 ## Known gaps
 - A handler registered only after a click, or reached only from a frame around the page (`event.source === parent`).
-- A handler whose code cannot be read (bound or native functions) gets three plain text messages only.
+- A handler whose code cannot be read gets three plain text messages only; the result is then no verdict.
+- A page that sends the visitor without a login to another origin: the load without the login fails, so its answer to a
+  signed-in window stays undecided.
 - A page with `Cross-Origin-Opener-Policy` cannot be messaged from a window; the result says so and is no verdict.
 - Two address parts that work only together, and a step of more than one level.
 
@@ -74,7 +81,4 @@ handler, only the "ends with" one passes it); no test in the suite does that.
 - Test: three clean-twin pages with ten look-alikes for messages, request paths and redirects.
 
 ## Questions for the owner
-1. 20 loads cover two to four pages of a run. Raise `max_pages`, or choose the pages by what their script contains?
-   Recommended: keep 20 for the first trial, then decide on what it finds.
-2. Is CWE-352 right for a page that a link makes send a write? The request is the user's own browser's, with the user's
-   login. Recommended: yes.
+None open. The verifier settled both: `max_pages` stays 20 for the first trial, and CWE-352 stays.

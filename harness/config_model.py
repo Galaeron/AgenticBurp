@@ -131,6 +131,10 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "engagement.final_pass.reserve_seconds": _Number,
     # null = no ceiling (RunContext); a consumer then falls back to analyze.max_requests.
     "runs.max_requests": Optional[StrictInt],
+    # A delay holds one of the target's workers: never above 10 s. 19 = timing_proof.least_requests().
+    "validators.timing_proof.max_delay_seconds": Annotated[StrictInt, Field(ge=2, le=10)],
+    "validators.timing_proof.max_requests_per_input": Annotated[StrictInt, Field(ge=19)],
+    "validators.timing_proof.max_inputs": _PositiveInt,
     "validators.write_integrity.restore_routes": list[StrictStr],
     "validators.business_flow.read_backs": list[StrictStr],
     "validators.business_flow.mfa_status_reads": list[StrictStr],

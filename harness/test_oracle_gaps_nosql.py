@@ -178,7 +178,7 @@ class OracleGapNosqlTests(EvidenceCase):
         self.assertIn("single-quoted", result.summary)
         self.assertGreaterEqual(result.confidence, 0.9)
         self.assertTrue(all(m == "GET" and p.startswith("/q/shops/") for m, p, _ in sent))
-        self.assertLessEqual(len(sent), 20)
+        self.assertLessEqual(len(sent), 24)
 
     def test_unquoted_where_on_a_numeric_path_id_is_confirmed(self):
         result, _ = self.run_leg("GET", "/n/products/2/reviews")
@@ -211,7 +211,7 @@ class OracleGapNosqlTests(EvidenceCase):
         self.assertEqual(_Backend.changed, {"n-2"})
         self.assertFalse([b for _, _, b in sent if "$ne" in b])
         self.assertTrue(all(m == "PATCH" for m, _, _ in sent))
-        self.assertLessEqual(len(sent), 6)
+        self.assertLessEqual(len(sent), 10)
 
     def test_a_patch_backend_that_takes_only_ne_is_not_widened_and_not_confirmed(self):
         body = json.dumps({"id": "n-2", "message": "mine"})

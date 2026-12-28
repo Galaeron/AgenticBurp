@@ -6,7 +6,8 @@ captured GET of a page and with nothing but reads:
 - messages (WSTG-CLNT-11): what the page's message handlers read is taken from their source;
   then a page of ours at another origin sends messages of that shape. Proof: a marker only an
   evaluation can yield runs in the target's own origin. A page that answers such a stranger
-  with the user's data is reported too, at low severity, by the names of the fields;
+  with the user's data is reported too, at low severity, by the names of the fields: the
+  values must follow the login through loads with and without it in random order;
 - the path of the page's own requests (client-side path traversal): a random word in an address
   part shows up in a request's path; with a step up the same request goes to another path. A
   lead, and a finding only when the request is a write that carries the user's credentials;
@@ -18,8 +19,8 @@ Every proof is repeated in a second, fresh browser context, and in both contexts
 steps with a harmless value must not show it. The driver (browser_driver_probe) drops every
 request that is not a read and stops the navigation, so neither leaves the browser.
 
-Limits: 6 loads of the page per part, 20 in a run, one page at a time, 15 s each, 12 messages
-per load. What was left out is said in the result.
+Limits: 6 loads of the page per part (12 more to prove whose data an answer is), 20 in a run, one
+page at a time, 15 s each, 12 messages per load. What was left out is said in the result.
 """
 from __future__ import annotations
 
@@ -42,12 +43,16 @@ from . import message_shapes as ms
 from .base import ValidationResult, Validator, class_key
 from .browser_proof import name_page_proof
 from .dom_xss_validator import _challenge, _dialog_messages
+from .random_order import follows
 from .readiness import Refusal
 from .route_candidates import renders_script
 
 MESSAGING, REQUEST_PATH, REDIRECT, DOM_XSS = (
     "web_messaging", "client_request_path", "open_redirect", "dom_xss")
 LOADS_PER_PART = 6
+# Loads with and as many without the login behind "this is the user's data": a value that does not
+# depend on the login passes at most once in C(12, 6) = 924 tries.
+ANSWER_REPEATS = 6
 MAX_PAGES = 20
 PAGE_SECONDS = 15.0
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -273,7 +278,7 @@ class BrowserMessagesValidator(Validator):
         listened = await s.message(first, [])
         if not listened.handlers:
             if listened.answers:
-                return await self._answered(s, first, [], listened)
+                return await self._answered(s, [], listened)
             return self._result(MESSAGING, "not_confirmed", "The page registers no message handler")
         reading = ms.read(listened.handlers, listened.scripts)
         shapes, left_out = ms.build(reading)
@@ -281,13 +286,11 @@ class BrowserMessagesValidator(Validator):
             s.notes.append(f"{left_out} more message(s) the handler's source suggests")
         if not shapes:
             return self._open(MESSAGING, "every message the handler names reads as an act; none was sent")
-        markers, attack = await self._send_markers(s, first, shapes)
-        lookalike = s.probe.sender.lookalikes.get(reading.origin_check, "")
-        if lookalike and attack.messages_arrived and not attack.answers \
-                and not any(m.ran(attack, s.origin) for m in markers):
-            # The handler looks at the origin: does a name that only looks like the target's pass?
-            s.sender = lookalike
+        for sender in _senders(s, reading.origin_check):
+            s.sender = sender
             markers, attack = await self._send_markers(s, first, shapes)
+            if attack.answers or not attack.messages_arrived or any(m.ran(attack, s.origin) for m in markers):
+                break
         if not attack.messages_arrived:
             return self._open(MESSAGING, "no message of ours reached the page (it cuts the link to the "
                                          "window that opened it)")
@@ -295,7 +298,9 @@ class BrowserMessagesValidator(Validator):
         if hit is not None:
             return await self._message_ran(s, first, shapes[hit], markers, attack, listened)
         if listened.answers or attack.answers:
-            return await self._answered(s, first, shapes, attack, listened)
+            return await self._answered(s, shapes, attack, listened)
+        if reading.unread:
+            return self._open(MESSAGING, f"nothing ran, but {reading.unread}, so no message was made for it")
         return self._result(
             MESSAGING, "not_confirmed", "The page's message handlers ran nothing sent from another origin",
             f"{len(listened.handlers)} handler(s); sent {attack.messages_sent} message(s) from "
@@ -324,37 +329,56 @@ class BrowserMessagesValidator(Validator):
             f"Web message from another origin ran script in {s.origin}{urlsplit(s.exchange.url).path}",
             f"A page at another origin opened the target and sent it a message ({shape.describe()}). The "
             f"page logged {again.product}, the product of {again.a}*{again.b}, which the message computes "
-            f"but does not contain, and its own origin {s.origin}. {_who_sent(s)} Seen in two browser contexts; the same message with a harmless value showed nothing "
-            f"in either.")
+            f"but does not contain, and its own origin {s.origin}. {_who_sent(s)} Seen "
+            f"in two browser contexts; the same message with a harmless value showed nothing in either.")
         return self._proven(s, result, baseline=listened, attack=repeat, controls=(control, last))
 
-    async def _answered(self, s: _Attempt, first, shapes: list[ms.Shape], *seen) -> ValidationResult:
-        """The page answered our page. It counts when the same values come back in a fresh
-        context and do not come to a context without the user's login."""
-        asked = [shape.render(_word()) for shape in shapes]
-        fresh = await s.message(await s.probe.context(s.headers), asked)
-        nobody = await s.message(await s.probe.context(None), asked)
-        known = {d for values in nobody.answers.values() for d in values}
-        before = {name: set().union(*(o.answers.get(name, set()) for o in seen))
-                  for o in seen for name in o.answers}
-        private = sorted(name for name, values in fresh.answers.items()
-                         if (values & before.get(name, set())) - known)
-        fields = ", ".join(private or sorted(fresh.answers))[:300]
-        signed_in = any(is_identity_credential_header(h) for h in s.headers)
-        if not private or not signed_in:
+    async def _answered(self, s: _Attempt, shapes: list[ms.Shape], *seen) -> ValidationResult:
+        """The page answered our page. The values seen so far are fixed first; then the page is
+        opened with and without the login, equally often and in a secret random order, each time in
+        a fresh context. A field counts when its value came every time with the login and never without."""
+        left: dict[str, set[str]] = {}
+        for obs in seen:
+            for name, values in obs.answers.items():
+                left.setdefault(name, set()).update(values)
+        names = ", ".join(sorted(left))[:300]
+
+        def lead(why: str) -> ValidationResult:
             return self._result(
-                MESSAGING, "supported" if fresh.answers else "not_confirmed",
-                "Lead, not confirmed: the page answers a window of any origin, with nothing shown to be the "
-                "user's own data" if fresh.answers else "The page's message handlers gave no stable answer",
-                f"Field names received: {fields or 'none'}.")
+                MESSAGING, "supported", f"Lead, not confirmed: the page answers a window of any origin; {why}",
+                f"Field names received: {names}.")
+        if not any(is_identity_credential_header(h) for h in s.headers):
+            return lead("the capture carries no login, so nothing shows whose data it is")
+        if s.pages.left < 2 * ANSWER_REPEATS:
+            return lead(f"proving that it is the user's data takes {2 * ANSWER_REPEATS} page loads and this "
+                        f"run has {s.pages.left} left")
+        s.left = 2 * ANSWER_REPEATS     # the one proof that may go over the loads of a part
+        asked, last = [shape.render(_word()) for shape in shapes], {}
+
+        async def signed_in() -> bool:
+            obs = last[True] = await s.message(await s.probe.context(s.headers), asked)
+            for name in list(left):
+                left[name] &= obs.answers.get(name, set())
+            return any(left.values())
+
+        async def nobody() -> bool:
+            obs = last[False] = await s.message(await s.probe.context(None), asked)
+            known = {d for values in obs.answers.values() for d in values}
+            for name in list(left):
+                left[name] -= known
+            return any(left.values())
+        if not await follows(signed_in, nobody, ANSWER_REPEATS):
+            return lead("nothing in the answer follows the user's login")
+        fields = ", ".join(sorted(name for name, values in left.items() if values))[:300]
         result = self._result(
             MESSAGING, "confirmed",
             f"Low severity: {s.origin}{urlsplit(s.exchange.url).path} sends the user's data to a window of "
             f"any origin",
-            f"A page at another origin opened the target and received these fields: {fields}. The values were "
-            f"the same in two browser contexts with the user's login and did not come without it. Only the "
+            f"A page at another origin opened the target and received these fields: {fields}. In random order, "
+            f"each time in a fresh browser context, the same values came in {ANSWER_REPEATS} of "
+            f"{ANSWER_REPEATS} loads with the user's login and in none of {ANSWER_REPEATS} without it. Only the "
             f"field names are kept.", severity="low", severity_cap="low")
-        return self._proven(s, result, baseline=seen[-1], attack=fresh, controls=(nobody,))
+        return self._proven(s, result, baseline=seen[-1], attack=last[True], controls=(last[False],))
 
     # -- 2. the path of the page's own requests ----------------------------------------
 
@@ -488,8 +512,17 @@ def _who_sent(s: _Attempt) -> str:
     if not s.sender:
         return "The handler does not refuse a foreign origin."
     sent = urlsplit(s.sender)
-    return (f"The handler refuses a plain foreign origin and accepts {sent.scheme}://{sent.netloc}, a name "
-            f"anyone could register (answered inside the browser, never contacted).")
+    return (f"The handler reads the origin and accepts {sent.scheme}://{sent.netloc}, a name anyone could "
+            f"register (answered inside the browser, never contacted).")
+
+
+def _senders(s: _Attempt, origin_check: str) -> list[str]:
+    """The addresses our page sends from, in order: for a handler that reads the origin, both
+    names built around the target's, the likelier one first; else the loopback port's."""
+    names = s.probe.sender.lookalikes
+    if not origin_check or not names:
+        return [""]
+    return [names[origin_check], *(url for kind, url in names.items() if kind != origin_check)]
 
 
 def browser_driver_not_used() -> type[Exception]:

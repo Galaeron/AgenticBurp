@@ -33,7 +33,6 @@ ignore = ["B007", "B009", "B010", "B023", "B904", "B905"]
 "harness/anthropic_provider.py" = ["F841"]  # F841 x2
 "harness/audit_logger.py" = ["F401"]  # F401 x2
 "harness/browser_driver.py" = ["F401"]  # F401 x33
-"harness/burp_sitemap.py" = ["F841"]  # F841 x1
 "harness/cache.py" = ["F401", "F402"]  # F401 x2, F402 x3
 "harness/categories.py" = ["F601"]  # F601 x6
 "harness/confirmation_gate.py" = ["F401"]  # F401 x1

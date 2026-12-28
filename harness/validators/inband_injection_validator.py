@@ -15,7 +15,10 @@ The captured request is replayed twice first; an answer that does not repeat is 
 compared at all. A narrowing family confirms when both true members answer like the
 captured value, both false members answer alike and differently, and the first pair
 repeats. A widening family (OR, GET/HEAD only) is the mirror image: the false members
-answer like the captured value and the true ones differ. The second pair uses syntax
+answer like the captured value and the true ones differ. Two pairs that agree can still be
+chance, so the true and false members then go out again in a secret random order, and every
+answer must fit (random_order.py): eight more of each for a read, three for a write, whose
+verdict has to stay within twelve sends. The second pair uses syntax
 that only the claimed language evaluates, so a search engine that ranks by the words
 of the payload, or an app that strips quotes, fails it. Text the application echoes is
 replaced by the captured value before comparing.
@@ -35,19 +38,22 @@ import html
 import json
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
+from functools import partial
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import ValidationResult, Validator
 from .injection_targets import (
-    PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, mutate, param_targets, replay_headers,
+    PARTIAL_COVERAGE, QUERY, coverage_note, current_value, guessed_body, mutate, param_targets, replay_headers,
     select_targets, tested_inputs)
-from .nosql_validator import _shape, _with_segment, path_id_segments
+from .nosql_validator import _shape, _with_segment, path_id_segments, path_point
+from .random_order import READ_REPEATS, follows, random_order
 from .readiness import Refusal
-from .request_inputs import body_value
 from .routing import LabelRule
+from .transport import bind_session
+from .timing_case import OFF, SQL as TIMED_SQL, Point, TimingProof, TimingSettings
 
 SQL, LDAP, XPATH = "sql", "ldap", "xpath"
 _CLASS = {SQL: "sqli", LDAP: "ldap_injection", XPATH: "xpath_injection"}
@@ -55,8 +61,9 @@ _NAME = {SQL: "SQL", LDAP: "LDAP filter", XPATH: "XPath"}
 _PATH = "path"
 _MAX_PARAMS = 4
 _MAX_SENDS = 140
-# Two baselines, two pairs and the first pair again.
-_SENDS_PER_VERDICT = 8
+# Two baselines, two pairs and three more in random order.
+_WRITE_REPEATS = 3
+_SENDS_PER_VERDICT = 12
 
 # A parser's complaint about broken syntax. Deliberately without value/type errors.
 _SYNTAX_ERRORS = {
@@ -152,16 +159,6 @@ def error_probes(language: str, v: str) -> list[tuple[str, tuple[str, ...]]]:
     return [(v + q, (v + q + q, *numeric)) for q in ("'", '"')]
 
 
-def current_value(exchange: HttpExchange, loc: str, param: str) -> str:
-    """The captured value of one input as text ("" when absent or not a scalar)."""
-    if loc == QUERY:
-        pairs = parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True)
-    else:
-        value = body_value(exchange, param)
-        return "" if value is None else str(value)
-    return next((v for k, v in pairs if k == param), "")
-
-
 def _without_echo(body: str, payload: str, value: str) -> str:
     """`body` with every spelling of an echoed payload replaced by the captured value."""
     spellings = {payload, quote(payload), quote(payload, safe=""), quote_plus(payload),
@@ -206,11 +203,12 @@ class InbandInjectionValidator(Validator):
         return None
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None,
-                 max_sends: int = _MAX_SENDS):
+                 max_sends: int = _MAX_SENDS, timing: TimingSettings = OFF):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
         self.max_sends = max(_SENDS_PER_VERDICT, int(max_sends))
+        self.timing = timing
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         # A label that qualifies the class ("GraphQL SQL Injection") still names it.
@@ -277,9 +275,7 @@ class InbandInjectionValidator(Validator):
                     f"one verdict replays this {method} {_SENDS_PER_VERDICT} times; the per-finding "
                     f"write ceiling allows {left} more ({used}/{ceiling} used; raise "
                     f"validators.mutating_ceiling_by_check.{self.name})" + note)
-
         from harness.run_context import TypedRequest
-        from .transport import bind_session
         session_ref, headers = bind_session(ctx, replay_headers(exchange))
         counts = {"sent": 0}
 
@@ -320,7 +316,7 @@ class InbandInjectionValidator(Validator):
                     return await send(_with_segment(exchange.url, int(param), payload),
                                       exchange.request_body or "")
                 return await send(*mutate(exchange, loc, param, payload))
-            proof, complete = await self._syntax_error(probe, language, value, first)
+            proof, complete = await self._syntax_error(probe, language, value, first, read_only)
             if proof is None:
                 proof, answered = await self._boolean(probe, sign, base, language, value, read_only)
                 complete = complete and answered
@@ -337,15 +333,26 @@ class InbandInjectionValidator(Validator):
                 return result
             decided += 1 if complete else 0
         if not decided:
-            return self._result("skipped", language, "no input answered every probe of this check" + note)
-        return self._result(
+            unanswered = self._result("skipped", language, "no input answered every probe of this check" + note)
+            return await self._by_delay(finding, exchange, language, points, tested, unanswered)
+        return await self._by_delay(finding, exchange, language, points, tested, self._result(
             "not_confirmed", language,
             f"no {_NAME[language]} syntax error and no boolean differential on {decided} of "
             f"{len(points)} input(s) of {method} {exchange.url} ({counts['sent']} requests)." + note,
             confidence=0.6, tested=tested,
-            control_outcome=coverage or ("" if decided == len(points) else PARTIAL_COVERAGE))
+            control_outcome=coverage or ("" if decided == len(points) else PARTIAL_COVERAGE)))
 
-    async def _syntax_error(self, probe, language, value, baseline):
+    async def _by_delay(self, finding, exchange, language, points, tested, result) -> ValidationResult:
+        """No error and no differential, or no answer to some probe: ask a SQL database to wait (validators.timing_proof)."""
+        if not self.timing.enabled or language != SQL:
+            return result
+        inputs = [path_point(exchange, int(param), tested) if loc == _PATH else
+                  Point(f"{loc} parameter {param!r}", value, partial(mutate, exchange, loc, param), tested)
+                  for loc, param, value in points]
+        return await TimingProof(TIMED_SQL, self.name, _CLASS[SQL], self.timing, self.run_context,
+                                 finding, exchange).extend(result, inputs)
+
+    async def _syntax_error(self, probe, language, value, baseline, read_only):
         """((detail, evidence, attack, controls) | None, every probe answered)."""
         rx = _SYNTAX_ERRORS[language]
         if rx.search(baseline.body or ""):
@@ -370,6 +377,11 @@ class InbandInjectionValidator(Validator):
             again = await probe(broken)
             if again is None or not rx.search(again.body or ""):
                 continue
+            repeats = not read_only or await self._error_follows(probe, rx, broken, clean[0])
+            if repeats is None:
+                return None, False
+            if not repeats:
+                continue
             shown = " ".join(error.group(0).split())[:120]
             return (f"{broken!r} breaks the query's syntax ({shown!r}, HTTP {hit.status}, twice) "
                     f"while {clean[0]!r} does not (HTTP {clean[1].status}).",
@@ -377,6 +389,14 @@ class InbandInjectionValidator(Validator):
                     f"request's answer and from the balanced control.",
                     hit, (clean[1], again)), True
         return None, True
+
+    @staticmethod
+    async def _error_follows(probe, rx, broken: str, control: str) -> bool | None:
+        """Whether the error comes with the broken value only, in a random order."""
+        async def shows(payload, wanted):
+            out = await probe(payload)
+            return None if out is None else (rx.search(out.body or "") is not None) == wanted
+        return await follows(lambda: shows(broken, True), lambda: shows(control, False))
 
     async def _boolean(self, probe, sign, base, language, value, read_only):
         for fam in families(language, value, read_only=read_only):
@@ -392,19 +412,33 @@ class InbandInjectionValidator(Validator):
                 continue
             t2, st2 = await ask(fam.true2)
             f2, sf2 = await ask(fam.false2)
-            t3, st3 = await ask(fam.true1)
-            f3, sf3 = await ask(fam.false1)
-            if None in (t2, f2, t3, f3):
+            if None in (t2, f2):
                 return None, False
-            if not (st1 == st2 == st3 and sf1 == sf2 == sf3):
+            if st1 != st2 or sf1 != sf2:
+                continue
+            again: list = []
+
+            def member(payloads, wanted):
+                turns = iter(random_order(READ_REPEATS))       # the two pairs by turns nobody knows
+
+                async def one():
+                    out, seen = await ask(payloads[next(turns)])
+                    again.append(out)
+                    return None if out is None else seen == wanted
+                return one
+            repeats = await follows(member((fam.true1, fam.true2), st1), member((fam.false1, fam.false2), sf1),
+                                    READ_REPEATS if read_only else _WRITE_REPEATS)
+            if repeats is None:
+                return None, False
+            if not repeats:
                 continue
             kind = "OR" if fam.widens else "AND"
             return (f"the {fam.label} {kind} conditions {fam.true1!r} / {fam.true2!r} (true) and "
                     f"{fam.false1!r} / {fam.false2!r} (false) are evaluated: true answered HTTP "
                     f"{t1.status} ({len(t1.body or '')} bytes), false HTTP {f1.status} "
                     f"({len(f1.body or '')} bytes).",
-                    f"Boolean differential: two independent true/false pairs agree, the first pair "
-                    f"repeats, and the {'false' if fam.widens else 'true'} members answer like the "
+                    f"Boolean differential: two independent true/false pairs agree and repeat "
+                    f"in a random order, and the {'false' if fam.widens else 'true'} members answer like the "
                     f"captured value.", attack,
-                    tuple(o for o in (t1, f1, t2, f2, t3, f3) if o is not attack)), True
+                    tuple(o for o in (t1, f1, t2, f2, *again) if o is not attack)), True
         return None, True

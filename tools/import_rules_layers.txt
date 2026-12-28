@@ -57,7 +57,9 @@ harness.naming
 harness.objective_profiles
 harness.openapi_ingest
 harness.ownership_declarations
+harness.origin_quiet
 harness.path_keys
+harness.timing_proof
 harness.payload_library
 harness.plane_verdict
 harness.principals
@@ -261,6 +263,7 @@ harness.objective_completion
 harness.orchestrator*
 harness.pattern_memory
 harness.retest_session
+harness.session_import*
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator

@@ -12,10 +12,11 @@ the low-level primitives; this wraps them with enumeration and a body/URL rebuil
 from __future__ import annotations
 
 import re
+from urllib.parse import parse_qsl, urlsplit
 
 from harness.models import HttpExchange
 from harness.validators.request_inputs import (
-    body_inputs, is_pointer, leaf_name, mutate_body, untested_inputs,
+    body_inputs, body_value, is_pointer, leaf_name, mutate_body, untested_inputs,
 )
 from harness.validators.sqlmap_params import _mutate_query_param, _query_top_level_params
 
@@ -229,6 +230,16 @@ def coverage_note(coverage: str, finding, exchange: HttpExchange | None = None) 
         return (" Not every parameter was tested" + (f" (left out: {left})" if left else "")
                 + ", so this is not a negative for the endpoint.")
     return ""
+
+
+def current_value(exchange: HttpExchange, loc: str, param: str) -> str:
+    """The captured value of one input as text ("" when absent or not a scalar)."""
+    if loc == QUERY:
+        pairs = parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True)
+    else:
+        value = body_value(exchange, param)
+        return "" if value is None else str(value)
+    return next((v for k, v in pairs if k == param), "")
 
 
 def mutate(exchange: HttpExchange, loc: str, param: str, value: str) -> tuple[str, str]:

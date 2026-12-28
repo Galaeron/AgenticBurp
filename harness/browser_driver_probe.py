@@ -49,23 +49,35 @@ _MARKER = re.compile(r"(?:alert:)?\d{10,14},https?://[\w.:\[\]-]{1,260}")    # "
 _WATCH_JS = """(() => {
   const state = {handlers: [], arrived: 0, omitted: []};
   Object.defineProperty(window, %(key)s, {value: state});
+  // A proxy keeps the name, length and "[native code]" text of the function it stands for.
+  const watch = (fn, apply) => new Proxy(fn, {apply});
+  const bound = new WeakMap();    // a bound function -> the function it was made from
+  state.source = f => {
+    while (bound.has(f)) f = bound.get(f);
+    return f;
+  };
+  Function.prototype.bind = watch(Function.prototype.bind, (bind, fn, args) => {
+    const made = Reflect.apply(bind, fn, args);
+    if (args.length < 2) bound.set(made, fn);     // more arguments move the event: not readable
+    return made;
+  });
   const add = EventTarget.prototype.addEventListener;
   add.call(window, 'message', e => { if (%(senders)s.includes(e.origin)) state.arrived++; }, true);
-  EventTarget.prototype.addEventListener = function (type, fn, ...rest) {
-    const target = this || window;
-    if (type === 'message' && fn && target === window && state.handlers.length < 20)
-      state.handlers.push(fn);
-    return add.call(target, type, fn, ...rest);
-  };
+  EventTarget.prototype.addEventListener = watch(add, (plain, target, args) => {
+    if (args[0] === 'message' && args[1] && (target || window) === window && state.handlers.length < 20)
+      state.handlers.push(args[1]);
+    return Reflect.apply(plain, target, args);
+  });
   const plain = window.fetch;
-  if (plain) window.fetch = function (input, init) {
+  if (plain) window.fetch = watch(plain, (fetch, self, args) => {
+    const [input, init] = args;
     try {
       const how = (init && init.credentials) || (input && input.credentials);
       if (how === 'omit' && state.omitted.length < 50)
         state.omitted.push(new URL((input && input.url) || input, document.baseURI).href);
     } catch (e) { /* the page's own call decides what is wrong with it */ }
-    return plain.apply(this || window, arguments);
-  };
+    return Reflect.apply(fetch, self, args);
+  });
 })();"""
 
 _READ_WATCH_JS = """key => {
@@ -74,7 +86,7 @@ _READ_WATCH_JS = """key => {
   const all = state.handlers.slice();
   if (window.onmessage) all.push(window.onmessage);
   const text = f => {
-    try { return Function.prototype.toString.call(typeof f === 'function' ? f : f.handleEvent); }
+    try { return Function.prototype.toString.call(state.source(typeof f === 'function' ? f : f.handleEvent)); }
     catch (e) { return ''; }
   };
   return {handlers: Array.from(new Set(all)).map(f => text(f).slice(0, 20000)),

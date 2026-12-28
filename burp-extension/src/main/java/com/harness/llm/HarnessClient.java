@@ -467,6 +467,8 @@ public class HarnessClient {
      */
     static final java.util.Map<String, String> PLANE_REFUSALS = java.util.Map.ofEntries(
             java.util.Map.entry("unknown_plan", "the harness has no such plan"),
+            java.util.Map.entry("target_policy", "the engagement's limits (window, excluded hosts or paths, phase, "
+                    + "captured-only) do not allow the plan's request; the harness log and the plan's ledger say which"),
             java.util.Map.entry("not_dispatched", "the plan was not dispatched to Burp"),
             java.util.Map.entry("dispatch_nonce_required", "the result carried no dispatch nonce"),
             java.util.Map.entry("dispatch_nonce_mismatch", "a newer dispatch of this plan superseded this run"),
@@ -515,11 +517,18 @@ public class HarnessClient {
         /** The traffic marker header every send of the plan carries; both null when it is off. */
         public final String markerHeader;
         public final String markerValue;
+        /** The engagement's limits every send of the plan is checked against. */
+        public final com.harness.llm.logic.EngagementLimits limits;
         public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy) {
             this(nonce, policy, null, null);
         }
         public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy,
                              String markerHeader, String markerValue) {
+            this(nonce, policy, markerHeader, markerValue, com.harness.llm.logic.EngagementLimits.NONE);
+        }
+        public PlaneDispatch(String nonce, com.harness.llm.logic.PlanePolicy policy, String markerHeader,
+                             String markerValue, com.harness.llm.logic.EngagementLimits limits) {
+            this.limits = limits;
             this.nonce = nonce;
             this.policy = policy;
             this.markerHeader = markerHeader;
@@ -585,7 +594,32 @@ public class HarnessClient {
         String[] marker = parseMarker(reply.get("traffic_marker"));
         return new PlaneDispatch(nonce.getAsString(), new com.harness.llm.logic.PlanePolicy(
                 trueField(policy, "active_enabled"), trueField(policy, "allow_mutating_replay"), budget),
-                marker[0], marker[1]);
+                marker[0], marker[1], parseLimits(reply.get("engagement_limits")));
+    }
+
+    /**
+     * The dispatch's engagement limits; none when the field is absent (an older harness) or
+     * null (nothing is set). Limits that cannot be read fail the dispatch: nothing is sent.
+     */
+    static com.harness.llm.logic.EngagementLimits parseLimits(com.google.gson.JsonElement el) throws HarnessException {
+        if (el == null || el.isJsonNull()) return com.harness.llm.logic.EngagementLimits.NONE;
+        try {
+            var limits = el.getAsJsonObject();
+            var window = limits.get("window_seconds");
+            var host = limits.get("only_host");
+            java.util.List<String> paths = new java.util.ArrayList<>();
+            for (var path : limits.get("excluded_path_prefixes").getAsJsonArray()) {
+                if (!path.getAsJsonPrimitive().isString() || !path.getAsString().startsWith("/")) {
+                    throw new IllegalStateException("not a path");
+                }
+                paths.add(path.getAsString());
+            }
+            return new com.harness.llm.logic.EngagementLimits(
+                    window.isJsonNull() ? null : (Long) window.getAsBigDecimal().longValueExact(),
+                    host.isJsonNull() ? null : host.getAsString(), paths);
+        } catch (RuntimeException unreadable) {
+            throw failed("malformed", "Harness dispatch carried engagement limits this extension cannot read; nothing was sent.");
+        }
     }
 
     /**

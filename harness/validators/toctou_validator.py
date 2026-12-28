@@ -34,7 +34,7 @@ raised max_burst_size), then fired through its executor. Standalone registry
 callers retain the legacy direct-client compatibility path.
 """
 from __future__ import annotations
-from harness import guardrails, scope_lock
+from harness import guardrails, origin_quiet, scope_lock
 
 import asyncio
 import json
@@ -353,7 +353,8 @@ class ToctouValidator(Validator):
                                         race.n, race.unanswered, race.refusals)
         if responses is not None:
             return responses, "in one HTTP/2 single packet"
-        responses = await asyncio.gather(*[self._race_fire_one(race, i) for i in range(1, race.n + 1)])
+        async with origin_quiet.together(self.run_context, race.exchange.url):
+            responses = await asyncio.gather(*[self._race_fire_one(race, i) for i in range(1, race.n + 1)])
         return responses, "(asyncio.gather)"
 
     async def _race_fire_one(self, race: _Race, i: int):

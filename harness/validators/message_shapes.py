@@ -35,6 +35,13 @@ _SINKS = ((HTML, re.compile(r"innerHTML|outerHTML|insertAdjacentHTML|document\.w
           (ADDRESS, re.compile(r"location|\.href|window\.open|\.src\b|\.action\b")),
           (CODE, re.compile(r"\beval\s*\(|\bFunction\s*\(|setTimeout\s*\(|setInterval\s*\(|execScript")))
 
+# An origin check that looks at the beginning: a scheme, startsWith, indexOf(...) === 0, /^.../.
+_FROM_START = re.compile(r"startsWith|://|/\^|RegExp\(\s*['\"`]\^|indexOf\([^()]*(?:\([^()]*\))?[^()]*\)\s*={2,3}\s*0")
+# What a call with the message may be without hiding what is read from it.
+_TELLS_NOTHING = frozenset(
+    "if switch while for return typeof catch log debug info warn error postMessage parse stringify String "
+    "Number Boolean parseInt parseFloat encodeURIComponent createTextNode isArray keys test push".split())
+
 
 @dataclass
 class Reading:
@@ -44,7 +51,8 @@ class Reading:
     prefixes: list[str] = field(default_factory=list)
     parses_json: bool = False
     sinks: list[str] = field(default_factory=list)
-    origin_check: str = ""      # "" none seen, "starts" or "ends": which lookalike may pass a bad one
+    origin_check: str = ""      # "" none seen, "starts" or "ends": the lookalike to try first
+    unread: str = ""            # why nothing useful is known of a handler, "" when it was read
 
 
 @dataclass(frozen=True)
@@ -107,8 +115,12 @@ class _Reader:
         self.scripts = scripts
         self.out = Reading()
         self._seen: set[tuple[str, tuple[str, ...]]] = set()
+        self._lost: list[str] = []      # functions the whole message goes to, not found
 
     def handler(self, source: str) -> None:
+        if not source.strip() or re.search(r"\{\s*\[native code\]\s*\}\s*$", source):
+            self.out.unread = "a handler's source cannot be read"
+            return
         param, body = _split_head(source)
         self._function(param, body, None, 0)
 
@@ -139,7 +151,7 @@ class _Reader:
             if pattern.search(body) and kind not in self.out.sinks:
                 self.out.sinks.append(kind)
         if re.search(r"\borigin\b", body) and not self.out.origin_check:
-            self.out.origin_check = "starts" if re.search(r"startsWith|://", body) else "ends"
+            self.out.origin_check = "starts" if _FROM_START.search(body.replace("\\/", "/")) else "ends"
         if re.search(r"JSON\s*\.\s*parse", body):
             self.out.parses_json = True
         if depth < _MAX_DEPTH:
@@ -205,6 +217,8 @@ class _Reader:
                 found = self._definition(m[1])
                 if found is not None:
                     self._function(*found, into, depth + 1)
+                elif not into and m[1] not in _TELLS_NOTHING:
+                    self._lost.append(m[1])
 
     def _definition(self, name: str) -> tuple[str, str] | None:
         """(first parameter, body) of the function `name` in the page's scripts."""
@@ -236,6 +250,8 @@ def read(handlers: list[str], scripts: list[str]) -> Reading:
     reader = _Reader(scripts)
     for source in handlers:
         reader.handler(source)
+    if reader._lost and not reader.out.unread and not reader.out.sinks and not any(reader.out.fields):
+        reader.out.unread = f"the message goes to {reader._lost[0]}(), whose source was not found"
     return reader.out
 
 

@@ -33,6 +33,11 @@ Ending. A cancel or a pause of the run ends a command that is running: its proce
 and container are stopped and proved gone before the run says it is cancelled or paused
 (tool_runner.call_cancellable); when that fails, the run says so.
 
+Limits. The engagement's target policy (excluded paths, window and daily hours, excluded
+hosts, max_phase, captured-only) is judged before a command starts and by the proxy for
+every request while it runs, by the same code the run's transport uses. It stands above the
+rules below: no "allow" rule and no approval lifts it. The result names what it refused.
+
 Rules. The proxy also applies the operator's path rules to every request, and counts a
 method override as the method it asks for; an older proxy image is refused.
 
@@ -57,9 +62,11 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from harness import scope_lock
 from harness.unsafe_agent.operations import SANDBOX_UNAVAILABLE, EnvironmentPause
+from harness.target_request_policy import TargetRequestPolicy
 from harness.unsafe_agent.precondition import PinnedTarget, UnsafeAgentRefused
 
 SETTING = "unsafe_agent.shell_tools"
@@ -117,7 +124,6 @@ def container_origin(target: PinnedTarget) -> tuple[str, str, int]:
     target is reached through the docker host alias."""
     from harness import tool_runner
     origin = tool_runner.localhost_url(target.origin)
-    from urllib.parse import urlsplit
     parts = urlsplit(origin)
     host = scope_lock.canonical_host(parts.hostname or "") or ""
     return origin.rstrip("/"), host, parts.port or (443 if parts.scheme == "https" else 80)
@@ -171,8 +177,8 @@ def browser_argv(url: str, proxy_url: str) -> list[str]:
 
 def launch_in_sandbox(argv: list[str], *, image: str, host: str, port: int, run_id: str,
                       tool_tag: str, marker: tuple[str, str] | None, max_requests: int,
-                      allow_writes: bool, timeout: float = COMMAND_TIMEOUT,
-                      target_url: str = "", receipt: dict | None = None,
+                      allow_writes: bool, policy: TargetRequestPolicy, origin: str,
+                      timeout: float = COMMAND_TIMEOUT, target_url: str = "", receipt: dict | None = None,
                       argv_for: Callable[[str], list[str]] | None = None,
                       entrypoint: str = "", cancel: Any = None, rules: list | None = None,
                       approved: bool = False) -> Launch:
@@ -183,6 +189,7 @@ def launch_in_sandbox(argv: list[str], *, image: str, host: str, port: int, run_
     proved removed. `argv_for(proxy_url)`, when given, builds the argv once the
     proxy's address is known (the browser's proxy flag); `entrypoint` replaces
     the image's (the live proof runs its probe with the sqlmap image's python).
+    `policy` is the engagement's target policy, judged on `origin`, the target's own.
     `cancel` (polled) ends the command. `rules` and `approved` are for the proxy
     (egress_proxy.AgentPolicy)."""
     from harness import tool_runner, tool_runner_sandbox
@@ -191,7 +198,8 @@ def launch_in_sandbox(argv: list[str], *, image: str, host: str, port: int, run_
         destinations=[(host, port)], run_id=run_id, tool_tag=tool_tag,
         min_interval=tool_runner_sandbox._pacing_interval(), host_alias=tool_runner._HOST_ALIAS,
         marker=marker, agent={"max_requests": max_requests, "allow_writes": allow_writes,
-                              "rules": list(rules or ()), "approved": bool(approved)})
+                              "rules": list(rules or ()), "approved": bool(approved),
+                              "policy": policy.to_plain(), "origin": origin})
     net.up()
     try:
         problem = net.pin_problem(host) or net.policy_problem()
@@ -260,11 +268,24 @@ class AgentShell:
     # Set by the run: whether it is paused or cancelled, and the proxy's path rules.
     stopped: Callable[[], bool] = lambda: False
     rules: list[dict] = field(default_factory=list)
+    # The engagement's limits; without them no command runs.
+    policy: TargetRequestPolicy | None = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def refusal(self) -> str:
         """Why no command may run now (re-checked before every call), or ""."""
         return (self.check or (lambda: environment_problem(self.target)))()
+
+    def _limit(self, url: str) -> str:
+        """Why the engagement's limits refuse a command aimed at `url` now, or ""."""
+        if self.policy is None:
+            return "the engagement's target policy is not known"
+        parts = urlsplit(url)
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        terms = self.policy.terms
+        return self.policy.wire_denial(self.target.origin, path) or (
+            terms.tool_denial(category=TERMS_CATEGORY, phase="exploitation")
+            if terms is not None else "")
 
     def prompt(self) -> str:
         origin, _, _ = container_origin(self.target)
@@ -301,11 +322,12 @@ class AgentShell:
                        "writes": bool(writes_approved)}
         try:
             argv, argv_for, url = self._plan(tool, args)
-            reason = self.refusal()
+            reason = self._limit(url) or self.refusal()
             if reason:
                 raise ShellRefused(reason.removeprefix("refused: "))
         except ShellRefused as e:
             return self._refused(entry, f"refused: {e}")
+        assert self.policy is not None      # _limit
         async with self._lock:
             if self.stopped():
                 return self._refused(entry, "refused: the run is paused or cancelled")
@@ -322,7 +344,8 @@ class AgentShell:
                     run_id=self.run_id, tool_tag=f"agent_{tool}:{agent}", marker=self.marker,
                     max_requests=reserved, allow_writes=bool(writes_approved),
                     timeout=self.timeout, target_url=url, argv_for=argv_for,
-                    cancel=self.stopped, rules=self.rules,
+                    cancel=self.stopped, rules=self.rules, policy=self.policy,
+                    origin=self.target.origin,
                     approved=bool(approved or writes_approved))
             except Exception as e:  # boundary: a sandbox failure refuses or pauses, never a crash
                 if not isinstance(e, tool_runner.ToolCleanupFailed):    # it may have sent
@@ -357,24 +380,36 @@ class AgentShell:
             result["stopped"] = "the run was paused or cancelled: the command was ended"
         if counts["refused"]:
             result["refused_requests"] = counts["refused"]
+            notes = []
+            if counts["limits"]:
+                result["limits_refused"] = counts["limits"]
+                notes.append("the engagement's limits refused requests (limits_refused says why): "
+                             "no rule or approval lifts them, do not try another spelling")
             if counts["refused"].get("write_needs_approval"):
-                result["note"] = ("writes were refused: pass \"writes\": true to ask the "
-                                  "operator, or use http_send")
+                notes.append("writes were refused: pass \"writes\": true to ask the "
+                             "operator, or use http_send")
+            if notes:
+                result["note"] = "; ".join(notes)
         self.audit({**entry, "exit_code": launch.returncode, "timed_out": launch.timed_out,
                     "stdout_bytes": len(launch.stdout), "stderr_bytes": len(launch.stderr),
                     "stdout_sha256": _digest(launch.stdout),
                     "stderr_sha256": _digest(launch.stderr),
                     "output_head": launch.stdout[:200], "sends": counts["sends"],
-                    "writes": counts["writes"], "refused_requests": counts["refused"]})
+                    "writes": counts["writes"], "refused_requests": counts["refused"],
+                    "limits_refused": counts["limits"]})
         return result
 
 
 def _proxy_counts(decisions: list[dict]) -> dict:
-    """Requests the proxy let through (sends), of which writes, and its refusals by reason."""
+    """Requests the proxy let through (sends), of which writes, its refusals by reason
+    and, of those the engagement's limits made, the limit's own words."""
+    from harness.egress_proxy import POLICY_REFUSED
     allowed = [d for d in decisions if d.get("decision") == "allowed"]
-    refused = Counter(str(d.get("reason") or "").split(":", 1)[0] for d in decisions
-                      if d.get("decision") == "refused" and d.get("method") != "PIN")
+    reasons = [str(d.get("reason") or "").partition(":") for d in decisions
+               if d.get("decision") == "refused" and d.get("method") != "PIN"]
+    refused = Counter(code for code, _, _ in reasons)
+    limits = Counter(why.strip() for code, _, why in reasons if code == POLICY_REFUSED)
     return {"sends": len(allowed),
             "writes": sum(1 for d in allowed
                           if str(d.get("method") or "").upper() not in SAFE_METHODS),
-            "refused": dict(refused)}
+            "refused": dict(refused), "limits": dict(limits)}

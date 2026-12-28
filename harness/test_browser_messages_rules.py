@@ -4,6 +4,7 @@ rewritten, the limits, and what happens with the switch off or no browser at all
 import asyncio
 import contextlib
 import json
+import secrets
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -89,8 +90,24 @@ class HandlerReadingTests(unittest.TestCase):
     def test_which_lookalike_an_origin_check_gets(self):
         for source, wanted in (("e => { if (!e.origin.endsWith('shop.example')) return; }", "ends"),
                                ("e => { if (!e.origin.startsWith('https://shop.example')) return; }", "starts"),
+                               (r"e => { if (!/^https?:\/\/shop\.example/.test(e.origin)) return; }", "starts"),
+                               (r"e => { if (!/https:\/\/shop\.example/.test(e.origin)) return; }", "starts"),
+                               ("e => { if (/^shop/.test(e.origin)) return; }", "starts"),
+                               ("e => { if (e.origin.indexOf('shop.example') === 0) go(); }", "starts"),
+                               ("e => { if (e.origin.indexOf(host()) === 0) go(); }", "starts"),
+                               ("e => { if (e.origin.indexOf('shop.example') > -1) go(); }", "ends"),
+                               (r"e => { if (!/shop\.example$/.test(e.origin)) return; }", "ends"),
                                ("e => { out.innerHTML = e.data; }", "")):
             self.assertEqual(ms.read([source], []).origin_check, wanted)
+
+
+    def test_a_handler_that_says_nothing_is_marked_unread(self):
+        for source, unread in (("function () { [native code] }", True), ("", True), ("e => table.go(e)", True),
+                               ("e => table.go(e.data)", True), ("e => { console.log(e); }", False),
+                               ("e => { if (e.data) out.innerHTML = e.data; }", False),
+                               ("e => { note(e); out.textContent = e.data.v; }", False)):
+            with self.subTest(source=source):
+                self.assertEqual(bool(ms.read([source], []).unread), unread)
 
 
 class AddressTests(unittest.TestCase):
@@ -256,6 +273,71 @@ class LimitTests(unittest.TestCase):
                         _capture("http://shop.example/logout")):
             browser, results = self.run_leg([capture])
             self.assertEqual((browser.loads, results[0].status), (0, "skipped"), capture.url)
+
+
+class _Answers(_Browser):
+    """A page that answers: `answer(signed_in)` gives {field: value} for one load. A context
+    keeps what the page chose in it, as a choice in localStorage or a cookie is kept."""
+
+    def __init__(self, answer, asked=True):
+        super().__init__()
+        self.answer, self.asked, self.contexts = answer, asked, 0
+
+    async def context(self, headers):
+        self.contexts += 1
+        kept = {name: {str(value)} for name, value in self.answer(bool(headers)).items()}
+        page = self
+
+        class Context:
+            async def message(self, url, messages, sender=""):
+                page.loads += 1
+                handlers = ["e => { e.source.postMessage({type: 'cfg', v}, '*') }"] if page.asked else []
+                return PageObservation(url, requests_sent=1, handlers=handlers, messages_arrived=len(messages),
+                                       messages_sent=len(messages), answers=dict(kept))
+        return Context()
+
+
+class WhoseDataTests(unittest.TestCase):
+    def verdicts(self, answer, times, *, asked=True, max_pages=20):
+        async def go():
+            out = []
+            with patch.object(bm.global_throttle, "acquire", new=lambda run: asyncio.sleep(0)):
+                for _ in range(times):
+                    page = _Answers(answer, asked)
+                    leg = bm.BrowserMessagesValidator(driver=page)
+                    attempt = bm._Attempt(page, _capture(), bm._RunPages(max_pages), None, "http://shop.example")
+                    result = await leg._messages(attempt)
+                    out.append((result.status, page.loads, result.summary))
+            return out
+        return asyncio.run(go())
+
+    def test_a_random_choice_is_never_the_users_data(self):
+        # By chance a choice between two passes once in 4,096 tries, so 40 runs show it is not 1 in 5.
+        for values in (2, 3, 6):
+            for asked in (True, False):
+                with self.subTest(values=values, asked=asked):
+                    got = self.verdicts(lambda signed_in, n=values: {"variant": secrets.randbelow(n)}, 40, asked=asked)
+                    self.assertLessEqual(sum(status == "confirmed" for status, _, _ in got), 1)
+                    self.assertLess(sum(loads for _, loads, _ in got) / 40, 9, "a misfit did not end the loads")
+
+    def test_data_that_follows_the_login_is_confirmed_every_time(self):
+        def account(signed_in):
+            return {"variant": secrets.randbelow(2), **({"user.email": "a@b.c"} if signed_in else {})}
+        for asked in (True, False):
+            for status, loads, summary in self.verdicts(account, 20, asked=asked):
+                self.assertEqual((status, loads), ("confirmed", 14 if asked else 13), summary)
+
+    def test_values_that_change_or_come_to_everyone_are_a_lead(self):
+        for answer in (lambda signed_in: {"at": secrets.token_hex(4)}, lambda signed_in: {"height": 420}):
+            self.assertEqual({s for s, _, _ in self.verdicts(answer, 5)}, {"supported"})
+
+    def test_too_few_loads_left_is_the_lead_and_says_why(self):
+        def account(signed_in):
+            return {"user.email": "a@b.c"} if signed_in else {}
+        for max_pages, status, loads in ((13, "supported", 2), (14, "confirmed", 14)):
+            got = self.verdicts(account, 1, max_pages=max_pages)[0]
+            self.assertEqual(got[:2], (status, loads))
+        self.assertIn("takes 12 page loads and this run has 11 left", self.verdicts(account, 1, max_pages=13)[0][2])
 
 
 class SwitchTests(unittest.TestCase):
