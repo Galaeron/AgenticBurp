@@ -25,9 +25,11 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   delay: the target must calculate and wait 0, 2 and 4 s in a secret random order, and all twelve or more answers must fit. Slow or
   uneven pages end as undecided, before any delay is sent. The harness sends nothing else to that host meanwhile,
   except sqlmap and a browser.
-- **NoSQL injection was confirmed on about 1 in 20 tests of a page that answers at random.** Its proof now repeats in a
-  random order: 16 more requests, only where something was about to be confirmed. On a write, one input now takes up to 10
-  sends (was 6): `validators.mutating_ceiling_by_check.nosql` must allow 10.
+- **NoSQL, SQL, LDAP and XPath injection could be confirmed on a page that answers at random**, in about 1 of 20 tests of
+  such a page. Their proofs now repeat in a random order: 16 more requests, only where something is about to be confirmed.
+  Findings confirmed earlier on a page that changes by itself are worth a retest.
+- On a write one verdict now takes up to 10 sends for NoSQL (was 6) and 12 for SQL, LDAP and XPath (was 8). A lower
+  `validators.mutating_ceiling_by_check` skips the input and says so.
 - Hidden inputs: names of one letter are compared with four different random names.
 
 ### Inputs no page shows

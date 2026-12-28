@@ -1,8 +1,8 @@
-"""A page that answers by chance or by turns is not a NoSQL injection.
+"""A page that answers by chance or by turns is no NoSQL, SQL, LDAP or XPath injection.
 
-The parts of the nosql check that confirm are driven against made-up answers, many times:
-a proof that rests on two repeats in a fixed order was passed by a page that answers
-200 or 400 at random about once in twenty runs.
+The parts of the nosql and inband_injection checks that confirm are driven against made-up
+answers, many times: a proof that rests on a few repeats in a fixed order was passed by a
+page that answers 200 or 400 at random about once in twenty runs.
 """
 import asyncio
 import json
@@ -13,6 +13,7 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 from harness.models import Finding, HttpExchange
+from harness.validators import inband_injection_validator as iv
 from harness.validators import nosql_validator as nv
 
 RUNS = 400
@@ -90,7 +91,7 @@ class RandomPageTests(unittest.TestCase):
                 self.assertEqual(sum(_run(_by_turns(), **SHAPES[name])[0] is not None for _ in range(RUNS)), 0)
 
     def test_the_proof_order_is_not_the_same_twice(self):
-        orders = {tuple(nv._random_order(8)) for _ in range(20)}
+        orders = {tuple(nv.random_order(8)) for _ in range(20)}
         self.assertGreater(len(orders), 15)
         self.assertTrue(all(sum(o) == 8 and len(o) == 16 for o in orders))
 
@@ -102,7 +103,7 @@ class RealFlawTests(unittest.TestCase):
         for _ in range(50):
             result, sent = _run(page)
             self.assertIsNotNone(result)
-            self.assertEqual(sent, 5 + 2 * nv._READ_REPEATS)
+            self.assertEqual(sent, 5 + 2 * nv.READ_REPEATS)
 
     def test_a_filter_built_from_the_path_is_confirmed_every_time(self):
         def page(url, body):
@@ -128,6 +129,75 @@ class RealFlawTests(unittest.TestCase):
             result, sent = _run(lambda url, body: _answer(200, "{}"), **SHAPES["write"])
             self.assertIsNone(result)
             self.assertLessEqual(sent, 4)
+
+
+def _inband(page, language, *, read_only=True):
+    """(proof or None, whether every probe answered, requests sent) of one input with the value 7."""
+    leg, sent = iv.InbandInjectionValidator(allowed_hosts=["t.test"]), []
+
+    async def probe(payload):
+        sent.append(payload)
+        return page(payload)
+    base = _answer(200, "one")
+
+    def sign(out, payload, value):
+        return out.status, out.body
+
+    async def go():
+        proof, complete = await leg._syntax_error(probe, language, "7", base, read_only)
+        if proof is None:
+            proof, answered = await leg._boolean(probe, sign, sign(base, "", ""), language, "7", read_only)
+            complete = complete and answered
+        return proof, complete
+    return *asyncio.run(go()), len(sent)
+
+
+class RandomPageInbandTests(unittest.TestCase):
+    def confirmed(self, page, **kw):
+        return {lang: sum(_inband(page, lang, **kw)[0] is not None for _ in range(RUNS)) for lang in iv._CLASS}
+
+    def test_a_page_of_two_answers_by_chance_is_never_confirmed(self):
+        rng = random.Random(5)
+        for shown in (["one", "two"], ["one", "one", "one", "two"]):
+            with self.subTest(shown):
+                def page(payload, shown=shown):
+                    return _answer(200, rng.choice(shown))
+                self.assertEqual(self.confirmed(page), dict.fromkeys(iv._CLASS, 0))
+                # A write stays within twelve sends a verdict: about 1 in 1,000 for each condition.
+                self.assertLessEqual(max(self.confirmed(page, read_only=False).values()), 12)
+
+    def test_a_page_that_shows_a_database_error_by_chance_is_never_confirmed(self):
+        rng = random.Random(6)
+        error = {iv.SQL: "you have an error in your sql syntax", iv.LDAP: "bad search filter", iv.XPATH: "XPathEvalError"}
+        for lang, text in error.items():
+            with self.subTest(lang):
+                def page(payload, text=text):
+                    return _answer(200, rng.choice(["one", text]))
+                self.assertEqual(sum(_inband(page, lang)[0] is not None for _ in range(RUNS)), 0)
+
+    def test_an_error_or_a_condition_that_follows_the_value_is_confirmed_every_time(self):
+        def broken(payload):
+            return _answer(200, "you have an error in your sql syntax" if payload == "7'" else "one")
+
+        def condition(payload):
+            return _answer(200, "none" if payload in ("7 AND 1=2", "7 AND 9 BETWEEN 4 AND 6") else "one")
+        for _ in range(50):
+            self.assertIsNotNone(_inband(broken, iv.SQL)[0])
+            for read_only, most in ((True, 2 + 4 + 2 * iv.READ_REPEATS), (False, iv._SENDS_PER_VERDICT)):
+                proof, _complete, sent = _inband(condition, iv.SQL, read_only=read_only)
+                self.assertIsNotNone(proof)
+                self.assertLessEqual(sent, most)
+
+    def test_an_input_that_stops_answering_during_the_proof_is_not_called_tested(self):
+        for last in (3, 9):
+            count = iter(range(100))
+
+            def page(payload, count=count, last=last):
+                if next(count) > last:
+                    return None
+                return _answer(200, "you have an error in your sql syntax" if payload == "7'" else "one")
+            with self.subTest(last):
+                self.assertEqual(_inband(page, iv.SQL)[:2], (None, False))
 
 
 if __name__ == "__main__":

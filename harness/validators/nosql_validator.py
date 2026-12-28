@@ -48,7 +48,7 @@ string or strips its punctuation answers all four alike.
 
 No split counts for repeating in a fixed order: a page that answers by chance, or by turns
 between two servers, repeats now and then. Before a read is confirmed, both sides are sent
-_READ_REPEATS times more in a secret random order (`_follows`), and every answer must be its
+READ_REPEATS times more in a secret random order (random_order.py), and every answer must be its
 own side's; a page that does not read the input passes that once in 12,870 orders at most. A
 write sends its two sides _WRITE_REPEATS times each, one pair and then the rest in such an
 order (1 in 40), which keeps it to ten sends.
@@ -57,7 +57,6 @@ from __future__ import annotations
 
 import re
 import json
-import secrets
 import uuid
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -73,6 +72,7 @@ from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .routing import LabelRule
 from .base import ValidationResult, Validator
+from .random_order import READ_REPEATS, follows, random_order
 from .readiness import Refusal
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, current_value, guessed_body, mutate, param_targets,
@@ -95,8 +95,6 @@ def _as_dict(guardrail) -> dict | None:
 _SENDS_PER_VERDICT = 10
 # A write's verdict: this many of each side, in a secret random order.
 _WRITE_REPEATS = 4
-# What a read's split must repeat, as often for each side, before it is confirmed.
-_READ_REPEATS = 8
 _UNKNOWN_OPERATOR = "$hx"   # no backend defines it: it matches nothing, or is an error
 # Path probing is GET/HEAD only; at most this many id-like segments are tried.
 _MAX_PATH_SEGMENTS = 2
@@ -343,24 +341,10 @@ def path_point(exchange: HttpExchange, index: int, tested: tuple[tuple[str, str]
     return Point(f"path segment {value!r}", value, build, tested, in_path=True)
 
 
-def _random_order(repeats: int) -> list[bool]:
-    """`repeats` times True and False, in secret random order."""
-    order = [True, False] * repeats
-    secrets.SystemRandom().shuffle(order)
-    return order
-
-
-async def _follows(attack, control, expected: tuple, plain: tuple) -> bool | None:
-    """Whether the answer follows what is sent: `attack` and `control` go out _READ_REPEATS
-    times each in a secret random order and must answer with the shapes `expected` and `plain`
-    every time. False at the first answer that does not; None when one got no answer."""
-    for attacking in _random_order(_READ_REPEATS):
-        out = await (attack() if attacking else control())
-        if out is None:
-            return None
-        if _shape(out) != (expected if attacking else plain):
-            return False
-    return True
+async def _fits(sending, shape: tuple) -> bool | None:
+    """Whether the answer to `sending` has this shape; None when there is none."""
+    out = await sending
+    return None if out is None else _shape(out) == shape
 
 
 def _still_apart(value, same: list, unknown: list) -> bool:
@@ -630,7 +614,7 @@ class NosqlValidator(Validator):
         last = None
         op.written.append(param)
         try:
-            for equal in _random_order(1) + _random_order(_WRITE_REPEATS - 1):  # one pair settles most inputs
+            for equal in random_order(1) + random_order(_WRITE_REPEATS - 1):  # one pair settles most inputs
                 side = same if equal else unknown
                 side.append(await self._nosql_send(op, loc, param, "$in" if equal else _UNKNOWN_OPERATOR, [value]))
                 if not _still_apart(first, same, unknown):
@@ -734,13 +718,13 @@ class NosqlValidator(Validator):
         if _shape(ne2) != _shape(ne) or _shape(eq2) != _shape(eq):
             decided.append((loc, param))  # unstable: not an operator effect
             return None
-        plain = iter(_random_order(_READ_REPEATS))      # half the controls are the plain value
-        follows = await _follows(
-            lambda: self._nosql_send(op, loc, param, "$ne", op.token),
-            lambda: (self._nosql_send(op, loc, param, None, op.token) if next(plain)
-                     else self._nosql_send(op, loc, param, control_op, control_value)), _shape(ne), _shape(eq))
-        if not follows:
-            if follows is False:
+        plain = iter(random_order(READ_REPEATS))      # half the controls are the plain value
+        repeats = await follows(
+            lambda: _fits(self._nosql_send(op, loc, param, "$ne", op.token), _shape(ne)),
+            lambda: _fits(self._nosql_send(op, loc, param, None, op.token) if next(plain) else
+                          self._nosql_send(op, loc, param, control_op, control_value), _shape(eq)))
+        if not repeats:
+            if repeats is False:
                 decided.append((loc, param))
             return None
         where = "query" if loc == QUERY else "body"
@@ -757,7 +741,7 @@ class NosqlValidator(Validator):
             confidence=0.9,
             evidence=f"Operator differential on the captured request: a non-matching "
                      f"{control_op} and the literal value agree, $ne differs, and both "
-                     f"repeat {_READ_REPEATS} times more in a random order." + widened)
+                     f"repeat {READ_REPEATS} times more in a random order." + widened)
         result.baseline_artifact_id = literal.artifact_id
         result.attack_artifact_id = ne.artifact_id
         result.control_artifact_ids = tuple(
@@ -773,11 +757,11 @@ class NosqlValidator(Validator):
         ne2 = await self._nosql_send(op, loc, param, "$ne", op.token)
         if ne2 is None:
             return None
-        follows = _shape(ne2) == _shape(ne) and await _follows(
-            lambda: self._nosql_send(op, loc, param, "$ne", op.token),
-            lambda: self._nosql_send(op, loc, param, None, op.token), _shape(ne), _shape(literal))
-        if not follows:
-            if follows is False:
+        repeats = _shape(ne2) == _shape(ne) and await follows(
+            lambda: _fits(self._nosql_send(op, loc, param, "$ne", op.token), _shape(ne)),
+            lambda: _fits(self._nosql_send(op, loc, param, None, op.token), _shape(literal)))
+        if not repeats:
+            if repeats is False:
                 decided.append((loc, param))
             return None
         where = "query" if loc == QUERY else "body"
@@ -882,9 +866,9 @@ class NosqlValidator(Validator):
             if (_shape(n_or) != _shape(base) or _shape(n_and) != _shape(base)
                     or _shape(t2) != _shape(t) or _shape(f2) != _shape(f)):
                 continue
-            follows = await _follows(lambda: probe(true_v), lambda: probe(false_v), _shape(t), _shape(f))
-            if not follows:
-                answered = answered and follows is False
+            repeats = await follows(lambda: _fits(probe(true_v), _shape(t)), lambda: _fits(probe(false_v), _shape(f)))
+            if not repeats:
+                answered = answered and repeats is False
                 continue
             distinct = _shape(base) != _shape(miss)
             detail = (f"the path segment {value!r} of GET {url} is evaluated as JavaScript "
