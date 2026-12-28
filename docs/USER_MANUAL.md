@@ -253,18 +253,18 @@ transport:
 
 | Setting | What it stops | What it does not stop |
 |---|---|---|
-| `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
+| `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
 | `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
-| `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect or in another spelling (`/%6cogout`). **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/Logout` (whole path parts, exact case); an action named in the query, such as `/?do=logout` |
+| `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect, in another spelling (`/%6cogout`), with a path parameter (`/logout;x=1`) or named by a rewrite header such as `X-Original-URL`. **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/Logout` (whole path parts, exact case); an action named in the query, such as `/?do=logout` |
 | `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
 
 These settings bind every program that sends for the harness:
 
 | Sender | How the settings hold |
 |---|---|
-| The harness itself | Each request is checked just before it leaves |
+| The harness itself | Each request is checked just before it leaves, those that sqlmap and ffuf make inside a run included. Outside a run nobody can check them, so the two do not start while `captured_only` or an excluded path is set |
 | The [unsafe agent](UNSAFE_MODE_GUIDE.md) | It does not start with `captured_only`, the `passive-only` profile, an excluded target or `max_phase: "recon"`, nor outside the window. The requests of its shell commands and browser are checked one by one in the egress proxy. No approval rule and no "yes" of yours lifts a setting. `max_phase: "scanning"` turns the shell off |
 | A test plan that Burp runs | The harness refuses to hand out a plan whose request is not allowed, and says why. The extension then checks each request: the time left, the excluded paths and, when hosts are excluded, that it goes to the plan's own host. **An extension older than the harness does not make this second check**: load the new jar |
 | The safety proxy ([PROXY_SETUP](../PROXY_SETUP.md)) | Each request that goes through it is checked, with the same configuration files; restart it after a change |

@@ -23,9 +23,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import config_model, egress_proxy as ep, engagement_terms, plane_limits, store
+from harness import (config_model, egress_proxy as ep, engagement_terms, ffuf_runner, plane_limits,
+                     request_meaning, store, target_request_policy, tool_runner, wire_raw)
+from harness.browser_driver import PlaywrightDriver, evaluate_browser_request, playwright_available
 from harness.engagement_terms import EngagementTerms
-from harness.target_request_policy import TargetRequestPolicy
+from harness.models import Finding, HttpExchange
+from harness.run_context import RunContext
+from harness.target_request_policy import TargetRequestPolicy, bound, unjudged_tool_denial
+from harness.test_browser_credential_isolation_callers import _html, _Origin
 from harness.test_egress_proxy import _Resolver, _send, _Upstream
 from harness.test_plane_dispatch import _PlaneRouteFixture, _query
 from harness.testing_fixtures.fake_store import module_temp_store
@@ -33,6 +38,7 @@ from harness.unsafe_agent import operations, precondition, shell
 from harness.unsafe_agent.gates import Budgets, Limits
 from harness.unsafe_agent.loop import ModelReply
 from harness.unsafe_agent.run import _shell_for, run_unsafe_agent
+from harness.validators.sqlmap import SqlmapValidator
 
 setUpModule, tearDownModule = module_temp_store()
 
@@ -79,7 +85,7 @@ class OneMeaningTests(unittest.TestCase):
         rng = random.Random(20270115)
         limits = policy("/logout", "/admin/delete")
         pieces = ["/", "//", "/./", "/../", "%2f", "%2F", "%252f", "%2e%2e", "..", "\\", "%5c",
-                  "%00", "%zz", "%", "?", "a", "logout", "Logout", "%6cogout", "%256cogout",
+                  "%00", "%zz", "%", "?", ";", "%3b", ";x=1", "a", "logout", "Logout", "%6cogout", "%256cogout",
                   "admin", "delete", "%64elete", "%c3%a9", "%ff", "-help", "%20", "+"]
         plain = TargetRequestPolicy.from_plain(json.loads(json.dumps(limits.to_plain())))
         agent = ep.AgentPolicy(max_requests=1, policy=plain, origin=ORIGIN)
@@ -153,6 +159,148 @@ class SecondsLeftTests(unittest.TestCase):
                 self.assertEqual(EngagementTerms.from_mapping(terms).seconds_left(NOON), seconds)
 
 
+REWRITES = ("/logout", "//logout", "logout", "/%6cogout", "/logout;x=1", "http://shop.test/logout",
+            "HTTPS://shop.test/a/../logout?b", "/logout#a")
+
+
+class RewriteHeaderTests(unittest.TestCase):
+    """X-Original-URL and its kin name a path; every sender judges it."""
+
+    def test_the_policy(self):
+        limits = policy("/logout")
+        for value in REWRITES:
+            for headers in ({"X-Original-URL": value}, [("a", "b"), ("x_rewrite_url", value)],
+                            {"X-Override-URL": value}):
+                self.assertIn("path policy", limits.denial_reason(ORIGIN + "/", headers), headers)
+        for headers in ({}, None, {"X-Original-URL": "/logout-help"}, {"X-Original-URL": ""},
+                        {"X-Original": "/logout"}, {"Referer": "/logout"}):
+            self.assertEqual(limits.denial_reason(ORIGIN + "/", headers), "", headers)
+        self.assertEqual(TargetRequestPolicy().denial_reason(ORIGIN + "/", {"X-Original-URL": "/%zz"}), "")
+        self.assertEqual(policy(max_phase="scanning").denial_reason(ORIGIN + "/", {"X-Original-URL": "/%zz"}), "")
+
+    def test_the_transport_the_session_and_the_wire(self):
+        config = {"transport": {"excluded_path_prefixes": ["/logout"]}}
+        origin = _Origin("127.0.0.1", {"/": _html("ok")}.get)
+        self.addCleanup(origin.close)
+
+        async def outcomes(value, config):
+            async with RunContext.create(allowed_hosts=["127.0.0.1"], config=config,
+                                         gate_config={"active_enabled": True}) as run:
+                url, named = origin.origin + "/", {"X-Original-URL": value}
+                run.sessions.register("s", "alice", {"Cookie": "a=1", **named}, allowed_origins=[origin.origin])
+                transport = run.target_transport()
+                sent = [await transport.send("GET", url, headers=named, capability="t"),
+                        await transport.send("GET", url, capability="t", session_ref="s")]
+                wire = []
+                for headers, session in ((tuple(named.items()), None), ((), "s")):
+                    try:
+                        wire_raw._admit(wire_raw._sends(run, [wire_raw.WireRequest("GET", url, headers)],
+                                                        capability="t", session_ref=session, case_ref="")[0])
+                        wire.append("ok")
+                    except wire_raw._Refused as e:
+                        wire.append(e.outcome)
+                browser = evaluate_browser_request(
+                    url=url, method="GET", resource_type="fetch", is_navigation=False, run_origin=origin.origin,
+                    scope=run.scope, target_policy=run.target_policy, headers=named)
+                return [o.outcome for o in sent] + wire + ["ok" if browser.allow else "blocked"]
+        self.assertEqual(asyncio.run(outcomes("/%6cogout", config)), ["blocked"] * 5)
+        self.assertEqual(origin.paths(), [])
+        self.assertEqual(asyncio.run(outcomes("/admin", config)), ["ok"] * 5)
+        self.assertEqual(asyncio.run(outcomes("/logout", {})), ["ok"] * 5)
+        self.assertEqual(len(origin.paths()), 4)
+
+    @unittest.skipUnless(playwright_available(), "Playwright's Chromium is not installed")
+    def test_a_script_in_the_browser(self):
+        page = _html("<script>fetch('/a', {headers: {'X-Original-URL': '/logout'}});"
+                     "fetch('/b', {headers: {'X-Original-URL': '/c'}})</script>")
+        origin = _Origin("127.0.0.1", {"/": page}.get)
+        self.addCleanup(origin.close)
+
+        async def go(config):
+            async with RunContext.create(allowed_hosts=["127.0.0.1"], config=config,
+                                         gate_config={"active_enabled": True}) as run:
+                await PlaywrightDriver().visit(origin.origin + "/", wait_ms=800, scope=run.scope, gate=run.gate,
+                                               budget=run.budget, run_context=run)
+        asyncio.run(go({"transport": {"excluded_path_prefixes": ["/logout"]}}))
+        self.assertIn("/b", origin.paths())
+        self.assertNotIn("/a", origin.paths())
+        origin.got.clear()
+        asyncio.run(go({}))
+        self.assertIn("/a", origin.paths())
+
+    def test_the_extension_knows_the_same_headers(self):
+        java = (ROOT / "burp-extension/src/main/java/com/harness/llm/logic/EngagementLimits.java").read_text("utf-8")
+        named = re.search(r"REWRITE_HEADERS = Set\.of\((.*?)\)", java)[1]
+        self.assertEqual(set(re.findall(r'"([^"]+)"', named)), set(request_meaning.REWRITE_HEADERS))
+
+
+class ToolWithoutARunTests(unittest.IsolatedAsyncioTestCase):
+    """sqlmap and ffuf aimed straight at the target: nobody can judge their requests."""
+    REFUSING = ((TargetRequestPolicy(captured_only=True), "transport.captured_only"),
+                (policy("/logout"), "transport.excluded_path_prefixes"))
+
+    async def launches(self, limits) -> tuple[str, str, int]:
+        """(ffuf's error, sqlmap's summary, programs started) under `limits`."""
+        started = []
+
+        def program(*args, **kw):
+            started.append(args)
+            raise FileNotFoundError("no program in this test")
+        with bound(limits), patch.object(tool_runner, "run", program), \
+                patch.object(tool_runner, "run_process", program):
+            ffuf = ffuf_runner.run_sync(ORIGIN + "/")
+            sqlmap = SqlmapValidator(allowed_hosts=["shop.test"])._request_step_limits(
+                Finding(vulnerability_class="sqli", confidence=0.5, severity="low", summary="", evidence="",
+                        suggested_test="", basis="derived"),
+                HttpExchange(url=ORIGIN + "/?id=1", method="GET", response_status=200))
+        return ffuf.error or "", getattr(sqlmap, "summary", ""), len(started)
+
+    async def test_refused_and_the_setting_is_named(self):
+        for limits, setting in self.REFUSING:
+            ffuf, sqlmap, started = await self.launches(limits)
+            self.assertIn(setting, ffuf)
+            self.assertIn(setting, sqlmap)
+            self.assertEqual(started, 0)
+        for limits in (TargetRequestPolicy(), policy(end="2999-01-01")):
+            ffuf, sqlmap, started = await self.launches(limits)
+            self.assertNotIn("not launched", ffuf + sqlmap)
+            self.assertEqual(started, 1)
+
+    def test_whose_policy(self):
+        def refused():
+            return unjudged_tool_denial()
+        with patch.object(target_request_policy, "_DEFAULT", [None]):
+            with patch.object(config_model, "load_config", lambda: config_model.build_config(
+                    {"transport": {"captured_only": True}})):
+                self.assertIn("captured_only", refused())
+            with patch.object(config_model, "load_config", side_effect=config_model.ConfigError(["bad"])):
+                self.assertIn("cannot be read", refused())
+            target_request_policy.set_default(TargetRequestPolicy())
+            self.assertEqual(refused(), "")
+            with bound(policy("/logout")):
+                self.assertIn("excluded_path_prefixes", refused())
+            self.assertEqual(refused(), "")
+
+    def test_the_orchestrator_sets_it(self):
+        from harness.orchestrator import Orchestrator
+        with patch.object(target_request_policy, "_DEFAULT", [None]):
+            before = engagement_terms.current()
+            self.addCleanup(engagement_terms.set_default, before)
+            Orchestrator(config_model.build_config({"transport": {"excluded_path_prefixes": ["/logout"]}}).data)
+            self.assertIn("excluded_path_prefixes", unjudged_tool_denial())
+
+    def test_a_tool_does_not_outlive_the_window(self):
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        end = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=4)
+        token = engagement_terms.bind(EngagementTerms.from_mapping({"end": end.isoformat()}))
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                tool_runner.run_process(sleeper, timeout=60)
+        finally:
+            engagement_terms.unbind(token)
+        self.assertLess((dt.datetime.now(dt.timezone.utc) - end).total_seconds(), 40)
+
+
 # -- the unsafe agent's egress proxy -----------------------------------------------
 
 class _Clocked(EngagementTerms):
@@ -210,7 +358,7 @@ class EgressProxyTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_path_named_by_a_rewrite_header(self):
         self.limit(policy("/logout"))
         for name in ("X-Original-URL", "x_rewrite_url"):
-            for value in ("/logout", "//logout", "logout", "/%6cogout", "http://shop.test/logout"):
+            for value in REWRITES:
                 with self.subTest(name=name, value=value):
                     self.assertEqual(await self.ask("/", headers=f"{name}: {value}\r\n"), 403)
         self.assertEqual(self.upstream.requests, [])
@@ -412,10 +560,11 @@ class _Model:
     name = "local-fake"
 
     def __init__(self, *replies):
-        self.replies, self.terms = list(replies), []
+        self.replies, self.terms, self.direct = list(replies), [], []
 
     async def complete(self, system, user):
         self.terms.append(engagement_terms.current())
+        self.direct.append(unjudged_tool_denial())
         return ModelReply(data=self.replies.pop(0) if self.replies else {"tool": "finish", "args": {}}, tokens=1)
 
 
@@ -462,11 +611,13 @@ class StartTests(unittest.TestCase):
         model = _Model({"tool": "start_agent", "args": {"task": "look at the cart"}},
                        {"tool": "wait_agents", "args": {}})
         before = engagement_terms.current()
-        asyncio.run(run_unsafe_agent(unsafe(terms={"forbidden_tool_categories": ["sql_injection"]}),
-                                     target_url=self.URL, captured=[], model=model, mode="auto"))
+        asyncio.run(run_unsafe_agent(unsafe(
+            terms={"forbidden_tool_categories": ["sql_injection"]},
+            transport={"excluded_path_prefixes": ["/logout"]}), target_url=self.URL, captured=[], model=model, mode="auto"))
         self.assertGreaterEqual(len(model.terms), 3)
         for terms in model.terms:
             self.assertIn("forbidden", terms.tool_denial(category="sql_injection"))
+        self.assertTrue(all("excluded_path_prefixes" in why for why in model.direct), model.direct)
         self.assertIs(engagement_terms.current(), before)
 
 
@@ -580,6 +731,14 @@ class SafetyProxyTests(unittest.TestCase):
         self.assertTrue(self.blocked(addon, host="shop.test", host_header="pay.test"))
         self.assertFalse(self.blocked(addon))
         self.assertFalse(self.blocked(addon, hook="http_connect", host="::1", host_header="::1"))
+
+    def test_a_path_named_by_a_rewrite_header(self):
+        addon = self.addon("transport: {excluded_path_prefixes: [/logout]}")
+        for value, denied in ((REWRITES[0], True), (REWRITES[3], True), ("/a", False)):
+            flow = self.flow()
+            flow.request.headers["X-Original-URL"] = value
+            addon.request(flow)
+            self.assertEqual(flow.response is not None, denied, value)
 
     def test_the_scanning_phase_allows_reads_only(self):
         overlay = ("server: {allowed_hosts: [shop.test]}\nvalidators: {active_enabled: true, "

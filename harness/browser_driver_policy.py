@@ -51,6 +51,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
                               gate: "SafetyGate | None" = None,
                               budget: "RequestBudget | None" = None,
                               target_policy: "TargetRequestPolicy | None" = None,
+                              headers: dict | None = None,
                               ) -> "BrowserRequestDecision":
     """Decide whether one browser-driven request may proceed, and whether the
     captured identity's credentials (Authorization) may be attached to it.
@@ -68,7 +69,8 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
     `target_policy` is the run's target request policy (captured-only operation,
     excluded paths, engagement terms), the one every other send of the run obeys.
     It is checked on every request whatever its method, right after scope, and a
-    policy that cannot be evaluated blocks. The identity router always passes one.
+    policy that cannot be evaluated blocks. `headers` are the request's own, for a path
+    that one of them names. The identity router always passes one.
 
     `gate`/`budget` (opt-in): when a `gate` is supplied, a same-origin
     MUTATING (non-GET) subrequest is additionally routed through it, mirroring
@@ -106,7 +108,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
 
     if target_policy is not None:
         try:
-            denial = target_policy.denial_reason(url)
+            denial = target_policy.denial_reason(url, headers)
         except Exception as e:  # boundary: a policy that cannot be evaluated blocks
             denial = f"the target policy could not be evaluated ({type(e).__name__})"
         if denial:

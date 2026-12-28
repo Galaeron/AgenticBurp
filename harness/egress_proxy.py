@@ -203,8 +203,7 @@ class AgentPolicy:
         headers = list(headers)
         path = split_target(url)[1]
         reason = self.policy.wire_denial(self.origin, path)
-        for named in request_meaning.rewrite_targets(headers):
-            reason = reason or self.policy.wire_denial(self.origin, named)
+        reason = reason or self.policy.rewrite_denial(self.origin, headers)
         if self.policy.terms is not None and self.policy.terms.excluded_hosts:
             for name, value in headers:
                 if name.strip().lower() == "host":

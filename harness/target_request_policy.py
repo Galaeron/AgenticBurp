@@ -9,12 +9,16 @@ of the unsafe agent's container and the mitmproxy addon. They ask `wire_denial`,
 puts the raw request target through the same `denial_reason`. The egress proxy gets the
 policy as plain data (`to_plain`, `from_plain`) and runs this same file, so this module,
 engagement_terms and scope_lock import the standard library only at load."""
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import posixpath
 import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlsplit
 
+from harness import request_meaning
 from harness.scope_lock import parse_scope_url
 
 if TYPE_CHECKING:
@@ -53,14 +57,15 @@ def _target_paths(path):
     Both readings are returned so that an exclusion holds for either one. This
     lets a path-filter probe such as `name.bak%2500.md` be sent without it ever
     reaching an excluded path. Any other control character stays ambiguous.
+    Path parameters (`/logout;x=1`) are read two ways as well: some servers drop them
+    from each segment, others take them as part of its name.
     """
     decoded = _decoded_path(path)
     if decoded is None:
         return None
-    if '\x00' not in decoded:
-        single = _normalized(decoded)
-        return None if single is None else (single,)
-    readings = tuple(_normalized(r) for r in (decoded.split('\x00', 1)[0], decoded.replace('\x00', '')))
+    texts = [decoded] if '\x00' not in decoded else [decoded.split('\x00', 1)[0], decoded.replace('\x00', '')]
+    texts += ['/'.join(s.split(';', 1)[0] for s in text.split('/')) for text in texts if ';' in text]
+    readings = tuple(_normalized(text) for text in texts)
     return None if None in readings else readings
 
 
@@ -100,7 +105,10 @@ class TargetRequestPolicy:
         terms = EngagementTerms.from_section(settings.engagement_terms)
         return cls(captured, tuple(sorted(set(normalized))), terms)
 
-    def denial_reason(self, url):
+    def denial_reason(self, url, headers=None):
+        """Why no request may go to `url`, or "". With `headers` (a mapping or pairs), a
+        path that a rewrite header names (request_meaning.REWRITE_HEADERS) is judged too:
+        a server may answer for that path instead of the URL's."""
         if self.captured_only:
             return 'captured-only operation: target fetching is blocked; supplied traffic remains untested'
         if parse_scope_url(url) is None:
@@ -117,7 +125,18 @@ class TargetRequestPolicy:
         if any(prefix == '/' or path == prefix or path.startswith(prefix + '/')
                for path in paths for prefix in self.excluded_path_prefixes):
             return 'target endpoint excluded by path policy; no request sent'
-        return ''
+        return self.rewrite_denial(url, headers) if headers else ''
+
+    def rewrite_denial(self, origin: str, headers: Any) -> str:
+        """Why a path that a rewrite header names may not be asked of `origin`, or ""."""
+        if not self.excluded_path_prefixes:
+            return ""
+        at = parse_scope_url(origin)
+        for named in request_meaning.rewrite_targets(headers):
+            reason = self.wire_denial(at.origin if at else origin, named.encode("utf-8", "surrogateescape"))
+            if reason:
+                return reason
+        return ""
 
     def wire_denial(self, origin: str, target: str | bytes) -> str:
         """`denial_reason` for a request target as it stands on the wire ("/path?query",
@@ -173,3 +192,45 @@ class TargetRequestPolicy:
                 'excluded_path_prefixes': list(self.excluded_path_prefixes),
                 'engagement_terms': self.terms.describe() if self.terms is not None else {'active': False},
                 'capture_analysis': 'supplied data only; blocked fetching is not a negative test result'}
+
+
+# -- the policy for a tool whose requests nobody judges ---------------------------------
+
+_CURRENT: ContextVar[TargetRequestPolicy | None] = ContextVar("target_policy", default=None)
+_DEFAULT: list[TargetRequestPolicy | None] = [None]
+
+
+def set_default(policy: TargetRequestPolicy) -> None:
+    """The process-wide policy, set where engagement_terms.set_default is."""
+    _DEFAULT[0] = policy
+
+
+@contextmanager
+def bound(policy: TargetRequestPolicy) -> Iterator[None]:
+    """`policy` for the tools this context starts."""
+    token = _CURRENT.set(policy)
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
+def unjudged_tool_denial() -> str:
+    """Why a tool may not be launched straight at the target, or "". Inside a run each of
+    its requests goes through the run's transport; without one nothing can hold it to a
+    path, so it does not start while a path is excluded or nothing may be fetched. The
+    engagement terms are tool_runner's check."""
+    policy = _CURRENT.get() or _DEFAULT[0]
+    if policy is None:      # nobody set one: the operator's own configuration
+        from harness import config_model
+        try:
+            policy = TargetRequestPolicy.from_config(config_model.load_config())
+        except ValueError:
+            return "the target policy cannot be read"
+    if policy.captured_only:
+        return ("transport.captured_only (or the passive-only profile) is set: no request may be sent "
+                "to the target")
+    if policy.excluded_path_prefixes:
+        return ("transport.excluded_path_prefixes is set, and outside a run the tool's requests "
+                "cannot be checked one by one")
+    return ""

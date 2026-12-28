@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.LongSupplier;
 
 /**
@@ -24,6 +25,9 @@ import java.util.function.LongSupplier;
 public final class EngagementLimits {
     /** No engagement limit is set. */
     public static final EngagementLimits NONE = new EngagementLimits(null, null, List.of());
+
+    /** Headers that name the path a server answers for (harness/request_meaning.py, REWRITE_HEADERS). */
+    private static final Set<String> REWRITE_HEADERS = Set.of("x-original-url", "x-rewrite-url", "x-override-url");
 
     private final Long closesAtMillis;
     private final String onlyHost;
@@ -63,11 +67,30 @@ public final class EngagementLimits {
         return denied != null ? denied : pathRefusal(cut(cut(target, '#'), '?'));
     }
 
+    /** Why the header `name: value` may not be sent, or null: it can name an excluded path. */
+    public String headerRefusal(String name, String value) {
+        if (excludedPaths.isEmpty() || name == null || value == null
+                || !REWRITE_HEADERS.contains(name.trim().toLowerCase(Locale.ROOT).replace('_', '-'))) return null;
+        String named = value.trim();
+        if (named.isEmpty()) return null;
+        int scheme = named.indexOf("://");
+        if (scheme >= 0 && named.substring(0, scheme).toLowerCase(Locale.ROOT).matches("https?")) {
+            named = named.substring(scheme + 3);
+            int slash = named.indexOf('/');
+            named = slash < 0 ? "" : named.substring(slash + 1);
+        }
+        if (named.indexOf('\\') >= 0) return "the path in " + name + " is ambiguous";
+        String denied = pathRefusal(cut("/" + named, '?'));
+        return denied != null ? denied : pathRefusal(cut(cut("/" + named, '#'), '?'));
+    }
+
     private String pathRefusal(String path) {
         String decoded = decoded(path.isEmpty() ? "/" : path);
         if (decoded == null) return "the request's path is ambiguous";
         // A NUL ends the path for some servers and is dropped by others.
-        for (String reading : List.of(cut(decoded, '\0'), decoded.replace("\0", ""))) {
+        // Path parameters (/logout;x=1) are dropped by some servers and kept by others.
+        String cutAtNul = cut(decoded, '\0'), withoutNul = decoded.replace("\0", "");
+        for (String reading : List.of(cutAtNul, withoutNul, withoutParameters(cutAtNul), withoutParameters(withoutNul))) {
             String plain = normalized(reading);
             if (plain == null) return "the request's path is ambiguous";
             for (String prefix : excludedPaths) {
@@ -77,6 +100,10 @@ public final class EngagementLimits {
             }
         }
         return null;
+    }
+
+    private static String withoutParameters(String path) {
+        return path.replaceAll(";[^/]*", "");
     }
 
     private static String hostOf(String authority) {

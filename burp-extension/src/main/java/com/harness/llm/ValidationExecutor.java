@@ -239,6 +239,7 @@ public final class ValidationExecutor {
                     + " is not in Burp's target scope; the request to it was not sent."));
         }
         String limited = dispatch.limits.refusal(request.url());
+        for (HttpHeader h : request.headers()) if (limited == null) limited = dispatch.limits.headerRefusal(h.name(), h.value());
         if (limited != null) throw new PlaneRefusedException(dispatch.policy.stop(limited));
         String refusal = dispatch.policy.authorize(request.method());
         if (refusal != null) throw new PlaneRefusedException(refusal);

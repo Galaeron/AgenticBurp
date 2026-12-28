@@ -33,7 +33,7 @@ _OVERRIDE_HEADERS = frozenset({
     "http-method-override", "x-original-method", "x-override-method", "x-http-override-method"})
 _OVERRIDE_FIELDS = frozenset({"_method", "_httpmethod", "_http_method", "method_override",
                               "_method_override"})
-_PATH_HEADERS = frozenset({"x-original-url", "x-rewrite-url", "x-override-url"})
+REWRITE_HEADERS = frozenset({"x-original-url", "x-rewrite-url", "x-override-url"})
 _DECODE_ROUNDS = 5
 
 
@@ -138,13 +138,13 @@ def asked_paths(url: str, headers: Any = None) -> tuple[str, ...]:
     """The URL's path, then any path a rewrite header names."""
     paths = [urlsplit(url).path or "/"]
     paths += [urlsplit(v.strip()).path or "/" for k, v in header_pairs(headers)
-              if _header_name(k) in _PATH_HEADERS and v.strip()]
+              if _header_name(k) in REWRITE_HEADERS and v.strip()]
     return tuple(dict.fromkeys(paths))
 
 
 def rewrite_targets(headers: Any = None) -> list[str]:
     """The request targets ("/path?query") that rewrite headers name, as they are written."""
-    named = [v.strip() for k, v in header_pairs(headers) if _header_name(k) in _PATH_HEADERS]
+    named = [v.strip() for k, v in header_pairs(headers) if _header_name(k) in REWRITE_HEADERS]
     return ["/" + (v.partition("://")[2].partition("/")[2]
                    if v.lower().startswith(("http://", "https://")) else v)
             for v in named if v]

@@ -11,6 +11,10 @@ All tests run on 127.0.0.1; no container and no target was used.
 | Tools the agent starts | the run binds its own terms (`run_unsafe_agent`) |
 | Burp test plans | `plane_limits.py` at dispatch (409 `target_policy`); `engagement_limits` in the answer, checked in `ValidationExecutor.send` |
 | mitmproxy addon | `SafetyProxyAddon._limit`, `http_connect`; `rawtcp` off while a limit is set |
+| Rewrite headers (`request_meaning.REWRITE_HEADERS`) | `denial_reason(url, headers)`: transport, wire sends, browser router, both proxies, extension |
+| sqlmap, ffuf without a run | `target_request_policy.unjudged_tool_denial`; a tool's time limit ends with the window (`run_process`) |
+
+Path parameters are read two ways, kept and dropped; an exclusion holds for either.
 
 One meaning: the proxy image now holds `target_request_policy.py`, `engagement_terms.py` and `scope_lock.py`, so the
 proxies run the transport's own code. `TargetRequestPolicy.wire_denial` turns a raw request target into the URL that

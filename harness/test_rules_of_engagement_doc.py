@@ -115,7 +115,7 @@ class ExampleTests(unittest.TestCase):
 
     def test_excluded_paths(self):
         checked = gate({"transport": {"excluded_path_prefixes": EXAMPLE["transport"]["excluded_path_prefixes"]}})
-        for path in ("/logout", "/logout/x", "/%6cogout", "/admin/delete?id=1"):
+        for path in ("/logout", "/logout/x", "/%6cogout", "/logout;x=1", "/admin/delete?id=1"):
             self.assertFalse(allowed(checked, "GET", path), path)
         for path in ("/logout-help", "/Logout", "/?do=logout", "/admin"):
             self.assertTrue(allowed(checked, "GET", path), path)

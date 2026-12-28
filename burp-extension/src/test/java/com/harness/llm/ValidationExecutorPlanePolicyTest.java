@@ -196,6 +196,11 @@ final class ValidationExecutorPlanePolicyTest {
             assertEquals("error", run.status());
             assertEquals("REFUSED", run.outcome());
         }
+        Run named = executeUnder(limited(new com.harness.llm.logic.EngagementLimits(null, null, List.of("/logout"))),
+                "api_security_validation", request("PATCH", "/profile", "{\"name\":\"sample\"}",
+                        headers("Content-Type", "application/json", "X-Original-URL", "/logout")),
+                Reply.of(200, "{\"name\":\"sample\"}"), persistingTarget());
+        assertEquals(List.of(), named.sent());
         Run free = massAssignment(limited(new com.harness.llm.logic.EngagementLimits(600L, "shop.example", List.of("/logout"))));
         assertFalse(free.sent().isEmpty());
     }

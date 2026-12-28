@@ -243,13 +243,13 @@ class _IdentityRouter:
         self._clients.clear()
 
     def _decide(self, url: str, method: str, resource_type: str, is_navigation: bool,
-                *, account: bool) -> BrowserRequestDecision:
+                *, account: bool, headers: dict | None = None) -> BrowserRequestDecision:
         if self.withheld and ScopePolicy.origin_of(url) == self.run_origin:
             return BrowserRequestDecision(allow=False, attach_credentials=False, reason=f"not sent: {self.withheld}")
         return evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
             run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
-            gate=self.gate if account else None, budget=self.budget if account else None)
+            headers=headers, gate=self.gate if account else None, budget=self.budget if account else None)
 
     async def _decide_send(self, url: str, method: str, resource_type: str, is_navigation: bool,
                            headers: dict, body) -> BrowserRequestDecision:
@@ -258,11 +258,11 @@ class _IdentityRouter:
         admission = getattr(self.run_context, "admission", None) \
             or getattr(self.budget, "admission", None)
         if admission is None:
-            return self._decide(url, method, resource_type, is_navigation, account=True)
+            return self._decide(url, method, resource_type, is_navigation, account=True, headers=headers)
         decision = evaluate_browser_request(
             url=url, method=method, resource_type=resource_type, is_navigation=is_navigation,
             run_origin=self.run_origin, scope=self.scope, target_policy=self.target_policy,
-            gate=self.gate, budget=None)
+            headers=headers, gate=self.gate, budget=None)
         if not decision.allow:
             return decision
         refused = await admission.admit(method, url, headers, body, capability="browser")

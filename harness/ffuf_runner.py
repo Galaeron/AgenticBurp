@@ -224,6 +224,11 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
     An `egress` policy is enforced (fail closed), as for the proxied sqlmap run.
     With `require_digest` an image not pinned by digest launches nothing.
     `marker` defaults to the traffic marker of the run bound to this context (launch_args)."""
+    if egress is None:      # only a run's proxied launch names one (api_surface_walk)
+        from harness.target_request_policy import unjudged_tool_denial
+        refused = unjudged_tool_denial()
+        if refused:
+            return FfufResult(error=f"ffuf not launched: {refused}")
     args = launch_args(target_url, wordlist=wordlist, threads=threads,
                        headers=headers, match_codes=match_codes,
                        filter_codes=filter_codes, auto_calibrate=auto_calibrate,

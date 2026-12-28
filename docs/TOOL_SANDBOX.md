@@ -34,7 +34,8 @@ destination. Connections are paced by the global throttle's rate. ffuf and sqlma
 their own proxy option (`-x`, `--proxy`): neither reads `HTTP_PROXY`. In this mode the proxy
 passes CONNECT tunnels, of which it sees the host and port only, and applies no excluded path or
 window: inside a run ffuf and sqlmap reach the run's own loopback proxy (`tool_proxy.py`), which sends
-each request through the run's transport, and that checks them.
+each request through the run's transport, and that checks them. Without a run neither starts while an
+excluded path or captured-only mode is set.
 
 If the network or proxy cannot be set up, the tool is not launched
 (`EgressProxyUnavailable`). Only this path reports `destinations_enforced: true`.

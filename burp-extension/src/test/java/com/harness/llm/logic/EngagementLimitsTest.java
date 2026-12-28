@@ -58,6 +58,21 @@ final class EngagementLimitsTest {
     }
 
     @Test
+    @DisplayName("a rewrite header that names an excluded path is refused")
+    void rewriteHeaders() {
+        var limits = new EngagementLimits(null, null, List.of("/logout"));
+        for (String value : List.of("/logout", "//logout", "logout", "/%6cogout", "/logout;x=1", "http://shop.test/logout",
+                "HTTPS://shop.test/a/../logout?b", "/logout#a", "/a\\\\b")) {
+            assertNotNull(limits.headerRefusal("X-Original-URL", value), value);
+            assertNotNull(limits.headerRefusal("x_rewrite_url", value), value);
+        }
+        assertNull(limits.headerRefusal("X-Original-URL", "/logout-help"));
+        assertNull(limits.headerRefusal("X-Original-URL", ""));
+        assertNull(limits.headerRefusal("Referer", "/logout"));
+        assertNull(EngagementLimits.NONE.headerRefusal("X-Original-URL", "/%zz"));
+    }
+
+    @Test
     @DisplayName("no limit refuses nothing, not even an address it cannot read")
     void noneRefusesNothing() {
         for (String url : List.of("https://shop.example/%zz", "x", "https://shop.example/logout")) {

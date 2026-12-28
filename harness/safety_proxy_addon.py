@@ -425,15 +425,16 @@ class SafetyProxyAddon:
                 return
 
     def _limit(self, flow: "http.HTTPFlow") -> str:
-        """Why the engagement's limits refuse this request, or "": its raw target, judged
-        on the server it goes to. The gate then judges `pretty_url`, which shows the host
+        """Why the engagement's limits refuse this request, or "": its raw target and
+        the paths its rewrite headers name, judged on the server it goes to. The gate then judges `pretty_url`, which shows the host
         that the Host header names in its place."""
         from urllib.parse import urlsplit
         policy, request = self._gate.config.target_policy, flow.request
         if not policy.restricts:
             return ""
-        return policy.wire_denial("://".join(urlsplit(request.url)[:2]),
-                                  request.path.encode("utf-8", "surrogateescape"))
+        origin = "://".join(urlsplit(request.url)[:2])
+        return (policy.wire_denial(origin, request.path.encode("utf-8", "surrogateescape"))
+                or policy.rewrite_denial(origin, request.headers.items(multi=True)))
 
     def http_connect(self, flow: "http.HTTPFlow") -> None:
         """A CONNECT opens the connection to the server before any request is read. While

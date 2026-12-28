@@ -119,7 +119,8 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   - a test plan already handed to an extension older than the harness, which is checked when it is handed out only;
   - in Burp, with hosts excluded, a plan may send to its own host alone, so a comparison with a request to another
     host is refused even when that host is allowed;
-  - the validators called without a run (the entry above);
+  - the validators called without a run (the entry above); sqlmap and ffuf refuse to start without one while an
+    excluded path or captured-only mode is set, and are stopped when the window closes;
   - an answer still coming in, or a WebSocket through the safety proxy, when the window closes: what was opened in time
     is not cut off;
   - the meaning of a path to the target: an excluded path covers its other encodings, not another route to the same
