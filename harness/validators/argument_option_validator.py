@@ -48,6 +48,11 @@ class Program:
     asks: frozenset[str]
     shown: re.Pattern[str]      # its version or usage text
     unknown: str                # its error for an option it does not have ({o}: that option's letters)
+    dash: str = "--"            # one dash only where options are whole words: elsewhere it starts a row of letters
+
+    def made_up(self) -> str:
+        """An option no program has."""
+        return self.dash + word()
 
     def says(self, out: Any) -> bool:
         return any(self.shown.search(text) for text in texts(out.body))
@@ -57,11 +62,13 @@ class Program:
         return any(error.search(text) for text in texts(out.body))
 
 
-def _p(name: str, kind: str, asks: str, shown: str, unknown: str = "") -> Program:
+def _p(name: str, kind: str, asks: str, shown: str, unknown: str = "", dash: str = "--") -> Program:
     getopt = rf"\b{name}: unrecognized option:? ?['\"`\u2018]?-{{0,2}}{{o}}\b"
-    return Program(name, kind, frozenset(asks.split()), re.compile(shown), unknown or getopt)
+    return Program(name, kind, frozenset(asks.split()), re.compile(shown), unknown or getopt, dash)
 
 
+# ffmpeg writes its banner (then indented) on every run, and convert its version above its usage:
+# only the text of the version option itself counts.
 PROGRAMS = (
     _p("curl", FETCH, "--version -V", r"\bcurl \d+\.\d+\S* \([^)\n]+\) libcurl/", r"\bcurl: option --{o}: is unknown"),
     _p("wget", FETCH, "--version -V", r"\bGNU Wget \d+\.\d+"),
@@ -69,23 +76,23 @@ PROGRAMS = (
     _p("tar", ARCHIVE, "--version", r"\btar \(GNU tar\) \d+\.\d+"),
     _p("bsdtar", ARCHIVE, "--version", r"\bbsdtar \d+\.\d+\S* - libarchive", r"\bbsdtar: Option --{o} is not supported"),
     _p("zip", ARCHIVE, "-v", r"\bThis is Zip \d+\.\d+", r"\(long option '{o}' not supported\)"),
-    _p("ImageMagick", CONVERT, "-version --version", r"\bVersion: ImageMagick \d+\.\d+",
-       r"\b(?:convert|magick|identify|mogrify)[\w.-]*: unrecognized option [`'\"]-{0,2}{o}'"),
-    _p("ffmpeg", CONVERT, "-version --version", r"\bff(?:mpeg|probe) version \S+ Copyright",
-       r"\bUnrecognized option '-{0,2}{o}'"),
-    _p("pandoc", CONVERT, "--version", r"\bpandoc(?:\.exe)? \d+\.\d+", r"\bUnknown option --{o}\b"),
+    _p("ImageMagick", CONVERT, "-version", r"\bVersion: ImageMagick \d+\.\d+(?![\s\S]*\bUsage: )",
+       r"\b(?:convert|magick|identify|mogrify)[\w.-]*: unrecognized option [`'\"]-{o}'", "-"),
+    _p("ffmpeg", CONVERT, "-version --version", r"\bff(?:mpeg|probe) version \S+ Copyright[^\n]*\nbuilt with ",
+       r"\bUnrecognized option '-{0,2}{o}'\.\s+Error splitting the argument list"),
+    _p("pandoc", CONVERT, "--version", r"\bpandoc(?:\.exe)? \d+\.\d+", r"\bUnknown option --{o}\.\s+Try pandoc(?:\.exe)? --help"),
     _p("wkhtmltopdf", CONVERT, "--version", r"\bwkhtmltopdf \d+\.\d+", r"\bUnknown long argument --{o}\b"),
     _p("git", VERSIONS, "--version -h", r"\bgit version \d+\.\d+|\busage: git [a-z-]+ ",
-       r"\b(?:unknown option:? [`']?-{0,2}{o}\b|unrecognized argument: --{o}\b)"),
+       r"\bfatal: unrecognized argument: --{o}\b|\berror: (?:unknown option `-{0,2}{o}'|invalid option: --{o}\b)|\bunknown option: --{o}\s+usage: git "),
     _p("svn", VERSIONS, "--version", r"\bsvn, version \d+\.\d+", r"\bsvn: invalid option: --{o}\b"),
     _p("hg", VERSIONS, "--version", r"\bMercurial Distributed SCM \(version", r"\bhg(?: \w+)?: option --{o} not recognized"),
     _p("whois", LOOKUP, "--version", r"\bVersion \d+\.\d+\.\d+\.?\s+Report bugs to"),
     _p("nmap", LOOKUP, "--version -V", r"\bNmap version \d+\.\d+"),
     _p("ping", LOOKUP, "-V", r"\bping from iputils|\bping utility, iputils-|\bping \(GNU inetutils\)",
        r"\bping: (?:invalid option -- '-'|unrecognized option '--{o}')"),
-    _p("dig", LOOKUP, "-v", r"\bDiG \d+\.\d+\.\d+\S*\s*(?:$|[\n<])", r"\bInvalid option: --{o}\b"),
-    _p("nslookup", LOOKUP, "-version", r"\bnslookup \d+\.\d+", r"\bInvalid option: -{1,2}{o}\b"),
-    _p("traceroute", LOOKUP, "--version -V", r"\bModern traceroute for Linux, version", r"\bBad option `--{o}'"),
+    _p("dig", LOOKUP, "-v", r"\bDiG \d+\.\d+\.\d+\S*\s*(?:$|[\n<])", r"\bInvalid option: -{0,2}{o}\s+Usage: +dig "),
+    _p("nslookup", LOOKUP, "-version", r"\bnslookup \d+\.\d+", r"\*\*\* Invalid option: -{0,2}{o}\b"),
+    _p("traceroute", LOOKUP, "--version -V", r"\bModern traceroute for Linux, version", r"\bBad option `--{o}' \(argc \d+\)"),
 )
 
 # kind -> (words of an input's name, what the captured answer looks like).
@@ -179,7 +186,7 @@ class ArgumentOptionValidator(ValueProbeValidator):
         bare = await probe.ask(ask.lstrip("-"))
         if program.says(bare):
             return Case(NEGATIVE, f"the text of {program.name} also came for {ask.lstrip('-')!r}, which is no option")
-        option = "--" + word()
+        option = program.made_up()
         refused = await probe.ask(option)
         if not program.refuses(option, refused):
             return Case(LEAD, f"{what}, but {option!r}, which no program has, did not draw that program's error")
@@ -194,7 +201,7 @@ class ArgumentOptionValidator(ValueProbeValidator):
             return ask.lstrip("-"), lambda answer: not program.says(answer)
 
         def made_up() -> tuple[str, Callable[[Any], bool]]:
-            new = "--" + word()
+            new = program.made_up()
             return new, lambda answer: program.refuses(new, answer)
         if not await probe.proves(attack, without, made_up):
             return Case(NEGATIVE, f"{what}, but not every time: the page answers by turns or by chance")

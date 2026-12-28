@@ -215,8 +215,10 @@ class ArgumentOptionTests(unittest.TestCase):
             "tar": ("tar (GNU tar) 1.35", "tar: unrecognized option '--{o}'"),
             "git": (engines.GIT_USAGE, "fatal: unrecognized argument: --{o}"),
             "ImageMagick": ("Version: ImageMagick 6.9.12-98 Q16 x86_64",
-                            "convert-im6.q16: unrecognized option `--{o}' @ error/convert.c/ConvertImageCommand/3258."),
-            "ffmpeg": ("ffmpeg version 6.1.1 Copyright (c) 2000-2023 the FFmpeg developers", "Unrecognized option '-{o}'."),
+                            "convert-im6.q16: unrecognized option `-{o}' @ error/convert.c/ConvertImageCommand/3258."),
+            "ffmpeg": ("ffmpeg version 6.1.1 Copyright (c) 2000-2023 the FFmpeg developers\nbuilt with gcc 13", "Unrecognized option '-{o}'.\nError splitting the argument list: Option not found"),
+            "pandoc": ("pandoc 3.1.3\nFeatures: +server", "Unknown option --{o}.\nTry pandoc --help for more information."),
+            "dig": ("DiG 9.18.28", "Invalid option: --{o}\nUsage:  dig [@global-server] [domain]"),
             "ping": ("ping from iputils 20240117", "ping: invalid option -- '-'")}
         programs = {p.name: p for p in av.PROGRAMS}
         for name, (text, error) in real.items():
@@ -224,7 +226,25 @@ class ArgumentOptionTests(unittest.TestCase):
                 out = SimpleNamespace(body=shown)
                 self.assertEqual([p.name for p in av.PROGRAMS if p.says(out)], [name])
             self.assertTrue(programs[name].refuses("--qwx", SimpleNamespace(body=error.format(o="qwx"))), name)
-            self.assertFalse(programs[name].refuses("--qwx", SimpleNamespace(body="No result for --qwx")), name)
+            for other in ("No result for --qwx", "Unknown option: --qwx", "Unknown option --qwx", "Invalid option: --qwx",
+                          "Unrecognized option '--qwx'", "unrecognized option --qwx"):
+                self.assertFalse(programs[name].refuses("--qwx", SimpleNamespace(body=other)), (name, other))
+
+    def test_only_a_program_whose_options_are_whole_words_gets_one_dash(self):
+        self.assertEqual([p.name for p in av.PROGRAMS if p.dash != "--"], ["ImageMagick"])
+
+        def convert(value):
+            if value == "-version":
+                return "Version: ImageMagick 6.9.12-98 Q16 x86_64\nLicense: free"
+            what = "unrecognized option" if re.match(r"-\w", value) else "unable to open image"
+            return f"convert-im6.q16: {what} `{value}' @ error/convert.c"
+        result, _sent = drive("argument_option", convert, param="format", value="png", content="image/png")
+        self.assertEqual(result.status, "confirmed", result.summary)
+
+    def test_a_banner_that_comes_with_every_run_is_no_version_text(self):
+        for text in ("ffmpeg version 6.1.1 Copyright (c) 2000-2023 the FFmpeg developers\n  built with gcc 13\nx: No such file",
+                     "Version: ImageMagick 6.9.12-98 Q16 x86_64\nCopyright: (C) 1999\nUsage: convert [options ...] file"):
+            self.assertEqual([p.name for p in av.PROGRAMS if p.says(SimpleNamespace(body=text))], [])
 
     def test_look_alikes_stay_unconfirmed(self):
         manual = f"No such word. {engines.GIT_USAGE}\ngit version 2.43.0\n{engines.CURL}"

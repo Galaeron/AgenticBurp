@@ -65,7 +65,7 @@ def word() -> str:
 def texts(body: str | None) -> tuple[str, ...]:
     """`body` as it is and with each common escaping undone."""
     raw = body or ""
-    spelled = _UNICODE.sub(lambda m: chr(int(m[1], 16)), raw).replace('\\"', '"').replace("\\/", "/")
+    spelled = _UNICODE.sub(lambda m: chr(int(m[1], 16)), raw).replace('\\"', '"').replace("\\/", "/").replace("\\n", "\n")
     return tuple(dict.fromkeys((raw, html.unescape(raw), html.unescape(html.unescape(raw)),
                                 unquote_plus(raw), spelled, html.unescape(spelled))))
 
@@ -386,12 +386,13 @@ class ValueProbeValidator(Validator):
             case.detail += (f". LEFT CHANGED: {len(probe.artifacts)} POST(s) with test values were sent; "
                             "whatever they stored is still there")
             return
-        ok, detail = case.baseline is not None and case.baseline.status < 400, "the captured request was sent again"
-        if case.baseline is None:
-            try:
-                ok = (await probe.captured()).status < 400
-            except Stop as stop:
-                detail = stop.reason
+        back = case.baseline
+        ok, detail = False, ""
+        try:
+            back = back or await probe.captured()
+            ok, detail = back.status < 400, f"the captured request was sent again: HTTP {back.status}"
+        except Stop as stop:
+            detail = stop.reason
         run_changes.mark_restore(self.run_context, probe.artifacts, ok=ok, detail=detail)
         case.detail += ". The captured value was sent again" if ok else (
             f". LEFT CHANGED: the captured value could not be put back ({detail})")
