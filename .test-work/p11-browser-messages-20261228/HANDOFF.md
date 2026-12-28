@@ -58,8 +58,16 @@ that answers with the user's data uses most of them.
 - `python -m harness.suite full --strict-skips` on `e0c8aec9`: exit 1, 1,416 s; 688 modules, 10,715 tests, 10 skipped, 4 modules
   failed. Three were mine and are fixed: `test_confirmed_golden`, `test_coverage_shared_class_attribution`, `test_coverage_split`.
   `test_unlabelled_secrets` missed its one-second limit (1.12 s) on the busy machine; it passes alone and was not touched.
-- Second round, after the verifier's review (merge of `claude/tender-darwin-8xspa9` at `fc07a870`): result to follow.
-BREAKS_LINE
+- Second round, after the verifier's review, on the final code `55884690` (it holds `claude/tender-darwin-8xspa9` at `fc07a870`):
+  `python -m harness.suite full --strict-skips`: **exit 1**, 1,545 s; 698 modules, 10,952 tests, 10 skipped, 1 module failed; native
+  38 passed; evaluation 445 and 60 passed. The one is `test_record_ids.test_a_megabyte_of_ids`: 1.02 s against its limit of 1.0 s,
+  This branch changes neither the test nor what it tests. Alone on this machine it failed 6 of 6 times here and 5 of 6 on
+  `fc07a870` without this branch (1.00 to 1.18 s): the machine sits at the limit. Not changed.
+- `python -m harness.suite smoke` on the same commit: exit 0, 302 tests. `harness.test_orchestrator_precondition`: OK.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `python -m harness.config_settings_gen --check`: no findings.
+- 59 deliberate breaks on the final code, one at a time: 58 are caught. The other has no effect: the check's entry in the
+  factory's list of legs that are off by default, which the shipped `enabled: false` already decides. In the first round three had
+  survived, and one of my own tests was red and hid some results; both are repaired.
 
 ## Not tested
 Windows; a live target; a browser over CDP. An `https` target was tried by hand on loopback (all three sender addresses reach the
