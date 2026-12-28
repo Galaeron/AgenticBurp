@@ -128,6 +128,23 @@ class GroupingTests(unittest.TestCase):
         self.assertNotIn(found["/before"], (found["/a"], found["/b"]))
         self.assertEqual((found["/a2"], found["/b1"]), (found["/a"], found["/b"]))
 
+    def test_a_key_is_not_a_login_even_when_only_one_user_is_recorded(self):
+        key = ("X-Api-Key", "fake-app-key")
+        found = owners(load(row(BASE + "/before", headers=[key]), row(BASE + "/enter", "POST", headers=[key], body="user=a&password=fake-pw"),
+                            row(BASE + "/a", headers=[key, *cookie("sid=fake-a")])))
+        self.assertNotEqual(found["/before"], found["/a"])
+
+    def test_a_cookie_two_logins_share_goes_with_the_one_that_was_logged_in(self):
+        both = cookie("sid=fake-s")
+        found = owners(load(row(BASE + "/a", headers=both + bearer("fake-t1")), row(BASE + "/logout", headers=both + bearer("fake-t1")),
+                            row(BASE + "/b", headers=both + bearer("fake-t2")), row(BASE + "/page", headers=both)))
+        self.assertEqual((found["/page"], len(set(found.values()))), (found["/b"], 2))
+
+    def test_a_chain_of_credentials_that_ends_at_another_user_joins_nobody(self):
+        found = owners(load(row(BASE + "/1", headers=cookie("sid=fake-a; auth=fake-y")), row(BASE + "/2", headers=cookie("auth=fake-y; login=fake-z")),
+                            row(BASE + "/3", headers=cookie("login=fake-z; sid=fake-b"))))
+        self.assertEqual(len(set(found.values())), 3)
+
     def test_two_keys_without_anything_else_are_two_identities(self):
         imported = load(row(BASE + "/a", headers=[("X-Api-Key", "fake-1")]), row(BASE + "/b", headers=[("X-Api-Key", "fake-2")]))
         self.assertEqual(owners(imported), {"/a": "identity-1", "/b": "identity-2"})
@@ -162,6 +179,7 @@ class GroupingTests(unittest.TestCase):
                         row(BASE + "/a", headers=cookie("zz=fake-z; lang=en")))
         self.assertEqual(owners(imported), {"/enter": "anonymous", "/a": "identity-1"})
         self.assertEqual(imported.identities[0].headers(), {"Cookie": "zz=fake-z; lang=en"})
+        self.assertEqual([c["kind"] for c in imported.identities[0].shown()], ["cookie zz"])    # lang is no login
 
     def test_a_session_id_kept_through_a_second_sign_in_belongs_to_the_last_user(self):
         def enter(user):

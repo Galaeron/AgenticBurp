@@ -7,6 +7,7 @@ import gzip
 import json
 import logging
 import time
+import tracemalloc
 import unittest
 
 from harness import session_import, session_import_readers
@@ -143,6 +144,14 @@ class HostileFileTests(unittest.TestCase):
         self.assertLessEqual(sum(sizes), session_import_readers.MAX_BODIES)
         self.assertEqual({c.exchange.completeness for c in imported.captures}, {"truncated"})
 
+    def test_unpacking_never_holds_the_whole_bomb(self):
+        bomb = gzip.compress(b"A" * 150_000_000)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        text, state = session_import_readers.body_reader(bomb, "text/plain", "gzip")(MAX_BODY)
+        self.assertEqual((len(text), state), (MAX_BODY, "truncated"))
+        self.assertLess(tracemalloc.get_traced_memory()[1], 20_000_000)
+
     def test_a_line_break_or_control_character_in_a_header_leaves_the_request_out(self):
         for name, value in (("X-A", "1\r\nX-B: 2"), ("X-A", "1\n2"), ("X-A", "1\r2"), ("X-A\r\nX-B", "1"), ("X A", "1"), ("", "1"),
                             ("X-A", "\x00"), ("Host", "a\r\nX-B: 2"), ("Cookie", "sid=1\r\nX-B: 2")):
@@ -153,13 +162,16 @@ class HostileFileTests(unittest.TestCase):
         self.assertEqual(reasons(load(folded)), {"bad_header": 1})
         item = {"request": {"method": "GET", "url": BASE + "/a", "header": [{"key": "X-A", "value": "{{v}}"}]}}
         self.assertEqual(reasons(load(rec.collection([item]), environment=rec.environment({"v": "1\r\nX-B: 2"}))), {"bad_header": 1})
+        item["request"] = {"method": "GET", "url": BASE + "/{{v}}"}
+        self.assertEqual(reasons(load(rec.collection([item]), environment=rec.environment({"v": "1\r\nX-B: 2"}))), {"unreadable": 1})
         for url in (BASE + "/a\r\nX: y", BASE + "/a b"):
             self.assertEqual(reasons(load(rec.har([row(url)]))), {"unreadable": 1})
 
     def test_many_header_lines_and_cookies(self):
         many = [("X-A", "b")] * 400_000
-        self.assertEqual(len(load(rec.har([row(BASE + "/a", headers=many)])).captures), 1)
-        self.assertEqual(len(load(rec.burp([row(BASE + "/a", headers=many)])).captures), 1)
+        for data in (rec.har([row(BASE + "/a", headers=many)]), rec.burp([row(BASE + "/a", headers=many)]),
+                     rec.har([row(BASE + "/a", answer_headers=many)])):
+            self.assertEqual(reasons(load(data)), {"over_limit": 1})
         jar = "; ".join(f"session{n}=fake" for n in range(50_000))
         self.assertEqual(reasons(load(rec.har([row(BASE + "/a", headers=[("Cookie", jar)])]))), {"over_limit": 1})
 
@@ -170,7 +182,8 @@ class HostileFileTests(unittest.TestCase):
             values = {f"v{n}": f"{{{{v{n + 1}}}}}" * 5_000 for n in range(9)} | {"v9": leaf}
             imported = load(rec.collection([item("v0"), item("v8")]), environment=rec.environment(values))
             self.assertEqual(reasons(imported), {"missing_variable": 2}, leaf)
-        values = {"big": "y" * 60_000}
+        values = {"big": "y" * 60_000, "v0": "{{big}}{{big}}"}     # v0 is past what one value may hold
+        self.assertEqual(reasons(load(rec.collection([item("v0")]), environment=rec.environment(values))), {"missing_variable": 1})
         for times, taken in ((1000, 0), (4, 416)):      # one request too long; all of them together too long
             body = {"method": "POST", "url": BASE + "/a", "body": {"mode": "raw", "raw": "{{big}}" * times}}
             imported = load(rec.collection([{"request": body}] * 1_000), environment=rec.environment(values))

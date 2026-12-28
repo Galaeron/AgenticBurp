@@ -68,6 +68,7 @@ _METHOD = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 _STATIC_TYPE = re.compile(r"^\s*(?:image|font|audio|video)/|^\s*text/css|javascript|ecmascript", re.I)
 # Set by whoever sends the request, or meant for a proxy on the way.
 _NOT_KEPT = re.compile(r"(?i):.*|host|connection|content-length|transfer-encoding|keep-alive|upgrade|te|trailer|proxy-.*")
+_MAX_HEADERS = 65_536   # characters of one message's headers together
 _SHOWN = 100            # rows of one list in the preview
 _LABEL = re.compile(r"[^\x00-\x1f\x7f]{1,64}")
 
@@ -124,6 +125,10 @@ def _merged(lines: list[tuple[str, str]], *, answer: bool = False) -> dict[str, 
         joint = "\n" if lower == "set-cookie" else "; " if lower == "cookie" else ", "
         out[spelled[lower]] = joint.join(found)
     return out
+
+
+def _size(headers: dict[str, str]) -> int:
+    return sum(len(n) + len(v) for n, v in headers.items())
 
 
 def _breaks(value: str) -> bool:
@@ -194,7 +199,7 @@ class _Importer:
         if scheme:
             out.auth_kinds[scheme] += 1
             return None, "unsupported_auth"
-        if len(entry.body) > MAX_BODY or len(entry.url) > 16_384:
+        if len(entry.body) > MAX_BODY or len(entry.url) > 16_384 or max(map(_size, (headers, answer))) > _MAX_HEADERS:
             return None, "over_limit"
         body, completeness = entry.answer_body(self.room) if entry.status is not None else ("", "unknown")
         self.room -= len(body)

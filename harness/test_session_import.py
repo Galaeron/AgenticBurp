@@ -154,6 +154,15 @@ class LeftOutTests(unittest.TestCase):
         self.assertEqual(body["seed_exchanges"][0]["request_headers"], {"Accept": "*/*"})
         self.assertEqual([r["role"] for r in body["roles"]], ["anonymous"])
 
+    def test_two_authorization_headers_are_nobodys_request(self):
+        rows = [row(BASE + "/a", headers=[("Authorization", "Bearer fake-1"), ("authorization", "Bearer fake-2")])]
+        self.assertEqual(left_out(load(rec.har(rows))), {"bad_header": 1})
+
+    def test_a_fragment_is_not_part_of_the_request(self):
+        rows = [row(BASE + "/a#access_token=fake-1"), row(BASE + "/a#two")]
+        imported = load(rec.har(rows))
+        self.assertEqual([e["url"] for e in run_of(imported)["seed_exchanges"]], [BASE + "/a"])
+
     def test_a_route_that_holds_a_secret_is_masked(self):
         rows = [row(BASE + "/reset/fakeResetToken00012345"), row(BASE + "/x/fake-sid-aa/y", headers=[("Cookie", "sid=fake-sid-aa")])]
         routes = {r["route"] for r in seen(load(rec.har(rows)))["requests"]}
@@ -170,6 +179,8 @@ class LeftOutTests(unittest.TestCase):
         self.assertEqual(left_out(imported), {"over_limit": 422 - 200})
         self.assertTrue(any("fake-late-user" in str(e["request_headers"]) for e in body["seed_exchanges"]))
         self.assertEqual(shown["routes_not_taken"], [])
+        refused = load(rec.har([row(f"{BASE}/list?page={n}", status=404) for n in range(300)] + [row(BASE + "/list?page=ok")]))
+        self.assertIn(200, [e["response_status"] for e in run_of(refused)["seed_exchanges"]])
         many = load(rec.har([row(f"{BASE}/r{chr(97 + a)}{chr(97 + b)}") for a in range(16) for b in range(16)]))
         self.assertEqual((seen(many)["taken"], len(seen(many)["routes_not_taken"])), (200, 56))
 
@@ -218,6 +229,25 @@ class AnswerTests(unittest.TestCase):
         entry = rec.har_entry(row(BASE + "/a"))
         entry["request"]["cookies"] = [{"name": "sid", "value": "fake-from-list"}]
         self.assertEqual(run_of(load(rec.har_of([entry])))["roles"][0]["headers"], {"Cookie": "sid=fake-from-list"})
+
+    def test_several_cookies_in_one_value_are_several_cookies(self):
+        rows = [row(BASE + "/a", headers=[("Cookie", "sid=fake-1")], answer_headers=[("Set-Cookie", "x=1; Path=/\nsid=fake-2; Path=/")])]
+        self.assertEqual(run_of(load(rec.har(rows)))["roles"][0]["headers"], {"Cookie": "sid=fake-2"})
+
+    def test_a_link_burp_only_saw_is_no_request(self):
+        seen_only = rec.burp_item(row(BASE + "/seen", status=None))
+        start = seen_only.index("<request")
+        seen_only = seen_only[:start] + '<request base64="true"></request>' + seen_only[seen_only.index("</request>") + 10:]
+        data = rec.burp([row(BASE + "/a")]).replace(b"</items>", seen_only.encode() + b"</items>")
+        self.assertEqual(left_out(load(data)), {"unreadable": 1})
+
+    def test_a_time_without_a_known_zone_sorts_and_is_not_stated(self):
+        entry = rec.har_entry(row(BASE + "/a"))
+        entry["startedDateTime"] = "2026-12-25T10:00:00"
+        self.assertIsNone(load(rec.har_of([entry])).captures[0].exchange.captured_at)
+        rows = [row(BASE + "/late", at=1_800_000_100.0), row(BASE + "/early", at=1_800_000_000.0)]
+        captures = load(rec.burp(rows).replace(b" GMT ", b" CET ")).captures
+        self.assertEqual([(c.exchange.url, c.exchange.captured_at) for c in captures], [(BASE + "/early", None), (BASE + "/late", None)])
 
     def test_a_har_without_any_login_says_why(self):
         self.assertTrue(any("sensitive data" in n for n in seen(load(rec.har([row(BASE + "/a")])))["notes"]))

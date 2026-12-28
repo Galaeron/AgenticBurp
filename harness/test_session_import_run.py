@@ -227,6 +227,12 @@ class RouteTests(unittest.TestCase):
 
 
 class SeedPathTests(unittest.TestCase):
+    def test_the_page_script_sets_text_only(self):
+        from harness import server_routes_ui
+        script = (server_routes_ui.UI_DIR / "start_import.js").read_text(encoding="utf-8")
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "console."):
+            self.assertNotIn(sink, script)
+
     def test_the_import_of_a_run_is_json(self):
         with rec.shop() as app:
             imported = session_import.import_recordings([rec.har(rec.walk(app.base))], target=app.base, allowed_hosts=ALLOWED)
