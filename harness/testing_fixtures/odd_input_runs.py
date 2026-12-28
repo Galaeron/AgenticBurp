@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 from harness.models import Finding, HttpExchange
-from harness.principals import OwnershipLedger
+from harness.principals import OwnershipFact, OwnershipLedger
 from harness.run_context import RunContext
 from harness.validators.base import ValidationResult, Validator
 
@@ -50,11 +50,10 @@ def finding(cls: str) -> Finding:
 
 
 def ledger(base: str, owners: dict[str, str] | None = None) -> OwnershipLedger:
-    out = OwnershipLedger()
+    out: Any = OwnershipLedger()
     for path, who in (OWNERS if owners is None else owners).items():
-        from harness.principals import OwnershipFact
         out.declare_pattern(base, None, path.strip("/").split("/"), OwnershipFact("", owner_principal_id=who))
-    return out
+    return cast(OwnershipLedger, out)
 
 
 def run_many(leg: Callable[[], Validator], exchange: HttpExchange, cls: str, pages: Iterable[Page | None], *,

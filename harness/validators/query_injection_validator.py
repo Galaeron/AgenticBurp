@@ -430,14 +430,9 @@ class QueryInjectionValidator(Validator):
             send.exchange = small_page(send.exchange, len(b1["_records"]))
         for family in order:
             structured = family in g.STRUCTURED_FAMILIES
-            failed = False
             for pair in g.structured_pairs(family, miss) if structured else g.pairs(family, value, prop):
-                if pair.fallback and not failed:
-                    continue
-                t, decided = await self._pair(rec, send, pair, b1, sv)
-                if decided:
+                if await self._pair(rec, send, pair, b1, sv):
                     return rec
-                failed = t["parser_error"]
         if any(c["parser_error"] for c in rec["cells"] if c["kind"] in ("true", "false")):
             rec["verdict"] = "lead"
             rec["reason"] = ("a cell answered a parser error or a changed error shape, but no "
@@ -459,7 +454,7 @@ class QueryInjectionValidator(Validator):
                      if objects or f not in g.STRUCTURED_FAMILIES) + tuple(families), ""
 
     async def _pair(self, rec, send, pair, base, sv):
-        """(the true cell, whether this pair decided the input) for one true/false pair."""
+        """Asks one true/false pair; whether it decided the input."""
         base_body = base["_out"].body or ""
         new = pair.family in g.MORE_FAMILIES
 
@@ -471,29 +466,30 @@ class QueryInjectionValidator(Validator):
 
         t, st = await cell("true", pair.true_value)
         if new and (st is None or not st - sv):
-            return t, False
+            return False
         f, sf = await cell("false", pair.false_value)
         broad = st is not None and bool(st - sv)
         narrow = sf is not None and sf <= sv and sf != st
         if not (broad and narrow):
-            return t, False
+            return False
         reads = (send.exchange.method or "GET").upper() in _READ_METHODS
-        if reads or not new:       # a new family's POST saves its writes: the closing proof is the repeat
+        # The closing proof repeats it anyway: a new family's POST, and the last request, are saved.
+        if not self.more_languages or (reads and send.sent + 2 <= send.cap):
             _t2, again = await cell("true_repeat", pair.true_value)
             if again != st:
                 rec.setdefault("unstable", []).append(f"{pair.family} {pair.style}")
-                return t, False
+                return False
         w, sw = await cell("twin", pair.twin)
         rec["family"], rec["style"] = pair.family, pair.style
         meant = await self._meant(cell, pair, w, sw, sv)
         if meant:
             rec["verdict"], rec["reason"] = "refuted", meant
-            return t, True
+            return True
         await self._close(rec, send, (t, f, w))
         if rec["verdict"] == "confirmed":
             rec["broadened"] = sorted(st - sv)
             rec["_true"], rec["_false"], rec["_twin"], rec["_base"] = t, f, w, base
-        return t, True
+        return True
 
     @staticmethod
     async def _meant(cell, pair, twin, sw, sv) -> str:

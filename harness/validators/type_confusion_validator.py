@@ -58,13 +58,14 @@ _TYPE_ERROR = re.compile(r"typeerror|is not a function|cannot (?:read|convert|un
                          r"unhashable|expected (?:a )?(?:string|str|number|int)|castfromstring|classcast", re.I)
 
 
-def odd_forms(value: Any, name: str) -> list[tuple[str, Any, Any]]:
+def odd_forms(value: Any, name: str) -> list[tuple[str, Any, tuple]]:
     """(what it is called, the value, the same in the right type) for each other type of
-    `value`; the last is what an application that turns everything into text makes of it."""
+    `value`. The last is what an application makes of it that turns everything into text, and
+    for 0 also the text that counts as nothing: a filter left out for both is no confusion."""
     if isinstance(value, str):
-        return [("an array holding it", [value], value), ("an object", {name: 1}, "[object Object]"),
-                ("true", True, "true"), ("0", 0, "0")]
-    return [("a string", str(value), value)]
+        return [("an array holding it", [value], (value,)), ("an object", {name: 1}, ("[object Object]",)),
+                ("true", True, ("true",)), ("0", 0, ("0", ""))]
+    return [("a string", str(value), (value,))]
 
 
 def fields_of(exchange: HttpExchange) -> list[JsonField]:
@@ -113,7 +114,10 @@ class _FieldCase:
         if wanted.gives(plain, [self.base]):
             self.tried.notes.append(f"{wanted.value!r} is given in its right type too")
             return None
-        for what, odd, _text in odd_forms(wanted.value, self.field.name):
+        if wanted.must_be_refused and not refused(plain, self.base):
+            self.tried.notes.append(f"{wanted.value!r} is not refused in its right type")
+            return None
+        for what, odd, _texts in odd_forms(wanted.value, self.field.name):
             if self._by_design(odd):
                 continue
             out = await self.ask(odd)
@@ -149,7 +153,7 @@ class _FieldCase:
         gate = self._denied(wrong) and refused(missing, self.base)
         known = set(records.foreign(self.base)) | set(records.foreign(wrong)) | set(records.foreign(missing))
         forms = odd_forms(wrong_value, name) + [f for f in odd_forms(value, name)[:1] if records.known]
-        for what, odd, text in forms:
+        for what, odd, texts in forms:
             if self._by_design(odd):
                 continue
             holds_right = odd == odd_forms(value, name)[0][1]
@@ -159,8 +163,8 @@ class _FieldCase:
             bypass = gate and not holds_right and self._as_granted(out, wrong, missing)
             if not theirs and not bypass:
                 continue
-            as_said = await self.ask(text)
-            if theirs and not set(records.foreign(as_said)) & set(theirs):
+            as_said = [(text, await self.ask(text)) for text in texts]
+            if theirs and not any(set(records.foreign(said)) & set(theirs) for _, said in as_said):
                 ids = frozenset(theirs)
 
                 def holds(answer, ids=ids):
@@ -170,11 +174,13 @@ class _FieldCase:
                     return not holds(answer)
                 owners = ", ".join(f"{k} of {v}" for k, v in sorted(theirs.items())[:3])
                 return _Hit(f"the field sent as {what}", odd, holds, out,
-                            [(text, without, as_said), (wrong_value, without, wrong), (REMOVED, without, missing)],
+                            [*((text, without, said) for text, said in as_said), (wrong_value, without, wrong),
+                             (REMOVED, without, missing)],
                             f"records of somebody else the captured request does not get ({owners})")
-            if bypass and refused(as_said, self.base):
+            if bypass and all(refused(said, self.base) for _, said in as_said):
                 return _Hit(f"the field sent as {what}", odd, lambda a: self._as_granted(a, wrong, missing), out,
-                            [(text, self._denied_or_refused, as_said), (wrong_value, self._denied, wrong),
+                            [*((text, self._denied_or_refused, said) for text, said in as_said),
+                             (wrong_value, self._denied, wrong),
                              (REMOVED, self._denied_or_refused, missing)],
                             "what only the right value gets; a wrong value of the right type is refused")
         return None
@@ -355,14 +361,19 @@ class _LoginCase:
         if self.logs_in(wrong):
             tried.verdict, tried.reason = "unavailable", "a wrong password cannot be told from the right one here"
             return
-        forms = [(what, odd) for what, odd, text in odd_forms(wrong_password, login.pass_key) if text != login.password]
+        forms = [(what, odd) for what, odd, texts in odd_forms(wrong_password, login.pass_key)
+                 if login.password not in texts]
         found = None
         for at, (what, odd) in enumerate(forms):
             if at == 2:         # a right login in between, so that failures do not pile up
                 await self.attempt(login.password)
             out = await self.attempt(odd)
             if self.logs_in(out):
-                found = what, odd, out
+                if odd == 0 and odd is not True and odd is not False and self.logs_in(await self.attempt("")):
+                    tried.verdict = "lead"
+                    tried.notes.append("an empty password logs in too, so the type does not matter")
+                else:
+                    found = what, odd, out
                 break
             if out.status >= 500:
                 tried.verdict = "lead"
@@ -408,14 +419,14 @@ def _login_shape(body: str | None) -> Any:
     """What stays the same between two logins of one account: the keys, and every short text."""
     doc = json_object(body)
 
-    def shape(value: Any) -> Any:
+    def shape(value: Any, key: str = "") -> Any:
         if isinstance(value, dict):
-            return {k: shape(v) for k, v in value.items()}
+            return {k: shape(v, k) for k, v in value.items()}
         if isinstance(value, list):
             return [shape(v) for v in value]
-        if isinstance(value, bool) or value is None:
+        if isinstance(value, bool) or value is None or (isinstance(value, int) and re.search(r"id$", key, re.I)):
             return value
-        if isinstance(value, str) and len(value) < 16:
+        if isinstance(value, str) and len(value) < 16 and not re.search(r"\d\d:\d\d", value):
             return value
         return type(value).__name__
     return shape(doc) if doc is not None else None

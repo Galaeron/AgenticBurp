@@ -88,6 +88,7 @@ class Wanted:
     account: str                        # the run identity or declared owner it belongs to, "" unknown
     # (answer, the answers to requests that must not be granted) -> whether it holds the value's data
     gives: Callable[[Any, list], bool]
+    must_be_refused: bool = True        # its request alone has to be turned down, not only answered without the data
 
 
 class Records:
@@ -188,18 +189,28 @@ class Records:
     def _by_owner(self) -> Iterable[Wanted]:
         if self.ledger is None or not self._names_an_object():
             return
-        ids = [str(segments[-1]) for segments, _fact in self.ledger.declared_objects()]
+        declared = self.ledger.declared_objects()
+        ids = [str(segments[-1]) for segments, _fact in declared]
         observed = getattr(self.ledger, "self_observed", None)
         for session in self.run.sessions.identities():
             if observed is None:
                 break
             ids += [oid for _kind, oid in observed.owned_objects(session.principal_id)]
-        numeric = str(self.value).isdigit()
+        numeric, related = str(self.value).isdigit(), False
         for oid in dict.fromkeys(ids):
             if oid == str(self.value) or oid.isdigit() != numeric or not (owner := self.owner_of(oid)):
                 continue
+            related = True
             yield Wanted(int(oid) if isinstance(self.value, int) else oid, f"object {oid} belongs to {owner}", owner,
-                         partial(self._holds_object, oid))
+                         partial(self._holds_object, oid), must_be_refused=False)
+        # Declared under an address this request does not name: only a refusal ties the two together.
+        for segments, fact in declared if not related else ():
+            oid, owner = str(segments[-1]), fact.owner_principal_id
+            allowed = {owner, *fact.shared_with}
+            if self.known and owner and not allowed & {p.id for p in self.caller} \
+                    and not (fact.public or fact.authenticated) and oid != str(self.value) and oid.isdigit() == numeric:
+                yield Wanted(int(oid) if isinstance(self.value, int) else oid, f"object {oid} belongs to {owner}", owner,
+                             partial(self._holds_id, oid))
 
     def _by_capture(self, value_in: Callable[[HttpExchange], Any]) -> Iterable[Wanted]:
         mine = self._credentials(self.exchange)
@@ -220,6 +231,10 @@ class Records:
 
     def _holds_object(self, object_id: str, out: Any, _refusals: list) -> bool:
         return object_id in self.foreign(out)
+
+    def _holds_id(self, object_id: str, out: Any, _refusals: list) -> bool:
+        return succeeded(out) and any(g.id_value(record) == object_id and is_other_record(record, self.own)
+                                      for record in answer_records(out.body))
 
     @staticmethod
     def _holds_answer(served: str, out: Any, refusals: list) -> bool:

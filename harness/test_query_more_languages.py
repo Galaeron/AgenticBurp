@@ -73,6 +73,24 @@ class LanguageTests(unittest.TestCase):
                 self.assertLessEqual(most, 4)
                 self.assertFalse([s for s in app.sent[3:] if "50" in s[1] + s[2]])
 
+    def test_a_page_that_hides_its_errors_and_knows_no_slices(self):
+        from harness.testing_fixtures.odd_inputs import jmespath, partiql
+
+        def simple(v):
+            return [] if "[:" in v else jmespath(f"[?status=='{v}']", PEOPLE)
+
+        def bare(v):
+            return [] if "MISSING" in v else partiql(f"status = '{v}'", PEOPLE)
+        for find in (simple, bare):
+            inner = search(find)
+
+            def page(a, inner=inner):
+                status, doc = inner(a)
+                return (status, doc) if status == 200 else (200, {"items": []})
+            for method in ("GET", "POST"):
+                exchange = search_capture("http://127.0.0.1:9", page, False, method=method)
+                self.assertTrue(run(leg(), exchange, CLS, page=page)[0].confirmed)
+
     def test_a_store_s_own_answer_shape_is_read(self):
         def page(a):
             try:

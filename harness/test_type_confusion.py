@@ -104,6 +104,24 @@ class ReadTests(unittest.TestCase):
                 200, {"report": "Q3", "revenue": 1200, "region": "north"})
         self.assertFalse(ask(page, {"accessCode": "K-7731"})[0].confirmed)
 
+    def test_a_filter_that_nothing_switches_off_is_no_confusion(self):
+        def page(a):
+            if "scope" not in a.json:
+                return 400, {"error": "scope is missing"}
+            scope = a.json["scope"]
+            return 200, {"items": [o for o in pages.ORDERS.values()
+                                   if scope in (0, "") or (scope == "mine" and o["customer"] == a.user)]}
+        self.assertFalse(ask(page, {"scope": "mine"})[0].confirmed)
+
+    def test_an_owner_declared_under_another_address_needs_a_refusal(self):
+        owners = {"/shop/receipts/42": "bob"}
+        self.assertTrue(ask(pages.order_by_json, {"orderId": "41"}, owners=owners)[0].confirmed)
+
+        def quiet(a):       # never refuses: 42 is another kind of object here
+            wanted = a.json.get("orderId")
+            return 200, pages.ORDERS["42"] if isinstance(wanted, list) else {"id": 7, "total": 1, "town": "Hull"}
+        self.assertFalse(ask(quiet, {"orderId": "41"}, owners=owners)[0].confirmed)
+
     def test_a_code_nobody_finds_is_no_refusal(self):
         def page(a):
             code = a.json.get("coupon")
@@ -193,6 +211,11 @@ class LoginTests(unittest.TestCase):
                 return 200, {"token": "g" * 40, "user": "guest"}
             return 401, {"error": "wrong"}
         self.assertFalse(self.login(page)[0].confirmed)
+
+    def test_a_login_that_takes_an_empty_password_is_another_flaw(self):
+        result, _ = self.login(login_page(lambda p: p in (0, "") and p is not False))
+        self.assertFalse(result.confirmed)
+        self.assertIn("empty password", result.summary)
 
     def test_a_login_the_run_does_not_own_gets_nothing(self):
         result, sent = self.login(login_page(lambda p: p is True), login=None)

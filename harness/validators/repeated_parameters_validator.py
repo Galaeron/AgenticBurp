@@ -27,7 +27,7 @@ from harness.access_shown import mask_volatile, refusal
 from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import ValidationResult
-from .foreign_records import Records, Wanted, answer_records, succeeded
+from .foreign_records import Records, Wanted, answer_records, refused, succeeded
 from .injection_targets import protected_fields
 from .probe_inputs import LEAST_REPEATS, input_key, json_object, may_ask, not_a_search, with_query, writes_left
 from .probe_leg import ProbeLeg, Sender, Stopped, Tried
@@ -178,6 +178,9 @@ class _InputCase:
             alone = await self.ask(_alone(exchange, item, str(want.value)))
             if want.gives(alone, [self.base]):
                 tried.notes.append(f"{want.value!r} is given on its own")
+                continue
+            if want.must_be_refused and not refused(alone, self.base):
+                tried.notes.append(f"{want.value!r} alone is not refused")
                 continue
             for form in forms(exchange, item, item.value, str(want.value)):
                 out = await self.ask(form)

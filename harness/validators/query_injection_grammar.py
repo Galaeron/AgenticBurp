@@ -23,8 +23,8 @@ delimiters (the quote, or LDAP's parentheses) replaced by a letter.
 
 With validators.query_injection.more_languages (off by default) also:
   jmespath       [?p == 'I']   the true value closes the filter and slices, so it asks
-                 for two other records; where that is an error, an unlimited pair
-  partiql        "p" = 'I'     DynamoDB's PartiQL, a presence test; where that is an error,
+                 for two other records; where that gives nothing, an unlimited pair
+  partiql        "p" = 'I'     DynamoDB's PartiQL: a presence test; where that gives nothing,
                  the property compared with itself
   elasticsearch  {"match": {"p": I}} and a whole clause I: I is a JSON object, one level deep
   dynamodb       {"p": I} of a scan filter: I is a comparison object
@@ -52,7 +52,7 @@ GENERIC_FAMILIES = (JSONPATH, ODATA, LUCENE, CYPHER)
 # The families of `more_languages`; the structured ones only where a JSON field holds the value.
 JMESPATH, PARTIQL, ELASTIC, DYNAMO = "jmespath", "partiql", "elasticsearch", "dynamodb"
 STRUCTURED_FAMILIES = (ELASTIC, DYNAMO)
-MORE_FAMILIES = (ELASTIC, PARTIQL, JMESPATH, DYNAMO)
+MORE_FAMILIES = (ELASTIC, DYNAMO, JMESPATH, PARTIQL)
 
 LDAP_CLASS, XPATH_CLASS, QLI_CLASS = "ldap_injection", "xpath_injection", "query_language_injection"
 CLASS_BY_FAMILY = {LDAP: LDAP_CLASS, XPATH: XPATH_CLASS}
@@ -71,7 +71,6 @@ class Pair:
     false_value: Any
     inert: Any = None           # the twin of a structured value
     meant: Any = None           # the true value in an application's own words, "" when it has none
-    fallback: bool = False      # only when the pair before it was an error
 
     @property
     def twin(self) -> Any:
@@ -108,12 +107,12 @@ def pairs(family: str, v: str, p: str) -> list[Pair]:
     if family == JMESPATH:
         narrow = f"{v}' && {p} != {p} && '{v}"
         return [Pair(family, "'", f"{v}' && {p} != {p} || {p} != '{v}'] | [:2] | [?'{v}", narrow),
-                Pair(family, "'", f"{v}' || {p} == {p} || '{v}", narrow, fallback=True)]
+                Pair(family, "'", f"{v}' || {p} == {p} || '{v}", narrow)]
     if family == PARTIQL:
         return [Pair(family, "'", f"{v}' OR \"{p}\" IS NOT MISSING OR \"{p}\" = '{v}",
                      f"{v}' AND \"{p}\" IS MISSING AND \"{p}\" = '{v}"),
                 Pair(family, "'", f"{v}' OR {p} = {p} OR {p} = '{v}",
-                     f"{v}' AND {p} <> {p} AND {p} = '{v}", fallback=True)]
+                     f"{v}' AND {p} <> {p} AND {p} = '{v}")]
     raise ValueError(f"unknown query-language family {family!r}")
 
 
