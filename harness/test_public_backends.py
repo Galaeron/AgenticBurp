@@ -518,7 +518,8 @@ class PrivacyTests(Base):
                 self.assertNotIn(value, text, where)
 
     def test_only_this_check_may_withhold_an_answer(self):
-        async def ask(capability: str, hosted) -> list[str]:
+        async def ask(capability: str, hosted) -> tuple[list[str], list[str], list[str]]:
+            """What the change log saw, what evidence kept of a single send, and of a burst."""
             ctx = RunContext.create(allowed_hosts=["127.0.0.1"])
             seen: list[str] = []
             ctx.change_log = SimpleNamespace(record_send=lambda **kw: seen.append(kw["response_body"]))
@@ -527,15 +528,19 @@ class PrivacyTests(Base):
             with patch("harness.store.put_evidence_blob", side_effect=lambda raw: kept.append(raw.decode()) or "ref"):
                 try:
                     await ctx.target_transport().execute(request, capability=capability, case_ref="case-x")
-                    await ctx.target_transport().execute_burst([request], capability=capability, case_ref="case-x")
+                    single, kept[:] = list(kept), []
+                    await ctx.target_transport().execute_burst([request, request], capability=capability, case_ref="case-x",
+                                                                 sync="last_byte")
                 finally:
                     await ctx.aclose()
-            return [*seen, *kept]
+            return seen[:1], single, kept
         for capability, withheld in ((check.LEG, True), ("cross_identity", False), ("", False)):
             with self.subTest(capability), Hosted(World()) as hosted:
-                shown = asyncio.run(ask(capability, hosted))
-                self.assertEqual("AccessDenied" not in "".join(shown), withheld)
-                self.assertEqual(any(WITHHELD in text for text in shown), withheld)
+                logged, *stored = asyncio.run(ask(capability, hosted))
+                for shown in (logged, *stored):
+                    self.assertEqual("AccessDenied" not in "".join(shown), withheld)
+                for shown in stored:
+                    self.assertEqual(any(WITHHELD in text for text in shown), withheld)
 
     def test_an_error_text_never_quotes_a_withheld_answer(self):
         call = SimpleNamespace(answer_note=lambda s, b: "", refuse=lambda *a, **kw: a[4])
