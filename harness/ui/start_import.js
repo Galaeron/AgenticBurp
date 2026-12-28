@@ -95,7 +95,7 @@
         body.roles = body.roles.concat(kept.body.roles.filter((r) => !typed || r.role !== "anonymous"));
         body.seed_exchanges = body.seed_exchanges.concat(kept.body.seed_exchanges);
       },
-      done: () => { kept = null; },
+      done: () => { kept = null; drawInUse(); },
     };
   };
 })();
