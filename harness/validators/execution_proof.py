@@ -6,7 +6,9 @@ by default. Every payload comes from execution_proof_table.py, which holds the r
 
 Per input, one request at a time: each payload that fits is sent once. The one whose address the
 listener saw is confirmed only when its inert twin, sent next, is not called, and when both hold again
-`repeats` times a side in a secret random order, each request with an address of its own. A twin that is
+`repeats` times a side in a secret random order, each request with an address of its own. A lookup leaves no
+trace in the answer that could show the payload as mere text, so it is repeated READ_REPEATS times a side,
+whatever `repeats` says. A twin that is
 called, then or late, means that something opens every address it sees: no confirmation.
 
 Needs `active_enabled` and, whatever the method, `allow_mutating_replay`; a write also needs room in
@@ -27,7 +29,7 @@ from harness.models import HttpExchange
 from harness.safety_gate import ActionRiskTier
 from .execution_proof_table import FETCHES, RESOLVES, Entry
 from .injection_targets import replay_headers
-from .random_order import follows
+from .random_order import READ_REPEATS, follows
 
 __all__ = ["CAPABILITY", "ExecutionProof", "NOT_SHOWN", "PROVEN", "ProofSettings", "Shown", "UNDECIDED", "UNTESTED"]
 
@@ -50,11 +52,13 @@ class ProofSettings:
     def of(cls, section: Any) -> "ProofSettings":
         return cls(section.max_payloads_per_input, section.max_inputs, section.repeats, float(section.wait_seconds))
 
-    @property
-    def writes_for_one(self) -> int:
+    def repeats_for(self, entry: Entry) -> int:
+        return READ_REPEATS if entry.effect == RESOLVES else self.repeats
+
+    def writes_for(self, entry: Entry) -> int:
         """The writes a payload needs that is confirmed: the first pair, the repeats, and the
         captured request once more."""
-        return 2 + 2 * self.repeats + 1
+        return 2 + 2 * self.repeats_for(entry) + 1
 
 
 @dataclass
@@ -181,7 +185,7 @@ class _Case:
             if listener is None:
                 shown = shown or Shown(UNTESTED, why, guardrail=guardrail)
                 continue
-            if (short := self._no_room()) is not None:
+            if (short := self._no_room(entry)) is not None:
                 shown = short
                 break
             try:
@@ -201,21 +205,21 @@ class _Case:
     def _held(self, code: str, reason: str) -> Shown:
         return Shown(UNTESTED, reason, guardrail=guardrails.make(code, check=CAPABILITY, reason=reason).to_dict())
 
-    def _no_room(self) -> Shown | None:
+    def _no_room(self, entry: Entry) -> Shown | None:
         """Why the next payload may not be sent: it is sent only when its proof can be finished
         and a write can be followed by the captured request."""
-        need = self.stage.settings.writes_for_one
+        need = self.stage.settings.writes_for(entry)
         verdict = UNDECIDED if self.requests else UNTESTED
         remaining = self.run.budget.remaining
         if remaining is not None and remaining < need:
-            return Shown(verdict, f"the run has {remaining} request(s) left and one payload needs {need}")
+            return Shown(verdict, f"the run has {remaining} request(s) left and one payload ({entry.name}) needs {need}")
         if not self.writes:
             return None
         left, used, _ = self.run.gate.mutating_headroom(self.case_ref, CAPABILITY)
         if left >= need:
             return None
         named = CAPABILITY in (self.run.gate.config.mutating_ceiling_by_check or {})
-        reason = (f"the write ceiling leaves {left} of the {need} writes one payload needs "
+        reason = (f"the write ceiling leaves {left} of the {need} writes one payload ({entry.name}) needs "
                   f"(validators.mutating_ceiling_by_check.{CAPABILITY}; {used} used on this finding)")
         code = "ceiling_missing" if not named else "ceiling_reached" if used else "ceiling_too_low"
         return Shown(verdict, reason, guardrail=guardrails.make(
@@ -259,7 +263,7 @@ class _Case:
                 return Shown(UNDECIDED, "our address was called, but the answer shows the payload as text: "
                                         "something opens the addresses it sees", entry)
             return Shown(NOT_SHOWN, "", entry)
-        repeats = self.stage.settings.repeats
+        repeats = self.stage.settings.repeats_for(entry)
         if not await twin():
             return Shown(UNDECIDED, "the address in the inert twin was called too: something opens every address "
                                     "it sees, so the calls prove nothing", entry)

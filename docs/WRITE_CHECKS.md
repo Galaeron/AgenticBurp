@@ -110,9 +110,9 @@ POST that stores its input stores these too. PUT, PATCH, DELETE and sign-ins are
 Both are off. They replay the captured request, whatever its method, with a payload in one input. The payload's
 only effect is that the target loads or looks up one address of our own listener; the inert twin has none.
 A GET needs `allow_mutating_replay` too. A write also needs `mutating_ceiling_by_check.execution_proof`: 9 for one
-payload that is confirmed (8, and the captured request once more, so that the last value the target got is its
-own), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
-same finding, so set 20 for it. A payload is sent only when all of that still fits. If the captured request
+template payload that is confirmed at `repeats: 3` (8, and the captured request once more, so that the last value the target got is its
+own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
+same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
 
 # Multi-step business flows (`business_flow`, R11-7)

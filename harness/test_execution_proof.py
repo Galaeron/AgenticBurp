@@ -24,10 +24,11 @@ from harness.models import Finding, HttpExchange
 from harness.orchestrator_chain_legs import _EngagementLegs
 from harness.orchestrator_helpers import java_object_finding
 from harness.run_context import RunContext
+from harness.safety_gate import HARD_MAX_MUTATING_REQUESTS_PER_FINDING
 from harness.testing_fixtures.execution_engines import decoded, fetch, look_up, object_host, read_object, render
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
-from harness.validators import execution_proof as stage, java_object_proof
+from harness.validators import execution_proof as stage, execution_proof_table as stage_table, java_object_proof
 from harness.validators.execution_proof import CAPABILITY, ExecutionProof, ProofSettings
 from harness.validators.factory import ValidatorFactory
 
@@ -270,7 +271,7 @@ class TemplateTests(Base):
 
     def test_the_request_budget_must_cover_the_proof(self):
         self.template_page("smarty")
-        self.assertIn("one payload needs", self.ssti(ctx=self.context(max_requests=15)).evidence)
+        self.assertIn("one payload (Smarty) needs", self.ssti(ctx=self.context(max_requests=15)).evidence)
         self.assertEqual(self.carrying(), [])
 
     def test_a_lost_or_throttled_answer_is_not_sent_again(self):
@@ -336,11 +337,11 @@ class ObjectTests(Base):
         self.assertEqual((result.severity, result.severity_cap), ("high", "high"))
         self.assertFalse(result.impact_facts)
         names = [name for _, name in self.carrying()]
-        self.assertEqual((len(names), len(set(names))), (8, 8))
+        self.assertEqual((len(names), len(set(names))), (18, 18))
         self.assertTrue(all(re.fullmatch(rf"oob[0-9a-f]{{32}}\.{ZONE}", n) for n in names))
         self.assertTrue(result.attack_artifact_id and result.control_artifact_ids)
         # the other cookie stays as captured
-        self.assertTrue(all(h["cookie"].startswith("a=1; state=") for h in self.app.headers_sent[-8:]))
+        self.assertTrue(all(h["cookie"].startswith("a=1; state=") for h in self.app.headers_sent[-18:]))
 
     def test_an_error_after_the_lookup_is_still_a_lookup(self):
         def read(value):
@@ -428,8 +429,11 @@ class ObjectTests(Base):
         self.assertEqual((result.status, result.guardrail["setting"]), ("skipped", "validators.active_enabled"))
         self.assertEqual(self.app.sent, [])
         post = dict(headers={"Content-Type": "text/plain"}, method="POST", body=CAPTURED)
-        result = self.java(ctx=self.context(ceilings={}), **post)
-        self.assertEqual(result.guardrail["setting"], "validators.mutating_ceiling_by_check.execution_proof")
+        for ceilings in ({}, {CAPABILITY: 18}):
+            result = self.java(ctx=self.context(ceilings=ceilings), **post)
+            self.assertEqual(result.guardrail["setting"], "validators.mutating_ceiling_by_check.execution_proof")
+            self.assertEqual(result.guardrail["required"], 19)
+            self.assertIn("of the 19 writes one payload (Java) needs", result.summary)
         self.assertEqual(self.app.sent, [])
 
     def test_values_that_are_not_replaced(self):
@@ -536,13 +540,90 @@ class ProofTests(Base):
         self.assertFalse(result.confirmed)
         self.assertIn("late", result.summary)
 
-    def test_three_a_side_in_the_shared_random_order(self):
+    def test_an_object_gets_eight_a_side_in_the_shared_random_order(self):
         self.object_page(lambda value: None if read_object(value, self.lookup) else None)
         with mock.patch.object(stage, "follows", wraps=stage.follows) as used:
             self.assertTrue(self.java().confirmed)
-        self.assertEqual(used.call_args.args[2], 3)
-        stored = [object_host(decoded(h["cookie"].partition("state=")[2]))[1] for h in self.app.headers_sent[-8:]]
-        self.assertEqual((stored[:2], sorted(stored[2:])), ([-1, 1], [-1, -1, -1, 1, 1, 1]))
+        self.assertEqual(used.call_args.args[2], 8)
+        stored = [object_host(decoded(h["cookie"].partition("state=")[2]))[1] for h in self.app.headers_sent[-18:]]
+        self.assertEqual((stored[:2], sorted(stored[2:])), ([-1, 1], [-1] * 8 + [1] * 8))
+
+
+class _Heard:
+    """A listener that knows at once what was called."""
+
+    def __init__(self):
+        self.called, self.number = set(), 0
+
+    def token(self):
+        self.number += 1
+        return f"oob{self.number:032x}"
+
+    def lookup_name(self, token):
+        return f"{token}.{ZONE}"
+
+    def was_hit(self, token):
+        return token in self.called
+
+    async def wait_for_hit(self, token, timeout):
+        return token in self.called
+
+
+class OddsTests(unittest.TestCase):
+    """Hundreds of cases of the real judge without a wait: `looks_up(stored hash)` is the server."""
+    CASES = 600
+
+    def confirmed(self, server, cases=CASES, entry=None):
+        entry = entry or java_object_proof.for_format("java")[0]
+        proven = 0
+
+        async def go():
+            nonlocal proven
+            for number in range(cases):
+                listener, looks_up = _Heard(), server(number)
+
+                async def send(request, listener=listener, looks_up=looks_up, **_):
+                    host, stored = object_host(decoded(request))
+                    if looks_up(stored):
+                        listener.called.add(host.partition(".")[0])
+                    return SimpleNamespace(body="")
+                case = stage._Case(ExecutionProof(ProofSettings()), None, None, lambda text: text, "", 0,
+                                   lambda answer, address: False)
+                case._send = send
+                proven += (await case._entry(listener, entry)).verdict == stage.PROVEN
+        with mock.patch("harness.validators.random_order.secrets.SystemRandom", lambda dice=random.Random(16): dice):  # noqa: B008
+            asyncio.run(go())
+        return proven
+
+    @staticmethod
+    def by_turns(number):
+        turns = itertools.cycle((True, False) if number % 2 else (False, True))
+        return lambda stored: next(turns)
+
+    @staticmethod
+    def by_chance(number):
+        dice = random.Random(number)
+        return lambda stored: dice.random() < 0.5
+
+    def test_lookups_by_turns_or_by_chance_never_confirm(self):
+        self.assertEqual(self.confirmed(self.by_turns), 0)
+        self.assertEqual(self.confirmed(self.by_chance), 0)
+
+    def test_a_server_that_reads_the_object_always_does(self):
+        self.assertEqual(self.confirmed(lambda number: lambda stored: stored == -1), self.CASES)
+
+    def test_three_a_side_would_not_be_enough(self):
+        with mock.patch.object(ProofSettings, "repeats_for", lambda self, entry: 3):
+            self.assertGreater(self.confirmed(self.by_turns), 5)
+
+    def test_how_often_and_how_many_writes(self):
+        entries = {e.name: e for e in stage_table.ENTRIES}
+        for repeats in (3, 5):
+            settings = ProofSettings(repeats=repeats)
+            self.assertEqual((settings.repeats_for(entries["Java"]), settings.writes_for(entries["Java"])), (8, 19))
+            self.assertEqual((settings.repeats_for(entries["ERB"]), settings.writes_for(entries["ERB"])),
+                             (repeats, 3 + 2 * repeats))
+        self.assertLessEqual(ProofSettings().writes_for(entries["Java"]), HARD_MAX_MUTATING_REQUESTS_PER_FINDING)
 
 
 class OffTests(Base):

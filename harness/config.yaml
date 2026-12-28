@@ -1327,15 +1327,16 @@ validators:
     execution_proof: false
   # The two switches above share these limits. A payload calls our own listener, through a new random
   # address, and does nothing else (validators/execution_proof_table.py holds every one). A payload that
-  # called is sent beside an inert twin: one pair, then `repeats` (3 to 8) a side in a random order. Needs
+  # called is sent beside an inert twin: one pair, then `repeats` (3 to 8) a side in a random order; for an
+  # object always 8, because no answer can show that it was only text. Needs
   # active_enabled and, for GET too, allow_mutating_replay. A write also needs
-  # mutating_ceiling_by_check: {execution_proof: 20} for ssti, 9 is enough for an object: 9 writes prove one
-  # payload, 1 more goes for each that was not called, and ssti's own (up to 8) count on the same finding.
+  # mutating_ceiling_by_check: {execution_proof: 20}, the most the gate allows: an object needs 19 writes, a
+  # template 9 (3 + 2 x repeats) and 1 more for each payload not called, and all writes on the finding count.
   # One request at a time, never resent.
   execution_proof:
     max_payloads_per_input: 4      # at most 4
     max_inputs: 6                  # in one run, both checks together; at most 6
-    repeats: 3
+    repeats: 3                     # templates; an object always 8
     wait_seconds: 5.0              # for a call, after each request
   # Path-traversal leg: injects a traversal sequence into a file/path-shaped
   # parameter and confirms on canonical /etc/passwd or win.ini contents.

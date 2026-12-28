@@ -327,9 +327,9 @@ own callback listener and nothing else. They need `validators.active_enabled` an
   ([callback configuration](CALLBACK_CONFIGURATION.md)). PHP and .NET have no such object.
 
 Confirmed only when the call comes for the payload and never for an inert twin of the same shape and
-length: one pair, then 3 of each in a random order, each request with an address of its own. A link preview
+length: one pair, then 3 of each (8 for an object) in a random order, each request with an address of its own. A link preview
 or a scanner that opens every address calls the twin's too. At most 4 payloads an input and 6 inputs a
-run; a write also needs `mutating_ceiling_by_check: {execution_proof: 20}` (9 is enough for an object) and
+run; a write also needs `mutating_ceiling_by_check: {execution_proof: 20}` (an object needs 19 of them, a template 9) and
 ends with the captured request. What stays undecided is written on the finding, with the setting that is missing.
 
 For a time-boxed engagement investigation (`investigation_seconds`), two further
