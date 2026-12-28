@@ -54,7 +54,7 @@ Linux, Python 3.14.6, the lock file with Playwright 1.63.0 and mitmproxy 12.3.2,
 - The same on `0a78c69`, the final code: exit 1, 989 s; 689 modules, 10,754 tests, 10 skipped, 2 modules failed: `test_hidden_params`
   (`test_remembers_a_page_per_set_of_names`) and `test_clean_twin_noisy` (page `offers`). Both passed in the first run and when run
   again alone. Their pages answer at random. Repeated on the base tip `414b66bd` without this batch they fail as often: 19 of 2,248
-  against 18 of 2,282 here, and 8 of 69 against 10 of 70 here. Not changed. So there is no green full run on the final code.
+  against 19 of 2,282 here, and 8 of 69 against 10 of 70 here. Not changed. So there is no green full run on the final code.
   Native 38 passed; evaluation 445 and 60, all passed.
 - `python -m harness.suite smoke`: exit 0. `python -m unittest harness.test_orchestrator_precondition`: 74, OK.
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `harness.api_contract --check`, `harness.config_settings_gen --check`: no findings.
