@@ -44,6 +44,11 @@ class TypedRequest:
     # to wait, 0 for none. The time is then taken at the socket (run_context_send.timed_send),
     # the read may last that much longer, a cancel of the run ends it, nothing is resent.
     wait_seconds: float | None = None
+    # Ask the URL's address for the site of this name (virtual_hosts): the Host header sent,
+    # checked by run_context_send.host_name_refusal. No session, no redirect is followed.
+    # `random_name` marks the random name such an answer is compared with.
+    host_name: str = ""
+    random_name: bool = False
 
 
 @dataclass

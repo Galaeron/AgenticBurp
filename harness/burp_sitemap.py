@@ -1,6 +1,8 @@
 """
 Burp sitemap import -- seed the engagement surface from a human's browsing.
 
+EXPERIMENTAL -- not wired in. No production code imports this module yet.
+
 The recurring frontier gap (sessions 11/13/15): route/vocabulary guessing
 provably cannot reach an app's real agent-role feature surface. A ticket created
 by driving a form, an integration call the app makes for you, a template rendered
@@ -39,6 +41,8 @@ from xml.etree import ElementTree as ET
 from harness.models import HttpExchange
 
 log = logging.getLogger("harness.burp_sitemap")
+
+EXPERIMENTAL = True
 
 # Prefer defusedxml (forbids DTDs/entities/entity-expansion bombs) when installed;
 # otherwise the DTD/ENTITY reject-guard below is the dependency-free equivalent.

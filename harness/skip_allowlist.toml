@@ -1,0 +1,63 @@
+# Tests that may be skipped, per platform (sys.platform) and for exactly this reason.
+# `python -m harness.suite <tier> --strict-skips` (CI) fails on any other skip, and on an
+# entry whose test no longer exists. A test that lacks something CI has does not belong
+# here: Chromium, setuptools, node, git and curl are there, so its skip is a failure.
+
+[[skip]]
+tests = ["harness.test_unsafe_agent_shell.LiveAgentShellTest.test_live_command"]
+platforms = ["linux", "win32"]
+reason = "live: set HARNESS_LIVE_AGENT_SHELL=1 with Docker, harness/agent-shell:1, harness/egress-proxy:1 and a passing live egress proof"
+
+# --- needs Windows ---
+
+[[skip]]
+tests = ["harness.test_llm_recorder_acl.RealWindowsAclTests.test_icacls_leaves_only_the_current_user"]
+platforms = ["linux"]
+reason = "a real ACL check needs Windows"
+
+[[skip]]
+tests = [
+    "harness.test_token_file_permissions.TokenFilePermissionTests.test_acl_failure_publishes_no_bytes_and_preserves_existing_disposable_file",
+    "harness.test_token_file_permissions.TokenFilePermissionTests.test_defect_control_missing_protection_leaves_inherited_acl",
+]
+platforms = ["linux"]
+reason = "Windows DACL control"
+
+[[skip]]
+tests = [
+    "harness.test_tool_process_lifecycle.JobObjectFailureLifecycleTests.test_job_failure_refuses_the_container_tool",
+    "harness.test_tool_process_lifecycle.JobObjectFailureLifecycleTests.test_job_failure_refuses_the_host_sqlmap_tool",
+    "harness.test_tool_process_lifecycle.JobObjectFailureLifecycleTests.test_job_object_stops_the_child_a_clean_exit_left",
+    "harness.test_tool_process_lifecycle.JobObjectFailureLifecycleTests.test_pid_only_fallback_is_detected",
+]
+platforms = ["linux"]
+reason = "Job Object containment is Windows-only"
+
+[[skip]]
+tests = [
+    "harness.test_tool_process_lifecycle.LifecycleFaultInjectionTests.test_job_accounting_alone_is_detected",
+    "harness.test_tool_process_lifecycle.SqlmapHostLifecycleTests.test_task_cancellation_waits_for_members_the_job_counts_gone",
+]
+platforms = ["linux"]
+reason = "Job Object accounting is Windows-only"
+
+# --- cannot run on Windows ---
+
+[[skip]]
+tests = ["harness.test_tool_run_tag.RunTagTests.test_linux_grandchild_that_left_the_group_dies_by_its_tag"]
+platforms = ["win32"]
+reason = "Linux: a setsid grandchild"
+
+[[skip]]
+tests = ["harness.test_store_persistence.KeptConnectionTests.test_a_database_recreated_meanwhile_is_opened_anew"]
+platforms = ["win32"]
+reason = "Windows refuses to delete an open database"
+
+[[skip]]
+tests = [
+    "harness.test_unsafe_agent_admission.CommandEndTests.test_a_cancel_that_cannot_end_the_container_says_so",
+    "harness.test_unsafe_agent_admission.CommandEndTests.test_a_pause_ends_the_command_too_and_keeps_its_spend",
+    "harness.test_unsafe_agent_admission.CommandEndTests.test_cancel_ends_the_command_before_it_says_so",
+]
+platforms = ["win32"]
+reason = "the stand-in docker is a script; the process tree a cancel ends on Windows is covered by test_tool_process_lifecycle"

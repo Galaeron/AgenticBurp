@@ -229,7 +229,7 @@ class ChangeLog:
 
 # The steps that request addresses nobody captured: their reads can be changes.
 _DISCOVERY_CAPABILITIES = frozenset({"crawler", "surface_discovery", "surface_discovery_ffuf",
-                                     "role_crawl", "feature_workflow"})
+                                     "role_crawl", "feature_workflow", "hidden_params"})
 
 
 def _state_changing_read(ctx, method: str, url: str, final_url: str, capability: str) -> str:

@@ -143,31 +143,19 @@ def _add_readiness_routes(srv: HarnessServer, router: APIRouter) -> None:
         the cloud-egress record: which slots hold cloud models and whether
         ollama.allow_cloud_models opted in."""
         srv._require_read_auth(authorization)
-        from harness import model_egress, tool_runner_sandbox, unsafe_mode
+        from harness import model_egress, start_lines, tool_runner_sandbox, unsafe_mode
         import harness.telemetry as _telemetry
-        from harness.ollama_client import is_cloud_model
         from harness.scope_lock import scope_problems
         probe, probe_age = await srv._cached_backend_probe()
-        present = set(probe.get("models") or [])
-
-        def _is_present(model: str) -> bool:
-            if model in present:
-                return True
-            base = model.split(":")[0]
-            return any(tag == model or tag.split(":")[0] == base for tag in present)
-
         access = model_egress.access_of(srv.settings)
-        configured = {srv.orchestrator.coordinator_model}
-        configured.update(a.model for a in srv.orchestrator.agent_manager.agents.values())
-        local_models = sorted(m for m in configured if m and not access.off_machine and not is_cloud_model(m))
-        missing = [m for m in local_models if not _is_present(m)]
+        local_models, missing = start_lines.local_models(srv, probe)
 
         reachable = bool(probe.get("reachable"))
         status = "ok" if (reachable and not missing) else "degraded"
         ollama_detail = {
             "base_url": srv.orchestrator.ollama.base_url,
             "reachable": reachable,
-            "models_present": sorted(present),
+            "models_present": sorted(set(probe.get("models") or [])),
             "configured_local_models": local_models,
             "missing_models": missing,
         }

@@ -25,11 +25,11 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
-                     run_context_cookies, security, traffic_marker, transport_politeness, withheld_values)
+                     run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of
 from harness.run_context_scope import ScopePolicy
@@ -70,6 +70,9 @@ def _drop_transport_controlled(headers: dict, *, allow_framing: bool) -> dict:
 
 # The capability of the session health probe itself (its sends give no session feedback).
 _HEALTH_CAPABILITY = "session_health"
+# hidden_inputs' own searches: many made-up names per request. What they find is handed on by
+# hidden_inputs itself, so a guess never becomes a new route or a server-error lead.
+_SEARCH_CAPABILITIES = frozenset({"hidden_params", "hidden_bodies", "hidden_vhosts"})
 
 
 def _response_size(resp) -> int:
@@ -105,6 +108,7 @@ class SendCall:
     allow_cancelled_cleanup: bool = False
     allow_framing_headers: bool = False
     cleanup: bool = False       # the request restores what an earlier one changed
+    host_name: str = ""         # the Host header sent instead of the URL's (host_name_refusal)
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -115,6 +119,29 @@ class SendCall:
             guardrail=guardrail.to_dict() if guardrail is not None else None,
             artifact=transport._artifact(url, kind, self.session_ref, case_ref=self.case_ref,
                                          finding_ref=self.finding_ref))
+
+
+def host_name_refusal(ctx, request, session_ref) -> str:
+    """Why `request.host_name` is not sent as the Host header, or "". The name must be in
+    scope itself and pass the target policy, as its own URL would. A random name used for
+    comparison names no site: it needs a name in scope within the same domain instead."""
+    name, base = request.host_name, scope_lock.parse_scope_url(request.url)
+    if base is None or "." not in name or scope_lock.canonical_host(name) != name:
+        return "not a plain host name"
+    if session_ref:
+        return "another host name is asked for without credentials only"
+    url = replace(base, host=name).origin + "/"
+    if ctx.scope.in_scope(url):
+        return ctx.target_policy.denial_reason(url)
+    if not request.random_name:
+        return "host name outside the run's scope"
+    domain = name.partition(".")[2]     # of the name in scope, or that name itself
+    entries = getattr(ctx.scope, "hosts", None) or ctx.scope.allowed_hosts
+    known = {entry.host for entry in map(scope_lock.parse_scope_entry, filter(None, entries)) if entry}
+    if scope_lock.is_protected_host(name) or "." not in domain or not any(
+            h and domain in (h, h.partition(".")[2]) for h in known):
+        return "random host name in a domain the scope does not name"
+    return ""
 
 
 @dataclass
@@ -146,8 +173,14 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     transport_cfg=ctx.transport_settings(),
                     allow_cancelled_cleanup=allow_cancelled_cleanup,
                     allow_framing_headers=allow_framing_headers,
-                    cleanup=bool(getattr(request, "restore_ref", "")))
+                    cleanup=bool(getattr(request, "restore_ref", "")),
+                    host_name=getattr(request, "host_name", ""))
     url = request.url
+    if call.host_name:
+        why = host_name_refusal(ctx, request, session_ref)
+        if why:
+            return call.refuse(transport, "out_of_scope", url, "out_of_scope", why,
+                               guardrail=_guardrails.make("scope", reason=why))
     if session_ref and session is None:
         return call.refuse(transport, "unknown_session", url, "unknown_session",
                            f"unknown session reference: {session_ref}")
@@ -213,6 +246,34 @@ async def _take_send(transport, call: SendCall, method: str, url: str, headers: 
                                                   "is spent") if ceiling else None)
 
 
+def _headers_to_send(transport, call: SendCall, method: str, url: str, headers: dict) -> tuple[dict, bool, bool]:
+    """(the headers an admitted hop goes out with, whether its address may see the session's
+    credentials, whether it goes out on the run's default client)."""
+    ctx, session = transport.ctx, call.session
+    # Credential-forwarding rule: attach the session's auth headers ONLY
+    #    when this hop is the session's own origin. Cross-origin -> no creds.
+    credential_destination = bool(
+        session and ScopePolicy.origin_of(url) in session.allowed_origins)
+    # Without a session only identity credentials are withheld (and those
+    # were refused above); a CSRF/idempotency header goes out as supplied.
+    # A session's hop off its own origin drops every credential header.
+    withheld = security.is_identity_credential_header if session is None else security.is_credential_header
+    send_headers = {k: v for k, v in headers.items()
+                    if credential_destination or not withheld(k)}
+    if session and credential_destination:
+        for k, v in session.headers.items():
+            send_headers.setdefault(k, v)
+    send_headers = transport_politeness.identify(ctx, url, traffic_marker.of(ctx).apply(
+        _drop_transport_controlled(send_headers, allow_framing=call.allow_framing_headers)))
+    anonymous = not (call.keeps and credential_destination)   # on the default client
+    send_headers = run_context_cookies.with_jar_cookies(call.jar, anonymous, method, url, send_headers)
+    if not anonymous and not run_context_cookies.private_jar(session):
+        send_headers = call.carry.apply(url, send_headers)   # this call's hops only
+    if call.host_name:
+        send_headers = {k: v for k, v in send_headers.items() if k.lower() != "host"} | {"Host": call.host_name}
+    return send_headers, credential_destination, anonymous
+
+
 async def admit_hop(transport, call: SendCall, method: str, url: str, headers: dict, body):
     """Every check one hop passes before it is sent; a SendHop, or the refusal."""
     ctx, capability, session = transport.ctx, call.capability, call.session
@@ -244,6 +305,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.
     route_key = TransportHealth.route_key_for(method, url, session)
+    if call.host_name:      # another site at this address: its errors are not this route's
+        route_key = (*route_key, call.host_name)
     if ctx.health.route_blocked(route_key, float(
             call.transport_cfg.route_circuit_cooldown_seconds)):
         return call.refuse(transport, "route_unavailable", url, "route_unavailable",
@@ -281,25 +344,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return refused
     # 3b. the run's clients pin the CONNECT target (AddressPins): one address
     #     per name per run; scope, gate and credentials keep keying on the name.
-    # 4. Credential-forwarding rule: attach the session's auth headers ONLY
-    #    when this hop is the session's own origin. Cross-origin -> no creds.
-    credential_destination = bool(
-        session and ScopePolicy.origin_of(url) in session.allowed_origins)
-    # Without a session only identity credentials are withheld (and those
-    # were refused above); a CSRF/idempotency header goes out as supplied.
-    # A session's hop off its own origin drops every credential header.
-    withheld = security.is_identity_credential_header if session is None else security.is_credential_header
-    send_headers = {k: v for k, v in headers.items()
-                    if credential_destination or not withheld(k)}
-    if session and credential_destination:
-        for k, v in session.headers.items():
-            send_headers.setdefault(k, v)
-    send_headers = transport_politeness.identify(ctx, url, traffic_marker.of(ctx).apply(
-        _drop_transport_controlled(send_headers, allow_framing=call.allow_framing_headers)))
-    anonymous = not (call.keeps and credential_destination)   # on the default client
-    send_headers = run_context_cookies.with_jar_cookies(call.jar, anonymous, method, url, send_headers)
-    if not anonymous and not run_context_cookies.private_jar(session):
-        send_headers = call.carry.apply(url, send_headers)   # this call's hops only
+    # 4. what the request carries.
+    send_headers, credential_destination, anonymous = _headers_to_send(transport, call, method, url, headers)
     # The credentials this send carries. A send that raced a refresh (another
     # coroutine replaced them while it was in flight) answers for the old
     # login, so its status says nothing about the session as it now is.
@@ -383,7 +429,14 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
         if adaptive_pacing.pacer.enabled:   # disabled: resp is not even read
             adaptive_pacing.pacer.observe(ScopePolicy.origin_of(url), resp.status_code,
                                           resp.headers.get("retry-after"))
-    if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:
+    observations = getattr(ctx, "observations", None)
+    if observations is not None:
+        observations.observe_certificate(url, resp)
+    if call.host_name:      # the rest describes the URL's own site
+        global_throttle.observe_response(ScopePolicy.origin_of(url), resp.status_code, dict(resp.headers))
+        return
+    if (capability != _HEALTH_CAPABILITY and capability not in _SEARCH_CAPABILITIES
+            and ctx.server_errors is not None):
         # Passive: a 5xx body is scanned for the follow-up; never raises.
         ctx.server_errors.observe(
             method=hop.method, url=url, status=resp.status_code, capability=capability,
@@ -394,7 +447,7 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
             and session.generation == hop.sent_generation):
         await transport._session_feedback(session, resp.status_code, url)
         await transport._freshness_feedback(session, hop.method, url, resp.status_code)
-    if ctx.route_feed is not None:
+    if ctx.route_feed is not None and capability not in _SEARCH_CAPABILITIES:
         # route_feed: a route this run first saw now, in any response, goes
         # back to the engagement's worklist (engagement.recrawl; off by default).
         try:
@@ -406,7 +459,6 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
                 session=session if session and hop.credential_destination else None)
         except Exception:  # boundary: feedback is additive; never fail the send
             pass
-    observations = getattr(ctx, "observations", None)
     if observations is not None and capability != _HEALTH_CAPABILITY:
         # Passive, before any redirect is followed: an off-scope follow is
         # refused, so this hop is the only place its Location is seen.

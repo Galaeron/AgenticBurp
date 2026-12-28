@@ -197,10 +197,11 @@ class HarnessServer:
         # An ephemeral token for state-changing routes whenever no operator
         # token is configured; published privately for the local extension.
         self._EPHEMERAL_TOKEN: str | None = None
+        self._token_published = False
         if not self._BEARER_TOKEN:
             self._EPHEMERAL_TOKEN = secrets.token_urlsafe(32)
             if publish_token is not None:
-                publish_token(self._EPHEMERAL_TOKEN)
+                self._token_published = bool(publish_token(self._EPHEMERAL_TOKEN))
 
         # Investigation jobs (in-process status; durable copy in the job store).
         self._INVESTIGATE_JOBS: dict[str, dict] = {}

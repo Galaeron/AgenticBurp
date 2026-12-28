@@ -237,6 +237,8 @@ class SurfaceEndpoint:
     access_by_principal: dict = field(default_factory=dict)
     reachable_principals: list = field(default_factory=list)
     capture_variants: list = field(default_factory=list)
+    # Inputs no capture showed, with the proof that the endpoint reads them (hidden_inputs).
+    discovered: list = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -538,6 +540,7 @@ class SurfaceEndpoint:
             # `reachable_roles` above are the role view derived from it.
             "access_by_principal": self.access_by_principal,
             "reachable_principals": self.reachable_principals,
+            **({"discovered": self.discovered} if self.discovered else {}),
         }
 
     @classmethod
@@ -554,6 +557,7 @@ class SurfaceEndpoint:
             access_by_principal={str(k): dict(v) for k, v in
                                  (d.get("access_by_principal") or {}).items() if isinstance(v, dict)},
             reachable_principals=list(d.get("reachable_principals", []) or []),
+            discovered=list(d.get("discovered") or []),
         )
 
 
@@ -632,6 +636,7 @@ class EngagementState:
                 mine.template = ep.template
             known = {v.get("capture_id") for v in mine.capture_variants}
             mine.capture_variants.extend(v for v in ep.capture_variants if v.get("capture_id") not in known)
+            mine.discovered.extend(d for d in ep.discovered if d not in mine.discovered)
             # a proven endpoint status propagates upward, never downward
             if ep.status == "validated":
                 mine.status = "validated"
@@ -888,8 +893,8 @@ class EngagementState:
         Returns the number of endpoints that received a positive business score.
         Sends nothing. A recorded error counts in run `run_id`'s telemetry.
 
-        `experiments` (default None = off) is an experiment_semantic.SemanticExperiments
-        (expectations, sessions, optional values/base_url). When given, each IDOR/BOLA
+        `experiments` (default None = off; no caller in the product passes one) is any object
+        with supports(hypothesis) and evaluate(state, asm). When given, each IDOR/BOLA
         hypothesis is translated into a cross-account experiment (experiment.py)
         instead of the blanket operator-review disposition: a READY or BLOCKED
         `experiment` task, with the proposal's chain-hypothesis task gated on it.

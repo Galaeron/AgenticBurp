@@ -185,6 +185,12 @@ harness.credential_endpoint_detector
 harness.driver_capture
 harness.feature_workflow
 harness.form_capture
+harness.answer_difference
+harness.hidden_inputs
+harness.hidden_names
+harness.hidden_params
+harness.learned_bodies
+harness.virtual_hosts
 harness.missing_auth_probe
 harness.role_crawl
 harness.role_crawl_candidates
@@ -277,6 +283,7 @@ harness.severity_calibration
 harness.api_contract
 harness.host_wipe
 harness.server*
+harness.start_lines
 
 [tooling]
 # Developer and CI entry points and test support: nothing imports them.
@@ -286,6 +293,7 @@ harness.config_settings_gen
 harness.coverage_evidence_case
 harness.suite
 harness.suite_parallel
+harness.suite_skips
 harness.supply_chain
 harness.verification_snapshot
 

@@ -144,6 +144,14 @@ class EngagementFormTemplatesSettings(BaseModel):
     max_forms: int
 
 
+class EngagementHiddenInputsSettings(BaseModel):
+    enabled: bool
+    max_requests_per_endpoint: int
+    max_requests: int
+    bodies: bool
+    vhosts: bool
+
+
 class EngagementLateHoursSettings(BaseModel):
     repeat_suppression: bool
     skip_untestable_shapes: bool
@@ -186,6 +194,7 @@ class EngagementSettings(BaseModel):
     discovery_recursion_depth: int
     discovery_recursion_max_requests: int
     discovery_state_changing: bool
+    hidden_inputs: EngagementHiddenInputsSettings
     coverage_leg_budget: int
     coverage_parameter_field_cap: int
     capture_review_limit: int

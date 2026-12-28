@@ -332,6 +332,10 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Crawl loop: route feedback re-crawls new routes as every principal, and the
     # per-principal crawl multiplies crawl traffic -- both active target traffic.
     "engagement.recrawl.enabled",
+    # Hidden parameters, learned request bodies (writes) and virtual hosts.
+    "engagement.hidden_inputs.enabled",
+    "engagement.hidden_inputs.bodies",
+    "engagement.hidden_inputs.vhosts",
     "engagement.crawl_per_principal",
     # Retry rounds sweep the worklist again until the deadline -- active traffic.
     "engagement.retry_rounds.enabled",
