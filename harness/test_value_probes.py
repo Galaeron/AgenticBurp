@@ -156,6 +156,7 @@ class CodeEvalTests(unittest.TestCase):
             return f"{found[1]}{int(found[2]) * int(found[3])}{found[4]}" if found else ""
         result, sent = drive("code_eval", page)
         self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("which no evaluator computes", result.summary)
         self.assertLess(len(sent), 12)
 
     def test_a_product_beside_the_literal_is_a_lead(self):
@@ -241,6 +242,8 @@ class ArgumentOptionTests(unittest.TestCase):
             result, _sent = drive("argument_option", page)
             self.assertEqual(result.status, "not_confirmed")
             self.assertIn("LEAD", result.summary)
+        result, _sent = drive("argument_option", lambda v: engines.CURL)
+        self.assertIn("which is no option", result.summary)
 
     def test_a_shell_stays_command_injection(self):
         for listener in (None, Listener()):
@@ -260,6 +263,18 @@ class ArgumentOptionTests(unittest.TestCase):
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("--url", result.summary)
         self.assertLessEqual(len(sent), 12 + 16 + 1)
+
+    def test_a_call_beside_the_option_as_text_is_a_lead(self):
+        for name, sign in (("argument_option", "--url="), ("page_directives", "<esi:")):
+            listener = Listener()
+
+            def page(value, listener=listener, sign=sign):
+                if sign in value and "http" in value:
+                    listener.fetch(re.search(r"http://[\w.:/]+", value)[0])
+                return html.escape(value)
+            result, _sent = drive(name, page, listener)
+            self.assertEqual(result.status, "not_confirmed")
+            self.assertIn("came back as text too", result.summary)
 
     def test_a_blind_shell_stays_command_injection(self):
         listener = Listener()
@@ -450,6 +465,74 @@ class ChanceTests(unittest.TestCase):
             self.assertEqual(drive("page_directives", engines.includes)[0].status, "confirmed")
 
 
+def changing(first, later, after):
+    """`first` for the first `after` requests, then `later`."""
+    count = itertools.count()
+    return lambda value: (first if next(count) < after else later)(value)
+
+
+class ClosingRepeatsTests(unittest.TestCase):
+    """Pages that pass the examination and then answer otherwise: each condition of the closing
+    repeats holds for every request."""
+
+    def unconfirmed(self, name, first, later, listener=None, **kw):
+        for _ in range(5):
+            result, sent = drive(name, first, listener, **kw)
+            self.assertEqual(result.status, "confirmed", result.summary)
+            examined = len(sent) - 2 * vp.READ_REPEATS - 1
+            result, sent = drive(name, changing(first, later, examined), listener, **kw)
+            self.assertEqual(result.status, "not_confirmed", result.summary)
+            if name != "page_directives" or listener:       # it goes on with the next directive
+                self.assertIn("not every time", result.summary)
+            self.assertGreater(len(sent), examined)
+
+    def test_the_text_we_sent_comes_back_later(self):
+        code = evaluated("js", "{}")
+        self.unconfirmed("code_eval", code, lambda v: f"{code(v)} {html.escape(v)}")
+        self.unconfirmed("page_directives", engines.includes, lambda v: engines.includes(v) + html.escape(v))
+
+        def curl(value):
+            return engines.curl([value], lambda u: "")
+        self.unconfirmed("argument_option", curl, lambda v: curl(v) + (v if v == "--version" else ""))
+
+    def test_the_twin_does_it_too_later(self):
+        code = evaluated("js", "{}")
+        self.unconfirmed("code_eval", code, lambda v: code(v.replace(":", "*")))
+        self.unconfirmed("page_directives", engines.includes, lambda v: engines.includes(v.replace("<!-- ", "<!--#")))
+
+        def curl(value):
+            return engines.curl([value], lambda u: "")
+        self.unconfirmed("argument_option", curl, lambda v: engines.CURL if v == "version" else curl(v))
+        self.unconfirmed("argument_option", curl, lambda v: "" if len(v) == 10 else curl(v))
+
+    def test_calls_that_change_later(self):
+        for name, letter in (("argument_option", "--url="), ("page_directives", "<esi:")):
+            listener = Listener()
+
+            def call(value, listener=listener):
+                listener.fetch(re.search(r"http://[\w.:/]+", value)[0])
+
+            def first(value, letter=letter, call=call):
+                if letter in value and "http" in value:
+                    call(value)
+                return "saved"
+
+            def all_called(value, call=call):
+                call(value)
+                return "saved"
+
+            def comes_back(value, first=first):
+                return first(value) + value
+
+            seldom = itertools.count()
+
+            def some(value, first=first, seldom=seldom):
+                return first(value) if next(seldom) % 5 else "saved"
+            for later in (all_called, comes_back, some):
+                with self.subTest(name, later=later.__name__):
+                    self.unconfirmed(name, first, later, listener)
+
+
 class SendingTests(unittest.TestCase):
     """Over the run's own transport: limits, writes, refusals."""
 
@@ -498,6 +581,8 @@ class SendingTests(unittest.TestCase):
     def test_a_write_without_its_gates_sends_nothing(self):
         for gate, code in (({"active_enabled": True}, "mutating_replay_off"),
                            ({"active_enabled": True, "allow_mutating_replay": True}, "ceiling_missing"),
+                           ({"active_enabled": True, "allow_mutating_replay": True,
+                             "max_mutating_requests_per_finding": 20}, "ceiling_missing"),
                            ({**self.ALLOWED, "mutating_ceiling_by_check": {"code_eval": 18}}, "ceiling_too_low")):
             with self.subTest(code):
                 leg = self.leg("code_eval", lambda f: "ok", gate=gate)

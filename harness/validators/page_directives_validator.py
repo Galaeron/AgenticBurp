@@ -92,7 +92,7 @@ class PageDirectivesValidator(ValueProbeValidator):
     TITLE = "Page directive injection"
 
     async def examine(self, probe: Probe) -> Case:
-        lead = None
+        lead = negative = None
         for what, make in _READERS:
             sent = make()
             out = await probe.ask(sent.value)
@@ -100,10 +100,11 @@ class PageDirectivesValidator(ValueProbeValidator):
                 case = await self._judge(probe, what, make, sent, out)
                 if case.kind != NEGATIVE:
                     return case
+                negative = case
             elif make is edge and sent.gone.search(out.body or ""):
                 lead = await self._vanished(probe)
         call = await self._include(probe)
-        return call or lead or Case(NEGATIVE, "no directive was processed")
+        return call or lead or negative or Case(NEGATIVE, "no directive was processed")
 
     async def _judge(self, probe: Probe, what: str, make: Callable[..., Directive], sent: Directive, out: Any) -> Case:
         other = make(twin=True)
