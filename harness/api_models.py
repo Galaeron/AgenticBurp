@@ -98,14 +98,23 @@ class PlaneTrafficMarker(_Reply):
     value: str
 
 
+class PlaneEngagementLimits(_Reply):
+    """The engagement's limits the Burp plane checks on every send of a dispatched plan."""
+    window_seconds: Optional[int] = None
+    only_host: Optional[str] = None
+    excluded_path_prefixes: list[str] = []
+
+
 class PlaneDispatch(_Reply):
     """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.
-    traffic_marker null = the marker is off (traffic_marker.enabled: false)."""
+    traffic_marker null = the marker is off (traffic_marker.enabled: false).
+    engagement_limits null = no engagement limit is set."""
     plan_id: str
     dispatch_nonce: str
     policy: PlanePolicy
     request_budget: Optional[int] = None
     traffic_marker: Optional[PlaneTrafficMarker] = None
+    engagement_limits: Optional[PlaneEngagementLimits] = None
 
 
 class ValidationResultAck(_Reply):

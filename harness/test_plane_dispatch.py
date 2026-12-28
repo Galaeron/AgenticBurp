@@ -277,6 +277,8 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
             seen["observations_required"] = (self._submit(
                 plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="supported",
                 executor="burp:csp_clickjacking_validation"),)
+        with patch.dict(self.server.orchestrator.config, {"transport": {"captured_only": True}}):
+            seen["target_policy"] = (self._dispatch(),)
         self.assertEqual(self._submit(nonce=nonce).status_code, 200)  # nothing above consumed it
         seen["duplicate_submission"] = (self._submit(nonce=nonce),)
         seen["plan_terminal"] = (self._dispatch(),)
@@ -287,7 +289,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         "duplicate_submission": 409, "plan_terminal": 409, "dispatch_nonce_required": 422,
         "wrong_execution_plane": 422, "binding_mismatch": 422, "executor_mismatch": 422,
         "capability_cannot_confirm": 422, "confirmed_status_invalid": 422, "observation_mismatch": 422,
-        "observations_required": 422,
+        "observations_required": 422, "target_policy": 409,
     }
 
     def _check_refusal_statuses(self, seen):
@@ -342,7 +344,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         from fastapi import HTTPException
         server = self.server  # the fixture's own copy of the route module
 
-        def legacy(reason):  # the coarse mapping: 400 for a binding, 404 for any other content refusal
+        def legacy(reason, why=""):  # the coarse mapping: 400 for a binding, 404 for any other content refusal
             status = {"unknown_plan": 404, "not_dispatched": 409, "dispatch_nonce_mismatch": 409,
                       "duplicate_submission": 409, "plan_terminal": 409,
                       "dispatch_nonce_required": 422, "wrong_execution_plane": 422}.get(

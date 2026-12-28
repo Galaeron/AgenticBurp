@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from harness import identity_headers, tool_runner_tags
+from harness import engagement_terms, identity_headers, tool_runner_tags
 from harness.unsafe_agent.precondition import UnsafeAgentRefused
 
 __all__ = ["AgentResult", "UnsafeAgentRefused", "run_unsafe_agent"]
@@ -159,6 +159,8 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
         owned = run_context = _owned_context(run)
     run.run_context = run_context
     tag = tool_runner_tags.bind_run_tag(run_context.run_id)     # a cancel ends its tools by it
+    # Every tool this run starts obeys its config's terms, whoever started the process.
+    terms = engagement_terms.bind(engagement_terms.EngagementTerms.from_config(run.loaded))
     try:
         await _session(run, traffic, notes, _Controls(
             clock=clock, decision_sink=decision_sink, session_ref=session_ref,
@@ -166,6 +168,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
             max_waves=max_waves, turns_per_agent=turns_per_agent, registry=registry),
             run_context=run_context)
     finally:
+        engagement_terms.unbind(terms)
         tool_runner_tags.unbind_run_tag(tag)
         if owned is not None:
             await owned.aclose()
@@ -445,11 +448,13 @@ def _shell_for(loaded: Any, target: Any, run_context: Any, notes: list[str]) -> 
     (None when off). Each call re-checks the proof record and the sandbox; a
     problem at the start is also a note."""
     from harness import traffic_marker
+    from harness.target_request_policy import TargetRequestPolicy
     from harness.unsafe_agent import shell
     if not shell.setting_on(loaded):
         return None
     tools = shell.AgentShell(target=target, run_id=run_context.run_id,
-                             marker=traffic_marker.of(run_context).pair())
+                             marker=traffic_marker.of(run_context).pair(),
+                             policy=TargetRequestPolicy.from_config(loaded))
     problem = tools.refusal()
     if problem:
         notes.append("the bash and browser tools are on but cannot run yet: " + problem)

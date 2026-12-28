@@ -312,7 +312,7 @@ class ProxyNetwork:
     # The run's traffic marker (header, value) the proxy adds to plaintext requests.
     marker: tuple[str, str] | None = None
     # Agent-shell mode (egress_proxy.AgentPolicy): {"max_requests", "allow_writes",
-    # "rules", "approved"}.
+    # "rules", "approved", "policy", "origin"}.
     agent: dict | None = None
     # The proxy's ready line: its destinations, pinned addresses and pin refusals.
     ready: dict = field(default_factory=dict)
@@ -408,7 +408,7 @@ class ProxyNetwork:
         if self.ready.get("agent_policy") == AGENT_POLICY:
             return ""
         return ("the egress proxy image is older than this harness and does not apply the "
-                f"operator's rules; build and prove it again with `{PROOF_COMMAND}`")
+                f"operator's rules and the engagement's limits; build and prove it again with `{PROOF_COMMAND}`")
 
     def collect(self) -> list[dict]:
         try:
@@ -487,7 +487,7 @@ PROOF_COMMAND = "python tools/egress_proxy_live_proof.py --build"
 # The checks a record must hold, passed, for the agent's bash and browser tools.
 AGENT_SHELL_CHECKS = ("agent_get_passes", "agent_marker_set", "agent_write_refused",
                       "agent_tunnel_refused", "agent_budget_capped",
-                      "agent_out_of_scope_refused")
+                      "agent_out_of_scope_refused", "agent_excluded_path_refused")
 
 
 def proof_record_path() -> Path:

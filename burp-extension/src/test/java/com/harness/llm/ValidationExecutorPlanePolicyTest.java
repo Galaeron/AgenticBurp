@@ -19,6 +19,8 @@ import static com.harness.llm.FakeMontoya.executeUnder;
 import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.policy;
 import static com.harness.llm.FakeMontoya.request;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -176,5 +178,25 @@ final class ValidationExecutorPlanePolicyTest {
         assertFalse("error".equals(run.status()), run.outcomeDetail());
         assertNotNull(run.observation(), "the CORS arm posts its observation (item 12)");
         assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
+    }
+
+    private static FakeMontoya.Dispatcher limited(com.harness.llm.logic.EngagementLimits limits) {
+        return (planId, hash) -> new HarnessClient.PlaneDispatch(FakeMontoya.NONCE,
+                new PlanePolicy(true, true, PlanePolicy.NO_BUDGET), null, null, limits);
+    }
+
+    @Test
+    @DisplayName("a dispatched plan sends nothing the engagement's limits refuse, and reports the refusal")
+    void engagementLimitsHoldOnEverySend() throws Exception {
+        for (var limits : List.of(new com.harness.llm.logic.EngagementLimits(0L, null, List.of()),
+                new com.harness.llm.logic.EngagementLimits(null, "other.example", List.of()),
+                new com.harness.llm.logic.EngagementLimits(null, null, List.of("/profile")))) {
+            Run run = massAssignment(limited(limits));
+            assertEquals(List.of(), run.sent());
+            assertEquals("error", run.status());
+            assertEquals("REFUSED", run.outcome());
+        }
+        Run free = massAssignment(limited(new com.harness.llm.logic.EngagementLimits(600L, "shop.example", List.of("/logout"))));
+        assertFalse(free.sent().isEmpty());
     }
 }

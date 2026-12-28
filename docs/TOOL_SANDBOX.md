@@ -31,7 +31,10 @@ hosts, resolves each once and pins it, and refuses special-purpose answers or li
 (`address_ranges`: metadata, link-local, CGNAT, NAT64, v4-mapped, ...). A host an agent
 or tool proposes later is a coverage note (`EgressProxy.note_proposed`), never a new
 destination. Connections are paced by the global throttle's rate. ffuf and sqlmap get
-their own proxy option (`-x`, `--proxy`): neither reads `HTTP_PROXY`.
+their own proxy option (`-x`, `--proxy`): neither reads `HTTP_PROXY`. In this mode the proxy
+passes CONNECT tunnels, of which it sees the host and port only, and applies no excluded path or
+window: inside a run ffuf and sqlmap reach the run's own loopback proxy (`tool_proxy.py`), which sends
+each request through the run's transport, and that checks them.
 
 If the network or proxy cannot be set up, the tool is not launched
 (`EgressProxyUnavailable`). Only this path reports `destinations_enforced: true`.
@@ -75,7 +78,12 @@ GET/HEAD/OPTIONS) unless the operator approved writes for this command (`"writes
 is a confirmation through the agent's tool gate and approval rules; bash rules match on
 `argv_prefix`, the command split on whitespace), and lets at most the command's reserved
 sends through (the run's remaining sends, at most 50 per command); the sends it let through
-are charged to the run's budget. The browser never gets writes. Commands run one at a time,
+are charged to the run's budget. Above all of these stands the engagement's target policy
+(`transport.excluded_path_prefixes`, `captured_only`, `engagement_terms`): the launch hands it to
+the proxy, which judges each request at the moment it leaves with the code of the harness's own
+transport (`TargetRequestPolicy.wire_denial`), the paths that `X-Original-URL` and `X-Rewrite-URL` name
+and, with excluded hosts set, the `Host` header included. No rule and no approval lifts it; a proxy that
+cannot read it does not start. Such a refusal has the reason `target_policy: <why>`. The browser never gets writes. Commands run one at a time,
 stop after 60 s, keep 64 KiB per stream and show the model 4000 characters. Each command,
 run or refused, is an `unsafe_agent.shell` audit-log entry (command, exit code, output
 sizes, digests and first 200 characters, sends, writes, refused requests).

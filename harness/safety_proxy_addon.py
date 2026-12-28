@@ -120,10 +120,12 @@ import logging
 import time
 import traceback
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from harness import safety_gate
+from harness.target_request_policy import TargetRequestPolicy
 
 if TYPE_CHECKING:
     from mitmproxy import http
@@ -257,6 +259,11 @@ class SafetyProxyAddon:
         active_enabled / allow_mutating_replay are logged at startup, so an
         operator can see when the overlay loosened the policy.
 
+        The engagement's limits come from the same loaded configuration, through the
+        TargetRequestPolicy the harness's own transport asks: transport.captured_only,
+        transport.excluded_path_prefixes, operating_profile and engagement_terms. They
+        hold for every request; one that cannot be read stops the start.
+
         Scope is the harness's own, server.allowed_hosts: the gate's scope lock
         refuses every request in active mode while that list is empty, so
         active testing through the proxy needs the target's host listed there
@@ -272,17 +279,23 @@ class SafetyProxyAddon:
                 self._config_path, self._local_path or "config.local.yaml",
             )
             raise
+        try:
+            policy = TargetRequestPolicy.from_config(loaded)
+        except ValueError:
+            log.critical("safety_proxy: refusing to start -- the engagement's limits "
+                         "(transport, engagement_terms) cannot be read.")
+            raise
         validators = loaded.typed.validators
         allowed_hosts = loaded.typed.server.allowed_hosts
         sources = [str(self._config_path)] + ([str(loaded.local_path)] if loaded.local_path else [])
         log.warning(
             "safety_proxy: policy from %s: validators.active_enabled=%s, "
-            "allow_mutating_replay=%s, server.allowed_hosts=%s",
+            "allow_mutating_replay=%s, server.allowed_hosts=%s, limits=%s",
             " + ".join(sources), validators.active_enabled, validators.allow_mutating_replay,
-            allowed_hosts,
+            allowed_hosts, "set" if policy.restricts else "none",
         )
         return safety_gate.SafetyGate(safety_gate.SafetyGateConfig.from_settings(
-            validators, allowed_hosts=allowed_hosts))
+            validators, allowed_hosts=allowed_hosts, target_policy=policy))
 
     # ------------------------------------------------------------------
     # mitmproxy lifecycle hooks
@@ -318,6 +331,11 @@ class SafetyProxyAddon:
         # forgotten flag doesn't silently disable proxying to self-signed
         # test targets in a way that looks like a proxy malfunction.
         ctx.options.ssl_insecure = True
+        if self._gate.config.target_policy.restricts:
+            # A tunnel whose content is not HTTP has no path to judge. While the
+            # engagement's limits are set it is read as HTTP, which ends it, and never
+            # passed on unread.
+            ctx.options.rawtcp = False
         log.info("safety_proxy: started. No bypass options configured. ssl_insecure=True (intentional).")
 
     def tls_failed_client(self, data: "TlsData") -> None:
@@ -379,6 +397,11 @@ class SafetyProxyAddon:
         host = flow.request.pretty_host
         body = _safe_decode_body(flow.request.raw_content)
 
+        limited = self._limit(flow)
+        if limited:
+            self._block(flow, limited)
+            return
+
         decision = self._gate.authorize(
             validator_name="safety_proxy(network)", method=method, url=url, body=body,
         )
@@ -400,6 +423,35 @@ class SafetyProxyAddon:
                     f"safety_gate.py's own per-process limit cannot enforce alone.",
                 )
                 return
+
+    def _limit(self, flow: "http.HTTPFlow") -> str:
+        """Why the engagement's limits refuse this request, or "": its raw target, judged
+        on the server it goes to. The gate then judges `pretty_url`, which shows the host
+        that the Host header names in its place."""
+        from urllib.parse import urlsplit
+        policy, request = self._gate.config.target_policy, flow.request
+        if not policy.restricts:
+            return ""
+        return policy.wire_denial("://".join(urlsplit(request.url)[:2]),
+                                  request.path.encode("utf-8", "surrogateescape"))
+
+    def http_connect(self, flow: "http.HTTPFlow") -> None:
+        """A CONNECT opens the connection to the server before any request is read. While
+        nothing may be sent there (captured-only, the window, an excluded host) it is
+        refused here; an excluded path is judged on the requests inside, once decrypted."""
+        try:
+            policy = self._gate.config.target_policy
+            if policy.restricts:
+                host = flow.request.host
+                where = f"https://[{host}]" if ":" in host else f"https://{host}"
+                where += f":{flow.request.port}"
+                reason = replace(policy, excluded_path_prefixes=()).denial_reason(where + "/")
+                if reason:
+                    self._block(flow, reason)
+        except Exception:  # boundary: logged
+            log.critical("safety_proxy: a CONNECT could not be judged -- refused.\n%s",
+                         traceback.format_exc())
+            flow.kill()
 
     def _block(self, flow: "http.HTTPFlow", reason: str) -> None:
         from mitmproxy import http

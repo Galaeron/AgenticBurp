@@ -2,12 +2,18 @@
 
 The policy also carries the run's engagement terms (engagement_terms.py): a send
 outside the engagement window, to an excluded host, or under max_phase "recon" is
-refused here, on every transport hop and in SafetyGate.authorize."""
+refused here, on every transport hop and in SafetyGate.authorize.
+
+Two senders read a request off the wire instead of building its URL: the egress proxy
+of the unsafe agent's container and the mitmproxy addon. They ask `wire_denial`, which
+puts the raw request target through the same `denial_reason`. The egress proxy gets the
+policy as plain data (`to_plain`, `from_plain`) and runs this same file, so this module,
+engagement_terms and scope_lock import the standard library only at load."""
 from dataclasses import dataclass
 import posixpath
 import re
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from harness.scope_lock import parse_scope_url
 
@@ -56,6 +62,11 @@ def _target_paths(path):
         return None if single is None else (single,)
     readings = tuple(_normalized(r) for r in (decoded.split('\x00', 1)[0], decoded.replace('\x00', '')))
     return None if None in readings else readings
+
+
+# Printable ASCII but '#': what a raw request target keeps as it is.
+_WIRE_SAFE = "".join(map(chr, range(0x21, 0x7f))).replace("#", "")
+_PLAIN_KEYS = frozenset({"captured_only", "excluded_path_prefixes", "terms"})
 
 
 @dataclass(frozen=True)
@@ -107,6 +118,48 @@ class TargetRequestPolicy:
                for path in paths for prefix in self.excluded_path_prefixes):
             return 'target endpoint excluded by path policy; no request sent'
         return ''
+
+    def wire_denial(self, origin: str, target: str | bytes) -> str:
+        """`denial_reason` for a request target as it stands on the wire ("/path?query",
+        bytes, or their latin-1 text), sent to `origin`; "" while nothing is restricted.
+
+        Bytes a URL cannot carry are percent-encoded first, so none of them is dropped or
+        read as something else. Servers read a '#' two ways, as the end of the path or as
+        part of it: both readings must be allowed."""
+        if not self.restricts:
+            return ""
+        raw = target.encode("latin-1") if isinstance(target, str) else target
+        for reading in dict.fromkeys((raw, raw.split(b"#", 1)[0])):
+            reason = self.denial_reason(origin + quote(reading, safe=_WIRE_SAFE))
+            if reason:
+                return reason
+        return ""
+
+    def write_denial(self, origin: str) -> str:
+        """Why no request that changes data may be sent to `origin` (max_phase), or ""."""
+        return self.terms.mutating_denial(origin) if self.terms is not None else ""
+
+    def to_plain(self) -> dict:
+        """The policy as JSON data for the egress proxy's container."""
+        return {"captured_only": self.captured_only,
+                "excluded_path_prefixes": list(self.excluded_path_prefixes),
+                "terms": self.terms.to_mapping() if self.terms is not None else {}}
+
+    @classmethod
+    def from_plain(cls, raw: Any) -> "TargetRequestPolicy":
+        """The policy `to_plain` wrote. Anything else raises ValueError: a policy that
+        cannot be read is never an empty one."""
+        from harness.engagement_terms import EngagementTerms
+        if not isinstance(raw, dict) or set(raw) != _PLAIN_KEYS:
+            raise ValueError("the target policy is missing or has other fields")
+        captured, prefixes, terms = (raw["captured_only"], raw["excluded_path_prefixes"],
+                                     raw["terms"])
+        if not isinstance(captured, bool) or not isinstance(prefixes, list) \
+                or not isinstance(terms, dict):
+            raise ValueError("the target policy has a field of the wrong type")
+        if any(not isinstance(p, str) or _canonical_path(p) != p for p in prefixes):
+            raise ValueError("the target policy has an unreadable excluded path")
+        return cls(captured, tuple(prefixes), EngagementTerms.from_mapping(terms))
 
     @property
     def restricts(self) -> bool:

@@ -111,6 +111,19 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   address pin. The normal pipeline passes a run context and uses the scoped path;
   `transport_inventory.RAW_CLIENT_ALLOWLIST` lists every remaining raw client with
   its reason, and a test fails on any new one.
+- **[partial] The rules of engagement bind the harness, not you.** Excluded paths and hosts, the window,
+  `max_phase` and captured-only mode ([USER_MANUAL](USER_MANUAL.md#rules-of-engagement)) hold for the harness's own
+  requests, the unsafe agent with its shell and browser, test plans that Burp runs and the safety proxy. What they
+  do not reach:
+  - requests you send yourself in a browser or with Burp's own tools, unless they pass the safety proxy;
+  - a test plan already handed to an extension older than the harness, which is checked when it is handed out only;
+  - in Burp, with hosts excluded, a plan may send to its own host alone, so a comparison with a request to another
+    host is refused even when that host is allowed;
+  - the validators called without a run (the entry above);
+  - an answer still coming in, or a WebSocket through the safety proxy, when the window closes: what was opened in time
+    is not cut off;
+  - the meaning of a path to the target: an excluded path covers its other encodings, not another route to the same
+    page or another letter case.
 - **[by-design] Scope is hostname-only.** The port is not part of the check, so
   anything else on the same host is technically in scope. Documented in
   `config.yaml`.

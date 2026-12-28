@@ -142,6 +142,14 @@ def asked_paths(url: str, headers: Any = None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(paths))
 
 
+def rewrite_targets(headers: Any = None) -> list[str]:
+    """The request targets ("/path?query") that rewrite headers name, as they are written."""
+    named = [v.strip() for k, v in header_pairs(headers) if _header_name(k) in _PATH_HEADERS]
+    return ["/" + (v.partition("://")[2].partition("/")[2]
+                   if v.lower().startswith(("http://", "https://")) else v)
+            for v in named if v]
+
+
 def _loose(path: str) -> str:
     return unicodedata.normalize("NFKC", path).casefold()
 

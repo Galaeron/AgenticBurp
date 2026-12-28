@@ -260,10 +260,21 @@ transport:
 | `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect or in another spelling (`/%6cogout`). **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/Logout` (whole path parts, exact case); an action named in the query, such as `/?do=logout` |
 | `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
 
-These settings bind the requests the harness sends. They do not bind what you send yourself, in your browser or
-in Burp (a test plan that Burp runs included), nor calls to the model server or to the
-[public lookups](#5-data-handling-important-for-client-engagements). For the
-[unsafe agent](UNSAFE_MODE_GUIDE.md), repeat excluded paths as `deny` rules with a `path_prefix` in its approvals file.
+These settings bind every program that sends for the harness:
+
+| Sender | How the settings hold |
+|---|---|
+| The harness itself | Each request is checked just before it leaves |
+| The [unsafe agent](UNSAFE_MODE_GUIDE.md) | It does not start with `captured_only`, the `passive-only` profile, an excluded target or `max_phase: "recon"`, nor outside the window. The requests of its shell commands and browser are checked one by one in the egress proxy. No approval rule and no "yes" of yours lifts a setting. `max_phase: "scanning"` turns the shell off |
+| A test plan that Burp runs | The harness refuses to hand out a plan whose request is not allowed, and says why. The extension then checks each request: the time left, the excluded paths and, when hosts are excluded, that it goes to the plan's own host. **An extension older than the harness does not make this second check**: load the new jar |
+| The safety proxy ([PROXY_SETUP](../PROXY_SETUP.md)) | Each request that goes through it is checked, with the same configuration files; restart it after a change |
+
+After an update, rebuild the egress proxy image and prove it again: `python tools/egress_proxy_live_proof.py --build`.
+Until then the agent's shell and browser refuse to run.
+
+They do not bind what you send yourself, in your browser or with Burp's own tools (Repeater, Intruder, Scanner),
+unless you route it through the safety proxy; nor calls to the model server or to the
+[public lookups](#5-data-handling-important-for-client-engagements).
 Terms the harness cannot read (a wrong date, an unknown phase) stop the server at the start.
 
 ## 3. Enabling active testing

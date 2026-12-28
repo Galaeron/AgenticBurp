@@ -261,6 +261,7 @@ _PLANE_DISPATCHABLE_STATUSES = frozenset({"proposed", "not_dispatchable", "error
 # Every refusal code issue_plane_dispatch and persist_plane_submission
 # return. The server maps each to its own HTTP status.
 PLANE_REFUSAL_REASONS = frozenset({
+    "target_policy",
     "unknown_plan", "wrong_execution_plane", "plan_terminal", "not_dispatched",
     "dispatch_nonce_required", "dispatch_nonce_mismatch", "duplicate_submission",
     # POST /test-plans/{id}/observations carries no observation (or another
