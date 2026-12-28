@@ -51,6 +51,7 @@ PROOF_LOADS = 2 * READ_REPEATS
 MAX_PAGES = 20
 PAGE_SECONDS = 15.0
 _MAX_DIALECTS = 3
+_BY_ITSELF = " by itself"
 _WHAT = {TEMPLATE: "templates computed in the browser", POLLUTION: "prototype pollution from the address",
          CLOBBERING: "elements in the place of a script's variable", MARKUP: "markup without script"}
 _ORDER = (f"In random order, each time with new random words in a fresh browser context, this held in {READ_REPEATS} "
@@ -110,7 +111,9 @@ class ClientInjectionValidator(Validator):
             if (part, page) in pages.tried:
                 return self._skipped(part, "this page was already tested in this run")
             if pages.left < 1:
-                return self._skipped(part, f"the {self.max_pages} page loads of this run are used up")
+                left = self._skipped(part, f"the {self.max_pages} page loads of this run are used up")
+                left.evidence += f". Left out: {_named(_inputs(exchange.url))}."
+                return left
             pages.tried.add((part, page))
             return await self._attempt(driver, part, exchange, pages, page)
 
@@ -133,6 +136,8 @@ class ClientInjectionValidator(Validator):
                     result = (self._open(part, "the page is a sandboxed frame") if base.seen.get("sandboxed")
                               else await steps(s, base))
                 except OutOfPages as stop:
+                    if not any(note.endswith(_BY_ITSELF) for note in s.notes):
+                        s.notes.append(_named(_inputs(exchange.url)))
                     result = self._open(part, f"stopped before a decision: {stop} are used up")
                 except NotLoaded as failed:
                     result = self._open(part, f"a page load failed: {failed}")
@@ -190,9 +195,8 @@ class ClientInjectionValidator(Validator):
         yield put, obs
         if len(inputs) > 1 and obs.navigation_status != base.navigation_status:
             for n, p in enumerate(inputs):
-                if s.left < 1:
-                    s.notes.append(f"{', '.join(x.describe() for x in inputs[n:])} by itself")
-                    return
+                if s.left < 1 or s.pages.left < 1:
+                    s.notes.append(_named(inputs[n:]) + _BY_ITSELF)     # the load below ends the part
                 put = {p: make()}
                 yield put, await look(put)
 
@@ -237,7 +241,7 @@ class ClientInjectionValidator(Validator):
                     if x.computed(obs):
                         return await self._computed(s, base, way, p)
         return self._result(TEMPLATE, "not_confirmed", "The page's library computes nothing from the address",
-                            f"Tried {', '.join(p.describe() for p in _inputs(s.exchange.url))} for "
+                            f"Tried {_named(_inputs(s.exchange.url))} for "
                             f"{', '.join(w.library for w in ways[:_MAX_DIALECTS])}.")
 
     async def _sums(self, s: Attempt, values: dict, sums: list[t.Sum]):
@@ -320,7 +324,7 @@ class ClientInjectionValidator(Validator):
             s.notes.append(f"{len(read) - t.MAX_NAMES} more name(s) the scripts read")
         wanted, lead = tuple(read[:t.MAX_NAMES]), None
         async for put, obs in self._tries(s, base, lambda: (t.Takeover(wanted), t.Markup()),
-                                          lambda put: self._named(s, put)):
+                                          lambda put: self._takeovers(s, put)):
             for p, (x, mark) in put.items():
                 name = x.used(obs)
                 if name is not None:
@@ -333,7 +337,7 @@ class ClientInjectionValidator(Validator):
         return self._result(CLOBBERING, "not_confirmed", "No element from the address stands in the page",
                             f"Names the scripts read: {', '.join(g.name for g in wanted)}.")
 
-    async def _named(self, s: Attempt, put: dict):
+    async def _takeovers(self, s: Attempt, put: dict):
         return await self._look(
             s, ap.with_values(s.exchange.url, {p: mark.handler() + x.value() for p, (x, mark) in put.items()}),
             bait=[x.word for x, _ in put.values()], markup=[[m.word, m.style] for _, m in put.values()],
@@ -343,7 +347,7 @@ class ClientInjectionValidator(Validator):
         def side(other: bool):
             async def go():
                 x = t.Takeover((name,), other_names=other)
-                obs = await self._named(s, {part: (x, t.Markup())})
+                obs = await self._takeovers(s, {part: (x, t.Markup())})
                 return (x.used(obs) is None) is other, obs
             return go
         told = f"the page's script used an element of {part.describe()} as its {name.name}"
@@ -386,7 +390,8 @@ class ClientInjectionValidator(Validator):
                               f"Passes: {', '.join(best[1])}.")
         if base.seen.get("stored"):
             return self._lead(MARKUP, "an element that stored_xss wrote in this run stands in the page",
-                              "Its control would be another write, so it is not repeated here.")
+                              "Not proven: this check does not write. A second write with the same markup escaped "
+                              "would show whether the page takes it as an element or as text.")
         return self._result(MARKUP, "not_confirmed", "No element from the address stands in the page")
 
     async def _elements(self, s: Attempt, values: dict, marks: list[t.Markup]):
@@ -422,6 +427,10 @@ class ClientInjectionValidator(Validator):
 def _inputs(url: str) -> list[ap.Part]:
     """The query and fragment parts of `url`; its path names the page."""
     return [p for p in ap.parts_of(url) if p.kind != ap.SEGMENT]
+
+
+def _named(inputs: list[ap.Part]) -> str:
+    return ", ".join(p.describe() for p in inputs)
 
 
 def _rank(passed: list[str]) -> int:

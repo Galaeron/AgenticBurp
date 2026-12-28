@@ -281,7 +281,7 @@ SPECS: dict[str, _Spec] = {
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # Templates, prototypes, clobbered names and markup inside the page; the same browser.
     "client_injection": (".client_injection_validator:ClientInjectionValidator", lambda s, f: {
-        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 200),
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),

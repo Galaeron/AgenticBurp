@@ -429,8 +429,8 @@ fragment and reads what the browser made of them. No script of ours has to run:
 
 The target receives page loads only, and nothing is submitted. A proof is 16 loads in random order, 8 with
 the value and 8 with a harmless twin; the first that does not fit ends it. `max_pages` (20 in a run, at
-most 200) counts apart from `browser_messages`: 20 is enough for one proof, so raise it for a site with many pages.
-A hit with fewer than 16 loads left stays a lead and says so.
+most 100) counts apart from `browser_messages`: 20 is enough for one proof, so raise it for a site with many pages.
+A hit with fewer than 16 loads left stays a lead and says so; inputs left out for lack of loads are named.
 
 **Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
 and command injection checks ask an input to wait, when nothing else confirmed. The statements are

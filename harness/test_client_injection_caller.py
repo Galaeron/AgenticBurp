@@ -30,7 +30,7 @@ class CoverageDriveTests(unittest.TestCase):
         slow = browser_driver.PlaywrightDriver(launch_timeout_ms=60_000)
         with Target(PAGES) as target, patch.object(browser_driver, "default_driver", lambda *a, **k: slow):
             cls.matrix, result = drive(target, on=True, pages=tuple(PAGES), leg="client_injection", query=QUERY,
-                                       max_pages=200, wait_ms=100)
+                                       max_pages=100, wait_ms=100)
         cls.sent = list(target.sent)
         cls.findings = [f for f in result["findings"] if f.get("confirmed")]
 

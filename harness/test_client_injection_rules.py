@@ -258,6 +258,8 @@ class LimitTests(unittest.TestCase):
         self.assertEqual((page.loads, page.most), (20, 1))
         self.assertEqual([r.status for r in results], ["not_confirmed"] * 6 + ["inconclusive"] + ["skipped"] * 2)
         self.assertIn("20 page loads of this run are used up", results[-1].summary)
+        for result in results[6:]:
+            self.assertIn("Left out: the query parameter 'q', the fragment", result.evidence)
 
     def test_the_first_load_of_a_page_serves_every_part(self):
         page, results = self.run_leg([_capture()], CLASSES, first=FIRST)
@@ -270,7 +272,8 @@ class LimitTests(unittest.TestCase):
         with patch.object(_Page, "load", _with_status(_Page.load, states)):
             page, results = self.run_leg([many])
         self.assertEqual((page.loads, results[0].status), (6, "inconclusive"))
-        self.assertIn("by itself", results[0].evidence)
+        self.assertIn("the query parameter 'p4', ", results[0].evidence)
+        self.assertNotIn("'p3'", results[0].evidence)
 
     def test_one_page_is_tested_once_per_part(self):
         page, results = self.run_leg([_capture(), _capture("http://shop.example/page?q=blue")])
@@ -331,7 +334,7 @@ class SwitchTests(unittest.TestCase):
         self.assertNotIn("client_injection", ValidatorRegistry({"validators": {"active_enabled": True}}).validators)
         built = ValidatorFactory({"validators": {"client_injection": {
             "enabled": True, "max_pages": 500, "page_timeout": 600.0}}}).build("client_injection")
-        self.assertEqual((built.max_pages, built.page_seconds), (200, 15.0))
+        self.assertEqual((built.max_pages, built.page_seconds), (100, 15.0))
 
     def test_on_it_still_needs_active_checks_and_takes_its_own_classes(self):
         for active in (True, False):

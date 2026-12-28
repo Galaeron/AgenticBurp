@@ -126,7 +126,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)
-        validators["client_injection"].update(enabled=True, wait_ms=100, max_pages=200)
+        validators["client_injection"].update(enabled=True, wait_ms=100, max_pages=100)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):
             validators.setdefault(name, {})["timeout"] = 1.5
     if legs is not None:
