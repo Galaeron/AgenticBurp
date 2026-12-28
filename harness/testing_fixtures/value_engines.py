@@ -84,9 +84,17 @@ class _Reader:
         return self.tokens.pop(0)[1]
 
 
-def evaluate(language: str, source: str) -> str:
-    """The text an evaluator of "js", "python" (Ruby's too) or "php" gives for `source`."""
-    return str(_Reader(language, source).value())
+# What only the general language has: how it is read, and what that gives.
+_OWN_NAMES = {"js": ("(typeof globalThis)", "'object'"), "python": ("().__class__.__name__", "'tuple'"),
+              "ruby": ("RUBY_ENGINE", "'ruby'"), "php": ("PHP_INT_SIZE", "8")}
+
+
+def evaluate(language: str, source: str, *, closed: bool = False) -> str:
+    """The text an evaluator of "js", "python", "ruby" or "php" gives for `source`; `closed` is a
+    formula language of the same looks, which knows none of the language's own names."""
+    if not closed:
+        source = source.replace(*_OWN_NAMES[language])
+    return str(_Reader("python" if language == "ruby" else language, source).value())
 
 
 def template(language: str, source: str, delimiters: tuple[str, str] = ("{{", "}}")) -> str:
@@ -187,3 +195,10 @@ def called_by_a_parser(text: str) -> list[str]:
 def called_by_a_preview(text: str) -> list[str]:
     """The addresses a page calls that fetches every one it finds."""
     return re.findall(r"http://[\w.:/-]+", text)
+
+
+def called_by_unpickling(raw: bytes) -> list[str]:
+    """The addresses that reading the pickle `raw` calls: only through the function it names."""
+    if not any(name in raw for name in (b"urlopen", b"system")):
+        return []
+    return called_by_a_preview(raw.decode("latin-1"))

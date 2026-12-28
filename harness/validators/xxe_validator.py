@@ -128,6 +128,13 @@ def _control(callback: str) -> str:
     return _payload(callback).replace("ENTITY xxe SYSTEM ", "ENTITY xxe        ")
 
 
+def _comment(callback: str) -> str:
+    """The same words around the address inside a comment of the document type."""
+    return ('<?xml version="1.0"?>\n'
+            f'<!DOCTYPE probe [<!--TITY xxe SYSTEM "{callback}">-->]>\n'
+            '<probe>xxe</probe>')
+
+
 # In-band file-read proof. /etc/passwd is world-readable and contains no secrets
 # (password hashes live in the non-readable /etc/shadow); its `root:...:0:0:`
 # line is a strong, stable signature. Reading it is a non-destructive read that
@@ -305,7 +312,7 @@ class XxeValidator(Validator):
             except httpx.HTTPError:
                 return ""       # it may have been delivered: its call decides
             return None
-        closing = await closing_calls(collab, send, _payload, _control, timeout=self.timeout,
+        closing = await closing_calls(collab, send, _payload, _control, _comment, timeout=self.timeout,
                                       repeats=repeats_for(method))
         if closing.verdict == PROVEN:
             return ValidationResult(
@@ -316,8 +323,8 @@ class XxeValidator(Validator):
                 evidence=f"POSTed an XML document declaring an external entity pointing at a unique "
                          f"collaborator URL to {exchange.url}{where}; the parser called back to it "
                          f"(blind-safe proof), and again for each of {len(closing.attacks)} repeats with an address of its "
-                         f"own. The same document with the address as plain entity text, sent as often in a random "
-                         f"order, was not called.")
+                         f"own. The same document with the address as plain entity text or in a comment, sent as "
+                         f"often in a random order, was not called.")
         fetches = closing.verdict == ANY_ADDRESS
         return ValidationResult(
             self.name, "inconclusive" if closing.verdict == UNSENT else "not_confirmed", "xxe", confidence=0.0,

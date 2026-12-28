@@ -1,21 +1,28 @@
 """A call to our listener confirms only what made it: command_injection and xxe against pages that fetch
 any address in a text, always, now and then or late, and against a target that runs the payload."""
 import asyncio
+import base64
 import itertools
 import json
+import pickle
 import random
+import re
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import unquote_plus
+from xml.etree import ElementTree
 
 import httpx
 
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.fake_run import bind_run
 from harness.testing_fixtures.fake_store import module_temp_store
-from harness.testing_fixtures.value_engines import called_by_a_parser, called_by_a_preview, called_by_a_shell
+from harness.testing_fixtures.value_engines import called_by_a_parser, called_by_a_preview, called_by_a_shell, called_by_unpickling
 from harness.validators import call_proof
 from harness.validators import command_injection_validator as cmdi
+from harness.validators import deserialization_oob_validator as deserialization
+from harness.validators import random_order
 from harness.validators import xxe_validator as xxe
 
 setUpModule, tearDownModule = module_temp_store()
@@ -104,6 +111,36 @@ class CommandTests(LegCase):
             self.assertEqual(called_by_a_preview(bare), called_by_a_preview(sent))
             self.assertFalse(set(";|&`$()\n<>") & set(bare))
 
+    def test_the_other_control_has_the_very_signs_and_no_program(self):
+        for template, signs in cmdi._OOB_SIGNS.items():
+            self.assertEqual(signs, template.replace("curl -s ", "").replace("wget -qO- ", ""))
+            self.assertEqual(called_by_a_shell(signs.format(u="http://127.0.0.1:9/oob1x")), [])
+
+    def test_a_page_that_takes_only_some_addresses_is_a_lead(self):
+        """Pages whose choice falls on the payload's address and on one kind of control only."""
+        pages = {"at the end of a line": lambda text: re.findall(r"(http://[\w.:/]+)(?=\r?\n)", text),
+                 "not after a comma": lambda text: [] if re.search(r",\w", text) else called_by_a_preview(text),
+                 "not after a sign": lambda text: re.findall(r"(?<= )http://[\w.:/-]+", text),
+                 "after a sign": lambda text: called_by_a_preview(text) if re.search(r"[;|&`$\n]", text) else []}
+        for name, page in pages.items():
+            for method in ("GET", "POST"):
+                for template in cmdi._TEMPLATES:
+                    with self.subTest(name, method=method, template=template):
+                        def called(text, page=page):
+                            value = json.loads(text)["host"] if text.lstrip().startswith("{") else text.partition("host=")[2][:-1]
+                            return page(value)
+                        result = self.check(called, method=method, templates=(template,))
+                        self.assertNotEqual(result.status, "confirmed", result.summary)
+
+    def test_both_kinds_of_control_are_sent(self):
+        for method, repeats in (("GET", 8), ("POST", 3)):
+            for _ in range(5):
+                self.check(called_by_a_shell, method=method, templates=(";curl -s {u}",))
+                words = sum(",curl -s" in text for text in self.sent)
+                signs = sum(";http" in text for text in self.sent)
+                self.assertEqual(words + signs, repeats)
+                self.assertLessEqual(abs(words - signs), 1)
+
     def test_a_link_preview_is_a_lead_for_ssrf(self):
         for method in ("GET", "POST"):
             result = self.check(called_by_a_preview, method=method)
@@ -176,6 +213,18 @@ class XxeTests(LegCase):
         self.assertEqual((called_by_a_parser(sent), called_by_a_parser(bare)), (["http://127.0.0.1:9/a"], []))
         self.assertEqual(sent.split("SYSTEM ")[1], bare.split("ENTITY xxe        ")[1])
 
+    def test_the_other_control_has_the_same_words_in_a_comment(self):
+        sent, comment = xxe._payload("http://127.0.0.1:9/a"), xxe._comment("http://127.0.0.1:9/a")
+        self.assertIn(' xxe SYSTEM "http://127.0.0.1:9/a"', sent)
+        self.assertIn(' xxe SYSTEM "http://127.0.0.1:9/a"', comment)
+        self.assertEqual(called_by_a_parser(comment), [])
+        self.assertEqual(ElementTree.fromstring(comment).text, "xxe")       # a parser takes it as well
+
+    def test_a_page_that_takes_the_address_after_the_keyword_only(self):
+        result = self.check(lambda text: re.findall(r'SYSTEM\s+"(http://[^"]+)"', text), xml=True)
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("(ssrf)", result.summary)
+
     def test_a_page_that_fetches_any_address_is_a_lead_for_ssrf(self):
         for delay in (lambda url: 0, lambda url: 0.1):
             result = self.check(called_by_a_preview, xml=True, listener=Listener(delay), timeout=0.3)
@@ -190,8 +239,55 @@ class XxeTests(LegCase):
         self.assertEqual(result.guardrail["code"], "ceiling_reached")
 
 
+class PickleTests(unittest.TestCase):
+    """The beacon in a pickle against pickles that only hold an address."""
+
+    def check(self, called):
+        listener, self.sent = Listener(), []
+
+        def handler(request):
+            raw = base64.b64decode(request.headers["cookie"].partition("=")[2] + "===")
+            self.sent.append(raw)
+            for url in called(raw):
+                listener.call(url)
+            return httpx.Response(200, text="ok")
+        leg = deserialization.DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=0, collaborator=listener)
+        bind_run(self, leg, handler=handler, gate_config=WRITES)
+        cookie = base64.b64encode(pickle.dumps({"cart": [1, 2, 3]})).decode()
+        return asyncio.run(leg.validate(finding("deserialization"), HttpExchange(
+            url="http://127.0.0.1/cart", method="GET", request_headers={"Cookie": f"cart={cookie}"})))
+
+    def test_a_target_that_unpickles_is_confirmed(self):
+        result = self.check(called_by_unpickling)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(len(self.sent), 1 + 2 * 8)
+        # A target where only the shell form works gets that one repeated.
+        result = self.check(lambda raw: called_by_unpickling(raw) if b"system" in raw else [])
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(len(self.sent), 2 + 2 * 8)
+
+    def test_a_target_that_fetches_addresses_out_of_decoded_values_is_a_lead(self):
+        result = self.check(lambda raw: called_by_a_preview(raw.decode("latin-1")))
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("LEAD, not deserialization", result.summary)
+        self.assertIn("(ssrf)", result.summary)
+
+    def test_the_control_only_holds_the_address(self):
+        for shell in (False, True):
+            raw = base64.b64decode(deserialization._harmless_pickle("http://127.0.0.1:9/a", shell))
+            self.assertIn("http://127.0.0.1:9/a", pickle.loads(raw)[0])     # its own, harmless pickle
+            self.assertEqual(called_by_unpickling(raw), [])
+
+
 class ChanceTests(unittest.TestCase):
-    """The shared proof alone, several thousand times."""
+    """The shared proof alone, several thousand times, in an order drawn from a fixed seed."""
+
+    def setUp(self):
+        rng = random.Random(20261228)
+        for module in (random_order, call_proof):
+            order = patch.object(module, "secrets", SimpleNamespace(SystemRandom=lambda: rng))
+            order.start()
+            self.addCleanup(order.stop)
 
     def share(self, rng, called, method, runs=4000):
         async def one():

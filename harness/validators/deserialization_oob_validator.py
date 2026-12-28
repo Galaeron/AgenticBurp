@@ -39,10 +39,12 @@ import httpx
 
 import harness.collaborator as _collab
 from harness import global_throttle, guardrails
+from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, CallProof, closing_calls, repeats_for
 from . import effects as fx
 from .injection_targets import replay_headers
 from .java_object_proof import examine as examine_java, java_places
@@ -100,6 +102,12 @@ class _ShellBeacon:
 def _pickle_payload(url: str, shell: bool = False) -> str:
     obj = _ShellBeacon(url) if shell else _Beacon(url)
     return base64.b64encode(pickle.dumps(obj)).decode()
+
+
+def _harmless_pickle(url: str, shell: bool = False) -> str:
+    """The control: the beacon's own text in a pickle that only holds it. Reading it calls
+    nothing; a target that fetches addresses out of decoded values calls this one too."""
+    return base64.b64encode(pickle.dumps((f"curl -s {url}" if shell else url,))).decode()
 
 
 # A beacon whose connection never opened cannot have reached the target, so its
@@ -209,6 +217,38 @@ class DeserializationOobValidator(Validator):
             result.evidence = f"{pickled.evidence} {result.evidence}".strip()
         return result
 
+    async def _close(self, finding: Finding, exchange: HttpExchange, method: str, collab, loc: str, name: str,
+                     shell: bool) -> tuple[CallProof, guardrails.Guardrail | None]:
+        """The beacon that called against pickles that only hold an address (call_proof.py)."""
+        held: list = []
+
+        async def send(value: str):
+            url, headers, body = self._mutate(exchange, loc, name, value)
+            try:
+                await global_throttle.acquire(self.run_context)
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                            timeout=self.timeout, follow_redirects=False, verify=False) as client:
+                    return await client.request(method, url, headers=headers or None, content=body or None,
+                                                case_ref=finding.finding_id or "")
+            except SafetyGateBlocked as e:
+                held.append(guardrails.from_authorization(e.decision))
+            except httpx.HTTPError as e:
+                return None if isinstance(e, _NEVER_SENT) else ""      # else its call decides
+            return None
+        closing = await closing_calls(collab, send, lambda u: _pickle_payload(u, shell), lambda u: _harmless_pickle(u, shell),
+                                      timeout=self.timeout, repeats=repeats_for(method))
+        return closing, held[0] if held else None
+
+    def _doubtful(self, loc: str, name: str, closing: CallProof, held) -> ValidationResult:
+        fetches = closing.verdict == ANY_ADDRESS
+        return ValidationResult(
+            self.name, "inconclusive" if closing.verdict == UNSENT else "not_confirmed", "deserialization", confidence=0.0,
+            control_outcome=CONTROL_FAILED if fetches else INCONCLUSIVE,
+            summary=f"LEAD, not deserialization: the address in a pickle placed in the {loc} value {name!r} was called, but "
+                    f"{closing.why}." + (" Check the value for server-side request forgery (ssrf)." if fetches else ""),
+            evidence="Each repeat had an address of its own, so a late call counts for its own request.",
+            limitation=closing.why, guardrail=held.to_dict() if held else None)
+
     async def _validate_pickle(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
@@ -255,6 +295,9 @@ class DeserializationOobValidator(Validator):
                         continue
                     timed_out.append(f"{label}: {e.__class__.__name__}")
                 if await collab.wait_for_hit(token, timeout=self.timeout):
+                    closing, held = await self._close(finding, exchange, method, collab, loc, name, shell)
+                    if closing.verdict != PROVEN:
+                        return self._doubtful(loc, name, closing, held)
                     kind = "os.system(curl)" if shell else "urllib fetch"
                     return ValidationResult(
                         self.name, "confirmed", "deserialization", confidence=0.95,
@@ -262,7 +305,9 @@ class DeserializationOobValidator(Validator):
                                 f"value {name!r} was deserialised and executed on the server.",
                         evidence=f"Replaced the base64-pickle {loc} {name!r} with a benign beacon "
                                  f"(pickle __reduce__ -> {kind} of a unique collaborator URL); the "
-                                 f"target unpickled it and called back out-of-band. Proof of code "
+                                 f"target unpickled it and called back out-of-band, and again for each of "
+                                 f"{len(closing.attacks)} repeats with an address of its own; pickles that only hold such an "
+                                 f"address, sent as often in a random order, were not called. Proof of code "
                                  f"execution via deserialization -- no gadget chain, no destructive payload.",
                         impact_facts={"code_execution": True})
         unanswered = len(unsent) + len(timed_out) + (1 if refused else 0)

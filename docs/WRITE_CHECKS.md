@@ -574,15 +574,17 @@ to the same service again. Each post opens a session of its own; only what that 
 
 Tests: `harness/test_saml_signature_leg.py`, `harness/test_saml_wrapping.py`.
 
-# A call to the listener, repeated (`command_injection`, `xxe`)
+# A call to the listener, repeated (`command_injection`, `xxe`, `deserialization_oob`)
 
 A page that fetches every address in a text calls the one in a payload as well. So once a payload's address was called,
-`harness/validators/call_proof.py` sends the payload and a control of the same length, which holds an address and nothing to run,
-in a random order, each with an address of its own. All of the payload's must be called and none of the control's.
+`harness/validators/call_proof.py` sends the payload and its controls in a random order, each with an address of its own. All of the
+payload's must be called and none of a control's. Pages differ in which addresses they take, so there are two kinds of control, both sent:
+the payload's words without a sign (`,curl -s <address>`; in XML an entity of plain text), and its very signs without a program
+(`;<address>`; in XML the same words in a comment). For the pickle beacon it is a pickle that only holds the text.
 
 - A GET: 8 of each. A write: 3 of each, so **6** more writes, counted against the check's
   `validators.mutating_ceiling_by_check` entry. A repeat the ceiling refuses leaves the result `inconclusive`.
-- A control that was called is a lead for server-side request forgery, never a confirmation of either class.
+- A control that was called is a lead for server-side request forgery, never a confirmation of the class.
 - Where the value is handed to a program that itself fetches addresses, the control is called too, so a real injection there stays a
   lead; `validators.timing_proof` can still prove it.
 

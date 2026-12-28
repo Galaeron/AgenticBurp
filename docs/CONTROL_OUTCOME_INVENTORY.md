@@ -45,7 +45,7 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 | Validator / path | Outcome |
 |---|---|
 | `nosql`, "negative control unexpectedly reached an administrator page" | `control_failed` |
-| `command_injection` and `xxe`, an address of our listener was called and so was the same address without shell syntax or as plain entity text | `control_failed`, a lead for `ssrf`. A repeat that was not called or not sent: `inconclusive` |
+| `command_injection`, `xxe` and `deserialization_oob`, an address of our listener was called and so was one in a control with nothing to run | `control_failed`, a lead for `ssrf`. A repeat that was not called or not sent: `inconclusive` |
 | `sqlmap`, nonzero exit without its tested-parameter verdict | status `inconclusive`, `not_run` (was `not_confirmed`) |
 
 ## Results left unset (unknown, never refutes)

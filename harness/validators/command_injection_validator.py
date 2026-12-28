@@ -59,6 +59,10 @@ _TEMPLATES = (
 _OOB_CONTROL = {tmpl: control for tmpl, control in zip(_TEMPLATES, (
     ",curl -s {u}", ",wget -qO- {u}", ",curl -s {u}", ",,curl -s {u} ", ",curl -s {u} ", ",curl -s {u}",
     " curl -s {u} "), strict=True)}
+# The very signs of each payload around the address and no program: a shell takes the address for
+# the name of a command, finds none and calls nothing; a page sees the same surroundings.
+_OOB_SIGNS = {tmpl: signs for tmpl, signs in zip(_TEMPLATES, (
+    ";{u}", ";{u}", "|{u}", "$({u})", "`{u}`", "&{u}", "\n{u}\n"), strict=True)}
 # Bound the fan-out: params x templates sends per finding.
 _MAX_PARAMS = 6
 # G2b: what holds the out-of-band half when validators.oob_callbacks_enabled is false.
@@ -324,7 +328,7 @@ class CommandInjectionValidator(Validator):
             sent = await self._cmdi_send(run, url, body, f"closing repeat via {loc} {param!r}")
             return None if sent[0] == "refused" else sent
         return await closing_calls(collab, send, lambda u: tmpl.format(u=u), lambda u: _OOB_CONTROL[tmpl].format(u=u),
-                                   timeout=self.timeout, repeats=repeats_for(run.method))
+                                   lambda u: _OOB_SIGNS[tmpl].format(u=u), timeout=self.timeout, repeats=repeats_for(run.method))
 
     async def _cmdi_called(self, run: _CmdiRun, loc: str, param: str, tmpl: str, sent,
                            closing: CallProof) -> ValidationResult:
@@ -336,9 +340,10 @@ class CommandInjectionValidator(Validator):
                     f"parameter {param!r} executed on the server.",
             evidence=f"Injected a metacharacter-prefixed fetch (`{tmpl.format(u='<collaborator>')}`) "
                      f"into {param!r}; the target ran it and called back out-of-band (blind-safe). "
-                     f"{len(closing.attacks)} repeats, each with an address of its own, all called back; the same "
-                     f"addresses without shell syntax (`{_OOB_CONTROL[tmpl].format(u='<collaborator>').strip()}`), sent as "
-                     f"often in a random order, did not.",
+                     f"{len(closing.attacks)} repeats, each with an address of its own, all called back; no address "
+                     f"without shell syntax (`{_OOB_CONTROL[tmpl].format(u='<collaborator>').strip()}`) or with it and without "
+                     f"a program (`{_OOB_SIGNS[tmpl].format(u='<collaborator>').strip()}`), sent as often in a random order, "
+                     f"did.",
             tested_parameters=tested_inputs(run.finding, run.targets),
             impact_facts={"code_execution": True},
         ).with_artifacts(**proof)

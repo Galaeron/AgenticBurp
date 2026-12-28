@@ -4,7 +4,10 @@ A page that fetches every address it finds in a text (a link preview, a scanner 
 calls the address in a payload without running anything. So a call is only the start: the
 payload that called and a control with the same kind of address and no syntax to run go out
 as often, in a secret random order (random_order.py), each with an address of its own.
-Confirming needs every address of the attack called and none of the control.
+Confirming needs every address of the attack called and none of the control. Pages differ in
+which addresses they take (only at the end of a line, none after a comma), so there are two
+kinds of control, both sent: one with the words of the payload and no signs, one with its very
+signs and no program or keyword.
 
 Each address counts for its own request, however late its call comes. So all of them are
 sent first and waited for once: `timeout` for the attack, then `timeout` for a control's call
@@ -12,6 +15,7 @@ that is still on its way. This runs only for something about to be confirmed.
 """
 from __future__ import annotations
 
+import secrets
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -79,14 +83,16 @@ async def _all_called(collab: Any, tokens: Iterable[str], timeout: float) -> boo
 
 
 async def closing_calls(collab: Any, send: Callable[[str], Awaitable[Any]], attack: Callable[[str], str],
-                        control: Callable[[str], str], *, timeout: float, repeats: int) -> CallProof:
-    """`attack` and `control` put an address into a value; `send` sends that value and gives its
+                        *controls: Callable[[str], str], timeout: float, repeats: int) -> CallProof:
+    """`attack` and each of `controls` (which take turns nobody knows) put an address into a value; `send` sends that value and gives its
     answer, None when it was refused or not answered."""
     tokens: dict[bool, list[str]] = {True: [], False: []}
     proof = CallProof(UNSENT)
+    turns = [controls[n % len(controls)] for n in range(repeats)]
+    secrets.SystemRandom().shuffle(turns)
     for attacking in random_order(repeats):
         token = collab.token()
-        answer = await send((attack if attacking else control)(collab.url(token)))
+        answer = await send((attack if attacking else turns.pop())(collab.url(token)))
         if answer is None:
             return proof
         tokens[attacking].append(token)
