@@ -623,7 +623,7 @@ class StartTests(unittest.TestCase):
 
 # -- test plans that Burp runs --------------------------------------------------------
 
-class PlaneTests(_PlaneRouteFixture):
+class PlaneTests(_PlaneRouteFixture, unittest.TestCase):
     """The stored plan's request is https://plane-dispatch.invalid/account."""
 
     def configured(self, **sections):
