@@ -36,12 +36,10 @@ class _WalkMixin:
             return 0
         covered: set[str] = set()
         if self.run_context is None:
-            if not self.state_changing:
-                result.errors.append("ffuf without a run sends its whole wordlist, "
-                                     "state-changing words included")
             ffuf_result = await ffuf_runner.ffuf_discover(
                 self.base_url, image=self.ffuf_image, headers=self.headers or None,
-                filter_size=self._soft404_bytes, wordlist=self.ffuf_wordlist)
+                filter_size=self._soft404_bytes, wordlist=self.ffuf_wordlist,
+                **({"state_changing": True} if self.state_changing else {}))
         else:
             remaining = min(self.max_probes, self._phase_limit) - self._probes
             # Leave a fifth for re-checking ffuf's hits and the sweep it cannot do.

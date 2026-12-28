@@ -100,7 +100,7 @@ class ToolArgvTests(unittest.TestCase):
         broker.return_value.run.return_value = (0, "", "")
         with mock.patch.object(ffuf_runner.tool_runner, "ToolBroker", broker), \
                 traffic_marker.bound(traffic_marker.build({}, "run-9")):
-            ffuf_runner.run_sync("http://t.test")
+            ffuf_runner.run_sync("http://t.test", state_changing=True)
         self.assertIn("X-Harness-Run: run-9", broker.return_value.run.call_args.args[0])
 
     def test_sqlmap_argv_carries_the_runs_marker(self):

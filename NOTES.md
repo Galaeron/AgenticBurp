@@ -26,6 +26,8 @@
 4. Old evaluation code: the owner agreed to delete what is unused. Done for eleven files and their tests (round 2 and the
    first commit of round 3). The web-objective drivers are in use (OWNER_RUNBOOK Priority 1) and stay.
 5. Verify P13, P15 and P16 per CONTRACT.md; then wave 8 of PLAN.md, a brief first (3 sessions at most).
+   Round 5 starts at the commit that stops `ffuf` outside a run (owner's decision, 2026-12-28).
+   The owner also wants a comparison with Strix once the fixes are merged: same fresh target, same model, same budget.
 6. Follow-ups: an engagement run over the clean twin, nightly; a page for each off-by-default leg in the batch that
    switches it on; enumeration can still agree by chance when a page varies among very few texts; one data
    directory for config, token and databases.

@@ -276,7 +276,7 @@ class ToolWithoutARunTests(unittest.IsolatedAsyncioTestCase):
             raise FileNotFoundError("no program in this test")
         with bound(limits), patch.object(tool_runner, "run", program), \
                 patch.object(tool_runner, "run_process", program):
-            ffuf = ffuf_runner.run_sync(ORIGIN + "/")
+            ffuf = ffuf_runner.run_sync(ORIGIN + "/", state_changing=True)
             sqlmap = SqlmapValidator(allowed_hosts=["shop.test"])._request_step_limits(
                 Finding(vulnerability_class="sqli", confidence=0.5, severity="low", summary="", evidence="",
                         suggested_test="", basis="derived"),

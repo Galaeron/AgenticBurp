@@ -674,6 +674,7 @@ engagement:
   # requested with the live sessions, which CAN CHANGE THE CLIENT'S DATA; every such
   # request the target did not refuse is in the run's change log. Addresses that end the
   # session or delete are not requested either way. Active testing must be on as well.
+  # ffuf outside a run starts only with this on: nothing can hold back single words of its list there.
   discovery_state_changing: false
   # Inputs a page accepts but never shows (harness/hidden_inputs.py), looked for after
   # discovery; what is found becomes a request the existing checks get, never a finding.
