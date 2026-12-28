@@ -10,6 +10,8 @@ from .clean_twin import DRIVE_ONLY, PAGES, pages
 from .clean_twin_run import Outcome, run_twin
 from .fake_model import OVER_CLAIMS
 
+REAL_BROWSER = ("browser", "messages")      # groups whose pages Chromium opens, when installed
+
 # A plain mixin at run time: as a TestCase it would be collected with no group.
 if TYPE_CHECKING:
     _Base = unittest.TestCase
@@ -48,7 +50,7 @@ class GroupCases(_Base):
 
     def check_safe_pages_with_every_active_check(self) -> None:
         names = pages(self.group)
-        out = run_twin(self, names, real_browser=self.group == "browser")
+        out = run_twin(self, names, real_browser=self.group in REAL_BROWSER)
         self.assert_quiet(out, names)
         self.assertGreater(out.sent, 10 * len(names))
         self.assertEqual({n for n in names if not out.judged.get(n)}, set(), "no leg judged these pages")
@@ -63,7 +65,7 @@ class GroupCases(_Base):
                 claims = claims_for(page.proves)
                 self.assertTrue(claims, "no agent claims a class this page proves")
                 out = run_twin(self, names, vulnerable=[name], legs=page.legs, claims=claims,
-                               real_browser=self.group == "browser")
+                               real_browser=self.group in REAL_BROWSER)
                 self.assertEqual(out.problems, [])
                 self.assertEqual({p for p, _, _ in out.confirmed}, {name})
                 self.assertTrue(any(_class(c) & set(page.proves) for _, _, c in out.confirmed), out.confirmed)

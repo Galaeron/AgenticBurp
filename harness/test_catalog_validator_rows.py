@@ -46,6 +46,7 @@ def _registered_names() -> set[str]:
                                                 "uniqueness_race": {"enabled": True},
                                                 "one_time_credential": {"enabled": True},
                                                 "optimistic_lock": {"enabled": True},
+                                                "browser_messages": {"enabled": True},
                                                 "query_injection": {"enabled": True},
                                                 "jndi_injection": {"enabled": True},
                                                 "prompt_canary": {"enabled": True}}})

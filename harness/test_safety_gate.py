@@ -643,6 +643,10 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # redacted record of a capture that was read, not sent. Verified to send nothing in
             # test_the_split_off_mixins_hold_no_sender_of_their_own.
             "auth_sequence_checks.py",
+            # browser_messages_validator.py: the only exchange.method reference is a DEFENSIVE
+            # GUARD, `(exchange.method or "GET").upper() != "GET"`: anything but a captured GET is
+            # skipped. The page is opened by the browser driver, which only navigates with GET.
+            "browser_messages_validator.py",
         }
 
         violations = []

@@ -127,6 +127,8 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
     # graphql-authz-20261201: GraphQL object-level authorization (class idor).
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
+    # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
+    "WSTG-CLNT-11": ("Web Messaging", "web_messaging", "browser_messages"),
 }
 
 
@@ -172,6 +174,8 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # optimistic-lock-20261201: stale version write (CWE-362); WSTG has no optimistic-
     # concurrency sub-test and BUSL-05 is the generic race row.
     "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
+    "AV-CLNT-PATH-01": ("client_request_path", "browser_messages"),
+    "AV-CLNT-REDIRECT-01": ("open_redirect", "browser_messages"),
 }
 
 
@@ -415,7 +419,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 89)
+        self.assertEqual(rep["totals"]["requirements"], 92)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

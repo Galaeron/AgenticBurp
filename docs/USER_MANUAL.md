@@ -328,6 +328,26 @@ page that merely repeats what it is sent gives none. Queries go as GET; a server
 POST also needs `validators.allow_mutating_replay` and a raised
 `validators.mutating_ceiling_by_check: {graphql: 20}`, because each POST counts as a write.
 
+**Flaws that exist only inside the browser.** `validators.browser_messages.enabled: true` (off as
+shipped; it also needs `validators.active_enabled` and a browser) opens captured pages and looks at
+three things no answer of the server shows:
+
+- *Messages from other windows.* The page's message handlers are read, then a page of ours at another
+  origin sends messages of that shape. Confirmed when a computed marker runs in the target's own
+  origin. A page that answers any origin with the signed-in user's data is a low finding; only the
+  field names are kept.
+- *The path of the page's own requests.* An address part such as `?id=../x` that moves such a request
+  to another path is a lead. It is a finding when the request is a write that carries the user's
+  cookies or token header.
+- *Redirects by script.* Confirmed when the page itself takes the window to a random host. When a
+  `javascript:` address runs instead, the finding is DOM XSS.
+
+The target only receives page loads: a write the page tries is held in the browser, a redirect is stopped
+there, and our own page is answered inside the browser too. Each proof is repeated in a fresh browser
+context, and the same steps with a harmless value must show nothing. At most 6 loads per part, 20 in a
+run (three or four pages), one at a time, 15 s each. What was left out is said in the result. A page
+that needs a click before it listens is not covered.
+
 ### Inputs a page accepts but never shows (off by default)
 
 ```yaml

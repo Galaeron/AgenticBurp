@@ -1533,6 +1533,17 @@ validators:
   optimistic_lock:
     enabled: false
     token_required_paths: []
+  # Flaws that exist only inside the browser, on a captured page (GET): messages from another
+  # window (WSTG-CLNT-11), an address part that moves the page's own request to another path,
+  # and one the page's script navigates to. Off by default; needs active_enabled and a
+  # browser (browser_xss.cdp_endpoint, or a local one). It sends page loads only: a write the
+  # page tries is held in the browser. At most 6 loads per part and page. max_pages (20) and
+  # page_timeout (15 s) are also the most it accepts. wait_ms: how long a page may work.
+  browser_messages:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

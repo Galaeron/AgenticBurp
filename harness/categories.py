@@ -78,6 +78,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_id_in_url",
     # GraphQL schema introspection and credential fields (graphql_validator).
     "graphql",
+    # Flaws inside the browser (browser_messages_validator): a message handler that takes
+    # messages from any origin (CWE-346, WSTG-CLNT-11), and a page whose own request goes to
+    # another path when its address says so (client-side path traversal, AV-CLNT-PATH-01).
+    "web_messaging", "client_request_path",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -370,6 +374,15 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "payment_tamper": "business_logic", "payment tamper": "business_logic",
     "coupon_misuse": "business_logic", "coupon misuse": "business_logic",
     "mfa_disable_stepup": "business_logic", "mfa disable stepup": "business_logic",
+    # browser_messages_validator's classes; its redirect by script is an open redirect.
+    "web_messaging": "web_messaging", "web messaging": "web_messaging",
+    "postmessage": "web_messaging", "post message": "web_messaging",
+    "insecure postmessage": "web_messaging", "cross window messaging": "web_messaging",
+    "postmessage origin validation": "web_messaging",
+    "missing postmessage origin check": "web_messaging",
+    "client_request_path": "client_request_path", "client side path traversal": "client_request_path",
+    "client_side_path_traversal": "client_request_path", "cspt": "client_request_path",
+    "client side redirect": "open_redirect", "dom based open redirect": "open_redirect",
 }
 
 
@@ -394,7 +407,7 @@ def _normalize(text: str) -> str:
 # The canonical set before the finding-dedup classes were added (legacy fingerprint).
 _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
-    "graphql"}
+    "graphql", "web_messaging", "client_request_path"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:
