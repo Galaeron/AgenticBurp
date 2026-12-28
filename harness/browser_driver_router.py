@@ -342,6 +342,8 @@ class _IdentityRouter:
             response = await self._send(url, method, headers, body, hop_cookies)
             fulfilled = self._response_headers(response, url)
             location = response.headers.get("location")
+            if self.probe is not None:
+                self.probe.note_answer(response.content)
             if response.status_code not in _REDIRECT_STATUSES or not location:
                 final = fulfilled.pop("set-cookie", "")
                 if not _same_cookie_host(url, request.url):

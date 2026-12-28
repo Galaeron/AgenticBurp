@@ -279,6 +279,11 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # Templates, prototypes, clobbered names and markup inside the page; the same browser.
+    "client_injection": (".client_injection_validator:ClientInjectionValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 200),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -319,7 +324,8 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary", "public_backends", "browser_messages"})
+    "prompt_canary", "public_backends", "browser_messages",
+    "client_injection"})
 
 
 def validator_class(name: str):

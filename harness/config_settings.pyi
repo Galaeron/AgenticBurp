@@ -597,6 +597,13 @@ class ValidatorsChallengeEchoSettings(BaseModel):
     max_submissions: int
 
 
+class ValidatorsClientInjectionSettings(BaseModel):
+    enabled: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsCommandInjectionSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -783,6 +790,7 @@ class ValidatorsSettings(BaseModel):
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
     browser_messages: ValidatorsBrowserMessagesSettings
+    client_injection: ValidatorsClientInjectionSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1293,6 +1301,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['one_time_cr
 def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_lock']) -> ValidatorsOptimisticLockSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_messages']) -> ValidatorsBrowserMessagesSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['client_injection']) -> ValidatorsClientInjectionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

@@ -85,6 +85,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # messages from any origin (CWE-346, WSTG-CLNT-11), and a page whose own request goes to
     # another path when its address says so (client-side path traversal, AV-CLNT-PATH-01).
     "web_messaging", "client_request_path",
+    # Injection only the browser can show (client_injection_validator): CWE-1336, 1321, 79, 80.
+    "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -388,6 +390,22 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "missing postmessage origin check": "web_messaging",
     "client_request_path": "client_request_path", "client side path traversal": "client_request_path",
     "client_side_path_traversal": "client_request_path", "cspt": "client_request_path",
+    # client_injection_validator's classes; the server's templates and objects keep their own.
+    "client_template_injection": "client_template_injection",
+    "client side template injection": "client_template_injection", "csti": "client_template_injection",
+    "client_side_template_injection": "client_template_injection",
+    "angularjs template injection": "client_template_injection",
+    "vue template injection": "client_template_injection",
+    "client_prototype_pollution": "client_prototype_pollution",
+    "client side prototype pollution": "client_prototype_pollution", "cspp": "client_prototype_pollution",
+    "client_side_prototype_pollution": "client_prototype_pollution",
+    "dom based prototype pollution": "client_prototype_pollution",
+    "dom_clobbering": "dom_clobbering", "dom clobbering": "dom_clobbering",
+    "html id clobbering": "dom_clobbering",
+    "html_injection": "html_injection", "html injection": "html_injection",
+    "css_injection": "html_injection", "css injection": "html_injection",
+    "markup injection": "html_injection", "style injection": "html_injection",
+    "form injection": "html_injection",
     "client side redirect": "open_redirect", "dom based open redirect": "open_redirect",
 }
 
@@ -413,7 +431,8 @@ def _normalize(text: str) -> str:
 # The canonical set before the finding-dedup classes were added (legacy fingerprint).
 _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
-    "graphql", "web_messaging", "client_request_path"}
+    "graphql", "web_messaging", "client_request_path", "client_template_injection",
+    "client_prototype_pollution", "dom_clobbering", "html_injection"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:

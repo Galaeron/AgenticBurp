@@ -310,6 +310,8 @@ _LEG_CONFIRMATIONS = {
     # Browser messages (WSTG-CLNT-11, AV-CLNT-PATH-01, AV-CLNT-REDIRECT-01): page loads only,
     # every write of the page held in the browser; readiness needs a captured GET of a page.
     "browser_messages",
+    # Injection only the browser shows (WSTG-CLNT-03, 15, 16, AV-CLNT-PROTO-01): page loads only, as above.
+    "client_injection",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",

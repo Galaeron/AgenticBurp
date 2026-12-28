@@ -23,7 +23,7 @@ every name of its siblings:
 
     coverage_model_cells    Phase, CellStatus, CellResult, CaseKey, input cases
     coverage_model_checks   applicability predicates, ExternalRef, Check
-    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID
+    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID (rows proven in the browser: coverage_model_catalog_browser)
 """
 from __future__ import annotations
 

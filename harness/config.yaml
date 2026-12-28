@@ -1610,6 +1610,19 @@ validators:
     max_pages: 20
     page_timeout: 15.0
     wait_ms: 1200
+  # Injection only the browser can show, on a captured page (GET): a template its library computes
+  # (WSTG-CLNT-15), a prototype polluted from the address, an element that takes the place of a
+  # script's variable (WSTG-CLNT-16), and forms, frames or styles let through where scripts are not
+  # (WSTG-CLNT-03). Off by default; needs active_enabled and a browser, as browser_messages does. It
+  # sends page loads only, and nothing is submitted. At most 6 loads to examine a page for one of
+  # these, and 16 to prove a flaw. max_pages counts apart from browser_messages': 20 is one proof in a
+  # run, a hit with fewer than 16 loads left stays a lead, and 200 is the most it accepts.
+  # page_timeout: 15 s is the most. wait_ms: how long a page may work.
+  client_injection:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on
