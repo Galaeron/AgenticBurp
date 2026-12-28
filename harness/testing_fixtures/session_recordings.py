@@ -32,7 +32,12 @@ def shop(vulnerable: bool = True) -> LoopbackApp:
         if path == "/about":
             return 200, {}, "<html><body>about</body></html>"
         if path == "/login" and method == "POST":
-            who = json.loads(body)["username"]
+            try:
+                who = json.loads(body)["username"]
+            except (ValueError, KeyError, TypeError):
+                who = None
+            if not isinstance(who, str) or who not in SID:
+                return 401, kind, '{"error": "wrong user name or password"}'
             return 200, {**kind, "Set-Cookie": f"sid={SID[who]}; Path=/; HttpOnly"}, '{"ok": true}'
         if user is None:
             return 401, kind, '{"error": "login required"}'

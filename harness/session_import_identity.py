@@ -79,13 +79,16 @@ class Identity:
     """One login of the recording. `values` are its latest credentials: never shown."""
     key: str
     values: dict[Slot, str] = field(default_factory=dict, repr=False)
+    cookies: dict[str, str] = field(default_factory=dict, repr=False)   # the browser's other cookies, latest values
     captures: list[Capture] = field(default_factory=list, repr=False)
     expired: str = ""                   # which credential has ended and when; "" when none is known to
     notes: list[str] = field(default_factory=list)
 
     def headers(self) -> dict[str, str]:
-        """The credential headers a role of a run declares for it."""
-        cookies = "; ".join(f"{name}={v}" for (kind, name), v in self.values.items() if kind == "cookie")
+        """The headers a role of a run declares for it: its credentials, and with them every
+        other cookie it had, since a run knows a login by its whole Cookie header."""
+        jar = {name: v for (kind, name), v in self.values.items() if kind == "cookie"} | self.cookies
+        cookies = "; ".join(f"{name}={v}" for name, v in jar.items())
         out = {_spelled(name): v for (kind, name), v in self.values.items() if kind == "header"}
         return {**({"Cookie": cookies} if cookies else {}), **out}
 
@@ -458,6 +461,10 @@ def group(captures: list[Capture], now: float) -> tuple[list[Identity], list[str
             captures[index].owner = identity
             if not captures[index].left_out:
                 identity.captures.append(captures[index])
+                identity.cookies.update(cookie_pairs(_cookie_header(captures[index].exchange)))
+        for kind, name in identity.values:
+            if kind == "cookie":
+                identity.cookies.pop(name, None)
         identity.expired = next(filter(None, (_ending(s, v, trace, now) for s, v in identity.values.items())), "")
         identities.append(identity)
     return identities, _separate_notes(identities)
@@ -465,27 +472,33 @@ def group(captures: list[Capture], now: float) -> tuple[list[Identity], list[str
 
 # --- the request a run gets ------------------------------------------------------------
 
+_VALUE = re.compile(r"[^\s\"'<>,;&=]{6,}")
+
+
+def hands_out(capture: Capture, values: set[str]) -> bool:
+    """Whether the recorded answer gave the browser one of these credential values: the sign-in
+    of the identity that has it."""
+    if any(found.value in values for line in capture.set_cookies if (found := _set_cookie(line, None))):
+        return True
+    return _gives_password(capture.exchange) and any(
+        m[0] in values for m in _VALUE.finditer(capture.exchange.response_body))
+
+
+def _cookie_header(ex: HttpExchange) -> str:
+    return next((v for k, v in ex.request_headers.items() if k.lower() == "cookie"), "")
+
+
 def bound(capture: Capture) -> HttpExchange:
-    """The capture as the run's seed path expects it: with its identity's latest credentials, as
-    that role would send it, or without any. An answer that refused a request which lacked one
-    of them says nothing about the identity and is left out."""
+    """The capture as a run can send it again: with exactly the headers its identity's role
+    declares (the run sends a request whose Cookie header differs from every login's as nobody),
+    or, without a login, with no cookie at all. An answer that refused a request which lacked one
+    of the credentials says nothing about the identity and is left out."""
     ex, owner = capture.exchange, capture.owner
-    cookie = next((v for k, v in ex.request_headers.items() if k.lower() == "cookie"), "")
-    headers = {k: v for k, v in ex.request_headers.items() if k.lower() != "cookie"}
-    pairs = dict(reversed(cookie_pairs(cookie)))        # the first of two cookies with one name counts
-    if owner is None:
-        # An empty session cookie or a page's token would read as somebody's login.
-        pairs = {n: v for n, v in pairs.items() if not _SESSION_LIKE_COOKIE.search(n)}
-        headers = {k: v for k, v in headers.items() if v.strip() or not is_identity_credential_header(k)}
-    else:
-        pairs.update({name: v for (kind, name), v in owner.values.items() if kind == "cookie"})
-        own = {name for kind, name in owner.values if kind == "header"}
-        headers = {k: v for k, v in headers.items() if k.lower() not in own
-                   and (v.strip() or not is_identity_credential_header(k))}
-        headers.update({k: v for k, v in owner.headers().items() if k != "Cookie"})
-    if pairs:
-        headers["Cookie"] = "; ".join(f"{n}={v}" for n, v in pairs.items())
-    changes: dict[str, Any] = {"request_headers": headers}
+    own = owner.headers() if owner is not None else {}
+    names = {name.lower() for name in own} | {"cookie"}
+    headers = {k: v for k, v in ex.request_headers.items()
+               if k.lower() not in names and (v.strip() or not is_identity_credential_header(k))}
+    changes: dict[str, Any] = {"request_headers": {**headers, **own}}
     if owner is not None and set(owner.values) - set(capture.credentials) and ex.response_status in (401, 403):
         changes.update(response_status=None, response_headers={}, response_body="", completeness="unknown")
     return ex.model_copy(update=changes)

@@ -36,7 +36,7 @@ from harness.engagement_builder import MAX_SEED_CAPTURES, register_role_sessions
 from harness.models import HttpExchange
 from harness.path_keys import normalize_path
 from harness.role_crawl import RoleSession
-from harness.session_import_identity import Capture, Identity, bound, group, per_request_scheme, plain
+from harness.session_import_identity import Capture, Identity, bound, group, hands_out, per_request_scheme, plain
 from harness.session_import_readers import (MAX_BODIES, MAX_BODY, MAX_ENTRIES, UNREADABLE, Entry, ImportRefused,
                                             host_named)
 
@@ -375,9 +375,14 @@ def select(imported: Imported, choices: dict[str, Choice] | None = None) -> Sele
     if choices.get(ANONYMOUS, Choice()).drop:
         reasons[ANONYMOUS] = "dropped_identity"
     left_out = Counter(imported.left_out)
+    # A dropped identity's sign-in goes with it: sent again, it would log that user in.
+    dropped = {v.rpartition(" ")[2] for c in imported.captures if c.owner and reasons.get(c.owner.key) == "dropped_identity"
+               for v in c.credentials.values()}
     captures = []
     for capture in imported.captures:
         reason = reasons.get(capture.owner.key if capture.owner else ANONYMOUS)
+        if not reason and dropped and hands_out(capture, dropped):
+            reason = "dropped_identity"
         if reason:
             left_out[reason] += 1
         else:

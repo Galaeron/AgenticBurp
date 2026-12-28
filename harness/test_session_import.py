@@ -80,8 +80,8 @@ class SameWalkInEveryFormatTests(unittest.TestCase):
                                                  "identity-2": session_import.Choice("bob")})
                 self.assertEqual(self._bound(body), expected)
                 named = {r.get("name"): r["headers"] for r in body["roles"]}
-                self.assertEqual(named["alice"], {"Cookie": f"sid={rec.SID['alice']}"})
-                self.assertEqual(named["bob"], {"Cookie": f"sid={rec.SID['bob']}"})
+                self.assertEqual(named["alice"], {"Cookie": f"sid={rec.SID['alice']}; theme=dark"})
+                self.assertEqual(named["bob"], {"Cookie": f"sid={rec.SID['bob']}; theme=dark"})
                 answers = {e["url"]: e["response_body"] for e in body["seed_exchanges"]}
                 self.assertIn("LEDGER-5512", answers[self.base + "/vault/ledger"])
                 self.assertIn('"seen_by": "bob"', answers[self.base + "/vault/ledger"])
@@ -342,6 +342,17 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([(r["role"], r["name"]) for r in body["roles"]], [("manager", "alice")])
         self.assertEqual([e["url"] for e in body["seed_exchanges"]], [BASE + "/a"])
         self.assertEqual(left_out(self.imported, {"identity-2": choice(drop=True)}), {"dropped_identity": 1})
+
+    def test_the_sign_in_of_a_dropped_identity_goes_with_it(self):
+        def enter(user, **answer):
+            return row(BASE + "/enter?u=" + user, "POST", body=f"user={user}&password=fake-pw", **answer)
+        token = [("Authorization", "Bearer fake-token-of-b")]
+        rows = [enter("a", answer_headers=[("Set-Cookie", "sid=fake-sid-of-a")]), row(BASE + "/a", headers=[("Cookie", "sid=fake-sid-of-a")]),
+                enter("b", answer='{"token": "fake-token-of-b"}'), row(BASE + "/b", headers=token)]
+        for drop, kept in (("identity-1", ["/enter?u=b", "/b"]), ("identity-2", ["/enter?u=a", "/a"])):
+            imported = load(rec.har(rows))
+            body = run_of(imported, {drop: session_import.Choice(drop=True)})
+            self.assertEqual([e["url"].removeprefix(BASE) for e in body["seed_exchanges"]], kept)
 
     def test_nobody_is_called_privileged_unless_the_operator_says_so(self):
         self.assertEqual([(r["role"], r.get("name")) for r in run_of(self.imported)["roles"]],

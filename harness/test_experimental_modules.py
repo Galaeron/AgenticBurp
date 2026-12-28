@@ -161,9 +161,9 @@ class UnusedModuleTests(unittest.TestCase):
                                                "or mark them EXPERIMENTAL")
 
     def test_the_marked_modules_are_the_known_ones(self):
-        """A marked module that gains an importer must lose the marker, and a new one is a decision."""
+        """None today. A marked module that gains an importer must lose the marker, and a new one is a decision."""
         marked = [m for m, (tree, _names) in _on_disk().items() if not _marker_gaps(tree)]
-        self.assertEqual(marked, ["burp_sitemap"])
+        self.assertEqual(marked, [])
         for module in marked:
             self.assertEqual(production_importers(module), [], module)
             loaded = importlib.import_module(f"harness.{module}")
