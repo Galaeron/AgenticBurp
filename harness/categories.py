@@ -73,6 +73,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # P13: a value evaluated as code (CWE-95), taken as a program's option (CWE-88) or read as
     # a server-side or edge-side include (CWE-97): code_eval, argument_option, page_directives.
     "code_eval", "argument_injection", "page_directive_injection",
+    # A server that trusts the type of a JSON value (CWE-1287, AV-TYPE-01), and two layers that
+    # read different values of a name sent twice (CWE-235, WSTG-INJT-04).
+    "type_confusion", "repeated_parameter",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -325,6 +328,11 @@ _SYNONYMS: dict[str, str] = {
     "edge side include injection": "page_directive_injection",
     "public_backend_exposure": "public_backend_exposure",
     "public backend exposure": "public_backend_exposure",
+    "type_confusion": "type_confusion", "type confusion": "type_confusion",
+    "json type confusion": "type_confusion", "type juggling": "type_confusion",
+    "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
+    "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",
+    "http parameter pollution": "repeated_parameter",
     "missing row level security": "public_backend_exposure", "public storage bucket": "public_backend_exposure",
     "workflow_circumvention": "workflow_circumvention",
     "workflow circumvention": "workflow_circumvention",

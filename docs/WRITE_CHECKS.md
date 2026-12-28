@@ -610,3 +610,18 @@ and DELETE are never replayed.
 - The values store nothing but themselves: words, numbers, a version option, a directive, an address of the listener.
 
 Tests: `harness/test_value_probes.py`, `harness/test_clean_twin_values.py`.
+
+## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, off by default)
+
+Both read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
+`mutating_ceiling_by_check`:
+
+- a POST search, only when its capture shows one (`probe_inputs.not_a_search`): `type_confusion` needs 12,
+  `repeated_parameters` 14, `query_injection` 15. The closing repeats count, so 20 (the hard limit) gives the full proof;
+- the declared login of an identity the run owns (`role.login`, JSON): `type_confusion` needs 16 and uses at most 20. Only
+  the password field changes. It confirms only when the session it got is shown to be that account's: a JWT with the same
+  `sub`, or the answer of `transport.session_probe.path` or of a captured GET of that identity (GETs, outside the
+  ceiling). The answer has to name the account, be a `/me`, or differ for another identity of the run; else a lead. A right login goes out between the wrong ones and again at the end; when that
+  last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
+
+Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.

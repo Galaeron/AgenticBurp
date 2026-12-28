@@ -23,7 +23,7 @@ every name of its siblings:
 
     coverage_model_cells    Phase, CellStatus, CellResult, CaseKey, input cases
     coverage_model_checks   applicability predicates, ExternalRef, Check
-    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID
+    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID (coverage_model_catalog_inputs holds two of its rows)
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ import re
 from harness.categories import canonicalize
 from harness.wstg_ids import is_current_wstg_id
 from harness.coverage_model_catalog_values import VALUE_ROWS  # noqa: F401
+from harness.coverage_model_catalog_inputs import INPUT_ROWS  # noqa: F401
 from harness.coverage_model_catalog import (  # noqa: F401
     CHECKS_BY_ID, CHECK_CATALOG, _CALLER_INDEPENDENT_CHECKS,
 )

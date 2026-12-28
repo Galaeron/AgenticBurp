@@ -151,6 +151,10 @@ PROFILES: dict[str, Profile] = {
     # public_backends: a visitor reads one test identity's private row or file (C:L proven);
     # C:H is the "if confirmed" default, since a missing rule opens every row alike.
     "public_backend_exposure": _p("H", "N", "N", _LNN, pr="N"),
+    # type_confusion, repeated_parameters: one record of another account read, or one check
+    # passed, by an account of the application (PR:L).
+    "type_confusion": _p("H", "L", "N", _LNN, pr="L"),
+    "repeated_parameter": _p("H", "N", "N", _LNN, pr="L"),
     # optimistic_lock: a stale-version write accepted on one object the run identity may
     # write (PR:L). One object's state is overwritten (I:L, also the class default); AC:H
     # because a lost update needs another writer's edit to interleave with the attacker's.

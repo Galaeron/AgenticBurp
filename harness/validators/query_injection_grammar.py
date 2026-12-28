@@ -20,6 +20,17 @@ Assumed templates (the value spliced where `I` is):
 
 The held control is the true value's syntax-inert twin: each of the style's
 delimiters (the quote, or LDAP's parentheses) replaced by a letter.
+
+With validators.query_injection.more_languages (off by default) also:
+  jmespath       [?p == 'I']   the true value closes the filter and slices, so it asks
+                 for two other records; where that gives nothing, an unlimited pair
+  partiql        "p" = 'I'     DynamoDB's PartiQL: a presence test; where that gives nothing,
+                 the property compared with itself
+  elasticsearch  {"match": {"p": I}} and a whole clause I: I is a JSON object, one level deep
+  dynamodb       {"p": I} of a scan filter: I is a comparison object
+The last two replace a JSON string by an object, so they have no quote to swap: the inert
+twin spells the object's operator wrong. `Pair.meant` is the same question in the words an
+application would choose for operators of its own: when it widens too, operators are meant.
 """
 from __future__ import annotations
 
@@ -29,6 +40,7 @@ import re
 import secrets
 import string
 from dataclasses import dataclass
+from typing import Any
 
 JSONPATH, XPATH, ODATA, LDAP, LUCENE, CYPHER = (
     "jsonpath", "xpath", "odata", "ldap", "lucene", "cypher")
@@ -37,6 +49,10 @@ FAMILIES = (JSONPATH, XPATH, ODATA, LDAP, LUCENE, CYPHER)
 # their own classes and rows (WSTG-INJT-06, -09); a generic input tries them only
 # when evidence names them.
 GENERIC_FAMILIES = (JSONPATH, ODATA, LUCENE, CYPHER)
+# The families of `more_languages`; the structured ones only where a JSON field holds the value.
+JMESPATH, PARTIQL, ELASTIC, DYNAMO = "jmespath", "partiql", "elasticsearch", "dynamodb"
+STRUCTURED_FAMILIES = (ELASTIC, DYNAMO)
+MORE_FAMILIES = (ELASTIC, DYNAMO, JMESPATH, PARTIQL)
 
 LDAP_CLASS, XPATH_CLASS, QLI_CLASS = "ldap_injection", "xpath_injection", "query_language_injection"
 CLASS_BY_FAMILY = {LDAP: LDAP_CLASS, XPATH: XPATH_CLASS}
@@ -51,12 +67,16 @@ def class_of(family: str) -> str:
 class Pair:
     family: str
     style: str          # the quote character, or "paren" for LDAP
-    true_value: str
-    false_value: str
+    true_value: Any
+    false_value: Any
+    inert: Any = None           # the twin of a structured value
+    meant: Any = None           # the true value in an application's own words, "" when it has none
 
     @property
-    def twin(self) -> str:
+    def twin(self) -> Any:
         """The true value with each delimiter of its style replaced by a letter."""
+        if self.inert is not None:
+            return self.inert
         delims = "()" if self.style == "paren" else self.style
         return "".join("x" if c in delims else c for c in self.true_value)
 
@@ -84,7 +104,40 @@ def pairs(family: str, v: str, p: str) -> list[Pair]:
     if family == CYPHER:
         return [Pair(family, q, f"{v}{q} OR n.{p} = n.{p} OR n.{p} = {q}{v}",
                      f"{v}{q} AND n.{p} <> n.{p} AND n.{p} = {q}{v}") for q in ("'", '"')]
+    if family == JMESPATH:
+        narrow = f"{v}' && {p} != {p} && '{v}"
+        return [Pair(family, "'", f"{v}' && {p} != {p} || {p} != '{v}'] | [:2] | [?'{v}", narrow),
+                Pair(family, "'", f"{v}' || {p} == {p} || '{v}", narrow)]
+    if family == PARTIQL:
+        return [Pair(family, "'", f"{v}' OR \"{p}\" IS NOT MISSING OR \"{p}\" = '{v}",
+                     f"{v}' AND \"{p}\" IS MISSING AND \"{p}\" = '{v}"),
+                Pair(family, "'", f"{v}' OR {p} = {p} OR {p} = '{v}",
+                     f"{v}' AND {p} <> {p} AND {p} = '{v}")]
     raise ValueError(f"unknown query-language family {family!r}")
+
+
+def structured_pairs(family: str, miss: str) -> list[Pair]:
+    """The pairs that put an object where the application expects a string. `miss` is a
+    value no record holds: unequal to it is every record, equal to it none."""
+    if family == ELASTIC:
+        def match(option: str, wrong: str = "") -> dict:
+            return {f"query{wrong}": "", f"zero_terms_query{wrong}": option}
+        return [Pair(family, "match options", match("all"), match("none"), inert=match("all", "x")),
+                Pair(family, "clause", {"match_all": {}}, {"match_none": {}}, inert={"match_allx": {}})]
+    if family == DYNAMO:
+        def condition(operator: str) -> dict:
+            return {"ComparisonOperator": operator, "AttributeValueList": [miss]}
+        return [Pair(family, "comparison", {"NE": miss}, {"EQ": miss}, inert={"NX": miss}, meant={"ne": miss}),
+                Pair(family, "condition", condition("NE"), condition("EQ"), inert=condition("NX"),
+                     meant=condition("ne"))]
+    raise ValueError(f"{family!r} takes no structured values")
+
+
+def operator_words(value: Any) -> set[str]:
+    """The operators a structured value is made of: keys, and a comparison's name."""
+    if not isinstance(value, dict):
+        return set()
+    return {k for k in value if k != "query"} | {v for v in value.values() if v == "NE"}
 
 
 # -- evidence for the family order -------------------------------------------------
@@ -100,6 +153,14 @@ _PARSER_EVIDENCE = (
                         r"elasticsearch|\bsolr\b|search_phase_execution", re.I)),
     (CYPHER, re.compile(r"cypher|neo4j|Neo\.ClientError", re.I)),
 )
+# `more_languages` only: asked before the table above, which reads some of these as another.
+_MORE_EVIDENCE = (
+    (JMESPATH, re.compile(r"jmespath", re.I)),
+    (PARTIQL, re.compile(r"partiql|statement wasn't well formed", re.I)),
+    (ELASTIC, re.compile(r"elasticsearch|opensearch|search_phase_execution|x_content_parse_exception|"
+                         r"\bparsing_exception", re.I)),
+    (DYNAMO, re.compile(r"dynamodb|enum value set|ComparisonOperator", re.I)),
+)
 # A response that reads as a parser or syntax error (any family).
 PARSER_ERROR = re.compile(
     r"syntax ?error|parse ?error|parser|unexpected (?:token|character|end)|unterminated|"
@@ -107,15 +168,16 @@ PARSER_ERROR = re.compile(
     + "|".join(rx.pattern for _f, rx in _PARSER_EVIDENCE), re.I)
 
 
-def parser_family(text: str) -> str:
+def parser_family(text: str, more: bool = False) -> str:
     """The first family a parser name in `text` points to, or ""."""
-    for family, rx in _PARSER_EVIDENCE:
+    for family, rx in (_MORE_EVIDENCE if more else ()) + _PARSER_EVIDENCE:
         if rx.search(text or ""):
             return family
     return ""
 
 
-def family_order(allowed: tuple[str, ...], *, query_names=(), texts=()) -> tuple[list[str], list[str]]:
+def family_order(allowed: tuple[str, ...], *, query_names=(), texts=(),
+                 more: bool = False) -> tuple[list[str], list[str]]:
     """(families to try, why) for the allowed families: evidence first (a `$filter`
     parameter means OData; a parser name in a captured response), then the rest in
     `allowed` order, JSONPath leading. An evidence family outside `allowed` is
@@ -125,11 +187,11 @@ def family_order(allowed: tuple[str, ...], *, query_names=(), texts=()) -> tuple
         evident.append(ODATA)
         why.append("a $filter parameter (OData)")
     for text in texts:
-        fam = parser_family(text)
+        fam = parser_family(text, more)
         if fam and fam not in evident:
             evident.append(fam)
             why.append(f"a {fam} parser name in a captured response")
-    generic = tuple(allowed) == GENERIC_FAMILIES
+    generic = set(GENERIC_FAMILIES) <= set(allowed)
     order = [f for f in evident if f in allowed or (generic and f in (LDAP, XPATH))]
     order += [f for f in allowed if f not in order]
     return order, why
@@ -239,6 +301,15 @@ def map_property(param: str, value: str, recs: list[dict]) -> tuple[str, str]:
             if holds(key, exact):
                 return key, f"every baseline record's {key!r} {how} the value"
     return "", f"no record property equals or contains {value!r}"
+
+
+def unwrapped(record: dict) -> dict:
+    """A record as its store's own answer holds it: an Elasticsearch hit's `_source`, and
+    DynamoDB's typed values (`{"S": "x"}`)."""
+    inner = record.get("_source")
+    fields = {**record, **inner} if isinstance(inner, dict) else record
+    return {k: next(iter(v.values())) if isinstance(v, dict) and len(v) == 1 and set(v) <= {"S", "N"} else v
+            for k, v in fields.items()}
 
 
 def no_match_value(value: str, recs_text: str) -> str:

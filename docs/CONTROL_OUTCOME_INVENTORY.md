@@ -94,6 +94,8 @@ or no-leg classes) or return a passive "held" audit:
   version-conflict error behind a passed positive control and the read still shows the
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
+- `type_confusion`, `repeated_parameters` (never `control_held`: a negative covers the types or
+  pairs that were sent; `partial_coverage` when an input was left out, `not_run` when none was decided)
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
   builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
   `inconclusive` when a message handler could not be read and nothing ran)
@@ -138,7 +140,21 @@ parameters, or a POST search body's fields under `allow_mutating_replay`.
     from the true cell's;
   - the true cell repeats exactly;
   - the held control, the true value with each delimiter replaced by a letter, does
-    not broaden.
+    not broaden;
+  - the closing proof: the true cell, and the false cell or the twin, sent again in a
+    secret random order (8 times each on a read; on a POST what the write ceiling leaves,
+    at least 4), and every answer holds its own cell's records. Otherwise the input is
+    undecided.
+- `more_languages` (off by default) adds:
+  - JMESPath and DynamoDB's PartiQL, as text;
+  - for a JSON field that holds a string, the objects of an Elasticsearch `match`
+    (`zero_terms_query` all or none), `match_all` and `match_none`, and a DynamoDB scan
+    filter's `NE` and `EQ`. The twin spells the operator wrong. When the application's own
+    error lists the operator, or a lower-case `ne` widens too, operators are meant: refuted.
+  - Their false cell goes out only after a true cell that broadened. The request's own page
+    size is lowered to two records more than the baseline. 20 inputs a run.
+  - A POST carries them only when its capture is a search (HTTP 200, records out, nothing
+    created, no writing word in the address).
 - Other outcomes:
   - The twin also broadens: refuted (`control_held`), because the endpoint is a
     fuzzy or intended advanced search.

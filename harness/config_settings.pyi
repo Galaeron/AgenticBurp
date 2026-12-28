@@ -739,6 +739,7 @@ class ValidatorsQueryInjectionSettings(BaseModel):
     timeout: int | float
     max_sends_per_input: int
     max_inputs: int
+    more_languages: bool
 
 
 class ValidatorsRateLimitSettings(BaseModel):
@@ -746,6 +747,10 @@ class ValidatorsRateLimitSettings(BaseModel):
     timeout: int | float
     min_attempts: int
     confirm_reset_answer: bool
+
+
+class ValidatorsRepeatedParametersSettings(BaseModel):
+    enabled: bool
 
 
 class ValidatorsResetTokenSettings(BaseModel):
@@ -807,6 +812,8 @@ class ValidatorsSettings(BaseModel):
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
     browser_messages: ValidatorsBrowserMessagesSettings
+    type_confusion: ValidatorsTypeConfusionSettings
+    repeated_parameters: ValidatorsRepeatedParametersSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -841,6 +848,10 @@ class ValidatorsToctouSettings(BaseModel):
     enabled: bool
     timeout: int | float
     burst_size: int
+
+
+class ValidatorsTypeConfusionSettings(BaseModel):
+    enabled: bool
 
 
 class ValidatorsUniquenessRaceSettings(BaseModel):
@@ -1323,6 +1334,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['one_time_cr
 def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_lock']) -> ValidatorsOptimisticLockSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_messages']) -> ValidatorsBrowserMessagesSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

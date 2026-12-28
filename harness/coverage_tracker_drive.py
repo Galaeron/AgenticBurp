@@ -103,7 +103,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
 _SHARED_LEG_CONFIRMATIONS = frozenset({
     "cross_identity", "jwt_forge", "ssrf", "ssti", "command_injection", "path_traversal",
     "jndi_injection", "query_injection", "code_eval", "argument_option", "page_directives", "authz_reads", "graphql_authz",
-    "inband_injection", "access_bypass", "graphql",
+    "inband_injection", "access_bypass", "graphql", "type_confusion", "repeated_parameters",
     "open_redirect", "csp", "cors", "nosql", "header_injection", "listing_exposure",
     "filter_bypass", "metrics_exposure", "sensitive_file", "well_known",
 })
