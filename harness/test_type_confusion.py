@@ -65,6 +65,14 @@ class ReadTests(unittest.TestCase):
             return 200, pages.ORDERS.get(str(wanted[0] if isinstance(wanted, list) else wanted), {})
         self.assertIn("in its right type too", ask(shared, {"orderId": "41"})[0].summary)
 
+        def teaser(a):      # without the code there is a public summary, so the code is no gate
+            if "accessCode" not in a.json:
+                return 200, {"report": "Q3", "teaser": "ask your manager for the numbers"}
+            return pages.report_by_code(True)(a)
+        result, sent = ask(teaser, {"accessCode": "K-7731"})
+        self.assertIn("no odd type got more", result.summary)
+        self.assertLess(sent, 10)
+
         def optional(a):
             wanted = a.json.get("orderId", ["42"])
             return (403, {"error": "forbidden"}) if wanted == "42" else (
