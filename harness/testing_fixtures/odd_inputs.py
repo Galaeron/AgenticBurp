@@ -286,6 +286,7 @@ SAFE_SEARCHES: dict[str, tuple[Page, bool]] = {       # (page, whether the value
     "a search with OR": (search(words_with_or), False),
     "finds more for any odd text": (search(lambda v: PEOPLE if not str(v).isalnum() else plain(v)), False),
     "finds more for any odd value": (search(lambda v: PEOPLE if not isinstance(v, str) else plain(v), field_of_json=True), True),
+    "shows everything for any quote sign": (search(lambda v: PEOPLE if set("'\"") & set(str(v)) else plain(v)), False),
     "ignores an unknown filter": (search(ignores_unknown), False),
     "ignores an unknown filter, in JSON": (search(ignores_unknown, field_of_json=True), True),
     "comparison objects of its own": (search(own_operators, field_of_json=True), True),

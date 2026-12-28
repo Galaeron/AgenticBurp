@@ -91,6 +91,14 @@ class LanguageTests(unittest.TestCase):
                 exchange = search_capture("http://127.0.0.1:9", page, False, method=method)
                 self.assertTrue(run(leg(), exchange, CLS, page=page)[0].confirmed)
 
+    def test_a_target_that_slows_us_down_during_the_closing_proof_is_no_answer(self):
+        import itertools
+        count, page = itertools.count(), SEARCHES["elasticsearch"]
+        result, _ = run(leg(), search_capture("http://127.0.0.1:9", page, True), CLS,
+                        page=lambda a: page(a) if next(count) < 10 else (429, {"error": "slow down"}))
+        self.assertFalse(result.confirmed)
+        self.assertIn("got no answer", result.summary)
+
     def test_a_store_s_own_answer_shape_is_read(self):
         def page(a):
             try:

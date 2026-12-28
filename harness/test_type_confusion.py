@@ -5,6 +5,7 @@ import unittest
 from harness.testing_fixtures import odd_inputs as pages
 from harness.testing_fixtures.odd_input_runs import capture, raw, run
 from harness.testing_fixtures.odd_inputs import App
+from harness.validators.foreign_records import is_other_record
 from harness.validators.random_order import READ_REPEATS
 from harness.validators.type_confusion_validator import TypeConfusionValidator
 
@@ -53,7 +54,24 @@ class ReadTests(unittest.TestCase):
                 with self.subTest(name, method=method), App(page) as app:
                     result, _ = run(leg, capture(app.base, page, "/api/orders/search", method=method, body=body), CLS)
                     self.assertFalse(result.confirmed, result.summary)
-                    self.assertLessEqual(len(app.sent), 24)
+                    # A POST keeps eight of its twenty writes for the closing proof.
+                    self.assertLessEqual(len(app.sent), 24 if method == "GET" else 12)
+                    if method == "GET" and name != "a type error":      # decided before any closing proof
+                        self.assertIn("Nothing observed", result.summary)
+
+    def test_a_value_the_caller_is_given_anyway_and_a_field_nobody_needs(self):
+        def shared(a):
+            wanted = a.json.get("orderId", "42")
+            return 200, pages.ORDERS.get(str(wanted[0] if isinstance(wanted, list) else wanted), {})
+        self.assertIn("in its right type too", ask(shared, {"orderId": "41"})[0].summary)
+
+        def optional(a):
+            wanted = a.json.get("orderId", ["42"])
+            return (403, {"error": "forbidden"}) if wanted == "42" else (
+                200, pages.ORDERS["42" if isinstance(wanted, list) else "41"])
+        result, _ = ask(optional, {"orderId": "41"})
+        self.assertIn("Lead", result.summary)
+        self.assertIn("the field left out", result.raw_output)
 
     def test_a_server_error_is_a_lead(self):
         result, _ = ask(pages.fails_on_types, {"scope": "mine"})
@@ -71,6 +89,22 @@ class ReadTests(unittest.TestCase):
         result, _ = ask(pages.order_by_json, {"orderId": "41"}, owners={}, captured=[theirs])
         self.assertTrue(result.confirmed, result.summary)
         self.assertIn("bob was served", result.summary)
+
+    def test_the_caller_s_own_other_objects_are_not_wanted(self):
+        own = {"/api/orders/41": "alice", "/api/orders/42": "alice"}
+        self.assertFalse(ask(pages.order_by_json, {"orderId": "41"}, owners=own)[0].confirmed)
+        seen = capture(NOWHERE, pages.order_by_json, "/api/orders/search", body={"orderId": "42"}, user="bob")
+        mine = seen.model_copy(update={"request_headers": {"Authorization": "Bearer tok-alice"}})
+        self.assertFalse(ask(pages.order_by_json, {"orderId": "41"}, owners={}, captured=[mine])[0].confirmed)
+
+    def test_what_is_a_record_of_its_own(self):
+        own = pages.ORDERS["41"]
+        for record, expected in ((pages.ORDERS["42"], True), ({**own, "id": 42}, False),
+                                 ({"id": 42, "error": "forbidden", "total": 1}, False),
+                                 ({"id": 42, "customer": "****", "total": 99, "town": "York"}, False), ({"id": 42}, False),
+                                 ({**pages.ORDERS["42"], "ownerId": 5}, True)):
+            self.assertEqual(is_other_record(record, own), expected, record)
+        self.assertFalse(is_other_record({"id": 42, "ownerId": 5, "total": 9}, {"id": 41, "ownerId": 5, "total": 1}))
 
     def test_a_type_the_application_sends_itself_is_not_odd(self):
         many = capture(NOWHERE, pages.order_by_json, "/api/orders/search", body={"orderId": ["41"]})
@@ -102,7 +136,9 @@ class ReadTests(unittest.TestCase):
             code = a.json.get("accessCode")
             return (403, {"error": "wrong access code"}) if isinstance(code, str) and code != "K-7731" else (
                 200, {"report": "Q3", "revenue": 1200, "region": "north"})
-        self.assertFalse(ask(page, {"accessCode": "K-7731"})[0].confirmed)
+        result, sent = ask(page, {"accessCode": "K-7731"})
+        self.assertIn("no odd type got more", result.summary)
+        self.assertLess(sent, 10)
 
     def test_a_filter_that_nothing_switches_off_is_no_confusion(self):
         def page(a):
@@ -126,7 +162,9 @@ class ReadTests(unittest.TestCase):
         def page(a):
             code = a.json.get("coupon")
             return (200, {"coupon": "SPRING", "percent": 10}) if code in ("SPRING", True) else (404, {"error": "no such coupon"})
-        self.assertFalse(ask(page, {"coupon": "SPRING"})[0].confirmed)
+        result, sent = ask(page, {"coupon": "SPRING"})
+        self.assertIn("no odd type got more", result.summary)
+        self.assertLess(sent, 10)
 
 
 class GateTests(unittest.TestCase):
@@ -196,6 +234,11 @@ class LoginTests(unittest.TestCase):
         result, sent = self.login(login_page())
         self.assertFalse(result.confirmed)
         self.assertEqual(sent, 8)
+
+    def test_a_login_that_lets_everybody_in_proves_nothing_about_types(self):
+        result, sent = self.login(login_page(lambda p: True))
+        self.assertIn("cannot be told from the right one", result.summary)
+        self.assertEqual(sent, 2)
 
     def test_an_account_left_locked_is_named(self):
         result, _ = self.login(login_page(lock_after=4))

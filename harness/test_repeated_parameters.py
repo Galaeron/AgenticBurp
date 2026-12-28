@@ -35,6 +35,15 @@ class RepeatedParameterTests(unittest.TestCase):
                 self.assertFalse(result.confirmed, result.summary)
                 self.assertLessEqual(len(app.sent), 24)
 
+    def test_a_value_given_alone_or_not_refused_is_decided_before_the_closing_proof(self):
+        self.assertIn("is given on its own", ask(SAFE_REPEATED["everybody may read both"])[0].summary)
+
+        def quiet(a):       # 42 alone is another thing here, not a refusal
+            ids = a.values("id")
+            return 200, ORDERS["42"] if ids == ["41", "42"] else ORDERS["41"] if ids == ["41"] else {"id": 7, "total": 1}
+        result, _ = ask(quiet, owners={"/shop/receipts/42": "bob"})
+        self.assertIn("alone is not refused", result.summary)
+
     def test_which_value_wins_is_in_the_evidence_and_no_finding(self):
         for name, reads in (("first checked, last used", "the last"), ("last checked, first used", "the first")):
             result, _ = ask(REPEATED[name], owners={})
