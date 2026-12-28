@@ -18,6 +18,10 @@ deliberately NOT a full RCE payload -- weaponisation (reading env, popping a she
 via the engine's sandbox escape) is a separate, higher-risk step this leg does not
 take.
 
+With validators.ssti.execution_proof (off) a confirmation is followed by one more question: does
+the engine run its own function for loading an address? execution_proof.py asks it, and only
+for the engines that compute the form that was confirmed; nothing leaves a sandbox.
+
 Fires on ssti findings; injects into every query/body parameter. Scope-gated;
 active (validators.active_enabled), and a non-GET replay additionally needs
 validators.allow_mutating_replay (safety gate).
@@ -38,6 +42,8 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult, artifact_id_of
+from .execution_proof import PROVEN, ExecutionProof
+from .execution_proof_table import for_syntax
 from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
@@ -139,7 +145,9 @@ class SstiValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 run_context=None, readback_urls: list[str] | None = None):
+                 run_context=None, readback_urls: list[str] | None = None,
+                 execution_proof: ExecutionProof | None = None):
+        self.execution_proof = execution_proof
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
@@ -411,14 +419,48 @@ class SstiValidator(Validator):
             if proof_control is not None and (
                     not proof_control.ok or evaluated in (proof_control.body or "")):
                 proof_control = None
-        return self._ssti_finish(run, ValidationResult(
+        result = ValidationResult(
             self.name, "confirmed", "ssti", confidence=0.95,
             summary=f"SSTI confirmed: a template expression in the {loc} parameter {param!r} "
                     f"was evaluated server-side.",
             evidence=f"Injected `{payload}`; the response contained the evaluated product "
                      f"`{evaluated}` (not the literal `{_EXPR}`), proving template evaluation.",
             impact_facts={"code_execution": True},
-        ).with_artifacts(baseline=proof_baseline, attack=outcome, controls=[proof_control]))
+        ).with_artifacts(baseline=proof_baseline, attack=outcome, controls=[proof_control])
+        if self.execution_proof is not None:
+            result = await self._ssti_runs_functions(run, loc, param, payload, result)
+        return self._ssti_finish(run, result)
+
+    async def _ssti_runs_functions(self, run: _SstiRun, loc: str, param: str, payload: str,
+                                   result: ValidationResult) -> ValidationResult:
+        """`result`, already confirmed, with what the execution proof adds to it. It never takes
+        anything away: an engine without a loading function stays at the computed product."""
+        assert self.execution_proof is not None
+        syntax = next((s for s in _SYNTAXES if s % _EXPR == payload[6:-6]), "")
+        nonce = secrets.token_hex(3)
+
+        def build(text: str):
+            run.last_plant = f"{nonce}{text}{nonce}"
+            url, body = mutate(run.exchange, loc, param, run.last_plant)
+            return run.method, url, replay_headers(run.exchange), body
+
+        def came_back(answer: str, address: str) -> bool:
+            places = re.findall(f"{nonce}(.{{0,2000}}?){nonce}", answer, re.DOTALL)
+            return bool(places) and all(address in place for place in places)
+        shown = await self.execution_proof.examine(
+            self.run_context, run.exchange, f"the {loc} parameter {param!r}", for_syntax(syntax), build,
+            case_ref=run.finding.finding_id or "", max_redirects=2, came_back=came_back)
+        if shown.unrestored:
+            run.residual.append(shown.unrestored)
+        sent = (f" Payload: `{shown.payload}`. {shown.requests} requests." if shown.verdict == PROVEN else
+                f" {shown.requests} requests." if shown.requests else "")
+        added = replace(result, evidence=f"{result.evidence} {shown.sentence}{sent}")
+        if shown.verdict != PROVEN or shown.entry is None:
+            return replace(added, limitation=f"{added.limitation} {shown.sentence}".strip())
+        return replace(added, summary=f"{added.summary} It also runs functions: {shown.entry.does} (one call to our "
+                                      f"own listener, {shown.entry.name}).",
+                       control_artifact_ids=added.control_artifact_ids
+                       + tuple(i for i in map(artifact_id_of, shown.controls) if i))
 
     async def _ssti_stored(self, run: _SstiRun, loc: str, param: str) -> ValidationResult | None:
         """Read each rendering page after the plant, put the original setting back and
@@ -458,7 +500,9 @@ class SstiValidator(Validator):
                          "was evaluated on a separate rendered page."),
                 evidence=(f"Baseline `{url}` lacked `{_PRODUCT}`; after saving "
                           f"`{_EXPR}`, the rendered page contained `{_PRODUCT}` {gone}. "
-                          f"{replayed}"),
+                          f"{replayed}"
+                          + (" Execution proof not tested: it covers only an input whose own answer "
+                             "shows the computed product." if self.execution_proof is not None else "")),
                 impact_facts={"code_execution": True},
             # Ticket 6: the original setting replayed (baseline), the page after the
             # plant (attack), the page before it and after the restore (controls).

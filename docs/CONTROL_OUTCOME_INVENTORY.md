@@ -54,6 +54,8 @@ These are absence-of-signal negatives:
 - `sqlmap`: a completed "not injectable" verdict. It still exits 1 and stays `not_confirmed`.
 - `ssti`, `xxe`, `command_injection`, `ssrf`, `open_redirect`, `path_traversal`
 - `deserialization`, `deserialization_oob`
+  (with `validators.deserialization.execution_proof` on, a Java object whose lookup did not arrive, or whose inert
+  twin was looked up too, is `inconclusive`, never a negative)
 - `browser_xss`, `dom_xss`, `stored_xss`, `idor_read`
 - `inband_injection`, `graphql`, `access_bypass`: every negative (no differential, no schema, no spelling served)
   (`graphql`: `inconclusive` when the introspection answer was denied, throttled or asked for a login; with `suggestions` on also when a query was held back, and `partial_coverage` when the run refused the POST)

@@ -212,6 +212,7 @@ of their fixtures, the structured facts equal the wording-derived ones.
 | `os_command_executed` | `OS command injection confirmed` | H/H/H, *impact* |
 | `code_executed` | `Insecure deserialization RCE confirmed` | H/H/H, *impact* |
 | `template_evaluated` | `SSTI confirmed` or `Stored SSTI confirmed` | H/H/H, *impact* |
+| `objects_built` | `Unsafe deserialization confirmed: the server builds objects ...` (deserialization_oob, a lookup) | C:L/I:L. A lookup is not code execution; the finding is capped at High |
 | `jndi_lookup` | `JNDI lookup injection ... confirmed` | C:L/I:L. A callback is not code execution |
 | `sql_query_output` | a UNION column marker returned as data | C:H, *impact* |
 | `sql_boolean_differential` | boolean differential (the leg's own probe, its false predicate the held control) | C:H/I:L, *impact*: blind extraction is possible (owner answer 2026-12-02), so it stays High |

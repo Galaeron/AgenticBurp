@@ -1312,9 +1312,32 @@ validators:
     modes: [dns]
   # SSTI leg: injects a nonce-wrapped arithmetic expression and confirms on the
   # evaluated product in the response (proves template evaluation, not RCE).
+  # execution_proof (OFF): once an expression computed, also ask the engines it may be for the one
+  # function each documents for loading an address (Smarty {fetch}, Blade Http::get, Net::HTTP.get in
+  # ERB, Haml and Slim), with an address of our own listener. See execution_proof below.
   ssti:
     enabled: true
     timeout: 10.0
+    execution_proof: false
+  # Serialized objects: a passive look at a value's bytes. execution_proof (OFF): a cookie, parameter or
+  # body that is a serialized Java object is replaced by one that only looks a name up when it is read.
+  # Needs collaborator.dns_zone. PHP and .NET have no such object, so nothing is sent for them.
+  deserialization:
+    enabled: true
+    execution_proof: false
+  # The two switches above share these limits. A payload calls our own listener, through a new random
+  # address, and does nothing else (validators/execution_proof_table.py holds every one). A payload that
+  # called is sent beside an inert twin: one pair, then `repeats` (3 to 8) a side in a random order; for an
+  # object always 8, because no answer can show that it was only text. Needs
+  # active_enabled and, for GET too, allow_mutating_replay. A write also needs
+  # mutating_ceiling_by_check: {execution_proof: 20}, the most the gate allows: an object needs 19 writes, a
+  # template 9 (3 + 2 x repeats) and 1 more for each payload not called, and all writes on the finding count.
+  # One request at a time, never resent.
+  execution_proof:
+    max_payloads_per_input: 4      # at most 4
+    max_inputs: 6                  # in one run, both checks together; at most 6
+    repeats: 3                     # templates; an object always 8
+    wait_seconds: 5.0              # for a call, after each request
   # Path-traversal leg: injects a traversal sequence into a file/path-shaped
   # parameter and confirms on canonical /etc/passwd or win.ini contents.
   path_traversal:
