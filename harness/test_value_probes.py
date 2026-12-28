@@ -551,6 +551,8 @@ class ClosingRepeatsTests(unittest.TestCase):
             for later in (all_called, comes_back, some):
                 with self.subTest(name, later=later.__name__):
                     self.unconfirmed(name, first, later, listener)
+            examined = len(drive(name, first, listener)[1]) - 2 * vp.READ_REPEATS - 1
+            self.assertIn("(ssrf)", drive(name, changing(first, all_called, examined), listener)[0].summary)
 
 
 class SendingTests(unittest.TestCase):
