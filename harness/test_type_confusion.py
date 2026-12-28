@@ -117,6 +117,33 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(is_other_record(record, own), expected, record)
         self.assertFalse(is_other_record({"id": 42, "ownerId": 5, "total": 9}, {"id": 41, "ownerId": 5, "total": 1}))
 
+    def test_a_batch_that_says_what_it_withholds_shows_nothing(self):
+        for stub in pages.STUBS:
+            page = pages.batch(stub)
+            theirs = capture(NOWHERE, page, "/api/orders/search", body={"orderId": "42"}, user="bob")
+            for known in ([], [theirs]):
+                for owners in (None, {}):
+                    result, _ = ask(page, {"orderId": "41"}, captured=known, owners=owners)
+                    self.assertFalse(result.confirmed, (stub, result.summary))
+        self.assertTrue(ask(pages.batch(pages.PAID["42"]), {"orderId": "41"})[0].confirmed)
+
+    def test_what_only_the_owner_s_capture_can_tell_from_a_stub(self):
+        open_order = {"id": 42, "status": "open"}
+
+        def page(a):
+            return (200, open_order) if a.user == "bob" else pages.batch(open_order)(a)
+        theirs = capture(NOWHERE, page, "/api/orders/search", body={"orderId": "42"}, user="bob")
+        self.assertFalse(ask(page, {"orderId": "41"})[0].confirmed)
+        self.assertTrue(ask(page, {"orderId": "41"}, captured=[theirs])[0].confirmed)
+
+    def test_a_check_passed_with_a_value_the_run_knew_is_medium_at_most(self):
+        page, body, _ = FLAWS["true passes an access code"]
+        result, _ = ask(page, body)
+        self.assertEqual(result.severity_cap, "medium")
+        self.assertIn("right value was known to the run", result.evidence)
+        page, body, _ = FLAWS["a type drops the owner"]
+        self.assertEqual(ask(page, body)[0].severity_cap, "")
+
     def test_a_type_the_application_sends_itself_is_not_odd(self):
         many = capture(NOWHERE, pages.order_by_json, "/api/orders/search", body={"orderId": ["41"]})
         self.assertFalse(ask(pages.order_by_json, {"orderId": "41"}, captured=[many])[0].confirmed)
@@ -205,6 +232,10 @@ def login_page(passes=lambda password: False, fails_with=401, log=None, lock_aft
     failed = []
 
     def page(a):
+        if a.method == "GET":       # /api/me
+            sent = a.headers.get("authorization", "")
+            return (200, {"user": "alice", "plan": "gold"}) if sent.startswith(("Bearer t-", "Bearer tok-alice")) else (
+                401, {"error": "log in first"})
         password = a.json.get("password")
         if log is not None:
             log.append(password)
@@ -220,6 +251,7 @@ def login_page(passes=lambda password: False, fails_with=401, log=None, lock_aft
 class LoginTests(unittest.TestCase):
     def login(self, page, **kw):
         exchange = capture(NOWHERE, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+        kw.setdefault("captured", [capture(NOWHERE, page, "/api/me")])
         return run(leg, exchange, CLS, page=page, login=kw.pop("login", LOGIN), **kw)
 
     def test_each_odd_password_that_logs_in_is_confirmed(self):
@@ -227,9 +259,9 @@ class LoginTests(unittest.TestCase):
                              ("true", lambda p: p is True), ("0", lambda p: p == 0 and p is not False)):
             with self.subTest(name):
                 log = []
-                result, sent = self.login(login_page(passes, log=log))
+                result, _ = self.login(login_page(passes, log=log))
                 self.assertTrue(result.confirmed, result.summary)
-                self.assertLessEqual(sent, 20)
+                self.assertLessEqual(len(log), 20)
                 self.assertEqual(log[-1], "right-one-1")     # the account is shown to work afterwards
                 self.assertNotIn("right-one-1", result.summary + result.evidence + result.raw_output)
 
@@ -237,19 +269,78 @@ class LoginTests(unittest.TestCase):
         page = login_page(lambda p: p is True)
         with App(page) as app:
             exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
-            result, _ = run(leg, exchange, CLS, login=LOGIN)
+            result, _ = run(leg, exchange, CLS, login=LOGIN, captured=[capture(app.base, page, "/api/me")])
             self.assertTrue(result.confirmed, result.summary)
-            self.assertLessEqual(len(app.sent), 20)
+            self.assertLessEqual(sum(m == "POST" for m, _p, _b in app.sent), 20)
+
+    def test_whose_session_it_is_decides(self):
+        body = {**LOGIN["body"], "email": "alice"}
+        for html in (False, True):
+            login = {"path": "/api/login", "body": body, **({"cookie": "sid"} if html else {"token_pointer": "/token"})}
+            for who, expected in (("guest", False), ("alice", True)):
+                page = pages.login(lambda p, who=who: "" if isinstance(p, str) else who, html=html)
+                with self.subTest(html=html, who=who), App(page) as app:
+                    exchange = capture(app.base, page, "/api/login", method="POST", body=body, user="")
+                    result, _ = run(leg, exchange, CLS, login=login, captured=[capture(app.base, page, "/api/me")])
+                    self.assertEqual(result.confirmed, expected, result.summary)
+                    self.assertIn("its session is shown what" if expected else "not this account's",
+                                  result.evidence if expected else result.raw_output)
+
+    def test_the_declared_probe_page_tells_too_and_nothing_to_ask_is_a_lead(self):
+        flawed = pages.login(lambda p: "" if isinstance(p, str) else "alice")
+        self.assertTrue(self.login(flawed, captured=[], probe="/api/me")[0].confirmed)
+        result, _ = self.login(flawed, captured=[])
+        self.assertIn("Lead, not confirmed", result.summary)
+        self.assertIn("transport.session_probe.path", result.summary)
+
+    def test_a_page_every_session_is_shown_alike_tells_nothing(self):
+        inner = pages.login(lambda p: "" if isinstance(p, str) else "guest")
+
+        def page(a):
+            answer = inner(a)
+            return (200, {"news": "sale on rugs"}) if a.path == "/api/news" and answer[0] == 200 else answer
+        result, _ = self.login(page, captured=[capture(NOWHERE, page, "/api/news")])
+        self.assertFalse(result.confirmed)
+        self.assertIn("transport.session_probe.path", result.summary)
+
+    def test_a_jwt_names_its_account(self):
+        import base64
+
+        def jwt(sub):
+            part = base64.urlsafe_b64encode(json.dumps({"sub": sub}).encode()).decode().rstrip("=")
+            return f"eyJhbGciOiJIUzI1NiJ9.{part}.c2lnbmF0dXJl"
+        for sub, expected in (("u-1", True), ("guest", False)):
+            def page(a, sub=sub):
+                password = a.json.get("password")
+                if password == "right-one-1" or not isinstance(password, str):
+                    return 200, {"token": jwt("u-1" if password == "right-one-1" else sub)}
+                return 401, {"error": "wrong"}
+            result, _ = self.login(page, captured=[])
+            self.assertEqual(result.confirmed, expected, result.summary)
+
+    def test_a_token_is_neither_stored_nor_shown(self):
+        from harness import store
+        page = pages.login(lambda p: "" if isinstance(p, str) else "alice")
+        with App(page) as app:
+            exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+            result, _ = run(leg, exchange, CLS, login=LOGIN, captured=[capture(app.base, page, "/api/me")])
+        self.assertTrue(result.confirmed, result.summary)
+        token = f"{1:032x}"[:-1]
+        self.assertNotIn(token, result.summary + result.evidence + result.raw_output)
+        store.drain_writes() if hasattr(store, "drain_writes") else None
+        for path in store._DB_PATH.parent.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(token.encode(), path.read_bytes(), path.name)
 
     def test_a_login_that_checks_the_type_is_not_confirmed(self):
         result, sent = self.login(login_page())
         self.assertFalse(result.confirmed)
-        self.assertEqual(sent, 8)
+        self.assertEqual(sent, 8 + 3)       # and three reads of /api/me
 
     def test_a_login_that_lets_everybody_in_proves_nothing_about_types(self):
         result, sent = self.login(login_page(lambda p: True))
         self.assertIn("cannot be told from the right one", result.summary)
-        self.assertEqual(sent, 2)
+        self.assertEqual(sent, 2 + 3)
 
     def test_an_account_left_locked_is_named(self):
         result, _ = self.login(login_page(lock_after=4))
@@ -282,7 +373,8 @@ class LoginTests(unittest.TestCase):
             self.assertEqual((result.status, sent), ("skipped", 0), changed)
         with App(page) as app:
             exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
-            self.assertTrue(run(leg, exchange, CLS, login=LOGIN, ceiling=16)[0].confirmed)
+            self.assertTrue(run(leg, exchange, CLS, login=LOGIN, ceiling=16,
+                                captured=[capture(app.base, page, "/api/me")])[0].confirmed)
 
 
 class ShapeTests(unittest.TestCase):

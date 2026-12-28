@@ -3,7 +3,7 @@ import unittest
 
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.odd_input_runs import capture, raw, run
-from harness.testing_fixtures.odd_inputs import ORDERS, REPEATED, SAFE_REPEATED, App
+from harness.testing_fixtures.odd_inputs import ORDERS, PAID, REPEATED, SAFE_REPEATED, STUBS, App, batch
 from harness.validators.random_order import READ_REPEATS
 from harness.validators.repeated_parameters_validator import RepeatedParametersValidator, inputs_of
 
@@ -46,6 +46,16 @@ class RepeatedParameterTests(unittest.TestCase):
             return 200, ORDERS["42"] if ids == ["41", "42"] else ORDERS["41"] if ids == ["41"] else {"id": 7, "total": 1}
         result, _ = ask(quiet, owners={"/shop/receipts/42": "bob"})
         self.assertIn("alone is not refused", result.summary)
+
+    def test_a_batch_that_says_what_it_withholds_shows_nothing(self):
+        for stub in STUBS:
+            for owners in (None, {}):
+                theirs = capture(NOWHERE, batch(stub), "/api/orders", query=[("id", "42")], user="bob")
+                refused = capture(NOWHERE, batch(stub), "/api/orders", query=[("id", "42")])
+                result, _ = ask(batch(stub), owners=owners, captured=[theirs, refused])
+                self.assertFalse(result.confirmed, (stub, result.summary))
+                self.assertFalse(ask(batch(stub), owners=owners, captured=[refused])[0].confirmed, stub)
+        self.assertTrue(ask(batch(PAID["42"]))[0].confirmed)
 
     def test_which_value_wins_is_in_the_evidence_and_no_finding(self):
         for name, reads in (("first checked, last used", "the last"), ("last checked, first used", "the first")):

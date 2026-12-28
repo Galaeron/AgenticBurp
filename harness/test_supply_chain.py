@@ -98,13 +98,13 @@ class CallerLevelFfufTests(unittest.TestCase):
         image = f"harness/ffuf:2.1.0@{DIGEST}"
         with patch.object(tr, "run_process",
                           lambda cmd, **kw: seen.append(cmd) or _result(0, "", "", cmd)):
-            result = ffuf_runner.run_sync("http://127.0.0.1:3002/", image=image)
+            result = ffuf_runner.run_sync("http://127.0.0.1:3002/", state_changing=True, image=image)
         self.assertIsNone(result.error)
         self.assertIn(image, seen[0])
 
     def test_malformed_digest_never_launches_from_the_caller(self):
         with patch.object(tr, "run_process") as launch:
-            result = ffuf_runner.run_sync("http://127.0.0.1:3002/",
+            result = ffuf_runner.run_sync("http://127.0.0.1:3002/", state_changing=True,
                                           image="harness/ffuf@sha256:short")
         launch.assert_not_called()
         self.assertIn("malformed digest", result.error)

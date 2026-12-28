@@ -212,21 +212,39 @@ def launch_args(target_url: str, *, marker=None, **build_kwargs) -> list[str]:
     return build_args(target_url, marker=marker, **build_kwargs)
 
 
+def unrun_wordlist_denial(state_changing: bool) -> str:
+    """Why ffuf may not send its wordlist outside a run, or "". The list holds words that act (disable, lock,
+    reset, ...) and nothing can hold back single requests there, so the caller or the operator's
+    engagement.discovery_state_changing must allow them."""
+    if state_changing:
+        return ""
+    from harness import config_model
+    try:
+        if config_model.section_of(config_model.load_config(), "engagement").discovery_state_changing:
+            return ""
+    except ValueError:
+        return "the configuration cannot be read"
+    return ("engagement.discovery_state_changing is off, and outside a run the state-changing words of its "
+            "wordlist cannot be held back")
+
+
 def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
              wordlist: str = DEFAULT_WORDLIST, threads: int = DEFAULT_THREADS,
              headers: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT,
              match_codes: str = "all", filter_codes: str = "404",
              auto_calibrate: bool = True, cancel=None, filter_size: int | None = None,
-             egress=None, require_digest: bool = False, marker=None) -> FfufResult:
+             egress=None, require_digest: bool = False, marker=None,
+             state_changing: bool = False) -> FfufResult:
     """Run ffuf in a container and return parsed routes.  Synchronous (blocks).
     `cancel` stops a running container (see tool_runner.run). The run
     goes through a ToolBroker, so an unboundable image/timeout launches nothing.
     An `egress` policy is enforced (fail closed), as for the proxied sqlmap run.
     With `require_digest` an image not pinned by digest launches nothing.
-    `marker` defaults to the traffic marker of the run bound to this context (launch_args)."""
+    `marker` defaults to the traffic marker of the run bound to this context (launch_args).
+    Without an egress policy (outside a run) see unrun_wordlist_denial."""
     if egress is None:      # only a run's proxied launch names one (api_surface_walk)
         from harness.target_request_policy import unjudged_tool_denial
-        refused = unjudged_tool_denial()
+        refused = unjudged_tool_denial() or unrun_wordlist_denial(state_changing)
         if refused:
             return FfufResult(error=f"ffuf not launched: {refused}")
     args = launch_args(target_url, wordlist=wordlist, threads=threads,
@@ -286,7 +304,7 @@ async def ffuf_discover(target_url: str, *, image: str = DEFAULT_IMAGE,
                         timeout: float = DEFAULT_TIMEOUT, cancel=None,
                         filter_size: int | None = None, egress=None,
                         wordlist: str = DEFAULT_WORDLIST,
-                        require_digest: bool = False) -> FfufResult:
+                        require_digest: bool = False, state_changing: bool = False) -> FfufResult:
     """Async wrapper: run ffuf in a thread so it doesn't block the event loop.
     If the awaiting task is cancelled, the container is stopped and removed
     before the cancellation propagates."""
@@ -296,6 +314,8 @@ async def ffuf_discover(target_url: str, *, image: str = DEFAULT_IMAGE,
         extra["wordlist"] = wordlist
     if require_digest:
         extra["require_digest"] = True
+    if state_changing:
+        extra["state_changing"] = True
     return await tool_runner.call_cancellable(
         run_sync, target_url, image=image, headers=headers, timeout=timeout,
         **({"cancel": cancel} if cancel is not None else {}), **extra)

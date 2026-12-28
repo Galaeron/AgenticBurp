@@ -391,6 +391,10 @@ _GATE_ROUTED_EXCEPTIONS = {
     # timing_case (proof by delay) replays the captured method through the run's
     # TargetTransport only, after gate.classify / mutating_headroom -- verified below.
     "timing_case.py",
+    # execution_proof and java_object_proof (one call to our own listener) replay the captured
+    # method through the run's TargetTransport only, and need allow_mutating_replay for a GET
+    # too -- verified below.
+    "execution_proof.py", "java_object_proof.py",
     # path_traversal/open_redirect replay the captured method for their
     # file-read / redirect-follow probe, gate-routed.
     "path_traversal_validator.py", "open_redirect_validator.py",
@@ -742,6 +746,16 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         api_sec = (here / "validators" / "api_security_validator.py").read_text()
         race = (here / "validators" / "race_condition_validator.py").read_text()
         sqlmap_src = (here / "validators" / "sqlmap.py").read_text()
+
+        proof = (here / "validators" / "execution_proof.py").read_text(encoding="utf-8")
+        self.assertIn("self.run.target_transport().execute(", proof)
+        self.assertIn("gate.config.allow_mutating_replay", proof)
+        self.assertIn("gate.mutating_headroom(", proof)
+        objects = (here / "validators" / "java_object_proof.py").read_text(encoding="utf-8")
+        for name, text in (("execution_proof", proof), ("java_object_proof", objects)):
+            for raw in ("httpx", "GatedAsyncClient", "urlopen", "import requests"):
+                self.assertNotIn(raw, text, f"{name} must not hold a client")
+        self.assertNotIn(".execute(", objects, "java_object_proof sends through execution_proof only")
 
         timing = (here / "validators" / "timing_case.py").read_text(encoding="utf-8")
         for needed in ("self.run.target_transport().execute(", "self.run.gate.classify(",

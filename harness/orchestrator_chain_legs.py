@@ -25,7 +25,7 @@ from harness.orchestrator_chain_support import (
     _ssti_readback_urls,
 )
 from harness.models import Finding
-from harness.orchestrator_helpers import log, shape_precondition_legs
+from harness.orchestrator_helpers import java_object_finding, log, shape_precondition_legs
 from harness.orchestrator_review import universal_header_audit
 # The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
@@ -782,8 +782,7 @@ class _EngagementLegs:
         path = node.get("path", "/")
         endpoint = f"{(node.get('method') or 'GET').upper()} {path}"
         confirmed = []
-        for vclass, ex in shape_precondition_legs(node, exchange, args.roles, args.base_url,
-                                                  gate=run_gate(args.run_context)):
+        for vclass, ex in self._shape_legs(node, exchange):
             if args.objective_class and vclass != args.objective_class:
                 continue
             entry: dict = {"endpoint": endpoint, "vulnerability_class": vclass,
@@ -803,5 +802,13 @@ class _EngagementLegs:
         args = self.args
         return any(
             not args.objective_class or vclass == args.objective_class
-            for vclass, _ in shape_precondition_legs(node, exchange, args.roles, args.base_url,
-                                                     gate=run_gate(args.run_context)))
+            for vclass, _ in self._shape_legs(node, exchange))
+
+    def _shape_legs(self, node, exchange):
+        """The legs the node's shape warrants; a serialized Java object is one only with
+        validators.deserialization.execution_proof on."""
+        args = self.args
+        return list(shape_precondition_legs(node, exchange, args.roles, args.base_url,
+                                            gate=run_gate(args.run_context))) + [
+            (f.vulnerability_class, exchange) for f in java_object_finding(
+                exchange, getattr(getattr(self, "val", None), "_deser", None))]

@@ -4,7 +4,6 @@ stops at the first answer that says nothing about the application."""
 from __future__ import annotations
 
 import json
-import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,7 +16,7 @@ from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator, artifact_id_of
 from .injection_targets import replay_headers
 from .probe_inputs import closing_repeats, writes_left, write_refusal
-from .random_order import follows
+from .random_order import follows, shuffled
 
 # "At most 24 requests an input before the closing repeats."
 CAP = 24
@@ -37,7 +36,7 @@ class Sender:
         self.run, self.leg, self.exchange, self.case_ref, self.cap = run, leg, exchange, case_ref, cap
         self.method = (exchange.method or "GET").upper()
         self.session_ref, self.headers = bind_session(run, replay_headers(exchange))
-        self.sent = 0
+        self.sent = self.reads = 0
 
     async def send(self, url: str, body: str | None, content_type: str = "") -> Any:
         """The answered outcome of the captured request with this address and body."""
@@ -48,15 +47,17 @@ class Sender:
             headers["Content-Type"] = content_type
         return await self.request(TypedRequest(self.method, url, headers=headers, body=body or None), self.session_ref)
 
-    async def request(self, request, session_ref: str | None = None) -> Any:
-        if self.sent >= self.cap:
+    async def request(self, request, session_ref: str | None = None, *, counted: bool = True) -> Any:
+        """`counted=False`: a read beside a login proof, which the write ceiling does not hold."""
+        if counted and self.sent >= self.cap:
             raise Stopped(f"the limit of {self.cap} requests for one input was reached")
         await global_throttle.acquire(self.run)
         out = await self.run.target_transport().execute(
             request, capability=self.leg, session_ref=session_ref, case_ref=self.case_ref, max_redirects=0)
         if not out.executed:
             raise Stopped(f"a request was not sent ({out.error or out.outcome})", guardrails.from_outcome(out))
-        self.sent += 1
+        self.sent += counted
+        self.reads += not counted
         if not out.ok or out.status is None:
             raise Stopped("the target did not answer a request")
         if why := throttled(out.status):
@@ -70,16 +71,8 @@ class Sender:
         """The closing proof: `attack` and one of `controls` in turn, `repeats` times each, in a
         secret random order; every answer must be its own side's."""
         self.cap = self.sent + 2 * repeats
-        turns = iter(controls[i % len(controls)] for i in _shuffled(repeats))
+        turns = iter(controls[i % len(controls)] for i in shuffled(repeats))
         return await follows(attack, lambda: next(turns)(), repeats) is True
-
-
-def _shuffled(count: int) -> list[int]:
-    """0 .. count - 1 in secret random order, so the controls share the turns evenly."""
-
-    order = list(range(count))
-    secrets.SystemRandom().shuffle(order)
-    return order
 
 
 @dataclass
@@ -154,7 +147,7 @@ class ProbeLeg(Validator):
             if t.verdict == "confirmed":
                 p = t.proof
                 result = self._result("confirmed", f"{p['summary']} ({self.cwe}) at {where}", raw=raw, confidence=0.9,
-                                      evidence=p["evidence"], impact_facts=p.get("impact"))
+                                      evidence=p["evidence"], severity_cap=p.get("severity_cap", ""))
                 return result.with_artifacts(baseline=artifact_id_of(p["baseline"]), attack=artifact_id_of(p["attack"]),
                                              controls=tuple(map(artifact_id_of, p["controls"])))
         lines = "; ".join(f"{t.location} {t.name!r}: {t.verdict}" + (f" ({t.reason})" if t.reason else "") for t in tried)

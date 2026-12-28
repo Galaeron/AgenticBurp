@@ -15,7 +15,8 @@ Confirmed only when the odd type gets something the right type is refused:
            the request without the field, and the odd type, which does not hold the right value,
            gets what the captured value gets;
   login    the owned identity's wrong password is refused, and an odd type in its place, which does
-           not hold the password, logs in as the right one does.
+           not hold the password, logs in as the right one does, and the session it gets is shown to
+           be that account's and not a guest's (session_owner.py); without a way to tell, a lead.
 The text an application might make of the odd value ("true", "0") is a control too: a search
 that merely finds more for it is no confusion. A changed page, a server error or a type error
 is a lead at most.
@@ -44,6 +45,7 @@ from .probe_inputs import (
     write_refusal, writes_left)
 from .probe_leg import ProbeLeg, Sender, Stopped, Tried
 from .query_injection_grammar import no_match_value
+from .session_owner import MISSING, SessionOwner
 from .readiness import Refusal
 
 LEG = "type_confusion"
@@ -76,7 +78,8 @@ class _Hit:
     """An odd value that got something, and the requests that must not."""
 
     def __init__(self, what: str, odd: Any, holds: Callable[[Any], bool], answer: Any,
-                 controls: list[tuple[Any, Callable[[Any], bool], Any]], got: str):
+                 controls: list[tuple[Any, Callable[[Any], bool], Any]], got: str, *, own_only: bool = False):
+        self.own_only = own_only        # a check passed, nobody else's data shown
         self.what, self.odd, self.holds, self.answer, self.controls, self.got = what, odd, holds, answer, controls, got
 
 
@@ -182,7 +185,7 @@ class _FieldCase:
                             [*((text, self._denied_or_refused, said) for text, said in as_said),
                              (wrong_value, self._denied, wrong),
                              (REMOVED, self._denied_or_refused, missing)],
-                            "what only the right value gets; a wrong value of the right type is refused")
+                            "what only the right value gets; a wrong value of the right type is refused", own_only=True)
         return None
 
     def _denied(self, out: Any) -> bool:
@@ -299,7 +302,10 @@ class TypeConfusionValidator(ProbeLeg):
             "summary": f"Type confusion: {what} {shown} gets {hit.got}",
             "evidence": f"{what} {shown}: HTTP {hit.answer.status}, {hit.got}. The same value in its right type, and the "
                         f"request without the field, did not get it. {repeats} times each way in a random order, "
-                        f"every answer followed the type. {CWE}.",
+                        f"every answer followed the type. {CWE}."
+                        + (" The caller's own right value was known to the run; no data of somebody else came back."
+                           if hit.own_only else ""),
+            "severity_cap": "medium" if hit.own_only else "",
             "baseline": case.base, "attack": hit.answer, "controls": [c for _, _, c in hit.controls][:2]}
 
     # -- the login of an identity the run owns --------------------------------------------------
@@ -335,12 +341,16 @@ class _LoginCase:
     def __init__(self, sender: Sender, login: OwnedLogin, tried: Tried):
         self.sender, self.login, self.tried = sender, login, tried
         self.right: Any = None
+        self.owner = SessionOwner(sender, login)
+        self.last: dict | None = None       # the credential of the latest login
 
     async def attempt(self, password: Any) -> Any:
         login = self.login
         body = json.dumps({**login.fields, login.pass_key: password})
-        return await self.sender.request(TypedRequest("POST", login.url, headers={"Content-Type": login.content_type},
-                                                      body=body))
+        out = await self.sender.request(TypedRequest("POST", login.url, headers={"Content-Type": login.content_type},
+                                                     body=body, answer_note=_login_note))
+        self.last = login.credential_headers(out.status, out.body, out.headers)
+        return out
 
     def logs_in(self, out: Any) -> bool:
         """The answer hands out a session as the right password's does, for the same account."""
@@ -356,6 +366,7 @@ class _LoginCase:
         if not self.logs_in(self.right):
             tried.verdict, tried.reason = "unavailable", "the declared login does not log in"
             return
+        await self.owner.learn(self.last or {})
         wrong_password = "hx-" + secrets.token_hex(6)
         wrong = await self.attempt(wrong_password)
         if self.logs_in(wrong):
@@ -369,12 +380,19 @@ class _LoginCase:
                 await self.attempt(login.password)
             out = await self.attempt(odd)
             if self.logs_in(out):
+                whose = await self.owner.same(self.last or {})
                 if odd == 0 and odd is not True and odd is not False and self.logs_in(await self.attempt("")):
                     tried.verdict = "lead"
                     tried.notes.append("an empty password logs in too, so the type does not matter")
-                else:
+                    break
+                if whose is None:
+                    tried.verdict = "lead"
+                    tried.notes.append(f"{what} gets a session, but {MISSING}")
+                    break
+                if whose:
                     found = what, odd, out
-                break
+                    break
+                tried.notes.append(f"{what} gets a session, but not this account's (a guest's, for example)")
             if out.status >= 500:
                 tried.verdict = "lead"
                 tried.notes.append(f"{what}: HTTP {out.status}")
@@ -395,8 +413,12 @@ class _LoginCase:
             self.tried.verdict, self.tried.reason = "incomplete", "the write ceiling has no room for the closing proof"
             return
 
+        got: list[dict] = []
+
         async def attack() -> bool:
-            return self.logs_in(await self.attempt(odd))
+            answer = await self.attempt(odd)
+            got.append(self.last or {})
+            return self.logs_in(answer)
 
         async def control() -> bool:
             return not self.logs_in(await self.attempt(wrong_password))
@@ -404,15 +426,25 @@ class _LoginCase:
             self.tried.verdict = "incomplete"
             self.tried.reason = "the answers did not follow the type when both sides were sent again"
             return
+        if await self.owner.same(got[-1]) is not True:
+            self.tried.verdict, self.tried.reason = "incomplete", "the last session it got was not shown to be this account's"
+            return
         self.tried.verdict = "confirmed"
-        self.tried.facts["closing_repeats"] = repeats
+        self.tried.facts |= {"closing_repeats": repeats, "reads": self.sender.reads}
+        how = "names the same account" if self.owner.subject else "is shown what the right login's is, and a visitor is not"
         self.tried.proof = {
             "summary": f"Type confusion: the login of {self.login.label} accepts its password field sent as {what}, "
                        "without the password",
             "evidence": f"The declared password logs in and a wrong one is refused (HTTP {wrong.status}). The field sent as "
-                        f"{what}, which does not hold the password, logs in like the right one (HTTP {out.status}); "
+                        f"{what}, which does not hold the password, logs in like the right one (HTTP {out.status}), and its session {how}; "
                         f"{repeats} times each way in a random order. {CWE}.",
             "baseline": self.right, "attack": out, "controls": [wrong]}
+
+
+def _login_note(status: int, body: str) -> str:
+    """What evidence keeps of a login's answer: never the token."""
+    doc = json_object(body)
+    return f"HTTP {status}; " + (f"fields {', '.join(sorted(map(str, doc)))}" if doc is not None else f"{len(body)} characters")
 
 
 def _login_shape(body: str | None) -> Any:

@@ -350,6 +350,9 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "driver_capture.file_uploads",
     # Proofs by delay ask the target to wait.
     "validators.timing_proof.enabled",
+    # Execution proofs make the target call our listener.
+    "validators.ssti.execution_proof",
+    "validators.deserialization.execution_proof",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

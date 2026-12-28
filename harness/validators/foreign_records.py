@@ -14,23 +14,30 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
 from harness import principals, read_bodies
-from harness.access_shown import access_shown, refusal
+from harness.access_shown import _REFUSES, access_shown, refusal
 from harness.models import HttpExchange
 from harness.naming import object_key
 from harness.security import is_identity_credential_header
 from . import query_injection_grammar as g
+from .injection_targets import _name_words
 from .idor_read_validator import _OWNER_FIELD
 from .probe_inputs import captured, same_address
 
 MAX_WANTED = 2
 _ID_NAME = re.compile(r"^(?:id|uuid|guid|key|ref|no|number)$|(?:_id|Id|ID|_ref|Ref|_no|_uuid|Uuid)$")
 _ID_TAIL = re.compile(r"(?:[_-]?(?:id|uuid|ref|no))$", re.I)
+# Keys that say what state something is in: a stand-in for a withheld record has them too.
+_STATE = frozenset("status state access visibility visible result code available availability outcome phase permission "
+                   "kind type success ok found exists deleted archived hidden locked note info hint".split())
+_EMPTY = re.compile(r"[-+]?0*(?:[.,]0*)?|(?:n/?a|none|null|nil|undefined|unknown|unavailable|not (?:available|found|allowed|"
+                    r"visible|shown)|hidden|private|restricted|withheld|removed|deleted|redacted|forbidden|denied|"
+                    r"no access|access denied|empty|false|no|tbd)\.?|\W+", re.I)
 # Keys of a record that says why it is not shown.
 _SAYS_NO = re.compile(r"^(?:error|errors|denied|forbidden|reason|message|status_?code)$", re.I)
 
@@ -59,25 +66,45 @@ def answer_records(text: str | None) -> list[dict]:
     return [one] if one else []
 
 
-def _shown(value: Any) -> bool:
-    return isinstance(value, (str, int, float)) and not isinstance(value, bool) and str(value).strip() != ""
+def _stable(record: dict) -> dict:
+    """A record without the values a server rewrites by itself."""
+    return {k: v for k, v in record.items() if not read_bodies._VOLATILE_KEY.match(read_bodies._norm(k))}
 
 
-def is_other_record(record: dict, own: dict | None) -> bool:
-    """Whether `record` holds data of its own: not an error, not a mask, and not the caller's
-    record `own` under another id."""
+def _data(record: dict, echoes: Iterable[Any] = ()) -> dict[str, str]:
+    """What a record says beyond its id: no state or code, no time, no empty or stand-in value, and
+    nothing that only repeats one of `echoes`, the values that were asked for."""
+    ident = g.identity(record).split("=", 1)[0]
+    asked = [str(e) for e in (record.get(ident, ""), *echoes) if str(e)]
+    found = {}
+    for key, value in record.items():
+        name = str(key)
+        if key == ident or _STATE & set(_name_words(name)) or read_bodies._VOLATILE_KEY.match(read_bodies._norm(name)) \
+                or read_bodies._TIMESTAMP_KEY.search(name) or isinstance(value, (bool, dict, list)) or value is None:
+            continue
+        text = str(value).strip()
+        for echo in asked:          # "Order 42" and "/orders/42" repeat the id
+            text = re.sub(rf"(?<![^\W_]){re.escape(echo)}(?![^\W_])", "", text).strip()
+        if text and not _EMPTY.fullmatch(text) and not (len(text) < 80 and _REFUSES.search(text)):
+            found[name] = text
+    return found
+
+
+def is_other_record(record: dict, own: dict | None, echoes: Iterable[Any] = ()) -> bool:
+    """Whether `record` holds data of its own: not an error, a mask or a stand-in for what is
+    withheld, and not the caller's record `own` under another id."""
     if any(_SAYS_NO.match(str(k)) and v not in (None, "", [], {}) for k, v in record.items()):
         return False
     if read_bodies._masked_paths(record):
         return False
-    ident = g.identity(record).split("=", 1)[0]
-    data = {k: v for k, v in record.items() if k != ident and _shown(v)}
+    data = _data(record, echoes)
     if own is None:
         return len(data) >= 2
-    shared = [k for k in data if _shown(own.get(k))]
-    if any(_OWNER_FIELD.match(str(k)) and str(own[k]) == str(data[k]) for k in shared):
+    mine = _data(own)
+    shared = [k for k in data if k in mine]
+    if any(_OWNER_FIELD.match(k) and mine[k] == data[k] for k in shared):
         return False
-    return any(str(own[k]) != str(data[k]) for k in shared)
+    return any(mine[k] != data[k] for k in shared)
 
 
 @dataclass(frozen=True)
@@ -89,6 +116,10 @@ class Wanted:
     # (answer, the answers to requests that must not be granted) -> whether it holds the value's data
     gives: Callable[[Any, list], bool]
     must_be_refused: bool = True        # its request alone has to be turned down, not only answered without the data
+
+
+def _either(first: Callable[[Any, list], bool], second: Callable[[Any, list], bool], out: Any, refusals: list) -> bool:
+    return first(out, refusals) or second(out, refusals)
 
 
 class Records:
@@ -180,8 +211,12 @@ class Records:
     # -- what the caller may not have -----------------------------------------------------------
     def wanted(self, value_in: Callable[[HttpExchange], Any]) -> list[Wanted]:
         """At most MAX_WANTED values to ask for; `value_in` reads this input of another capture."""
-        found = {str(w.value): w for w in reversed([*self._by_owner(), *self._by_capture(value_in)])}
-        return list(reversed(found.values()))[:MAX_WANTED]
+        found: dict[str, Wanted] = {}
+        for want in (*self._by_owner(), *self._by_capture(value_in)):
+            known = found.get(str(want.value))
+            found[str(want.value)] = want if known is None else replace(
+                known, gives=partial(_either, known.gives, want.gives))
+        return list(found.values())[:MAX_WANTED]
 
     def _names_an_object(self) -> bool:
         return bool(_ID_NAME.search(self.name)) or any(g.id_value(r) == str(self.value) for r in self.base[:1])
@@ -236,12 +271,22 @@ class Records:
         return succeeded(out) and any(g.id_value(record) == object_id and is_other_record(record, self.own)
                                       for record in answer_records(out.body))
 
-    @staticmethod
-    def _holds_answer(served: str, out: Any, refusals: list) -> bool:
-        return bool(access_shown((out.status, out.body or ""), (200, served), [(n.status, n.body or "") for n in refusals]))
+    def _holds_answer(self, served: str, out: Any, refusals: list) -> bool:
+        """The answer another identity was served. Of records, one that identity had and nobody else
+        does must be there with every value it had; a page must show what sets it apart."""
+        theirs = answer_records(served)
+        if not theirs:
+            return bool(access_shown((out.status, out.body or ""), (200, served),
+                                     [(n.status, n.body or "") for n in refusals]))
+        if not succeeded(out):
+            return False
+        common = [_stable(r) for n in refusals for r in answer_records(n.body)]
+        got = [_stable(r) for r in answer_records(out.body)]
+        return any(len(want) > 1 and want in got and want not in common for want in map(_stable, theirs))
 
     def _holds_value(self, prop: str, value: str, out: Any, _refusals: list) -> bool:
-        return succeeded(out) and any(str(record.get(prop)).lower() == value and is_other_record(record, self.own)
+        return succeeded(out) and any(str(record.get(prop)).lower() == value
+                                      and is_other_record(record, self.own, (value, record.get(prop)))
                                       for record in answer_records(out.body))
 
     @staticmethod

@@ -18,10 +18,11 @@ _BY_USER = {who: token for token, who in odd.TOKENS.items()}
 def _serve(safe: odd.Page, flawed: odd.Page | None = None) -> Callable[[Twin, Request, bool], Reply]:
     def handler(twin: Twin, req: Request, vulnerable: bool) -> Reply:
         token = _BY_USER.get(req.user, "")
-        status, doc = (flawed if vulnerable and flawed else safe)(odd.Asked(
+        status, headers, text = odd.written((flawed if vulnerable and flawed else safe)(odd.Asked(
             req.method, req.path, parse_qsl(urlsplit(req.raw_path).query, keep_blank_values=True), req.body,
-            {"authorization": f"Bearer {token}"} if token else {}))
-        return Reply(json.dumps(doc), status, JSON)
+            {"authorization": f"Bearer {token}"} if token else {"cookie": req.headers.get("cookie", ""),
+                                                                "authorization": req.headers.get("authorization", "")})))
+        return Reply(text, status, headers.pop("Content-Type"), dict(headers))
     return handler
 
 
@@ -82,3 +83,8 @@ _quiet("orders-joined", _TWICE, odd.SAFE_REPEATED["joined by a comma"], Capture(
        "joins two ids with a comma and prints them beside the caller's own order", True)
 _quiet("orders-once", _TWICE, odd.SAFE_REPEATED["a repeated name refused"], Capture("/orders-once?id=41", user="alice"),
        "its gateway refuses a name that comes twice", True)
+for _number, _stub in enumerate(odd.STUBS[:3]):
+    _quiet(f"batch-typed-{_number}", _TYPES, odd.batch(_stub), _in_json(f"batch-typed-{_number}", "orderId", "41"),
+           "an array is a batch that checks each id and says of the refused one only that it is", True)
+    _quiet(f"batch-twice-{_number}", _TWICE, odd.batch(_stub), Capture(f"/batch-twice-{_number}?id=41", user="alice"),
+           "a repeated id is a batch that checks each one and says of the refused one only that it is", True)

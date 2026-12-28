@@ -28,13 +28,15 @@ from harness.testing_fixtures.fake_model import OVER_CLAIMS, OverClaimingModel
 from harness.testing_fixtures.fake_store import temp_store
 
 from .clean_twin import HOST, PAGES, TOKENS, USERS, Capture, Twin
+from .clean_twin_execution import ZONE, dns_port
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 # Enough writes for every leg that restores what it changed.
 _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_trust api_security_validator ssti xxe "
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
            "query_injection type_confusion repeated_parameters "
-           "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper").split()
+           "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
+           "execution_proof").split()
 
 
 class _Sinks(HTMLParser):
@@ -115,6 +117,12 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["graphql"]["suggestions"] = True
         # Only the pages that take their time: elsewhere it would add requests to every input.
         validators["timing_proof"]["enabled"] = any(p.group == "timing" for p in known)
+        execution = any(p.group == "execution" for p in known)
+        for name in ("ssti", "deserialization"):
+            validators[name]["execution_proof"] = execution
+        validators["execution_proof"]["wait_seconds"] = 1.0
+        if execution:       # clean_twin_execution.py looks names up at this recorder
+            config["collaborator"] = {"dns_zone": ZONE, "dns_port": dns_port()}
         validators["jwt_forge"]["key_sources"] = validators["saml_signature"]["wrapping"] = True
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True

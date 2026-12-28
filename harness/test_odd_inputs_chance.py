@@ -1,19 +1,22 @@
 """Pages that answer by chance or by turns are not confirmed, and a real flaw is every time (P15).
 
 Several hundred runs of each part, in process, without waiting. A page that answers strictly by turns
-fits the secret order of the closing proof once in 12,870 tries (random_order.py; 2 in 24,000 runs
-measured), so a test of 300 runs that asked for none would fail by itself now and then. Without the
-closing proof 49 to 300 of the 300 are confirmed.
+would fit the secret order of the closing proof once in 12,870 tries (random_order.py; 2 in 24,000 runs
+measured). The order comes from a fixed seed here, so a test gives one answer however often it runs.
+Without the closing proof 49 to 300 of the 300 are confirmed.
 """
 import itertools
 import random
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from harness.models import Finding
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures import odd_inputs as pages
 from harness.testing_fixtures.odd_input_runs import capture, run_many, search_capture
 from harness.test_type_confusion import LOGIN, login_page
+from harness.validators import random_order
 from harness.validators.query_injection_validator import QueryInjectionValidator
 from harness.validators.repeated_parameters_validator import RepeatedParametersValidator
 from harness.validators.type_confusion_validator import TypeConfusionValidator
@@ -21,7 +24,6 @@ from harness.validators.type_confusion_validator import TypeConfusionValidator
 setUpModule, tearDownModule = module_temp_store()
 
 RUNS = 300
-BY_LUCK = 2
 BASE = "http://127.0.0.1:9"
 
 
@@ -53,11 +55,23 @@ def steady(first, then, after):
     return lambda a: first if next(count) < after else then(a)
 
 
+def login_by(answers):
+    """A login that lets in by chance, and an account page that is honest about every token it gave."""
+    honest = login_page()
+    return lambda a: honest(a) if a.method == "GET" else answers(a)
+
+
 OWN, OTHER, NO = (200, pages.ORDERS["41"]), (200, pages.ORDERS["42"]), (403, {"error": "forbidden"})
 FEW, ALL, NONE = (200, {"items": pages.PEOPLE[:2]}), (200, {"items": pages.PEOPLE}), (200, {"items": []})
 
 
 class ChanceTests(unittest.TestCase):
+    def setUp(self):
+        rng = random.Random(20261228)
+        order = patch.object(random_order, "secrets", SimpleNamespace(SystemRandom=lambda: rng))
+        order.start()
+        self.addCleanup(order.stop)
+
     def confirmed(self, check, exchange, cls, make, **kw):
         return sum(result.confirmed for result, _ in run_many(check, exchange, cls, map(make, range(RUNS)), **kw))
 
@@ -71,13 +85,13 @@ class ChanceTests(unittest.TestCase):
                         ("chance, mostly all", lambda n: steady(FEW, by_chance([ALL, ALL, ALL, NONE, FEW], n), 3)),
                         ("turns", lambda n: steady(FEW, by_turns([NONE, ALL]), 2 + n % 3))):
                     with self.subTest(name, more=more, in_json=in_json):
-                        self.assertLessEqual(self.confirmed(query(more), exchange, "query language injection", make), BY_LUCK)
+                        self.assertEqual(self.confirmed(query(more), exchange, "query language injection", make), 0)
 
     def test_a_post_search_with_fewer_repeats(self):
         exchange = search_capture(BASE, pages.search(pages.plain), True, method="POST")
         got = self.confirmed(query(), exchange, "query language injection",
                              lambda n: steady(FEW, by_chance([ALL, NONE], n), 3))
-        self.assertLessEqual(got, 1)
+        self.assertEqual(got, 0)
 
     def test_type_confusion(self):
         exchange = capture(BASE, pages.order_checked_after, "/api/orders/search", body={"orderId": "41"})
@@ -89,13 +103,14 @@ class ChanceTests(unittest.TestCase):
                 ("a check by chance", code, lambda n: steady(granted, by_chance([granted, NO], n), 1)),
                 ("a check by turns", code, lambda n: steady(granted, by_turns([NO, NO, granted]), 1 + 3 * (n % 2)))):
             with self.subTest(name):
-                self.assertLessEqual(self.confirmed(types, shown, "type_confusion", make), BY_LUCK)
+                self.assertEqual(self.confirmed(types, shown, "type_confusion", make), 0)
 
     def test_a_login_by_chance(self):
-        right, wrong = (200, {"token": "t" * 40, "user": "alice"}), (401, {"error": "wrong"})
+        right, wrong = (200, {"token": "t-" + "0" * 40, "user": "alice"}), (401, {"error": "wrong"})
         exchange = capture(BASE, login_page(), "/api/login", method="POST", body=LOGIN["body"], user="")
         for share in ([right, wrong], [right, right, wrong]):
-            self.assertLessEqual(self.confirmed(types, exchange, "type_confusion", lambda n: by_chance(share, n), login=LOGIN), 1)
+            self.assertEqual(self.confirmed(types, exchange, "type_confusion", lambda n: login_by(by_chance(share, n)), login=LOGIN,
+                                            captured=[capture(BASE, login_page(), "/api/me")]), 0)
 
     def test_repeated_parameters(self):
         page = pages.SAFE_REPEATED["every value checked"]
@@ -103,7 +118,7 @@ class ChanceTests(unittest.TestCase):
         for name, make in (("chance", lambda n: steady(OWN, by_chance([OTHER, NO, OWN], n), 1)),
                            ("turns", lambda n: steady(OWN, by_turns([NO, OTHER]), 1 + n % 5))):
             with self.subTest(name):
-                self.assertLessEqual(self.confirmed(repeated, exchange, "repeated_parameter", make), BY_LUCK)
+                self.assertEqual(self.confirmed(repeated, exchange, "repeated_parameter", make), 0)
 
     def every_time(self, check, exchange, cls, page):
         self.assertTrue(all(result.confirmed for result, _ in run_many(check, exchange, cls, [page] * 30)))

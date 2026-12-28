@@ -203,44 +203,85 @@ class RunSyncTests(unittest.TestCase):
     def test_success_json(self):
         line = json.dumps({"input": {"FUZZ": "api/login"}, "status": 200, "length": 42})
         with self._mock_run(stdout=line):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertIsNone(result.error)
         self.assertEqual(len(result.routes), 1)
         self.assertEqual(result.routes[0].path, "/api/login")
 
     def test_success_silent_fallback(self):
         with self._mock_run(stdout="api/health\napi/login\n"):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertIsNone(result.error)
         self.assertEqual(len(result.routes), 2)
 
     def test_error_no_output(self):
         with self._mock_run(stdout="", stderr="connection refused", rc=1):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertIsNotNone(result.error)
         self.assertEqual(result.routes, [])
 
     def test_nonzero_exit_with_output_still_parses(self):
         line = json.dumps({"input": {"FUZZ": "api/x"}, "status": 200, "length": 10})
         with self._mock_run(stdout=line, rc=1):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertIsNone(result.error)
         self.assertEqual(len(result.routes), 1)
 
     def test_exception_handled(self):
         with patch("harness.tool_runner.run", side_effect=Exception("boom")):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertIsNotNone(result.error)
         self.assertIn("boom", result.error)
 
     def test_headers_forwarded(self):
         with patch("harness.tool_runner.run", return_value=(0, "", "")) as mock_run:
-            ffuf_runner.run_sync("http://localhost:5002",
+            ffuf_runner.run_sync("http://localhost:5002", state_changing=True,
                                  headers={"Authorization": "Bearer t"})
         args_passed = mock_run.call_args[0][1]
         self.assertIn("-H", args_passed)
         h_idx = args_passed.index("-H")
         self.assertEqual(args_passed[h_idx + 1], "Authorization: Bearer t")
+
+
+class OutsideARunTests(unittest.TestCase):
+    """Its wordlist holds words that act; outside a run it starts only when the operator allows them."""
+
+    def _start(self, config=None, **kw):
+        """(error, containers started) of one start with the operator's `config`."""
+        from harness import config_model
+        loaded = (patch.object(config_model, "load_config", side_effect=config_model.ConfigError(["bad"]))
+                  if config is None else
+                  patch.object(config_model, "load_config", lambda: config_model.build_config(config)))
+        with loaded, patch("harness.tool_runner.run", return_value=(0, "", "")) as started:
+            result = ffuf_runner.run_sync("http://localhost:5002", **kw)
+        return result.error or "", started.call_count
+
+    def test_nothing_starts_while_the_switch_is_off(self):
+        for config in ({}, {"engagement": {"discovery_state_changing": False}}):
+            error, started = self._start(config)
+            self.assertIn("discovery_state_changing is off", error)
+            self.assertEqual(started, 0)
+
+    def test_an_unreadable_configuration_starts_nothing(self):
+        error, started = self._start(None)
+        self.assertIn("cannot be read", error)
+        self.assertEqual(started, 0)
+
+    def test_the_switch_or_the_caller_allows_it(self):
+        self.assertEqual(self._start({"engagement": {"discovery_state_changing": True}}), ("", 1))
+        self.assertEqual(self._start({}, state_changing=True), ("", 1))
+
+    def test_discovery_without_a_run_asks_first(self):
+        import asyncio
+        from harness.api_surface_discovery import SurfaceDiscovery
+        for allowed, expected in ((False, 0), (True, 1)):
+            disc = SurfaceDiscovery("http://127.0.0.1:9", allowed_hosts=["127.0.0.1"], max_probes=0,
+                                    state_changing=allowed)
+            with patch.object(ffuf_runner, "ffuf_available", return_value=(True, "ok")), \
+                    patch("harness.tool_runner.run", return_value=(0, "", "")) as started:
+                result = asyncio.run(disc.discover())
+            self.assertEqual(started.call_count, expected, result.errors)
+            self.assertEqual(any("discovery_state_changing is off" in e for e in result.errors), not allowed)
 
 
 class NegativeControlTests(unittest.TestCase):
@@ -259,7 +300,7 @@ class NegativeControlTests(unittest.TestCase):
 
     def test_run_sync_error_produces_no_routes(self):
         with patch("harness.tool_runner.run", return_value=(1, "", "error")):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertEqual(result.routes, [])
         self.assertIsNotNone(result.error)
 
@@ -281,7 +322,7 @@ class StrictSilentParseTests(unittest.TestCase):
         from harness import tool_runner
         from unittest.mock import patch
         with patch.object(tool_runner, "run", return_value=(0, "api/x\n", "")):
-            result = ffuf_runner.run_sync("http://t.test")
+            result = ffuf_runner.run_sync("http://t.test", state_changing=True)
         self.assertTrue(result.used_fallback)
         self.assertEqual([r.path for r in result.routes], ["/api/x"])
 
@@ -299,7 +340,7 @@ class TimeoutSalvageTests(unittest.TestCase):
                           for w in ("api/a", "admin/b"))
         cut = lines + '\n{"input": {"FUZZ": "YXBp'          # a line cut off mid-write
         with patch("harness.tool_runner.run", side_effect=self._timeout(cut)):
-            result = ffuf_runner.run_sync("http://localhost:5002", timeout=5.0)
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True, timeout=5.0)
         self.assertIsNone(result.error)
         self.assertTrue(result.truncated)
         self.assertEqual([r.path for r in result.routes], ["/api/a", "/admin/b"])
@@ -307,13 +348,13 @@ class TimeoutSalvageTests(unittest.TestCase):
     def test_timeout_bytes_output_is_decoded(self):
         line = json.dumps({"input": {"FUZZ": _b64("api/a")}, "status": 200, "length": 5})
         with patch("harness.tool_runner.run", side_effect=self._timeout(line.encode())):
-            result = ffuf_runner.run_sync("http://localhost:5002")
+            result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
         self.assertEqual([r.path for r in result.routes], ["/api/a"])
 
     def test_control_timeout_without_output_is_still_an_error(self):
         for out in (None, "", "not json at all\n"):
             with patch("harness.tool_runner.run", side_effect=self._timeout(out)):
-                result = ffuf_runner.run_sync("http://localhost:5002", timeout=7.0)
+                result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True, timeout=7.0)
             self.assertEqual(result.routes, [], out)
             self.assertIn("timed out after 7s", result.error or "", out)
 
@@ -322,7 +363,7 @@ class TimeoutSalvageTests(unittest.TestCase):
         with patch("harness.tool_runner.run",
                    side_effect=tool_runner.ToolCleanupFailed("container may still run")):
             with self.assertRaises(tool_runner.ToolCleanupFailed):
-                ffuf_runner.run_sync("http://localhost:5002")
+                ffuf_runner.run_sync("http://localhost:5002", state_changing=True)
 
 
 class InRunTimeoutTests(unittest.TestCase):

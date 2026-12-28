@@ -135,6 +135,12 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.timing_proof.max_delay_seconds": Annotated[StrictInt, Field(ge=2, le=10)],
     "validators.timing_proof.max_requests_per_input": Annotated[StrictInt, Field(ge=19)],
     "validators.timing_proof.max_inputs": _PositiveInt,
+    # The owner's limits for execution proofs (validators/execution_proof.py): config may only lower
+    # the first two. Fewer than 3 a side would prove too little; a wait is per request.
+    "validators.execution_proof.max_payloads_per_input": Annotated[StrictInt, Field(ge=1, le=4)],
+    "validators.execution_proof.max_inputs": Annotated[StrictInt, Field(ge=1, le=6)],
+    "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
+    "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
     "validators.write_integrity.restore_routes": list[StrictStr],
     "validators.business_flow.read_backs": list[StrictStr],
     "validators.business_flow.mfa_status_reads": list[StrictStr],
@@ -167,6 +173,8 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     "validators.cross_identity.delete_restore_method": StrictStr,
     # The auth_sequence leg's per-request timeout (validators.factory: unset = 10 s).
     "validators.auth_sequence.timeout": _Number,
+    # Accepted before config.yaml shipped the section; the check sends nothing.
+    "validators.deserialization.timeout": _Number,
     # The model backend (ollama_client_wire.backend_options validates the values).
     "ollama.api": StrictStr,
     "ollama.max_output_tokens": StrictInt,
@@ -186,6 +194,9 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     # The detection-only LDAP listener of the jndi_injection leg's `ldap` mode.
     "collaborator.ldap_port": StrictInt,
     "collaborator.approved_ldap_endpoint": StrictStr,
+    # A domain of the operator's own, delegated to this listener, and its UDP port.
+    "collaborator.dns_zone": StrictStr,
+    "collaborator.dns_port": StrictInt,
 }
 
 # Keys config.yaml does not ship but consumers read with a fixed default:

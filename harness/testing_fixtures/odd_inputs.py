@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .loopback_app import LoopbackApp
 
-Answer = tuple[int, Any]
+Answer = tuple[int, Any] | tuple[int, Any, dict[str, str]]      # status, document (text is HTML), headers
 TOKENS = {"tok-alice": "alice", "tok-bob": "bob"}
 PEOPLE: list[dict[str, Any]] = [
     {"id": 1, "name": "ann", "status": "active"}, {"id": 2, "name": "bob", "status": "active"},
@@ -70,11 +70,16 @@ def asked(method: str, url: str, headers: dict[str, str] | None, body: str | Non
                  {k.lower(): v for k, v in (headers or {}).items()})
 
 
+def written(answer: Answer) -> tuple[int, dict[str, str], str]:
+    status, doc, *more = answer
+    kind = "text/html" if isinstance(doc, str) else "application/json"
+    return status, {"Content-Type": kind, **(more[0] if more else {})}, doc if isinstance(doc, str) else json.dumps(doc)
+
+
 class App(LoopbackApp):
     def __init__(self, page: Page) -> None:
         def handle(method: str, path: str, headers: dict[str, str], body: str) -> tuple[int, dict[str, str], str]:
-            status, doc = page(asked(method, path, headers, body))
-            return status, {"Content-Type": "application/json"}, json.dumps(doc)
+            return written(page(asked(method, path, headers, body)))
         super().__init__(handle)
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
 
@@ -82,19 +87,21 @@ class App(LoopbackApp):
 class InProcess:
     """Stands in for a run's transport; the run's own gate still admits and counts each request."""
 
-    def __init__(self, page: Page, gate: Any) -> None:
-        self.page, self.gate, self.sent = page, gate, 0
+    def __init__(self, page: Page, gate: Any, sessions: Any) -> None:
+        self.page, self.gate, self.sessions, self.sent = page, gate, sessions, 0
 
-    async def execute(self, request: Any, *, capability: str = "", case_ref: str = "", **_: Any) -> Any:
+    async def execute(self, request: Any, *, capability: str = "", case_ref: str = "",
+                      session_ref: str | None = None, **_: Any) -> Any:
         admitted = self.gate.authorize(validator_name=capability, method=request.method, url=request.url,
                                        body=request.body, finding_id=case_ref)
         if not admitted.allowed:
             return SimpleNamespace(executed=False, ok=False, status=None, body="", headers={}, guardrail=None,
                                    error=admitted.reason, outcome="blocked")
         self.sent += 1
-        headers = {"Authorization": "Bearer tok-alice", **request.headers}
-        status, doc = self.page(asked(request.method, request.url, headers, request.body))
-        return SimpleNamespace(executed=True, ok=True, status=status, body=json.dumps(doc), headers={}, error="",
+        session = self.sessions.get(session_ref)
+        headers = {**request.headers, **(session.headers if session is not None else {})}
+        status, sent, text = written(self.page(asked(request.method, request.url, headers, request.body)))
+        return SimpleNamespace(executed=True, ok=True, status=status, body=text, headers=sent, error="",
                                outcome="ok", artifact_id=f"a{self.sent}")
 
 
@@ -365,6 +372,58 @@ def fails_on_types(a: Asked) -> Answer:
     if not isinstance(a.json.get("scope"), str):
         return 500, {"error": "TypeError: scope.trim is not a function"}
     return 200, {"items": [ORDERS["41"]]}
+
+
+# -- a batch that says what it withholds ---------------------------------------------------------------
+
+STUBS: list[dict[str, Any]] = [
+    {"id": 42, "status": "unavailable"}, {"id": 42, "status": 404}, {"id": 42, "customer": "", "total": 0, "status": ""},
+    {"id": 42, "customer": "N/A", "total": "0.00", "town": "-", "status": "closed"},
+    {"id": 42, "customer": "hidden", "total": None, "town": "not available"},
+    {"id": 42, "customer": "you may not see order 42", "accessCode": "E17", "checkedAt": "2026-12-28T10:00:00Z"}]
+PAID: dict[str, dict[str, Any]] = {
+    "41": {"id": 41, "customer": "alice", "total": 12, "status": "paid", "town": "Leeds", "checkedAt": "2026-12-27T09:00:00Z"},
+    "42": {"id": 42, "customer": "bob", "total": 99, "status": "open"}}
+
+
+def batch(refused: dict[str, Any]) -> Page:
+    """One id is checked; an array, or the id repeated, is a batch that answers `refused` for 42."""
+    def page(a: Asked) -> Answer:
+        wanted = a.json.get("orderId") if "orderId" in a.json else a.values("id")
+        many = isinstance(wanted, list) and (len(wanted) > 1 or "orderId" in a.json)
+        ids = [str(w) for w in (wanted if isinstance(wanted, list) else [wanted])]
+        if not many and ids[:1] == ["42"] and a.user != "bob":
+            return 403, {"error": "not your order"}
+        found = [PAID[i] if i == "41" or (i == "42" and a.user == "bob") else refused for i in ids if i in PAID]
+        return (200, {"items": found} if many else found[0]) if found else (404, {"error": "no such order"})
+    return page
+
+
+# -- logins ----------------------------------------------------------------------------------------------
+
+PASSWORD = "right-one-1"
+ACCOUNTS: dict[str, dict[str, Any]] = {"alice": {"user": "alice", "plan": "gold"}, "guest": {"user": "guest", "plan": "none"}}
+
+
+def login(who: Callable[[Any], str], *, html: bool = False, only_token: bool = True) -> Page:
+    """POST /api/login and GET /api/me. `who(password)` names whose session a wrong password gets, "" for none."""
+    issued: dict[str, str] = {}
+
+    def page(a: Asked) -> Answer:
+        if a.method == "GET":
+            sent = a.headers.get("authorization", "").removeprefix("Bearer ") or a.headers.get("cookie", "").partition("=")[2]
+            owner = issued.get(sent) or TOKENS.get(sent, "")
+            return (200, ACCOUNTS.get(owner, {"user": owner})) if owner else (401, {"error": "log in first"})
+        password = a.json.get("password")
+        name = "alice" if password == PASSWORD else who(password)
+        if not name:
+            return 401, "<p>Wrong password.</p>" if html else {"error": "wrong password"}
+        token = f"{len(issued):032x}"
+        issued[token] = name
+        if html:
+            return 200, "<p>Welcome.</p>", {"Set-Cookie": f"sid={token}; Path=/"}
+        return 200, {"token": token} if only_token else {"token": token, "user": name}
+    return page
 
 
 # -- repeated names ------------------------------------------------------------------------------------

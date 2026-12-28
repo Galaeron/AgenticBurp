@@ -98,7 +98,7 @@ class ExampleTests(unittest.TestCase):
                 engagement_terms.unbind(token)
         token = engagement_terms.bind(EngagementTerms.from_mapping({"forbidden_tool_categories": ["content_discovery"]}))
         try:
-            self.assertIn("forbidden by the engagement terms", ffuf_run("http://127.0.0.1:9").error)
+            self.assertIn("forbidden by the engagement terms", ffuf_run("http://127.0.0.1:9", state_changing=True).error)
         finally:
             engagement_terms.unbind(token)
 

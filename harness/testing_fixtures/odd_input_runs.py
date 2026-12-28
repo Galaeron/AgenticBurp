@@ -13,7 +13,7 @@ from harness.principals import OwnershipFact, OwnershipLedger
 from harness.run_context import RunContext
 from harness.validators.base import ValidationResult, Validator
 
-from .odd_inputs import OWNERS, PEOPLE, TOKENS, App, InProcess, Page, asked
+from .odd_inputs import OWNERS, PEOPLE, TOKENS, App, InProcess, Page, asked, written
 
 GATE = {"active_enabled": True, "allow_mutating_replay": True}
 LEGS = ("query_injection", "type_confusion", "repeated_parameters")
@@ -29,9 +29,9 @@ def capture(base: str, page: Page, path: str, *, method: str = "GET", query: Ite
     if body is not None:
         text = body if isinstance(body, str) else json.dumps(body)
         headers["Content-Type"] = "application/x-www-form-urlencoded" if isinstance(body, str) else "application/json"
-    status, doc = page(asked(method, url, headers, text))
+    status, sent, answer = written(page(asked(method, url, headers, text)))
     return HttpExchange(url=url, method=method, request_headers=headers, request_body=text, response_status=status,
-                        response_headers={"Content-Type": "application/json"}, response_body=json.dumps(doc))
+                        response_headers=sent, response_body=answer)
 
 
 def search_capture(base: str, page: Page, in_json: bool, *, method: str = "GET", limit: int = 0) -> HttpExchange:
@@ -59,14 +59,15 @@ def ledger(base: str, owners: dict[str, str] | None = None) -> OwnershipLedger:
 def run_many(leg: Callable[[], Validator], exchange: HttpExchange, cls: str, pages: Iterable[Page | None], *,
              gate: dict[str, Any] | None = None, ceiling: int = 20, owners: dict[str, str] | None = None,
              captured: Iterable[HttpExchange] = (), login: dict[str, Any] | None = None,
-             identities: bool = True) -> list[tuple[ValidationResult, int]]:
+             identities: bool = True, probe: str = "") -> list[tuple[ValidationResult, int]]:
     """(the result, requests an in-process page got) for each of `pages`; None asks 127.0.0.1. The
     runs share one context, whose counts start anew each time."""
     base = exchange.url.split("/api")[0]
     config = {**GATE, "mutating_ceiling_by_check": {name: ceiling for name in LEGS} if ceiling else {}, **(gate or {})}
 
     async def go() -> list[tuple[ValidationResult, int]]:
-        context = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=500, gate_config=config)
+        context = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=500, gate_config=config,
+                                    config={"transport": {"session_probe": {"path": probe}}} if probe else None)
         for token, who in TOKENS.items() if identities else ():
             context.sessions.register(f"identity:{who}", who, {"Authorization": f"Bearer {token}"},
                                       allowed_origins=[base], name=who)
@@ -76,7 +77,7 @@ def run_many(leg: Callable[[], Validator], exchange: HttpExchange, cls: str, pag
         out = []
         async with context:
             for page in pages:
-                stand_in = InProcess(page, context.gate) if page is not None else None
+                stand_in = InProcess(page, context.gate, context.sessions) if page is not None else None
                 if stand_in is not None:
                     setattr(context, "target_transport", lambda *a, stand_in=stand_in, **k: stand_in)
                 context.probed_inputs.clear()
