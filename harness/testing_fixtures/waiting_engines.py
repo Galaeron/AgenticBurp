@@ -35,7 +35,7 @@ def install(test: unittest.TestCase) -> VirtualClock:
     """The clock every timed send of `test` is measured with."""
     from harness import run_context_send
     clock = VirtualClock()
-    patcher = mock.patch.object(run_context_send, "_clock", clock)
+    patcher = mock.patch.object(run_context_send, "_send_clock", clock)
     patcher.start()
     _installed.append(clock)
     test.addCleanup(_installed.remove, clock)

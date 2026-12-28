@@ -48,6 +48,7 @@ from .injection_targets import (
 from .nosql_validator import _shape, _with_segment, path_id_segments, path_point
 from .readiness import Refusal
 from .routing import LabelRule
+from .transport import bind_session
 from .timing_case import OFF, SQL as TIMED_SQL, Point, TimingProof, TimingSettings
 
 SQL, LDAP, XPATH = "sql", "ldap", "xpath"
@@ -270,7 +271,6 @@ class InbandInjectionValidator(Validator):
                     f"write ceiling allows {left} more ({used}/{ceiling} used; raise "
                     f"validators.mutating_ceiling_by_check.{self.name})" + note)
         from harness.run_context import TypedRequest
-        from .transport import bind_session
         session_ref, headers = bind_session(ctx, replay_headers(exchange))
         counts = {"sent": 0}
 

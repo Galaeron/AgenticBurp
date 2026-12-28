@@ -367,7 +367,7 @@ def client_for(transport, call: SendCall, hop: SendHop):
 
 
 # The clock a timed send is measured with (a test patches it).
-_clock = time.perf_counter
+_send_clock = time.perf_counter
 _CANCEL_POLL_S = 0.05
 
 
@@ -380,11 +380,11 @@ async def timed_send(transport, client, hop: SendHop, wait_seconds: float):
 
     async def trace(event: str, info) -> None:
         if event.endswith("send_request_headers.started"):
-            marks["sent"] = _clock()
+            marks["sent"] = _send_clock()
             marks.pop("answered", None)
         elif event.endswith("receive_response_body.complete"):
-            marks["answered"] = _clock()
-    started = _clock()
+            marks["answered"] = _send_clock()
+    started = _send_clock()
     task = asyncio.ensure_future(client.request(
         hop.method, hop.url, headers=hop.send_headers or None,
         content=hop.body if isinstance(hop.body, str) else None,
@@ -399,7 +399,7 @@ async def timed_send(transport, client, hop: SendHop, wait_seconds: float):
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-    return response, (marks.get("answered", _clock()) - marks.get("sent", started)) * 1000.0
+    return response, (marks.get("answered", _send_clock()) - marks.get("sent", started)) * 1000.0
 
 
 def send_failed(transport, call: SendCall, url: str, exc: BaseException):
