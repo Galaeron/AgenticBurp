@@ -20,9 +20,11 @@ It fires only where a pickle SINK actually exists: a cookie/param whose current
 value base64-decodes to pickle bytes. It replaces that value with the beacon
 payload and watches for the callback. Scope-gated and, because it executes code on
 the target, self-gated on validators.allow_mutating_replay regardless of HTTP
-method (a GET that triggers RCE is still a state-changing action). No Java/PHP/.NET
-payloads are built -- those have no gadget-free in-process proof, so they stay with
-the passive format-confirmation validator.
+method (a GET that triggers RCE is still a state-changing action).
+
+With validators.deserialization.execution_proof (off) a serialized Java object is tested too, by one
+that only looks a name up when it is read (java_object_proof.py). PHP and .NET have no such object
+without a gadget chain, so they stay with the passive format-confirmation validator.
 """
 from __future__ import annotations
 from harness import scope_lock
@@ -43,6 +45,7 @@ from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
 from .injection_targets import replay_headers
+from .java_object_proof import examine as examine_java, java_places
 
 # Pickle protocol 2-5 frames start \x80 <proto>; protocol 0/1 are printable
 # opcodes and always end with the STOP opcode '.'.
@@ -143,7 +146,8 @@ class DeserializationOobValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 collaborator=None):
+                 collaborator=None, execution_proof=None):
+        self.execution_proof = execution_proof      # execution_proof.ExecutionProof, or None (off)
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self._collab = collaborator
@@ -155,7 +159,12 @@ class DeserializationOobValidator(Validator):
         return sink_candidates(exchange)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
-        return super().applies(finding, exchange) and bool(self._sink_candidates(exchange))
+        return super().applies(finding, exchange) and (
+            bool(self._sink_candidates(exchange)) or self.has_java_object(exchange))
+
+    def has_java_object(self, exchange: HttpExchange) -> bool:
+        """Whether the Java check is on and has a value to replace."""
+        return self.execution_proof is not None and bool(java_places(exchange))
 
     def _skip(self, why: str, guardrail=None) -> ValidationResult:
         return ValidationResult(self.name, "skipped", "deserialization", summary=why,
@@ -186,6 +195,21 @@ class DeserializationOobValidator(Validator):
         return url, headers, body
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        if not self.has_java_object(exchange):
+            return await self._validate_pickle(finding, exchange)
+        pickled = await self._validate_pickle(finding, exchange) if self._sink_candidates(exchange) else None
+        if pickled is not None and pickled.confirmed:
+            return pickled
+        if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
+            return self._skip("target origin is out of scope",
+                              guardrails.make("scope", reason="target origin is out of scope"))
+        result = await examine_java(self, self.execution_proof, finding, exchange)
+        if pickled is not None and not result.confirmed:
+            result.summary = f"{pickled.summary} {result.summary}"
+            result.evidence = f"{pickled.evidence} {result.evidence}".strip()
+        return result
+
+    async def _validate_pickle(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope",

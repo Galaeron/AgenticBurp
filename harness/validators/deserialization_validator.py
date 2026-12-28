@@ -142,8 +142,9 @@ class DeserializationValidator(Validator):
     active = False  # pure local inspection of already-captured data, no network call
     effects = frozenset({fx.SENDS_NOTHING})
 
-    def __init__(self, timeout: float = 5.0, max_redirects: int = 0):
+    def __init__(self, timeout: float = 5.0, max_redirects: int = 0, *, execution_proof: bool = False):
         self.timeout = timeout
+        self.execution_proof = execution_proof      # validators.deserialization.execution_proof: only a note here
 
     def get_name(self) -> str:
         return "deserialization_validator"
@@ -196,6 +197,9 @@ class DeserializationValidator(Validator):
                        if (fmt := identify_format(value))]
             observed = bool(matches)
             summary = format_summary(matches)
+            if self.execution_proof:
+                from .execution_proof_table import left_out_note
+                summary = f"{summary}\n{left_out_note(fmt for _, fmt in matches)}".rstrip()
 
             return ValidationResult(
                 validator=self.get_name(),

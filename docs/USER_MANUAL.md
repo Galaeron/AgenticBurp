@@ -312,6 +312,26 @@ deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.
 
+**Does the input run something?** Two switches, off as shipped, ask that question with one call to your
+own callback listener and nothing else. They need `validators.active_enabled` and, for a GET too,
+`validators.allow_mutating_replay`:
+
+- `validators.ssti.execution_proof: true`: after a template expression computed, the engines it may be are
+  asked for the one function each documents for loading an address (Smarty `{fetch}`, Blade `Http::get`,
+  `Net::HTTP.get` in ERB, Haml and Slim). Jinja2, Twig, FreeMarker and others offer none, so their
+  finding stays as it is. For Blade and Ruby the call is code of the application's language, and the report
+  says "code execution"; for Smarty it does not.
+- `validators.deserialization.execution_proof: true`: a serialized Java object in a cookie, parameter or
+  body is replaced by one that only looks a name up when it is read. A lookup shows that the server builds
+  objects from the user's bytes, not that commands run. It needs `collaborator.dns_zone`
+  ([callback configuration](CALLBACK_CONFIGURATION.md)). PHP and .NET have no such object.
+
+Confirmed only when the call comes for the payload and never for an inert twin of the same shape and
+length: one pair, then 3 of each (8 for an object) in a random order, each request with an address of its own. A link preview
+or a scanner that opens every address calls the twin's too. At most 4 payloads an input and 6 inputs a
+run; a write also needs `mutating_ceiling_by_check: {execution_proof: 20}` (an object needs 19 of them, a template 9) and
+ends with the captured request. What stays undecided is written on the finding, with the setting that is missing.
+
 For a time-boxed engagement investigation (`investigation_seconds`), two further
 opt-ins spend the run's time on follow-ups. Both send active traffic:
 

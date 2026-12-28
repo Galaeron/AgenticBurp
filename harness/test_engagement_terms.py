@@ -195,7 +195,7 @@ class ToolGateTests(unittest.TestCase):
     def test_ffuf_caller_reports_the_refusal(self):
         self._bound({"forbidden_tool_categories": ["content_discovery"]})
         with patch.object(tool_runner, "run_process", side_effect=AssertionError("launched")):
-            result = ffuf_runner.run_sync("https://target.test/")
+            result = ffuf_runner.run_sync("https://target.test/", state_changing=True)
         self.assertIn("Refused by engagement terms", result.error)
 
     def test_control_ffuf_runs_without_terms_and_with_other_categories_forbidden(self):
@@ -207,7 +207,7 @@ class ToolGateTests(unittest.TestCase):
                 token = engagement_terms.bind(EngagementTerms.from_mapping(terms))
                 try:
                     with patch.object(tool_runner, "run_process", return_value=fake) as launched:
-                        result = ffuf_runner.run_sync("https://target.test/")
+                        result = ffuf_runner.run_sync("https://target.test/", state_changing=True)
                 finally:
                     engagement_terms.unbind(token)
                 launched.assert_called_once()

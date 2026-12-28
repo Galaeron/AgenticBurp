@@ -244,6 +244,8 @@ FACTS: tuple[Fact, ...] = (
          r"^(?:Stored )?SSTI confirmed", c="H", i="H", a="H", impact=True),
     Fact("code_evaluated", "an expression was evaluated by the application's own language",
          r"^Server-side code evaluation in the ", c="H", i="H", a="H", impact=True),
+    Fact("objects_built", "the server builds objects from the user's bytes (no code execution shown)",
+         r"^Unsafe deserialization confirmed: the server builds objects", c="L", i="L"),
     Fact("jndi_lookup", "a JNDI lookup reached the collaborator (no code execution shown)",
          r"^JNDI lookup injection \S+ confirmed", c="L", i="L"),
     Fact("sql_query_output", "the injected query's output came back as data",
