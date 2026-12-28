@@ -264,7 +264,8 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
                 method=method, url=url, status=outcome.status, capability=capability,
                 case_ref=case_ref, artifact_id=getattr(outcome.artifact, "artifact_id", "") or "",
                 principal=getattr(session, "principal_id", "") or "",
-                final_url=outcome.final_url or "", response_body=outcome.body,
+                final_url=outcome.final_url or "",
+                response_body=outcome.body if getattr(request, "answer_note", None) is None else "",
                 restore_ref=getattr(request, "restore_ref", "") or "",
                 state_changing=_state_changing_read(rc, method, url, outcome.final_url or "",
                                                     capability))

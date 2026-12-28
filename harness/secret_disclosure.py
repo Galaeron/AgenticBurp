@@ -31,9 +31,8 @@ import re
 
 from harness import evidence
 from harness.models import Finding, HttpExchange
+from harness.token_text import JWT_RE, masked
 
-# JWT anywhere in a header/body/response: three base64url segments.
-_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}")
 # HMAC algorithms we can verify a candidate secret against.
 _HS_ALGS = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}
 
@@ -54,7 +53,7 @@ def _jwts_in(blobs) -> list[str]:
     """The distinct JWTs in some texts, in order, bounded."""
     seen: list[str] = []
     for blob in blobs:
-        for m in _JWT_RE.finditer(blob or ""):
+        for m in JWT_RE.finditer(blob or ""):
             if m.group(0) not in seen:
                 seen.append(m.group(0))
                 if len(seen) >= _MAX_JWTS:
@@ -122,12 +121,6 @@ def _secret_signs_jwt(jwt: str, secret: str) -> bool:
     return hmac.compare_digest(expected, parts[2])
 
 
-def _redact(secret: str) -> str:
-    if len(secret) <= 8:
-        return secret[0] + "*" * (len(secret) - 1) if secret else ""
-    return f"{secret[:3]}…{secret[-3:]} ({len(secret)} chars)"
-
-
 def _signing_secret(jwts: list[str], candidates: list[str]) -> str:
     """The first candidate that signs one of the tokens; "" when none does."""
     for jwt in jwts:
@@ -156,7 +149,7 @@ def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
             owasp_category="A02:2021-Cryptographic Failures",
             summary="Disclosed JWT signing secret CONFIRMED: a string in the response is the "
                     "HMAC key that signs the session token.",
-            evidence=f"A value in the response (redacted: {_redact(secret)}) verifies the "
+            evidence=f"A value in the response (redacted: {masked(secret)}) verifies the "
                      f"HS* signature of the JWT the client presents -- proven by recomputing "
                      f"the HMAC, not guessed. Anyone who can read this response can forge "
                      f"arbitrary tokens (e.g. an admin identity) the server will accept.",
@@ -179,7 +172,7 @@ def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
         owasp_category="A02:2021-Cryptographic Failures",
         summary="NEEDS MANUAL CHECK - the response prints a JWT together with the secret that "
                 "signs it; the client never sent this token, so it may be a sample.",
-        evidence=f"A value in the response (redacted: {_redact(secret)}) verifies the HS* "
+        evidence=f"A value in the response (redacted: {masked(secret)}) verifies the HS* "
                  f"signature of a JWT in the same response body. Neither this request nor a "
                  f"response header carries a token it signs.",
         suggested_test=check,

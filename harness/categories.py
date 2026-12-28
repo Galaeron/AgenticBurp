@@ -67,6 +67,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A declared workflow's step skipped, repeated or done by another principal and the
     # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
     "workflow_circumvention",
+    # public-backends (P12): a hosted database or file store the page reads itself hands a
+    # test identity's private data to a visitor (CWE-862): public_backend_validator.
+    "public_backend_exposure",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -297,6 +300,9 @@ _SYNONYMS: dict[str, str] = {
     "lucene query injection": "query_language_injection",
     "cypher injection": "query_language_injection",
     "filter expression injection": "query_language_injection",
+    "public_backend_exposure": "public_backend_exposure",
+    "public backend exposure": "public_backend_exposure",
+    "missing row level security": "public_backend_exposure", "public storage bucket": "public_backend_exposure",
     "workflow_circumvention": "workflow_circumvention",
     "workflow circumvention": "workflow_circumvention",
     "circumvention of work flows": "workflow_circumvention",

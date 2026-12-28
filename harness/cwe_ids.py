@@ -128,6 +128,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                             "Data Query Logic", _A03),
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
+    # public-backends (P12): no rule limits the rows or files of a hosted back end.
+    "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
     # race-unique-otc-20261201: a used one-time code accepted again is a replay of a
     # captured authenticator (CWE-294); a refresh token the server rotated (so meant to be
     # dead) still minting access is an expiration failure (CWE-613), not a replay of

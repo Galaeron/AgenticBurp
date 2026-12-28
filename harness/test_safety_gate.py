@@ -646,6 +646,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # redacted record of a capture that was read, not sent. Verified to send nothing in
             # test_the_split_off_mixins_hold_no_sender_of_their_own.
             "auth_sequence_checks.py",
+            # public_backend_known.py: which held captures were reads, and self_ownership's
+            # record of them. Pure: no client, gate call or transport.
+            "public_backend_known.py",
         }
 
         violations = []

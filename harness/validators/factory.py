@@ -252,6 +252,10 @@ SPECS: dict[str, _Spec] = {
     # exchange; the entry names the leg.
     "workflow_misuse": (".workflow_misuse_validator:WorkflowMisuseValidator",
                         lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    # Runs once from the engagement's legs stage (public_backend_run), as a visitor without
+    # a login, on hosted databases and file stores the run's texts name. Default off.
+    "public_backends": (".public_backend_validator:PublicBackendValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "shared_projects": s.shared_projects or ()}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
@@ -297,7 +301,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary"})
+    "prompt_canary", "public_backends"})
 
 
 def validator_class(name: str):

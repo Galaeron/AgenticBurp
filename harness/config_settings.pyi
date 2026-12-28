@@ -685,6 +685,11 @@ class ValidatorsPrototypePollutionSettings(BaseModel):
     timeout: int | float
 
 
+class ValidatorsPublicBackendsSettings(BaseModel):
+    enabled: bool
+    shared_projects: list[Any]
+
+
 class ValidatorsQueryInjectionSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -748,6 +753,7 @@ class ValidatorsSettings(BaseModel):
     business_flow: ValidatorsBusinessFlowSettings
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
+    public_backends: ValidatorsPublicBackendsSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
@@ -1246,6 +1252,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['business_fl
 def validator_section(validators: ValidatorsSettings, name: Literal['identity_drift']) -> ValidatorsIdentityDriftSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['workflow_misuse']) -> ValidatorsWorkflowMisuseSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload

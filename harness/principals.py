@@ -268,6 +268,11 @@ class OwnershipLedger:
                  -sum(s == '**' for s in segments), -sum(s.count('*') for s in segments), method is not None)
         self._patterns.append((_target_of(target_url), method, segments, fact, score))
 
+    def declared_objects(self) -> list[tuple[tuple, OwnershipFact]]:
+        """(path segments, fact) of every declared path that names one object, no pattern."""
+        return [(tuple(segments), fact) for _, _, segments, fact, _ in self._patterns
+                if not any("*" in s for s in segments)]
+
     def lookup(self, object_ref: str, method: str = "GET") -> OwnershipFact | None:
         """The fact for an object reference: an observation recorded under exactly
         this (run-scoped) reference wins; otherwise the operator's run-agnostic

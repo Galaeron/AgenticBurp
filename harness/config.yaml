@@ -1517,6 +1517,18 @@ validators:
   # docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false
+  # Hosted databases and file stores the page talks to itself (AV-BACKEND-PUBLIC-01, CWE-862):
+  # Supabase, Firebase Realtime Database, Firestore, Firebase Storage, S3, Google and Azure
+  # storage. Asks once a run, as a visitor without a login, for what the run's own captures and
+  # scripts name; GET and HEAD only, one row a table, at most 3 projects, 12 names a project and
+  # 60 requests. Confirms only a test identity's own private row or file. OFF by default; needs
+  # active_enabled and the project's own host in server.allowed_hosts. On a host that serves
+  # every customer (firestore.googleapis.com, firebasestorage.googleapis.com,
+  # storage.googleapis.com, s3.<region>.amazonaws.com) also list the project's or bucket's
+  # name in shared_projects. See docs/USER_MANUAL.md.
+  public_backends:
+    enabled: false
+    shared_projects: []
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
   # on every other file this run saw refused below the same directory (at most 40 GETs),

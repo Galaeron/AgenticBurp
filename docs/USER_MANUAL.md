@@ -327,6 +327,34 @@ The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
 
+**Databases and file stores the page talks to itself.** Many pages read a hosted database or
+file store directly (Supabase, Firebase, S3, Google or Azure storage) with a key every visitor
+gets. `validators.public_backends.enabled: true` (off as shipped; needs `active_enabled`) asks once
+a run, as a visitor without a login, for the tables, paths and files the run's own scripts and
+captures name. It never guesses a name, writes, lists more than one entry or fetches a file.
+
+- **Scope.** These are another company's hosts. Add the project's own host to
+  `server.allowed_hosts` (`<project>.supabase.co`, `<database>.firebaseio.com`,
+  `<bucket>.s3.<region>.amazonaws.com`, `<account>.blob.core.windows.net`). Until then the result
+  only says which host was seen and what to add.
+- **Hosts every customer shares** (`firestore.googleapis.com`, `firebasestorage.googleapis.com`,
+  `storage.googleapis.com`, `s3.<region>.amazonaws.com`): the host does not say whose data it is, so
+  also name your project or bucket, e.g. `shared_projects: [my-project]`. List only your own.
+- **What confirms.** The answer to nobody holds a row the run knows to be a test identity's own,
+  with a value nothing else shows to be public, or a private file of that identity. The run needs that
+  identity's logged-in answer, or an owner under `authz.owners` with the provider's host as key and a
+  path such as `/rest/v1/orders/41`. An answer from the provider itself reaches a run through the
+  `seed_exchanges` of the API; a recording leaves other origins out.
+- **Everything else** a visitor can read is an observation with the field names: you decide whether it
+  is meant to be public. The report is under `crawl_loop.public_backends` in the result.
+- With two identities whose own logins at the provider were captured, a Supabase or Firestore row nobody gets is
+  also asked for as the other identity, by the rules of the cross-identity check.
+- A key that must stay on the server (a `service_role` key, a private key) is reported masked and never used.
+- Limits: 3 projects, 12 names a project, 60 requests a run. A 429 or a quota answer ends that project. A
+  Supabase bucket's listing needs a POST and is not asked for.
+- Rows are not stored: evidence keeps field names, the row count and a keyed hash of the identity's own
+  value.
+
 **GraphQL with introspection switched off.** `validators.graphql.suggestions: true` (off as
 shipped) lets the GraphQL check go on when the endpoint refuses its schema: it asks for
 misspelt field names, reads the real ones in error texts such as `Did you mean "users"?`, and

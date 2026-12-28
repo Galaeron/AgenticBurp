@@ -54,6 +54,8 @@ harness.model_activity
 harness.model_key_env
 harness.models
 harness.naming
+harness.public_backend_settings
+harness.token_text
 harness.objective_profiles
 harness.openapi_ingest
 harness.ownership_declarations
@@ -264,6 +266,7 @@ harness.orchestrator*
 harness.pattern_memory
 harness.retest_session
 harness.session_import*
+harness.public_backend_run
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator

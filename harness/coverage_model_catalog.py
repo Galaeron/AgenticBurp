@@ -11,7 +11,7 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create,
+    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create, _public_backend_only,
     _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read,
@@ -1014,6 +1014,24 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
           )),
+    # public-backends (P12): what the browser reads from a hosted database or file store
+    # itself. Internal id: CONF-11's row covers the application's own cloud storage headers.
+    Check("AV-BACKEND-PUBLIC-01", "Hosted database or file store readable without a login",
+          Phase.ENDPOINT, "public_backend_exposure", _public_backend_only, "public_backends",
+          "With only the key every visitor gets, ask one row of each table, collection or path "
+          "the scripts and captures name, the smallest page of a bucket's listing, and the "
+          "headers of a known file; confirm only a test identity's own private row or file, "
+          "while the same request for a made-up name does not answer so.",
+          "Configuration and deployment",
+          external_refs=(
+              ExternalRef("CWE", "CWE-862", "https://cwe.mitre.org/data/definitions/862.html",
+                          "Missing Authorization"),
+              ExternalRef("WSTG", "WSTG-CONF-11",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage",
+                          "Test Cloud Storage"),
+          ),
+          specific_classes=("public_backend_exposure", "public backend exposure",
+                            "missing row level security", "public storage bucket")),
     # Uniqueness checked in code, not by an index. Internal
     # id: BUSL-05's row id is the generic race leg's; WSTG-BUSL-05 is its external ref.
     Check("AV-RACE-UNIQUE-01", "Uniqueness race (concurrent creates with one unique value)",

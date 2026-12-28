@@ -83,7 +83,7 @@ from harness.run_context_send import (  # noqa: E402
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
     _session_expired_message, _take_send, _SEARCH_CAPABILITIES, _headers_to_send, host_name_refusal,  # noqa: F401
-    timed_send, _CANCEL_POLL_S, _send_clock,  # noqa: F401
+    timed_send, _CANCEL_POLL_S, _send_clock, _NOTED_HEADERS, _kept_answer,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -411,7 +411,9 @@ class TargetTransport:
         kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
                   max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
                   allow_framing_headers=allow_framing_headers)
-        if request.wait_seconds is not None:    # a proof by delay judges each answer: never resent
+        # A proof by delay judges each answer, and one that may hold other people's data is
+        # asked for once: neither is resent.
+        if request.wait_seconds is not None or request.answer_note is not None:
             outcome = await self._execute(request, **kw)
             self.observe(request, outcome, capability=capability, case_ref=case_ref)
             return outcome

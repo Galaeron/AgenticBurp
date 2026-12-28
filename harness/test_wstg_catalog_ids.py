@@ -163,6 +163,8 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-ATHZ-EXPAND-01": ("idor", "authz_reads"),
     # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
     # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
+    # public-backends (P12): CONF-11's row looks at the application's own answers.
+    "AV-BACKEND-PUBLIC-01": ("public_backend_exposure", "public_backends"),
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
     # race-unique-otc-20261201: BUSL-05, ATHN-11 and SESS-07 row ids are taken by the
     # generic race, 2FA-bypass and decode-only expiry legs; each is an external ref.
@@ -415,7 +417,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 89)
+        self.assertEqual(rep["totals"]["requirements"], 90)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)
