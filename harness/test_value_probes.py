@@ -493,7 +493,7 @@ class ClosingRepeatsTests(unittest.TestCase):
 
         def curl(value):
             return engines.curl([value], lambda u: "")
-        self.unconfirmed("argument_option", curl, lambda v: curl(v) + (v if v == "--version" else ""))
+        self.unconfirmed("argument_option", curl, lambda v: curl(v) + (f" {v}" if v == "--version" else ""))
 
     def test_the_twin_does_it_too_later(self):
         code = evaluated("js", "{}")
@@ -526,8 +526,8 @@ class ClosingRepeatsTests(unittest.TestCase):
 
             seldom = itertools.count()
 
-            def some(value, first=first, seldom=seldom):
-                return first(value) if next(seldom) % 5 else "saved"
+            def some(value, first=first, seldom=seldom, letter=letter):
+                return "saved" if letter in value and next(seldom) % 5 == 0 else first(value)
             for later in (all_called, comes_back, some):
                 with self.subTest(name, later=later.__name__):
                     self.unconfirmed(name, first, later, listener)
