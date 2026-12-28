@@ -128,9 +128,11 @@ class Search:
         if not facts:
             return
 
+        drawn: list[str] = []       # four different names: the same one twice would hide what each leaves
+
         async def stranger() -> tuple[Answer, Answer]:
-            made = (random_like(name, self.known),)
-            return await self.send(made), await self.send(made)
+            drawn.append(random_like(name, (*self.known, *drawn)))
+            return await self.send((drawn[-1],)), await self.send((drawn[-1],))
         marks = await any_name_marks(stranger)
         facts = {f for f in facts if f[0] not in marks}
         if not facts:

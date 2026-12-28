@@ -11,6 +11,17 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Proof that does not rest on luck
+
+- With `validators.timing_proof` (off), SQL, NoSQL and command injection that shows nothing in its answers is tried by
+  delay: the target must calculate and wait 0, 2 and 4 s in a secret random order, and all twelve or more answers must fit. Slow or
+  uneven pages end as undecided, before any delay is sent. The harness sends nothing else to that host meanwhile,
+  except sqlmap and a browser.
+- **NoSQL injection was confirmed on about 1 in 20 tests of a page that answers at random.** Its proof now repeats in a
+  random order: 16 more requests, only where something was about to be confirmed. On a write, one input now takes up to 10
+  sends (was 6): `validators.mutating_ceiling_by_check.nosql` must allow 10.
+- Hidden inputs: names of one letter are compared with four different random names.
+
 ### Inputs no page shows
 
 - With `engagement.hidden_inputs` (off), a run looks for parameters no page shows, learns the JSON body of write routes

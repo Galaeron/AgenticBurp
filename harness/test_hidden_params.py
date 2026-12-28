@@ -110,6 +110,12 @@ class NothingFoundTests(unittest.TestCase):
         kept = {}
         self.quiet(lambda q: f"<p>{kept.setdefault(tuple(q), len(kept))}</p>")
 
+    def test_remembers_a_page_per_name_of_one_letter(self):
+        # Few one-letter names exist: the random ones must still differ from each other.
+        for _ in range(500):
+            kept = {}
+            self.quiet(lambda q, kept=kept: f"<p>{kept.setdefault(tuple(q), len(kept))}</p>", names=["q"])
+
     def test_different_each_time(self):
         self.quiet(lambda q: f"<p>{random.random()}</p>")
 
