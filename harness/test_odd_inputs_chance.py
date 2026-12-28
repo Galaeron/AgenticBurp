@@ -10,12 +10,15 @@ import random
 import unittest
 
 from harness.models import Finding
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures import odd_inputs as pages
 from harness.testing_fixtures.odd_input_runs import capture, run_many, search_capture
 from harness.test_type_confusion import LOGIN, login_page
 from harness.validators.query_injection_validator import QueryInjectionValidator
 from harness.validators.repeated_parameters_validator import RepeatedParametersValidator
 from harness.validators.type_confusion_validator import TypeConfusionValidator
+
+setUpModule, tearDownModule = module_temp_store()
 
 RUNS = 300
 BY_LUCK = 2

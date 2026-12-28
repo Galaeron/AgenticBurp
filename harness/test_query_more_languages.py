@@ -4,12 +4,15 @@ import json
 import unittest
 
 from harness.models import HttpExchange
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.odd_input_runs import raw, run, search_capture
 from harness.testing_fixtures.odd_inputs import PEOPLE, SAFE_SEARCHES, SEARCHES, App, QueryError, elastic, search
 from harness.validators import probe_inputs
 from harness.validators import query_injection_grammar as g
 from harness.validators.query_injection_validator import QueryInjectionValidator
 from harness.validators.random_order import READ_REPEATS
+
+setUpModule, tearDownModule = module_temp_store()
 
 CLS = "query language injection"
 IN_JSON = ("elasticsearch", "elasticsearch clause", "dynamodb")

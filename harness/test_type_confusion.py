@@ -2,12 +2,15 @@
 import json
 import unittest
 
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures import odd_inputs as pages
 from harness.testing_fixtures.odd_input_runs import capture, raw, run
 from harness.testing_fixtures.odd_inputs import App
 from harness.validators.foreign_records import is_other_record
 from harness.validators.random_order import READ_REPEATS
 from harness.validators.type_confusion_validator import TypeConfusionValidator
+
+setUpModule, tearDownModule = module_temp_store()
 
 CLS = "type_confusion"
 NOWHERE = "http://127.0.0.1:9"

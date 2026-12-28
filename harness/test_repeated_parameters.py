@@ -1,10 +1,13 @@
 """One name sent twice (validators.repeated_parameters, CWE-235), on pages of odd_inputs.py."""
 import unittest
 
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.odd_input_runs import capture, raw, run
 from harness.testing_fixtures.odd_inputs import ORDERS, REPEATED, SAFE_REPEATED, App
 from harness.validators.random_order import READ_REPEATS
 from harness.validators.repeated_parameters_validator import RepeatedParametersValidator, inputs_of
+
+setUpModule, tearDownModule = module_temp_store()
 
 CLS = "repeated_parameter"
 NOWHERE = "http://127.0.0.1:9"
