@@ -71,9 +71,20 @@ Branch `claude/p08-timing-proof`, from `005f091b`, with `58a4ccb7` (P07) merged 
   `DBMS_PIPE.RECEIVE_MESSAGE` and the `sleep` of server-side JavaScript.
 
 ## Checks
-CHECKS_HERE
-- 49 deliberate breaks, one at a time. Four survived the first round (burst as one entry, percent sign in a path, sign-in,
-  hold on the right host); a test was added for each, and all 49 are caught now.
+Linux, Python 3.14.6, the lock file plus Playwright 1.63.0 and setuptools, a clean worktree at `e1d583c5` (after it only
+this file changed):
+- `python -m harness.suite full --strict-skips`: **exit 1**, 1,005 s; 687 modules, 10,728 tests, 10 skipped, 1 module failed;
+  native 38, evaluation 445 and 60 passed. The failure is `test_clean_twin_noisy`
+  (`test_safe_pages_with_every_active_check`), one page answered at random. It is not from this batch: the same check on
+  the same page gives the same wrong result on the base `58a4ccb7`, 21 of 400 there and 17 of 400 here. Not changed here;
+  the detail went to the verifier by message.
+- An earlier full run at `6141a015` found three faults of this batch, fixed in `e1d583c5`: a function one line over its
+  recorded length, two names not re-exported by `run_context`, and `timing_case.py` not registered with the guard for
+  checks that replay a captured method. It is registered now, with assertions on how it sends.
+- `python -m harness.suite smoke`: exit 0, 302 tests. `python -m unittest harness.test_orchestrator_precondition`: exit 0, 74.
+- `ruff check .`, `mypy`, `tools/import_rules.py`: no findings.
+- 56 deliberate breaks, one at a time, all caught. Four survived the first round (burst as one entry, percent sign in a
+  path, sign-in, hold on the right host); a test was added for each.
 
 ## Not tested
 Windows; a live target; HTTP/2 timing on a real server; a real MySQL, Oracle or MongoDB.
