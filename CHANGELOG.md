@@ -11,6 +11,16 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Excluded paths and the time window hold for every sender
+
+- `transport.excluded_path_prefixes`, `transport.captured_only`, the time window, excluded hosts and the phase now also bind
+  the unsafe agent's shell and browser, the test plans Burp sends, the safety proxy, and sqlmap and ffuf outside a run.
+- An excluded path holds for its other spellings too: capitals, dots or spaces at the end, `;x=1`, double encoding, and seven
+  headers that name another path (`X-Original-URL` and its kin). `/Logout` was allowed with `/logout` excluded; it no longer is.
+- **After upgrading:** rebuild and prove the proxy image (`python tools/egress_proxy_live_proof.py --build`), because the unsafe
+  agent's shell refuses to run until that passes; build and load the new Burp extension. An older one is checked only when a plan
+  is handed out.
+
 ### Start a run from a recorded session
 
 - A run can start from a HAR file, a Postman collection v2 or a Burp XML export: "From a recorded session" on the New run
