@@ -27,7 +27,7 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 # OWASP Top 10 2021 category of every product class, for the coarse scorer (score.py).
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
-        "idor", "bfla", "path_traversal", "csrf", "websocket"),
+        "idor", "bfla", "path_traversal", "csrf", "websocket", "public_backend_exposure"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
