@@ -27,6 +27,9 @@ A route whose tokenless answer already equals the authenticated one (a public
 route) is skipped after two requests: the token does not gate access there, so no
 forged or invalid-signature token can show a signature bug.
 
+With validators.jwt_forge.key_sources (off by default) a token that names where its key
+comes from (jku, x5u, kid) is tried last: jwt_key_sources.py.
+
 GET-only and scope-gated, like the other replay legs. Deterministic; no LLM.
 """
 from __future__ import annotations
@@ -420,10 +423,17 @@ class JwtForgeValidator(Validator):
     resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 run_context=None):
+                 run_context=None, key_sources=None):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
+        self.key_sources = key_sources   # jwt_key_sources.KeySources, None when the switch is off
+        if key_sources is not None:
+            # The target then calls back to our listener: no longer a read-only check, so not
+            # one the oracle re-runs or VG-9 resends.
+            self.effects = self.effects | {fx.OUT_OF_BAND}
+            self.resend_after_park = False
+            self.oob_callbacks_enabled = key_sources.oob_callbacks_enabled
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         # Fire on a jwt-ish finding OR whenever the request actually carries a JWT
@@ -535,7 +545,11 @@ class JwtForgeValidator(Validator):
         if decided is not None:
             return decided
         plan = await self._jwt_step_forgeries(case)
-        return await self._jwt_step_verdict(case, plan)
+        result = await self._jwt_step_verdict(case, plan)
+        if self.key_sources is None or result.confirmed:
+            return result
+        examined = await self.key_sources.examine(self, case, result)
+        return self._jwt_counted(case, examined) if examined.confirmed else examined
 
     def _jwt_case(self, exchange: HttpExchange) -> _JwtCase | ValidationResult:
         """The decoded token this exchange carries, or the skip that says why there is none."""
@@ -812,12 +826,9 @@ class JwtForgeValidator(Validator):
         captured token gets, or this application refuses a bad token by status and
         this answer is no refusal. False: it is the garbage token's (or the missing
         token's) own answer. None: neither, where refusals are 200s too."""
-        g_sent, n_sent = case.g_sent, case.n_sent
+        g_sent = case.g_sent
         r_sent = await self._jwt_replay(case)
-        refused = [g_sent]
-        if n_sent[0] is not None and not (token_accepted(*n_sent) and (
-                r_sent[0] is None or _answers_materially_same(n_sent, r_sent))):
-            refused.append(n_sent)   # a public view that the token does not change is no refusal
+        refused = self.refusals_of(case, r_sent)
         if r_sent[0] is not None and access_shown(f_sent, r_sent, refused):
             return True
         masked = (f_sent[0], mask_volatile(f_sent[1]))
@@ -825,6 +836,19 @@ class JwtForgeValidator(Validator):
                 or refusal(f_sent[0], f_sent[1], r_sent[1] if r_sent[0] is not None else None):
             return False
         return True if not 200 <= g_sent[0] < 300 else None
+
+    @staticmethod
+    def accepts(answer) -> bool:
+        return token_accepted(*answer)
+
+    @staticmethod
+    def refusals_of(case: _JwtCase, r_sent) -> list:
+        """The answers of this case that are refusals: the garbage token's, and the missing
+        token's unless it is a public view that the token does not change."""
+        n_sent = case.n_sent
+        public = n_sent[0] is None or (token_accepted(*n_sent) and (
+            r_sent[0] is None or _answers_materially_same(n_sent, r_sent)))
+        return [case.g_sent] if public else [case.g_sent, n_sent]
 
     async def _jwt_weak_secret_confirmed(self, case: _JwtCase, f_sent) -> ValidationResult:
         """A token re-signed with the recovered key was accepted where garbage was refused."""

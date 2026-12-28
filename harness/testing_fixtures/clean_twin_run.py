@@ -112,6 +112,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
                           mutating_ceiling_by_check={name: 20 for name in _WRITES})
         validators["write_integrity"]["restore_routes"] = [r for p in known for r in p.restore]
         validators["graphql"]["suggestions"] = True
+        validators["jwt_forge"]["key_sources"] = validators["saml_signature"]["wrapping"] = True
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):

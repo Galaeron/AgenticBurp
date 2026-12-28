@@ -651,6 +651,12 @@ class ValidatorsJndiInjectionSettings(BaseModel):
     modes: list[str]
 
 
+class ValidatorsJwtForgeSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    key_sources: bool
+
+
 class ValidatorsOneTimeCredentialSettings(BaseModel):
     enabled: bool
     burst_size: int
@@ -699,6 +705,12 @@ class ValidatorsResetTokenSettings(BaseModel):
     samples: int
 
 
+class ValidatorsSamlSignatureSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    wrapping: bool
+
+
 class ValidatorsSettings(BaseModel):
     enabled: bool
     active_enabled: bool
@@ -718,6 +730,8 @@ class ValidatorsSettings(BaseModel):
     open_redirect: ValidatorsOpenRedirectSettings
     verb_tamper: ValidatorsVerbTamperSettings
     inband_injection: ValidatorsInbandInjectionSettings
+    jwt_forge: ValidatorsJwtForgeSettings
+    saml_signature: ValidatorsSamlSignatureSettings
     access_bypass: ValidatorsAccessBypassSettings
     graphql: ValidatorsGraphqlSettings
     rate_limit: ValidatorsRateLimitSettings
@@ -1188,6 +1202,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['open_redire
 def validator_section(validators: ValidatorsSettings, name: Literal['verb_tamper']) -> ValidatorsVerbTamperSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['inband_injection']) -> ValidatorsInbandInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['jwt_forge']) -> ValidatorsJwtForgeSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['saml_signature']) -> ValidatorsSamlSignatureSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['access_bypass']) -> ValidatorsAccessBypassSettings: ...
 @overload

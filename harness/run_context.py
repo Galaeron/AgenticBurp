@@ -851,6 +851,8 @@ class RunContext:
     # transport's ledger rows for a case look their owner up here: concurrent
     # analyze() calls share this run, and a case belongs to exactly one of them.
     case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
+    # sha256 of a token -> requests validators.jwt_forge.key_sources may still send for it.
+    key_source_tokens: dict[str, int] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def create(cls, *, run_id: str | None = None, allowed_hosts=None,

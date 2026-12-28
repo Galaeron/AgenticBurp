@@ -25,11 +25,14 @@ Usage:
     ... send the payload ...
     if await c.wait_for_hit(tok): CONFIRMED   # the target fetched our url
     hit = await c.wait_for_any([tok1, tok2])  # one wait for a group of probes
+    with c.document(body, "application/json") as doc:   # one fixed answer at a new address
+        ... send doc.url ...; doc.fetched               # gone when the block ends
 """
 from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import http.server
 import ipaddress
 import os
@@ -39,6 +42,7 @@ import socket
 import struct
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -143,20 +147,38 @@ class Settings:
             raise ValueError("collaborator approved_origin does not match advertised origin")
 
 
+@dataclass
+class ServedDocument:
+    """A fixed document at a random address of its own, for one case (Collaborator.document).
+    `fetched`: a GET for exactly this address came while it was served."""
+    url: str
+    body: bytes
+    content_type: str
+    fetched: bool = False
+
+
 class _Recorder(http.server.BaseHTTPRequestHandler):
     def _hit(self):
+        document = None
         try:
             path = urlsplit(self.path).path
             with self.server.hit_lock:
                 if path in self.server.tokens:
                     self.server.hits.add(path)
+                if self.command == "GET":
+                    document = self.server.documents.get(path)
+                if document is not None:
+                    document.fetched = True
         except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
+        body = document.body if document is not None else b"ok"
         try:
             self.send_response(200)
-            self.send_header("Content-Length", "2")
+            if document is not None:
+                self.send_header("Content-Type", document.content_type)
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(b"ok")
+            self.wfile.write(body)
         except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
 
@@ -455,6 +477,7 @@ class _OwnedServer(http.server.ThreadingHTTPServer):
     # Set by Collaborator.start; read by _Recorder under hit_lock.
     hits: set[str]
     tokens: set[str]
+    documents: dict[str, ServedDocument]
     hit_lock: threading.Lock
 
 
@@ -468,6 +491,7 @@ class Collaborator:
         self._srv = _OwnedServer((settings.bind_host, settings.port), _Recorder)
         self._srv.hits = set()
         self._srv.tokens = set()
+        self._srv.documents = {}
         self._srv.hit_lock = threading.Lock()
         self.host, self.port = self._srv.server_address
         self.advertise_host = settings.advertise_host
@@ -487,6 +511,20 @@ class Collaborator:
 
     def url(self, token: str) -> str:
         return f"http://{self.advertise_host}:{self.port}/{token}"
+
+    @contextlib.contextmanager
+    def document(self, body: bytes, content_type: str) -> Iterator[ServedDocument]:
+        """Serve `body` at a new random address until the block ends. The address is no
+        callback token: only a GET of it sets `fetched`, and afterwards it is any unknown path."""
+        path = "/doc" + secrets.token_hex(16)
+        served = ServedDocument(self.url(path[1:]), body, content_type)
+        with self._srv.hit_lock:
+            self._srv.documents[path] = served
+        try:
+            yield served
+        finally:
+            with self._srv.hit_lock:
+                self._srv.documents.pop(path, None)
 
     def dns_endpoint(self) -> tuple[str, int]:
         """(advertised host, UDP port) of the DNS recorder, bound on first use. A
