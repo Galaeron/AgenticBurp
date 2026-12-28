@@ -463,13 +463,16 @@ def _transport_drive(server, *, workers, reads=8, sends_per_cell=2, max_requests
 
 class _LateCountBudget(RequestBudget):
     """Defect injection: a budget that checks before the send but records the use
-    only once the answer is back (10 ms later; the fixture answers in 20 ms). One
-    worker never notices; concurrent sends all pass the same check."""
+    only LATE seconds later, before the slow fixture (2 * LATE) answers. One worker
+    never notices; concurrent sends all pass the same check. LATE is long against the
+    time a busy machine needs to start the sends of all workers."""
+
+    LATE = 0.15
 
     def reserve(self, n=1, label=""):
         if self._max is not None and self._used + n > self._max:
             return False
-        asyncio.get_running_loop().call_later(0.01, self._count, n)
+        asyncio.get_running_loop().call_later(self.LATE, self._count, n)
         return True
 
     def _count(self, n):
@@ -490,12 +493,13 @@ class RequestBudgetTests(unittest.TestCase):
                 self.assertEqual(self.server.count - before, 9)
 
     def test_control_a_budget_that_counts_late_overspends_only_under_the_pool(self):
-        before = self.server.count
-        _transport_drive(self.server, workers=1, max_requests=10, budget_cls=_LateCountBudget)
-        self.assertEqual(self.server.count - before, 10)
-        before = self.server.count
-        _transport_drive(self.server, workers=8, max_requests=10, budget_cls=_LateCountBudget)
-        self.assertGreater(self.server.count - before, 10)
+        slow = _LatencyServer(2 * _LateCountBudget.LATE)
+        self.addCleanup(slow.close)
+        _transport_drive(slow, workers=1, max_requests=10, budget_cls=_LateCountBudget)
+        self.assertEqual(slow.count, 10)
+        before = slow.count
+        _transport_drive(slow, workers=8, max_requests=10, budget_cls=_LateCountBudget)
+        self.assertGreater(slow.count - before, 10)
 
 
 class SessionRaceTests(unittest.TestCase):

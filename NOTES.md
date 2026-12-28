@@ -1,10 +1,11 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-12-28: round 3 of the full borrow plan, on `claude/tender-darwin-8xspa9`
+## 2026-12-28: rounds 3 and 4 of the full borrow plan, on `claude/tender-darwin-8xspa9`
 - `main` is `be57535c`: round 2 (R2b, R2c, R3, R4, R5, P03, P04, P06), merged after Windows CI run 51858323608 passed.
-- This branch adds round 3: P07 (hidden inputs), P08 (proof by delay), P10 (recorded sessions), R5b (CI and documents), R6
-  (the rules hold for every sender), and a repair: NoSQL and in-band SQL, LDAP and XPath confirmed pages that answer at
-  random (`validators/random_order.py`). Still on their own branches: `claude/p09-token-keys`, `claude/p11-browser-messages`.
+- Round 3 is `fc07a870`: P07, P08, P10, R5b, R6 and the repair of confirmations on pages that answer at random. The owner approved
+  its merge once Windows passes. Run 52302615360 failed only on two speed limits; its second attempt decides.
+- Round 4, on top of it: P09 (token keys), P11 (browser messages), P12 (public backends), `jwt_forge` proven by order, and
+  the two speed tests measured against the machine. Running on own branches: P13, P15, P16 (wave 7).
 - The plan: [PLAN.md](.test-work/full-borrow-20261225/PLAN.md), 53 batches; rules in its CONTRACT.md. P05 is stopped; the
   owner decides about it.
 
@@ -15,8 +16,8 @@
   P06's advice with a real model, a clean-machine install.
 
 ## Next (exact)
-1. Read the full suite and the manual Windows run of this branch's tip, then ask the owner to approve round 3. An approval
-   covers one round. After the merge: rebuild and prove the egress proxy image and load the new jar (R6).
+1. When run 52302615360 passes, merge `fc07a870` into main. After it: rebuild and prove the egress proxy image, load the
+   new jar (R6). Then full suite and Windows on this branch's tip, and ask the owner to approve round 4 (one round each).
 2. Owner, to upgrade to round 2: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.
@@ -24,7 +25,9 @@
    and recorded writes answer "could not test" on a retest, and two identical refusals leave a check undecided.
 4. Old evaluation code: the owner agreed to delete what is unused. Done for eleven files and their tests (round 2 and the
    first commit of round 3). The web-objective drivers are in use (OWNER_RUNBOOK Priority 1) and stay.
-5. Verify P09, P11 and P12 per CONTRACT.md for round 4; then wave 7 of PLAN.md, a brief first (3 sessions at most).
+5. Verify P13, P15 and P16 per CONTRACT.md; then wave 8 of PLAN.md, a brief first (3 sessions at most).
+   Round 5 starts at the commit that stops `ffuf` outside a run (owner's decision, 2026-12-28).
+   The owner also wants a comparison with Strix once the fixes are merged: same fresh target, same model, same budget.
 6. Follow-ups: an engagement run over the clean twin, nightly; a page for each off-by-default leg in the batch that
    switches it on; enumeration can still agree by chance when a page varies among very few texts; one data
    directory for config, token and databases.
