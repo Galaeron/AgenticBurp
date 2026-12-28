@@ -21,10 +21,10 @@ from harness.models import Finding, HttpExchange
 from .base import ValidationResult
 from .deserialization_validator import candidate_values, identify_format
 from .execution_proof import NOT_SHOWN, PROVEN, UNTESTED, ExecutionProof, Shown
-from .execution_proof_table import JAVA, for_format, left_out_for
+from .execution_proof_table import JAVA, for_format, left_out_note
 from .injection_targets import current_value, mutate, param_targets, replay_headers
 
-__all__ = ["examine", "java_places", "left_out_note"]
+__all__ = ["examine", "java_places"]
 
 _STREAM_START = b"\xac\xed\x00\x05"         # STREAM_MAGIC, STREAM_VERSION
 _COOKIE, _WHOLE_BODY = "cookie", "body as a whole"
@@ -77,12 +77,6 @@ def _request(exchange: HttpExchange, loc: str, name: str, original: str, text: s
     else:
         url, body = mutate(exchange, loc, name, value)
     return (exchange.method or "GET").upper(), url, headers, body
-
-
-def left_out_note(formats) -> str:
-    """One sentence for the formats that have no payload, "" when there is none among them."""
-    notes = [f"{name}: {why}" for name in dict.fromkeys(formats) if (why := left_out_for(name))]
-    return f"No execution proof exists for {'; '.join(notes)}." if notes else ""
 
 
 async def examine(leg: Any, proof: ExecutionProof, finding: Finding, exchange: HttpExchange) -> ValidationResult:

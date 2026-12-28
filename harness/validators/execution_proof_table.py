@@ -21,11 +21,11 @@ from __future__ import annotations
 import base64
 import re
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 __all__ = ["ENTRIES", "FETCHES", "JAVA", "LEFT_OUT", "RESOLVES", "Entry", "checked", "for_format", "for_syntax",
-           "java_lookup_object", "left_out_for"]
+           "java_lookup_object", "left_out_note"]
 
 FETCHES, RESOLVES = "fetches", "resolves"
 JAVA = "java"
@@ -171,5 +171,7 @@ def for_format(name: str) -> tuple[Entry, ...]:
     return tuple(e for e in ENTRIES if e.format and e.format == name)
 
 
-def left_out_for(name: str) -> str:
-    return LEFT_OUT.get(name, "")
+def left_out_note(formats: Iterable[str]) -> str:
+    """One sentence for the formats that have no payload, "" when there is none among them."""
+    notes = [f"{name}: {LEFT_OUT[name]}" for name in dict.fromkeys(formats) if name in LEFT_OUT]
+    return f"No execution proof exists for {'; '.join(notes)}." if notes else ""

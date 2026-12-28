@@ -198,7 +198,7 @@ class DeserializationValidator(Validator):
             observed = bool(matches)
             summary = format_summary(matches)
             if self.execution_proof:
-                from .java_object_proof import left_out_note
+                from .execution_proof_table import left_out_note
                 summary = f"{summary}\n{left_out_note(fmt for _, fmt in matches)}".rstrip()
 
             return ValidationResult(

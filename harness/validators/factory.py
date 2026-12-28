@@ -82,9 +82,9 @@ def _execution(name: str, f: "ValidatorFactory") -> Any:
     the target to call our listener (execution_proof.py), or None."""
     if f.section(name).execution_proof is not True:
         return None
-    from .execution_proof import ExecutionProof, ProofSettings
-    return ExecutionProof(ProofSettings.of(f.section("execution_proof")), f.collaborator,
-                          oob_callbacks_enabled=f.validators.oob_callbacks_enabled is not False)
+    stage = importlib.import_module("harness.validators.execution_proof")
+    return stage.ExecutionProof(stage.ProofSettings.of(f.section("execution_proof")), f.collaborator,
+                                oob_callbacks_enabled=f.validators.oob_callbacks_enabled is not False)
 
 
 def _parity(f: "ValidatorFactory") -> bool:

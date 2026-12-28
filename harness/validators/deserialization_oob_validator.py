@@ -195,10 +195,10 @@ class DeserializationOobValidator(Validator):
         return url, headers, body
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
-        java = self.has_java_object(exchange)
-        pickled = await self._validate_pickle(finding, exchange) if (
-            not java or self._sink_candidates(exchange)) else None
-        if not java or (pickled is not None and pickled.confirmed):
+        if not self.has_java_object(exchange):
+            return await self._validate_pickle(finding, exchange)
+        pickled = await self._validate_pickle(finding, exchange) if self._sink_candidates(exchange) else None
+        if pickled is not None and pickled.confirmed:
             return pickled
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip("target origin is out of scope",

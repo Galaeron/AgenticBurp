@@ -614,6 +614,7 @@ class ValidatorsCrossIdentitySettings(BaseModel):
 class ValidatorsDeserializationSettings(BaseModel):
     enabled: bool
     execution_proof: bool
+    timeout: int | float | None
 
 
 class ValidatorsEncodingParitySettings(BaseModel):

@@ -30,7 +30,7 @@ def fetch(url: str) -> str:
         return ""
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=2) as answer:  # noqa: S310
-            return answer.read(200).decode("latin-1")
+            return str(answer.read(200), "latin-1")
     except OSError:
         return ""
 
