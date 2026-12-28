@@ -364,6 +364,9 @@ class SecondIdentityTests(Base):
         self.assertTrue(found, out.text)
         self.assertEqual(found[0][0]["vulnerability_class"], "idor")
         self.assertIn("does not entitle", found[0][1].evidence)
+        ids = [p.split("id=")[1].split("&")[0] for _, _, p, _ in out.sent if "id=" in p]
+        self.assertTrue(all(i.startswith("eq.") and i[3:].isdigit() for i in ids), ids)
+        self.assertEqual(len(set(ids)), 3)      # alice's, bob's and one that nobody has
 
     def test_a_rule_per_owner_holds(self):
         out = self.supabase(Table(fake.ORDERS, fake.owner_only), self.both)
@@ -422,6 +425,18 @@ class ScopeAndLimitTests(Base):
         self.assertEqual(len(out.sent), 2)
         self.assertEqual(out.report.projects[0].status, "not_tested")
         self.assertObservedOnly(out, "was not tested", "limit is reached")
+
+    def test_a_quota_answer_is_not_asked_again(self):
+        backoff = {"transport": {"backoff": {"enabled": True, "initial_seconds": 0.01, "max_seconds": 0.01}}}
+        out = self.supabase(None, world=World({"orders": Table(fake.ORDERS)}, quirk="quota"), config=lambda h: backoff)
+        self.assertEqual(len(out.sent), 1)
+
+    def test_a_quota_answer_ends_the_second_identitys_reads_too(self):
+        # 1 the visitor's read, 2 alice's own, 3 the visitor again, 4 bob: refused by the quota.
+        out = self.supabase(None, SecondIdentityTests.both.__get__(self),
+                            world=World({"orders": Table(fake.ORDERS, fake.logged_in)}, quirk="quota", quota_after=3))
+        self.assertEqual(len(out.sent), 4)
+        self.assertEqual(out.of("confirmed"), [])
 
     def test_at_most_twelve_names_and_sixty_requests(self):
         many = [f"t{n}" for n in range(20)]

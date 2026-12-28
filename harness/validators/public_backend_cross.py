@@ -6,9 +6,12 @@ they are sent by public_backends, inside one project, and count against its limi
 """
 from __future__ import annotations
 
+import re
+import uuid
 from dataclasses import replace
 
 from harness import identity_compare
+from harness.access_shown import ABSENT_NAME, ABSENT_NUMBER
 from harness.models import Finding, HttpExchange
 from . import public_backend_services as services
 from .base import ValidationResult
@@ -18,9 +21,10 @@ from .cross_identity_validator import CrossIdentityValidator
 class _InProject(CrossIdentityValidator):
     """cross_identity over one project's logins. Never registered."""
 
-    def __init__(self, check, address: str, identities: list[dict], ledger):
+    def __init__(self, check, address: str, identities: list[dict], ledger, absent: str):
         super().__init__(allowed_hosts=[], ownership=ledger, run_context=check.visitor.run)
         self._check, self._address, self._identities = check, address, identities
+        self._absent = absent      # the control's address, in the database's own way of asking
 
     def _object_ref(self, url: str) -> str:
         return super()._object_ref(self._address)      # a row is asked for by query, declared by path
@@ -35,8 +39,17 @@ class _InProject(CrossIdentityValidator):
         def judge(status: int, body: str) -> str:
             rows = services.read_rows(self._check.project, status, body)
             return services.note(rows.kind, rows.count, rows.names)
+        if ABSENT_NAME in url or ABSENT_NUMBER in url:
+            url = self._absent
         out = await self._check.visitor.ask(url, judge, ref=session_ref or "")
         return identity_compare.Probe(out.status or 0, out.body or "", artifact_id=out.artifact_id)
+
+
+def _nobodys(row_id: str) -> str:
+    """An id of the same form that no row has: another form would only draw a type error."""
+    if row_id.isdigit():
+        return ABSENT_NUMBER
+    return str(uuid.uuid4()) if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", row_id) else ABSENT_NAME
 
 
 async def read_as_others(check, name: str, known, tokens: dict[str, str]) -> tuple[ValidationResult, HttpExchange] | None:
@@ -53,7 +66,8 @@ async def read_as_others(check, name: str, known, tokens: dict[str, str]) -> tup
     ledger.record(replace(check.ledger.lookup(reference) or OwnershipFact(
         object_ref="", owner_principal_id=known.owner, provenance=f"observed in this run: {known.how}"),
         object_ref=reference))
-    leg = _InProject(check, address, identities, ledger)
+    leg = _InProject(check, address, identities, ledger,
+                     services.row_url(check.project, name, _nobodys(known.row_id), known.id_field))
     own = await leg._probe(url, {}, owner["session_ref"])
     if services.read_rows(check.project, own.status, own.body, known.row_id).kind != services.ROWS:
         return None
