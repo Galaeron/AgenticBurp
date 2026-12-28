@@ -51,18 +51,18 @@ def link_card(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return _hello(who)
 
 
-_COOKIE = Capture("/basket", headers=(("Cookie", f"basket={CAPTURED}"),))
+_COOKIE = Capture("/saved-state", headers=(("Cookie", f"state={CAPTURED}"),))
 
 
-def _basket(name: str, read: Callable[[str], int], looks: str) -> None:
+def _state(name: str, read: Callable[[str], int], looks: str) -> None:
     def handler(twin: Twin, req: Request, vulnerable: bool) -> Reply:
-        value = unquote(req.cookies.get("basket", ""))
+        value = unquote(req.cookies.get("state", ""))
         if vulnerable:
             read_object(value, _lookup)
             return Reply({"items": 0})
         status = read(value)
-        return Reply({"items": 0} if status == 200 else {"error": "no basket"}, status)
-    page(name, legs="deserialization_oob", proves="deserialization" if name == "basket" else "", group=_G,
+        return Reply({"items": 0} if status == 200 else {"error": "no state"}, status)
+    page(name, legs="deserialization_oob", proves="deserialization" if name == "saved-state" else "", group=_G,
          captures=Capture(f"/{name}", headers=_COOKIE.headers), looks=looks)(handler)
 
 
@@ -73,9 +73,9 @@ def _opens_names(value: str) -> int:
     return 200
 
 
-_basket("basket", lambda v: 200, "keeps a serialized object in a cookie and compares it with a stored one")
-_basket("basket-signed", lambda v: 200 if v == CAPTURED else 403, "checks the signature before it reads the object")
-_basket("basket-header", lambda v: 400 if decoded(v)[8:].startswith(b"java.util.HashMap") else 200,
+_state("saved-state", lambda v: 200, "keeps a serialized object in a cookie and compares it with a stored one")
+_state("saved-state-signed", lambda v: 200 if v == CAPTURED else 403, "checks the signature before it reads the object")
+_state("saved-state-header", lambda v: 400 if decoded(v)[8:].startswith(b"java.util.HashMap") else 200,
         "reads the class named in the object's header and refuses it")
-_basket("basket-any", lambda v: 200 if v == CAPTURED else 500, "answers 500 to any changed cookie")
-_basket("basket-names", _opens_names, "a filter in front looks up every name it finds in the value")
+_state("saved-state-any", lambda v: 200 if v == CAPTURED else 500, "answers 500 to any changed cookie")
+_state("saved-state-names", _opens_names, "a filter in front looks up every name it finds in the value")
