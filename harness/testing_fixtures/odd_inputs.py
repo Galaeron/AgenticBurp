@@ -374,7 +374,7 @@ def fails_on_types(a: Asked) -> Answer:
     return 200, {"items": [ORDERS["41"]]}
 
 
-# -- a batch that says what it withholds ---------------------------------------------------------------
+# -- a read of several ids that says what it withholds ---------------------------------------------------------------
 
 STUBS: list[dict[str, Any]] = [
     {"id": 42, "status": "unavailable"}, {"id": 42, "status": 404}, {"id": 42, "customer": "", "total": 0, "status": ""},
@@ -388,7 +388,7 @@ PAID: dict[str, dict[str, Any]] = {
 
 
 def batch(refused: dict[str, Any]) -> Page:
-    """One id is checked; an array, or the id repeated, is a batch that answers `refused` for 42."""
+    """One id is checked; an array, or the id repeated, reads several and answers `refused` for 42."""
     def page(a: Asked) -> Answer:
         wanted = a.json.get("orderId") if "orderId" in a.json else a.values("id")
         many = isinstance(wanted, list) and (len(wanted) > 1 or "orderId" in a.json)
