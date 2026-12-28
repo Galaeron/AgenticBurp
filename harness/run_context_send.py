@@ -244,6 +244,34 @@ async def _take_send(transport, call: SendCall, method: str, url: str, headers: 
                                                   "is spent") if ceiling else None)
 
 
+def _headers_to_send(transport, call: SendCall, method: str, url: str, headers: dict) -> tuple[dict, bool, bool]:
+    """(the headers an admitted hop goes out with, whether its address may see the session's
+    credentials, whether it goes out on the run's default client)."""
+    ctx, session = transport.ctx, call.session
+    # Credential-forwarding rule: attach the session's auth headers ONLY
+    #    when this hop is the session's own origin. Cross-origin -> no creds.
+    credential_destination = bool(
+        session and ScopePolicy.origin_of(url) in session.allowed_origins)
+    # Without a session only identity credentials are withheld (and those
+    # were refused above); a CSRF/idempotency header goes out as supplied.
+    # A session's hop off its own origin drops every credential header.
+    withheld = security.is_identity_credential_header if session is None else security.is_credential_header
+    send_headers = {k: v for k, v in headers.items()
+                    if credential_destination or not withheld(k)}
+    if session and credential_destination:
+        for k, v in session.headers.items():
+            send_headers.setdefault(k, v)
+    send_headers = transport_politeness.identify(ctx, url, traffic_marker.of(ctx).apply(
+        _drop_transport_controlled(send_headers, allow_framing=call.allow_framing_headers)))
+    anonymous = not (call.keeps and credential_destination)   # on the default client
+    send_headers = run_context_cookies.with_jar_cookies(call.jar, anonymous, method, url, send_headers)
+    if not anonymous and not run_context_cookies.private_jar(session):
+        send_headers = call.carry.apply(url, send_headers)   # this call's hops only
+    if call.host_name:
+        send_headers = {k: v for k, v in send_headers.items() if k.lower() != "host"} | {"Host": call.host_name}
+    return send_headers, credential_destination, anonymous
+
+
 async def admit_hop(transport, call: SendCall, method: str, url: str, headers: dict, body):
     """Every check one hop passes before it is sent; a SendHop, or the refusal."""
     ctx, capability, session = transport.ctx, call.capability, call.session
@@ -314,27 +342,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return refused
     # 3b. the run's clients pin the CONNECT target (AddressPins): one address
     #     per name per run; scope, gate and credentials keep keying on the name.
-    # 4. Credential-forwarding rule: attach the session's auth headers ONLY
-    #    when this hop is the session's own origin. Cross-origin -> no creds.
-    credential_destination = bool(
-        session and ScopePolicy.origin_of(url) in session.allowed_origins)
-    # Without a session only identity credentials are withheld (and those
-    # were refused above); a CSRF/idempotency header goes out as supplied.
-    # A session's hop off its own origin drops every credential header.
-    withheld = security.is_identity_credential_header if session is None else security.is_credential_header
-    send_headers = {k: v for k, v in headers.items()
-                    if credential_destination or not withheld(k)}
-    if session and credential_destination:
-        for k, v in session.headers.items():
-            send_headers.setdefault(k, v)
-    send_headers = transport_politeness.identify(ctx, url, traffic_marker.of(ctx).apply(
-        _drop_transport_controlled(send_headers, allow_framing=call.allow_framing_headers)))
-    anonymous = not (call.keeps and credential_destination)   # on the default client
-    send_headers = run_context_cookies.with_jar_cookies(call.jar, anonymous, method, url, send_headers)
-    if not anonymous and not run_context_cookies.private_jar(session):
-        send_headers = call.carry.apply(url, send_headers)   # this call's hops only
-    if call.host_name:
-        send_headers = {k: v for k, v in send_headers.items() if k.lower() != "host"} | {"Host": call.host_name}
+    # 4. what the request carries.
+    send_headers, credential_destination, anonymous = _headers_to_send(transport, call, method, url, headers)
     # The credentials this send carries. A send that raced a refresh (another
     # coroutine replaced them while it was in flight) answers for the old
     # login, so its status says nothing about the session as it now is.
