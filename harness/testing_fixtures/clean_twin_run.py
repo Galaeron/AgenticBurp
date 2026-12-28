@@ -33,6 +33,7 @@ _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 # Enough writes for every leg that restores what it changed.
 _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_trust api_security_validator ssti xxe "
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
+           "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper").split()
 
 
@@ -115,6 +116,8 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         # Only the pages that take their time: elsewhere it would add requests to every input.
         validators["timing_proof"]["enabled"] = any(p.group == "timing" for p in known)
         validators["jwt_forge"]["key_sources"] = validators["saml_signature"]["wrapping"] = True
+        validators["query_injection"].update(enabled=True, more_languages=True)
+        validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)

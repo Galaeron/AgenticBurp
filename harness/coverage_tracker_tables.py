@@ -313,6 +313,9 @@ _LEG_CONFIRMATIONS = {
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",
+    # AV-TYPE-01, WSTG-INJT-04: reads; a POST search and an owned login need allow_mutating_replay
+    # and an entry in mutating_ceiling_by_check.
+    "type_confusion", "repeated_parameters",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

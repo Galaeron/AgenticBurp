@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 
+from harness.coverage_model_catalog_inputs import INPUT_ROWS
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
@@ -18,8 +19,7 @@ from harness.coverage_model_checks import (
     _is_authed_read, _is_denied_get, _is_file_upload_write, _is_get, _is_graphql, _is_graphql_endpoint,
     _is_object_scoped, _is_object_update, _is_page_read, _is_registration, _is_saml_acs,
     _is_websocket_endpoint,
-    _issues_session_cookie,
-)
+    _issues_session_cookie)
 
 
 # ---------------------------------------------------------------------------
@@ -1195,6 +1195,6 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
 })
 CHECK_CATALOG = tuple(
     dataclasses.replace(c, caller_independent=True) if c.id in _CALLER_INDEPENDENT_CHECKS else c
-    for c in CHECK_CATALOG)
+    for c in CHECK_CATALOG + INPUT_ROWS)
 
 CHECKS_BY_ID: dict[str, Check] = {c.id: c for c in CHECK_CATALOG}

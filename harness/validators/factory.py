@@ -191,7 +191,8 @@ SPECS: dict[str, _Spec] = {
     "query_injection": (".query_injection_validator:QueryInjectionValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
         "max_sends_per_input": int(setting(s, "max_sends_per_input", 24)),
-        "max_inputs": int(setting(s, "max_inputs", 3))}),
+        "max_inputs": int(setting(s, "max_inputs", 3)),
+        "more_languages": setting(s, "more_languages", False) is True}),
     # In-band SQL / LDAP / XPath differentials over the run transport (no sqlmap).
     "inband_injection": (".inband_injection_validator:InbandInjectionValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
@@ -266,6 +267,12 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # A JSON value of another type, and a name sent twice: reads, a captured POST search, and (types)
+    # the login of an identity the run owns. Both default off.
+    "type_confusion": (".type_confusion_validator:TypeConfusionValidator",
+                       lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    "repeated_parameters": (".repeated_parameters_validator:RepeatedParametersValidator",
+                            lambda s, f: {"allowed_hosts": f.allowed_hosts}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -306,7 +313,8 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary", "public_backends", "browser_messages"})
+    "prompt_canary", "public_backends", "browser_messages",
+    "type_confusion", "repeated_parameters"})
 
 
 def validator_class(name: str):

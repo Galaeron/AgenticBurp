@@ -72,7 +72,7 @@ class FactoryTest(unittest.TestCase):
         opt_in = {"cross_identity", "authz_reads", "graphql_authz", "query_injection",
                   "identity_drift", "uniqueness_race", "one_time_credential", "workflow_misuse",
                   "optimistic_lock", "jndi_injection", "prompt_canary", "public_backends",
-                  "browser_messages"}
+                  "browser_messages", "type_confusion", "repeated_parameters"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])
         self.assertEqual(reg.validators["ssrf"].timeout, 2.5)
         self.assertIs(reg.validators["ssrf"]._collab, reg.collaborator)

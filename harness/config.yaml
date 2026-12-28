@@ -1234,7 +1234,10 @@ validators:
   # no-match value, then a balanced always-true / always-false pair per family and
   # quote style, judged on the identities of the records returned; a syntax-inert
   # twin is the held control. GET/HEAD query inputs; a POST search body needs
-  # allow_mutating_replay. Runs only under active_enabled. See docs/CONTROL_OUTCOME_INVENTORY.md.
+  # allow_mutating_replay and at least 15 in mutating_ceiling_by_check.query_injection.
+  # Before a confirmation both sides are sent 8 times more each, in a secret random order (on a
+  # POST what the ceiling leaves, at least 4). Runs only under active_enabled. See
+  # docs/CONTROL_OUTCOME_INVENTORY.md.
   query_injection:
     # OFF by default (2026-11-30, qli batch): an input with no JSON collection baseline
     # costs 1 send, a mapped input up to 15 on the generic row (more with LDAP/XPath
@@ -1245,6 +1248,10 @@ validators:
     max_sends_per_input: 24
     # Scalar inputs tried per request (a named or per-parameter case always comes first).
     max_inputs: 3
+    # Also JMESPath, DynamoDB's PartiQL, and the objects Elasticsearch and a DynamoDB scan
+    # filter take where a JSON field holds a string; 20 inputs a run. A POST search needs the
+    # POST settings above. OFF by default.
+    more_languages: false
   # Read-only authorization checks (authz-reads-20261201), judged by who owns what comes
   # back: identity from a request header (X-User-Id ...; CWE-290, AV-ATHN-HDR-01), hidden
   # owner filters on collection reads (?userId= ...; CWE-639), duplicated / retyped ids
@@ -1586,6 +1593,21 @@ validators:
     max_pages: 20
     page_timeout: 15.0
     wait_ms: 1200
+  # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
+  # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
+  # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or
+  # a check passed without the right value. A POST search the capture shows, and the declared login
+  # of an identity the run owns (password field only), also need allow_mutating_replay and
+  # mutating_ceiling_by_check.type_confusion: 20 (12 at least for a search, 16 for a login).
+  # At most 24 requests an input before the closing repeats, 20 inputs a run. Off by default.
+  type_confusion:
+    enabled: false
+  # One name sent twice (WSTG-INJT-04, CWE-235): which value the application uses, and whether a
+  # value the caller is refused gets through beside an allowed one. Reads; a POST search the capture
+  # shows also needs allow_mutating_replay and mutating_ceiling_by_check.repeated_parameters: 20 (14
+  # at least). The same limits. Off by default.
+  repeated_parameters:
+    enabled: false
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

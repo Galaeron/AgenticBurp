@@ -130,6 +130,9 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
+    # type_confusion_validator, repeated_parameters_validator.
+    "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
+    "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),
     # race-unique-otc-20261201: a used one-time code accepted again is a replay of a
     # captured authenticator (CWE-294); a refresh token the server rotated (so meant to be
     # dead) still minting access is an expiration failure (CWE-613), not a replay of

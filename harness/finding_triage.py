@@ -213,6 +213,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "workflow_circumvention", "workflow circumvention",
     # public_backend_validator: a hosted database or file store read as a visitor
     "public_backend_exposure", "public backend exposure",
+    "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
+    "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
@@ -321,6 +323,8 @@ PROVISIONAL_MARKERS = frozenset({
     "header_identity_trust", "header identity trust",
     "workflow_circumvention", "workflow circumvention",
     "public_backend_exposure", "public backend exposure",
+    "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
+    "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",
     "lost_update", "lost update", "optimistic_lock_bypass",

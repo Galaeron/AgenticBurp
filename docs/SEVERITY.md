@@ -145,6 +145,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | saml_signature_bypass | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | session_after_password_change | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
@@ -156,6 +157,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | ssti | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
+| type_confusion | L | L | N | U | H/L/N | L/N/N | 7.1 high |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |

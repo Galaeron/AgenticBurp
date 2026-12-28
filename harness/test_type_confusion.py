@@ -1,0 +1,220 @@
+"""A JSON value of the wrong type (validators.type_confusion, CWE-1287), on pages of odd_inputs.py."""
+import json
+import unittest
+
+from harness.testing_fixtures import odd_inputs as pages
+from harness.testing_fixtures.odd_input_runs import capture, raw, run
+from harness.testing_fixtures.odd_inputs import App
+from harness.validators.random_order import READ_REPEATS
+from harness.validators.type_confusion_validator import TypeConfusionValidator
+
+CLS = "type_confusion"
+NOWHERE = "http://127.0.0.1:9"
+FLAWS = {
+    "an array passes the owner check": (pages.order_by_json, {"orderId": "41"}, "an array holding it"),
+    "text passes a check of numbers": (pages.order_by_number, {"orderId": 41}, "a string"),
+    "true passes an access code": (pages.report_by_code(True), {"accessCode": "K-7731"}, "true"),
+    "a type drops the owner": (pages.list_of_mine(True), {"scope": "mine"}, "an array holding it"),
+}
+SAFE = {
+    "one is turned into the other first": (pages.order_checked_after, {"orderId": "41"}),
+    "the same with a number": (pages.order_checked_after, {"orderId": 41}),
+    "a strict access code": (pages.report_by_code(False), {"accessCode": "K-7731"}),
+    "only the caller's own": (pages.list_of_mine(False), {"scope": "mine"}),
+    "finds more for 0 and true as text too": (pages.fuzzy_orders, {"scope": "mine"}),
+    "an unknown scope shows everybody's": (pages.public_orders, {"scope": "mine"}),
+    "a type error": (pages.fails_on_types, {"scope": "mine"}),
+}
+
+
+def leg():
+    return TypeConfusionValidator(allowed_hosts=["127.0.0.1"])
+
+
+def ask(page, body, *, method="GET", **kw):
+    return run(leg, capture(NOWHERE, page, "/api/orders/search", method=method, body=body), CLS, page=page, **kw)
+
+
+class ReadTests(unittest.TestCase):
+    def test_each_flaw_is_confirmed_on_a_read_and_on_a_post_search(self):
+        for name, (page, body, form) in FLAWS.items():
+            for method in ("GET", "POST"):
+                with self.subTest(name, method=method), App(page) as app:
+                    result, _ = run(leg, capture(app.base, page, "/api/orders/search", method=method, body=body), CLS)
+                    self.assertEqual(result.status, "confirmed", result.summary)
+                    self.assertIn(form, result.summary)
+                    self.assertIn("CWE-1287", result.summary)
+                    self.assertTrue(result.baseline_artifact_id and result.attack_artifact_id and result.control_artifact_ids)
+                    self.assertLessEqual(len(app.sent), 20 if method == "POST" else 24 + 2 * READ_REPEATS)
+
+    def test_the_look_alikes_stay_unconfirmed(self):
+        for name, (page, body) in SAFE.items():
+            for method in ("GET", "POST"):
+                with self.subTest(name, method=method), App(page) as app:
+                    result, _ = run(leg, capture(app.base, page, "/api/orders/search", method=method, body=body), CLS)
+                    self.assertFalse(result.confirmed, result.summary)
+                    self.assertLessEqual(len(app.sent), 24)
+
+    def test_a_server_error_is_a_lead(self):
+        result, _ = ask(pages.fails_on_types, {"scope": "mine"})
+        self.assertIn("Lead, not confirmed", result.summary)
+        self.assertIn("TypeError", result.summary)
+
+    def test_without_a_known_owner_a_record_of_somebody_else_is_nobody_s(self):
+        for name in ("an array passes the owner check", "a type drops the owner"):
+            page, body, _form = FLAWS[name]
+            self.assertFalse(ask(page, body, owners={})[0].confirmed, name)
+
+    def test_what_another_identity_was_served_counts_without_a_declared_owner(self):
+        theirs = capture(NOWHERE, pages.order_by_json, "/api/orders/search", body={"orderId": "42"}, user="bob")
+        self.assertEqual(theirs.response_status, 200)
+        result, _ = ask(pages.order_by_json, {"orderId": "41"}, owners={}, captured=[theirs])
+        self.assertTrue(result.confirmed, result.summary)
+        self.assertIn("bob was served", result.summary)
+
+    def test_a_type_the_application_sends_itself_is_not_odd(self):
+        many = capture(NOWHERE, pages.order_by_json, "/api/orders/search", body={"orderId": ["41"]})
+        self.assertFalse(ask(pages.order_by_json, {"orderId": "41"}, captured=[many])[0].confirmed)
+
+    def test_a_secret_is_touched_only_for_an_identity_of_the_run_and_never_shown(self):
+        def page(a):
+            pin = a.json.get("pin")
+            return (200, {"id": 41, "total": 12, "town": "Leeds"}) if pin == "7731-x" or pin is True else (
+                403, {"error": "wrong pin"})
+        result, sent = ask(page, {"pin": "7731-x"}, identities=False)
+        self.assertEqual((result.confirmed, sent), (False, 0))
+        self.assertIn("does not own", result.summary)
+        result, _ = ask(page, {"pin": "7731-x"})
+        self.assertTrue(result.confirmed, result.summary)
+        self.assertNotIn("7731-x", result.summary + result.evidence + result.raw_output)
+
+    def test_a_field_that_names_an_account_takes_only_the_id_of_another_run_identity(self):
+        asked = []
+
+        def page(a):
+            asked.append(a.json.get("userId"))
+            return 200, {"id": 1, "name": "ann", "town": "Leeds"}
+        ask(page, {"userId": 1}, owners={"/api/users/2": "carol", "/api/users/3": "bob"})
+        self.assertEqual({str(v) for v in asked}, {"1", "3"})
+
+    def test_a_field_that_may_be_left_out_is_no_check(self):
+        def page(a):
+            code = a.json.get("accessCode")
+            return (403, {"error": "wrong access code"}) if isinstance(code, str) and code != "K-7731" else (
+                200, {"report": "Q3", "revenue": 1200, "region": "north"})
+        self.assertFalse(ask(page, {"accessCode": "K-7731"})[0].confirmed)
+
+    def test_a_code_nobody_finds_is_no_refusal(self):
+        def page(a):
+            code = a.json.get("coupon")
+            return (200, {"coupon": "SPRING", "percent": 10}) if code in ("SPRING", True) else (404, {"error": "no such coupon"})
+        self.assertFalse(ask(page, {"coupon": "SPRING"})[0].confirmed)
+
+
+class GateTests(unittest.TestCase):
+    PAGE, BODY = pages.order_by_json, {"orderId": "41"}
+
+    def test_what_holds_a_request_back_is_said(self):
+        for changed, method, code in (({"gate": {"active_enabled": False, "allow_mutating_replay": False}}, "GET", "active_disabled"),
+                                      ({"gate": {"allow_mutating_replay": False}}, "POST", "mutating_replay_off"),
+                                      ({"ceiling": 0}, "POST", "ceiling_missing"), ({"ceiling": 11}, "POST", "ceiling_too_low")):
+            with self.subTest(code):
+                result, sent = ask(GateTests.PAGE, self.BODY, method=method, **changed)
+                self.assertEqual((result.status, sent), ("skipped", 0))
+                self.assertEqual(result.guardrail["code"], code)
+
+    def test_a_write_is_never_asked(self):
+        for method in ("PUT", "PATCH", "DELETE"):
+            exchange = capture(NOWHERE, GateTests.PAGE, "/api/orders/search", body=self.BODY).model_copy(update={"method": method})
+            result, sent = run(leg, exchange, CLS, page=GateTests.PAGE)
+            self.assertEqual((result.status, sent), ("skipped", 0))
+
+
+LOGIN = {"path": "/api/login", "body": {"email": "alice", "password": "right-one-1"}, "token_pointer": "/token"}
+
+
+def login_page(passes=lambda password: False, fails_with=401, log=None, lock_after=0):
+    """A login; `passes` says which wrong passwords get in."""
+    failed = []
+
+    def page(a):
+        password = a.json.get("password")
+        if log is not None:
+            log.append(password)
+        if lock_after and len(failed) >= lock_after:
+            return 401, {"error": "locked"}
+        if password == "right-one-1" or passes(password):
+            return 200, {"token": f"t-{len(log or []):040d}", "user": "alice"}
+        failed.append(1)
+        return fails_with, {"error": "wrong password"}
+    return page
+
+
+class LoginTests(unittest.TestCase):
+    def login(self, page, **kw):
+        exchange = capture(NOWHERE, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+        return run(leg, exchange, CLS, page=page, login=kw.pop("login", LOGIN), **kw)
+
+    def test_each_odd_password_that_logs_in_is_confirmed(self):
+        for name, passes in (("array", lambda p: isinstance(p, list)), ("object", lambda p: isinstance(p, dict)),
+                             ("true", lambda p: p is True), ("0", lambda p: p == 0 and p is not False)):
+            with self.subTest(name):
+                log = []
+                result, sent = self.login(login_page(passes, log=log))
+                self.assertTrue(result.confirmed, result.summary)
+                self.assertLessEqual(sent, 20)
+                self.assertEqual(log[-1], "right-one-1")     # the account is shown to work afterwards
+                self.assertNotIn("right-one-1", result.summary + result.evidence + result.raw_output)
+
+    def test_over_a_socket_within_the_ceiling(self):
+        page = login_page(lambda p: p is True)
+        with App(page) as app:
+            exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+            result, _ = run(leg, exchange, CLS, login=LOGIN)
+            self.assertTrue(result.confirmed, result.summary)
+            self.assertLessEqual(len(app.sent), 20)
+
+    def test_a_login_that_checks_the_type_is_not_confirmed(self):
+        result, sent = self.login(login_page())
+        self.assertFalse(result.confirmed)
+        self.assertEqual(sent, 8)
+
+    def test_an_account_left_locked_is_named(self):
+        result, _ = self.login(login_page(lock_after=4))
+        self.assertFalse(result.confirmed)
+        self.assertIn("LEFT CHANGED", result.raw_output)
+
+    def test_another_answer_than_the_right_login_s_is_no_login(self):
+        def page(a):
+            password = a.json.get("password")
+            if password == "right-one-1":
+                return 200, {"token": "t" * 40, "user": "alice"}
+            if password is True:
+                return 200, {"token": "g" * 40, "user": "guest"}
+            return 401, {"error": "wrong"}
+        self.assertFalse(self.login(page)[0].confirmed)
+
+    def test_a_login_the_run_does_not_own_gets_nothing(self):
+        result, sent = self.login(login_page(lambda p: p is True), login=None)
+        self.assertEqual((result.status, sent), ("skipped", 0))
+
+    def test_a_login_needs_writes_and_sixteen_requests(self):
+        page = login_page(lambda p: p is True)
+        for changed in ({"gate": {"allow_mutating_replay": False}}, {"ceiling": 0}, {"ceiling": 15}):
+            result, sent = self.login(page, **changed)
+            self.assertEqual((result.status, sent), ("skipped", 0), changed)
+        with App(page) as app:
+            exchange = capture(app.base, page, "/api/login", method="POST", body=LOGIN["body"], user="")
+            self.assertTrue(run(leg, exchange, CLS, login=LOGIN, ceiling=16)[0].confirmed)
+
+
+class ShapeTests(unittest.TestCase):
+    def test_raw_output_names_the_field_and_its_requests(self):
+        result, sent = ask(pages.order_checked_after, {"orderId": "41"})
+        (one,) = raw(result)["inputs"]
+        self.assertEqual((one["location"], one["parameter"], one["requests"]), ("body", "orderId", sent))
+        json.dumps(one)
+
+
+if __name__ == "__main__":
+    unittest.main()

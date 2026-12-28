@@ -179,7 +179,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
                         "missing_headers", "error_handling"),
     "crypto": ("crypto",),
     "api_security": ("mass_assignment", "excessive data exposure", "unbounded resource consumption",
-                     "verb_tamper"),
+                     "verb_tamper", "type_confusion", "repeated_parameter"),
     "graphql": ("graphql", "graphql_idor"),
     "business_logic": ("business_logic", "price_manipulation", "captcha_bypass", "challenge_echo",
                        "business_rule_tamper"),

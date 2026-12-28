@@ -70,6 +70,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # public-backends (P12): a hosted database or file store the page reads itself hands a
     # test identity's private data to a visitor (CWE-862): public_backend_validator.
     "public_backend_exposure",
+    # A server that trusts the type of a JSON value (CWE-1287, AV-TYPE-01), and two layers that
+    # read different values of a name sent twice (CWE-235, WSTG-INJT-04).
+    "type_confusion", "repeated_parameter",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -306,6 +309,11 @@ _SYNONYMS: dict[str, str] = {
     "filter expression injection": "query_language_injection",
     "public_backend_exposure": "public_backend_exposure",
     "public backend exposure": "public_backend_exposure",
+    "type_confusion": "type_confusion", "type confusion": "type_confusion",
+    "json type confusion": "type_confusion", "type juggling": "type_confusion",
+    "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
+    "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",
+    "http parameter pollution": "repeated_parameter",
     "missing row level security": "public_backend_exposure", "public storage bucket": "public_backend_exposure",
     "workflow_circumvention": "workflow_circumvention",
     "workflow circumvention": "workflow_circumvention",

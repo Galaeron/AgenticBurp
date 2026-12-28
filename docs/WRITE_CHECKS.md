@@ -563,3 +563,16 @@ to the same service again. Each post opens a session of its own; only what that 
   page does not show that, the result says `LEFT CHANGED`.
 
 Tests: `harness/test_saml_signature_leg.py`, `harness/test_saml_wrapping.py`.
+
+## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, off by default)
+
+Both read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
+`mutating_ceiling_by_check`:
+
+- a POST search, only when its capture shows one (`probe_inputs.not_a_search`): `type_confusion` needs 12,
+  `repeated_parameters` 14, `query_injection` 15. The closing repeats count, so 20 (the hard limit) gives the full proof;
+- the declared login of an identity the run owns (`role.login`, JSON): `type_confusion` needs 16 and uses at most 20. Only
+  the password field changes. A right login goes out between the wrong ones and again at the end; when that
+  last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
+
+Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.

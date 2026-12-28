@@ -16,7 +16,7 @@ Optional: login= (alice's declared login), owners= (path -> account), restore= (
 from __future__ import annotations
 
 from . import (clean_twin_access, clean_twin_exposure, clean_twin_flows, clean_twin_injection,  # noqa: F401
-               clean_twin_login, clean_twin_messages, clean_twin_noisy, clean_twin_timing)
+               clean_twin_inputs, clean_twin_login, clean_twin_messages, clean_twin_noisy, clean_twin_timing)
 from .clean_twin_core import HOST, PAGES, TOKENS, USERS, Capture, Page, Reply, Request, Twin, page
 
 __all__ = ["DRIVE_ONLY", "HOST", "NO_PAGE", "PAGES", "TOKENS", "USERS", "Capture", "Page", "Reply",
@@ -34,7 +34,7 @@ NO_PAGE: dict[str, str] = {
     "deserialization": "names a serialised format in the capture and never confirms",
     "reset_token": "never confirms: a pattern in few samples is an observation",
     "well_known": "reports a published contact file as an observation, never as a flaw",
-    "authz_reads": _OFF, "graphql_authz": _OFF, "jndi_injection": _OFF, "query_injection": _OFF,
+    "authz_reads": _OFF, "graphql_authz": _OFF, "jndi_injection": _OFF,
     "identity_drift": _OFF, "uniqueness_race": _OFF, "one_time_credential": _OFF,
     "workflow_misuse": _OFF, "optimistic_lock": _OFF,
     "public_backends": "asks other hosts than the application's, once a run, and " + _OFF
