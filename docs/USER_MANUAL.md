@@ -337,8 +337,9 @@ asked for (0, half, all of `max_delay_seconds`), and one that does not fit ends 
   a proven input at the shipped 4 seconds, and one short request per statement for a safe one;
 - while an input is tested, no other request of the harness goes to that host. sqlmap and the
   browser send on their own and are not held back: run them apart from it;
-- the first 5xx, 429 or lost connection ends the input, so a target that answers a SQL error with
-  a 500 is "not tested", never "clean". So is a slow or uneven page.
+- the first 5xx, 429 or lost connection ends the input. Only a quick 500 to the first request of a
+  statement, as a page gives for a database error, moves on to the next one, three times at most.
+  An input that met one and was not proven is "not tested", never "clean". So is a slow or uneven page.
 
 A POST also needs `validators.allow_mutating_replay` and room for 19 requests in the check's
 `mutating_ceiling_by_check`; PUT, PATCH, DELETE and sign-ins are never tested this way. SQL Server,

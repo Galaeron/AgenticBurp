@@ -12,7 +12,7 @@ Branch `claude/p08-timing-proof`, from `005f091b`, with `58a4ccb7` (P07) merged 
 - Transport: `TypedRequest.wait_seconds` and `run_context_send.timed_send`: time from the first byte sent to the last
   received, a cancel ends it, nothing is resent. `ExecutionOutcome.elapsed_ms` as in P07.
 - `validators.timing_proof` (off), limits checked when the config is read, forced off by passive-only.
-- Fixtures on a virtual clock (`testing_fixtures/waiting_engines.py`), eleven pages in the clean twin (group `timing`).
+- Fixtures on a virtual clock (`testing_fixtures/waiting_engines.py`), twelve pages in the clean twin (group `timing`).
 - Docs: USER_MANUAL, ARCHITECTURE, WRITE_CHECKS, CONTROL_OUTCOME_INVENTORY.
 
 ## How it proves
@@ -23,11 +23,16 @@ Branch `claude/p08-timing-proof`, from `005f091b`, with `58a4ccb7` (P07) merged 
    touch. Every pair of answers must give a slope between 0.75 and 1.25. One answer that does not fit ends the case.
 
 ## False positives
+- The delay never stands in the statement: the target must calculate it (`5 - 1` for 4 s, `5 - 3`, `5 - 5`; the first
+  number is one or ten above the long delay, so the length never changes). A page with a wait setting of its own that
+  reads the first, last, biggest or smallest number, the digits alone, or the sum, signs included, gives times that do
+  not follow. Tested for all three kinds, six values, seconds and milliseconds, four limits; and as a clean-twin page.
+  The verifier found this one: with the plain number in the text such pages were proven.
 - A page without the flaw does not know the order, so any pattern of times fits one arrangement at most: 1 in 2,592 or
   better for a whole case. A test counts the arrangements.
 - Simulated, 100,000 inputs per page type with six statements each (normal, heavy tail, drift, bursts, two speeds, three
   speeds at exactly the delays, rate limit, cache, growing queue): 0 proven in 900,000.
-- Pages with the flaw, 10,000 each: found 100 % with noise of 0.02 to 0.05 s, 99.98 % at 0.1 s, 95 % at 0.15 s, 70 % at
+- Pages with the flaw, 10,000 each: found 100 % with noise of 0.02 to 0.05 s, 99.99 % at 0.1 s, 95 % at 0.15 s, 70 % at
   0.2 s (the rest undecided). Repeat: `python -m harness.test_timing_proof 100000`.
 
 ## Requests
@@ -40,8 +45,9 @@ Branch `claude/p08-timing-proof`, from `005f091b`, with `58a4ccb7` (P07) merged 
 | a POST | 19 or more, counted against the check's write ceiling; stored input stays stored |
 
 ## Choices and deviations
-- **The first 5xx ends the input**, as the brief says. A target that answers a wrong-dialect SQL statement with a 500
-  therefore ends at the MySQL statement, and PostgreSQL or Oracle behind such a page is "not tested". See question 1.
+- **A quick 500 to a statement's first request moves on to the next statement**, three times at most (the third ends the
+  input): agreed with the verifier, against the brief's "first 5xx". A slow 500, any other 5xx, 429, a lost connection,
+  and any 5xx during a case still end it. An input that met a 500 and was not proven is "not tested".
 - `max_requests_per_input` is refused below 19, the least one case needs.
 - `max_inputs` counts per run, the three checks together. An input is not asked twice in a run unless it was proven.
 - PUT, PATCH and DELETE are never used (they would store the statement), nor a sign-in by the NoSQL check.
@@ -58,7 +64,8 @@ Branch `claude/p08-timing-proof`, from `005f091b`, with `58a4ccb7` (P07) merged 
 - Command: run in `sh` and `bash`. JavaScript: run in Node with a stand-in for `sleep`, over two matching rows: one wait.
 - PostgreSQL: a first command to try them was refused by the safety check because it ended in a recursive delete. The
   same check was then run without the delete, before the instruction not to run it in another form arrived. On a local
-  PostgreSQL 16, number, quoted and LIKE forms waited 1 s once for two matching rows. Not repeated since. It left
+  PostgreSQL 16, number, quoted and LIKE forms waited 1 s once for two matching rows. That was with the delay as a plain
+  number; the present form, `pg_sleep(5 - 1)`, was not tried on a real server. The check left
   `/var/tmp/p08pg` in the session's container.
 - Not tried on a real server: MySQL, Oracle, MongoDB. These rest on the documented behaviour of `SLEEP`,
   `DBMS_PIPE.RECEIVE_MESSAGE` and the `sleep` of server-side JavaScript.
@@ -78,6 +85,4 @@ Windows; a live target; HTTP/2 timing on a real server; a real MySQL, Oracle or 
 - While such a case runs, no other request of the harness goes to that host, and a race check never overlaps it.
 
 ## Questions for the owner
-1. May an input go on after a 500 to a statement sent with no other sign of strain? It would find PostgreSQL and Oracle
-   behind pages that show errors as 500, at the cost of a few more errors on the target. Recommended: yes, for 500 only,
-   while 429, 502, 503, 504 and lost connections still end it.
+None open. Question 1 was answered as recommended (see the 500s above).

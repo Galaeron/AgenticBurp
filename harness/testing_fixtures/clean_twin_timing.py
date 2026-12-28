@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import sqlite3
+import re
 from collections.abc import Callable
 
 from .clean_twin_core import Capture, Reply, Request, Twin, page
@@ -37,13 +38,13 @@ for _name, _leg, _proves, _wait in (
 
 
 def _safe(name: str, seconds: Callable[[int, str], float], looks: str,
-          answer: Callable[[int, str], Reply] = lambda n, v: Reply(_SAVED)) -> None:
+          answer: Callable[[int, str], Reply] = lambda n, v: Reply(_SAVED), value: str = "5") -> None:
     """A page without the flaw that takes `seconds(number of the request, value)`."""
     def handler(twin: Twin, req: Request, vulnerable: bool) -> Reply:
         number, value = next(twin.of(name, itertools.count)), req.query.get("q", "")
         waited(seconds(number, value))
         return answer(number, value)
-    page(name, legs=_LEGS, proves="", group=_G, captures=Capture(f"/{name}?q=5"), looks=looks)(handler)
+    page(name, legs=_LEGS, proves="", group=_G, captures=Capture(f"/{name}?q={value}"), looks=looks)(handler)
 
 
 # A fixed uneven pattern: a random one would make a failure hard to repeat.
@@ -57,6 +58,9 @@ _safe("time-quote", lambda n, v: 4.05 if "'" in v or "(" in v else 0.05, "a fixe
 _safe("time-filter", lambda n, v: 4.05 if "sleep" in v.lower() else 0.05, "a filter that refuses the word, slowly",
       lambda n, v: Reply("<p>Blocked.</p>", 403) if "sleep" in v.lower() else Reply(_SAVED))
 _safe("time-cache", lambda n, v: 0.05 if n % 2 else 4.05, "every second answer comes from a cache")
+# The operator's own setting: `q` is how long to wait for news. No statement is run.
+_safe("time-setting", lambda n, v: 0.05 + min(30, int((re.findall(r"\d+", v) or ["0"])[-1])),
+      "waits as long as the last number in its input says", value="news")
 # Only requests that ask for a wait: a page that refused everything would make every other
 # check of the run wait out the harness's own back-off, in real seconds.
 _safe("time-limit", lambda n, v: 0.05, "answers such requests with 429 once it has served ten",

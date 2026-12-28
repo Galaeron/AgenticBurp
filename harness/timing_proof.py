@@ -47,6 +47,10 @@ REFUSED = frozenset({401, 403, 406, 407, 418, 451})
 # An answer that is only a different page (an error or a timeout notice) differs by more.
 SIZE_SHARE, SIZE_BYTES = 0.10, 64
 
+# Quick 500s to a statement's first request after which an input goes on with the next one: a
+# database that does not know the statement, on a page that shows its errors as 500.
+ERRORS = 3
+
 _rng = secrets.SystemRandom()
 
 
@@ -240,13 +244,18 @@ def examine(statements: int, short: float, long: float, budget: int) -> Generato
     normal = median(s.seconds for s in before)
 
     odd: Judgement | None = None
+    errors = 0
     for statement in range(statements):
         if budget - len(sent) < least_requests() - BEFORE:
             odd = odd or _undecided("the request limit was reached before every statement was tried")
             break
         sent.append((yield Ask(statement, long)))
         if (stop := _stopped(sent[-1])) is not None:
-            return done(stop, statement)
+            errors += 1
+            if sent[-1].status != 500 or sent[-1].seconds > normal + BAND * short or errors >= ERRORS:
+                return done(stop, statement)
+            odd = odd or _undecided("the target answered 500 to a statement")
+            continue
         against = _contradiction(sent[-1], normal, short)
         if against is not None:
             if against.verdict == UNDECIDED:

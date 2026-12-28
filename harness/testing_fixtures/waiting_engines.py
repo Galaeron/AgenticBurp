@@ -50,9 +50,9 @@ def waited(seconds: float) -> None:
 
 # The waits of each server as SQLite can evaluate them; its own syntax check does the rest.
 _SQL = {
-    "mysql": ((r"\(SELECT\(SLEEP\((\d+)\)\)\)(\w+)", r"(SELECT 1) \2 WHERE waits(\1) = 0"),),
-    "postgres": ((r"FROM pg_sleep\((\d+)\) (\w+)", r"FROM (SELECT 1) \2 WHERE waits(\1) = 0"),),
-    "oracle": ((r"DBMS_PIPE\.RECEIVE_MESSAGE\('\w+',(\d+)\) FROM dual", r"1 + waits(\1)"),),
+    "mysql": ((r"\(SELECT\(SLEEP\((\d+ - \d+)\)\)\)(\w+)", r"(SELECT 1) \2 WHERE waits(\1) = 0"),),
+    "postgres": ((r"FROM pg_sleep\((\d+ - \d+)\) (\w+)", r"FROM (SELECT 1) \2 WHERE waits(\1) = 0"),),
+    "oracle": ((r"DBMS_PIPE\.RECEIVE_MESSAGE\('\w+',(\d+ - \d+)\) FROM dual", r"1 + waits(\1)"),),
 }
 
 
@@ -79,7 +79,7 @@ def sql_wait(query: str, engine: str = "mysql") -> float:
 
 _FIELD = r"""this\.\w+ == (?:\d+|'[^']*'|"[^"]*")"""
 _CALL = (r"\(function\(\)\{if\(typeof (?P<n>\w+)=='undefined'\)\{(?P=n)=1;"
-         r"sleep\(\((?P<a>\d)\+(?P<b>\d)\)\*1000\)\}return true\}\)\(\)")
+         r"sleep\(\((?P<a>\d+) - (?P<b>\d+)\)\*1000\)\}return true\}\)\(\)")
 _REST = r"""(?: && (?P<q>['"])(?P<w>\w+)(?P=q)==(?P=q)(?P=w)(?P=q))?"""
 
 
@@ -91,7 +91,7 @@ def script_wait(expression: str) -> float:
     found = re.fullmatch(_FIELD + " && " + _CALL + _REST, expression)
     if not found:
         raise ValueError("SyntaxError")
-    return float(int(found["a"]) + int(found["b"]))
+    return float(int(found["a"]) - int(found["b"]))
 
 
 def shell_wait(command: str) -> float:
@@ -100,6 +100,7 @@ def shell_wait(command: str) -> float:
     if command.count("'") % 2:
         raise ValueError("unterminated quoted string")
     bare = re.sub(r"'[^']*'", "''", command)
+    bare = re.sub(r"\$\(\((\d+) - (\d+)\)\)", lambda m: str(int(m[1]) - int(m[2])), bare)
     if re.search(r"(?<!\$)\(", bare):
         raise ValueError("syntax error near unexpected token `('")
     return sum(float(n) for n in re.findall(r"(?:[;|]|\$\()\s*sleep (\d+)\s*(?=[;)|]|$)", bare))

@@ -14,7 +14,8 @@ JavaScript one marks a random name so that a query evaluates it once.
 What a delay costs the target: one worker or database connection for that long. So:
 one input at a time, one request in flight to the origin while its case runs
 (harness/origin_quiet.py), at most `max_inputs` inputs in a run, and the first 5xx, 429,
-refusal or lost connection ends the input.
+refusal or lost connection ends the input. The one exception: a quick 500 to the first request of
+a statement (a database error the page shows as one) moves on to the next, three times at most.
 
 Not covered: Microsoft SQL Server (its WAITFOR is a statement of its own), SQLite (it has no
 wait, only heavy work), Windows command shells, PUT, PATCH and DELETE.
@@ -47,18 +48,24 @@ _READS = ("GET", "HEAD")
 
 @dataclass(frozen=True)
 class Statement:
-    """`template` with {v} the captured value, {d} the delay in two digits, {a} and {b} two
-    digits that add up to it, {n} a random word."""
+    """`template` with {v} the captured value, {d} the delay as a subtraction the target
+    must work out ("5 - 1"), {n} a random word.
+
+    A harmless page may have a wait setting of its own and take a number out of its input for
+    it. So the delay asked for never stands in the text: the first number is the same for every
+    delay, and the second falls when the delay grows. The spaces keep "- 1" from reading as a
+    number below zero, whose sum with the first would be the delay again."""
     label: str
     template: str
     values: str = "any"         # the captured values it is for: any, number, or text (not a number)
 
-    def text(self, value: str, delay: int) -> str:
+    def text(self, value: str, delay: int, longest: int) -> str:
+        """The statement for `delay`; every delay up to `longest` gives the same length."""
         word = "".join(secrets.choice(string.ascii_lowercase) for _ in range(8))
-        half = delay // 2
+        first = longest + (1 if longest < 9 else 10)    # keeps both numbers at one length
         out = self.template
-        for name, part in (("{d}", f"{delay:02d}"), ("{a}", str(half)), ("{b}", str(delay - half)),
-                           ("{n}", word), ("{v}", value)):      # the value last: it is not a template
+        for name, part in (("{d}", f"{first} - {first - delay}"), ("{n}", word),
+                           ("{v}", value)):             # the value last: it is not a template
             out = out.replace(name, part)
         return out
 
@@ -66,7 +73,7 @@ class Statement:
 _MYSQL = "(SELECT 1 FROM (SELECT(SLEEP({d}))){n})"
 _POSTGRES = "1=(SELECT 1 FROM pg_sleep({d}) {n})"
 _ORACLE = "1=(SELECT DBMS_PIPE.RECEIVE_MESSAGE('{n}',{d}) FROM dual)"
-_SCRIPT = "(function(){if(typeof {n}=='undefined'){{n}=1;sleep(({a}+{b})*1000)}return true})()"
+_SCRIPT = "(function(){if(typeof {n}=='undefined'){{n}=1;sleep(({d})*1000)}return true})()"
 
 _STATEMENTS = {
     SQL: tuple(Statement(f"{engine}, {shape}", template, values)
@@ -79,10 +86,10 @@ _STATEMENTS = {
     NOSQL: (Statement("JavaScript, number", "{v} && " + _SCRIPT, "number"),
             Statement("JavaScript, single-quoted text", "{v}' && " + _SCRIPT + " && '{n}'=='{n}"),
             Statement("JavaScript, double-quoted text", '{v}" && ' + _SCRIPT + ' && "{n}"=="{n}')),
-    COMMAND: (Statement("command substitution", "{v}$(sleep {d};: {n})"),
-              Statement("command separator", "{v};sleep {d};: {n}"),
-              Statement("pipe", "{v}|sleep {d};: {n}"),
-              Statement("inside single quotes", "{v}';sleep {d};: '{n}")),
+    COMMAND: (Statement("command substitution", "{v}$(sleep $(({d}));: {n})"),
+              Statement("command separator", "{v};sleep $(({d}));: {n}"),
+              Statement("pipe", "{v}|sleep $(({d}));: {n}"),
+              Statement("inside single quotes", "{v}';sleep $(({d}));: '{n}")),
 }
 _LANGUAGE = {SQL: "SQL", NOSQL: "NoSQL", COMMAND: "OS command"}
 
@@ -253,6 +260,9 @@ class TimingProof:
         from .transport import bind_session
         return bind_session(self.run, replay_headers(self.exchange))
 
+    def _delays(self) -> tuple[int, int]:
+        return timing_proof.delays(min(max(self.settings.max_delay_seconds, 2), MAX_DELAY_SECONDS))
+
     # -- one input -------------------------------------------------------------
     async def _case(self, method: str, point: Point) -> _Case:
         """The judge's conversation (timing_proof.examine) with the real target."""
@@ -260,7 +270,7 @@ class TimingProof:
         if method not in _READS and not self._is_read(method):
             budget = min(budget, self._writes_left())
         texts = point.statements(self.kind)
-        short, long = timing_proof.delays(min(max(self.settings.max_delay_seconds, 2), MAX_DELAY_SECONDS))
+        short, long = self._delays()
         case = _Case(point, timing_proof.Judgement(timing_proof.UNDECIDED, "nothing was sent"))
         steps = timing_proof.examine(len(texts), short, long, budget)
         try:
@@ -284,7 +294,7 @@ class TimingProof:
         if ask.statement is None:
             url, body = self.exchange.url, self.exchange.request_body or ""
         else:
-            url, body = point.build(texts[ask.statement].text(point.value, int(ask.delay or 0)))
+            url, body = point.build(texts[ask.statement].text(point.value, int(ask.delay or 0), self._delays()[1]))
         session_ref, headers = self._session()
         await global_throttle.acquire(self.run)
         out = await self.run.target_transport().execute(
@@ -314,7 +324,7 @@ class TimingProof:
         where = f"{(self.exchange.method or 'GET').upper()} {urlsplit(self.exchange.url).path}"
         times = [{"asked": s.delay, "took": round(s.seconds, 3), "status": s.status, "size": s.size}
                  for s in judgement.samples]
-        shown = statement.text(case.point.value, int(max(a.delay or 0 for a, _ in tests)))
+        shown = statement.text(case.point.value, *[self._delays()[1]] * 2)
         result = ValidationResult(
             self.leg, "confirmed", self.finding_class, confidence=0.9, severity="high",
             summary=f"{_LANGUAGE[self.kind]} injection in the {case.point.where} of {where}, proven by "

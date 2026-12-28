@@ -244,7 +244,7 @@ class ExamineTests(unittest.TestCase):
         self.assertEqual(run(waits(self.rng, factor=3))[0].verdict, UNDECIDED)
 
     def test_errors_end_the_input_at_once(self):
-        for status in (0, 429, 500, 502, 403):
+        for status in (0, 429, 501, 502, 403):
             for at in (1, tp.BEFORE, tp.BEFORE + 2, tp.BEFORE + 5):
                 count = itertools.count()
                 inner = waits(self.rng, statement=1)
@@ -255,6 +255,27 @@ class ExamineTests(unittest.TestCase):
                 with self.subTest(status=status, at=at):
                     result, asks = run(page)
                     self.assertEqual((result.verdict, len(asks)), (UNDECIDED, at + 1))
+
+    def answers(self, wrong):
+        """The page with the flaw in statement 4, `wrong(ask, sample)` changing its answers."""
+        inner = waits(self.rng, statement=4)
+        return run(lambda ask: wrong(ask, inner(ask)))
+
+    def test_a_quick_500_to_a_first_request_moves_on(self):
+        def failing(statements, status=500, seconds=0.2):
+            return self.answers(lambda ask, s: Sample(s.delay, seconds, status, 1)
+                                if ask.statement in statements else s)
+        result, _ = failing({0, 2})
+        self.assertEqual((result.verdict, result.statement), (PROVEN, 4), result.reason)
+        for case in (failing({0, 1, 2}), failing({2}, seconds=3), failing({2}, status=503)):
+            self.assertEqual((case[0].verdict, case[0].statement), (UNDECIDED, 2))
+        # Nothing was found, but a statement that met an error was not tested.
+        result, _ = run(lambda ask: Sample(ask.delay, 0.2, 500 if ask.statement == 1 else 200))
+        self.assertEqual(result.verdict, UNDECIDED)
+
+    def test_a_500_during_the_case_ends_it(self):
+        result, asks = self.answers(lambda ask, s: Sample(s.delay, s.seconds, 500 if ask.delay == 0 else 200, 1))
+        self.assertEqual((result.verdict, asks[-1].delay), (UNDECIDED, 0))
 
     def test_too_small_a_budget(self):
         steps = tp.examine(6, SHORT, LONG, tp.least_requests() - 1)

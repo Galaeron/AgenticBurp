@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import json
 import random
+import re
 import sqlite3
 import threading
 import time
@@ -151,16 +152,17 @@ class StatementTests(unittest.TestCase):
         for kind in (timing_case.SQL, timing_case.NOSQL, timing_case.COMMAND):
             for statement in timing_case.statements(kind, "5"):
                 with self.subTest(statement.label):
-                    texts = [statement.text("5", d) for d in range(11)]
-                    self.assertEqual(len({len(t) for t in texts}), 1)
+                    for longest in range(2, 11):
+                        texts = [statement.text("5", d, longest) for d in range(longest + 1)]
+                        self.assertEqual(len({len(t) for t in texts}), 1)
                     self.assertNotRegex(texts[0], r"\{[a-z]\}")
                     if kind == timing_case.SQL:
                         self.assertNotIn(";", texts[0])
                     self.assertNotRegex(texts[0], r"(?i)insert|update|delete|drop|union|curl|>|rm ")
 
     def test_a_value_is_never_read_as_a_template(self):
-        text = timing_case.statements(timing_case.COMMAND, "{d}{n}")[0].text("{d}{n}", 4)
-        self.assertTrue(text.startswith("{d}{n}$(sleep 04"), text)
+        text = timing_case.statements(timing_case.COMMAND, "{d}{n}")[0].text("{d}{n}", 4, 4)
+        self.assertTrue(text.startswith("{d}{n}$(sleep $((5 - 1))"), text)
 
 
 def _page(seconds, answer=lambda n, value: SAME):
@@ -232,7 +234,7 @@ class SafePageTests(Base):
         self.assertEqual(asked_to_wait(app), [])
 
     def test_the_first_error_ends_the_input(self):
-        for status in (500, 503, 429):
+        for status in (501, 503, 429):
             with self.subTest(status):
                 def answer(n, value):
                     return (status, {}, "") if "SLEEP" in value else SAME
@@ -241,6 +243,25 @@ class SafePageTests(Base):
                 self.assertEqual(len(asked_to_wait(app)), 1)
                 self.assertEqual(result.control_outcome, "partial_coverage")
 
+    def test_an_engine_behind_pages_that_show_its_errors_as_500(self):
+        def handler(method, raw, headers, body):
+            waited(0.05)
+            value = dict(parse_qsl(urlsplit(raw).query)).get("q", "")
+            if "SLEEP(" in value:
+                return 500, {}, ""      # function sleep(integer) does not exist
+            waited(ENGINES["postgres number"][2](value) if value.isdigit() or "pg_sleep" in value else 0)
+            return SAME
+        result = self.check(self.app(handler), "/p?q=5", SQL)
+        self.assertTrue(result.confirmed, result.summary)
+        self.assertIn("PostgreSQL", result.evidence)
+
+    def test_three_500s_end_the_input(self):
+        app = self.app(_page(lambda n, v: 0.05, lambda n, v: (500, {}, "") if "SLEEP" in v.upper()
+                             or "RECEIVE_MESSAGE" in v else SAME))
+        result = self.check(app, "/p?q=5", SQL)
+        self.assertEqual(len(asked_to_wait(app)), 3)
+        self.assertEqual(result.control_outcome, "partial_coverage")
+
     def test_a_server_under_strain_is_left_alone(self):
         def handler(method, raw, headers, body):
             waited(0.05)
@@ -248,6 +269,48 @@ class SafePageTests(Base):
         app = self.app(handler)
         self.check(app, "/p?q=5&r=6", SQL)
         self.assertEqual(len(asked_to_wait(app)), 1)
+
+
+def _numbers(text, pattern=r"\d+"):
+    return [int(n) for n in re.findall(pattern, text)] or [0]
+
+
+# What a harmless page may take its own wait from: each reads its input as a setting.
+READINGS = {
+    "first number": lambda t: _numbers(t)[0],
+    "last number": lambda t: _numbers(t)[-1],
+    "digits only": lambda t: int("".join(re.findall(r"\d", t)) or 0),
+    "sum": lambda t: sum(_numbers(t)),
+    "biggest number": lambda t: max(_numbers(t)),
+    "smallest number": lambda t: min(_numbers(t)),
+    "last signed number": lambda t: abs(_numbers(t, r"-?\d+")[-1]),
+    "signed sum": lambda t: sum(_numbers(t, r"-?\d+")),
+}
+
+
+class OwnWaitSettingTests(unittest.TestCase):
+    """A page that waits for a number found in its input has no flaw."""
+
+    def examined(self, kind, value, reading, unit, longest):
+        texts = timing_case.statements(kind, value)
+        short, long = timing_proof.delays(longest)
+        steps = timing_proof.examine(len(texts), short, long, 24)
+        ask = next(steps)
+        try:
+            while True:
+                text = value if ask.statement is None else texts[ask.statement].text(value, int(ask.delay), long)
+                ask = steps.send(timing_proof.Sample(ask.delay, 0.05 + reading(text) * unit))
+        except StopIteration as end:
+            return end.value
+
+    def test_no_reading_is_proven(self):
+        for (name, reading), kind, value, unit, longest in itertools.product(
+                READINGS.items(), (timing_case.SQL, timing_case.NOSQL, timing_case.COMMAND),
+                ("5", "abc", "", "5s", "0", "1"), (1.0, 0.001), (2, 4, 7, 10)):
+            with self.subTest(reading=name, kind=kind, value=value, unit=unit, longest=longest):
+                for _ in range(5):
+                    self.assertNotEqual(self.examined(kind, value, reading, unit, longest).verdict,
+                                        timing_proof.PROVEN)
 
 
 class LimitTests(Base):
