@@ -173,6 +173,7 @@ MARKUP_FLAWS = {       # page -> (what is named, severity)
 MARKUP_LEADS = {
     "keeps_bold": _page(_OUT, _cleaner("B I", "") + _WRITE),
     "markdown": _page(_OUT, _cleaner("B I A IMG", "href alt") + _WRITE),
+    "loose_button": _page(_OUT, _cleaner("B BUTTON", "formaction name") + _WRITE),     # in no form: sends nothing
     "everything": _page(_OUT, _READ_Q + "document.getElementById('out').innerHTML = q;"),     # dom_xss'
     "everything_from_server": _page("<div>{q}</div>"),                                          # browser_xss'
 }

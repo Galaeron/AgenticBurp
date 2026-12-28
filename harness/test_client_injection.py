@@ -116,6 +116,7 @@ class TemplateTests(InjectionCase):
                 self.assert_status(result, "inconclusive" if sums else "not_confirmed")
                 if not sums:
                     self.assertEqual(self.loads, 1 if name == "no_library" else 2)
+                    self.assertEqual("loads no library" in result.summary, name == "no_library")
 
     def test_a_product_the_server_computes_is_a_lead_that_names_ssti(self):
         for name, page in ip.TEMPLATE_SERVER.items():
@@ -198,7 +199,8 @@ class MarkupTests(InjectionCase):
         self.assert_confirmed(result, "medium")
 
     def test_harmless_markup_is_a_lead_with_what_passes(self):
-        for name, passes in (("keeps_bold", "Passes: bold text."), ("markdown", "Passes: bold text, a link, an image.")):
+        for name, passes in (("keeps_bold", "Passes: bold text."), ("loose_button", "Passes: bold text."),
+                             ("markdown", "Passes: bold text, a link, an image.")):
             with self.subTest(page=name):
                 result = self.judge(ip.MARKUP_LEADS[name])
                 self.assert_status(result, "supported")

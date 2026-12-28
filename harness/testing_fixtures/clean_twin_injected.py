@@ -2,6 +2,8 @@
 browser. The pages themselves are injection_pages.py's; the safe ones are its look-alikes."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from . import injection_pages as ip
 from .clean_twin_core import Capture, Reply, Request, Twin, page
 
@@ -9,7 +11,7 @@ _G = "injected"
 _INLINE = {"Content-Security-Policy": None}     # the pages carry their script inline
 
 
-def _captures(name: str, flaw: str, safe: str):
+def _captures(name: str, flaw: str, safe: str) -> Callable[[bool], tuple[Capture, ...]]:
     return lambda vulnerable: tuple(Capture(f"/{name}/{kind}?q=red") for kind in
                                     ([flaw] if vulnerable else safe.split()))
 

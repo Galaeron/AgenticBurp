@@ -94,6 +94,8 @@ or no-leg classes) or return a passive "held" audit:
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
   builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
   `inconclusive` when a message handler could not be read and nothing ran)
+- `client_injection` (`not_run` when no page was opened; `""` otherwise: a page that shows nothing of
+  ours is no refutation; `inconclusive` when a hit did not follow what was sent)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

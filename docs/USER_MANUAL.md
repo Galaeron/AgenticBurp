@@ -412,6 +412,26 @@ context, and the same steps with a harmless value must show nothing. At most 6 l
 the proof just named), 20 in a run (about two to four pages), one at a time, 15 s each. What was left out is said in the result. A page
 that needs a click before it listens is not covered.
 
+**Injection that only the browser shows.** `validators.client_injection.enabled: true` (off as shipped; it
+also needs `validators.active_enabled` and a browser) opens captured pages with values in their query and
+fragment and reads what the browser made of them. No script of ours has to run:
+
+- *Client-side templates.* Where the page loads a library that computes templates (AngularJS, Vue,
+  petite-vue, Alpine, htmx, Knockout), confirmed when the page holds the product of two random numbers and
+  no raw answer of the server does. A product in the server's answer is a lead for `ssti`.
+- *Prototype pollution from the address.* Confirmed when a fresh `{}` in the page has our property. That
+  shows the page can be polluted, not a way to use it; libraries with a known use are named as a lead.
+- *DOM clobbering.* Confirmed when a script uses the address of our element in place of a variable that
+  nothing defined. The element alone is a lead.
+- *Markup without script.* A form, a button that redirects the page's own form (medium), a frame or a style
+  (low) that stands in the page as an element. Only `<b>`, links or images: a lead with the list of what
+  passes. Where event handlers pass too, it is a lead that names `dom_xss` or `browser_xss`.
+
+The target receives page loads only, and nothing is submitted. A proof is 16 loads in random order, 8 with
+the value and 8 with a harmless twin; the first that does not fit ends it. `max_pages` (20 in a run, at
+most 200) counts apart from `browser_messages`: 20 is enough for one proof, so raise it for a site with many pages.
+A hit with fewer than 16 loads left stays a lead and says so.
+
 **Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
 and command injection checks ask an input to wait, when nothing else confirmed. The statements are
 built in and only wait. It confirms when twelve answers in a random order follow the delay that was

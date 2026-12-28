@@ -241,7 +241,7 @@ INSPECT_JS = r"""({key, texts, props, markup, clobber, names, plants, libraries}
     for (let node = walk.nextNode(); node && elements.length < 40000; node = walk.nextNode()) {
       if (node.nodeType === 3) {
         const holder = node.parentNode && node.parentNode.nodeName.toUpperCase();
-        if (!['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA'].includes(holder)) words.push(node.data);
+        if (!['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(holder)) words.push(node.data);
         continue;
       }
       elements.push(node);
