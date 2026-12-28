@@ -78,6 +78,12 @@ class Settings:
     # "ldap://<advertise_host>:<ldap_port>". An external collaborator sends LDAP lookups
     # only when it equals the endpoint it would advertise (jndi_injection_validator).
     approved_ldap_endpoint: str = ""
+    # A domain of the operator's own whose name server is this listener: a target that looks
+    # `<token>.<dns_zone>` up through its own resolver reaches the DNS recorder. "" = none, and
+    # then no check sends such a name. `dns_port` is the recorder's UDP port (0: `port`); a
+    # resolver asks port 53.
+    dns_zone: str = ""
+    dns_port: int = 0
 
     @property
     def ldap_endpoint_url(self) -> str:
@@ -105,7 +111,7 @@ class Settings:
         section = config_model.section_from("collaborator", raw)
         values: dict[str, Any] = {}
         for name in ("bind_host", "advertise_host", "port", "approved_origin", "ldap_port",
-                     "approved_ldap_endpoint"):
+                     "approved_ldap_endpoint", "dns_zone", "dns_port"):
             key = "AGENTICVIBE_OOB_" + name.upper()
             configured = getattr(section, name)
             if key in env:
@@ -114,7 +120,7 @@ class Settings:
                 values[name] = configured
         if "advertise_host" not in values:
             values["advertise_host"] = values.get("bind_host", "127.0.0.1")
-        for key in ("port", "ldap_port"):
+        for key in ("port", "ldap_port", "dns_port"):
             port = values.get(key, 0)
             if isinstance(port, bool) or not re.fullmatch(r"[0-9]+", str(port)):
                 raise ValueError(f"collaborator {key} must be an integer in 0..65535")
@@ -128,6 +134,11 @@ class Settings:
             raise ValueError("collaborator port must be in 0..65535")
         if not 0 <= self.ldap_port <= 65535:
             raise ValueError("collaborator ldap_port must be in 0..65535")
+        if not 0 <= self.dns_port <= 65535:
+            raise ValueError("collaborator dns_port must be in 0..65535")
+        if self.dns_zone and not (isinstance(self.dns_zone, str) and len(self.dns_zone) <= 200 and re.fullmatch(
+                r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", self.dns_zone)):
+            raise ValueError("collaborator dns_zone must be a lower-case domain of your own, e.g. oob.example.org")
         if self.ldap_port and self.ldap_port == self.port:
             raise ValueError("collaborator ldap_port must differ from the HTTP port")
         if self.approved_ldap_endpoint and not (
@@ -512,6 +523,12 @@ class Collaborator:
     def url(self, token: str) -> str:
         return f"http://{self.advertise_host}:{self.port}/{token}"
 
+    def lookup_name(self, token: str) -> str:
+        """The host name whose lookup is `token`'s call (needs settings.dns_zone)."""
+        if not self.settings.dns_zone:
+            raise ValueError("no collaborator.dns_zone is configured")
+        return f"{token}.{self.settings.dns_zone}"
+
     @contextlib.contextmanager
     def document(self, body: bytes, content_type: str) -> Iterator[ServedDocument]:
         """Serve `body` at a new random address until the block ends. The address is no
@@ -534,7 +551,8 @@ class Collaborator:
             if self._stopped:
                 raise OSError("callback listener is stopped")
             if self._dns is None:
-                self._dns = _DnsRecorder(self.settings.bind_host, self.settings.port, self._srv)
+                self._dns = _DnsRecorder(self.settings.bind_host,
+                                         self.settings.dns_port or self.settings.port, self._srv)
             return self.advertise_host, self._dns.port
 
     def ldap_endpoint(self) -> tuple[str, int]:

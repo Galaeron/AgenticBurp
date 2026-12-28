@@ -77,6 +77,16 @@ def _timing(f: "ValidatorFactory") -> Any:
     return TimingSettings.of(f.section("timing_proof"))
 
 
+def _execution(name: str, f: "ValidatorFactory") -> Any:
+    """validators.<name>.execution_proof (ssti, deserialization; off by default): the stage that asks
+    the target to call our listener (execution_proof.py), or None."""
+    if f.section(name).execution_proof is not True:
+        return None
+    from .execution_proof import ExecutionProof, ProofSettings
+    return ExecutionProof(ProofSettings.of(f.section("execution_proof")), f.collaborator,
+                          oob_callbacks_enabled=f.validators.oob_callbacks_enabled is not False)
+
+
 def _parity(f: "ValidatorFactory") -> bool:
     """validators.encoding_parity.enabled (off by default): sequence, write_integrity and
     client_trust retry a refused write in another body encoding (encoding_parity.py)."""
@@ -141,13 +151,15 @@ SPECS: dict[str, _Spec] = {
         "timeout": _t(s, 15.0), "burst_size": int(setting(s, "burst_size", 12)),
         "target_email": setting(s, "target_email", None), "mailbox_url": setting(s, "mailbox_url", None),
         "email_race_rounds": int(setting(s, "email_race_rounds", 6))}),
-    "deserialization": (".deserialization_validator:DeserializationValidator", lambda s, f: {}),
+    "deserialization": (".deserialization_validator:DeserializationValidator", lambda s, f: {
+        "execution_proof": s.execution_proof is True}),
     "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _jwt_forge),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
     "xxe": (".xxe_validator:XxeValidator", _oob),
     "command_injection": (".command_injection_validator:CommandInjectionValidator",
                           lambda s, f: {**_oob(s, f), "timing": _timing(f)}),
-    "ssti": (".ssti_validator:SstiValidator", _scoped(10.0)),
+    "ssti": (".ssti_validator:SstiValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "execution_proof": _execution("ssti", f)}),
     "idor_read": (".idor_read_validator:IdorReadValidator", _scoped(10.0)),
     # Header identity trust, hidden owner filters and expansion parameters on a run
     # identity's own GET reads, judged by who owns what comes back. Default off.
@@ -161,7 +173,8 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0), "encoding_parity": _parity(f)}),
     "deserialization_oob": (".deserialization_oob_validator:DeserializationOobValidator",
                             lambda s, f: {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-                                          "collaborator": f.collaborator}),
+                                          "collaborator": f.collaborator,
+                                          "execution_proof": _execution("deserialization", f)}),
     # JNDI lookup injection (Log4Shell class): needs a listener the target reaches.
     "jndi_injection": (".jndi_injection_validator:JndiInjectionValidator", lambda s, f: {
         **_oob(s, f), "max_headers": int(setting(s, "max_headers", 4)),

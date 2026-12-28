@@ -67,6 +67,8 @@ class CollaboratorSettings(BaseModel):
     approved_origin: str | None
     ldap_port: int | None
     approved_ldap_endpoint: str | None
+    dns_zone: str | None
+    dns_port: int | None
 
 
 class ConcurrencySettings(BaseModel):
@@ -609,8 +611,21 @@ class ValidatorsCrossIdentitySettings(BaseModel):
     delete_restore_method: str | None
 
 
+class ValidatorsDeserializationSettings(BaseModel):
+    enabled: bool
+    execution_proof: bool
+
+
 class ValidatorsEncodingParitySettings(BaseModel):
     enabled: bool
+
+
+class ValidatorsExecutionProofSettings(BaseModel):
+    max_payloads_per_input: int
+    max_inputs: int
+    repeats: int
+    wait_seconds: int | float
+    enabled: bool | None
 
 
 class ValidatorsGraphqlAuthzSettings(BaseModel):
@@ -739,6 +754,8 @@ class ValidatorsSettings(BaseModel):
     graphql_authz: ValidatorsGraphqlAuthzSettings
     jndi_injection: ValidatorsJndiInjectionSettings
     ssti: ValidatorsSstiSettings
+    deserialization: ValidatorsDeserializationSettings
+    execution_proof: ValidatorsExecutionProofSettings
     path_traversal: ValidatorsPathTraversalSettings
     open_redirect: ValidatorsOpenRedirectSettings
     verb_tamper: ValidatorsVerbTamperSettings
@@ -785,6 +802,7 @@ class ValidatorsSqlmapSettings(BaseModel):
 class ValidatorsSstiSettings(BaseModel):
     enabled: bool
     timeout: int | float
+    execution_proof: bool
 
 
 class ValidatorsTimingProofSettings(BaseModel):
@@ -1218,6 +1236,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['graphql_aut
 def validator_section(validators: ValidatorsSettings, name: Literal['jndi_injection']) -> ValidatorsJndiInjectionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['ssti']) -> ValidatorsSstiSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['deserialization']) -> ValidatorsDeserializationSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['execution_proof']) -> ValidatorsExecutionProofSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['path_traversal']) -> ValidatorsPathTraversalSettings: ...
 @overload

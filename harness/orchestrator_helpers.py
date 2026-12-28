@@ -556,6 +556,15 @@ def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url:
 _SHAPE_LEG_AGENT = "shape_precondition"
 
 
+def java_object_finding(exchange: HttpExchange, leg) -> list[Finding]:
+    """The deserialization leg for a captured serialized Java object, when `leg`
+    (deserialization_oob) has its Java check switched on; else nothing."""
+    if leg is None or leg.has_java_object(exchange) is not True or _has_pickle_shape(exchange):
+        return []
+    return [_shape_leg("deserialization", "high",
+                       f"Deserialization precondition: serialized Java object on {exchange.url}")]
+
+
 def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
     """The proactive confirmation legs a CAPTURED exchange's own shape warrants,
     as synthetic low-confidence Findings -- the analyze() analogue of

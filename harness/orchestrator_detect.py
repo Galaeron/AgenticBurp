@@ -28,7 +28,7 @@ from harness.orchestrator_helpers import (
     log,
     per_run_gate_config,
     reflected_parameter_findings,
-    shape_precondition_findings,
+    java_object_finding, shape_precondition_findings,
 )
 
 if TYPE_CHECKING:  # names used only in annotations
@@ -184,7 +184,8 @@ class DetectMixin(DetectFindingsMixin, DetectInferenceMixin, DetectStepsMixin):
         # engagement's precondition legs: an XML-accepting body or a URL-shaped param
         # warrants trying XXE/SSRF whether or not an agent flagged that class. They need a
         # real captured body/param, and are kept only if confirmed (_prune_shape_legs).
-        shape_findings = shape_precondition_findings(exchange)
+        shape_findings = shape_precondition_findings(exchange) + java_object_finding(
+            exchange, self.validator_registry.validators.get("deserialization_oob"))
         if any(r.findings for r in reports):
             # Any finding on this exchange already reaches the exposure oracle by response
             # evidence (api_security applies()); the sweep leg is for a capture nothing
