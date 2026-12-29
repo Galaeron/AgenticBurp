@@ -313,12 +313,20 @@ _LEG_CONFIRMATIONS = {
     # Browser messages (WSTG-CLNT-11, AV-CLNT-PATH-01, AV-CLNT-REDIRECT-01): page loads only,
     # every write of the page held in the browser; readiness needs a captured GET of a page.
     "browser_messages",
+    # Injection only the browser shows (WSTG-CLNT-03, 15, 16, AV-CLNT-PROTO-01): page loads only, as above.
+    "client_injection",
+    # Browser isolation (AV-CLNT-FRAME-01, WSTG-CLNT-13, AV-CLNT-LEAK-01): page loads only, a click is held
+    # in the browser; readiness needs a captured GET with a login cookie.
+    "browser_isolation",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",
     # AV-TYPE-01, WSTG-INJT-04: reads; a POST search and an owned login need allow_mutating_replay
     # and an entry in mutating_ceiling_by_check.
     "type_confusion", "repeated_parameters",
+    # AV-OAUTH-*: finished OAuth flows; readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.oauth_flow >= 16.
+    "oauth_flow",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

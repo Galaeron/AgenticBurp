@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
-                     run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
+                     private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
 from harness.run_context_scope import ScopePolicy
@@ -208,6 +208,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
         method = (request.method or "GET").upper()
         try:
             from harness import evidence_ledger
+            url = private_sends.shown_url(url)
             evidence_ledger.emit(
                 evidence_ledger.EventType.PLANNED_ACTION, call.finding_ref,
                 f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
@@ -416,13 +417,14 @@ def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     # transport error -> honest error artifact, never a crash
     # (the text of a protocol error can quote the answer: a withheld one gives its kind only)
     return call.refuse(transport, "error", url, f"error:{type(exc).__name__}",
-                       str(exc) if call.answer_note is None else f"no readable answer ({type(exc).__name__})")
+                       private_sends.shown_text(str(exc)) if call.answer_note is None else f"no readable answer ({type(exc).__name__})")
 
 
 async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
     """Feed one answered hop back into the run (cookies, counts, health, observers)."""
     ctx, capability, session, url = transport.ctx, call.capability, call.session, hop.url
     run_context_cookies.keep_cookies(call.jar, hop.anonymous, resp)
+    run_context_cookies.note_attributes(ctx, url, resp)
     if not hop.anonymous:
         call.carry.observe(url, resp.headers)
     transport.sent_count += 1
@@ -486,7 +488,8 @@ def _kept_answer(call: SendCall, resp) -> str:
     if call.answer_note is None:
         return resp.text
     try:
-        return WITHHELD + str(call.answer_note(resp.status_code, resp.text))
+        why = getattr(call.answer_note, "withheld", WITHHELD)       # the caller's own reason
+        return why + str(call.answer_note(resp.status_code, resp.text))
     except Exception:  # boundary: an answer nobody could read is not stored either
         return WITHHELD + "(unreadable)"
 

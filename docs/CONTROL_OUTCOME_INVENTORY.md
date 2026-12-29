@@ -94,11 +94,18 @@ or no-leg classes) or return a passive "held" audit:
   version-conflict error behind a passed positive control and the read still shows the
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
+- `oauth_flow` (never `control_held`: a negative covers the ways that were tried; `partial_coverage` when one was not,
+  `not_run` when none was)
 - `type_confusion`, `repeated_parameters` (never `control_held`: a negative covers the types or
   pairs that were sent; `partial_coverage` when an input was left out, `not_run` when none was decided)
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
   builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
   `inconclusive` when a message handler could not be read and nothing ran)
+- `client_injection` (`not_run` when no page was opened; `""` otherwise: a page that shows nothing of
+  ours is no refutation; `inconclusive` when a hit did not follow what was sent)
+- `browser_isolation` (`control_held` when the browser itself refused to show the page in a frame of
+  another site; `not_run` when nothing was opened or the login cookie's attributes are not known; `""`
+  otherwise; `inconclusive` when a cookie that may be the login was left out)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

@@ -91,6 +91,9 @@ def _payloads(a: int, b: int) -> list[str]:
     return [f"<svg/onload={js}>", f"<script>{js}</script>", f"<img src=x onerror={js}>"]
 
 
+LEFT_IN_RUN = "_stored_xss_left"      # on the RunContext: the payloads that stayed on the target
+
+
 _DIALOG_TYPES = ("alert", "confirm", "prompt")
 
 
@@ -302,6 +305,9 @@ class _PlantLog:
 
     def settle(self, outcome: str, why: str) -> None:
         self.outcome, self.why = outcome, why
+        if outcome != "restored" and self.run is not None:      # what client_injection may look for, without a write
+            left = getattr(self.run, LEFT_IN_RUN, None) or []
+            setattr(self.run, LEFT_IN_RUN, [*left, *self.payloads])
         if outcome == "left":
             run_changes.note_object(self.run, self.artifacts, detail=self.statement())
         else:

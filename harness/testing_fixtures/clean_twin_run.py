@@ -1,9 +1,9 @@
 """Runs captures of the clean twin through the real orchestrator (see clean_twin.py).
 
 Only the model is replaced (fake_model.OverClaimingModel, on the real client). Two things
-around it are fixed: the store and cache are temporary, and pages outside the "browser" and
-"messages" groups are rendered by a small stand-in for the browser, which executes only what a
-browser would. Those two groups use Chromium when Playwright is installed, else the stand-in too.
+around it are fixed: the store and cache are temporary, and pages outside the "browser",
+"messages", "injected" and "isolation" groups are rendered by a small stand-in for the browser, which executes only what a
+browser would. Those groups use Chromium when Playwright is installed, else the stand-in too.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from unittest import mock
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 import yaml
@@ -36,7 +36,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
            "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
-           "code_eval argument_option page_directives execution_proof").split()
+           "code_eval argument_option page_directives execution_proof oauth_flow").split()
 
 
 class _Sinks(HTMLParser):
@@ -128,9 +128,12 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
             validators[name].update(enabled=True, timeout=0.1)   # a loopback fetch ends before its answer
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
+        validators["oauth"]["complete_flows"] = True
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)
+        validators["client_injection"].update(enabled=True, wait_ms=100, max_pages=100)
+        validators["browser_isolation"].update(enabled=True, wait_ms=150, max_pages=100)
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):
             validators.setdefault(name, {})["timeout"] = 1.5
     if legs is not None:
@@ -148,9 +151,11 @@ def _exchange(client: httpx.Client, base: str, capture: Capture) -> HttpExchange
         headers["Authorization"] = f"Bearer {TOKENS[capture.user]}"
     if capture.type:
         headers["Content-Type"] = capture.type
-    answer = client.request(capture.method, base + capture.path, headers=headers, content=capture.body or None)
-    return HttpExchange(url=base + capture.path, method=capture.method, request_headers=headers,
-                        request_body=capture.body, response_status=answer.status_code,
+    # A page's own address inside a request: only the running twin knows its port.
+    path, body = (text.replace(quote("{base}"), quote(base, safe="")) for text in (capture.path, capture.body))
+    answer = client.request(capture.method, base + path, headers=headers, content=body or None)
+    return HttpExchange(url=base + path, method=capture.method, request_headers=headers,
+                        request_body=body, response_status=answer.status_code,
                         response_headers=dict(answer.headers), response_body=answer.text)
 
 

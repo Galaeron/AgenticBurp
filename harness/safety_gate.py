@@ -513,6 +513,8 @@ class SafetyGate:
 
     def _log(self, validator_name: str, method: str, url: str,
               decision: AuthorizationDecision, burst_size: int = 1) -> None:
+        from harness import private_sends
+        url = private_sends.shown_url(url)
         entry = AuditLogEntry(
             timestamp=time.time(), validator_name=validator_name, method=method, url=url,
             tier=decision.tier.value, allowed=decision.allowed, reason=decision.reason,

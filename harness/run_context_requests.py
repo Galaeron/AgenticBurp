@@ -31,7 +31,7 @@ def split_set_cookie(value: str) -> list[str]:
 # Typed request + outcome
 # ---------------------------------------------------------------------------
 
-WITHHOLDING_CAPABILITIES = frozenset({"public_backends"})
+WITHHOLDING_CAPABILITIES = frozenset({"public_backends", "oauth_flow"})
 
 
 @dataclass
@@ -53,7 +53,7 @@ class TypedRequest:
     host_name: str = ""
     random_name: bool = False
     # The answer may hold the data of people who are no part of the test (a database asked as
-    # nobody). `answer_note(status, body)` is then the only thing kept of it: evidence stores
+    # nobody), or a token the check was given (oauth_flow). `answer_note(status, body)` is then the only thing kept of it: evidence stores
     # that text and says that the body was withheld, no observer of the run is shown the body,
     # nothing is resent. Everything else of the send is recorded as ever. Only the
     # capabilities in WITHHOLDING_CAPABILITIES may ask for it: for others it is ignored.

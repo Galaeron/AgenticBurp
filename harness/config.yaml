@@ -1655,6 +1655,34 @@ validators:
     max_pages: 20
     page_timeout: 15.0
     wait_ms: 1200
+  # Injection only the browser can show, on a captured page (GET): a template its library computes
+  # (WSTG-CLNT-15), a prototype polluted from the address, an element that takes the place of a
+  # script's variable (WSTG-CLNT-16), and forms, frames or styles let through where scripts are not
+  # (WSTG-CLNT-03). Off by default; needs active_enabled and a browser, as browser_messages does. It
+  # sends page loads only, and nothing is submitted. At most 6 loads to examine a page for one of
+  # these, and 16 to prove a flaw, so max_pages 20 covers about one finding in a run. It counts apart
+  # from browser_messages' and accepts at most 100. A hit with fewer than 16 loads left stays a lead,
+  # and a result names the inputs left out for lack of loads.
+  # page_timeout: 15 s is the most. wait_ms: how long a page may work.
+  client_injection:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
+  # What another website can read or trigger, shown in the browser: a page that works in a frame of
+  # another site and takes a click that would write (AV-CLNT-FRAME-01, CWE-1021), a script or JSON a
+  # script tag of another site can read the user's data from (WSTG-CLNT-13, CWE-1275), and signs that
+  # tell a stranger whether the visitor is signed in or owns an object (AV-CLNT-LEAK-01, CWE-203).
+  # Needs active_enabled, a browser and a captured login cookie whose Set-Cookie was seen; anything
+  # else is "not tested", with the reason. Page loads only: a click is made and what it sends is held in the
+  # browser. At most 6 loads to examine an address and 18 more to prove a hit. max_pages: the loads
+  # of a run (at most 100), counted apart from the other browser checks. page_timeout: 15 s is also the most it
+  # accepts. wait_ms: how long a page may work. Off by default.
+  browser_isolation:
+    enabled: false
+    max_pages: 40
+    page_timeout: 15.0
+    wait_ms: 800
   # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
   # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
   # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or
@@ -1670,6 +1698,30 @@ validators:
   # at least). The same limits. Off by default.
   repeated_parameters:
     enabled: false
+  # OAuth and OpenID Connect. The first three lines are the old check (one captured request, one changed
+  # redirect_uri). complete_flows finishes the flows of the clients the captures show, with accounts the run
+  # owns (a declared login or a stored session at the authorization server), and tries what the right client
+  # never would: a changed redirect address (CWE-601), a code without its verifier (CWE-1390), a code twice
+  # (CWE-294), by another client or for another address (CWE-863), one account's code in another's session
+  # (CWE-352), more scope in the token request (CWE-863). A redirect address of ours is read, never visited;
+  # codes and tokens are in no result, log or evidence. Off by default. Every code is a write: also needs
+  # active_enabled, allow_mutating_replay and mutating_ceiling_by_check: {oauth_flow: 20} (16 at least).
+  # A client is examined once a run with at most max_flows codes (8 at most); a proof takes proof_repeats
+  # (3 or 4) attacks and as many controls more, each with a new code. See docs/WRITE_CHECKS.md.
+  oauth:
+    enabled: true
+    timeout: 10.0
+    max_redirects: 0
+    complete_flows: false
+    max_clients: 2                 # in one run; 2 is also the most
+    max_flows: 4                   # codes to examine one client, before the proofs
+    max_steps: 12                  # requests from the authorization request to the code
+    max_requests: 150              # in the examination, and again in each proof
+    # Writes: at most 20 in the examination and in each proof (the gate's own limit), and max_writes for one
+    # client in one run over all of them, so 120 with 2 clients. When it is used up, the open proofs end as
+    # leads. On top come only the revocations of the tokens the check was issued: 2 a token at most.
+    max_writes: 60
+    proof_repeats: 3
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on
