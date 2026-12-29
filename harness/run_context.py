@@ -72,7 +72,7 @@ from harness.run_context_sessions import (  # noqa: E402
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
     split_set_cookie, _CASE_BOUND, _case_bound_class, WITHHOLDING_CAPABILITIES, without_unearned_note,
-    wire_content,
+    binary_request, wire_content,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
