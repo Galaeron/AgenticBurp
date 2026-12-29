@@ -85,6 +85,7 @@ harness.scope_lock
 harness.security
 harness.withheld_values
 harness.source_identity
+harness.stated_cookies
 harness.task_graph
 harness.telemetry
 harness.trust_fields

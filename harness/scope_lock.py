@@ -34,9 +34,10 @@ addresses (run_context.AddressPins).
 from __future__ import annotations
 
 import ipaddress
+import posixpath
 import re
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
@@ -292,6 +293,27 @@ def scope_problems(allowed_hosts) -> list[str]:
     if allowed_hosts is not None and not isinstance(allowed_hosts, (list, tuple, set, frozenset)):
         return ["server.allowed_hosts must be a list of hostnames; as written it matches nothing"]
     return sorted(filter(None, map(entry_problem, allowed_hosts or ())))
+
+
+# The names of this machine that count as one host for a listed login.
+LOOPBACK_NAMES = ("localhost", "127.0.0.1", "::1")
+
+
+def login_host(host: str) -> str:
+    """The host of a login, in one form for its spellings."""
+    host = host.rstrip(".")
+    return LOOPBACK_NAMES[0] if host in LOOPBACK_NAMES else host
+
+
+def login_address(url: str) -> tuple[str, str]:
+    """The origin and path of a login, in one form for the spellings a server takes as the same. The names of this
+    machine are one host, and http and https, each on its default port, are one origin."""
+    parsed = parse_scope_url(url)
+    if parsed is not None:
+        usual = parsed.port == _DEFAULT_PORTS[parsed.scheme]
+        parsed = ScopeURL("http" if usual else parsed.scheme, login_host(parsed.host), 80 if usual else parsed.port)
+    path = "/".join(segment.partition(";")[0] for segment in unquote(urlsplit(url).path).casefold().split("/"))
+    return parsed.origin if parsed else "", "/" + posixpath.normpath("/" + path).strip("/")
 
 
 def host_of(url: str) -> str:

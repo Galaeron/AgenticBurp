@@ -172,7 +172,7 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     TransportSite("browser_driver_storage.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools", constructs_client=False,
                   note="Page visits for validators.browser_storage behind browser_driver_tunnel: holds writes, answers our "
-                       "own addresses in the browser, and lets one armed logout of the check's own login through the gate."),
+                       "own addresses in the browser, and lets one armed logout, or one sign-in by the page's form, through the gate."),
 
     # ---- egress: public intelligence APIs, NOT the target ----
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,

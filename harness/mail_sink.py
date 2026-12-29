@@ -64,7 +64,7 @@ class Settings:
     max_messages: int = 200
     max_connections: int = 8
     connection_seconds: float = 30.0
-    max_mails: int = 12
+    max_mails: int = 25
     seconds_between_mails: float = 3.0
     wait_seconds: float = 15.0
 

@@ -68,7 +68,7 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 _MAX_AGENT_BODY_BYTES = 1024 * 1024
 # What this proxy's agent mode enforces; its ready line says it, and the launcher refuses
 # an older image, which would let through what a rule denies.
-AGENT_POLICY = 3
+AGENT_POLICY = 4
 # The reason code of a request the engagement's target policy refuses ("<code>: <why>").
 POLICY_REFUSED = "target_policy"
 _HOP_BY_HOP = {"proxy-connection", "proxy-authorization", "proxy-authenticate",
@@ -197,11 +197,14 @@ class AgentPolicy:
                        body: bytes = b"") -> str:
         """Why the engagement's limits refuse this request now, or "". Every place the
         request names is judged: its target, a path a rewrite header names and, while
-        hosts are excluded, the host its Host header names."""
-        if not self.policy.restricts:
-            return ""
+        hosts are excluded, the host its Host header names. The addresses of the logins that
+        belong to the password check are judged first; they alone make no policy restrict."""
         headers = list(headers)
         path = split_target(url)[1]
+        if listed := self.policy.listed_wire_denial(self.origin, path, headers):
+            return f"{POLICY_REFUSED}: {listed}"
+        if not self.policy.restricts:
+            return ""
         reason = self.policy.wire_denial(self.origin, path)
         reason = reason or self.policy.rewrite_denial(self.origin, headers)
         if self.policy.terms is not None and self.policy.terms.excluded_hosts:

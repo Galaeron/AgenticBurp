@@ -7,6 +7,8 @@ is a port of the harness, where the identity router decides every request (brows
 - `stored_credentials` (WSTG-CLNT-12): a credential in a store any script of the origin reads, still there
   after the browser was closed and started again, that works: alone, without the rest of the
   login, it reads a captured page of the account, and with a few characters changed it does not;
+- `login_form` (the same row): the same after the page's own login form was filled in once with the declared login
+  (browser_login_form), for an application that stores its token only then;
 - `logout` (AV-CLNT-LOGOUT-01): such a credential is still in the browser, and still good, after the page's own
   logout;
 - `cached_pages` (WSTG-ATHN-06): after the logout the account's text is shown again without a request to the target;
@@ -36,6 +38,7 @@ from harness.run_context_requests import split_set_cookie
 from harness.security import is_credential_header, is_identity_credential_header
 from harness.session_freshness import route_key
 
+from . import browser_login_form as login_form
 from . import browser_policy_parts as policy_parts
 from . import effects as fx
 from . import storage_reading as reading
@@ -51,7 +54,8 @@ from .readiness import Refusal
 
 STORED, LOGOUT, CACHED = "stored_credential", "credential_kept_after_logout", "cached_account_page"
 POLICY, WORKER = policy_parts.POLICY, policy_parts.WORKER
-ENDED = "sessions_ended"
+ENDED = login_form.ENDED
+FORM = "login_form"                     # a part of STORED with a switch of its own
 MAX_PAGES = 100
 PAGE_SECONDS = 15.0
 LOGOUT_WRITES = 4                       # two logins, two logouts
@@ -84,6 +88,12 @@ class Visits(Attempt):
             load.close()
             raise
         return checked(await load)
+
+    async def take_any(self, load) -> tuple[StorageObservation, str]:
+        """(a visit whether it loaded or not, why it did not): for a visit that may have written."""
+        await self._take()
+        obs = await load
+        return obs, "" if obs.loaded else obs.load_error or "the page was not requested"
 
     async def ask(self, url: str, headers: dict) -> Any:
         """One read with exactly these headers, as a session of its own when they carry a credential."""
@@ -182,7 +192,8 @@ class BrowserStorageValidator(Validator):
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         part = self.part_for(finding.vulnerability_class or "")
-        if part not in self.parts:
+        form_on = part == STORED and FORM in self.parts
+        if part not in self.parts and not form_on:
             return self._skipped(part, f"validators.browser_storage.{_SWITCH[part]} is off")
         if why := self.unsuitable(exchange, part):
             return self._skipped(part, why)
@@ -219,10 +230,13 @@ class BrowserStorageValidator(Validator):
             if loads.left < 1:
                 return self._skipped(part, f"the {self.max_pages} page loads of this run are used up")
             loads.tried.add(key)
-            return await self._attempt(driver, part, exchange, loads, login, finding.finding_id or "")
+            form = login_form.plan(self, exchange, loads, finding.finding_id or "") if form_on else None
+            if form is not None and form.why and part not in self.parts:
+                return self._skipped(part, f"the login form: {form.why}")
+            return await self._attempt(driver, part, exchange, loads, login, finding.finding_id or "", form)
 
     async def _attempt(self, driver, part: str, exchange: HttpExchange, loads: RunPages, login: OwnedLogin | None,
-                       case_ref: str) -> ValidationResult:
+                       case_ref: str, form: "login_form.Plan | None" = None) -> ValidationResult:
         from harness import browser_driver
         run = self.run_context
         try:
@@ -237,7 +251,8 @@ class BrowserStorageValidator(Validator):
                     if part == WORKER:
                         return await policy_parts.service_worker(self, s)
                     if login is None:
-                        return await self._stored(s)
+                        before = await self._stored(s) if STORED in self.parts else None
+                        return before if form is None and before else await login_form.after(self, s, form, before)
                     s.captured = await self._captured_session(s, login)
                     return await (self._logout(s, login) if part == LOGOUT else self._cached(s, login))
                 except OutOfPages as stop:
@@ -333,6 +348,11 @@ class BrowserStorageValidator(Validator):
     async def _stored(self, s: Visits) -> ValidationResult:
         headers = replay_headers(s.exchange)
         obs = await s.take(s.probe.kept(s.exchange.url, headers))
+        return await self._judged(s, obs, headers, f"After {urlsplit(s.exchange.url).path} was opened")
+
+    async def _judged(self, s: Visits, obs: StorageObservation, headers: dict, opened: str,
+                      page: "AccountPage | None" = None) -> ValidationResult:
+        """Whether a text the browser kept opens the account by itself."""
         found = reading.candidates(obs.stored)
         if not found:
             return self._nothing(STORED, "the page keeps nothing shaped like a credential in the browser's stores")
@@ -340,7 +360,7 @@ class BrowserStorageValidator(Validator):
         found = [one for one in found if one.digest not in known]
         if not found:
             return self._nothing(STORED, "what the page keeps was already judged on another page of this run")
-        page = await self._account_page(s, headers)
+        page = page or await self._account_page(s, headers)
         named = "; ".join(f"{one.place} ({reading.kind_of(one.value)}, sha256:{one.digest})" for one in found)
         if page is None:
             return self._lead(STORED, "the page keeps what may be a credential where script reads it; no captured page of the "
@@ -360,7 +380,7 @@ class BrowserStorageValidator(Validator):
                 STORED, "confirmed",
                 f"A working credential is kept in {one.place}: any script of {s.origin} can read it, and it stays after the "
                 f"browser is closed",
-                f"After {urlsplit(s.exchange.url).path} was opened, the browser was closed and started again on the same "
+                f"{opened}, the browser was closed and started again on the same "
                 f"profile; {one.place} still held {reading.kind_of(one.value)} (sha256:{one.digest}; the value is kept "
                 f"nowhere). Sent {how} and with nothing else of the login, it read the account's text on {path} in "
                 f"{READ_REPEATS} of {READ_REPEATS} requests; with four of its characters changed, in none of {READ_REPEATS}, "
@@ -371,16 +391,22 @@ class BrowserStorageValidator(Validator):
 
     async def _sign_in(self, s: Visits, login: OwnedLogin) -> SignedIn:
         out = await s.sender_.request(replace(login.request(), answer_note=_note), None)
-        given = login.credential_headers(out.status, out.body, out.headers) or {}
-        lines = [x for k, v in (out.headers or {}).items() if k.lower() == "set-cookie"
+        mine = self._session_of(s, login, out.status, out.body, out.headers)
+        if mine is None:
+            raise Stopped(f"the declared login of {login.label} gave no session (HTTP {out.status})")
+        return mine
+
+    @staticmethod
+    def _session_of(s: Visits, login: OwnedLogin, status: int, body: str, headers: dict | None) -> SignedIn | None:
+        """What the answer to a login gave, or None."""
+        given = login.credential_headers(status, body, headers) or {}
+        lines = [x for k, v in (headers or {}).items() if k.lower() == "set-cookie"
                  for part in str(v).split("\n") for x in split_set_cookie(part)]
         pairs = [(n, v) for n, v, deletes in map(_cookie_pair, lines) if n and not deletes]
         if pairs:
             given = {**given, "Cookie": "; ".join(f"{n}={v}" for n, v in pairs)}
-        if not given:
-            raise Stopped(f"the declared login of {login.label} gave no session (HTTP {out.status})")
         plain = {k: v for k, v in replay_headers(s.exchange).items() if not is_credential_header(k)}
-        return SignedIn({**plain, **given}, cookie_rules(lines))
+        return SignedIn({**plain, **given}, cookie_rules(lines)) if given else None
 
     async def _signed_out(self, s: Visits, login: OwnedLogin, *, look_again: bool) -> tuple[SignedIn, StorageObservation]:
         """Sign in, open the page, press its logout, and see what is left."""
@@ -397,7 +423,7 @@ class BrowserStorageValidator(Validator):
         if not obs.signed_out:
             raise NotLoaded("the page's own logout did not go through ("
                             + ("; ".join(obs.blocked_requests[-2:]) or "nothing changed") + ")")
-        if s.captured is not None and not await self._still_in(s) and not await self._still_in(s):
+        if await self._operator_out(s):
             where = urlsplit(s.exchange.url).netloc
             why = (f"on {where} an ordinary logout of the check's own session ({obs.signed_out}) also ended the operator's captured "
                    f"session: it worked before and no longer does. Sign in again; no further logout is made in this run")
@@ -415,6 +441,9 @@ class BrowserStorageValidator(Validator):
                 page = await self._account_page(s, headers)
                 return (page, headers) if page is not None else None
         return None
+
+    async def _operator_out(self, s: Visits) -> bool:
+        return s.captured is not None and not await self._still_in(s) and not await self._still_in(s)
 
     async def _still_in(self, s: Visits) -> bool:
         assert s.captured is not None
