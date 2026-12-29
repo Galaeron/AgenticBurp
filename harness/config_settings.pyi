@@ -184,6 +184,7 @@ class EngagementServerErrorsSettings(BaseModel):
 
 
 class EngagementSettings(BaseModel):
+    practice_targets: list[Any]
     auto_escalate: bool
     max_auto_escalations: int
     driver_execute: bool

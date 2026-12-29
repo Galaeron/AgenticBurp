@@ -208,8 +208,9 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
                           "this harness never tests one. Remove it.")
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
-    from harness import engagement_terms
+    from harness import engagement_terms, practice_targets
     errors.extend(engagement_terms.config_problems(cfg))
+    errors.extend(practice_targets.config_problems(cfg))
     from harness import unsafe_mode
     errors.extend(unsafe_mode.config_problems(cfg))
     from harness import ownership_declarations

@@ -591,6 +591,10 @@ cross_site_poc:
 # GET /engagement/<host>), just not auto-executed -- drive it with
 # POST /engagement/<host>/advance instead.
 engagement:
+  # Machines the operator owns for practice, by exact host: "shop.test" or {host: shop.test, resettable: true} when the
+  # whole application can be put back. A loopback IP counts by itself, a name only when it stands here. Checks marked
+  # "practice targets only" ask at every send and refuse everywhere else; no setting changes that (practice_targets.py).
+  practice_targets: []
   auto_escalate: false
   # Blast-radius guard for auto_escalate: hard ceiling on how many credential-
   # triggered re-crawls fire per host in one process lifetime (on top of the
