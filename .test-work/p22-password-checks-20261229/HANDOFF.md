@@ -1,0 +1,73 @@
+# P22 handoff: default and guessable passwords, on listed accounts only
+
+Built as briefed, `validators.password_checks`, off by default. The branch also holds P14 and P18b (merged at the end).
+
+## Files
+- `harness/password_tries.py`: the count (5 an account, for good) and the stored stop signs.
+- `harness/validators/password_checks_validator.py`: the check. `password_candidates.py`: vendor table, operator's file, built names.
+- `engagement_terms.password_accounts`: `{login, account, email}`, `email` optional. Catalog row WSTG-ATHN-02.
+- Tests: `test_password_checks.py`, `test_password_checks_chance.py`, `test_clean_twin_passwords.py`; fixtures `password_app.py`,
+  `clean_twin_passwords.py`.
+
+## Requests and writes for one account
+| Case | Tries | Own login | Logouts |
+|---|---|---|---|
+| no list, no page that names whoever is signed in, no candidate, too few tries left | 0 | 0 | 0 |
+| a sign at try n | n | 1 | 0 to 2 |
+| nothing works | 2 or 3 | 1 | 0 |
+| first candidate works | 5 | 2 | 2 |
+| second candidate works | 5 | 1 | 2 |
+
+Least ceiling: 9. Reads that judge are not in it: at most 12 before the first try, up to 5 before each try (its place, below), one
+after each answer that gave a session, 16 closing reads.
+
+## Order and odds
+- First candidate works: random, candidate, random, random, own login, candidate. Second one: random, candidate, candidate, random,
+  candidate. Neither fits servers that take turns by two or three logins. Every try stands at the same place (mod 6) among all
+  requests, so turns by two or three requests give all tries the same server.
+- A guest's session, or a page that names the account by luck: 1 in 12,870 at most (8 closing reads a side).
+- In process, fixed seeds: 0 confirmed in 300 (page by luck) and 60 for each of four kinds of turns; 30 more each without an own login.
+- A login that gives the account's real session for any password by luck: up to about 1 in 10. **Decided by the orchestrating
+  session: this is confirmed**, because it is broken authentication too, and the evidence says that it would look the same.
+- A lead: the first candidate works and the run has no own login there, or there is no try left for a third random password.
+
+## Vendor table
+Six entries (Grafana, RabbitMQ, Zabbix, SonarQube, MinIO, ActiveMQ), each with its address. Account and password were looked up on
+2026-12-29 through search results that quote the vendor's own pages; the pages themselves were not opened. **From memory**: the
+patterns that recognise a product (title, cookie, header). RabbitMQ and ActiveMQ often use HTTP Basic, which is not tried.
+
+## Deviations
+- The count is not in the engagement store but in a file of its own beside the legacy store (`harness/password_tries.db`, key in
+  `harness/.password_tries_key`, both ignored by git). Decided with the orchestrating session: the terms name no engagement, so there is
+  one count for good; another store, a host wipe or a closed engagement must not start a new one. No schema migration.
+- Without one of the two files nothing is tried. Deleting both by hand starts a new count; nothing can prevent that.
+- `max_tries_per_account` below 4 sends nothing: a proof needs four.
+- A login with a one-time value (CSRF field) or a captcha is not tried. Only POST logins with a name and a password field.
+- "Not tested" where no page names whoever is signed in; a JWT's own claims are not taken as proof.
+- A listed account that is a run identity with a declared login is not guessed.
+- The unsafe agent and other tools: a test pins which modules read the list or the file. The agent's rules were not changed.
+- The off state is tested by the switch and by the clean twin at the shipped defaults (0 requests), not by comparing a whole
+  engagement request by request.
+
+## Broken on purpose
+Fourteen conditions removed, thirteen noticed. The fourteenth (a listed name equal to a run identity's name, whose login uses another
+name) is covered twice: without it, no page qualifies and nothing is sent.
+
+## Labels
+All labels compared before and after: only new ones (`default_credentials`, `default_password`, `guessable_password` and their spaced
+forms). Goldens hold additions only: capability 28,427 rows unchanged, 217 new; routing 0 moved, 33 new.
+
+## Results (Linux, Python 3.14.6, 4 processors)
+The final run of the touched and pinned modules is still going; its results follow in the next commit.
+
+## Not tested
+A live target, a real product of the table, a real lockout or mail service, Windows. The full suite: the orchestrating session runs it.
+
+## Changelog lines
+- `validators.password_checks` (off): a vendor's default password, an entry of the operator's file or a built name is tried on the
+  accounts in `engagement_terms.password_accounts`, at most five tries each for good, and stops at the first sign of a lockout.
+- `engagement_terms.password_accounts`: the accounts that check may use.
+
+## Questions
+- Should the terms name an engagement, so that a new one starts at five again? Today there is one count for good.
+- Other checks that log in or send bursts (`auth_sequence`, `rate_limit`) do not count here. Should they skip listed accounts?
