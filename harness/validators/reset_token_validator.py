@@ -33,6 +33,7 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .send_failures import write_shortfall
 from . import effects as fx
 
 # A token seen in a JSON body, a reset link, or a cookie.
@@ -192,6 +193,10 @@ class ResetTokenValidator(Validator):
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
         # Triggering N reset flows is a mutating action (side effects/emails).
         method = "POST"
+        short = write_shortfall(self.run_context, self.name, finding.finding_id or "", method, self.samples,
+                                f"a sample of {self.samples} reset tokens")
+        if short is not None:
+            return self._skip(*short)
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
         content = exchange.request_body.encode() if exchange.request_body else None
@@ -200,7 +205,7 @@ class ResetTokenValidator(Validator):
         # evidence the tokens are random. A refusal stops sampling.
         refused, errors, answered, held = "", [], 0, None
         try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 for i in range(1, self.samples + 1):
                     await global_throttle.acquire(self.run_context)

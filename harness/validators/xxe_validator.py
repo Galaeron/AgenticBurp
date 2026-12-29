@@ -31,7 +31,8 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
-from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, closing_calls, repeats_for
+from .send_failures import write_shortfall
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, WRITE_CALL_REPEATS, closing_calls, repeats_for
 from . import effects as fx
 
 
@@ -170,6 +171,10 @@ def _inject_file_entity(body: str, file_uri: str = _FILE_URI) -> str:
     return f"{head}\n{doctype}\n{injected}"
 
 
+# On a write: the entity for a file, the one for our listener, and the closing proof.
+WRITES_IN_BAND, WRITES_NEEDED = 1, 2 + 2 * WRITE_CALL_REPEATS
+
+
 class XxeValidator(Validator):
     name = "xxe"
     polling_excluded = True
@@ -226,6 +231,10 @@ class XxeValidator(Validator):
         where = ("" if multipart is None else
                  f" (in the multipart part {_part_label(multipart)})")
 
+        need = WRITES_NEEDED if self.oob_callbacks_enabled else WRITES_IN_BAND
+        short = write_shortfall(self.run_context, self.name, finding.finding_id or "", method, need, "an XXE check on a write")
+        if short is not None:
+            return self._skip(*short)
         # Bind and validate configuration before even the in-band probe.
         collab = self.collab() if self.oob_callbacks_enabled else None
         # 1) In-band file-read proof first: inject a SYSTEM entity for a
@@ -233,7 +242,7 @@ class XxeValidator(Validator):
         #    response. Definitive, needs no collaborator, and is a read-only PoC.
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(
                     method, exchange.url, headers=headers,
@@ -274,7 +283,7 @@ class XxeValidator(Validator):
             await global_throttle.acquire(self.run_context)
             # The XML POST is a mutating send -> route it through the safety gate
             # (needs the allow_mutating_replay opt-in).
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 callback = collab.url(token)
                 await client.request(method, exchange.url, headers=headers,
@@ -303,10 +312,9 @@ class XxeValidator(Validator):
         async def send(xml: str):
             try:
                 await global_throttle.acquire(self.run_context)
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "",
                                             timeout=self.timeout, follow_redirects=False, verify=False) as client:
-                    return await client.request(method, exchange.url, headers=headers, content=document(lambda _x: xml),
-                                                case_ref=finding.finding_id or "")
+                    return await client.request(method, exchange.url, headers=headers, content=document(lambda _x: xml))
             except SafetyGateBlocked as e:
                 held.append(guardrails.from_authorization(e.decision))
             except httpx.HTTPError:

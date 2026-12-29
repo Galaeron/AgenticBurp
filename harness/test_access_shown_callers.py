@@ -330,7 +330,7 @@ class JwtForgeryTests(_CallerCase):
 
 
 class AccountTests(_CallerCase):
-    MUTATING = {"allow_mutating_replay": True}
+    MUTATING = {"allow_mutating_replay": True, "mutating_ceiling_by_check": {"auth_sequence": 4}}
     BODY = '{"username": "alice", "password": "Str0ng-Pw-7731"}'
 
     def run_case(self, path, cls, app, login=True):

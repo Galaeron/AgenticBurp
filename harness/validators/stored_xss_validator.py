@@ -618,8 +618,7 @@ class StoredXssValidator(Validator):
                         and (f.method or "POST").upper() == method), None)
 
         try:
-            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
-                                        follow_redirects=False, verify=False) as client:
+            async with self._client(gate, plants.case_ref) as client:
                 source = _Recorded(client, attempts, "source page GET")
                 found = await fetch_source_form(source, self._source_page_candidates(exchange),
                                                 read_headers, select, run=self.run_context)
@@ -772,7 +771,7 @@ class StoredXssValidator(Validator):
                     if not plants.may_plant(len(render_urls)):
                         break
                     try:
-                        async with self._client(gate) as client:
+                        async with self._client(gate, plants.case_ref) as client:
                             done = await self._payload_round(client, run, plants, planted_headers, name, payload)
                             if done is not None:
                                 return done
@@ -782,11 +781,11 @@ class StoredXssValidator(Validator):
                     break
             return self._plant_verdict(run, plants, fields)
         finally:
-            async with self._client(gate) as client:
+            async with self._client(gate, plants.case_ref) as client:
                 await self._restore(client, plants, body, planted_headers, run.read_headers, render_urls, attempts)
 
-    def _client(self, gate) -> GatedAsyncClient:
-        return GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
+    def _client(self, gate, case_ref: str) -> GatedAsyncClient:
+        return GatedAsyncClient(gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                 follow_redirects=False, verify=False)
 
     async def _payload_round(self, client, run: "_PlantRun", plants: _PlantLog, headers: dict, name: str,

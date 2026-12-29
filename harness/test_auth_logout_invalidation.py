@@ -140,7 +140,8 @@ class _Base(_CallerBase, unittest.TestCase):
         """_CallerBase._orch with allow_mutating_replay set per class."""
         cfg = _config()
         cfg["server"]["allowed_hosts"] = list(hosts)
-        cfg["validators"].update(active_enabled=True, allow_mutating_replay=self.mutating)
+        cfg["validators"].update(active_enabled=True, allow_mutating_replay=self.mutating,
+                                 mutating_ceiling_by_check={"auth_sequence": 2})     # a login and its logout
         orch = Orchestrator(cfg)
         model = _RecordingModel()
         orch.ollama = model

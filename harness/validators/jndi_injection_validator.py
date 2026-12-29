@@ -58,7 +58,7 @@ from .call_proof import (ANY_ADDRESS, PROVEN, UNSENT, WRITE_CALL_REPEATS, CallPr
 from .injection_targets import (PARTIAL_COVERAGE, coverage_note, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
 from .readiness import Refusal
-from .send_failures import ceiling_guardrail
+from .send_failures import within_ceiling, write_shortfall
 
 VULN_CLASS = "jndi_injection"
 # On a write, beside one lookup a mode and point: the closing proof, and the captured request once more.
@@ -433,18 +433,14 @@ class JndiInjectionValidator(Validator):
     def _affordable(self, job: _Lookups, points: list, modes: int) -> tuple[list, str, ValidationResult | None]:
         """(the points whose lookups the write ceiling pays for beside the closing proof, what was
         left out, the refusal when not one is). Decided before the first send."""
-        if job.read_only or not self.run_context.gate.config.allow_mutating_replay:
-            return points, "", None
-        left, used, ceiling = self.run_context.gate.mutating_headroom(job.case_ref or None, self.name)
-        need = modes + CLOSING_WRITES
-        if left < need:
-            why = (f"a lookup in a {job.method} and its proof need {need} writes and {left} of {ceiling} are left "
-                   f"(validators.mutating_ceiling_by_check.{self.name} >= {need})")
-            return [], "", self._unavailable(f"{why}; nothing was sent", ceiling_guardrail(
-                self.run_context.gate, job.case_ref or None, self.name, need, why))
-        kept = points[:(left - CLOSING_WRITES) // modes]
-        rest = ", ".join(f"{loc} {name!r}" for loc, name in points[len(kept):])
-        return kept, f"Not tested, the write ceiling ({ceiling}) does not pay for it: {rest}." if rest else "", None
+        def cost(count: int) -> int:
+            return count * modes + CLOSING_WRITES
+        short = write_shortfall(self.run_context, self.name, job.case_ref, job.method, cost(1),
+                                f"a lookup in a {job.method} and its proof")
+        if short is not None:
+            return [], "", self._unavailable(*short)
+        kept, left_out = within_ceiling(self.run_context, self.name, job.case_ref, job.method, points, cost)
+        return kept, left_out.strip(), None
 
     async def _judge(self, job: _Lookups, hit: str, endpoints: dict, inputs
                      ) -> tuple[ValidationResult | None, CallProof | None, str]:

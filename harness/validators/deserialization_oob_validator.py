@@ -39,12 +39,13 @@ import httpx
 
 import harness.collaborator as _collab
 from harness import global_throttle, guardrails
-from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE
+from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
-from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, CallProof, closing_calls, repeats_for
+from .send_failures import within_ceiling, write_shortfall
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, WRITE_CALL_REPEATS, CallProof, closing_calls, repeats_for
 from . import effects as fx
 from .injection_targets import replay_headers
 from .java_object_proof import examine as examine_java, java_places
@@ -144,6 +145,11 @@ def sink_candidates(exchange: HttpExchange) -> list[tuple[str, str]]:
     return out
 
 
+def writes_needed(sinks: int) -> int:
+    """For `sinks` values on a write: both beacon forms each, and one closing proof."""
+    return 2 * sinks + 2 * WRITE_CALL_REPEATS
+
+
 class DeserializationOobValidator(Validator):
     name = "deserialization_oob"
     # Engagement-path labels this leg confirms (validators/routing.py).
@@ -226,10 +232,9 @@ class DeserializationOobValidator(Validator):
             url, headers, body = self._mutate(exchange, loc, name, value)
             try:
                 await global_throttle.acquire(self.run_context)
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "",
                                             timeout=self.timeout, follow_redirects=False, verify=False) as client:
-                    return await client.request(method, url, headers=headers or None, content=body or None,
-                                                case_ref=finding.finding_id or "")
+                    return await client.request(method, url, headers=headers or None, content=body or None)
             except SafetyGateBlocked as e:
                 held.append(guardrails.from_authorization(e.decision))
             except httpx.HTTPError as e:
@@ -264,8 +269,13 @@ class DeserializationOobValidator(Validator):
         if not sinks:
             return self._skip("no base64-pickle value present to overwrite (no deserialization sink)")
 
+        method, case_ref = (exchange.method or "GET").upper(), finding.finding_id or ""
+        short = write_shortfall(self.run_context, self.name, case_ref, method, writes_needed(1),
+                                "a pickle beacon in a write and its proof")
+        if short is not None:
+            return self._skip(*short)
+        sinks, left_out = within_ceiling(self.run_context, self.name, case_ref, method, sinks, writes_needed)
         collab = self.collab()
-        method = (exchange.method or "GET").upper()
         # Beacons that got no response: a check whose beacon never reached the
         # target is not a negative. The gate's refusal stops the remaining sends.
         refused, unsent, timed_out, sends = "", [], [], 0
@@ -281,7 +291,7 @@ class DeserializationOobValidator(Validator):
                 sends += 1
                 try:
                     await global_throttle.acquire(self.run_context)
-                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         await client.request(method, url, headers=headers or None,
                                              content=body or None)
@@ -333,4 +343,5 @@ class DeserializationOobValidator(Validator):
             self.name, "not_confirmed", "deserialization", confidence=0.0,
             summary="No out-of-band callback -- the pickle value does not appear to be deserialised unsafely",
             evidence=f"Overwrote {len(sinks)} pickle-shaped sink(s) with a benign beacon payload; "
-                     f"no collaborator hit within the window.")
+                     f"no collaborator hit within the window." + left_out,
+            control_outcome=PARTIAL_COVERAGE if left_out else "")

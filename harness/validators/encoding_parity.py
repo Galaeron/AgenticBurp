@@ -419,7 +419,12 @@ async def retry_state(v, client, run) -> Retry:
     explicit = v.name in (getattr(getattr(gate, "config", None), "mutating_ceiling_by_check", None) or {})
     default_ceiling = used + PARITY_RETRY_DEFAULT_WRITES
     for k in kinds:
-        _, _, ceiling = gate.mutating_headroom(None, v.name)
+        left, _, ceiling = gate.mutating_headroom(run.case_ref or None, v.name)
+        if run.case_ref and left < per_kind + (1 if on_item else 0):    # and the caller's write-back
+            retry.trials.append(Trial(k, f"not tried (needs {used + per_kind} mutating sends; "
+                                         f"validators.mutating_ceiling_by_check.client_trust is {ceiling})"))
+            retry.hold(v, run.case_ref, used + per_kind)
+            break
         if not explicit:
             ceiling = default_ceiling
         if used + per_kind > ceiling:

@@ -180,7 +180,8 @@ class _Base(_CallerBase, unittest.TestCase):   # base named for the static check
         async def go():
             run = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=200,
                                     gate_config={"active_enabled": True,
-                                                 "allow_mutating_replay": True})
+                                                 "allow_mutating_replay": True,
+                                                 "mutating_ceiling_by_check": {"auth_sequence": 4}})
             for i, (principal, email) in enumerate(identities):
                 run.sessions.register(f"s{i}", principal,
                                       {"Authorization": "Bearer " + _jwt(90 + i, email)},
