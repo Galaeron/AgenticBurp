@@ -11,7 +11,7 @@ setUpModule, tearDownModule = module_temp_store()
 
 
 @unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
-class InclusionTests(IsolationCase):
+class InclusionTests(IsolationCase, unittest.TestCase):
     def test_scripts_that_give_a_stranger_the_users_data(self):
         for name, page in ip.SCRIPT_FLAWS.items():
             with self.subTest(script=name):
@@ -40,7 +40,7 @@ class InclusionTests(IsolationCase):
 
 
 @unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
-class LeakTests(IsolationCase):
+class LeakTests(IsolationCase, unittest.TestCase):
     def test_signs_that_follow_the_login_are_informational(self):
         for name, sign in (("frames", "frame: frames"), ("status", "script"), ("image_size", "image"),
                            ("message", "frame: messages"), ("cut_window", "window: closed")):
@@ -83,7 +83,7 @@ class LeakTests(IsolationCase):
 
 
 @unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
-class WhatTheVisitorSendsTests(IsolationCase):
+class WhatTheVisitorSendsTests(IsolationCase, unittest.TestCase):
     def test_a_login_nobody_saw_being_set_is_not_tested(self):
         result = self.judge(ip.FRAME_FLAWS["form"], "framed_action", set_cookie=None)
         self.assertEqual((result.status, self.loads), ("skipped", 1), result.summary)
