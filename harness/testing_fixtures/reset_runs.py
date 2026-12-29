@@ -66,9 +66,9 @@ def run_flow(words: str, cases: Iterable[str] = CASES, settings: Settings | None
         return asyncio.run(go()), world, kept[0]
 
 
-async def in_process(words: str, case: str, seed: int) -> ValidationResult:
+async def in_process(words: str, case: str, seed: int, *, jwt: bool = False) -> ValidationResult:
     """One dispatch without sockets or waiting: mails go straight into the run's mailbox."""
-    world = World(words, seed=seed)
+    world = World(words + (" jwt" if jwt else ""), seed=seed)
     run = context(world, sink={"folder": ".", "listen": "", "wait_seconds": 0.1})
     room = mailroom(run)
     assert room.reader is not None

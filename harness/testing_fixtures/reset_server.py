@@ -5,7 +5,7 @@ only looks like one. Its mails go to `deliver(address, raw)`: an SMTP sender, a 
 """
 from __future__ import annotations
 
-import itertools
+import base64
 import json
 import random
 import secrets
@@ -57,11 +57,15 @@ class World:
         self.secrets: set[str] = set(PASSWORDS.values())
         self.mails = 0
         self.chance = random.Random(seed)
-        self.turns = itertools.count(seed % 2)
+        self.turns = seed
         self.lock = threading.RLock()
 
     def _on(self, word: str) -> bool:
         return word in self.words
+
+    def _open_turn(self) -> bool:
+        """Servers that take turns, one of which lets anybody in: by login or by request, two or three of them."""
+        return any(self._on(f"turns{n}:{by}") and self.turns % n == 0 for n in (2, 3) for by in ("login", "request"))
 
     def _host(self, headers: dict[str, str]) -> str:
         own = urlsplit(self.base).netloc
@@ -78,6 +82,8 @@ class World:
     def __call__(self, method: str, path: str, headers: dict[str, str], body: str) -> tuple[int, dict[str, str], str]:
         with self.lock:
             self.seen.append((method, path))
+            by_login = any(word.endswith(":login") for word in self.words)
+            self.turns += int(not by_login or path.endswith("/login"))
             status, doc = self._answer(method, urlsplit(path), headers, body)
         return status, {"Content-Type": "application/json"}, json.dumps(doc)
 
@@ -118,10 +124,10 @@ class World:
         user = str(data.get("username"))
         right = user in USERS and data.get("password") == self.passwords[user]
         if user in USERS and (self._on("any_login") or self._on("chance_login") and self.chance.random() < 0.5
-                              or self._on("login_in_turns") and next(self.turns) % 2 == 0
+                              or self._open_turn()
                               or self._on("both_logins") and data.get("password") == PASSWORDS[user]):
             right = True
-        elif self._on("chance_login") or self._on("login_in_turns"):
+        elif self._on("chance_login"):
             right = False
         if self._on("guest_login") and not right:
             token = "guest-" + secrets.token_hex(12)
@@ -129,6 +135,9 @@ class World:
         if not right:
             return 401, {"error": "wrong name or password"}
         token = secrets.token_hex(16)
+        if self._on("jwt"):         # the session names its account: no read is needed to tell whose it is
+            claims = base64.urlsafe_b64encode(json.dumps({"sub": user, "jti": token}).encode()).decode().rstrip("=")
+            token = f"eyJhbGciOiJIUzI1NiJ9.{claims}.{token}"
         self.sessions[token] = user
         self.secrets.add(token)
         return 200, {"token": token}

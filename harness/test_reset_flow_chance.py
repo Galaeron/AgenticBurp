@@ -20,9 +20,9 @@ class ChanceTests(unittest.TestCase):
         logging.disable(logging.WARNING)
         self.addCleanup(logging.disable, logging.NOTSET)
 
-    def count(self, words, case, times):
+    def count(self, words, case, times, **kw):
         async def go():
-            return Counter([(await in_process(words, case, seed)).status for seed in range(times)])
+            return Counter([(await in_process(words, case, seed, **kw)).status for seed in range(times)])
         return asyncio.run(go())
 
     def test_a_login_by_chance(self):
@@ -31,10 +31,12 @@ class ChanceTests(unittest.TestCase):
         self.assertLessEqual(found, 2)
 
     def test_a_login_by_turns(self):
-        """Two servers that take turns, one of which lets anybody in: the random order is what tells."""
-        for case in (REUSE, SWAP, NO_TOKEN, OUTLIVES):
-            with self.subTest(case=case):
-                self.assertEqual(self.count("login_in_turns", case, 50)["confirmed"], 0)
+        """Two or three servers in turn, one of which lets anybody in. The order and the places exclude it."""
+        for words in ("turns2:login says_ok", "turns2:request says_ok", "turns3:login says_ok", "turns3:request says_ok"):
+            for case in (REUSE, SWAP, NO_TOKEN, OUTLIVES):
+                for jwt in (False, True):
+                    with self.subTest(words=words, case=case, jwt=jwt):
+                        self.assertEqual(self.count(words, case, 20, jwt=jwt)["confirmed"], 0)
 
     def test_the_flaw_itself_is_always_found(self):
         for case in CASES:

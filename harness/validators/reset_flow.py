@@ -3,7 +3,7 @@
 `Walk` holds one class of one dispatch: it asks for a mail, waits for it in the run's mailbox (mail_sink), sets a
 password with its token and logs in. A status or a friendly page decides nothing: a token "worked" when a login with
 the password it set opens the session of that account (session_owner). Before a flaw counts, attacks and controls go
-out three times each in a secret random order (random_order.follows), each attack with a password of its own.
+out three times each in a secret random order (random_order), each attack with a password of its own.
 
 The original password is put back at the end, through the account page when the captures show it, else with a new
 reset mail, and its login is checked. When that fails, nothing more is sent for any class of this run.
@@ -23,9 +23,10 @@ from harness import private_sends
 from harness.access_shown import refusal
 from harness.mail_sink import Mail, Mailroom, MailsSpent, digest
 from harness.run_context_requests import TypedRequest
+from harness.run_context_scope import ScopePolicy
 from .owned_login import OwnedLogin
 from .probe_leg import Sender, Stopped
-from .random_order import follows
+from .random_order import random_order, shuffled
 from .reset_known import _ID_KEY, Known, Link, Place, code_in, host_of, made_up, stated_expiry, token_links
 from .session_owner import MISSING, SessionOwner
 
@@ -127,10 +128,13 @@ class Asked:
 
 
 class Wire(Sender):
-    """probe_leg's sender. While `going_home` is set, the reads beside a login go out after a cancel too."""
+    """probe_leg's sender. While `going_home` is set, the reads beside a login go out after a cancel too.
+    `total`: every request of this check, by which a server in front may choose who answers."""
     going_home = False
+    total = 0
 
     async def request(self, request: Any, session_ref: str | None = None, *, counted: bool = True, cleanup: bool = False) -> Any:
+        self.total += 1
         return await super().request(request, session_ref, counted=counted, cleanup=cleanup or self.going_home)
 
 
@@ -140,6 +144,7 @@ class Walk:
         self.wire = Wire(run, LEG, exchange, case_ref, settings.max_requests)
         self.run, self.room, self.known, self.state, self.keeper, self.settings = run, room, known, state, keeper, settings
         self.used: list[Account] = []
+        self.place: int | None = None   # where the next deciding login goes, see _prove
         self.failed = ""                # which side of a proof ended it
         self.last: dict[str, Any] = {}
         self.sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
@@ -155,7 +160,7 @@ class Walk:
             ref = f"{LEG}-{secrets.token_hex(6)}"
             self.run.sessions.register(ref, ref, headers=credential, allowed_origins=[url], ephemeral=True)
         try:
-            out = await self.wire.request(request, ref, counted=not undo, cleanup=bool(undo))
+            out = await self.wire.request(request, ref, counted=not undo and method != "GET", cleanup=bool(undo))
         finally:
             if ref:
                 await self.run.sessions.unregister(ref)
@@ -263,12 +268,15 @@ class Walk:
     async def sets(self, token: str | None, account: Account, holder: Account | None = None, side: str = "attack") -> bool:
         """Whether a new password goes in with this token: only a login with it says so."""
         password = _password()
-        await self.set_password(token, password, account, holder)
+        answer = await self.set_password(token, password, account, holder)
+        await self._take_place()
         worked = await self.sign_in(account, password)
+        if worked and _says_no(answer):     # a login that lets anybody in now and then
+            raise Undecided("the application refused to set a password, and that password logs in all the same")
         self.last[side] = self.last["login"]
         return worked
 
-    async def change(self, account: Account, password: str, undo: str = "") -> None:
+    async def change(self, account: Account, password: str, undo: str = "") -> Any:
         """The account page's own password change, in the session of the last login."""
         assert self.known.change is not None
         exchange, (_where, kind, fields, current, new, again) = self.known.change
@@ -277,19 +285,37 @@ class Walk:
                    if k.lower() not in ("content-length", "host", "authorization", "cookie")}
         self.keeper.keep(password)
         account.tried.append(password)
-        await self._send((exchange.method or "POST").upper(), exchange.url, headers,
+        return await self._send((exchange.method or "POST").upper(), exchange.url, headers,
                          json.dumps(filled) if kind == "json" else urlencode(filled), credential=account.credential, undo=undo)
 
-    async def _prove(self, attack: Callable[[], Awaitable[bool]], control: Callable[[], Awaitable[bool]]) -> bool:
-        async def side(name: str, turn: Callable[[], Awaitable[bool]]) -> bool:
-            if await turn():
-                return True
-            self.failed = name
-            return False
-        return await follows(lambda: side("attack", attack), lambda: side("control", control), REPEATS) is True
+    async def _prove(self, attack: Callable[[], Awaitable[bool]], control: Callable[[], Awaitable[bool]],
+                     logins: bool = True) -> bool:
+        """Attacks and controls, REPEATS each, in a secret random order; every one must be its own side's.
+
+        Two or three servers that take turns, one of which lets anybody in, could give that pattern too often. So
+        the order never alternates strictly, which excludes turns by login; and the logins that decide a side stand
+        at places 0, 1 and 2 (mod 6) of all requests, so that no turn by request serves one side with one server.
+        Harmless reads of the start page fill the gaps."""
+        order = random_order(REPEATS)
+        while all(a != b for a, b in zip(order, order[1:])):
+            order = random_order(REPEATS)
+        places = {True: shuffled(REPEATS), False: shuffled(REPEATS)}
+        for attacking in order:
+            self.place = places[attacking].pop() if logins else None
+            if not await (attack if attacking else control)():
+                self.failed = "attack" if attacking else "control"
+                return False
+        return True
+
+    async def _take_place(self) -> None:
+        if self.place is not None:
+            while self.wire.total % 6 != self.place:
+                await self._send("GET", ScopePolicy.origin_of(self.wire.exchange.url) + "/", {}, "")
+        self.place = None
 
     async def _refused(self, account: Account, password: str) -> bool:
         """The control: a password nobody set does not log in."""
+        await self._take_place()
         refused = not await self.sign_in(account, password)
         self.last["control"] = self.last["login"]
         return refused
@@ -367,7 +393,7 @@ class Walk:
                 again = await self.ask(account)
                 self.last["control"] = again.out
                 return bool(again.link and again.link.host == link.host)
-            if await self._prove(attack, control):
+            if await self._prove(attack, control, logins=False):
                 return self._found(f"the host in {header} becomes the host of the mailed link, which carries the reset token",
                                    facts, plain.out)
             return Verdict(LEAD, f"with our host in {header} the mailed link went to it once, and not each time", facts)
@@ -462,8 +488,8 @@ class Walk:
             assert asked.link is not None
             facts.setdefault("mail", asked.facts())
             changed = _password()
-            await self.change(account, changed)
-            if not await self.sign_in(account, changed):
+            answer = await self.change(account, changed)
+            if not await self.sign_in(account, changed) or _says_no(answer):
                 raise Undecided("the account page's own password change did not work, so nothing outlived it")
             return await self.sets(asked.link.token, account)
 
@@ -544,6 +570,11 @@ class Walk:
         assert asked.link is not None
         await self.set_password(asked.link.token, original, account, undo=undo)
         return await self.sign_in(account, original, undo=undo)
+
+
+def _says_no(out: Any) -> bool:
+    """A plain refusal. It never proves anything, and a flaw is not confirmed against it. A redirect is none."""
+    return out.status >= 400 or 200 <= out.status < 300 and bool(refusal(out.status, out.body or ""))
 
 
 def _password() -> str:

@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode
 from .clean_twin_core import FORM, TOKENS, Capture, Reply, Request, Twin, page
 from .oauth_server import PASSWORDS, REDIRECT, SCOPE, SECRETS, World
 
-_G = "oauth"
+_CODES, _RIGHTS = "oauth_codes", "oauth_rights"      # with "oauth", three groups: a module of all six pages is too slow
 _HERE = quote("{base}")         # the twin's address, filled in when the capture is made
 _CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
@@ -40,7 +40,7 @@ def _captures(name: str, flaw: str) -> Callable[[bool], tuple[Capture, ...]]:
     return of
 
 
-def _page(name: str, proves: str, flaw: str, habits: str, looks: str) -> None:
+def _page(name: str, proves: str, flaw: str, habits: str, looks: str, group: str = "oauth") -> None:
     def handler(twin: Twin, req: Request, vulnerable: bool) -> Reply:
         words = [flaw] if vulnerable and flaw else habits.split()
         world: World = twin.of(name, lambda: World(*words, base=f"{twin.base}/{name}", api_tokens=TOKENS))
@@ -48,7 +48,7 @@ def _page(name: str, proves: str, flaw: str, habits: str, looks: str) -> None:
             status, headers, text = world(req.method, req.raw_path, req.headers, req.body)
         kind = headers.get("Content-Type", "text/html; charset=utf-8")
         return Reply(text, status, kind, {k: v for k, v in headers.items() if k != "Content-Type"})
-    page(name, legs="oauth_flow", proves=proves, group=_G, captures=_captures(name, flaw), looks=looks,
+    page(name, legs="oauth_flow", proves=proves, group=group, captures=_captures(name, flaw), looks=looks,
          login={"path": f"/{name}/login", "method": "POST", "content_type": FORM, "cookie": "idp",
                 "body": {"username": "alice", "password": PASSWORDS["alice"]}})(handler)
 
@@ -58,10 +58,10 @@ _page("sso-address", "oauth_redirect_address", "any_address", "error_names_addre
 _page("sso-verifier", "oauth_pkce_bypass", "verifier_ignored", "errors_as_200 burns",
       "answers 200 with an error for a code without its verifier")
 _page("sso-twice", "oauth_code_replay", "code_twice", "same_token_again",
-      "a repeated redemption gives the same token again, for a client that lost the answer")
+      "a repeated redemption gives the same token again, for a client that lost the answer", group=_CODES)
 _page("sso-client", "oauth_code_binding", "code_by_any_client", "error_to_client asks_every_time",
-      "sends the browser to the client's own address with an error")
+      "sends the browser to the client's own address with an error", group=_CODES)
 _page("sso-link", "oauth_account_link", "unbound", "",
-      "a callback that links accounts; the client's state and challenge tie it to who began the flow")
+      "a callback that links accounts; the client's state and challenge tie it to who began the flow", group=_RIGHTS)
 _page("sso-scope", "oauth_scope_upgrade", "scope_from_token_request", "verifier_ignored code_twice useless_token",
-      "issues tokens for anything asked, and no read takes them")
+      "issues tokens for anything asked, and no read takes them", group=_RIGHTS)

@@ -131,7 +131,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
         validators["oauth"]["complete_flows"] = True
         validators["reset_flow"]["enabled"] = True
-        if any(p.group == "reset" for p in known):      # clean_twin_reset.py drops its mails in this folder
+        if any(p.group.startswith("reset") for p in known):      # clean_twin_reset.py drops its mails in this folder
             config["mail_sink"].update(enabled=True, folder=mail_folder(), addresses=dict(ADDRESSES), max_mails=100,
                                        seconds_between_mails=0.0, wait_seconds=2.0)
         for name in ("browser_xss", "dom_xss"):

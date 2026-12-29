@@ -695,4 +695,4 @@ and revocation are POSTs.
   evidence, the ledger, the gate's log and the HTTP client's log; evidence of an answer is its status and which fields it had.
 
 Tests: `harness/test_oauth_flow.py`, `harness/test_oauth_flow_chance.py`, `harness/test_oauth_flow_drive.py`,
-`harness/test_private_sends.py`, `harness/test_clean_twin_oauth.py`.
+`harness/test_private_sends.py`, `harness/test_clean_twin_oauth.py` (and `_codes`, `_rights`).
