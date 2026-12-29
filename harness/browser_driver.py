@@ -688,13 +688,14 @@ class PlaywrightDriver:
         def make_router(identity: dict | None, kind: type[_IdentityRouter]) -> _IdentityRouter:
             return kind(url=url, headers=identity, scope=scope, cancel=cancel, gate=gate, budget=budget,
                         timeout_s=page_seconds, label="browser_driver.storage_probe", run_context=run_context)
-        keys, env = TunnelKeys(), without_model_keys()
+        keys = TunnelKeys()
         async with async_playwright() as p:
-            options = {**launch_options(keys), "env": env, "timeout": self.launch_timeout_ms}
-            browser = await p.chromium.launch(**options)
+            options = {**launch_options(keys), "timeout": self.launch_timeout_ms}
+            browser = await p.chromium.launch(**options, env=without_model_keys())
             probe = StorageProbe(
                 url, new_context=browser.new_context, make_router=make_router, keys=keys, page_seconds=page_seconds,
-                open_profile=lambda profile, **kw: p.chromium.launch_persistent_context(profile, **{**options, **kw}),
+                open_profile=lambda profile, **kw: p.chromium.launch_persistent_context(
+                    profile, **{**options, **kw}, env=without_model_keys()),
                 wait_ms=wait_ms)
             try:
                 yield probe

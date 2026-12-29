@@ -67,7 +67,19 @@ a coin, 300 that take turns and 300 that show the sign always after a while, for
   that may print the credential.
 
 ## Checks
-CHECKS_HERE
+- Linux, Python 3.14.6, Playwright 1.63.0, on `c8f2f38c`, each module in its own process, four at a time: 316 modules (the ones of this batch, the
+  goldens, the census, the orphan and class-attribution tests, `test_orchestrator_precondition` (74), and every module that names the catalog,
+  the configuration, the classes, the browser driver or the documents). One failed for a reason of its own, `test_model_key_env`: a start of
+  the browser did not name its environment at the call. Fixed in the commit after it; then that module, `test_browser_storage` (9),
+  `_tunnel` (8) and `test_api_contract` (9) passed. `testing/test_score` and `test_nightly_precision` need `testing` as the start folder and pass there.
+- `test_browser_storage` 50 s, `_scripts` 58 s, `_worker` 81 s, `_cache` 41 s, `_tunnel` 13 s, `_rules` 2 s, `_caller` 5 s; `test_clean_twin_storage` 195 s and
+  `_scripts` 179 s, beside three other modules.
+- `python -m harness.suite smoke`: exit code 0, its coverage check included.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `config_settings_gen --check`, `api_contract --check`: no findings.
+- 20 deliberate breaks, one at a time: 17 are caught. The other three have no effect alone, because another condition asks the same: the first
+  look at an altered credential, the early stop for a policy that lets plain inline scripts run, and "the target was not asked again"
+  inside the cache proof. That last one is caught when the same condition before the proof is taken out as well.
+- The full suite was not run here; the orchestrating session runs it.
 
 ## Not tested
 Windows; a live target; a site with a real certificate (HTTPS through the port is tested with a made-up name and answers of the test); WebRTC.
