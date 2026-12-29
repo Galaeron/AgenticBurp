@@ -172,6 +172,12 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-ARG-OPTION-01": ("argument_injection", "argument_option"),
     # P15: a JSON value of another type (CWE-1287); WSTG has no sub-test for it.
     "AV-TYPE-01": ("type_confusion", "type_confusion"),
+    # P20: the reset flow; WSTG-ATHN-09's row is reset_token's.
+    "AV-RESET-HOST-01": ("reset_link_poisoning", "reset_flow"),
+    "AV-RESET-REUSE-01": ("reset_token_reuse", "reset_flow"),
+    "AV-RESET-SWAP-01": ("reset_account_swap", "reset_flow"),
+    "AV-RESET-BOUND-01": ("reset_without_token", "reset_flow"),
+    "AV-RESET-CHANGE-01": ("reset_token_outlives_change", "reset_flow"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -446,7 +452,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 111)
+        self.assertEqual(rep["totals"]["requirements"], 116)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

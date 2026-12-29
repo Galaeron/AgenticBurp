@@ -220,6 +220,11 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
     "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
     "oauth_account_link", "oauth account link", "oauth_scope_upgrade", "oauth scope upgrade",
+    "reset_link_poisoning", "reset link poisoning",
+    "reset_token_reuse", "reset token reuse",
+    "reset_account_swap", "reset account swap",
+    "reset_without_token", "reset without token",
+    "reset_token_outlives_change", "reset token outlives change",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -342,6 +347,11 @@ PROVISIONAL_MARKERS = frozenset({
     "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
     "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
     "oauth_account_link", "oauth account link", "oauth_scope_upgrade", "oauth scope upgrade",
+    "reset_link_poisoning", "reset link poisoning",
+    "reset_token_reuse", "reset token reuse",
+    "reset_account_swap", "reset account swap",
+    "reset_without_token", "reset without token",
+    "reset_token_outlives_change", "reset token outlives change",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",

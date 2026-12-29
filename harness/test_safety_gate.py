@@ -676,6 +676,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "type_confusion_validator.py",
             # oauth_known.py: a `== "POST"` guard that tells a captured token request; it sends nothing.
             "oauth_known.py",
+            # reset_known.py and reset_flow_validator.py: method names in guards and texts; reset_flow.py sends.
+            "reset_known.py", "reset_flow_validator.py",
         }
 
         violations = []

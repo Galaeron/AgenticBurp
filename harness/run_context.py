@@ -822,6 +822,8 @@ class RunContext:
     # fixture: its sends skip the shared rate and per-origin pacing
     # (global_throttle.pacing_exempt). Every other run is paced.
     pacing_exempt: bool = field(default=False, repr=False, compare=False)
+    # What a check opened for this run (its mailbox, mail_sink.mailroom) is closed with it.
+    closers: list = field(default_factory=list, repr=False, compare=False)
     # identity_headers.Lease of the engagement running on this run (set and restored by
     # identity_headers.leased), so its readers see the roles it registered. None: only
     # the operator's identities.
@@ -971,6 +973,8 @@ class RunContext:
         return self.target_transport()
 
     async def aclose(self) -> None:
+        while self.closers:
+            await self.closers.pop()()
         if self._default_client is not None:
             await self._default_client.aclose()
             self._default_client = None

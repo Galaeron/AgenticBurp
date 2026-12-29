@@ -353,6 +353,9 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Execution proofs make the target call our listener.
     "validators.ssti.execution_proof",
     "validators.deserialization.execution_proof",
+    # A reset flow changes a password; the mailbox opens a port or asks a mail catcher.
+    "validators.reset_flow.enabled",
+    "mail_sink.enabled",
     # Finished OAuth flows sign in and redeem codes.
     "validators.oauth.complete_flows",
     # Click exploration clicks page controls in the browser -- active traffic.

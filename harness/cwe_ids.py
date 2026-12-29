@@ -145,6 +145,12 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "oauth_code_binding": CweRef(863, "Incorrect Authorization", _A01),
     "oauth_account_link": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
     "oauth_scope_upgrade": CweRef(863, "Incorrect Authorization", _A01),
+    # reset_flow_validator. The poisoned link is a flaw of how the recovery mail is made, not a redirect (601).
+    "reset_link_poisoning": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
+    "reset_token_reuse": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
+    "reset_without_token": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
+    "reset_token_outlives_change": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
+    "reset_account_swap": CweRef(639, "Authorization Bypass Through User-Controlled Key", _A01),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),

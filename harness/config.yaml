@@ -1722,6 +1722,35 @@ validators:
     # leads. On top come only the revocations of the tokens the check was issued: 2 a token at most.
     max_writes: 60
     proof_repeats: 3
+  # The whole password-reset flow with accounts of the run (AV-RESET-*, validators/reset_flow_validator.py):
+  # our host in the mailed link, a token used twice, a token with another account's name, no token at all, a
+  # token that outlives a password change (CWE-640, CWE-639). A mail that arrived or a login that works proves
+  # it, never a status. Off by default. Needs mail_sink, the captured requests of the flow, an identity with a
+  # declared login and address, active_enabled, allow_mutating_replay and mutating_ceiling_by_check:
+  # {reset_flow: 20} (20 at least). The password is changed and put back. See docs/WRITE_CHECKS.md.
+  reset_flow:
+    enabled: false
+    max_requests: 60               # in one class, reads included; what is put back is not held by it
+    max_wait_seconds: 0            # wait this long at most for a token to expire; 0: not tested
+
+# A mailbox of the run's own (harness/mail_sink.py), for the checks whose proof is a mail that arrived. Off
+# by default: no port is opened. Set exactly one of listen, folder and catcher. Only the addresses declared
+# here exist: mail for any other is refused, nothing is relayed or sent. Mail content stays in memory.
+mail_sink:
+  enabled: false
+  listen: ""                       # "127.0.0.1:2525": an SMTP receiver; the target must deliver to it
+  folder: ""                       # a folder of .eml files that something else fills
+  catcher: ""                      # "http://127.0.0.1:8025": the HTTP interface of a local Mailpit
+  addresses: {}                    # run identity -> address, e.g. {alice: "alice@test.example"}
+  max_message_bytes: 1000000
+  max_messages: 200                # kept in one run
+  max_connections: 8
+  connection_seconds: 30.0
+  # Requests that make the target send a mail: at most max_mails in one run, all checks together, and one
+  # every seconds_between_mails. wait_seconds: how long a mail may take to arrive.
+  max_mails: 12
+  seconds_between_mails: 3.0
+  wait_seconds: 15.0
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

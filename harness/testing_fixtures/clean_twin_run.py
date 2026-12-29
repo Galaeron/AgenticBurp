@@ -29,6 +29,7 @@ from harness.testing_fixtures.fake_store import temp_store
 
 from .clean_twin import HOST, PAGES, TOKENS, USERS, Capture, Twin
 from .clean_twin_execution import ZONE, dns_port
+from .clean_twin_reset import ADDRESSES, mail_folder
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 # Enough writes for every leg that restores what it changed.
@@ -36,7 +37,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
            "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
-           "code_eval argument_option page_directives execution_proof oauth_flow").split()
+           "code_eval argument_option page_directives execution_proof oauth_flow reset_flow").split()
 
 
 class _Sinks(HTMLParser):
@@ -129,6 +130,10 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
         validators["oauth"]["complete_flows"] = True
+        validators["reset_flow"]["enabled"] = True
+        if any(p.group == "reset" for p in known):      # clean_twin_reset.py drops its mails in this folder
+            config["mail_sink"].update(enabled=True, folder=mail_folder(), addresses=dict(ADDRESSES), max_mails=100,
+                                       seconds_between_mails=0.0, wait_seconds=2.0)
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)
