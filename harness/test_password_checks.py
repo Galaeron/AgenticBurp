@@ -133,6 +133,22 @@ class ProofTests(Base):
         result = served(app, prepare=lambda run: run.experiment_context.update(captured=held(app)[::2]))
         self.assertStopped(app, result, 0, "no page of the run shows")
 
+    def test_a_page_that_names_the_account_only_at_first_proves_nothing(self):
+        app = PasswordApp("forgets")
+        self.assertStopped(app, served(app), 5, "every time")
+
+    def test_every_try_stands_at_the_same_place_among_all_requests(self):
+        app = PasswordApp()
+        real, places = app.login, []
+
+        def login(user, password):
+            if user == "admin":
+                places.append(len(app.log) % 6)
+            return real(user, password)
+        app.login = login
+        self.assertEqual(served(app).status, "confirmed")
+        self.assertEqual((len(places), len(set(places))), (5, 1), places)
+
     def test_a_session_that_cannot_be_ended_is_said(self):
         self.assertIn("a session was left open", served(PasswordApp("no_logout")).evidence)
 
@@ -149,7 +165,7 @@ class ProofTests(Base):
 class StopTests(Base):
     def test_each_sign_ends_the_account_at_once(self):
         for word, tries, why in (("lock_1", 2, "sign of a lockout"), ("captcha_2", 3, "captcha"), ("counts", 1, "counts the tries"),
-                                 ("soft_2", 3, "more slowly"), ("second_factor", 2, "second factor")):
+                                 ("other_words_1", 2, "unlike the one"), ("soft_2", 3, "more slowly"), ("second_factor", 2, "second factor")):
             with self.subTest(word):
                 temp_store(self)
                 app = PasswordApp(word, password="admin" if word == "second_factor" else "Not-Known-1")
@@ -336,6 +352,11 @@ class ListTests(Base):
     def test_an_account_of_the_run_is_not_guessed(self):
         app = PasswordApp()
         served(app, accounts=(OWN[0],), settings={"company": "Acme"})
+        self.assertEqual(app.tried, [])
+
+        def signs_in_as_another(run):
+            run.sessions.identities()[0].login["body"] = "username=other&password=x"
+        served(app, accounts=(OWN[0],), settings={"company": "Acme"}, prepare=signs_in_as_another)
         self.assertEqual(app.tried, [])
 
     def test_a_login_with_a_one_time_value_is_not_repeated(self):

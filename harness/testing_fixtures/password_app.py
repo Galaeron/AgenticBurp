@@ -17,7 +17,8 @@ Answer = tuple[int, dict[str, str], str]
 
 class PasswordApp:
     """`admin` has the password `password`. Words: lock_3, lock_5, address_3, soft_2, captcha_2, second_factor,
-    any_password, guest, counts, by_chance, turns_2, turns_3, request_2, request_3, page_by_chance, no_logout."""
+    any_password, guest, counts, by_chance, turns_2, turns_3, request_2, request_3, page_by_chance,
+    no_logout, other_words_1 (another wrong answer after one), forgets (the page names the account three times only)."""
 
     def __init__(self, *words: str, password: str = "admin", seed: int = 7, own: tuple[str, str] = OWN,
                  name: str = "admin") -> None:
@@ -28,6 +29,7 @@ class PasswordApp:
         self.log: list[tuple[str, str]] = []
         self.tried: list[tuple[str, str]] = []
         self.wrong: dict[str, int] = {}
+        self.shown = 0
 
     def number(self, word: str) -> int:
         return next((int(w.rpartition("_")[2]) for w in self.words if w.startswith(word + "_")), 10**9)
@@ -44,7 +46,8 @@ class PasswordApp:
         if path == "/profile":
             if "page_by_chance" in self.words and self.rng.random() < 0.5:
                 user = "admin"
-            if not user:
+            self.shown += bool(user) and user != self.own
+            if not user or "forgets" in self.words and user != self.own and self.shown > 3:
                 return 302, {"Location": "/login"}, ""
             out = "" if "no_logout" in self.words else "<a href='/logout'>Log out</a>"
             return 200, {}, f"<h1>Profile of {user}</h1>{out}"
@@ -84,6 +87,8 @@ class PasswordApp:
                 return 200, {}, "Enter the code of your authenticator"
             return self.session(user)
         self.wrong[user] = wrong + 1
+        if wrong >= self.number("other_words"):
+            return 401, {}, "please call the service desk"
         return 401, {}, "wrong name or password" + (f", {9 - wrong} attempts left" if "counts" in self.words else "")
 
 
