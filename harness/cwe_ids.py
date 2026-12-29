@@ -175,6 +175,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "file_tool_fetch": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
     "remote_file_inclusion": CweRef(98, "Improper Control of Filename for Include/Require Statement in PHP Program "
                                         "('PHP Remote File Inclusion')", _A03),
+    "upload_server_settings": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
+    "archive_path_traversal": CweRef(22, "Improper Limitation of a Pathname to a Restricted Directory "
+                                         "('Path Traversal')", _A01),
+    "upload_race": CweRef(367, "Time-of-check Time-of-use (TOCTOU) Race Condition", _A04),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),

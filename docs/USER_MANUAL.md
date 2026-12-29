@@ -591,13 +591,16 @@ validators:
 | `active_content` (practice) | `upload_active` | Does the server run an uploaded file (CWE-434)? The captures have to show PHP, JSP, ASP.NET or ASP | three files give the product of two random numbers, and the same files named .txt give their text |
 | `file_tools` (practice) | `upload_tools` | Does a picture tool fetch an address an SVG refers to (CWE-918)? Needs the callback listener | five files with a reference call our listener, and five that hold the address as text or in a comment do not |
 | `remote_include` (practice) | `remote_include` | Does a parameter that names a page take a page from another address (CWE-98)? PHP and a captured GET only | the harmless sum our listener serves as plain text is worked out, and two bare numbers are not |
+| `server_settings` (practice, resettable) | `upload_settings` | Does a settings file among the uploads change the server (CWE-434)? | a made-up extension gets the type with a new random parameter, 3 of 3 times, and loses it with the file; the same text under a harmless name does nothing |
+| `archive_paths` (practice, resettable) | `upload_archive` | Does an entry named `../` leave its folder (CWE-22)? | the entry is served one level up, 3 of 3 times; one without `../` stays in the folder |
+| `upload_race` (practice) | `upload_race` | Is a forbidden file served until it is removed (CWE-367)? | 2 of 3 are read during their upload, and never before or after it |
 
 - Every file is small and harmless: a random word, or the product of two random numbers. It is removed again, and a read shows that it
   is gone. One that stays is named with its address in the first line of the result (`LEFT CHANGED`), and nothing more is uploaded.
 - A check starts only when the way back is known: capture a `DELETE` of an uploaded object, or mark a practice target `resettable`.
 - For the practice checks add `upload_active: 12` and `upload_tools: 20` to `mutating_ceiling_by_check` (4 is enough for a lead of
-  `upload_tools`). `remote_include` only reads. `max_files` holds for all checks of one run together: `upload_active` takes 6 files,
-  `upload_tools` 10, so run those two in runs of their own.
+  `upload_tools`). `remote_include` only reads. `max_files` holds for each check in one run: `upload_active` takes 6 files for one upload,
+  `upload_tools` 10.
 - The checks marked practice run on the machines of `engagement.practice_targets` only. No setting changes that.
 
 ### The password-reset flow, with a mailbox of the run (off by default)

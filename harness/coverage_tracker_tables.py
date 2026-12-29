@@ -348,6 +348,7 @@ _LEG_CONFIRMATIONS = {
     "upload_active", "upload_tools",
     # Practice targets only, a captured GET of a PHP application.
     "remote_include",
+    "upload_settings", "upload_archive", "upload_race",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

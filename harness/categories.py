@@ -97,6 +97,7 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "two_kind_upload",
     "photo_location",
     "active_upload", "file_tool_fetch", "remote_file_inclusion",
+    "upload_server_settings", "archive_path_traversal", "upload_race",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -416,6 +417,11 @@ _SYNONYMS: dict[str, str] = {
     "svg fetch": "file_tool_fetch",
     "remote_file_inclusion": "remote_file_inclusion",
     "remote file inclusion": "remote_file_inclusion",
+    "upload_server_settings": "upload_server_settings", "upload server settings": "upload_server_settings",
+    "htaccess upload": "upload_server_settings", "web.config upload": "upload_server_settings",
+    "archive_path_traversal": "archive_path_traversal", "archive path traversal": "archive_path_traversal",
+    "zip slip": "archive_path_traversal", "zip_slip": "archive_path_traversal", "tar slip": "archive_path_traversal",
+    "upload_race": "upload_race", "upload race": "upload_race", "upload race condition": "upload_race",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",

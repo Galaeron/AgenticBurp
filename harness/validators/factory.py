@@ -123,7 +123,8 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 
 # leg -> its switch in validators.upload_depth.
 UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds", "upload_active": "active_content",
-                "upload_tools": "file_tools", "remote_include": "remote_include"}
+                "upload_tools": "file_tools", "remote_include": "remote_include",
+                "upload_settings": "server_settings", "upload_archive": "archive_paths", "upload_race": "upload_race"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
                     **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
@@ -202,6 +203,9 @@ SPECS: dict[str, _Spec] = {
     "upload_active": (".upload_active_validator:UploadActiveValidator", _upload_depth),
     "upload_tools": (".upload_tools_validator:UploadToolsValidator", _upload_tools),
     "remote_include": (".remote_include_validator:RemoteIncludeValidator", _oob),
+    "upload_settings": (".upload_settings_validator:UploadSettingsValidator", _upload_depth),
+    "upload_archive": (".upload_archive_validator:UploadArchiveValidator", _upload_depth),
+    "upload_race": (".upload_race_validator:UploadRaceValidator", _upload_depth),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),

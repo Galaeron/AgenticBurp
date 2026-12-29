@@ -75,7 +75,7 @@ class World:
         return self.capture("GET", "/index.php?page=home.php", answer="<p>Welcome</p>")
 
     def captures(self) -> list[HttpExchange]:
-        return [self.upload(), self.capture("DELETE", "/files/7", status=204), self.page()]
+        return [self.upload(), self.capture("DELETE", "/files/0", status=204), self.page()]
 
     # -- the application ----------------------------------------------------------------------------------------------
     def __call__(self, method: str, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], Any]:

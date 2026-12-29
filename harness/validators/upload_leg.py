@@ -2,16 +2,16 @@
 and the way it goes away.
 
 A check starts only when the way back is known: a captured DELETE of one object of the collection the upload goes to, or a
-practice target its operator can put back (practice_targets.can_be_reset). An id that the captured uploads were given, or one
-that was given twice, is never deleted: such an upload replaces somebody's object. After a removal a read shows that the file is
-gone. A file that stays is named with its address in the first line of the result, and nothing more is uploaded.
+practice target its operator can put back (practice_targets.can_be_reset). An id or address that the captures name, or that two
+files of the run share, is never deleted: such an upload may have replaced somebody's object. After a removal a read shows that
+the file is gone. A file that stays is named with its address in the first line of the result, and nothing more is uploaded.
 
 Every upload and every removal is a write of the check's own ceiling. Reads are not.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -57,6 +57,15 @@ def _path(url: str) -> str:
     return urlsplit(url).path.rstrip("/")
 
 
+def _place(url: str, base: str = "") -> str:
+    """One spelling of an address: its path and its query."""
+    try:
+        at = urlsplit(urljoin(base, url))
+    except ValueError:
+        return ""
+    return unquote(at.path.rstrip("/")) + (f"?{unquote(at.query)}" if at.query else "")
+
+
 def _same_site(a: str, b: str) -> bool:
     return ScopePolicy.origin_of(a) == ScopePolicy.origin_of(b)
 
@@ -93,6 +102,14 @@ class Stored:
     id: str = ""
     url: str = ""           # where it was found again
     got: Any = None         # the read that found it
+    gone: Callable[[], Awaitable[bool]] | None = None       # shows that it is gone, where a read of its address cannot
+    shared: bool = False    # its id or address is also another object's, so no DELETE may name it
+
+    @property
+    def mark(self) -> str:
+        """What an answer that names this file holds: its random stem, or the whole name where that is a fixed one."""
+        stem = self.name.rpartition(".")[0]
+        return stem if stem.startswith("probe-") else self.name
 
 
 def bytes_of(out: Any) -> bytes:
@@ -126,12 +143,17 @@ class Uploads:
     kept: list[Stored] = field(default_factory=list)
     left: list[str] = field(default_factory=list)
     _given: set[str] = field(default_factory=set)
+    _taken: set[str] = field(default_factory=set)      # addresses the captures name: somebody's objects
     _place: int = 0         # which of the possible addresses held the last file that was found
 
     def __post_init__(self) -> None:
         for c in captured(self.sender.run):
             if (c.method or "").upper() in ("POST", "PUT") and _path(c.url) == _path(self.exchange.url):
                 self._given.add(_created_id(SimpleNamespace(body=c.response_body, headers=c.response_headers)))
+            if c.response_status is not None and c.response_status < 400:
+                named = [c.url, *_NAMED.findall((c.response_body or "").replace("\\/", "/")),
+                         *(v for k, v in (c.response_headers or {}).items() if k.lower() == "location")]
+                self._taken |= {_place(word, c.url) for word in named if "/" in word}
         self._given.add(_created_id(SimpleNamespace(body=self.exchange.response_body, headers=self.exchange.response_headers)))
 
     async def _form(self) -> tuple[str, str, dict[str, str]]:
@@ -154,9 +176,9 @@ class Uploads:
             raise Stopped("a file stayed on the target, so nothing more is uploaded")
         if len(data) > settings.max_bytes:
             raise Stopped(f"the file is larger than validators.{SECTION}.max_bytes")
-        files: set[Any] = sender.run.probed_inputs.setdefault(SECTION, set())
+        files: set[Any] = sender.run.probed_inputs.setdefault(f"{SECTION}:{self.leg.name}", set())
         if len(files) >= settings.max_files:
-            raise Stopped(f"the run already uploaded {settings.max_files} files (validators.{SECTION}.max_files)")
+            raise Stopped(f"this check already uploaded {settings.max_files} files in this run (validators.{SECTION}.max_files)")
         url, part, extra = await self._form()
         built = httpx.Request("POST", url, data=extra, files={part: (name, data, kind)})
         headers = {k: v for k, v in sender.headers.items() if k.lower() not in ("content-type", "content-length")}
@@ -179,8 +201,7 @@ class Uploads:
     def places(self, stored: Stored) -> list[str]:
         """Where the file may be served, on this run's hosts; the kind of place that held the last one first."""
         url, body = self.exchange.url, (stored.out.body or "").replace("\\/", "/")
-        stem = stored.name.rpartition(".")[0] or stored.name
-        named = [urljoin(url, word) for word in _NAMED.findall(body) if stem in word and "/" in word]
+        named = [urljoin(url, word) for word in _NAMED.findall(body) if stored.mark in word and "/" in word]
         named += _serving_candidates(stored.out.to_httpx_response("POST", url), url, stored.name)
         if location := header(stored.out, "location"):
             named.append(urljoin(url, location))
@@ -216,32 +237,44 @@ class Uploads:
 
     def _address(self, stored: Stored) -> str:
         """What the captured DELETE is asked for this file; "" when it cannot be said for certain."""
-        if self.shape is None:
+        if self.shape is None or stored.shared:
             return ""
         above, _, last = self.shape.url.rpartition("/")
         by_name = "." in unquote(last)
         served = unquote(_path(stored.url).rpartition("/")[2]) if stored.url else stored.name
         key = served if by_name else stored.id
-        stem = stored.name.rpartition(".")[0]
-        if not key or key in self._given or by_name and stem not in key:
+        if not key or key in self._given or by_name and stored.mark not in key:
             return ""
-        if _path(above) != _path(self.exchange.url) and stem not in (stored.out.body or ""):
+        if _path(above) != _path(self.exchange.url) and stored.mark not in (stored.out.body or ""):
             return ""           # beside the upload's address: only an object whose answer names our file
+        url = f"{above}/{quote(key, safe='')}"
+        if _place(url) in self._taken:
+            return ""
         self._given.add(key)
-        return f"{above}/{quote(key, safe='')}"
+        return url
+
+    async def _is_gone(self, stored: Stored, url: str) -> bool:
+        if stored.gone is not None:
+            return await stored.gone()
+        now = await self.read(url)
+        return now.status in (404, 410) or bool(stored.got is not None and now.status < 300 and stored.data not in bytes_of(now)
+                                                and bytes_of(now) != bytes_of(stored.got))
 
     async def remove(self, stored: Stored) -> bool:
-        """Take one file away and read that it is gone; else its address is noted."""
+        """Take one file away and read that it is gone; else its address is noted. A file no DELETE reaches may have gone with
+        another one, or the application took it away itself: a read of the address that served it says so."""
         self.kept = [s for s in self.kept if s is not stored]
+        twins = [s for s in self.kept if s.id and s.id == stored.id or s.url and s.url == stored.url]
+        for s in (stored, *twins):
+            s.shared = s.shared or bool(twins) or bool(s.url) and _place(s.url) in self._taken
         try:
             if url := self._address(stored):
                 assert self.shape is not None
                 await self.sender.request(TypedRequest("DELETE", url, headers=plain_headers(self.shape), restore_ref=stored.name),
                                           self.sender.session_ref, counted=False, cleanup=True)
-                gone = await self.read(stored.url or url)
-                if gone.status in (404, 410) or stored.got is not None and gone.status < 300 and stored.data not in bytes_of(gone) \
-                        and bytes_of(gone) != bytes_of(stored.got):
-                    return True
+            if (url or stored.url) and await self._is_gone(stored, stored.url or url):
+                self._given.discard(unquote(url.rpartition("/")[2]))     # free again: an application may give it to the next file
+                return True
         except Stopped:
             pass
         self.left.append(stored.url or f"{stored.name} (uploaded to {_path(self.exchange.url)}, its address is not known)")

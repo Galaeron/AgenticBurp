@@ -1,15 +1,15 @@
-# P27 handoff: the part of this branch is finished (five of eight checks); the other three are built on `claude/r8-upload-practice`
+# P27 handoff: all eight checks are built and merged on this branch
 
-Branch `claude/r7c-upload-depth`. Here: `upload_photo`, `upload_two_kinds`, `upload_active`, `upload_tools`, `remote_include`. The other session builds
-`upload_settings`, `upload_archive`, `upload_race`.
+Branch `claude/r7c-upload-depth`, holds `claude/r8-upload-practice` at `fa2a6d9`. This file: `upload_photo`, `upload_two_kinds`, `upload_active`, `upload_tools`,
+`remote_include`. `upload_settings`, `upload_archive` and `upload_race` are in [HANDOFF-B.md](HANDOFF-B.md).
 
 ## Decided by the orchestrating session (2026-12-29)
 1. Loopback does not count by itself: every practice target stands in `engagement.practice_targets`. **Done**.
-2. `upload_archive` runs on resettable targets only; `upload_settings` too, unless the address answers 404 before. Open (`UploadLeg.needs_reset`).
+2. `upload_archive` and `upload_settings` run on resettable targets only. **Done** (HANDOFF-B.md).
 3. A body the run changed: `run_context_send.admit_hop` refuses the hop before the gate, so no write is counted. **Done**, with a test.
 
 ## Done
-- **Section `validators.upload_depth`**: eight switches, all false, all forced off by passive-only. A switch whose check is not built yet does nothing.
+- **Section `validators.upload_depth`**: eight switches, all false, all forced off by passive-only.
 - **`upload_photo`** (CWE-1230, `AV-UPLOAD-PHOTO-01`) and **`upload_two_kinds`** (CWE-434, `AV-UPLOAD-KINDS-01`): as before.
 - **`upload_active`** (class `active_upload`, CWE-434, `AV-UPLOAD-ACTIVE-01`), practice only. Three files that print a sum, the same three named .txt, `out_of_step`,
   then `reads_follow`. The language comes from the captures (`validators/page_language.py`: ending of the path, X-Powered-By, session cookie).
@@ -46,7 +46,7 @@ Against `475ec32`: `remote file inclusion`, `active upload`, `executable upload`
 ## A new check: the places
 `factory.UPLOAD_DEPTH` and `SPECS`; `coverage_model_catalog_uploads.UPLOAD_ROWS`; `ROWS` in `test_upload_depth_drive.py`; `LEGS` in `upload_runs.py`; flaw words in
 `upload_server.py`; then every place `git grep -n "upload_two_kinds\|two_kind_upload" -- harness testing docs` shows. The requirement count in `test_wstg_catalog_ids.py` goes
-up by one (now 137). Golden files: `--record` for capability and confirmed. The routing file has no recorder: write `engagement_routes()` and
+up by one (now 140). Golden files: `--record` for capability and confirmed. The routing file has no recorder: write `engagement_routes()` and
 `registry_routes()` without the empty routes, keys sorted, no spaces, no final newline. Compare with the version before: additions only.
 
 ## Results (Python 3.14.6, Linux, the packages of requirements.lock, Chromium)
@@ -54,15 +54,12 @@ up by one (now 137). Golden files: `--record` for capability and confirmed. The 
   `test_no_orphan_test_files`; every smoke module in its own process under one COVERAGE_RUN_ID, then the coverage gate: exit 0.
 - Clean twin: `test_clean_twin`, `test_clean_twin_writes`, `test_clean_twin_uploads`, `test_clean_twin_uploads_practice`. The other twin modules were not run.
 - ruff, mypy, import rules, error policy, history refs, settings stub: clean.
-- Golden files against `475ec32`: routing +87, capability +651 rows (the stored positions moved by three, the decisions behind them are the same), nothing gone or
-  changed; `confirmed_golden` only its cell counts.
+- After the merge the golden files were recorded again. Against `fa2a6d9`: routing +87, capability +651 rows; against this branch before the merge: routing +112,
+  capability +651. Nothing gone or changed; `confirmed_golden` only its cell counts.
 - Not run: full suite, Windows, a live target, a real PHP or a real picture tool (the servers of the tests stand in for both).
 
 ## Next step
-1. Merge with `claude/r8-upload-practice`. Both add lines at the same places; the requirement count (137 here) and `LEGS` in `upload_runs.py` have to be added up, and the
-   golden files recorded again after the merge.
-2. The twin needs `resettable: true` for `upload_archive` and `upload_settings`; that also lets the checks start without a captured DELETE.
-3. The full suite and Windows.
+The full suite and Windows, then the owner's live trial on a practice target.
 
 ## Deviations
 1. `localhost` must be listed, since it is a name.
@@ -72,7 +69,7 @@ up by one (now 137). Golden files: `--record` for capability and confirmed. The 
    `ExecutionOutcome.executed`, which would record a write that never left. A withheld value is refused the same way.
 5. A file whose upload got no usable answer is named as left ("if the application kept it").
 
-6. `upload_active` and `upload_tools` together need 16 files and one run gives 12 (`max_files`): run them in runs of their own. The manual says so.
+6. The captured DELETE of the test server names an id no upload is given: an address the captures name is never deleted since the merge.
 7. `upload_tools` counts 4 writes as the least; between 4 and 19 a call is a lead. The document case (CWE-611) of the brief is not built, only SVG.
 8. `upload_active` sends text files with the type text/plain; an application that judges the first bytes refuses them, and the check then says so.
 

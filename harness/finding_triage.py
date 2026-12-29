@@ -236,6 +236,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
     "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
+    "upload_server_settings", "upload server settings", "archive_path_traversal", "archive path traversal", "zip slip",
+    "upload_race", "upload race",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -378,6 +380,8 @@ PROVISIONAL_MARKERS = frozenset({
     "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
     "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
+    "upload_server_settings", "upload server settings", "archive_path_traversal", "archive path traversal", "zip slip",
+    "upload_race", "upload race",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",

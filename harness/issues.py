@@ -596,6 +596,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "upload_two_kinds": ("two_kind_upload",),
     "upload_photo": ("photo_location",),
     "upload_active": ("active_upload",), "upload_tools": ("file_tool_fetch",), "remote_include": ("remote_file_inclusion",),
+    "upload_settings": ("upload_server_settings",), "upload_archive": ("archive_path_traversal",),
+    "upload_race": ("upload_race",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1107,6 +1109,9 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "active_upload": "An uploaded file must never be run by the server.",
     "file_tool_fetch": "A tool that reads an uploaded picture must not fetch what the picture refers to.",
     "remote_file_inclusion": "User input must never choose the file or the address a page is included from.",
+    "upload_server_settings": "An uploaded file must never be read by the web server as its settings.",
+    "archive_path_traversal": "An entry of an archive must never be written outside the folder the archive is unpacked in.",
+    "upload_race": "An uploaded file must be judged before it lies where it is served.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",
 }

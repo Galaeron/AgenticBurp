@@ -29,7 +29,7 @@ CLASSES = {leg: LEGS[leg].finding_class for leg in LEGS}
 
 
 class DriveTests(unittest.TestCase):
-    def drive(self, words, switches):
+    def drive(self, words, switches, practice=("127.0.0.1",)):
         """(statuses of the rows' cells, the findings, the world); `switches`: what validators.upload_depth changes."""
         world = World(words)
         config = caller._config()
@@ -40,7 +40,7 @@ class DriveTests(unittest.TestCase):
                 validators.setdefault(name, {})["enabled"] = False
         validators["upload_depth"] = {**validators.get("upload_depth", {}), "callback_timeout": 0.3, **switches}
         validators["mutating_ceiling_by_check"] = dict.fromkeys(LEGS, 20)
-        config.setdefault("engagement", {})["practice_targets"] = ["127.0.0.1"]
+        config.setdefault("engagement", {})["practice_targets"] = list(practice)
 
         async def go(base):
             orch = Orchestrator(config)

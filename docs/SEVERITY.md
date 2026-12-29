@@ -118,6 +118,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 |---|---|---|---|---|---|---|---|
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | active_upload | L | L | N | U | H/H/H | L/L/N | 8.8 high |
+| archive_path_traversal | L | N | N | U | N/H/L | N/L/N | 8.2 high |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | cached_account_page | H | N | R | U | L/N/N | L/N/N | 3.1 low |
@@ -197,6 +198,8 @@ The profile defaults, and the score of the "if confirmed" vector:
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
 | two_kind_upload | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | type_confusion | L | L | N | U | H/L/N | L/N/N | 7.1 high |
+| upload_race | H | N | N | U | L/L/N | N/L/N | 4.8 medium |
+| upload_server_settings | L | N | N | U | H/H/N | N/L/N | 9.1 critical |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |

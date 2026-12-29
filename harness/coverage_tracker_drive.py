@@ -112,6 +112,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "upload_two_kinds",
     "upload_photo",
     "upload_active", "upload_tools",
+    "upload_settings", "upload_archive", "upload_race",
     # answers of one mail connection: a second request on it could read the first one's
     "mail_command",
 })
