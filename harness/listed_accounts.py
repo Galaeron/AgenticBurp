@@ -7,6 +7,7 @@ password_tries counts. The declared login of a run identity, with its own passwo
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import unicodedata
 from collections.abc import Iterator
@@ -30,8 +31,8 @@ def account_name(name: str) -> str:
 
 def address(url: str) -> tuple[str, str]:
     """The origin and path of a login, in one form for the spellings a server takes as the same."""
-    path = unquote(urlsplit(url).path).partition(";")[0]
-    return ScopePolicy.origin_of(url), "/" + "/".join(p for p in path.casefold().split("/") if p not in ("", "."))
+    path = unquote(urlsplit(url).path).partition(";")[0].casefold()
+    return ScopePolicy.origin_of(url), "/" + posixpath.normpath("/" + path).strip("/")
 
 
 def login_fields(body: Any, content_type: str) -> tuple[dict, str]:

@@ -121,7 +121,8 @@ class RuleTests(unittest.TestCase):
         login = "https://t.test/login"
         for url, body in ((login, "user=admin&password=x"), (login, b"user=admin"), (login + "?u=ADMIN", None),
                           (login, '[{"a": {"b": ["admin"]}}]'), (login, '{"user": "admin", "user": "bob"}'),
-                          (login, "<login><user>admin</user></login>"), ("https://T.test:443/Login/", "user=admin")):
+                          (login, "<login><user>admin</user></login>"), ("https://T.test:443/Login/", "user=admin"),
+                          ("https://t.test/x/../login", "user=admin"), ("https://t.test//./login;v=1", "user=admin")):
             self.assertTrue(self.refused(url, body), (url, body))
         for url, body in ((login, "user=administrator&password=x"), (login, "user=bob&password=admin"), (login, None),
                           ("https://t.test/profile", "user=admin"), ("https://other.test/login", "user=admin")):
