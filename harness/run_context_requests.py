@@ -31,7 +31,9 @@ def split_set_cookie(value: str) -> list[str]:
 # Typed request + outcome
 # ---------------------------------------------------------------------------
 
-WITHHOLDING_CAPABILITIES = frozenset({"public_backends", "oauth_flow"})
+WITHHOLDING_CAPABILITIES = frozenset({
+    "public_backends", "oauth_flow", "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass",
+    "passkey"})
 
 
 @dataclass

@@ -48,6 +48,9 @@ def _registered_names() -> set[str]:
                                                 "optimistic_lock": {"enabled": True},
                                                 "browser_messages": {"enabled": True},
                                                 "oauth": {"complete_flows": True},
+                                                "session_identity": dict.fromkeys(
+                                                    ("puzzling", "parallel_sessions", "computable_ids",
+                                                     "lookalike_names", "captcha", "passkeys"), True),
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
                                                 "type_confusion": {"enabled": True},

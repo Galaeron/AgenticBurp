@@ -6,6 +6,7 @@ harness.coverage_model, not from here.
 from __future__ import annotations
 
 from harness.coverage_model_cells import Phase
+from harness.coverage_model_catalog_identity import IDENTITY_ROWS
 from harness.coverage_model_catalog_oauth import OAUTH_ROWS
 from harness.coverage_model_checks import Check, ExternalRef, _accepts_input
 
@@ -34,4 +35,5 @@ INPUT_ROWS: tuple[Check, ...] = (
           specific_classes=("repeated_parameter", "repeated parameter", "http parameter pollution",
                             "http_parameter_pollution", "parameter pollution", "parameter_pollution")),
     *OAUTH_ROWS,        # finished OAuth flows, in a module of their own
+    *IDENTITY_ROWS,     # sessions, names and identifiers, too
 )

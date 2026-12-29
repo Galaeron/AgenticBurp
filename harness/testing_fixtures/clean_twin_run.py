@@ -36,7 +36,8 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
            "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
-           "code_eval argument_option page_directives execution_proof oauth_flow").split()
+           "code_eval argument_option page_directives execution_proof oauth_flow "
+           "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey").split()
 
 
 class _Sinks(HTMLParser):
@@ -129,6 +130,9 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
         validators["oauth"]["complete_flows"] = True
+        # The rule that makes a second working session a finding.
+        config.setdefault("engagement_terms", {})["one_session_per_account"] = any(p.group == "one_session" for p in known)
+        validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)

@@ -18,6 +18,9 @@ none, and every key defaults to "no constraint") holds:
                         the target, "scanning" allows read-only sends and scanning
                         tools, "exploitation" (or unset) allows everything the rest
                         of the policy allows.
+  one_session_per_account
+                        true where the application promises one session an account; it
+                        makes a second working session a finding (parallel_sessions).
   target / operator     who agreed to what; recorded, not enforced here.
 
 The terms are parsed strictly (`from_section` raises TermsError naming each problem;
@@ -173,6 +176,7 @@ class EngagementTerms:
     max_phase: str = ""
     target: str = ""
     operator: str = ""
+    one_session_per_account: bool = False       # a rule of the application, no constraint on the harness
 
     @property
     def active(self) -> bool:
@@ -188,7 +192,8 @@ class EngagementTerms:
         values = dict(values or {})
         problems: list[str] = []
         known = {"start", "end", "daily_hours", "timezone", "excluded_hosts",
-                 "forbidden_tool_categories", "max_phase", "target", "operator"}
+                 "forbidden_tool_categories", "max_phase", "target", "operator",
+                 "one_session_per_account"}
         for key in sorted(set(values) - known):
             problems.append(f"engagement_terms.{key}: unknown key")
         tz = _timezone(values.get("timezone"), problems)
@@ -214,11 +219,15 @@ class EngagementTerms:
                             f"{list(PHASES)}")
         target = _optional_str("target", values.get("target"), problems)
         operator = _optional_str("operator", values.get("operator"), problems)
+        one_session = values.get("one_session_per_account", False)
+        if not isinstance(one_session, bool):
+            problems.append(f"engagement_terms.one_session_per_account must be true or false, got {one_session!r}")
         if problems:
             raise TermsError(problems)
         return cls(start=start, end=end, daily_hours=hours, timezone=tz,
                    excluded_hosts=excluded, forbidden_tool_categories=frozenset(forbidden),
-                   max_phase=max_phase, target=target, operator=operator)
+                   max_phase=max_phase, target=target, operator=operator,
+                   one_session_per_account=one_session)
 
     @classmethod
     def from_section(cls, section: Any) -> "EngagementTerms":

@@ -672,3 +672,25 @@ and revocation are POSTs.
 
 Tests: `harness/test_oauth_flow.py`, `harness/test_oauth_flow_chance.py`, `harness/test_oauth_flow_drive.py`,
 `harness/test_private_sends.py`, `harness/test_clean_twin_oauth.py` (and `_codes`, `_rights`).
+
+## Whose session, whose name, which identifier (`validators.session_identity`, off by default)
+
+Seven checks, each with its own switch. All but `cookie_prefixes` need `validators.active_enabled`,
+`validators.allow_mutating_replay` and an entry of their own in `validators.mutating_ceiling_by_check`. They use only
+accounts with a declared login and objects the check made. A sign of a lockout, a "too many requests", a captcha or an
+undeclared second factor ends the check. `passive-only` forces all writing ones off.
+
+| Switch | Leg | Least ceiling | What it writes | What it leaves |
+|---|---|---|---|---|
+| `puzzling` | `session_puzzling` | 7 | one login, the captured first step six times (three with a name nobody has) | nothing; the application may send its reset mails |
+| `parallel_sessions` | `parallel_sessions` | 2 | two logins | nothing |
+| `computable_ids` | `computable_ids` | 6 | three objects | removed with a captured DELETE, else named |
+| `lookalike_names` | `lookalike_name` | 7 | at most four registrations (the first that is taken is the last), two logins | the account is deleted with a captured DELETE of the own account, else named |
+| `captcha` | `captcha_bypass` | 14 | at most eight logins or creates | objects are removed as above |
+| `passkeys` | `passkey` | 17 | 17 in the examination and 15 in the proof, each counted on its own, 32 in a run | the keys are removed with a captured DELETE, else named |
+
+`parallel_sessions` is a finding only with `engagement_terms.one_session_per_account: true`. `computable_ids` reads at most
+`max_candidates` (50 at most) ids, all between two of its own objects. `captcha` solves nothing. `passkeys` signs with a key it
+makes itself. Every closing proof ends with 8 reads a side in a secret random order (1 in 12,870).
+
+Tests: `harness/test_session_identity.py`, `harness/test_session_identity_accounts.py`, `harness/test_clean_twin_identity.py`.

@@ -200,6 +200,13 @@ PROFILES: dict[str, Profile] = {
     "refresh_token_reuse": _p("L", "L", "N", _LLN, ac="H",
                               ac_basis="class default: the attacker must already hold a "
                                        "refresh token the victim has rotated"),
+    # validators.session_identity: proven on accounts and objects of the run.
+    "session_puzzling": _p("H", "H", "N", _LLN),
+    "parallel_sessions": _p("L", "N", "N", _LNN, pr="L"),
+    "computable_identifier": _p("L", "N", "N", _LNN, pr="L"),
+    "lookalike_account": _p("N", "L", "N", _NLN, ui="R"),
+    "captcha_bypass": _p("N", "L", "N", _NLN),
+    "passkey_bypass": _p("H", "H", "N", _LLN),
     # oauth_flow: proven on the run's own account. A code sent elsewhere or linked needs the victim to
     # open a link (UI:R); the token address's flaws need a code the attacker got hold of (AC:H).
     "oauth_redirect_address": _p("H", "H", "N", _LNN, ui="R", pr_from_principal=False, pr_basis=_OAUTH_PR),

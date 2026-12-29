@@ -138,4 +138,11 @@ def shown_body(body: str | None) -> str | None:
     return body if keeper is None or not body else keeper.body(body)
 
 
-__all__ = ["HIDDEN", "SHOWN", "AddressKeeper", "Keeper", "hiding", "shown_body", "shown_headers", "shown_text", "shown_url"]
+def without_values(body: str | None) -> str | None:
+    """An answer's body with the values the check named cut out; the rest of it stays."""
+    keeper = _active.get()
+    return body if keeper is None or not body else keeper._cut(body)
+
+
+__all__ = ["HIDDEN", "SHOWN", "AddressKeeper", "Keeper", "hiding", "shown_body", "shown_headers", "shown_text", "shown_url",
+           "without_values"]

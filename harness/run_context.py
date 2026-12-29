@@ -297,6 +297,7 @@ class TargetTransport:
                   elapsed_ms: float | None = None,
                   size_bytes: int | None = None) -> "evidence.ExchangeArtifact":
         url, req_body = private_sends.shown_url(url), private_sends.shown_body(req_body)
+        resp_body = private_sends.without_values(resp_body)
         url = security.redact_secrets_in_url(url)      # what is written down below is only for a reader
         req_headers, resp_headers = private_sends.shown_headers(req_headers), private_sends.shown_headers(resp_headers)
         artifact = evidence.ExchangeArtifact.make(

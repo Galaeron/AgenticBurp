@@ -137,6 +137,14 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
+    # validators.session_identity. CWE-841: each page is right alone, the order between them is not checked;
+    # CWE-613: where one session is the rule, a new login has to end the old one; CWE-804: any answer will do.
+    "session_puzzling": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A07),
+    "parallel_sessions": CweRef(613, "Insufficient Session Expiration", _A07),
+    "computable_identifier": CweRef(340, "Generation of Predictable Numbers or Identifiers", _A01),
+    "lookalike_account": CweRef(1007, "Insufficient Visual Distinction of Homoglyphs Presented to User", _A07),
+    "captcha_bypass": CweRef(804, "Guessable CAPTCHA", _A07),
+    "passkey_bypass": CweRef(287, "Improper Authentication", _A07),
     # oauth_flow_validator. CWE-1390: the code verifier shows that whoever redeems the code began the
     # flow; a server that does without it authenticates weakly, no permission is missing.
     "oauth_redirect_address": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),
