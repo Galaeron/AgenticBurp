@@ -184,6 +184,8 @@ def write_refusal(run, method: str, leg: str, finding_id: str, least: int) -> tu
         return why, guardrails.make("mutating_replay_off", reason=why)
     ceilings = run.gate.config.mutating_ceiling_by_check or {}
     left, used = writes_left(run, leg, finding_id)
+    if leg in ceilings and (limit := guardrails.finding_limit(run.gate, finding_id, leg, least)):
+        return f"one verdict needs {least} writes, and {limit.reason}", limit
     if leg not in ceilings or left < least:
         why = (f"the write ceiling leaves {left if leg in ceilings else 0} requests and one verdict needs {least} "
                f"(validators.mutating_ceiling_by_check.{leg})")

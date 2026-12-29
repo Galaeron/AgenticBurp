@@ -111,33 +111,48 @@ Both are off. They replay the captured request, whatever its method, with a payl
 only effect is that the target loads or looks up one address of our own listener; the inert twin has none.
 A GET needs `allow_mutating_replay` too. A write also needs `mutating_ceiling_by_check.execution_proof`: 9 for one
 template payload that is confirmed at `repeats: 3` (8, and the captured request once more, so that the last value the target got is its
-own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
-same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
+own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count
+towards the 20 a finding gets from all checks together, so a write may leave too few for an object. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
 
 # What a check needs in the write ceiling
 
 A request that is not a GET, HEAD or OPTIONS counts against the ceiling of its finding
-(`validators.mutating_ceiling_by_check.<check>`, else `max_mutating_requests_per_finding`, 1 as shipped; the gate
-allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
+(`validators.mutating_ceiling_by_check.<check>`, else the number in the table, else
+`max_mutating_requests_per_finding`, 1 as shipped; the gate allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
 sends nothing. Where it has more inputs than the ceiling pays for, it tests the first ones and names the rest.
+A burst counts as the number of its copies. "As shipped" is the ceiling without an entry of your own: the most the check
+sends with the settings of `config.yaml`. Your own entry always wins, also a lower one. If you raised a check's own number
+above the shipped one (`burst_size`, `min_attempts`, `max_submissions`, `samples`, `email_race_rounds`), it needs an entry
+of your own; the result names the number.
+
+Each check has its own ceiling for a finding, and a second dispatch of the check gets no new one. All checks together send
+at most 20 writes for a finding. No setting raises that: a check that no longer fits says that it was not tested, and why.
+The check named like the class of the finding is started first.
 A request that undoes an earlier one counts too, but is not held back: at the ceiling it still goes out, at most once
 for each write the finding made.
 
-| Check | Least on a write | Made up of |
-|---|---|---|
-| `xxe` | 8 (1 with `oob_callbacks_enabled` off) | the entity for a file; the entity for our listener; 3 repeats and 3 controls before a confirmation |
-| `deserialization_oob` | 8 | two forms of the beacon for one value; 3 repeats and 3 controls. Each further value: 2 |
-| `open_redirect` | 6 | four addresses for one parameter; the captured request and an on-origin address beside a confirmation. Each further parameter: 4 |
-| `ssrf` | 5; 8 for two parameters | the in-band pair (first two parameters only); one address of our listener a parameter; the captured request and a closed port beside a confirmation |
-| `reset_token` | 5 (`samples`) | one reset request a sample |
-| `auth_sequence` | fixation 3, enumeration 4, weak password 3, logout 2, second factor 1, session id in the URL 1 | logins, or the registration and two logins of the account it made. A broad label runs several checks; each states its own need |
-| `client_trust` | price or amount 1; another field on an object 2 + its tampered values; on a create 2 + 2 for each value | the control, the tampered writes, the write-back or the removals |
-| `file_upload` | 1 | the upload. The comparison with the upload policy the application declares: up to 2 more, or it is named as not done |
-| `api_security` | 1 | the write with one more field (a create goes to `write_integrity`) |
-| `sequence` | 1; 2 (shipped) with its restore | the write with the privileged fields; the write-back |
-| `stored_xss` | 1 | one plant; more plants and the restore as the ceiling allows |
-| `jndi_injection` | 8; 9 with both `modes` | one lookup a mode; 3 repeats and 3 controls before a confirmation; the captured request. Each further input: 1 a mode |
+| Check | Least on a write | As shipped | Made up of |
+|---|---|---|---|
+| `xxe` | 8; 1 for the in-band part alone | 1: the in-band part | the entity for a file; the entity for our listener; 3 repeats and 3 controls before a confirmation |
+| `deserialization_oob` | 8 | 1: nothing is sent | two forms of the beacon for one value; 3 repeats and 3 controls. Each further value: 2 |
+| `open_redirect` | 6 | 14: three parameters | four addresses for one parameter; the captured request and an on-origin address beside a confirmation. Each further parameter: 4 |
+| `ssrf` | 5; 8 for two parameters | 9 | the in-band pair (first two parameters only); one address of our listener a parameter; the captured request and a closed port beside a confirmation |
+| `reset_token` | 5 (`samples`) | 5 | one reset request a sample |
+| `auth_sequence` | fixation 3, enumeration 4, weak password 3, logout 2, second factor 1, session id in the URL 1 | 8 | logins, or the registration and two logins of the account it made. A broad label runs several checks; each states its own need |
+| `client_trust` | price or amount 1; another field on an object 2 + its tampered values; on a create 2 + 2 for each value | 10: a create and four values | the control, the tampered writes, the write-back or the removals |
+| `file_upload` | 1 | 1 | the upload. The comparison with the upload policy the application declares: up to 2 more, or it is named as not done |
+| `api_security` | 1 | 1 | the write with one more field (a create goes to `write_integrity`) |
+| `sequence` | 1; 2 (shipped) with its restore | 2 | the write with the privileged fields; the write-back |
+| `stored_xss` | 1 | 1 | one plant; more plants and the restore as the ceiling allows |
+| `jndi_injection` | 8; 9 with both `modes` | 10 | one lookup a mode; 3 repeats and 3 controls before a confirmation; the captured request. Each further input: 1 a mode |
+| `race_condition_validator` | the burst: `burst_size` (12), at most `max_burst_size`; the email race 2 a pair | 12 | the copies, the sequential repeat among them; up to 6 pairs of email changes |
+| `toctou` | the burst: `burst_size` (12), at most `max_burst_size` | 12 | one single write, then the other copies together |
+| `rate_limit` | `min_attempts` (12), at most `max_burst_size`; 1 more for a login of a run identity | 13 | the attempts; the real login after the wrong ones |
+| `verb_tamper` | 3; 6 with `try_mutating_methods`; 3 more where a create can be deleted | 9 | a POST for each override header; PUT, PATCH, DELETE; the delete of what an override created. The reads run without it |
+| `challenge_echo` | 2 | 4 (`max_submissions`) | a wrong value, then the echoed ones, with `active_submit` only |
+| `nosql` | sign-in form 2; another write 10 an input | 2 | the operator login and its control; the operator differential on a write needs an entry of your own |
+| `http_request_smuggling_validator` | 4; 10 with `raw_wire` | 20 | a POST a probe; with `raw_wire` 6 more for each probe that looks like a hit |
 
 # Multi-step business flows (`business_flow`, R11-7)
 

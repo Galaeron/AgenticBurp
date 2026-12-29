@@ -219,6 +219,10 @@ class _Case:
         if left >= need:
             return None
         named = CAPABILITY in (self.run.gate.config.mutating_ceiling_by_check or {})
+        limit = guardrails.finding_limit(self.run.gate, self.case_ref, CAPABILITY, need)
+        if named and limit:
+            return Shown(verdict, f"one payload ({entry.name}) needs {need} writes, and {limit.reason}",
+                         guardrail=limit.to_dict())
         reason = (f"the write ceiling leaves {left} of the {need} writes one payload ({entry.name}) needs "
                   f"(validators.mutating_ceiling_by_check.{CAPABILITY}; {used} used on this finding)")
         code = "ceiling_missing" if not named else "ceiling_reached" if used else "ceiling_too_low"

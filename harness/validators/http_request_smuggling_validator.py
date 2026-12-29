@@ -19,7 +19,10 @@ import httpx
 
 from .base import Validator, ValidationResult
 from . import effects as fx
-from .send_failures import SendFailures
+from .send_failures import SendFailures, case_of, write_shortfall
+
+# Writes for one finding: a POST a probe; on the wire also the rounds that decide one hit.
+WRITES_NEEDED, WRITES_NEEDED_ON_THE_WIRE = 4, 10
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -222,11 +225,18 @@ class HttpRequestSmugglingValidator(Validator):
                 )
             
             from harness import wire_raw
-            if self.raw_wire and wire_raw.real_network(self.run_context):
+            on_the_wire = self.raw_wire and wire_raw.real_network(self.run_context)
+            short = write_shortfall(
+                self.run_context, self.name, case_of(finding), "POST",
+                WRITES_NEEDED_ON_THE_WIRE if on_the_wire else WRITES_NEEDED, "the framing probes")
+            if short is not None:
+                return ValidationResult(self.name, "skipped", finding.vulnerability_class,
+                                        summary=short[0], guardrail=short[1].to_dict())
+            if on_the_wire:
                 return await self._validate_on_the_wire(finding, exchange)
 
             # Perform HRS tests
-            failures = SendFailures()
+            failures = SendFailures(case_ref=case_of(finding))
             tests = await self._perform_hrs_tests(base_url, exchange, failures)
             
             # Check results
@@ -295,7 +305,8 @@ class HttpRequestSmugglingValidator(Validator):
         result = await wire_raw.send_raw_h1(
             self.run_context, method, url,
             headers=[("User-Agent", self.user_agent), *headers], body=body,
-            capability=self.get_name(), timeout=timeout or min(self.timeout, 10.0))
+            capability=self.get_name(), timeout=timeout or min(self.timeout, 10.0),
+            case_ref=failures.case_ref if failures is not None else "")
         outcome = result.outcomes[0] if result.outcomes else None
         if failures is not None and outcome is not None and not outcome.ok:
             failures.outcome(SendFailures.label(method, url), outcome)
@@ -356,6 +367,10 @@ class HttpRequestSmugglingValidator(Validator):
         times out of four, and three controls not once, in an order drawn for this check; then
         the page alone must answer as before every time (_STEADY_READS)."""
         order = "C" if first.nonce_seen else secrets.choice(_CONTROL_ORDERS)
+        short = write_shortfall(self.run_context, self.name, failures.case_ref, "POST", len(order),
+                                "the control of a probe that looks like a hit", "it was not repeated")
+        if short is not None:
+            return short[0]
         for number, which in enumerate(order, 2):
             nonce = "hrs" + secrets.token_hex(6)
             _name, headers, body = self._probes(url, nonce)[index]
@@ -392,7 +407,7 @@ class HttpRequestSmugglingValidator(Validator):
         shows too -- stays a candidate. Stops at the first confirmed probe: the pair's
         shared connection is poisoned after it."""
         url = exchange.url
-        failures = SendFailures()
+        failures = SendFailures(case_ref=case_of(finding))
         base = await self._wire("GET", url, failures=failures)
         if base.response is None:
             if failures.failures:
@@ -698,6 +713,7 @@ class HttpRequestSmugglingValidator(Validator):
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers, body=body or None),
                 capability=self.get_name(), max_redirects=self.max_redirects,
+                case_ref=failures.case_ref if failures is not None else "",
                 allow_framing_headers=True)
             if not outcome.ok:
                 if failures is not None:

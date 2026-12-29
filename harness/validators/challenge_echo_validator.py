@@ -48,6 +48,7 @@ from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import effects as fx
+from .send_failures import case_of, ceiling_guardrail, within_ceiling, write_shortfall
 
 _REJECTION = re.compile(r"\b(wrong|invalid|incorrect|failed|denied|mismatch|not match)", re.I)
 _ID_LIKE = re.compile(r"(?:^|_)id$|id$|uuid|token|nonce|csrf|key$", re.I)
@@ -220,7 +221,7 @@ class ChallengeEchoValidator(Validator):
                                 "to the challenge's submission route (writes)"))
             # No manual_verification: a shared field name alone is too common (an
             # object read and its update) to surface as a lead. The proof keeps it.
-        return await self._active(exchange, submissions, where)
+        return await self._active(exchange, submissions, where, case_of(finding))
 
     def _passive_pairs(self, exchange, captured):
         route = _route(exchange)
@@ -270,11 +271,15 @@ class ChallengeEchoValidator(Validator):
                     out.append((ex, k))
         return out
 
-    async def _active(self, exchange, submissions, where) -> ValidationResult:
-        from harness.run_context import TypedRequest
-        from .auth_sequence_validator import _encode
-        from .transport import bind_session
-        run = self.run_context
+    @staticmethod
+    def _first_held(held: list, unpaid, spent: bool):
+        """The guardrail of the first refused submission, else the ceiling that left some out."""
+        return guardrails.Guardrail.from_dict(next((g for g in held if g), None)) or (unpaid if spent else None)
+
+    def _submissions_paid(self, submissions, case_ref: str):
+        """(how many submissions the finding's write ceiling pays for, the guardrail that left some
+        out), or the skip when writes are off or it does not pay for a control and one candidate."""
+        run, method = self.run_context, submissions[0][0].method or "POST"
         if run is None:
             return self._result("skipped", "the active challenge check needs a run context")
         if not run.gate.config.allow_mutating_replay:
@@ -282,6 +287,24 @@ class ChallengeEchoValidator(Validator):
                                            "validators.allow_mutating_replay",
                                 guardrail=guardrails.make("mutating_replay_off",
                                                           reason="the challenge submissions are writes"))
+        short = write_shortfall(run, self.name, case_ref, method, 2, "a wrong value and one echoed answer")
+        if short is not None:
+            return self._result("skipped", short[0], guardrail=short[1])
+        paid = len(within_ceiling(run, self.name, case_ref, method,
+                                  [("submission", n) for n in range(self.max_submissions)], lambda n: n)[0])
+        return paid, (None if paid == self.max_submissions else ceiling_guardrail(
+            run.gate, case_ref, self.name, self.max_submissions,
+            f"{paid} of {self.max_submissions} submissions fit the write ceiling"))
+
+    async def _active(self, exchange, submissions, where, case_ref: str = "") -> ValidationResult:
+        from harness.run_context import TypedRequest
+        from .auth_sequence_validator import _encode
+        from .transport import bind_session
+        run = self.run_context
+        paid = self._submissions_paid(submissions, case_ref)
+        if isinstance(paid, ValidationResult):
+            return paid
+        limit, unpaid = paid
         executor = run.executor()
         get_headers = {k: v for k, v in (exchange.request_headers or {}).items()
                        if k.lower() not in ("content-length", "host")}
@@ -329,7 +352,7 @@ class ChallengeEchoValidator(Validator):
                 sent += 1
                 result = await executor.execute(
                     TypedRequest(method, template.url, headers=bound, body=_encode(fields, kind)),
-                    capability=self.name, session_ref=ref)
+                    capability=self.name, session_ref=ref, case_ref=case_ref)
                 if not result.executed:
                     held.append(guardrails.from_outcome(result))
                     return None
@@ -353,7 +376,7 @@ class ChallengeEchoValidator(Validator):
                     f"{target} accepted a wrong value in '{slot}': the challenge is not "
                     f"enforced there, so an echoed answer proves nothing", confidence=0.0)
             for k1 in candidates:
-                if sent >= self.max_submissions:
+                if sent >= limit:
                     break
                 fresh = await fetch()
                 if not fresh or k1 not in fresh:
@@ -369,11 +392,11 @@ class ChallengeEchoValidator(Validator):
                         f"Fresh challenge field '{k1}' as '{slot}' -> HTTP {attempt.status} "
                         f"(accepted). {where} changed fields {sorted(changing)} between calls.",
                         strong=True)
-            if sent >= self.max_submissions:
+            if sent >= limit:
                 break
         if limited:
             return self._result("inconclusive", f"Challenge check incomplete: a submission: {limited}")
-        first = guardrails.Guardrail.from_dict(next((g for g in held if g), None))
+        first = self._first_held(held, unpaid, sent >= limit)
         return self._result("not_confirmed",
                             f"No field of {where} passed the challenge ({sent} submission(s), "
                             f"each control rejected)"

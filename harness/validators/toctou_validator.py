@@ -49,7 +49,7 @@ from harness import global_throttle
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from . import effects as fx
-from .send_failures import burst_guardrail
+from .send_failures import burst_guardrail, case_of, planned_burst, write_shortfall
 from .routing import LabelRule
 from .base import IMPACT_CONCURRENT_CLEAN, Validator, ValidationResult
 # reuse the sequence leg's authority-field machinery so routing/detection agree
@@ -94,6 +94,7 @@ class _Race:
     cands: dict
     content: str
     n: int = 0
+    case_ref: str = ""     # the finding its writes count against
     # Burst sends that got no response: a race whose writes never
     # answered is not a negative, and a flip under a partly failed burst
     # cannot be told apart from a plain mass-assignment.
@@ -147,7 +148,7 @@ class ToctouValidator(Validator):
             return False
         return (exchange.method or "").upper() in ("POST", "PUT", "PATCH")
 
-    async def _fire_h2(self, method, url, headers, content, n, unanswered, refusals):
+    async def _fire_h2(self, method, url, headers, content, n, unanswered, refusals, case_ref=""):
         """The burst as one HTTP/2 single-packet send (harness/wire_raw.py), or
         None when the target does not speak h2 or nothing was sent (the caller
         fires its asyncio burst instead)."""
@@ -160,7 +161,7 @@ class ToctouValidator(Validator):
         request = wire_raw.WireRequest(method, url, tuple(request_headers.items()),
                                        content.encode())
         result = await wire_raw.send_h2_single_packet(
-            self.run_context, [request] * n, capability=self.name, session_ref=session_ref)
+            self.run_context, [request] * n, capability=self.name, session_ref=session_ref, case_ref=case_ref)
         if not result.executed:
             log.debug("h2 single-packet burst not used: %s", result.error or result.mode)
             return None
@@ -222,6 +223,13 @@ class ToctouValidator(Validator):
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
 
+        # The single write and the burst after it, before the first request.
+        copies = planned_burst(self.run_context, self.burst_size)
+        short = write_shortfall(self.run_context, self.name, case_of(finding), method, copies,
+                                f"one single write and a burst of {copies - 1}")
+        if short is not None:
+            return self._skip(short[0], short[1].to_dict())
+
         # 1. baseline read of the authority state.
         baseline = await self._race_baseline(exchange, headers)
         if isinstance(baseline, ValidationResult):
@@ -232,7 +240,7 @@ class ToctouValidator(Validator):
             return self._skip("no non-privileged authority field to race toward "
                               "(request/resource already privileged)")
         race = _Race(exchange, method, headers, baseline, cands,
-                     _racing_body(exchange, headers, base_body, cands))
+                     _racing_body(exchange, headers, base_body, cands), case_ref=case_of(finding))
 
         # 2. authorise + fire the concurrent burst.
         refused = self._race_authorize(race)
@@ -347,10 +355,10 @@ class ToctouValidator(Validator):
         if sync != transport_burst.GATHER:
             responses, race.dispatch = await self._synchronised(
                 race.method, race.exchange.url, race.headers, race.content, race.n, sync,
-                race.unanswered, race.refusals)
+                race.unanswered, race.refusals, race.case_ref)
             return responses, f"(transport.burst_sync {sync})"
         responses = await self._fire_h2(race.method, race.exchange.url, race.headers, race.content,
-                                        race.n, race.unanswered, race.refusals)
+                                        race.n, race.unanswered, race.refusals, race.case_ref)
         if responses is not None:
             return responses, "in one HTTP/2 single packet"
         async with origin_quiet.together(self.run_context, race.exchange.url):
@@ -368,7 +376,7 @@ class ToctouValidator(Validator):
             session_ref, request_headers = bind_session(self.run_context, race.headers)
             result = await self.run_context.executor().execute(
                 TypedRequest(method, race.exchange.url, headers=request_headers, body=race.content),
-                capability=self.name, session_ref=session_ref)
+                capability=self.name, session_ref=session_ref, case_ref=race.case_ref)
             if not result.ok:
                 (race.unanswered if result.executed else race.refusals).append(
                     f"{method} #{i}: {_unanswered(result)}")
@@ -428,7 +436,7 @@ class ToctouValidator(Validator):
             f"no authority field flipped after a {n}-way concurrent burst ({clean} clean successes) -- "
             f"no check-then-write privilege race confirmed"))
 
-    async def _synchronised(self, method, url, headers, content, n, sync, unanswered, refusals):
+    async def _synchronised(self, method, url, headers, content, n, sync, unanswered, refusals, case_ref=""):
         """The burst as one TargetTransport.execute_burst (transport.burst_sync last_byte /
         single_packet): N copies admitted by the transport's policy, then released
         together. Returns (responses, dispatch record) shaped like the gather path."""
@@ -438,7 +446,7 @@ class ToctouValidator(Validator):
         prepared = [bind_session(self.run_context, headers) for _ in range(n)]
         outcomes = await self.run_context.executor().execute_burst(
             [TypedRequest(method, url, headers=hdrs, body=content) for _ref, hdrs in prepared],
-            capability=self.name, session_refs=[ref for ref, _hdrs in prepared], sync=sync)
+            capability=self.name, session_refs=[ref for ref, _hdrs in prepared], sync=sync, case_ref=case_ref)
         responses = []
         for i, result in enumerate(outcomes, start=1):
             if not result.ok:

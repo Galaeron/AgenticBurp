@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
 from harness import guardrails
-from harness.safety_gate import SafetyGateBlocked
+from harness.safety_gate import HARD_MAX_BURST_SIZE, SafetyGateBlocked
 from .base import ValidationResult
 
 
@@ -14,6 +14,8 @@ class SendFailures:
     refused: int = 0
     # G2a: the first guardrail a refused send carried (gate refusal or transport outcome).
     guardrail: dict | None = None
+    # What the writes of these sends count against (see case_of).
+    case_ref: str = ""
 
     @staticmethod
     def label(method, url):
@@ -66,6 +68,8 @@ def ceiling_guardrail(gate, case_ref, leg: str, need: int, reason: str = ""):
     """G2a: the ceiling guardrail behind a leg's headroom refusal: the
     `mutating_ceiling_by_check.<leg>` entry missing (or below `need` with no entry, or
     absent where the leg needs an explicit one), below `need`, or spent this run."""
+    if limit := guardrails.finding_limit(gate, case_ref, leg, need):
+        return limit
     _remaining, _used, ceiling = gate.mutating_headroom(case_ref, leg)
     present = leg in (getattr(gate.config, "mutating_ceiling_by_check", None) or {})
     explicit = guardrails.CEILING_LEGS.get(leg, (0, False))[1]
@@ -86,7 +90,13 @@ def _counts(run, case_ref: str, method: str) -> bool:
     return bool(case_ref) and method.upper() not in _READS and run.gate.config.allow_mutating_replay
 
 
-def write_shortfall(run, leg: str, case_ref: str, method: str, need: int, what: str):
+def planned_burst(run, requested: int) -> int:
+    """The copies authorize_burst would allow of `requested`, before anything is sent."""
+    return min(requested, run.gate.config.max_burst_size, HARD_MAX_BURST_SIZE)
+
+
+def write_shortfall(run, leg: str, case_ref: str, method: str, need: int, what: str,
+                    unsent: str = "nothing was sent"):
     """Before the first send of a check that makes `need` writes: (why the finding's write
     ceiling does not pay for them, the guardrail naming the entry to raise), or None when it
     does, when the request is a read, when writes are off (the gate says that itself), or when
@@ -96,8 +106,10 @@ def write_shortfall(run, leg: str, case_ref: str, method: str, need: int, what: 
     left, _used, ceiling = run.gate.mutating_headroom(case_ref, leg)
     if left >= need:
         return None
+    if limit := guardrails.finding_limit(run.gate, case_ref, leg, need):
+        return f"{what} needs {need} write{'s' if need != 1 else ''}, and {limit.reason}; {unsent}", limit
     why = (f"{what} needs {need} write{'s' if need != 1 else ''} and {left} of {ceiling} are left "
-           f"(validators.mutating_ceiling_by_check.{leg} >= {need}); nothing was sent")
+           f"(validators.mutating_ceiling_by_check.{leg} >= {need}); {unsent}")
     return why, ceiling_guardrail(run.gate, case_ref, leg, need, why)
 
 
@@ -109,6 +121,9 @@ def within_ceiling(run, leg: str, case_ref: str, method: str, targets: list, cos
     left, _used, ceiling = run.gate.mutating_headroom(case_ref, leg)
     count = next((n for n in range(len(targets), 0, -1) if cost(n) <= left), 0)
     rest = ", ".join(f"{loc} {name!r}" for loc, name in targets[count:])
+    limit = guardrails.finding_limit(run.gate, case_ref, leg, cost(len(targets))) if rest else None
+    if limit:
+        return targets[:count], f" Not tested: {rest}; {cost(len(targets))} writes would be needed, and {limit.reason}."
     return targets[:count], (f" Not tested: {rest}; {cost(len(targets))} writes would be needed and {left} of {ceiling} are left "
                              f"(validators.mutating_ceiling_by_check.{leg})." if rest else "")
 

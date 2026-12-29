@@ -57,10 +57,11 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
+from harness.safety_gate import HARD_MAX_MUTATING_REQUESTS_PER_FINDING
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
-from .send_failures import burst_guardrail
+from .send_failures import burst_guardrail, case_of, write_shortfall
 
 # Language / signals that a rate limit or lockout DID engage -- any of these on
 # any attempt refutes "no rate limiting".
@@ -129,10 +130,17 @@ class _ReplayBurst:
     headers: dict
     content: str | None
     allowed: int                                         # the burst size the gate authorized
+    case_ref: str = ""                                   # the finding its writes count against
     completed: int = 0
     statuses: dict = field(default_factory=dict)         # status -> answered attempts
     refused: str = ""                                    # the run's refusal, once it refused
     errors: list = field(default_factory=list)           # attempts that got no response
+
+
+def _sendable_headers(exchange: HttpExchange) -> dict:
+    """The captured request's headers without the two the transport writes itself."""
+    return {k: v for k, v in (exchange.request_headers or {}).items() if k.lower() not in ("content-length", "host")}
+
 
 class RateLimitValidator(Validator):
     name = "rate_limit"
@@ -182,11 +190,11 @@ class RateLimitValidator(Validator):
         from .owned_login import owned_login_for
         login = owned_login_for(self.run_context, exchange)
         if login is not None:
-            return await self._failed_login_burst(login)
+            return await self._failed_login_burst(login, case_of(finding))
         shape = reset_answer_shape(exchange)
         if shape is not None:
-            return await self._reset_answer_burst(exchange, method, *shape)
-        burst = self._replay_plan(exchange, method)
+            return await self._reset_answer_burst(exchange, method, *shape, case_ref=case_of(finding))
+        burst = self._replay_plan(exchange, method, case_of(finding))
         if isinstance(burst, ValidationResult):
             return burst
         try:
@@ -197,7 +205,14 @@ class RateLimitValidator(Validator):
             return throttled
         return self._replay_verdict(burst)
 
-    def _replay_plan(self, exchange: HttpExchange, method: str) -> "_ReplayBurst | ValidationResult":
+    def _unpaid(self, case_ref: str, method: str, attempts: int, more: int = 0) -> ValidationResult | None:
+        """The skip when the finding's write ceiling does not pay for every attempt (and `more`)."""
+        short = write_shortfall(self.run_context, self.name, case_ref, method, attempts + more,
+                                f"{attempts} attempts" + (" and the real login" if more else ""))
+        return None if short is None else self._skip(short[0], short[1].to_dict())
+
+    def _replay_plan(self, exchange: HttpExchange, method: str,
+                     case_ref: str = "") -> "_ReplayBurst | ValidationResult":
         """The captured request's replay burst, sized by the safety gate, or why it is skipped."""
         gate = self.run_context.gate
         decision = gate.authorize_burst(
@@ -212,9 +227,10 @@ class RateLimitValidator(Validator):
                 f"burst ceiling {allowed} is below 2 -- need at least 2 attempts to "
                 f"test rate limiting (raise validators.max_burst_size)",
                 burst_guardrail(decision, self.min_attempts))
-        headers = {k: v for k, v in (exchange.request_headers or {}).items()
-                   if k.lower() not in ("content-length", "host")}
-        return _ReplayBurst(method, exchange.url, headers, exchange.request_body or None, allowed)
+        if (unpaid := self._unpaid(case_ref, method, allowed)) is not None:
+            return unpaid
+        headers = _sendable_headers(exchange)
+        return _ReplayBurst(method, exchange.url, headers, exchange.request_body or None, allowed, case_ref)
 
     async def _replay_burst(self, burst: "_ReplayBurst") -> ValidationResult | None:
         """Up to `allowed` replays; the first throttle signal ends it (the endpoint IS limited)."""
@@ -248,7 +264,7 @@ class RateLimitValidator(Validator):
             result = await self.run_context.executor().execute(
                 TypedRequest(burst.method, burst.url, headers=request_headers,
                              body=burst.content),
-                capability=self.name, session_ref=session_ref)
+                capability=self.name, session_ref=session_ref, case_ref=burst.case_ref)
             if not result.executed:
                 burst.refused = result.outcome
                 return True, None
@@ -300,7 +316,7 @@ class RateLimitValidator(Validator):
             evidence=f"Replayed the captured request {completed} times (min_attempts "
                      f"{self.min_attempts}). Status distribution: {statuses}.")
 
-    async def _failed_login_burst(self, login) -> ValidationResult:
+    async def _failed_login_burst(self, login, case_ref: str = "") -> ValidationResult:
         """Wrong-password burst, then the real login, for a run-owned identity
         (module doc). Never prints the identity's user or password."""
         import secrets
@@ -310,7 +326,8 @@ class RateLimitValidator(Validator):
         account = login.label
         decision = run.gate.authorize_burst(
             validator_name=self.name, method=login.method, url=login.url,
-            requested_burst_size=self.min_attempts, body=None)
+            # The real login after them is a write too: together at most what one finding may send.
+            requested_burst_size=min(self.min_attempts, HARD_MAX_MUTATING_REQUESTS_PER_FINDING - 1), body=None)
         if not decision.allowed:
             return self._skip(f"burst not authorized by safety gate: {decision.reason}",
                               burst_guardrail(decision, self.min_attempts))
@@ -318,10 +335,12 @@ class RateLimitValidator(Validator):
         if allowed < 2:
             return self._skip(f"burst ceiling {allowed} is below 2 (raise validators.max_burst_size); "
                               f"no wrong-password login was sent", burst_guardrail(decision, self.min_attempts))
+        if (unpaid := self._unpaid(case_ref, login.method, allowed, 1)) is not None:
+            return unpaid
         statuses: dict[int, int] = {}
         completed, refused, errors, throttled_at = 0, "", [], 0
         for attempt in range(1, allowed + 1):
-            resp, why = await self._send_login(login, "wrong-" + secrets.token_hex(6))
+            resp, why = await self._send_login(login, "wrong-" + secrets.token_hex(6), case_ref)
             if resp is None:
                 if why.startswith("refused"):
                     refused = why
@@ -347,7 +366,7 @@ class RateLimitValidator(Validator):
                 summary=f"Failed-login check incomplete at {where}: {completed} of {allowed} "
                         f"wrong-password login(s) answered" + (f" ({why})" if why else ""),
                 evidence=f"Status distribution: {statuses}.")
-        resp, why = await self._send_login(login, None)
+        resp, why = await self._send_login(login, None, case_ref)
         real_ok = (resp is not None and 200 <= (resp.status_code or 0) < 300
                    and not _rejected(resp) and not self._throttled(resp)
                    and not _LOCKED.search(resp.text or "")
@@ -392,7 +411,7 @@ class RateLimitValidator(Validator):
             evidence=evidence, raw_output=raw, limitation=why, guardrail=self._clamped(allowed),
             manual_verification="Raise validators.max_burst_size to min_attempts to confirm.")
 
-    async def _send_login(self, login, password):
+    async def _send_login(self, login, password, case_ref: str = ""):
         """One anonymous login for `login` (password None = its declared one) via
         the run's executor. (response, "") or (None, why)."""
         from types import SimpleNamespace
@@ -403,7 +422,7 @@ class RateLimitValidator(Validator):
         session_ref, bound = bind_session(run, dict(request.headers or {}))
         result = await run.executor().execute(
             TypedRequest(request.method, request.url, headers=bound, body=request.body),
-            capability=self.name, session_ref=session_ref)
+            capability=self.name, session_ref=session_ref, case_ref=case_ref)
         if not result.executed:
             return None, f"refused by the run ({result.outcome})"
         if not result.ok:
@@ -411,7 +430,7 @@ class RateLimitValidator(Validator):
         return SimpleNamespace(status_code=result.status, text=result.body or "",
                                headers=result.headers or {}), ""
 
-    async def _reset_answer_burst(self, exchange, method, ukey, akey) -> ValidationResult:
+    async def _reset_answer_burst(self, exchange, method, ukey, akey, case_ref: str = "") -> ValidationResult:
         """Wrong-answer burst against a run-owned account's reset (module doc)."""
         import secrets
         from types import SimpleNamespace
@@ -442,8 +461,9 @@ class RateLimitValidator(Validator):
         if allowed < 2:
             return self._skip(f"burst ceiling {allowed} is below 2 (raise validators.max_burst_size)",
                               burst_guardrail(decision, self.min_attempts))
-        headers = {k: v for k, v in (exchange.request_headers or {}).items()
-                   if k.lower() not in ("content-length", "host")}
+        if (unpaid := self._unpaid(case_ref, method, allowed)) is not None:
+            return unpaid
+        headers = _sendable_headers(exchange)
         where = f"{method} {urlsplit(exchange.url).path}"
         statuses: dict[int, int] = {}
         completed, refused, errors = 0, "", []
@@ -454,7 +474,7 @@ class RateLimitValidator(Validator):
             result = await run.executor().execute(
                 TypedRequest(method, exchange.url, headers=bound,
                              body=_encode(attempt_fields, kind)),
-                capability=self.name, session_ref=session_ref)
+                capability=self.name, session_ref=session_ref, case_ref=case_ref)
             if not result.executed:
                 refused = result.outcome
                 break
@@ -462,8 +482,7 @@ class RateLimitValidator(Validator):
                 errors.append(f"attempt {attempt}: "
                               f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
                 continue
-            resp = SimpleNamespace(status_code=result.status, text=result.body,
-                                   headers=result.headers)
+            resp = SimpleNamespace(status_code=result.status, text=result.body, headers=result.headers)
             completed += 1
             statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
             if self._throttled(resp):
