@@ -1,0 +1,103 @@
+"""An application with a file upload. `World(words)` is sound; each word gives it one flaw, or one habit that only looks like one.
+
+  POST /files       stores a file, answers {"id", "url"}          GET /files/<id>/<name>   the file
+  DELETE /files/<id>                                                GET /files               the page with the upload form
+
+  keeps        pictures keep their metadata           mixed        a file's address serves any uploaded file by chance
+  private      a file needs a session                 one_picture  an upload replaces the user's one picture (id 1)
+  no_delete    a DELETE is refused                    lying_delete a DELETE says yes and does nothing
+  renames      files get another name                 token        an upload needs the page's one-time token
+  refuses      no upload is taken
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import secrets
+from email.parser import BytesParser
+from typing import Any
+
+from harness.models import HttpExchange
+
+TOKEN = "Bearer t-alice"
+_TYPES = {"jpg": "image/jpeg", "gif": "image/gif", "svg": "image/svg+xml"}
+
+
+class World:
+    takes_bytes = True
+
+    def __init__(self, words: str = "", *, seed: int = 0, base: str = "http://127.0.0.1:9") -> None:
+        self.words, self.base, self.chance = set(words.split()), base, random.Random(seed)
+        self.files: dict[int, tuple[str, bytes]] = {1: ("mine.jpg", b"\xff\xd8\xffthe user's own")}
+        self.tokens: set[str] = set()
+        self.log: list[tuple[str, str]] = []
+
+    # -- captures -----------------------------------------------------------------------------------------------------
+    def capture(self, method: str, path: str, *, status: int = 200, answer: str = "", body: str = "", kind: str = "") -> HttpExchange:
+        return HttpExchange(url=self.base + path, method=method, response_status=status, response_body=answer, response_headers={},
+                            request_headers={"Authorization": TOKEN, "Referer": self.base + "/files", **({"Content-Type": kind} if kind else {})}, request_body=body)
+
+    def upload(self) -> HttpExchange:
+        body = ('--b0\r\nContent-Disposition: form-data; name="note"\r\n\r\nhi\r\n--b0\r\nContent-Disposition: form-data; name="doc"; '
+                'filename="mine.jpg"\r\nContent-Type: image/jpeg\r\n\r\nx\r\n--b0--\r\n')
+        return self.capture("POST", "/files", answer='{"id": 1, "url": "/files/1/mine.jpg"}', body=body,
+                            kind="multipart/form-data; boundary=b0")
+
+    def captures(self) -> list[HttpExchange]:
+        return [self.upload(), self.capture("DELETE", "/files/7", status=204)]
+
+    # -- the application ----------------------------------------------------------------------------------------------
+    def __call__(self, method: str, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], Any]:
+        path = path.split("?")[0]
+        self.log.append((method, path))
+        known = headers.get("authorization") == TOKEN
+        if method == "POST" and path == "/files":
+            return self._store(headers, body) if known else (401, {}, "sign in")
+        if method == "GET" and path == "/files":
+            return self._page()
+        if m := re.fullmatch(r"/files/(\d+)(?:/([^/]+))?", path):
+            number = int(m[1])
+            if method == "DELETE":
+                return self._delete(number) if known else (401, {}, "sign in")
+            if number in self.files and m[2] == self.files[number][0]:
+                return self._serve(number) if known or "private" not in self.words else (401, {}, "sign in")
+        return 404, {}, "not here"
+
+    def _page(self) -> tuple[int, dict[str, str], str]:
+        if "token" not in self.words:
+            return 404, {}, "not here"
+        self.tokens.add(token := secrets.token_hex(8))
+        return 200, {}, ('<form action="/files" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" '
+                         f'value="{token}"><input type="file" name="doc"><input type="submit"></form>')
+
+    def _store(self, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], str]:
+        message = BytesParser().parsebytes(b"Content-Type: " + headers["content-type"].encode() + b"\r\n\r\n" + body)
+        parts = {str(p.get_param("name", header="content-disposition")): p for p in message.get_payload()}      # type: ignore[union-attr]
+        if "token" in self.words:
+            token = bytes(parts["csrf"].get_payload(decode=True)).decode() if "csrf" in parts else ""   # type: ignore[union-attr]
+            if token not in self.tokens:
+                return 403, {}, "no token"
+            self.tokens.discard(token)
+        if "refuses" in self.words or "doc" not in parts:
+            return 400, {}, "no such file is taken"
+        name = str(parts["doc"].get_filename())     # type: ignore[union-attr]
+        data = body.split(b"\r\n\r\n", 1 + list(parts).index("doc"))[-1].rpartition(b"\r\n--")[0]
+        number = 1 if "one_picture" in self.words else max(self.files) + 1
+        if "renames" in self.words:
+            name = f"{secrets.token_hex(4)}.{name.rpartition('.')[2]}"
+        self.files[number] = (name, data)
+        return 201, {"Content-Type": "application/json"}, json.dumps({"id": number, "url": f"/files/{number}/{name}"})
+
+    def _delete(self, number: int) -> tuple[int, dict[str, str], str]:
+        if "no_delete" in self.words:
+            return 405, {}, "no"
+        if "lying_delete" not in self.words:
+            self.files.pop(number, None)
+        return 204, {}, ""
+
+    def _serve(self, number: int) -> tuple[int, dict[str, str], bytes]:
+        name, data = self.files[self.chance.choice([n for n in self.files if n > 1]) if "mixed" in self.words else number]
+        if "keeps" not in self.words and data[2:4] == b"\xff\xe1":         # the EXIF block goes
+            data = data[:2] + data[4 + int.from_bytes(data[4:6], "big"):]
+        return 200, {"Content-Type": _TYPES.get(name.rpartition(".")[2], "application/octet-stream")}, data

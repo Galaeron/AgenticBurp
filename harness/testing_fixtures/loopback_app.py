@@ -19,11 +19,13 @@ class LoopbackApp:
         class Handler(BaseHTTPRequestHandler):
             def _serve(self) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+                data = self.rfile.read(length) if length else b""
+                body = data.decode("utf-8", "replace")
                 headers = {k.lower(): v for k, v in self.headers.items()}
                 sent.append((self.command, self.path, body))
                 headers_sent.append(headers)
-                status, out_headers, text = handler(self.command, self.path, headers, body)
+                status, out_headers, text = handler(self.command, self.path, headers,
+                                                    data if getattr(handler, "takes_bytes", False) else body)
                 raw = text if isinstance(text, bytes) else text.encode()
                 self.send_response(status)
                 for name, value in {"Content-Type": "text/html", **out_headers}.items():

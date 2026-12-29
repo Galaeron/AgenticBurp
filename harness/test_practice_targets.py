@@ -14,8 +14,10 @@ import yaml
 from harness import practice_targets
 from harness.run_context import AddressPins, RunContext, TypedRequest
 from harness.run_context_requests import binary_request
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import upload_probe_files as files
 
+setUpModule, tearDownModule = module_temp_store()
 LEG = "upload_active"
 GATE = {"active_enabled": True, "allow_mutating_replay": True, "mutating_ceiling_by_check": {LEG: 20}}
 
