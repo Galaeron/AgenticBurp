@@ -542,7 +542,7 @@ What it needs:
 - a captured page of each account (such as `/me`) or `transport.session_probe.path`, so that a session can be told to be its account's.
 
 The passwords are changed and put back, and the login is checked. If that fails, the result begins with `PASSWORD NOT RESTORED` and names
-the account; nothing more is sent. All classes together can need more than the 12 mails of `mail_sink.max_mails` (27 at most where the
+the account; nothing more is sent. All classes together can need more than the 12 mails of `mail_sink.max_mails` (25 where the
 account page is captured): the result names what was left out. The `reset_token` check reads its samples from the same mailbox when its
 captured request asks for a declared address. With a listener on another address than 127.0.0.1, others in that network can reach it.
 

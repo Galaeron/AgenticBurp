@@ -285,8 +285,9 @@ class Walk:
                    if k.lower() not in ("content-length", "host", "authorization", "cookie")}
         self.keeper.keep(password)
         account.tried.append(password)
-        return await self._send((exchange.method or "POST").upper(), exchange.url, headers,
-                         json.dumps(filled) if kind == "json" else urlencode(filled), credential=account.credential, undo=undo)
+        method = (exchange.method or "POST").upper()
+        return await self._send(method, exchange.url, headers, json.dumps(filled) if kind == "json" else urlencode(filled),
+                                credential=account.credential, undo=undo)
 
     async def _prove(self, attack: Callable[[], Awaitable[bool]], control: Callable[[], Awaitable[bool]],
                      logins: bool = True) -> bool:
