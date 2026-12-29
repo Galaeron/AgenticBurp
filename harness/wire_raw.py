@@ -48,6 +48,7 @@ from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePoli
                                  TargetTransport, TypedRequest, _case_attribution,
                                  _session_expired_message, case_ref_of,
                                  is_transport_controlled_header)
+from harness.safety_gate import ActionRiskTier
 from harness.security import is_identity_credential_header
 
 if TYPE_CHECKING:
@@ -177,6 +178,7 @@ class _Send:
     mutation_key: str       # the caller's own case_ref: what the per-finding ceiling counts by
     transport: TargetTransport
     headers: list[tuple[str, str]] = field(default_factory=list)
+    counted: bool = False   # admitted as a write that counts against the finding's ceiling
 
     def artifact(self, outcome: str, **kw):
         return self.transport._artifact(self.request.url, outcome, self.session_ref,
@@ -243,6 +245,7 @@ def _admit(send: _Send) -> None:
                                   finding_id=send.mutation_key or None)
     if not decision.allowed:
         raise _Refused("blocked", decision.reason)
+    send.counted = bool(send.mutation_key) and decision.tier == ActionRiskTier.MUTATING
     try:
         marker = traffic_marker.of(ctx)
     except traffic_marker.TrafficMarkerRefused as e:   # never sent unmarked
@@ -319,7 +322,16 @@ def _sends(ctx, requests, *, capability, session_ref, case_ref) -> list[_Send]:
             for r in requests]
 
 
+def _uncount(sends: list[_Send]) -> None:
+    """Nothing left for the target: the writes counted at admission go back to their finding."""
+    for send in sends:
+        if send.counted:
+            send.ctx.gate.give_back(send.mutation_key)
+            send.counted = False
+
+
 def _refuse_all(sends: list[_Send], refusal: _Refused) -> WireResult:
+    _uncount(sends)
     return WireResult(MODE_NOT_SENT, outcomes=[s.refused(refusal) for s in sends],
                       responses=[None] * len(sends), error=refusal.error)
 
@@ -596,6 +608,7 @@ async def _send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest],
     try:
         refused = await run.connect(requests[0].url, host, address, port)
         if refused is not None:
+            _uncount(sends)
             return refused
         await run.release()
         await run.read_responses()

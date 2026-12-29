@@ -1216,9 +1216,10 @@ validators:
   # non-GET replay also needs allow_mutating_replay. A callback is repeated against the same address
   # where nothing can run before it confirms: 16 more requests for a GET, 6 more writes otherwise
   # (xxe and the pickle beacon too), which count against mutating_ceiling_by_check; refused, the result stays open.
-  # Every write counts against the ceiling of its finding (1 unless named here). On a POST these checks need more
-  # and send nothing without it: mutating_ceiling_by_check: {xxe: 8, deserialization_oob: 8, open_redirect: 6,
-  # ssrf: 5, reset_token: 5, auth_sequence: 4 (8 for a broad label), client_trust: 4}. docs/WRITE_CHECKS.md lists each.
+  # Every write counts against the ceiling of its finding: 1, or what the check needs as shipped (docs/WRITE_CHECKS.md
+  # lists each number; an entry here replaces it, also a lower one). On a POST two checks need an entry of your own,
+  # mutating_ceiling_by_check: {xxe: 8, deserialization_oob: 8}: without it the callback part of xxe is not tested and
+  # deserialization_oob sends nothing. A check set to send more than config.yaml ships (burst_size, samples) needs one too.
   command_injection:
     enabled: true
     timeout: 10.0

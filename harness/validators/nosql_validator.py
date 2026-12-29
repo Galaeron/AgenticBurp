@@ -79,6 +79,7 @@ from .injection_targets import (
     protected_fields, replay_headers, select_targets, tested_inputs)
 from .request_inputs import body_value, is_pointer, leaf_name, mutate_body
 from .timing_case import NOSQL, OFF, Point, TimingProof, TimingSettings
+from .send_failures import case_of, write_shortfall
 from .sqlmap import _content_type_of, _looks_like_json
 
 _MAX_PARAMS = 3
@@ -432,7 +433,7 @@ class NosqlValidator(Validator):
             evidence=evidence, guardrail=_as_dict(guardrail))
 
     async def _attempt(self, exchange: HttpExchange, user_name: str,
-                       pass_name: str, *, administrator: bool):
+                       pass_name: str, *, administrator: bool, case_ref: str = ""):
         ctx = self.run_context
         if ctx is None:
             return None
@@ -475,7 +476,7 @@ class NosqlValidator(Validator):
         await global_throttle.acquire(self.run_context)
         return await transport.send(
             (form.method or "POST").upper(), urljoin(page.final_url or exchange.url, form.action),
-            capability=self.name, session_ref=sid,
+            capability=self.name, session_ref=sid, case_ref=case_ref,
             headers={"Content-Type": content_type}, body=body, max_redirects=3)
 
     async def _operator_differential(self, finding: Finding, exchange: HttpExchange,
@@ -901,9 +902,14 @@ class NosqlValidator(Validator):
         if not _login_boundary(exchange):
             return await self._operator_differential(finding, exchange)
         user_name, pass_name = _credential_names(exchange.request_body or "")
+        case_ref = case_of(finding)
+        short = write_shortfall(self.run_context, self.name, case_ref, "POST", 2,
+                                "the operator login and its control")
+        if short is not None:
+            return self._result("skipped", short[0], guardrail=short[1])
 
         control = await self._attempt(
-            exchange, user_name, pass_name, administrator=False)
+            exchange, user_name, pass_name, administrator=False, case_ref=case_ref)
         if control is None:
             # No HTML login form behind the URL (an API login): test the captured
             # request itself rather than give up on a page that is not there.
@@ -920,7 +926,7 @@ class NosqlValidator(Validator):
             return result
 
         probe = await self._attempt(
-            exchange, user_name, pass_name, administrator=True)
+            exchange, user_name, pass_name, administrator=True, case_ref=case_ref)
         if probe is None or not probe.ok:
             return self._result("error", "administrator operator probe failed to execute",
                                 guardrail=guardrails.from_outcome(probe))

@@ -233,11 +233,11 @@ class XxeTests(LegCase):
             self.assertIn("LEAD, not XXE", result.summary)
             self.assertIn("(ssrf)", result.summary)
 
-    def test_a_ceiling_below_the_need_sends_nothing(self):
-        """All its writes count, so the check says before the first what it needs."""
+    def test_a_ceiling_below_the_need_sends_no_callback_document(self):
+        """All its writes count: the in-band document goes out alone, and the result names the need of the rest."""
         gate = {"active_enabled": True, "allow_mutating_replay": True, "mutating_ceiling_by_check": {"xxe": 7}}
         result = self.check(called_by_a_parser, xml=True, gate=gate)
-        self.assertEqual((result.status, len(self.sent)), ("skipped", 0), result.summary)
+        self.assertEqual((result.status, len(self.sent)), ("inconclusive", 1), result.summary)
         self.assertEqual((result.guardrail["code"], result.guardrail["required"]), ("ceiling_too_low", 8))
 
 

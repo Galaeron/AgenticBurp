@@ -24,7 +24,7 @@ class _Executor:
         self.controlled = ""
         self.confirmed = False
 
-    async def execute(self, req, capability, session_ref=None):
+    async def execute(self, req, capability, session_ref=None, case_ref=""):
         if req.method == "POST":
             email = parse_qs(req.body)["email"][0]
             if email.endswith("@mail.test"):

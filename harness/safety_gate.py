@@ -76,8 +76,17 @@ HARD_MAX_MUTATING_REQUESTS_PER_FINDING = 20
 # `sequence` (2026-12-24) writes a privilege field and then writes the object back.
 # `hidden_bodies` (engagement.hidden_inputs.bodies, off) sends at most 6 writes to learn one
 # route's body, the write that puts an object back included.
-# Operators can lower an entry (e.g. back to 1) via validators.mutating_ceiling_by_check.
-DEFAULT_MUTATING_CEILING_BY_CHECK = {"second_order_plant": 2, "sequence": 2, "hidden_bodies": 6}
+# The second group (2026-12-29) is the most each check sends for one finding with the settings of
+# config.yaml, so that counting its writes does not take a check away. A check never sends more
+# because its entry is higher. docs/WRITE_CHECKS.md says what each number is made of;
+# test_write_accounting pins them. `deserialization_oob` and the callback part of `xxe` are
+# left out on purpose: they need an entry of the operator's own.
+# An operator's entry in validators.mutating_ceiling_by_check always wins, also a lower one.
+DEFAULT_MUTATING_CEILING_BY_CHECK = {
+    "second_order_plant": 2, "sequence": 2, "hidden_bodies": 6,
+    "open_redirect": 14, "ssrf": 9, "reset_token": 5, "auth_sequence": 8, "jndi_injection": 10,
+    "client_trust": 10, "challenge_echo": 4, "nosql": 2, "race_condition_validator": 12,
+    "verb_tamper": 9, "rate_limit": 13, "toctou": 12, "http_request_smuggling_validator": 20}
 
 # graphql-authz-20261201: the ONE capability whose POST may be read as a read, and only
 # with validators.graphql_authz.query_as_read: true (off by default, an open owner
@@ -146,6 +155,8 @@ class SafetyGateConfig:
     max_mutating_requests_per_finding: int = 1
     mutating_ceiling_by_check: dict = field(
         default_factory=lambda: dict(DEFAULT_MUTATING_CEILING_BY_CHECK))
+    # The checks the operator named in that table; None where the gate was not built from settings.
+    own_ceilings: frozenset | None = None
     # Safety item #12: engagement scope. Empty = unset (no host restriction, the
     # historical default). Non-empty = every gated send is refused for a host not
     # listed -- central defense-in-depth so a validator that forgets its own scope
@@ -155,6 +166,13 @@ class SafetyGateConfig:
     # graphql-authz-20261201: validators.graphql_authz.query_as_read. Only a literal
     # True turns it on (a quoted "true" stays off: fail closed).
     graphql_query_as_read: bool = False
+
+    def own_ceiling(self, name: str) -> bool:
+        """Whether the ceiling of `name` is the operator's own entry, not the shipped one."""
+        if self.own_ceilings is not None:
+            return name in self.own_ceilings
+        table = self.mutating_ceiling_by_check or {}
+        return name in table and table[name] != DEFAULT_MUTATING_CEILING_BY_CHECK.get(name)
 
     @classmethod
     def from_dict(cls, cfg: dict) -> "SafetyGateConfig":
@@ -180,14 +198,14 @@ class SafetyGateConfig:
         from harness import config_model
         from harness.scope_lock import configured_entries
         per_finding = validators.max_mutating_requests_per_finding
+        own = {str(k): v for k, v in (validators.mutating_ceiling_by_check or {}).items()}
         return cls(
             active_enabled=validators.active_enabled,
             allow_mutating_replay=validators.allow_mutating_replay,
             max_burst_size=validators.max_burst_size,
             max_mutating_requests_per_finding=1 if per_finding is None else per_finding,
-            mutating_ceiling_by_check={
-                **DEFAULT_MUTATING_CEILING_BY_CHECK,
-                **{str(k): v for k, v in (validators.mutating_ceiling_by_check or {}).items()}},
+            mutating_ceiling_by_check={**DEFAULT_MUTATING_CEILING_BY_CHECK, **own},
+            own_ceilings=frozenset(own),
             allowed_hosts=configured_entries(allowed_hosts),
             target_policy=target_policy or TargetRequestPolicy(),
             graphql_query_as_read=(
@@ -260,6 +278,11 @@ class SafetyGate:
             return False, used, ceiling
         self._mutating_counts[finding_id] = used + n
         return True, used, ceiling
+
+    def give_back(self, finding_id: str | None, n: int = 1) -> None:
+        """Take back `n` reserved writes that were never sent (no connection, no HTTP/2)."""
+        if finding_id and n > 0:
+            self._mutating_counts[finding_id] = max(self._mutating_counts.get(finding_id, 0) - n, 0)
 
     def mutating_headroom(self, finding_id: str | None,
                           validator_name: str | None = None) -> tuple[int, int, int]:
