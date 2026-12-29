@@ -690,6 +690,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "lookalike_name_validator.py", "captcha_bypass_validator.py", "passkey_validator.py",
             # P14: the method in the test of the capture's shape; probe_leg.Sender and the run's transport send.
             "export_formula_validator.py", "mail_header_validator.py",
+            # P27: which captured request is an upload or its DELETE (guards), and the check's own upload and removal,
+            # sent through run_visitor.PlacedSender and the run's transport.
+            "upload_leg.py",
         }
 
         violations = []

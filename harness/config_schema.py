@@ -369,6 +369,15 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.session_identity.lookalike_names",
     "validators.session_identity.captcha",
     "validators.session_identity.passkeys",
+    # Each uploads files of its own and removes them again.
+    "validators.upload_depth.photo_location",
+    "validators.upload_depth.two_kinds",
+    "validators.upload_depth.active_content",
+    "validators.upload_depth.server_settings",
+    "validators.upload_depth.file_tools",
+    "validators.upload_depth.remote_include",
+    "validators.upload_depth.archive_paths",
+    "validators.upload_depth.upload_race",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

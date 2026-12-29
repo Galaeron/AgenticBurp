@@ -1802,6 +1802,23 @@ validators:
   # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
   export_formula:
     enabled: false
+  # What an uploaded file really does. Each check has its switch; all are off. Every file is small and harmless: a random word,
+  # or the product of two random numbers. Each is removed again; one that stays is named first in the result. They need a
+  # captured upload, a captured DELETE of an uploaded object (or a practice target marked resettable), active_enabled,
+  # allow_mutating_replay and an entry in mutating_ceiling_by_check (the least is in brackets). "practice" marks the checks
+  # that run on engagement.practice_targets only; no setting changes that. See docs/WRITE_CHECKS.md.
+  upload_depth:
+    photo_location: false          # a picture shown to visitors with the place it was taken (upload_photo: 4), CWE-1230
+    two_kinds: false               # a picture that is also a page (upload_two_kinds)
+    active_content: false          # practice: a file the server computes (upload_active)
+    server_settings: false         # practice: a settings file for one folder (upload_settings)
+    file_tools: false              # practice: a picture tool that fetches an address (upload_tools)
+    remote_include: false          # practice: a page included from our listener (remote_include)
+    archive_paths: false           # practice: an archive entry one folder up (upload_archive)
+    upload_race: false             # practice: a refused file that is there for a moment (upload_race)
+    max_files: 12                  # files one run uploads, all checks together; 12 is also the most
+    max_bytes: 65536               # the largest file; also the most
+    callback_timeout: 5.0          # seconds to wait for a call to our listener
   # A value used as a format string (WSTG-INJT-13, CWE-134): directives that only read, with a width of 21 to 60
   # characters. Off by default. The same limits as mail_command; a write needs mutating_ceiling_by_check: {format_string: 19}.
   format_string:

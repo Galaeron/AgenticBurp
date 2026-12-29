@@ -236,6 +236,8 @@ PROFILES: dict[str, Profile] = {
                                  note="commands that read proved it; the others run with the session's own mailbox rights"),
     "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
+    # P27, validators.upload_depth.
+    "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

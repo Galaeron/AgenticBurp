@@ -163,6 +163,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
+| photo_location | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
 | public_backend_exposure | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |

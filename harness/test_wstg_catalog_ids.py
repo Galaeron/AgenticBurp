@@ -194,6 +194,8 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-PASSKEY-01": ("passkey_bypass", "passkey"),
     # P14: WSTG-INJT-10's row is mail_command's; it is the reference here.
     "AV-MAIL-HEADER-01": ("mail_header_injection", "mail_header"),
+    # P27: what an upload really does.
+    "AV-UPLOAD-PHOTO-01": ("photo_location", "upload_photo"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -471,7 +473,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 131)
+        self.assertEqual(rep["totals"]["requirements"], 132)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

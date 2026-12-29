@@ -803,3 +803,19 @@ Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, 
 - Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (4 or 18); below that the part does not start.
 
 Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.
+
+# What an uploaded file really does (`validators.upload_depth`)
+
+All are off by default, each behind its own switch, and need `active_enabled`, `allow_mutating_replay` and an entry of their own in
+`mutating_ceiling_by_check`; without it nothing is sent. An upload is a write and so is its removal. All checks together upload at most
+`max_files` files in one run.
+
+| Check | Where | Writes | What stays | Entry needed |
+|---|---|---|---|---|
+| `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+
+- A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
+  `resettable`. An id that the captured uploads were given, or one that was given twice, is never deleted.
+- A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
+
+Tests: `harness/test_upload_photo.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

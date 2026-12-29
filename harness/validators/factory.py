@@ -121,8 +121,20 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
                     "lookalike_name": "lookalike_names", "captcha_bypass": "captcha", "passkey": "passkeys"}
 
 
+# leg -> its switch in validators.upload_depth.
+UPLOAD_DEPTH = {"upload_photo": "photo_location"}
+# leg -> (its section, its switch), for the legs that share a section.
+_SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
+                    **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
+
+
 def _session_identity(_section, factory) -> dict:
     settings = importlib.import_module("harness.validators.run_visitor").Settings.of(factory.section("session_identity"))
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
+def _upload_depth(_section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.upload_leg").UploadSettings.of(factory.section("upload_depth"))
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
@@ -171,6 +183,8 @@ SPECS: dict[str, _Spec] = {
     "export_formula": (".export_formula_validator:ExportFormulaValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "restore_routes": f.validators.write_integrity.restore_routes or ()}),
     "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
+    # P27, what an uploaded file really does; each has its switch in validators.upload_depth. Default off.
+    "upload_photo": (".upload_photo_validator:UploadPhotoValidator", _upload_depth),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
@@ -393,7 +407,7 @@ _DEFAULT_OFF = frozenset({
     "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
-    "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY})
+    "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
 
 
 def validator_class(name: str):
@@ -439,8 +453,9 @@ class ValidatorFactory:
         return setting(self.section(name), key, default)
 
     def enabled(self, name: str) -> bool:
-        if name in SESSION_IDENTITY:    # each is a switch of one section
-            return getattr(self.section("session_identity"), SESSION_IDENTITY[name], None) is True \
+        if name in _SHARED_SECTIONS:    # each is a switch of one section
+            section, switch = _SHARED_SECTIONS[name]
+            return getattr(self.section(section), switch, None) is True \
                 and self.section(name).enabled is not False
         if name == "oauth_flow":        # a part of the oauth section, not one of its own
             return self.section("oauth").complete_flows is True and self.section(name).enabled is not False

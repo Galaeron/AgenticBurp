@@ -230,6 +230,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "passkey_bypass", "passkey bypass",
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
+    # validators.upload_depth (P27)
+    "photo_location", "photo location",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -366,6 +368,8 @@ PROVISIONAL_MARKERS = frozenset({
     "passkey_bypass", "passkey bypass",
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
+    # validators.upload_depth (P27)
+    "photo_location", "photo location",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",

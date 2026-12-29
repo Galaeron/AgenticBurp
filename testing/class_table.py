@@ -30,7 +30,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
         "public_backend_exposure", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap",
-        "computable_identifier"),
+        "computable_identifier",
+        "photo_location"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",

@@ -106,6 +106,7 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "mail_command_injection": "Refuse line breaks and control characters in folder names, message numbers and search words, and send them to the mail server as quoted strings or literals through a library.",
     "formula_injection": "Write exported values as text: put an apostrophe in front of a value that starts with =, +, -, @, a tab or a carriage return, and set the cell type to text in XLSX files.",
     "format_string": "Pass user input as an argument of a fixed format (`printf(\"%s\", value)`), never as the format itself.",
+    "photo_location": "Remove the metadata of every uploaded picture (EXIF, XMP, IPTC) before it is stored or shown, for instance by encoding it again.",
     "oauth_scope_upgrade": "Take the scope of a token from what the user agreed to, which is stored with the code, and never from the token request.",
     "session_puzzling": "Keep what a visitor typed in a variable of its own, never in the one that says who is signed in, and check on every page that the login itself was finished.",
     "parallel_sessions": "End the older sessions of an account when it signs in again, or show the user the open sessions with a way to end them.",

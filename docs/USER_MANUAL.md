@@ -571,6 +571,27 @@ validators:
   otherwise it is an observation.
 - **`format_string`**: a server error for a directive alone is a lead.
 
+### What an uploaded file really does (off by default)
+
+```yaml
+engagement:
+  practice_targets: [{host: 127.0.0.1, resettable: true}]    # only for the checks marked "practice"
+validators:
+  active_enabled: true
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {upload_photo: 4}
+  upload_depth: {photo_location: true}
+```
+
+| Switch | Check | What it asks | What proves it |
+|---|---|---|---|
+| `photo_location` | `upload_photo` | Does a picture still say where it was taken (CWE-1230)? | a visitor without a session reads both made-up coordinates, and none in a picture without them |
+
+- Every file is small and harmless: a random word, or the product of two random numbers. It is removed again, and a read shows that it
+  is gone. One that stays is named with its address in the first line of the result (`LEFT CHANGED`), and nothing more is uploaded.
+- A check starts only when the way back is known: capture a `DELETE` of an uploaded object, or mark a practice target `resettable`.
+- The checks marked practice run on the machines of `engagement.practice_targets` only. No setting changes that.
+
 ### The password-reset flow, with a mailbox of the run (off by default)
 
 ```yaml

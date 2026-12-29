@@ -592,6 +592,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
                    "reset_token_outlives_change"),
     "mail_header": ("mail_header_injection",), "mail_command": ("mail_command_injection",),
     "export_formula": ("formula_injection",), "format_string": ("format_string",),
+    "upload_photo": ("photo_location",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1098,6 +1099,7 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "mail_command_injection": "User input must not end one command to the mail server and begin another.",
     "formula_injection": "A stored value must reach a spreadsheet as text, never as a formula.",
     "format_string": "User input must be an argument of an output function, never its format.",
+    "photo_location": "A picture shown to others must not say where it was taken.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",
 }
