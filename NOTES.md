@@ -15,7 +15,8 @@
   P06's advice with a real model, a clean-machine install.
 
 ## Next (exact)
-1. Verify P17, P18 and P19 per CONTRACT.md. Round 6 needs an approval of its own. Then P18b and wave 9, a brief first (3 sessions at most).
+1. Verify P17, P18 and P19 per CONTRACT.md. The owner approved round 6 (these three) for `main` once its own Windows run passes.
+   As slots get free (3 sessions at most): R7 (small repairs, briefed by message), P20, P21 (briefs in `.test-work`), then P18b. P23 waits for D6.
 2. Owner, to upgrade: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.
