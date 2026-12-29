@@ -1688,6 +1688,34 @@ validators:
     max_pages: 40
     page_timeout: 15.0
     wait_ms: 800
+  # What a page keeps in the browser, and whether its script policy holds, shown in a real browser whose
+  # only way out is a port of the harness: its cache, its stores and its service workers work, and every request
+  # they make still passes scope, gate and budget. Needs active_enabled and a local browser (not one over CDP).
+  # Each part has a switch of its own, and `enabled` has to be on as well:
+  # stored_credentials (WSTG-CLNT-12, CWE-922): a credential in localStorage, IndexedDB or Cache Storage that is still
+  #   there after the browser was closed and, sent alone, reads the account. 1 page load, at most 35 reads.
+  # logout (AV-CLNT-LOGOUT-01, CWE-613): such a credential is left, and good, after the page's own logout. 2 logins and
+  #   2 logouts at most.
+  # cached_pages (WSTG-ATHN-06, CWE-525): after the logout the browser shows the account's page without asking the
+  #   target. 9 logins and 9 logouts for a proof, 1 and 1 where nothing is found.
+  #   Both sign in with the login an identity of the run declares (role.login) and end only that session: they also
+  #   need allow_mutating_replay and mutating_ceiling_by_check: {browser_storage: 18} (4 for logout alone).
+  # script_policy (AV-CLNT-CSP-01, CWE-693): the driver puts a marker into the page inside the browser, in the forms the
+  #   policy leaves open. Confirmed only where a parameter really comes back as markup, else an observation.
+  # service_worker (AV-CLNT-SW-01, CWE-829): an address that puts a script of ours into the site's service worker, in a
+  #   browser context that is thrown away. Nothing is stored on the server.
+  # A proof takes 16 page loads after at most 12 to look. max_pages: the loads of a run (at most 100), counted apart
+  # from the other browser checks. page_timeout: 15 s is also the most it accepts. wait_ms: how long a page may work.
+  browser_storage:
+    enabled: false
+    stored_credentials: false
+    logout: false
+    cached_pages: false
+    script_policy: false
+    service_worker: false
+    max_pages: 60
+    page_timeout: 15.0
+    wait_ms: 800
   # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
   # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
   # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or

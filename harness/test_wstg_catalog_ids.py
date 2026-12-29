@@ -143,6 +143,9 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-CLNT-15": ("Client-side Template Injection", "client_template_injection", "client_injection"),
     "WSTG-CLNT-16": ("DOM Clobbering", "dom_clobbering", "client_injection"),
     # browser-isolation-20261228: the user's data read by a script tag of another site (CWE-1275).
+    # browser-storage-20261229: what a page keeps in the browser.
+    "WSTG-CLNT-12": ("Browser Storage", "stored_credential", "browser_storage"),
+    "WSTG-ATHN-06": ("Browser Cache Weaknesses", "cached_account_page", "browser_storage"),
     "WSTG-CLNT-13": ("Cross Site Script Inclusion", "script_inclusion", "browser_isolation"),
     # P15: a value that is refused alone and gets through beside an allowed one (CWE-235).
     "WSTG-INJT-04": ("HTTP Parameter Pollution", "repeated_parameter", "repeated_parameters"),
@@ -222,6 +225,9 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-CLNT-PROTO-01": ("client_prototype_pollution", "client_injection"),
     "AV-CLNT-FRAME-01": ("framed_action", "browser_isolation"),
     "AV-CLNT-LEAK-01": ("cross_site_leak", "browser_isolation"),
+    "AV-CLNT-LOGOUT-01": ("credential_kept_after_logout", "browser_storage"),
+    "AV-CLNT-CSP-01": ("script_policy_gap", "browser_storage"),
+    "AV-CLNT-SW-01": ("service_worker_script", "browser_storage"),
 }
 
 
@@ -465,7 +471,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 126)
+        self.assertEqual(rep["totals"]["requirements"], 131)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

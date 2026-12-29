@@ -39,7 +39,8 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey "
-           "mail_header mail_command export_formula format_string").split()
+           "mail_header mail_command export_formula format_string "
+           "browser_storage").split()
 
 
 class _Sinks(HTMLParser):
@@ -148,6 +149,8 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["browser_messages"].update(enabled=True, wait_ms=300)
         validators["client_injection"].update(enabled=True, wait_ms=100, max_pages=100)
         validators["browser_isolation"].update(enabled=True, wait_ms=150, max_pages=100)
+        validators["browser_storage"].update(enabled=True, wait_ms=100, max_pages=100, **dict.fromkeys(
+            ("stored_credentials", "logout", "cached_pages", "script_policy", "service_worker"), True))
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):
             validators.setdefault(name, {})["timeout"] = 1.5
     if legs is not None:

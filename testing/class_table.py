@@ -28,7 +28,7 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
         "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
-        "public_backend_exposure", "script_inclusion", "cross_site_leak", "oauth_redirect_address",
+        "public_backend_exposure", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap",
         "computable_identifier"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
@@ -41,19 +41,20 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
-        "type_confusion", "repeated_parameter", "framed_action"),
+        "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),
     "A06:Vulnerable-Components": ("supply_chain",),
     "A07:Auth-Failures": (
         "auth", "jwt", "oauth", "saml_signature_bypass", "session_fixation", "session_timeout",
-        "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
+        "session_expiry", "credential_kept_after_logout", "session_after_password_change", "session_id_in_url", "reset_token",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
         "web_messaging", "session_puzzling", "parallel_sessions",
         "lookalike_account", "captcha_bypass", "passkey_bypass", "oauth_pkce_bypass", "oauth_code_replay",
         "reset_link_poisoning", "reset_token_reuse", "reset_without_token", "reset_token_outlives_change"),
-    "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
+    "A08:Integrity-Failures": (
+        "service_worker_script", "deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
     "A10:SSRF": ("ssrf",),
 }
 OWASP_BY_CLASS = {cls: cat for cat, classes in _OWASP_CLASSES.items() for cls in classes}

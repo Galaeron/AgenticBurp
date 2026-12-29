@@ -23,7 +23,7 @@ every name of its siblings:
 
     coverage_model_cells    Phase, CellStatus, CellResult, CaseKey, input cases
     coverage_model_checks   applicability predicates, ExternalRef, Check
-    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID (more rows: coverage_model_catalog_browser, _inputs, _isolation, _values)
+    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID (more rows: coverage_model_catalog_browser, _inputs, _isolation, _storage, _values)
 """
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ from harness.coverage_model_catalog_identity import (  # noqa: F401
     IDENTITY_ROWS, _has_captcha, _identity_row, _is_first_step, _is_passkey_flow, _is_registration_path,
 )
 from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F401
+from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401
 from harness.coverage_model_catalog_oauth import (  # noqa: F401
     OAUTH_ROWS, _CLIENT, _CONTROLS, _SERVER, _row,
 )

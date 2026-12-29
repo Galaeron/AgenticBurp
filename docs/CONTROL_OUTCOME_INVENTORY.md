@@ -110,6 +110,9 @@ or no-leg classes) or return a passive "held" audit:
 - `browser_isolation` (`control_held` when the browser itself refused to show the page in a frame of
   another site; `not_run` when nothing was opened or the login cookie's attributes are not known; `""`
   otherwise; `inconclusive` when a cookie that may be the login was left out)
+- `browser_storage` (`control_held` when what is kept no longer opens the account, the browser asks the
+  target again, the policy stopped each form tried or no address takes our script; `not_run` when a part is
+  off or a gate refused; `""` otherwise; `inconclusive` when the logout or a page load failed)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer
