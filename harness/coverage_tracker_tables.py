@@ -336,6 +336,8 @@ _LEG_CONFIRMATIONS = {
     # validators.session_identity: accounts and objects of the run; each needs allow_mutating_replay and an
     # entry of its own in mutating_ceiling_by_check (guardrails.CEILING_LEGS).
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
+    # WSTG-ATHN-02: only accounts in engagement_terms.password_accounts, five tries each in the engagement.
+    "password_checks",
     # P14. AV-MAIL-HEADER-01 and WSTG-INJT-21 write: readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check: {mail_header: 9, export_formula: 20}. WSTG-INJT-10 and -13 are reads, plus captured
     # writes only when the write gates admit them.

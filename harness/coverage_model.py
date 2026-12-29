@@ -38,7 +38,7 @@ from harness.coverage_model_catalog_isolation import (  # noqa: F401
     _CWE, ISOLATION_ROWS, _is_login_page, _is_login_read)
 from harness.coverage_model_catalog_reset import RESET_ROWS, _PROOF, _RECOVERY, _check  # noqa: F401
 from harness.coverage_model_catalog_identity import (  # noqa: F401
-    IDENTITY_ROWS, _has_captcha, _identity_row, _is_first_step, _is_passkey_flow, _is_registration_path,
+    IDENTITY_ROWS, _has_captcha, _identity_row, _is_first_step, _is_login_path, _is_passkey_flow, _is_registration_path,
 )
 from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F401
 from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401

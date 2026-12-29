@@ -12,12 +12,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from types import SimpleNamespace
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
+from harness.listed_accounts import PASS_KEYS as _PASS_KEYS, USER_KEYS as _USER_KEYS, key_of as _key, login_fields as _fields
 from harness.run_context import ScopePolicy, TypedRequest
 
-_USER_KEYS = ("username", "user", "email", "login", "userid", "user_name")
-_PASS_KEYS = ("password", "pass", "passwd", "pwd")
 
 
 @dataclass
@@ -80,29 +79,6 @@ class OwnedLogin:
             if minted is not None:
                 fresh["Authorization"] = f"Bearer {minted[1]}"
         return fresh or None
-
-
-def _fields(body, content_type: str):
-    if body is None:
-        return {}, "json"
-    if isinstance(body, dict):
-        return dict(body), "json"
-    text = str(body)
-    if "json" in content_type.lower() or text.strip().startswith("{"):
-        try:
-            obj = json.loads(text)
-            if isinstance(obj, dict):
-                return dict(obj), "json"
-        except ValueError:
-            pass
-    if "=" in text:
-        return dict(parse_qsl(text, keep_blank_values=True)), "form"
-    return {}, "form"
-
-
-def _key(fields: dict, keys) -> str | None:
-    low = {k.lower(): k for k in fields}
-    return next((low[k] for k in keys if k in low), None)
 
 
 def owned_logins(run) -> list[OwnedLogin]:

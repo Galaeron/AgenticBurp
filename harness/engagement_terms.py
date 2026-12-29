@@ -21,6 +21,12 @@ none, and every key defaults to "no constraint") holds:
   one_session_per_account
                         true where the application promises one session an account; it
                         makes a second working session a finding (parallel_sessions).
+  password_accounts     the accounts validators.password_checks may try passwords for, each as
+                        {login: "https://host/login", account: "name"}, one entry for an
+                        account and host, with `email` where the account has one too: both
+                        names share its five tries. No entry: it sends nothing. It loosens nothing
+                        else, and to_mapping and describe leave it out: external tools
+                        and the unsafe agent do not get it.
   target / operator     who agreed to what; recorded, not enforced here.
 
 The terms are parsed strictly (`from_section` raises TermsError naming each problem;
@@ -44,8 +50,9 @@ import datetime as _dt
 import logging
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from harness import scope_lock
 
@@ -141,6 +148,39 @@ def _optional_str(name: str, value: Any, problems: list[str]) -> str:
     return value
 
 
+def _password_accounts(value: Any, problems: list[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """password_accounts as (login address, names; the first is the one that signs in); an account of a host is listed once."""
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)):
+        problems.append("engagement_terms.password_accounts must be a list of {login, account, email (optional)}")
+        return ()
+    out: list[tuple[str, tuple[str, ...]]] = []
+    seen: set[tuple[str, str]] = set()
+    for number, entry in enumerate(value, 1):
+        where = f"engagement_terms.password_accounts entry {number}"
+        if not isinstance(entry, dict) or not {"login", "account"} <= set(entry) <= {"login", "account", "email"} \
+                or not all(isinstance(v, str) and v.strip() for v in entry.values()):
+            problems.append(f"{where} must have exactly a login (an address) and an account (a name), and may have an email")
+            continue
+        try:
+            parts = urlsplit(entry["login"])
+            host, _port = (parts.hostname or "").rstrip(".").lower(), parts.port
+        except ValueError:
+            host = ""
+        if not host or parts.scheme not in ("http", "https") or parts.username is not None or parts.query or parts.fragment:
+            problems.append(f"{where}: login must be an http(s) address without a user name, query or fragment")
+            continue
+        names = {entry[k].strip().casefold(): entry[k].strip() for k in ("email", "account") if k in entry}
+        keys = {(host, name) for name in names}
+        if keys & seen:
+            problems.append(f"{where} names an account of this host a second time")
+        seen |= keys
+        account = entry["account"].strip()
+        out.append((entry["login"], (account, *(n for n in names.values() if n.casefold() != account.casefold()))))
+    return tuple(out)
+
+
 class _Refusals:
     """A bounded, thread-safe log of refusals, shared by every terms object."""
 
@@ -177,6 +217,7 @@ class EngagementTerms:
     target: str = ""
     operator: str = ""
     one_session_per_account: bool = False       # a rule of the application, no constraint on the harness
+    password_accounts: tuple[tuple[str, tuple[str, ...]], ...] = field(default=(), repr=False)    # (login address, its names)
 
     @property
     def active(self) -> bool:
@@ -193,7 +234,7 @@ class EngagementTerms:
         problems: list[str] = []
         known = {"start", "end", "daily_hours", "timezone", "excluded_hosts",
                  "forbidden_tool_categories", "max_phase", "target", "operator",
-                 "one_session_per_account"}
+                 "one_session_per_account", "password_accounts"}
         for key in sorted(set(values) - known):
             problems.append(f"engagement_terms.{key}: unknown key")
         tz = _timezone(values.get("timezone"), problems)
@@ -222,12 +263,13 @@ class EngagementTerms:
         one_session = values.get("one_session_per_account", False)
         if not isinstance(one_session, bool):
             problems.append(f"engagement_terms.one_session_per_account must be true or false, got {one_session!r}")
+        accounts = _password_accounts(values.get("password_accounts"), problems)
         if problems:
             raise TermsError(problems)
         return cls(start=start, end=end, daily_hours=hours, timezone=tz,
                    excluded_hosts=excluded, forbidden_tool_categories=frozenset(forbidden),
                    max_phase=max_phase, target=target, operator=operator,
-                   one_session_per_account=one_session)
+                   one_session_per_account=one_session, password_accounts=accounts)
 
     @classmethod
     def from_section(cls, section: Any) -> "EngagementTerms":

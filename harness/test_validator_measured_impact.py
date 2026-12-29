@@ -106,6 +106,7 @@ NOT_MEASURED = {
     "lookalike_name_validator": "it is so or it is not; there is no set to count",
     "captcha_bypass_validator": "it is so or it is not; there is no set to count",
     "passkey_validator": "it is so or it is not; there is no set to count",
+    "password_checks_validator": "a password signs in or it does not; there is no set to count",
     "run_visitor": "the shared base of the checks of session_identity; it judges nothing itself",
     "mail_header_validator": "a header arrives or it does not; there is no set to count",
     "mail_command_validator": _FIRST_HIT,

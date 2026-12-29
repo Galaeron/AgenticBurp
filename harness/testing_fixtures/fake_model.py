@@ -170,7 +170,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "jwt": ("jwt", "broken_authentication", "session_fixation", "session_timeout", "session_expiry",
             "session_id_in_url", "session_after_password_change", "weak_password",
             "username_enumeration", "2fa_bypass", "session_puzzling", "parallel_sessions", "computable_identifier",
-            "lookalike_account", "captcha_bypass", "passkey_bypass", "otp_reuse", "refresh_token_reuse", "reset_token",
+            "lookalike_account", "captcha_bypass", "passkey_bypass", "default_credentials", "guessable_password", "otp_reuse", "refresh_token_reuse", "reset_token",
              "reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token", "reset_token_outlives_change"),
     "race_condition": ("race_condition", "toctou", "uniqueness_race", "lost_update", "rate_limit"),
     "ssrf": ("ssrf",),

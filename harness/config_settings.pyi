@@ -239,6 +239,7 @@ class EngagementTermsSettings(BaseModel):
     target: str | None
     operator: str | None
     one_session_per_account: bool
+    password_accounts: list[dict[str, str]]
 
 
 class GithubAdvisoriesSettings(BaseModel):
@@ -798,6 +799,15 @@ class ValidatorsPageDirectivesSettings(BaseModel):
     max_inputs: int
 
 
+class ValidatorsPasswordChecksSettings(BaseModel):
+    enabled: bool
+    max_tries_per_account: int
+    max_tries_per_login: int
+    pause_seconds: int | float
+    password_file: str
+    company: str
+
+
 class ValidatorsPathTraversalSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -917,6 +927,7 @@ class ValidatorsSettings(BaseModel):
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
     session_identity: ValidatorsSessionIdentitySettings
+    password_checks: ValidatorsPasswordChecksSettings
     reset_flow: ValidatorsResetFlowSettings
     mail_header: ValidatorsMailHeaderSettings
     mail_command: ValidatorsMailCommandSettings
@@ -1464,6 +1475,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['repeated_pa
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['session_identity']) -> ValidatorsSessionIdentitySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['password_checks']) -> ValidatorsPasswordChecksSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['reset_flow']) -> ValidatorsResetFlowSettings: ...
 @overload

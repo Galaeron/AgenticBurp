@@ -49,6 +49,7 @@ def _registered_names() -> set[str]:
                                                 "browser_messages": {"enabled": True},
                                                 "oauth": {"complete_flows": True},
                                                 "reset_flow": {"enabled": True},
+                                                "password_checks": {"enabled": True},
                                                 "session_identity": dict.fromkeys(
                                                     ("puzzling", "parallel_sessions", "computable_ids",
                                                      "lookalike_names", "captcha", "passkeys"), True),
