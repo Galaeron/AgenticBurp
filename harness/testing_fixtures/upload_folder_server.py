@@ -24,6 +24,7 @@ Races (a script or a page is a forbidden file)
   stays        it is refused and stays                 as_file    files are served as downloads
 All
   flaky        a share of the reads (`busy`) answers 503
+  unserved     no file is served anywhere           shows_id   /files/<id> tells about a file that is there
   one_id       every upload is given the id 100
   own_folder   each upload has a folder of its own     at_root    the folder is the site's root
   keeps, no_delete, lying_delete, renames, refuses, mixed     as in upload_server
@@ -72,8 +73,11 @@ class FolderWorld(World):
             self.log.append((method, path))
             if "flaky" in self.words and self.chance.random() < self.busy:
                 return 503, {}, "try again later"
-            status, sent, data = self._get(path.split("?")[0])
+            status, sent, data = (404, {}, "not here") if "unserved" in self.words else self._get(path.split("?")[0])
             return status, {"Server": "Microsoft-IIS/10.0" if "iis" in self.words else "Apache", **sent}, data
+        if method == "GET" and "shows_id" in self.words and path.removeprefix("/files/") in map(str, self.files):
+            self.log.append((method, path))
+            return 200, {}, "one file"
         if method == "DELETE" and (known := [n for n, (name, _) in self.files.items() if path == f"/files/{name}"]):
             path = f"/files/{known[-1]}"        # by name, as a capture of the test may show it
         return super().__call__(method, path, headers, body)

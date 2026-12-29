@@ -151,7 +151,43 @@ class TheWayBack(unittest.TestCase):
             stored.gone = gone
         result, world = _go(steps)
         self.assertEqual(world.own_files(), [])
-        self.assertIn("LEFT CHANGED", result.summary)
+        self.assertIn("REMOVAL NOT VERIFIED: probe-1.txt (uploaded to /files)", result.summary)
+
+    def test_a_delete_that_says_yes_proves_nothing_for_a_file_that_is_served_nowhere(self):
+        async def steps(up: Any) -> None:
+            stored = await up.put("probe-a.txt", b"text", "text/plain")
+            if searched:
+                assert await up.find(stored, lambda got: bytes_of(got) == b"text") is not words.startswith("unserved")
+        plain = r"\AREMOVAL NOT VERIFIED: probe-a\.txt \(uploaded to /files\)\. Nothing observed"
+        for searched in (True, False):
+            for words, said in (("unserved lying_delete", plain), ("unserved", plain), ("unserved shows_id lying_delete", plain),
+                                ("unserved shows_id", ""), ("unserved no_delete", r"\ALEFT CHANGED: probe-a\.txt \(uploaded to /files\)\. "),
+                                ("lying_delete", r"\ALEFT CHANGED: http://127\.0\.0\.1:9/site/up/probe-a\.txt\. "), ("", "")):
+                with self.subTest(words=words, searched=searched):
+                    result, world = _go(steps, words)
+                    self.assertEqual(len(_deletes(world)), 1)
+                    self.assertRegex(result.summary, said or r"\ANothing observed")
+                    self.assertEqual("was removed again" in result.evidence, not said)
+                    self.assertTrue(said or not world.own_files())
+
+    def test_nothing_more_is_uploaded_after_a_removal_that_no_read_shows(self):
+        async def steps(up: Any) -> None:
+            assert not await up.remove(await up.put("probe-a.txt", b"text", "text/plain"))
+            await up.put("probe-b.txt", b"text", "text/plain")
+        result, world = _go(steps, "unserved")
+        self.assertEqual([method for method, _ in world.log].count("POST"), 1)
+        self.assertIn("nothing more is uploaded", result.summary)
+
+    def test_the_room_left_is_what_put_goes_by(self):
+        async def steps(up: Any) -> None:
+            while up.room():
+                seen.append(up.room())
+                await up.put(f"probe-{up.room()}.txt", b"text", "text/plain")
+            await up.put("probe-0.txt", b"text", "text/plain")
+        seen: list[int] = []
+        result, _ = _go(steps)
+        self.assertEqual(seen, list(range(12, 0, -1)))
+        self.assertIn("this check already uploaded 12 files", result.summary)
 
 
 if __name__ == "__main__":

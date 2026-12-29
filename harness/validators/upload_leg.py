@@ -144,6 +144,7 @@ class Uploads:
     resettable: bool
     kept: list[Stored] = field(default_factory=list)
     left: list[str] = field(default_factory=list)
+    unverified: list[str] = field(default_factory=list)     # a DELETE was accepted, and no read can show what it did
     _given: set[str] = field(default_factory=set)
     _taken: set[str] = field(default_factory=set)      # addresses the captures name: somebody's objects
     _place: int = 0         # which of the possible addresses held the last file that was found
@@ -170,28 +171,38 @@ class Uploads:
         name, extra = FileUploadValidator._captured_multipart(self.exchange) or ("file", {})
         return self.exchange.url, name, extra
 
+    @property
+    def _sent(self) -> set[Any]:
+        """The names this check uploaded in this run."""
+        names: set[Any] = self.sender.run.probed_inputs.setdefault(f"{SECTION}:{self.leg.name}", set())
+        return names
+
+    def room(self) -> int:
+        """How many more files this check may upload in this run."""
+        assert isinstance(self.leg.settings, UploadSettings)
+        return self.leg.settings.max_files - len(self._sent)
+
     async def put(self, name: str, data: bytes, kind: str) -> Stored | None:
         """Upload one file; None when the application refused it."""
         settings, sender = self.leg.settings, self.sender
         assert isinstance(settings, UploadSettings)
-        if self.left:
-            raise Stopped("a file stayed on the target, so nothing more is uploaded")
+        if self.left or self.unverified:
+            raise Stopped("a file stayed on the target, or may have, so nothing more is uploaded")
         if len(data) > settings.max_bytes:
             raise Stopped(f"the file is larger than validators.{SECTION}.max_bytes")
-        files: set[Any] = sender.run.probed_inputs.setdefault(f"{SECTION}:{self.leg.name}", set())
-        if len(files) >= settings.max_files:
+        if self.room() <= 0:
             raise Stopped(f"this check already uploaded {settings.max_files} files in this run (validators.{SECTION}.max_files)")
         url, part, extra = await self._form()
         built = httpx.Request("POST", url, data=extra, files={part: (name, data, kind)})
         headers = {k: v for k, v in sender.headers.items() if k.lower() not in ("content-type", "content-length")}
         before = sender.sent
-        files.add(name)
+        self._sent.add(name)
         try:
             out = await sender.request(binary_request(self.exchange.method.upper(), url, {
                 **headers, "Content-Type": built.headers["content-type"]}, built.read()), sender.session_ref)
         except Stopped:
             if sender.sent == before:
-                files.discard(name)
+                self._sent.discard(name)
             else:                       # it went out, and nobody knows what became of it
                 self.left.append(f"{name}, if the application kept it")
             raise
@@ -252,9 +263,8 @@ class Uploads:
         """How a file that stayed is named."""
         if stored.url:
             return stored.url
-        maybe = next(iter(self.places(stored)), "")
-        return (f"{stored.name} (uploaded to {_path(self.exchange.url)}, its address is not known"
-                f"{maybe and f'; perhaps {maybe}'})")
+        maybe = "" if stored.sought else next(iter(self.places(stored)), "")
+        return f"{stored.name} (uploaded to {_path(self.exchange.url)}){maybe and f', perhaps at {maybe}'}"
 
     def _address(self, stored: Stored) -> str:
         """What the captured DELETE is asked for this file; "" when it cannot be said for certain."""
@@ -274,6 +284,12 @@ class Uploads:
         self._given.add(key)
         return url
 
+    async def _answers(self, url: str) -> bool:
+        try:
+            return bool((await self.read(url)).status < 400)
+        except Stopped:
+            return False
+
     async def _is_gone(self, stored: Stored, url: str) -> bool:
         if stored.gone is not None:
             return await stored.gone()
@@ -284,25 +300,26 @@ class Uploads:
     async def remove(self, stored: Stored) -> bool:
         """Take one file away and read that it is gone; else its address is noted. A file no DELETE reaches may have gone with
         another one, or the application took it away itself: a read of the address that served it says so. One that no place
-        served is gone when its DELETE was accepted and the address of the DELETE answers no more."""
+        served is gone when the address of the DELETE answered before and no longer does; else an accepted DELETE is not verified."""
         self.kept = [s for s in self.kept if s is not stored]
         await self._seek(stored)
         twins = [s for s in self.kept if s.id and s.id == stored.id or s.url and s.url == stored.url]
         for s in (stored, *twins):
             s.shared = s.shared or bool(twins) or bool(s.url) and _place(s.url) in self._taken
-        judged = bool(stored.url) or stored.gone is not None
+        judged, accepted = bool(stored.url) or stored.gone is not None, False
         try:
             if url := self._address(stored):
                 assert self.shape is not None
+                judged = judged or await self._answers(url)
                 out = await self.sender.request(TypedRequest("DELETE", url, headers=plain_headers(self.shape), restore_ref=stored.name),
                                                 self.sender.session_ref, counted=False, cleanup=True)
-                judged = judged or stored.sought and out.status < 400
+                accepted = out.status < 400
             if judged and (url or stored.url) and await self._is_gone(stored, stored.url or url):
                 self._given.discard(unquote(url.rpartition("/")[2]))     # free again: an application may give it to the next file
                 return True
         except Stopped:
             pass
-        self.left.append(self._told(stored))
+        (self.unverified if accepted and not stored.url else self.left).append(self._told(stored))
         return False
 
     async def clear(self) -> None:
@@ -361,8 +378,9 @@ class UploadLeg(IdentityLeg):
             result = self._not_tested(stopped.reason, stopped.guardrail)
         finally:
             await up.clear()
-        if up.left:
-            told = f"LEFT CHANGED: {', '.join(up.left)}."
+        told = " ".join(f"{what}: {', '.join(files)}." for what, files in (
+            ("LEFT CHANGED", up.left), ("REMOVAL NOT VERIFIED", up.unverified)) if files)
+        if told:
             result.summary, result.evidence = f"{told} {result.summary}", f"{told}\n{result.evidence}"
         else:
             result.evidence += " Every file it uploaded was removed again."

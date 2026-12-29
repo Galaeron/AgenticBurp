@@ -60,7 +60,7 @@ class SettingsFiles(unittest.TestCase):
 
     def test_a_removal_that_cannot_be_seen_is_said(self):
         result, _, _ = ask(Check, "hidden")
-        self.assertTrue(result.summary.startswith("LEFT CHANGED: .htaccess"), result.summary)
+        self.assertTrue(result.summary.startswith("REMOVAL NOT VERIFIED: .htaccess (uploaded to /files)"), result.summary)
 
     def test_a_target_that_cannot_be_put_back_gets_no_file(self):
         """Whatever the address answers: a server can hide a settings file that is there."""
