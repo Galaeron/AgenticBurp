@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
                      practice_targets, private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
@@ -319,6 +319,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     # A body that is no text goes out as its own bytes, or not at all: policy must have read their text.
     if call.raw_body is not None and isinstance(body, str) and body != call.raw_body.decode("utf-8", "replace"):
         return call.refuse(transport, "blocked", url, "body_changed", "not sent: the text policy read is not that of the request's bytes")
+    if listed := listed_accounts.refusal(ctx, capability, url, body):
+        return call.refuse(transport, "blocked", url, "listed_account", listed, guardrail=_guardrails.make("policy_other", reason=listed))
     # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.

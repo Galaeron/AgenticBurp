@@ -138,6 +138,11 @@ def _upload_depth(_section, factory) -> dict:
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
+def _password_checks(section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.password_checks_validator").PasswordSettings.of(section)
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
 SPECS: dict[str, _Spec] = {
     "sqlmap": (".sqlmap:SqlmapValidator", lambda s, f: {
         "binary": s.binary, "timeout_seconds": s.timeout_seconds,
@@ -169,6 +174,8 @@ SPECS: dict[str, _Spec] = {
     "reset_flow": (".reset_flow_validator:ResetFlowValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts,
         "settings": importlib.import_module("harness.validators.reset_flow").Settings.of(s)}),
+    # Default and guessable passwords, only for the accounts the engagement terms list. Default off.
+    "password_checks": (".password_checks_validator:PasswordChecksValidator", _password_checks),
     # Whose session, whose name, which identifier; each has its switch in validators.session_identity. Default off.
     "session_puzzling": (".session_puzzling_validator:SessionPuzzlingValidator", _session_identity),
     "parallel_sessions": (".parallel_sessions_validator:ParallelSessionsValidator", _session_identity),
@@ -407,7 +414,7 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
     "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
 
 

@@ -586,6 +586,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "lookalike_name": ("lookalike_account",),
     "captcha_bypass": ("captcha_bypass",),
     "passkey": ("passkey_bypass",),
+    "password_checks": ("default_credentials", "guessable_password"),
     "oauth_flow": ("oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay", "oauth_code_binding",
                    "oauth_account_link", "oauth_scope_upgrade"),
     "reset_flow": ("reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token",

@@ -11,6 +11,32 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Writes that are counted, a mailbox of the run, sessions and passwords
+
+- **Every write a check sends counts against its finding's ceiling**, bursts by the number of their copies. Each check has its own
+  ceiling, and all checks together send at most 20 writes for a finding. A check that needs more than is left says so
+  before its first request, with the entry to set (`docs/WRITE_CHECKS.md`). On a write, `xxe` needs
+  `mutating_ceiling_by_check.xxe: 8` for its callback part and `deserialization_oob` needs 8 to run.
+- **The browser of a check has no network of its own**: each request goes through the harness, also while a page closes.
+- `jndi_injection` and the Burp plane's XXE check repeat what they saw beside a control before they confirm. Findings
+  confirmed earlier on one interaction are worth a retest. The Burp extension has to be rebuilt and loaded again.
+- Results, the ledger and stored exchanges keep an address without its one-time values. The cookie check's evidence names a
+  cookie and its attributes, not its value. `reset_token` no longer quotes tokens.
+- `mail_sink` (off): a mailbox of the run (SMTP receiver, `.eml` folder or Mailpit) for declared addresses only.
+- `validators.reset_flow` (off): the whole password-reset flow with accounts of the run: poisoned link, token used twice, for another
+  account, after a password change, or not needed at all.
+- `validators.session_identity` (off): session puzzling, several sessions at once, identifiers that can be computed, look-alike
+  account names, cookie prefixes, captchas and passkeys that are not checked.
+- `validators.password_checks` (off): a vendor's default password, an entry of the operator's file or a built name is tried on the
+  accounts in `engagement_terms.password_accounts`, at most five tries each for good, and stops at the first sign of a lockout.
+  Logins of a listed account belong to this check: every other one reports "not tested" for them.
+- `validators.mail_header`, `mail_command`, `export_formula` and `format_string` (off): a value that adds a header to a mail, ends in
+  an IMAP command, reaches a spreadsheet as a formula, or is used as a format string.
+- `validators.browser_storage` (off), in a browser with a working cache and service workers: a stored credential that works alone or
+  outlives the logout, an account page that comes back from the cache, a script policy that lets an injection run, and a
+  stranger's script as the site's service worker.
+- A declared login body given as a mapping is sent form-encoded where its `content_type` says so.
+
 ### Tokens, hosted databases and the browser's own flaws
 
 - **`jwt_forge` could confirm a harmless page that refuses at random**: in up to half the tests of such a page. A forged or unsigned token

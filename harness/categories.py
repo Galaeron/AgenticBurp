@@ -79,6 +79,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # validators.session_identity: whose session, whose name, which identifier (P21).
     "session_puzzling", "parallel_sessions", "computable_identifier", "lookalike_account", "captcha_bypass",
     "passkey_bypass",
+    # validators.password_checks: a vendor's default (CWE-1392) or another named password (CWE-521) signs in.
+    "default_credentials", "guessable_password",
     # P19: an OAuth flow finished in a way the right client never would (oauth_flow_validator): the code
     # sent elsewhere (CWE-601), taken without its verifier (CWE-1390), twice (CWE-294), by another client
     # (CWE-863), linked to another account (CWE-352), or worth more scope than agreed (CWE-863).
@@ -379,6 +381,9 @@ _SYNONYMS: dict[str, str] = {
     "captcha_bypass": "captcha_bypass", "captcha bypass": "captcha_bypass",
     "guessable_captcha": "captcha_bypass", "guessable captcha": "captcha_bypass",
     "passkey_bypass": "passkey_bypass", "passkey bypass": "passkey_bypass",
+    "default_credentials": "default_credentials", "default credentials": "default_credentials",
+    "default_password": "default_credentials", "default password": "default_credentials",
+    "guessable_password": "guessable_password", "guessable password": "guessable_password",
     "concurrent sessions": "parallel_sessions", "homoglyph username": "lookalike_account",
     "webauthn bypass": "passkey_bypass", "session variable overloading": "session_puzzling",
     "mail_header_injection": "mail_header_injection", "mail header injection": "mail_header_injection",

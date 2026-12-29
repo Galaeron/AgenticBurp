@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 
 from harness import global_throttle, origin_quiet
 from harness.admitted_socket import connect_address
-from harness import masked_values, traffic_marker, withheld_values
+from harness import listed_accounts, masked_values, traffic_marker, withheld_values
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
                                  TargetTransport, TypedRequest, _case_attribution,
                                  _session_expired_message, case_ref_of,
@@ -235,6 +235,8 @@ def _admit(send: _Send) -> None:
     masked = masked_values.refusal(req.url, req.headers, req.body)
     if masked:
         raise _Refused("blocked", masked, "masked_value")
+    if listed := listed_accounts.refusal(ctx, send.capability, req.url, req.body):
+        raise _Refused("blocked", listed, "listed_account")
     body_text = req.body.decode("utf-8", errors="replace") if req.body else None
     withheld = withheld_values.withheld_reason(req.url, dict(req.headers), body_text)
     if withheld:   # a byte-exact send takes its bytes as given: nothing is filled in

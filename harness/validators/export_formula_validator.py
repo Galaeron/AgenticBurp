@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from harness import destructive_urls, run_changes
+from harness import destructive_urls, guardrails, run_changes
 from harness.models import Finding, HttpExchange
 from harness.run_context_requests import TypedRequest
 from harness.run_context_scope import ScopePolicy
@@ -232,9 +232,7 @@ class ExportFormulaValidator(ProbeLeg):
     def readiness(cls, q):
         if not is_export(q.exchange):
             return Refusal("unsupported", "not_an_export", "needs a captured GET that answers a CSV or an XLSX")
-        config = q.gate_config
-        if config is None or not config.allow_mutating_replay or LEG not in (config.mutating_ceiling_by_check or {}) \
-                or q.run_context.gate.mutating_headroom(None, LEG)[2] < LEAST:
+        if not guardrails.writes_open(q.gate_config, q.run_context.gate, LEG, LEAST):
             return Refusal("policy_denied", "mutating_policy_denied",
                            f"it makes objects and deletes them: needs allow_mutating_replay and mutating_ceiling_by_check.{LEG} "
                            f">= {LEAST}")

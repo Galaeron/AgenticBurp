@@ -104,6 +104,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "reset_flow",
     # logins, registrations and objects of the run's accounts: one at a time
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
+    # tries at one login: one at a time, with a pause
+    "password_checks",
     # mails are matched to the request they follow; an export is read back after each object of the run
     "mail_header", "export_formula",
     # files of the run in one collection: one check at a time

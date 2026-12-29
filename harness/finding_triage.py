@@ -228,6 +228,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "session_puzzling", "session puzzling", "parallel_sessions", "parallel sessions", "computable_identifier",
     "computable identifier", "lookalike_account", "lookalike account", "captcha_bypass", "captcha bypass",
     "passkey_bypass", "passkey bypass",
+    "default_credentials", "default credentials", "default_password", "default password",
+    "guessable_password", "guessable password",
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
     # validators.upload_depth (P27)
@@ -367,6 +369,8 @@ PROVISIONAL_MARKERS = frozenset({
     "session_puzzling", "session puzzling", "parallel_sessions", "parallel sessions", "computable_identifier",
     "computable identifier", "lookalike_account", "lookalike account", "captcha_bypass", "captcha bypass",
     "passkey_bypass", "passkey bypass",
+    "default_credentials", "default credentials", "default_password", "default password",
+    "guessable_password", "guessable password",
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
     # validators.upload_depth (P27)
