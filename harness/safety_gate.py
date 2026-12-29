@@ -230,6 +230,8 @@ class SafetyGate:
         # mutating sends already reserved this run. Enforced against
         # min(config.max_mutating_requests_per_finding, HARD ceiling).
         self._mutating_counts: dict[str, int] = {}
+        # finding_id -> undoing sends allowed past the ceiling (see _reserve_mutating).
+        self._undo_counts: dict[str, int] = {}
         # Called with a burst this gate held back (see _note_burst); set by the run.
         self.burst_held: Callable[..., None] | None = None
 
@@ -238,17 +240,23 @@ class SafetyGate:
         configured = per_check if per_check is not None else self.config.max_mutating_requests_per_finding
         return min(configured, HARD_MAX_MUTATING_REQUESTS_PER_FINDING)
 
-    def _reserve_mutating(self, finding_id: str | None, n: int,
-                          validator_name: str | None = None) -> tuple[bool, int, int]:
+    def _reserve_mutating(self, finding_id: str | None, n: int, validator_name: str | None = None,
+                          *, undo: bool = False) -> tuple[bool, int, int]:
         """Atomically reserve `n` mutating sends against a finding's budget.
         Returns (ok, used_before, ceiling). A no-op that always succeeds when no
         finding_id is supplied (accounting is opt-in per call, so existing callers
-        are unaffected) or n<=0."""
+        are unaffected) or n<=0. A send that undoes an earlier one (`undo`) counts like
+        any other while there is room; at the ceiling it still goes out, at most once for
+        each write the finding made, so that a check never leaves a change for want of it."""
         if not finding_id or n <= 0:
             return True, 0, 0
         ceiling = self._mutating_ceiling(validator_name)
         used = self._mutating_counts.get(finding_id, 0)
         if used + n > ceiling:
+            undone = self._undo_counts.get(finding_id, 0)
+            if undo and undone + n <= used:
+                self._undo_counts[finding_id] = undone + n
+                return True, used, ceiling
             return False, used, ceiling
         self._mutating_counts[finding_id] = used + n
         return True, used, ceiling
@@ -273,8 +281,10 @@ class SafetyGate:
         """Clear the mutating-request budget for one finding, or all of them."""
         if finding_id is None:
             self._mutating_counts.clear()
+            self._undo_counts.clear()
         else:
             self._mutating_counts.pop(finding_id, None)
+            self._undo_counts.pop(finding_id, None)
 
     def _graphql_query_read(self, validator_name, method: str, body, url) -> str:
         """graphql-authz-20261201: the narrow exception to "a POST is MUTATING". Returns
@@ -337,14 +347,15 @@ class SafetyGate:
 
     def authorize(self, *, validator_name: str, method: str, url: str,
                   body: str | None = None, finding_id: str | None = None,
-                  count: int = 1) -> AuthorizationDecision:
+                  count: int = 1, undo: bool = False) -> AuthorizationDecision:
         """Authorize a single (non-repeated) request.
 
         When `finding_id` is supplied, a MUTATING request is also counted against
         that finding's mutating-request budget: once
         max_mutating_requests_per_finding (capped by the hard ceiling) sends have
         been authorized for the finding, further mutating sends are denied. `count`
-        is how many sends this authorization represents (>1 for a burst)."""
+        is how many sends this authorization represents (>1 for a burst). `undo`: the
+        request puts back what an earlier one of the finding changed (_reserve_mutating)."""
         # Safety item #12: scope lock is checked FIRST -- an off-scope host is
         # refused regardless of method, before hard-deny/mutating classification,
         # so no probe (read-only or mutating) can be sent to a host outside the
@@ -416,7 +427,8 @@ class SafetyGate:
                 # Enforce the per-finding mutating-request ceiling when a
                 # finding_id is supplied -- previously this ceiling was declared in
                 # config but never counted, so N separate POSTs all passed.
-                ok, used, ceiling = self._reserve_mutating(finding_id, count, validator_name)
+                ok, used, ceiling = self._reserve_mutating(finding_id, count, validator_name,
+                                                           **({"undo": True} if undo else {}))
                 if not ok:
                     decision = AuthorizationDecision(
                         allowed=False, tier=tier,
@@ -537,8 +549,10 @@ class GatedAsyncClient:
     keeps_cookies = True
 
     def __init__(self, gate: SafetyGate, validator_name: str, *, run_context=None,
-                 **httpx_kwargs):
+                 case_ref: str = "", **httpx_kwargs):
+        # `case_ref`: the finding this client's sends belong to, unless a send names its own.
         import httpx
+        self._case_ref = case_ref
         self._client = httpx.AsyncClient(**httpx_kwargs)
         self._gate = gate
         # A client built with a run (the validator's bound run) sends through THAT run;
@@ -562,7 +576,7 @@ class GatedAsyncClient:
         # finding's write ceiling. It can only add a refusal.
         # With a run, the request spends that run's budget under its scope,
         # cancellation, TLS trust and evidence policy.
-        run = self._run_context
+        run, case_ref = self._run_context, case_ref or self._case_ref
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
                                                    headers=headers, restore_ref=restore_ref,
@@ -571,7 +585,7 @@ class GatedAsyncClient:
         decision = self._gate.authorize(
             validator_name=self._validator_name, method=method, url=url,
             body=content if isinstance(content, str) else None, finding_id=case_ref or None,
-        )
+            undo=bool(restore_ref))
         if not decision.allowed:
             raise SafetyGateBlocked(decision)
         return await self._client.request(method, url, content=content, headers=headers, **kwargs)
@@ -606,7 +620,7 @@ class GatedAsyncClient:
         if self._gate is not run.gate:
             decision = self._gate.authorize(validator_name=self._validator_name,
                                             method=method, url=str(built.url), body=body,
-                                            finding_id=case_ref or None)
+                                            finding_id=case_ref or None, undo=bool(restore_ref))
             if not decision.allowed:
                 raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(

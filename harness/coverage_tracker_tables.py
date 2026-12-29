@@ -327,6 +327,9 @@ _LEG_CONFIRMATIONS = {
     # AV-OAUTH-*: finished OAuth flows; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.oauth_flow >= 16.
     "oauth_flow",
+    # AV-RESET-*: the reset flow; readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.reset_flow >= 20.
+    "reset_flow",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

@@ -586,6 +586,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # flow is resent with its own method (and restored) through the run's
             # gate-routed transport (send_creds), charged to the check's mutating
             # ceiling; it holds no raw client.
+            # reset_flow sends the captured change of the account page through the run's transport (probe_leg.Sender).
+            "reset_flow.py",
             "password_change_validator.py",
             # prototype_pollution (WSTG-INJT-22): the captured JSON write is resent
             # with its own method (control, then probe and revert per shape) through the run's
@@ -676,6 +678,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "type_confusion_validator.py",
             # oauth_known.py: a `== "POST"` guard that tells a captured token request; it sends nothing.
             "oauth_known.py",
+            # reset_known.py and reset_flow_validator.py: method names in guards and texts; reset_flow.py sends.
+            "reset_known.py", "reset_flow_validator.py",
         }
 
         violations = []

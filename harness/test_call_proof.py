@@ -22,6 +22,7 @@ from harness.testing_fixtures.value_engines import called_by_a_parser, called_by
 from harness.validators import call_proof
 from harness.validators import command_injection_validator as cmdi
 from harness.validators import deserialization_oob_validator as deserialization
+from harness.validators import jndi_injection_validator as jndi
 from harness.validators import random_order
 from harness.validators import xxe_validator as xxe
 
@@ -232,11 +233,12 @@ class XxeTests(LegCase):
             self.assertIn("LEAD, not XXE", result.summary)
             self.assertIn("(ssrf)", result.summary)
 
-    def test_repeats_the_ceiling_refuses_leave_it_open(self):
-        gate = {"active_enabled": True, "allow_mutating_replay": True, "mutating_ceiling_by_check": {"xxe": 4}}
+    def test_a_ceiling_below_the_need_sends_nothing(self):
+        """All its writes count, so the check says before the first what it needs."""
+        gate = {"active_enabled": True, "allow_mutating_replay": True, "mutating_ceiling_by_check": {"xxe": 7}}
         result = self.check(called_by_a_parser, xml=True, gate=gate)
-        self.assertEqual((result.status, len(self.sent)), ("inconclusive", 2 + 4), result.summary)
-        self.assertEqual(result.guardrail["code"], "ceiling_reached")
+        self.assertEqual((result.status, len(self.sent)), ("skipped", 0), result.summary)
+        self.assertEqual((result.guardrail["code"], result.guardrail["required"]), ("ceiling_too_low", 8))
 
 
 class PickleTests(unittest.TestCase):
@@ -277,6 +279,91 @@ class PickleTests(unittest.TestCase):
             raw = base64.b64decode(deserialization._harmless_pickle("http://127.0.0.1:9/a", shell))
             self.assertIn("http://127.0.0.1:9/a", pickle.loads(raw)[0])     # its own, harmless pickle
             self.assertEqual(called_by_unpickling(raw), [])
+
+
+class LookupTests(unittest.TestCase):
+    """The JNDI lookup, whose address is a listener's host and port, for reads and for writes."""
+
+    def setUp(self):
+        self.rng = random.Random(20261229)
+        for module in (random_order, call_proof):
+            order = patch.object(module, "secrets", SimpleNamespace(SystemRandom=lambda: self.rng))
+            order.start()
+            self.addCleanup(order.stop)
+
+    @staticmethod
+    def evaluated(text):
+        return re.findall(r"\$\{jndi:dns://[\w.]+:\d+/(\w+)\}", text)
+
+    @staticmethod
+    def resolved(text):
+        return re.findall(r"dns://[\w.]+:\d+/(\w+)", text)
+
+    def check(self, called, method="GET", ceiling=20, headers=1, params=1, body='{"note": "x"}'):
+        listener, self.sent = Listener(), []
+        listener.dns_endpoint = lambda: ("127.0.0.1", 5353)
+
+        def handler(request):
+            text = unquote_plus(f"{request.url.query.decode()} {request.headers.get('user-agent')} ") + request.content.decode()
+            self.sent.append(text)
+            listener.hits.update(called(text))
+            return httpx.Response(200, text="ok")
+        leg = jndi.JndiInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=0, collaborator=listener,
+                                          max_headers=headers, max_params=params)
+        bind_run(self, leg, handler=handler, gate_config={**WRITES, "mutating_ceiling_by_check": {"jndi_injection": ceiling}})
+        write = method == "POST"
+        return asyncio.run(leg.validate(finding("jndi_injection"), HttpExchange(
+            url="http://127.0.0.1/log" + ("" if write else "?q=a"), method=method, request_body=body if write else "",
+            request_headers={"Content-Type": "application/json"} if write else {})))
+
+    def test_an_evaluated_lookup_is_confirmed(self):
+        for method, sent in (("GET", 4 + 16 + 1), ("POST", 2 + 6 + 1)):
+            result = self.check(self.evaluated, method)
+            self.assertEqual((result.status, len(self.sent)), ("confirmed", sent), result.summary)
+
+    def test_a_target_that_resolves_any_address_is_not_confirmed(self):
+        for method in ("GET", "POST"):
+            result = self.check(self.resolved, method)
+            self.assertEqual((result.status, result.control_outcome), ("inconclusive", "control_failed"), result.summary)
+
+    def test_a_target_that_reads_only_one_kind_of_control_is_not_confirmed(self):
+        for near in (r"jndi:dns://[\w.]+:\d+/(\w+)", r"\$\{[\w:]*dns://[\w.]+:\d+/(\w+)\}"):
+            for method in ("GET", "POST"):
+                result = self.check(lambda text, p=near: re.findall(p, text), method)
+                self.assertNotEqual(result.status, "confirmed", result.summary)
+
+    def test_a_target_that_looks_names_up_by_turns_or_by_chance_is_not_confirmed(self):
+        async def at_once(listener, tokens, timeout=0):     # no call is on its way: nothing to wait for
+            return next((t for t in tokens if t in listener.hits), None)
+        quick = patch.object(Listener, "wait_for_any", at_once)
+        quick.start()
+        self.addCleanup(quick.stop)
+        for method in ("GET", "POST"):
+            for period in (2, 3):
+                for start in range(period):
+                    turns = itertools.count(start)
+                    result = self.check(lambda text, t=turns, p=period: self.resolved(text) if next(t) % p == 0 else [], method)
+                    self.assertNotEqual(result.status, "confirmed", (method, period, start))
+        # 1 of 65,536 for a read and 1 of 64 for a write at worst, after the first call.
+        for method, share, most in (("GET", 0.5, 0), ("POST", 0.5, 8), ("POST", 0.8, 4)):
+            confirmed = sum(self.check(lambda text, s=share: self.resolved(text) if self.rng.random() < s else [],
+                                       method).confirmed for _ in range(300))
+            self.assertLessEqual(confirmed, most, (method, share))
+
+    def test_a_write_whose_ceiling_is_short_sends_nothing_and_names_the_need(self):
+        result = self.check(self.evaluated, "POST", ceiling=7)
+        self.assertEqual((result.status, self.sent), ("inconclusive", []), result.summary)
+        self.assertEqual((result.guardrail["code"], result.guardrail["required"]), ("ceiling_too_low", 8))
+        self.assertIn("mutating_ceiling_by_check.jndi_injection >= 8", result.summary)
+
+    def test_the_points_of_a_write_are_cut_to_what_the_ceiling_pays_for(self):
+        body = json.dumps({name: "x" for name in "abcd"})
+        result = self.check(lambda text: [], "POST", ceiling=10, params=4, body=body)
+        self.assertEqual((result.status, len(self.sent)), ("not_confirmed", 3), result.summary)
+        self.assertEqual(result.control_outcome, "partial_coverage")
+        self.assertIn("body 'c', body 'd'", result.evidence)
+        result = self.check(self.evaluated, "POST", ceiling=10, params=4, body=body)
+        self.assertEqual((result.status, len(self.sent)), ("confirmed", 10), result.summary)
 
 
 class ChanceTests(unittest.TestCase):

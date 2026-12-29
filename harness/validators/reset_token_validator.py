@@ -13,8 +13,9 @@ its own; the validator only supplies the sampling.
 
 Sampling triggers the reset flow N times and reads the token where it is
 OBSERVABLE in the response (a JSON token field, a reset link's token param, or a
-Set-Cookie). If the token isn't observable (emailed out-of-band), the leg skips
-as inconclusive rather than guess. The trigger is a mutating POST, routed through
+Set-Cookie), or in the mail itself when the run has a mailbox (mail_sink) and the
+captured request asks for one of its declared addresses. If the token isn't
+observable, the leg skips as inconclusive rather than guess. The trigger is a mutating POST, routed through
 GatedAsyncClient (needs allow_mutating_replay); N is small (default 5).
 """
 from __future__ import annotations
@@ -33,6 +34,7 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .send_failures import write_shortfall
 from . import effects as fx
 
 # A token seen in a JSON body, a reset link, or a cookie.
@@ -85,7 +87,7 @@ def analyze_tokens(tokens: list[str], *, known_values: list[str] | None = None
 
     # 1. constant: the "random" token never changes.
     if len(set(toks)) == 1 and len(toks) >= 2:
-        return True, f"the reset token is CONSTANT across {len(toks)} requests ({toks[0]!r})"
+        return True, f"the reset token is CONSTANT across {len(toks)} requests"
 
     # 2. below the entropy floor: charset x length can't hold 64 bits.
     weak = [t for t in toks if _max_entropy_bits(t) < 64]
@@ -100,7 +102,7 @@ def analyze_tokens(tokens: list[str], *, known_values: list[str] | None = None
         deltas = [b - a for a, b in zip(ints, ints[1:])]
         if all(d == deltas[0] for d in deltas) and deltas[0] != 0:
             return True, (f"tokens are strictly arithmetic (constant delta {deltas[0]}) across "
-                          f"samples -- fully predictable ({ints[:3]}...)")
+                          f"samples -- fully predictable")
         if all(0 < d <= 16 for d in deltas):
             return True, (f"tokens increment by small deltas {deltas} across samples -- "
                           f"predictable / guessable")
@@ -131,7 +133,10 @@ class ResetTokenValidator(Validator):
         "WSTG-SESS-01": "generic session management has no exact bound procedure"}
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("reset_token", "reset token", "predictable token",
-                                           "weak token", "token entropy"))
+                                           "weak token", "token entropy"),
+                                  # reset_flow's classes: what a token opens, not how it is made
+                                  excludes=("reset_token_reuse", "reset token reuse", "reset_token_outlives",
+                                            "reset token outlives"))
     finding_classes = {"reset_token", "reset token", "predictable token", "weak token",
                        "insecure token", "predictable reset token", "token entropy",
                        "weak_reset_token", "insufficient randomness"}
@@ -185,6 +190,27 @@ class ResetTokenValidator(Validator):
             known.append(m.group(0).split("@")[0])
         return known
 
+    def _mailbox(self, exchange: HttpExchange):
+        """(the run's mailroom, the declared address the captured request asks for), or (None, "")."""
+        from harness.mail_sink import mailroom, plain_address
+        from .reset_known import ask_shape
+        step = ask_shape(exchange) if self.run_context is not None else None
+        if step is None:
+            return None, ""
+        room, asked = mailroom(self.run_context), str(step.fields.get(step.user_key) or "")
+        address = plain_address(asked) or room.address_of(asked)
+        return (room, address) if room.settings.enabled and address in room.settings.addresses.values() else (None, "")
+
+    async def _mailed_token(self, room, address: str, since: float, seen: set[int]) -> str | None:
+        """The token of the mail this sample brought; None when none came, or it carries none."""
+        from .reset_known import code_in, token_links
+        mail = await room.wait_for(address, since, lambda m: m.number not in seen)
+        if mail is None:
+            return None
+        seen.add(mail.number)
+        links = token_links(mail.links)
+        return links[0].token if links else code_in(mail.text) or None
+
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
@@ -192,6 +218,10 @@ class ResetTokenValidator(Validator):
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
         # Triggering N reset flows is a mutating action (side effects/emails).
         method = "POST"
+        short = write_shortfall(self.run_context, self.name, finding.finding_id or "", method, self.samples,
+                                f"a sample of {self.samples} reset tokens")
+        if short is not None:
+            return self._skip(*short)
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
         content = exchange.request_body.encode() if exchange.request_body else None
@@ -199,10 +229,18 @@ class ResetTokenValidator(Validator):
         # Samples that got no response: a sample never drawn is not
         # evidence the tokens are random. A refusal stops sampling.
         refused, errors, answered, held = "", [], 0, None
+        room, address = self._mailbox(exchange)
+        if room is not None and await room.ready():
+            room = None
+        since, seen = 0.0, set()
         try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 for i in range(1, self.samples + 1):
+                    if room is not None:
+                        if room.left < 1:       # mail_sink.max_mails: fewer samples, or none
+                            break
+                        since = await room.slot()
                     await global_throttle.acquire(self.run_context)
                     try:
                         resp = await client.request(method, exchange.url,
@@ -219,6 +257,8 @@ class ResetTokenValidator(Validator):
                         continue
                     answered += 1
                     tok = self._extract_token(resp)
+                    if tok is None and room is not None:
+                        tok = await self._mailed_token(room, address, since, seen)
                     if tok:
                         tokens.append(tok)
         except SafetyGateBlocked as e:
@@ -230,6 +270,7 @@ class ResetTokenValidator(Validator):
         if len(tokens) < 2:
             return self._skip(f"only {len(tokens)} token(s) observable in responses -- token is "
                               f"likely emailed out-of-band; cannot sample entropy (inconclusive)"
+                              + (f"; mail_sink.max_mails left {len(tokens)} sample(s)" if room is not None and room.left < 1 else "")
                               + (f"; samples after a guardrail refusal ({held.code}) were not drawn"
                                  if held else ""), held)
 

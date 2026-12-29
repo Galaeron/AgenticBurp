@@ -226,6 +226,7 @@ harness.github_advisories
 harness.header_noise_gate
 harness.iterative_*
 harness.kev_check
+harness.mail_sink
 harness.leg_self_test
 harness.negative_controls
 harness.oracle_framework

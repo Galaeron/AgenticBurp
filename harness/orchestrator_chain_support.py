@@ -121,7 +121,11 @@ class _ConfirmationCache:
             # for validators that send through a host tool. The dispatch's copy of
             # the validator sends under its case and counts into `sent`.
             sent = [0]
-            result = await bind_case(validator, case_ref, sent).validate(finding_obj, exchange)
+            # A lead of the graph has no id of its own: its case is what its writes count against.
+            counted = finding_obj
+            if case_ref and hasattr(finding_obj, "model_copy") and not finding_obj.finding_id:
+                counted = finding_obj.model_copy(update={"finding_id": case_ref})
+            result = await bind_case(validator, case_ref, sent).validate(counted, exchange)
             if result is not None:
                 result.observed_sends = sent[0]
             if result is not None and not getattr(result, "attempt_id", ""):

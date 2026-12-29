@@ -175,6 +175,7 @@ public class AnalysisModels {
         public String payload_id = "";
         public String payload_host = "";
         public String parameter = "";
+        public String role = "";           // "" = first probe; xxe closing proof: "repeat" or "control"
         public boolean sent;
         public long sent_at_ms = -1;
     }

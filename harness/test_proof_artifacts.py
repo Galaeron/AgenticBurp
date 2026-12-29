@@ -116,7 +116,8 @@ class _ProofCallerBase(_CallerBase, unittest.TestCase):
         production analyze() does. Returns (run_id, reports, proofs)."""
         orch = self._orch(hosts=self.HOSTS)
         orch.validator_registry.validators = {key: validator}
-        gate_config = {"active_enabled": True, "allow_mutating_replay": True}
+        gate_config = {"active_enabled": True, "allow_mutating_replay": True,
+                       "mutating_ceiling_by_check": {"auth_sequence": 4, "open_redirect": 6, "ssrf": 5, "jndi_injection": 8}}
 
         async def go():
             async with RunContext.create(allowed_hosts=list(self.HOSTS), max_requests=max_requests,
@@ -446,12 +447,12 @@ class _ControlFailsSsrf(SsrfValidator):
     fails_on = "proof control"
     failure = None
 
-    async def _send(self, method, url, headers, body, unsent=None, label=""):
+    async def _send(self, method, url, headers, body, unsent=None, label="", case_ref=""):
         if label == self.fails_on:
             if self.failure is not None:
                 raise self.failure
             return None
-        return await super()._send(method, url, headers, body, unsent, label)
+        return await super()._send(method, url, headers, body, unsent, label, case_ref)
 
 
 class SsrfProofTests(_ProofCallerBase):

@@ -108,7 +108,9 @@ plumbing statuses `inconclusive` and `error` (else `observations_required`; a Bu
 harness, which still posts its own verdicts, gets that 422 and must be upgraded with it). Burp Collaborator
 (`controlled_callback_probe`, `xxe_validation`) runs in active mode only (judged under the policy stored with
 the plan's dispatch, not the live toggle when the observation arrives), and an interaction counts only for
-its own payload id inside its send window; `subdomain_takeover_detection` is passive on both planes (DNS
+its own payload id inside its send window; `xxe_validation` then repeats the external entity and as many controls
+(3 a side, 8 for a GET) in a random order, and without that proof (an older jar, a short request budget, a called
+control) an interaction is a lead (`supported`), never a confirmation; `subdomain_takeover_detection` is passive on both planes (DNS
 CNAME chain plus the captured answer; the local leg sends nothing either). `POST /sessions` returns the new id as both `id` and `session_id`. A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |

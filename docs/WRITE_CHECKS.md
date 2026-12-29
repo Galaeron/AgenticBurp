@@ -115,6 +115,30 @@ own), 19 for an object (always 8 repeats a side), 1 more for each payload that w
 same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
 
+# What a check needs in the write ceiling
+
+A request that is not a GET, HEAD or OPTIONS counts against the ceiling of its finding
+(`validators.mutating_ceiling_by_check.<check>`, else `max_mutating_requests_per_finding`, 1 as shipped; the gate
+allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
+sends nothing. Where it has more inputs than the ceiling pays for, it tests the first ones and names the rest.
+A request that undoes an earlier one counts too, but is not held back: at the ceiling it still goes out, at most once
+for each write the finding made.
+
+| Check | Least on a write | Made up of |
+|---|---|---|
+| `xxe` | 8 (1 with `oob_callbacks_enabled` off) | the entity for a file; the entity for our listener; 3 repeats and 3 controls before a confirmation |
+| `deserialization_oob` | 8 | two forms of the beacon for one value; 3 repeats and 3 controls. Each further value: 2 |
+| `open_redirect` | 6 | four addresses for one parameter; the captured request and an on-origin address beside a confirmation. Each further parameter: 4 |
+| `ssrf` | 5; 8 for two parameters | the in-band pair (first two parameters only); one address of our listener a parameter; the captured request and a closed port beside a confirmation |
+| `reset_token` | 5 (`samples`) | one reset request a sample |
+| `auth_sequence` | fixation 3, enumeration 4, weak password 3, logout 2, second factor 1, session id in the URL 1 | logins, or the registration and two logins of the account it made. A broad label runs several checks; each states its own need |
+| `client_trust` | price or amount 1; another field on an object 2 + its tampered values; on a create 2 + 2 for each value | the control, the tampered writes, the write-back or the removals |
+| `file_upload` | 1 | the upload. The comparison with the upload policy the application declares: up to 2 more, or it is named as not done |
+| `api_security` | 1 | the write with one more field (a create goes to `write_integrity`) |
+| `sequence` | 1; 2 (shipped) with its restore | the write with the privileged fields; the write-back |
+| `stored_xss` | 1 | one plant; more plants and the restore as the ceiling allows |
+| `jndi_injection` | 8; 9 with both `modes` | one lookup a mode; 3 repeats and 3 controls before a confirmation; the captured request. Each further input: 1 a mode |
+
 # Multi-step business flows (`business_flow`, R11-7)
 
 `harness/validators/business_flow_validator.py` replays the run's own captured
@@ -625,6 +649,38 @@ Both read. Two of their requests are writes to the gate and need `allow_mutating
   last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
 
 Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.
+
+## The password-reset flow (`validators.reset_flow`, off by default)
+
+`harness/validators/reset_flow_validator.py` walks the reset flow with accounts the run owns and the run's mailbox (`mail_sink`). It
+needs `active_enabled`, `allow_mutating_replay`, `mail_sink.enabled` and a `mutating_ceiling_by_check.reset_flow` of **20**. Each class
+counts against its own finding. The most it costs is where the flaw is confirmed; without one it ends much earlier.
+
+| Class | Sent | Confirmed when | Control | Writes | Mails |
+|---|---|---|---|---|---|
+| `reset_link_poisoning` | the captured reset request with a random `.invalid` host of ours in one of seven headers | the mail's link has that host and carries a token in the same place as the plain mail's | the plain request: the target's own host | 14 | 14 |
+| `reset_token_reuse` | the used token again, with another password | that password logs in | a made-up token of the same shape | 18 | 1 |
+| `reset_account_swap` | one account's token with the other's name | the other's login takes the new password | a made-up token with that name | 20 | 4 |
+| `reset_without_token` | no token, an empty one, a made-up one | the password logs in | a password nobody set | 19 | 1 |
+| `reset_token_outlives_change` | a token asked for, the password changed on the account page, then the token | the token's password logs in | a made-up token once, and passwords nobody set | 20 | 3 (5 when nothing is found) |
+
+On top come the undo requests: at most 3 for each changed account (the change, its login, and one login when it is unclear which password
+holds), or 4 and a mail where no account page is captured. Where no login was refused before, one wrong password is tried first: a login that
+takes it cannot show which password holds, and the result says "was set again, and could not be verified". An unused token stays valid until
+the application ends it.
+
+Lockout. After a plain refusal of the request that sets a password, no login follows: it could not confirm anything. A right login goes before a
+third wrong one, and three controls never stand together. So a sound application gets at most 2 wrong logins in a row. In the proof of
+`reset_account_swap` and `reset_token_outlives_change`, and of `reset_without_token` where only the made-up token works, the ceiling has no room
+for that right login: a third wrong one follows two controls if a way that had worked before stops working.
+
+Odds. The poisoned host is random (64 bits) and is read in the mail: chance cannot give it. A login counts only when it opens the session of
+that very account. Three attacks and three controls go out in a secret random order that never alternates, with the deciding logins at chosen
+places among all requests: two or three servers that take turns, one of which lets anybody in, cannot pass (measured: 0 of 8,000). A login that
+lets anybody in half the time by chance passes 1 in 290 times at most (measured: 4 of 2,000).
+
+Tests: `harness/test_reset_flow.py`, `harness/test_reset_flow_chance.py`, `harness/test_reset_flow_drive.py`, `harness/test_mail_sink.py`,
+`harness/test_clean_twin_reset.py`, `harness/test_clean_twin_reset_tokens.py`.
 
 ## Finished OAuth flows (`validators.oauth.complete_flows`, off by default)
 

@@ -2,6 +2,7 @@
 an observation, Python judges it (plane_arms)."""
 from __future__ import annotations
 
+import random
 import unittest
 from types import SimpleNamespace
 
@@ -156,6 +157,69 @@ class CollaboratorJudgeTests(unittest.TestCase):
         xxe = self.judge({"capability": "xxe_validation", "active_enabled": True}, applicable=False)
         self.assertIn("not XML", xxe.summary)
         self.assertEqual(self.judge(collaborator_available=False, payloads=[]).status, "inconclusive")
+
+
+class XxeClosingProofTests(unittest.TestCase):
+    """xxe_validation confirms only when the calls follow the external entity (role "repeat") and
+    no control is called, whatever the first probe drew."""
+    PLAN = {"capability": "xxe_validation", "active_enabled": True}
+
+    @staticmethod
+    def observed(called, order, sent=lambda n: True) -> dict:
+        """The observation of an endpoint that calls the address of request n, which holds an
+        entity or not, when `called(n, entity)`; request 0 is the first probe."""
+        roles = [""] + ["repeat" if entity else "control" for entity in order]
+        payloads = [{"payload_id": f"p{n}", "payload_host": f"p{n}.oast.example", "role": role, "sent": sent(n),
+                     "sent_at_ms": SENT + 100 * n} for n, role in enumerate(roles)]
+        return _oob(payloads=payloads, interactions=[
+            {"payload_id": f"p{n}", "type": "HTTP", "time_ms": SENT + 100 * n + 2000}
+            for n, role in enumerate(roles) if sent(n) and called(n, role != "control")])
+
+    def judge(self, called, order=(True, False, False, True, False, True), can_confirm=True, **kw):
+        return pa.judge_collaborator(pa.CollaboratorObservation(**self.observed(called, order, **kw)), self.PLAN,
+                                     can_confirm)
+
+    def test_a_parser_that_resolves_the_entity_is_confirmed(self):
+        v = self.judge(lambda n, entity: entity)
+        self.assertEqual((v.status, v.confidence), ("confirmed", 0.93), v.summary)
+        self.assertIn("repeats_called=3 controls_called=0", v.evidence)
+        self.assertEqual(self.judge(lambda n, entity: entity, can_confirm=False).status, "supported")
+
+    def test_an_endpoint_that_fetches_any_address_is_a_lead(self):
+        v = self.judge(lambda n, entity: True)
+        self.assertEqual(v.status, "supported")
+        self.assertIn("LEAD, not confirmed", v.summary)
+        self.assertIn("server-side request forgery", v.summary)
+
+    def test_one_missed_repeat_or_one_called_control_is_a_lead(self):
+        self.assertIn("repeat of the same payload", self.judge(lambda n, entity: entity and n != 4).summary)
+        self.assertEqual(self.judge(lambda n, entity: entity or n == 5).status, "supported")
+
+    def test_the_first_probe_alone_or_an_incomplete_proof_is_a_lead(self):
+        for order, sent in (((), lambda n: True), ((True, False), lambda n: True),
+                            ((True, True, True, False), lambda n: True),
+                            ((True, False, False, True, False, True), lambda n: n != 5)):
+            v = self.judge(lambda n, entity: entity, order, sent=sent)
+            self.assertEqual(v.status, "supported", (order, v.summary))
+            self.assertIn("no complete set", v.summary)
+
+    def test_calls_by_turns_or_by_chance_are_not_confirmed(self):
+        # Of 400 tries: by turns 1 order in C(16, 8) or in C(6, 3) fits, by chance 1 in 65,536 or in 64.
+        rng = random.Random(20261229)
+        for repeats, turned_most, chance_most in ((8, 0, 0), (3, 30, 14)):
+            turned = chance = 0
+            for _ in range(400):
+                order = [True, False] * repeats
+                rng.shuffle(order)
+                turned += self.judge(lambda n, entity: n % 2 == 0, order).status == "confirmed"
+                chance += self.judge(lambda n, entity: n == 0 or rng.random() < 0.5, order).status == "confirmed"
+            self.assertLessEqual(turned, turned_most, repeats)
+            self.assertLessEqual(chance, chance_most, repeats)
+
+    def test_the_callback_probe_needs_no_closing_proof(self):
+        v = pa.judge_collaborator(pa.CollaboratorObservation(**_oob()),
+                                  {"capability": "controlled_callback_probe", "active_enabled": True}, True)
+        self.assertEqual(v.status, "confirmed")
 
 
 class SubdomainTakeoverJudgeTests(unittest.TestCase):

@@ -74,6 +74,45 @@ def ceiling_guardrail(gate, case_ref, leg: str, need: int, reason: str = ""):
     return guardrails.make(code, check=leg, required=need, reason=reason)
 
 
+_READS = ("GET", "HEAD", "OPTIONS")
+
+
+def case_of(finding) -> str:
+    """What the writes of a check count against: its finding's id, "" for a check run on its own."""
+    return getattr(finding, "finding_id", "") or ""
+
+
+def _counts(run, case_ref: str, method: str) -> bool:
+    return bool(case_ref) and method.upper() not in _READS and run.gate.config.allow_mutating_replay
+
+
+def write_shortfall(run, leg: str, case_ref: str, method: str, need: int, what: str):
+    """Before the first send of a check that makes `need` writes: (why the finding's write
+    ceiling does not pay for them, the guardrail naming the entry to raise), or None when it
+    does, when the request is a read, when writes are off (the gate says that itself), or when
+    the finding has no id to count them against (a check run on its own)."""
+    if not _counts(run, case_ref, method):
+        return None
+    left, _used, ceiling = run.gate.mutating_headroom(case_ref, leg)
+    if left >= need:
+        return None
+    why = (f"{what} needs {need} write{'s' if need != 1 else ''} and {left} of {ceiling} are left "
+           f"(validators.mutating_ceiling_by_check.{leg} >= {need}); nothing was sent")
+    return why, ceiling_guardrail(run.gate, case_ref, leg, need, why)
+
+
+def within_ceiling(run, leg: str, case_ref: str, method: str, targets: list, cost) -> tuple[list, str]:
+    """(the first of `targets` the finding's write ceiling pays for, a sentence that names the
+    rest): `cost(n)` is what n of them need. Every target where write_shortfall counts nothing."""
+    if not _counts(run, case_ref, method):
+        return targets, ""
+    left, _used, ceiling = run.gate.mutating_headroom(case_ref, leg)
+    count = next((n for n in range(len(targets), 0, -1) if cost(n) <= left), 0)
+    rest = ", ".join(f"{loc} {name!r}" for loc, name in targets[count:])
+    return targets[:count], (f" Not tested: {rest}; {cost(len(targets))} writes would be needed and {left} of {ceiling} are left "
+                             f"(validators.mutating_ceiling_by_check.{leg})." if rest else "")
+
+
 def held_guardrail(run, case_ref, leg: str, need: int) -> dict:
     """G2a: the guardrail behind a "headroom < need or the run budget is short" refusal:
     the leg's ceiling when the headroom is short, else the run's request budget."""

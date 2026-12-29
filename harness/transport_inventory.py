@@ -157,6 +157,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "cookies and Sec-Fetch headers a request carries, and send through the router's own "
                        "pinned client. The other website is answered in the browser; nothing listens."),
 
+    # ---- infra: the run's own mailbox, NOT the target ----
+    TransportSite("mail_sink.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_DIRECT,
+                  owner="reset-flow (P20)",
+                  note="Reads the operator's mail catcher (GET) on this machine or in the allowed hosts; its SMTP "
+                       "receiver only accepts, for declared addresses. Both off by default (mail_sink.enabled)."),
+
     # ---- egress: public intelligence APIs, NOT the target ----
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),
@@ -372,6 +378,9 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           "npm registry lookup; public egress."),
     _site("package_registry_checks.py", "PackageRegistryClient._check_pypi", RAW_EGRESS,
           "PyPI registry lookup; public egress."),
+    # ---- infra: the run's own mailbox ----
+    _site("mail_sink.py", "Catcher.open", RAW_INFRA,
+          "The operator's local mail catcher, read only; never the target."),
     # ---- llm: the model plane ----
     _site("ollama_client.py", "OllamaClient._probe_context_windows", RAW_LLM,
           "model-server context-window probe (the configured Ollama / llama-server host)."),

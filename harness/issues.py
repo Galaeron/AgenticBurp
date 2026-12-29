@@ -579,6 +579,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "oauth_validator": ("oauth",),
     "oauth_flow": ("oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay", "oauth_code_binding",
                    "oauth_account_link", "oauth_scope_upgrade"),
+    "reset_flow": ("reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token",
+                   "reset_token_outlives_change"),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.

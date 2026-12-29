@@ -157,7 +157,8 @@ class _Base(_CallerBase, unittest.TestCase):
     def _orch(self, hosts=("shop.invalid",)):
         cfg = _config()
         cfg["server"]["allowed_hosts"] = list(hosts)
-        cfg["validators"].update(active_enabled=True, allow_mutating_replay=self.mutating)
+        cfg["validators"].update(active_enabled=True, allow_mutating_replay=self.mutating,
+                                 mutating_ceiling_by_check={"auth_sequence": 3})
         orch = Orchestrator(cfg)
         model = _RecordingModel()
         orch.ollama = model

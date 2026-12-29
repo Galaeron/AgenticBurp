@@ -282,6 +282,16 @@ def _is_oauth_flow(endpoint: dict) -> tuple[bool, str]:
     return False, "no authorization request, token request or discovery document"
 
 
+def _is_reset_flow(endpoint: dict) -> tuple[bool, str]:
+    """reset_flow: a write that asks for a reset mail or sets a password with its token (reset_known.reset_shape
+    reads the capture itself)."""
+    path = (endpoint.get("path") or "").lower()
+    if "POST" in endpoint.get("methods", ()) and re.search(r"reset|forgot|recover|lost[-_]?pass", path) \
+            and _query_and_body_keys(endpoint):
+        return True, "a step of a password-reset flow"
+    return False, "no step of a password-reset flow"
+
+
 def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
     """A POST create whose captured body names a unique-looking
     field (email, username, login, handle); the leg re-checks the capture itself."""

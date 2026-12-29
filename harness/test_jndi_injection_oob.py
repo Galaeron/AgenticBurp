@@ -134,10 +134,11 @@ class StandaloneVerdictTests(_Standalone):
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("'User-Agent'", result.summary)
         self.assertIn("CWE-917", result.summary)
-        self.assertEqual(len(looked_up), 4, "one lookup per logged-header point; the query value is not logged")
-        # Every point was sent its lookup and its inert control: 4 headers + 1 param,
-        # plus the confirmed proof's baseline replay.
-        self.assertEqual(len(target.seen), 10 + 1)
+        self.assertEqual(len(looked_up), 4 + 8, "one lookup per logged-header point and 8 closing repeats; "
+                                                "the query value is not logged")
+        # Every point was sent its lookup and its inert control: 4 headers + 1 param, then the
+        # closing proof (8 a side), plus the confirmed proof's baseline replay.
+        self.assertEqual(len(target.seen), 10 + 16 + 1)
 
     def test_non_evaluating_target_never_confirms(self):
         result, target = self._run(lambda *a: (200, '{"ok": true}'))
@@ -178,6 +179,8 @@ class StandaloneVerdictTests(_Standalone):
         self.assertFalse(result.confirmed, result.summary)
 
     def test_body_parameter_lookup_confirms(self):
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True,
+                          "mutating_ceiling_by_check": {"jndi_injection": 9}})
         respond, _ = _logger(_LOOKUP, header_only=False)
         target = _Target(lambda m, p, h, b: respond(m, p, {}, b))
         self.addCleanup(target.close)
@@ -191,6 +194,7 @@ class StandaloneVerdictTests(_Standalone):
         result = asyncio.run(validator.validate(_finding("jndi_injection"), exchange))
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("body 'username'", result.summary)
+        self.assertEqual(len(target.seen), 2 + 6 + 1)
 
 
 class UnavailableTests(_Standalone):
@@ -233,8 +237,8 @@ class UnavailableTests(_Standalone):
 class _FakeCollab:
     advertise_host = "127.0.0.1"
 
-    def __init__(self, hit=None):
-        self.events, self.tokens, self.waits, self.hit = [], [], [], hit
+    def __init__(self, hits=()):
+        self.events, self.tokens, self.waits, self.hits = [], [], [], set(hits)
 
     def token(self):
         self.tokens.append(f"oob{len(self.tokens) + 1}")
@@ -249,7 +253,7 @@ class _FakeCollab:
     async def wait_for_any(self, tokens, timeout=6.0):
         self.events.append("wait")
         self.waits.append(list(tokens))
-        return self.hit if self.hit in tokens else None
+        return next((t for t in tokens if t in self.hits), None)
 
 
 class BatchingTests(_Standalone):
@@ -265,8 +269,12 @@ class BatchingTests(_Standalone):
         self.assertEqual(result.status, "not_confirmed", result.summary)
 
     def test_a_hit_is_checked_against_its_own_control(self):
-        collab = _FakeCollab(hit="oob3")        # the second point's attack token
-        result, _ = self._run(lambda *a: (200, "{}"), listener=collab)
+        collab = _FakeCollab()
+
+        def respond(method, path, headers, body):       # logs the Referer alone
+            collab.hits.update(name for _h, _p, name in _LOOKUP.findall(next((v for k, v in headers.items() if k.lower() == "referer"), "")))
+            return 200, "{}"
+        result, _ = self._run(respond, listener=collab)
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertIn("'Referer'", result.summary)
         self.assertEqual(collab.waits[1], ["oob4"], "the control wait names that point's control")
@@ -345,8 +353,8 @@ class RunCallerTests(_RunProofBase):
         self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
         proof = self._stored_proof(proofs)
         self._assert_counted(run_id, proof, url, "jndi_injection")
-        # 10 probes and the baseline replay, all through the owned target.
-        self.assertEqual(len(target.seen), 11)
+        # 10 probes, the closing proof and the baseline replay, all through the owned target.
+        self.assertEqual(len(target.seen), 10 + 16 + 1)
 
     def test_non_evaluating_target_through_the_run_has_no_proof(self):
         run_id, url, reports, proofs, target = self._run(lambda *a: (200, '{"ok": true}'))

@@ -81,6 +81,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # (CWE-863), linked to another account (CWE-352), or worth more scope than agreed (CWE-863).
     "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
     "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",
+    # P20: the password-reset flow with a mailbox of the run (reset_flow_validator). `reset_token` stays the
+    # predictability of the tokens.
+    "reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token",
+    "reset_token_outlives_change",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -346,6 +350,11 @@ _SYNONYMS: dict[str, str] = {
     "oauth_code_binding": "oauth_code_binding", "oauth code binding": "oauth_code_binding",
     "oauth_account_link": "oauth_account_link", "oauth account link": "oauth_account_link",
     "oauth_scope_upgrade": "oauth_scope_upgrade", "oauth scope upgrade": "oauth_scope_upgrade",
+    "reset_link_poisoning": "reset_link_poisoning", "reset link poisoning": "reset_link_poisoning",
+    "reset_token_reuse": "reset_token_reuse", "reset token reuse": "reset_token_reuse",
+    "reset_account_swap": "reset_account_swap", "reset account swap": "reset_account_swap",
+    "reset_without_token": "reset_without_token", "reset without token": "reset_without_token",
+    "reset_token_outlives_change": "reset_token_outlives_change", "reset token outlives change": "reset_token_outlives_change",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",

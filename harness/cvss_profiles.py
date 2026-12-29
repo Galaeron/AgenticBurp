@@ -83,6 +83,7 @@ def _p(c, i, a, base, **kw) -> Profile:
 
 
 _OAUTH_AC = "class default: the attacker must get hold of a victim's authorization code"
+_RESET_AC = "class default: the attacker must get hold of a victim's reset token"
 _OAUTH_PR = f"{CLASS_DEFAULT}: the attacker needs no account of the application"
 _HHH = ("H", "H", "H")
 _LLN = ("L", "L", "N")
@@ -208,6 +209,13 @@ PROFILES: dict[str, Profile] = {
     "oauth_code_binding": _p("H", "H", "N", _LLN, ac="H", ac_basis=_OAUTH_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
     "oauth_account_link": _p("H", "H", "N", _LLN, ui="R", pr="L"),
     "oauth_scope_upgrade": _p("H", "L", "N", _LNN, pr="L"),
+    # reset_flow: proven on the run's own accounts. The poisoned link needs the victim to open it (UI:R); a used
+    # or old token has to be got hold of (AC:H); a token of one's own needs an account (PR:L).
+    "reset_link_poisoning": _p("H", "H", "N", _LLN, ui="R", pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "reset_token_reuse": _p("H", "H", "N", _LLN, ac="H", ac_basis=_RESET_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "reset_account_swap": _p("H", "H", "N", _LLN, pr="L"),
+    "reset_without_token": _p("H", "H", "N", _LLN, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "reset_token_outlives_change": _p("H", "H", "N", _LLN, ac="H", ac_basis=_RESET_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

@@ -58,6 +58,7 @@ CHANNELS = {
                              "OllamaClient._probe_show_window", "OllamaClient._send_once",
                              "OllamaClient.list_models", "OllamaClient.health_check"],
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
+        "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only
         "kev_check.py": ["KevClient._ensure_loaded"],
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
                                        "PackageRegistryClient._check_pypi"],

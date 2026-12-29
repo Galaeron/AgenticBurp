@@ -163,7 +163,12 @@ The profile defaults, and the score of the "if confirmed" vector:
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
+| reset_account_swap | L | L | N | U | H/H/N | L/L/N | 8.1 high |
+| reset_link_poisoning | L | N | R | U | H/H/N | L/L/N | 8.1 high |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| reset_token_outlives_change | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| reset_token_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| reset_without_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | saml_signature_bypass | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | script_inclusion | L | N | R | U | L/N/N | L/N/N | 4.3 medium |
 | session_after_password_change | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
