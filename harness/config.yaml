@@ -1648,6 +1648,20 @@ validators:
     max_pages: 20
     page_timeout: 15.0
     wait_ms: 1200
+  # Injection only the browser can show, on a captured page (GET): a template its library computes
+  # (WSTG-CLNT-15), a prototype polluted from the address, an element that takes the place of a
+  # script's variable (WSTG-CLNT-16), and forms, frames or styles let through where scripts are not
+  # (WSTG-CLNT-03). Off by default; needs active_enabled and a browser, as browser_messages does. It
+  # sends page loads only, and nothing is submitted. At most 6 loads to examine a page for one of
+  # these, and 16 to prove a flaw, so max_pages 20 covers about one finding in a run. It counts apart
+  # from browser_messages' and accepts at most 100. A hit with fewer than 16 loads left stays a lead,
+  # and a result names the inputs left out for lack of loads.
+  # page_timeout: 15 s is the most. wait_ms: how long a page may work.
+  client_injection:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
   # What another website can read or trigger, shown in the browser: a page that works in a frame of
   # another site and takes a click that would write (AV-CLNT-FRAME-01, CWE-1021), a script or JSON a
   # script tag of another site can read the user's data from (WSTG-CLNT-13, CWE-1275), and signs that
@@ -1655,7 +1669,7 @@ validators:
   # Needs active_enabled, a browser and a captured login cookie whose Set-Cookie was seen; anything
   # else is "not tested", with the reason. Page loads only: a click is made and what it sends is held in the
   # browser. At most 6 loads to examine an address and 18 more to prove a hit. max_pages: the loads
-  # of a run (at most 100), not shared with browser_messages. page_timeout: 15 s is also the most it
+  # of a run (at most 100), counted apart from the other browser checks. page_timeout: 15 s is also the most it
   # accepts. wait_ms: how long a page may work. Off by default.
   browser_isolation:
     enabled: false

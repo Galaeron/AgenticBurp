@@ -131,6 +131,10 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
     # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
     "WSTG-CLNT-11": ("Web Messaging", "web_messaging", "browser_messages"),
+    # client-injection-20261228: injection without script of ours, proven in the browser.
+    "WSTG-CLNT-03": ("HTML Injection", "html_injection", "client_injection"),
+    "WSTG-CLNT-15": ("Client-side Template Injection", "client_template_injection", "client_injection"),
+    "WSTG-CLNT-16": ("DOM Clobbering", "dom_clobbering", "client_injection"),
     # browser-isolation-20261228: the user's data read by a script tag of another site (CWE-1275).
     "WSTG-CLNT-13": ("Cross Site Script Inclusion", "script_inclusion", "browser_isolation"),
     # P15: a value that is refused alone and gets through beside an allowed one (CWE-235).
@@ -189,6 +193,7 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
     "AV-CLNT-PATH-01": ("client_request_path", "browser_messages"),
     "AV-CLNT-REDIRECT-01": ("open_redirect", "browser_messages"),
+    "AV-CLNT-PROTO-01": ("client_prototype_pollution", "client_injection"),
     "AV-CLNT-FRAME-01": ("framed_action", "browser_isolation"),
     "AV-CLNT-LEAK-01": ("cross_site_leak", "browser_isolation"),
 }
@@ -434,7 +439,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 101)
+        self.assertEqual(rep["totals"]["requirements"], 105)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

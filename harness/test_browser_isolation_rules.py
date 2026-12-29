@@ -21,7 +21,7 @@ from harness.run_context_cookies import note_attributes
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import browser_isolation_validator as bi
 from harness.validators import isolation_reading as reading
-from harness.validators import random_order
+from harness.validators import page_loads, random_order
 from harness.validators.factory import ValidatorFactory
 from harness.validators.foreign_records import Records
 from harness.validators.registry import ValidatorRegistry
@@ -234,10 +234,10 @@ class _RunCase(unittest.TestCase):
         async def go():
             out = []
             with patch.object(random_order.secrets, "SystemRandom", lambda: order), \
-                    patch.object(bi.global_throttle, "acquire", new=lambda run: asyncio.sleep(0)):
+                    patch.object(page_loads.global_throttle, "acquire", new=lambda run: asyncio.sleep(0)):
                 async with RunContext.create(allowed_hosts=["shop.example"], gate_config={"active_enabled": True}) as run:
                     for _ in range(times):
-                        run._browser_isolation_loads = None
+                        run._browser_isolation_pages = None
                         page = _Page(make())
                         leg = bi.BrowserIsolationValidator(driver=page, max_pages=max_pages)
                         leg.run_context = run
@@ -278,7 +278,7 @@ class ChanceTests(_RunCase):
             with self.subTest(page=name):
                 got = self.judge(make, cls, self.TIMES, capture=capture)
                 self.assertEqual([g for g in got if g[0] == "confirmed"], [])
-                self.assertTrue(any(loads > bi.EXAMINE_LOADS - 3 for _, loads, _ in got))
+                self.assertTrue(any(loads > page_loads.LOADS_PER_PART - 3 for _, loads, _ in got))
                 self.assertLess(sum(loads for _, loads, _ in got) / len(got), 12, "a misfit did not end the loads")
 
     def test_framing(self):
@@ -385,7 +385,7 @@ class LimitTests(unittest.TestCase):
         page = _Page(lambda kind, signed_in, url: {"signs": {}})
 
         async def go():
-            with patch.object(bi.global_throttle, "acquire", new=lambda run: asyncio.sleep(0)):
+            with patch.object(page_loads.global_throttle, "acquire", new=lambda run: asyncio.sleep(0)):
                 async with RunContext.create(allowed_hosts=["shop.example"], gate_config={"active_enabled": True}) as run:
                     leg = bi.BrowserIsolationValidator(driver=page, max_pages=max_pages)
                     leg.run_context = run

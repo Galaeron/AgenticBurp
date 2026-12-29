@@ -77,8 +77,9 @@ its own variant account, and the run identity the proof names is the victim.
 
 **UI** is R for these classes, and N for every other class:
 
-- `xss`, `dom_xss`, `csrf`, `open_redirect`, `web_messaging`, `client_request_path`,
-  `framed_action`, `script_inclusion`, `cross_site_leak`;
+- `xss`, `dom_xss`, `csrf`, `open_redirect`, `web_messaging`, `client_request_path`;
+- `client_template_injection`, `client_prototype_pollution`, `dom_clobbering`, `html_injection`;
+- `framed_action`, `script_inclusion`, `cross_site_leak`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -116,7 +117,9 @@ The profile defaults, and the score of the "if confirmed" vector:
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| client_prototype_pollution | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | client_request_path | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| client_template_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | code_eval | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
@@ -125,11 +128,13 @@ The profile defaults, and the score of the "if confirmed" vector:
 | csp | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | csrf | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | deserialization | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
+| dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
 | framed_action | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| html_injection | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | http_request_smuggling | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | idor | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | info_disclosure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |

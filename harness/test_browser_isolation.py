@@ -19,6 +19,7 @@ from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_port import bind_browser_safe
 from harness.validators import browser_isolation_validator as bi
+from harness.validators import page_loads
 
 setUpModule, tearDownModule = module_temp_store()
 _CHROMIUM = chromium_available()
@@ -118,7 +119,7 @@ class IsolationCase(unittest.TestCase):
                         driver=PlaywrightDriver(launch_timeout_ms=60_000))
                     leg.run_context = run
                     result = await leg.validate(finding(cls), taken)
-                    loads = getattr(run, "_browser_isolation_loads", None)
+                    loads = getattr(run, "_browser_isolation_pages", None)
                     self.loads = max_pages - loads.left if loads else 0
                     return result
             result = asyncio.run(go())
@@ -152,7 +153,7 @@ class FramingTests(IsolationCase):
             with self.subTest(page=name):
                 result = self.judge(page, FRAMING)
                 self.assertEqual(result.status, "not_confirmed", (result.summary, result.evidence))
-                self.assertLessEqual(self.loads, bi.EXAMINE_LOADS)
+                self.assertLessEqual(self.loads, page_loads.LOADS_PER_PART)
 
     def test_a_button_everybody_has_is_a_lead(self):
         self.assertEqual(self.judge(ip.FRAME_LEADS["newsletter"], FRAMING).status, "supported")

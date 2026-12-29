@@ -6,6 +6,7 @@ from harness.test_browser_isolation import _CHROMIUM, FREE, INCLUSION, LAX, LEAK
 from harness.testing_fixtures import isolation_pages as ip
 from harness.testing_fixtures.chromium import NOT_INSTALLED
 from harness.validators import browser_isolation_validator as bi
+from harness.validators import page_loads
 
 setUpModule, tearDownModule = module_temp_store()
 

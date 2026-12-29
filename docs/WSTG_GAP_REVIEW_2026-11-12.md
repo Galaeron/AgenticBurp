@@ -127,9 +127,9 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | BUSL-10 | Payment functionality | P | client_trust price tamper, race on single-use values |
 | CLNT-01 | DOM XSS | V | `dom_xss_validator` |
 | CLNT-02 | JavaScript execution | P | dom_xss `javascript:` sinks |
-| CLNT-03 | HTML injection | N | XSS legs require script execution |
+| CLNT-03 | HTML injection | V | `client_injection_validator` (off by default): forms, frames, styles as elements |
 | CLNT-04 | Client-side URL redirect | P | `open_redirect_validator` is server-side Location only; redirects by script: `browser_messages_validator` (off by default) |
-| CLNT-05 | CSS injection | N | — |
+| CLNT-05 | CSS injection | P | a style let through: `client_injection_validator` (off by default, CLNT-03 row) |
 | CLNT-06 | Client-side resource manipulation | N | — |
 | CLNT-07 | CORS | V | `cors_validator` (catalog files it as CONF-08) |
 | CLNT-09 | Clickjacking | D | csp_validator XFO / frame-ancestors; shown with a held click by `browser_isolation_validator` (off by default) |
@@ -138,8 +138,8 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CLNT-12 | Browser storage | N | — |
 | CLNT-13 | XSSI | V | `browser_isolation_validator` (off by default) |
 | CLNT-14 | Reverse tabnabbing | N | — |
-| CLNT-15 | Client-side template injection | N | SSTI leg is server-side only |
-| CLNT-16 | DOM clobbering | N | — |
+| CLNT-15 | Client-side template injection | V | `client_injection_validator` (off by default) |
+| CLNT-16 | DOM clobbering | V | `client_injection_validator` (off by default) |
 | APIT-01 | API reconnaissance | D | api_surface_discovery, OpenAPI ingest |
 | APIT-02 | API BOLA | V | cross_identity, idor_read |
 | APIT-03 | Excessive data exposure | A | api_security_validator leaves it agent-only by design |

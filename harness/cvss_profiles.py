@@ -127,6 +127,12 @@ PROFILES: dict[str, Profile] = {
     # message that ran script records message_script_executed.
     "web_messaging": _p("L", "L", "N", _LNN, ui="R"),
     "client_request_path": _p("N", "L", "N", _NLN, ui="R"),
+    # client_injection: what is shown is the page computing, being polluted or taking our element,
+    # not script of ours that ran.
+    "client_template_injection": _p("L", "L", "N", _NLN, ui="R"),
+    "client_prototype_pollution": _p("N", "L", "N", _NLN, ui="R"),
+    "dom_clobbering": _p("N", "L", "N", _NLN, ui="R"),
+    "html_injection": _p("N", "L", "N", _NLN, ui="R"),
     # browser_isolation: one click acts as the user; any site reads the user's data; a yes or no.
     "framed_action": _p("N", "L", "N", _NLN, ui="R"),
     "script_inclusion": _p("L", "N", "N", _LNN, ui="R"),

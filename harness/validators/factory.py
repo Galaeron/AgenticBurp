@@ -291,6 +291,11 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # Templates, prototypes, clobbered names and markup inside the page; the same browser.
+    "client_injection": (".client_injection_validator:ClientInjectionValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # What a page of another website can read, trigger or tell; the same browser.
     "browser_isolation": (".browser_isolation_validator:BrowserIsolationValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
@@ -343,6 +348,7 @@ _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
     "prompt_canary", "public_backends", "browser_messages",
+    "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation"})
 

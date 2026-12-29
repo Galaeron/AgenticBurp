@@ -26,14 +26,13 @@ a time.
 """
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from harness import destructive_urls, global_throttle, guardrails, scope_lock
+from harness import destructive_urls, guardrails, scope_lock
 from harness.browser_driver_isolation import CookieRule, IsolationObservation, IsolationProbe, cookie_rules
 from harness.categories import finding_class
 from harness.models import Finding, HttpExchange
@@ -47,13 +46,13 @@ from . import isolation_reading as reading
 from .base import ValidationResult, Validator, class_key
 from .browser_proof import name_page_proof
 from .foreign_records import Records
+from .page_loads import Attempt, NotLoaded, OutOfPages, RunPages, checked, origin_text, run_pages
 from .probe_inputs import captured
 from .random_order import READ_REPEATS, follows, shuffled
 from .readiness import Refusal
 from .route_candidates import renders_script
 
 FRAMING, INCLUSION, LEAK = "framed_action", "script_inclusion", "cross_site_leak"
-EXAMINE_LOADS = 6
 QUIET_LOADS = 2         # framing: signed in and not clicked, so that a timer of the page is not taken for the click
 MAX_PAGES = 100
 PAGE_SECONDS = 15.0
@@ -64,42 +63,10 @@ _LOGIN_COOKIE = re.compile(r"sess|sid|token|auth|jwt|login|remember|credential|i
 _SANDBOX = "allow-forms allow-scripts allow-same-origin"      # a frame that may not take the window
 
 
-class _OutOfLoads(Exception):
-    """A limit on page loads is reached."""
-
-
-class _NotShown(Exception):
-    """A load failed or the address answered something else, so this step shows nothing."""
-
-
 @dataclass
-class _RunLoads:
-    """The page loads this check may make in one run."""
-    left: int
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    tried: set[tuple] = field(default_factory=set)
-
-
-def _run_loads(run, limit: int) -> _RunLoads:
-    loads = getattr(run, "_browser_isolation_loads", None)
-    if loads is None:
-        loads = run._browser_isolation_loads = _RunLoads(limit)
-    return loads
-
-
-@dataclass
-class _Attempt:
-    """One part on one address: the browser, the login, the loads left."""
-    probe: Any
-    exchange: HttpExchange
-    loads: _RunLoads
-    run: Any
-    rules: dict[str, CookieRule]
-    left: int = EXAMINE_LOADS
-
-    @property
-    def headers(self) -> dict:
-        return dict(self.exchange.request_headers or {})
+class _Attempt(Attempt):
+    """One part on one address, with what is known of the login's cookies."""
+    rules: dict[str, CookieRule] = field(default_factory=dict)
 
     @property
     def url(self) -> str:
@@ -122,17 +89,8 @@ class _Attempt:
         return ", ".join(f"{n} (SameSite={r.same_site or 'not set, so Lax'})" for n, r in known)[:300]
 
     async def take(self, load: Callable[[], Awaitable[IsolationObservation]]) -> IsolationObservation:
-        if self.left < 1:
-            raise _OutOfLoads(f"the {EXAMINE_LOADS} page loads for one address")
-        if self.loads.left < 1:
-            raise _OutOfLoads("the page loads of this run")
-        self.left -= 1
-        self.loads.left -= 1
-        await global_throttle.acquire(self.run)
-        obs = await load()
-        if not obs.loaded:
-            raise _NotShown(obs.load_error or "; ".join(obs.blocked_requests[:2]) or "the address was not requested")
-        return obs
+        await self._take()
+        return checked(await load())
 
     async def own(self, url: str = "") -> IsolationObservation:
         """The address on its own site, as the captured identity."""
@@ -233,7 +191,7 @@ class BrowserIsolationValidator(Validator):
         run = self.run_context
         if run is None:
             return self._skipped(part, "no run to open pages in")
-        loads, split = _run_loads(run, self.max_pages), urlsplit(exchange.url)
+        loads, split = run_pages(run, self.name, self.max_pages), urlsplit(exchange.url)
         owned = self._owned_part(exchange) if part == LEAK else None
         names = tuple(sorted({k for k, _ in parse_qsl(split.query, keep_blank_values=True)}))
         key = (part, split.netloc, route_key("GET", exchange.url)[1], names, owned is not None)
@@ -245,7 +203,7 @@ class BrowserIsolationValidator(Validator):
             loads.tried.add(key)
             return await self._attempt(driver, part, exchange, loads, owned)
 
-    async def _attempt(self, driver, part: str, exchange: HttpExchange, loads: _RunLoads,
+    async def _attempt(self, driver, part: str, exchange: HttpExchange, loads: RunPages,
                        owned: ap.Part | None) -> ValidationResult:
         from harness import browser_driver
         run = self.run_context
@@ -254,12 +212,13 @@ class BrowserIsolationValidator(Validator):
                     exchange.url, headers=exchange.request_headers, scope=run.scope, cancel=run.cancel,
                     gate=run.gate, budget=run.budget, run_context=run, page_seconds=self.page_seconds,
                     wait_ms=self.wait_ms, probe_type=IsolationProbe) as probe:
-                s = _Attempt(probe, exchange, loads, run, self._known_rules(exchange))
+                s = _Attempt(probe, exchange, loads, run, origin_text(urlsplit(exchange.url)),
+                             rules=self._known_rules(exchange))
                 try:
                     return await self._examine(part, s, owned)
-                except _OutOfLoads as stop:
+                except OutOfPages as stop:
                     return self._open(part, f"stopped before a decision: {stop} are used up")
-                except _NotShown as failed:
+                except NotLoaded as failed:
                     return self._open(part, f"a page load failed: {failed}")
         except browser_driver.BrowserNotUsed as refused:
             return self._skipped(part, str(refused))
@@ -341,8 +300,8 @@ class BrowserIsolationValidator(Validator):
 
     def _too_few(self, s: _Attempt, needed: int) -> str:
         """Why the proof cannot start, or "". The one step that may go over the loads of an address."""
-        if s.loads.left < needed:
-            return f"the proof takes {needed} page loads and this run has {s.loads.left} left"
+        if s.pages.left < needed:
+            return f"the proof takes {needed} page loads and this run has {s.pages.left} left"
         s.left = needed
         return ""
 

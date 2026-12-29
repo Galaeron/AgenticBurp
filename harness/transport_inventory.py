@@ -147,8 +147,8 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
 
     TransportSite("browser_driver_probe.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools", constructs_client=False,
-                  note="Page probes for validators.browser_messages: sits in front of the identity "
-                       "router and only holds or answers in the browser; it sends nothing itself. Its "
+                  note="Page probes for browser_messages and client_injection: sits in front of the "
+                       "identity router and only holds or answers in the browser; it sends nothing itself. Its "
                        "loopback socket reserves a port and never listens."),
 
     TransportSite("browser_driver_isolation.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,

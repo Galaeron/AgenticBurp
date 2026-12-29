@@ -59,6 +59,7 @@ NOT_MEASURED = {
     "browser_messages_validator": _FIRST_HIT,
     "browser_xss_validator": _FIRST_HIT,
     "challenge_echo_validator": _ONE_PROBE,
+    "client_injection_validator": _FIRST_HIT,
     "client_trust_validator": _FIRST_HIT,
     "command_injection_validator": _FIRST_HIT,
     "content_exposure_validator": _ONE_PROBE,

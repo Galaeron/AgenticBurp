@@ -33,6 +33,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
         "jndi_injection", "ldap_injection", "xpath_injection", "query_language_injection",
+        "client_template_injection", "dom_clobbering", "html_injection",
         "code_eval", "argument_injection", "page_directive_injection"),
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
@@ -47,7 +48,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
         "web_messaging"),
-    "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "api_security"),
+    "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
     "A10:SSRF": ("ssrf",),
 }
 OWASP_BY_CLASS = {cls: cat for cat, classes in _OWASP_CLASSES.items() for cls in classes}
