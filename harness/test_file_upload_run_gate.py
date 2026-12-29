@@ -26,7 +26,9 @@ from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
 from harness.validators import file_upload_validator
 from harness.validators.file_upload_validator import FileUploadValidator
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
+setUpModule, tearDownModule = module_temp_store()
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
