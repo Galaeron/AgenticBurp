@@ -1,4 +1,7 @@
-# Comparison with Strix (approved by the owner; not started)
+# Comparison with Strix
+
+**Decision of 2026-12-29: the owner runs the comparison by hand, with about 5 USD of a DeepSeek model for Strix. No session
+buys or spends anything for it. What follows is the earlier proposal, kept for its scoring rules.**
 
 Question: on a site neither tool has seen, with the same model and the same money, what does each find, what does each
 report wrongly, and what does each miss?

@@ -21,7 +21,7 @@ from harness.validators.factory import ValidatorFactory
 from harness.validators.oauth_finish import (
     BINDING, LINK, PKCE, REDIRECT, REPLAY, SCOPE, Settings, changed_addresses, wider_scope)
 from harness.validators.oauth_flow_validator import CWES, LEG
-from harness.validators.oauth_known import Client, Known
+from harness.validators.oauth_known import KnownClient, Known
 from harness.validators.oauth_walk import Wire
 from harness.validators.probe_leg import Stopped
 
@@ -96,10 +96,10 @@ class FlawTests(Base):
             run.observations.record_redirect_target(f"{origin}/app/go?to=x", "to", "https://oob-openredirect.example/t")
         result, world = self.verdict("origin_only", case=REDIRECT, prepare=prepare)
         self.assertTrue(result.confirmed)       # a path of the client's own comes first, and is enough
-        ways = changed_addresses(Client("c", redirects=["https://app.test/cb"]), [("https://app.test", "/go", "to")])
+        ways = changed_addresses(KnownClient("c", redirects=["https://app.test/cb"]), [("https://app.test", "/go", "to")])
         self.assertEqual(ways["open_redirect"][2], "https://app.test/go")
         self.assertTrue(ways["open_redirect"][1][0].startswith("https://app.test/go?to=https://hx"))
-        self.assertNotIn("open_redirect", changed_addresses(Client("c", redirects=["https://app.test/cb"]),
+        self.assertNotIn("open_redirect", changed_addresses(KnownClient("c", redirects=["https://app.test/cb"]),
                                                            [("https://other.test", "/go", "to")]))
         self.assertFalse([p for m, p in world.seen if p.startswith("/app/go")])
 
@@ -150,10 +150,10 @@ class SafeHabitTests(Base):
         self.assertFalse(result.confirmed)
 
     def test_a_loopback_client_may_use_any_port(self):
-        client = Client("c", redirects=["http://127.0.0.1:5001/cb"])
+        client = KnownClient("c", redirects=["http://127.0.0.1:5001/cb"])
         self.assertTrue(client.registered("http://127.0.0.1:6002/cb"))
         self.assertFalse(client.registered("http://127.0.0.1:6002/cb/x"))
-        self.assertFalse(Client("c", redirects=["https://app.test/cb"]).registered("https://app.test:8443/cb"))
+        self.assertFalse(KnownClient("c", redirects=["https://app.test/cb"]).registered("https://app.test:8443/cb"))
 
 
 class NothingLeavesTests(Base):
@@ -476,7 +476,7 @@ class KnownTests(Base):
         self.assertNotIn("lead", raw(result))
 
     def test_wider_scope(self):
-        client = Client("a", authorize_url="https://i.test/a", asked={"scope": "openid"})
+        client = KnownClient("a", authorize_url="https://i.test/a", asked={"scope": "openid"})
         known = Known([])
         known.documents["https://i.test"] = {"scopes_supported": ["openid", "reports", "offline_access", 7]}
         self.assertEqual(wider_scope(client, known), "openid reports")

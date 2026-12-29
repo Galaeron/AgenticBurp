@@ -22,7 +22,7 @@ from harness.access_shown import refusal
 from harness.models import HttpExchange
 from harness.run_context_scope import ScopePolicy
 from harness.security import is_identity_credential_header
-from .oauth_known import Client, Known, bare
+from .oauth_known import KnownClient, Known, bare
 from .oauth_walk import OURS, Account, Landing, Walk, Wire
 from .probe_leg import Stopped
 from .random_order import follows, shuffled
@@ -93,7 +93,7 @@ class Read:
 @dataclass
 class Examined:
     """What one client's examination found; kept on the run for the other classes."""
-    client: Client
+    client: KnownClient
     account: Account
     tried: list[Tried] = field(default_factory=list)
     flows: int = 0
@@ -175,7 +175,7 @@ class Flow:
             raise Undecided("the server gave the same code twice")
         return landing.code, verifier
 
-    async def redeem(self, code: str, verifier: str, *, client: Client | None = None, redirect: str = "",
+    async def redeem(self, code: str, verifier: str, *, client: KnownClient | None = None, redirect: str = "",
                      scope: str = "") -> Token | str:
         """The token a code gives, or the reason it was refused."""
         asker = client or self.client
@@ -267,7 +267,7 @@ def _object(text: str | None) -> dict:
 
 # -- which addresses and scopes are tried ------------------------------------------------------------
 
-def changed_addresses(client: Client, open_redirects: list[tuple[str, str, str]]) -> dict[str, tuple[str, list[str], str]]:
+def changed_addresses(client: KnownClient, open_redirects: list[tuple[str, str, str]]) -> dict[str, tuple[str, list[str], str]]:
     """form -> (in words, the redirect_uri values to send, the address a flaw sends the code to)."""
     own, mark = client.redirect, "hx" + secrets.token_hex(5)
     parts, ours = urlsplit(own), f"https://{mark}{OURS}/cb"
@@ -294,7 +294,7 @@ def changed_addresses(client: Client, open_redirects: list[tuple[str, str, str]]
     return out
 
 
-def wider_scope(client: Client, known: Known) -> str:
+def wider_scope(client: KnownClient, known: Known) -> str:
     """The captured scope and what the server's document or another client's request adds to it."""
     own = client.asked.get("scope", "").split()
     offered = known.document(client).get("scopes_supported")
@@ -309,7 +309,7 @@ def wider_scope(client: Client, known: Known) -> str:
 class Examination:
     """Everything that is tried once, within `max_flows` codes."""
 
-    def __init__(self, flow: Flow, other: Client | None, open_redirects: list[tuple[str, str, str]]):
+    def __init__(self, flow: Flow, other: KnownClient | None, open_redirects: list[tuple[str, str, str]]):
         self.flow, self.other, self.open_redirects = flow, other, open_redirects
         self.seen, self.client = flow.seen, flow.client
 
@@ -505,7 +505,7 @@ Side = Callable[[], Awaitable[bool | None]]
 class Proof:
     """The closing repeats of one class: attack and controls, each flow with a code of its own."""
 
-    def __init__(self, flow: Flow, tried: Tried, other: Client | None, open_redirects: list[tuple[str, str, str]]):
+    def __init__(self, flow: Flow, tried: Tried, other: KnownClient | None, open_redirects: list[tuple[str, str, str]]):
         self.flow, self.tried, self.other, self.open_redirects = flow, tried, other, open_redirects
         self.seen = flow.seen
         self.attacks: list[Any] = []
