@@ -773,6 +773,9 @@ class RunContext:
     # E7: the run's durable journal of finished units (run_journal.RunJournal), set by the
     # server when runs.journal is on; None means the run is not journaled or resumed.
     run_journal: object = field(default=None, repr=False, compare=False)
+    # How the target set each cookie an answer of this run brought (run_context_cookies.note_attributes):
+    # (host, name) -> its Set-Cookie lines without the value.
+    cookie_attributes: dict = field(default_factory=dict, repr=False, compare=False)
     # The model review outcome of each captured exchange (review_outcome.ReviewLedger).
     review_ledger: object = field(default=None, repr=False, compare=False)
     # Why a request was not sent for want of a withheld value (withheld_values.fill).

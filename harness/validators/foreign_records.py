@@ -194,6 +194,22 @@ class Records:
                     owner = (fact.owner_principal_id if fact is not None else "") or provenance or "another account"
         return owner
 
+    def owned_by_caller(self, object_id: str) -> bool:
+        """Whether this object is the caller's and nobody else's: declared or seen to be created by
+        this run identity, not public, not shared."""
+        if self.ledger is None or not self.is_run_identity or not object_id or "/" in object_id:
+            return False
+        for base in self._bases:
+            ref = principals.object_reference(f"{base}/{object_id}", run_id=getattr(self.run, "run_id", "") or "")
+            fact = self.ledger.lookup(ref, "GET")
+            if fact is not None and (fact.public or fact.authenticated or fact.shared_with
+                                     or fact.owner_principal_id not in {p.id for p in self.caller}):
+                return False        # a permission over it is not ownership
+            for me in self.caller:
+                if self.ledger.authorization_source(me, ref, "GET")[0] == principals.AuthzDecision.AUTHORIZED:
+                    return True
+        return False
+
     def learn(self, answer) -> None:
         """The captured request's own answer: what the caller gets anyway."""
         self.base = answer_records(answer.body)

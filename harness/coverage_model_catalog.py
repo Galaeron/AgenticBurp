@@ -10,6 +10,7 @@ import dataclasses
 
 from harness.coverage_model_catalog_browser import BROWSER_CHECKS
 from harness.coverage_model_catalog_inputs import INPUT_ROWS
+from harness.coverage_model_catalog_isolation import ISOLATION_ROWS
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
@@ -1152,6 +1153,6 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
 })
 CHECK_CATALOG = tuple(
     dataclasses.replace(c, caller_independent=True) if c.id in _CALLER_INDEPENDENT_CHECKS else c
-    for c in CHECK_CATALOG + INPUT_ROWS)
+    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS)
 
 CHECKS_BY_ID: dict[str, Check] = {c.id: c for c in CHECK_CATALOG}

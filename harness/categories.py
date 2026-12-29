@@ -93,6 +93,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "web_messaging", "client_request_path",
     # Injection only the browser can show (client_injection_validator): CWE-1336, 1321, 79, 80.
     "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
+    # What another website gets (browser_isolation_validator): a click in a framed page that acts
+    # (CWE-1021), the user's data read by a script tag (CWE-1275), a sign that follows the login
+    # or an object's owner (CWE-203). Missing framing headers alone stay "csp".
+    "framed_action", "script_inclusion", "cross_site_leak",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -434,6 +438,14 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "markup injection": "html_injection", "style injection": "html_injection",
     "form injection": "html_injection",
     "client side redirect": "open_redirect", "dom based open redirect": "open_redirect",
+    # browser_isolation_validator's classes. "clickjacking" stays the header finding (csp).
+    "framed_action": "framed_action", "framed action": "framed_action", "ui redress": "framed_action",
+    "ui redressing": "framed_action", "clickjacked action": "framed_action",
+    "script_inclusion": "script_inclusion", "script inclusion": "script_inclusion",
+    "cross site script inclusion": "script_inclusion", "xssi": "script_inclusion",
+    "json hijacking": "script_inclusion", "jsonp data leak": "script_inclusion",
+    "cross_site_leak": "cross_site_leak", "cross site leak": "cross_site_leak",
+    "xs leak": "cross_site_leak", "xs leaks": "cross_site_leak", "xsleak": "cross_site_leak",
 }
 
 
@@ -459,7 +471,8 @@ def _normalize(text: str) -> str:
 _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
     "graphql", "web_messaging", "client_request_path", "client_template_injection",
-    "client_prototype_pollution", "dom_clobbering", "html_injection"}
+    "client_prototype_pollution", "dom_clobbering", "html_injection",
+    "framed_action", "script_inclusion", "cross_site_leak"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:

@@ -55,6 +55,7 @@ _NEVER = "it never confirms (observations and candidates only)"
 NOT_MEASURED = {
     "api_security_validator": _CHECKS,
     "auth_sequence_validator": _ONE_PROBE,
+    "browser_isolation_validator": _FIRST_HIT,
     "browser_messages_validator": _FIRST_HIT,
     "browser_xss_validator": _FIRST_HIT,
     "challenge_echo_validator": _ONE_PROBE,

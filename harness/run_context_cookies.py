@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -115,3 +116,22 @@ def keep_cookies(jar: httpx.Cookies, anonymous: bool, response) -> None:
     except (AttributeError, RuntimeError):
         return
     jar.extract_cookies(response)
+
+
+def note_attributes(ctx, url: str, response) -> None:
+    """Keep how the target sets a cookie (its attributes, never its value) for
+    browser_isolation, which must know where a browser would send the login."""
+    notes = getattr(ctx, "cookie_attributes", None)
+    if notes is None or "set-cookie" not in response.headers:
+        return
+    host = (urlsplit(url).hostname or "").lower()
+    for line in response.headers.get_list("set-cookie"):
+        pair, _, attributes = line.partition(";")
+        name, _, value = pair.partition("=")
+        if not name.strip() or not value.strip() or len(line) > 8192:
+            continue        # taken back, not set
+        seen = notes.get((host, name.strip()))
+        if seen is None and len(notes) < 500:
+            seen = notes[(host, name.strip())] = set()
+        if seen is not None and len(seen) < 10:
+            seen.add(f"{name.strip()}=set;{attributes}")

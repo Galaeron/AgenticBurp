@@ -579,6 +579,13 @@ class ValidatorsAuthzReadsSettings(BaseModel):
     account_ids: dict[str, Any]
 
 
+class ValidatorsBrowserIsolationSettings(BaseModel):
+    enabled: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBrowserMessagesSettings(BaseModel):
     enabled: bool
     max_pages: int
@@ -820,6 +827,7 @@ class ValidatorsSettings(BaseModel):
     optimistic_lock: ValidatorsOptimisticLockSettings
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
+    browser_isolation: ValidatorsBrowserIsolationSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
     plan_dispatch_max: int | None
@@ -1344,6 +1352,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_messages']) -> ValidatorsBrowserMessagesSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['client_injection']) -> ValidatorsClientInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_isolation']) -> ValidatorsBrowserIsolationSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload

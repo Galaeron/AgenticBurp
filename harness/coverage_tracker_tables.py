@@ -315,6 +315,9 @@ _LEG_CONFIRMATIONS = {
     "browser_messages",
     # Injection only the browser shows (WSTG-CLNT-03, 15, 16, AV-CLNT-PROTO-01): page loads only, as above.
     "client_injection",
+    # Browser isolation (AV-CLNT-FRAME-01, WSTG-CLNT-13, AV-CLNT-LEAK-01): page loads only, a click is held
+    # in the browser; readiness needs a captured GET with a login cookie.
+    "browser_isolation",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",

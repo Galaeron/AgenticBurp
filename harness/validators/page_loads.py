@@ -1,5 +1,5 @@
 """The page loads of the checks that open one page after another in the browser
-(browser_messages, client_injection): how many a run and a part may take, and what a load
+(browser_messages, client_injection, browser_isolation): how many a run and a part may take, and what a load
 that failed means. The browser itself is browser_driver_probe's."""
 from __future__ import annotations
 

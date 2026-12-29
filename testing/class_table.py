@@ -28,7 +28,7 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
         "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
-        "public_backend_exposure"),
+        "public_backend_exposure", "script_inclusion", "cross_site_leak"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
@@ -38,7 +38,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
-        "type_confusion", "repeated_parameter"),
+        "type_confusion", "repeated_parameter", "framed_action"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),

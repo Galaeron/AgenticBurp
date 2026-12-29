@@ -11,7 +11,7 @@ from .clean_twin import DRIVE_ONLY, PAGES, pages
 from .clean_twin_run import Outcome, run_twin
 from .fake_model import OVER_CLAIMS
 
-REAL_BROWSER = ("browser", "messages", "injected")      # groups whose pages Chromium opens, when installed
+REAL_BROWSER = ("browser", "messages", "injected", "isolation")      # groups whose pages Chromium opens, when installed
 
 # A plain mixin at run time: as a TestCase it would be collected with no group.
 if TYPE_CHECKING:

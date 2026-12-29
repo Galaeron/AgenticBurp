@@ -79,6 +79,7 @@ its own variant account, and the run identity the proof names is the victim.
 
 - `xss`, `dom_xss`, `csrf`, `open_redirect`, `web_messaging`, `client_request_path`;
 - `client_template_injection`, `client_prototype_pollution`, `dom_clobbering`, `html_injection`;
+- `framed_action`, `script_inclusion`, `cross_site_leak`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -122,6 +123,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | code_eval | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
+| cross_site_leak | L | N | R | U | L/N/N | L/N/N | 4.3 medium (the leg caps it: info, or low for an object) |
 | crypto | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | csp | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | csrf | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
@@ -129,6 +131,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
+| framed_action | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | html_injection | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
@@ -156,6 +159,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | saml_signature_bypass | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
+| script_inclusion | L | N | R | U | L/N/N | L/N/N | 4.3 medium |
 | session_after_password_change | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | session_expiry | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | session_fixation | L | N | R | U | H/H/N | L/L/N | 8.1 high |

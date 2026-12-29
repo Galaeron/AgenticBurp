@@ -1662,6 +1662,20 @@ validators:
     max_pages: 20
     page_timeout: 15.0
     wait_ms: 1200
+  # What another website can read or trigger, shown in the browser: a page that works in a frame of
+  # another site and takes a click that would write (AV-CLNT-FRAME-01, CWE-1021), a script or JSON a
+  # script tag of another site can read the user's data from (WSTG-CLNT-13, CWE-1275), and signs that
+  # tell a stranger whether the visitor is signed in or owns an object (AV-CLNT-LEAK-01, CWE-203).
+  # Needs active_enabled, a browser and a captured login cookie whose Set-Cookie was seen; anything
+  # else is "not tested", with the reason. Page loads only: a click is made and what it sends is held in the
+  # browser. At most 6 loads to examine an address and 18 more to prove a hit. max_pages: the loads
+  # of a run (at most 100), counted apart from the other browser checks. page_timeout: 15 s is also the most it
+  # accepts. wait_ms: how long a page may work. Off by default.
+  browser_isolation:
+    enabled: false
+    max_pages: 40
+    page_timeout: 15.0
+    wait_ms: 800
   # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
   # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
   # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or

@@ -35,6 +35,7 @@ _BROWSER_VALIDATORS = (
     "validators/stored_xss_validator.py",
     "validators/browser_messages_validator.py",
     "validators/client_injection_validator.py",
+    "validators/browser_isolation_validator.py",
 )
 
 # Call patterns that CREATE a browser context/engine. If any of these appears

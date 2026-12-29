@@ -231,6 +231,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "web_messaging", "client_request_path",
         # Client injection: the same, no chain rule yet.
         "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
+        # What another website gets of a page: the same, no chain rule yet.
+        "framed_action", "script_inclusion", "cross_site_leak",
         # Odd types and repeated names: standalone flaws of one read, no chain rule yet.
         "type_confusion", "repeated_parameter",
         # An introspection finding has a rule through its graphql_introspection tag only.

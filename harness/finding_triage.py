@@ -232,6 +232,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "client_template_injection", "client-side template injection", "client side template injection",
     "client_prototype_pollution", "client-side prototype pollution", "client side prototype pollution",
     "dom_clobbering", "dom clobbering", "html_injection", "html injection", "css injection",
+    # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
+    "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
+    "cross_site_leak", "cross site leak",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -343,6 +346,9 @@ PROVISIONAL_MARKERS = frozenset({
     "client_template_injection", "client-side template injection", "client side template injection",
     "client_prototype_pollution", "client-side prototype pollution", "client side prototype pollution",
     "dom_clobbering", "dom clobbering", "html_injection", "html injection", "css injection",
+    # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
+    "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
+    "cross_site_leak", "cross site leak",
 })
 
 # A leg that is fixture-verified only although its finding class is live-verified
@@ -356,6 +362,8 @@ PROVISIONAL_LEGS = frozenset({
     "browser_messages",
     # client_injection_validator: its classes have no live run either
     "client_injection",
+    # browser_isolation_validator: no live run
+    "browser_isolation",
 })
 
 
