@@ -40,6 +40,7 @@ from harness.coverage_model_catalog_reset import RESET_ROWS, _PROOF, _RECOVERY, 
 from harness.coverage_model_catalog_identity import (  # noqa: F401
     IDENTITY_ROWS, _has_captcha, _identity_row, _is_first_step, _is_passkey_flow, _is_registration_path,
 )
+from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F401
 from harness.coverage_model_catalog_oauth import (  # noqa: F401
     OAUTH_ROWS, _CLIENT, _CONTROLS, _SERVER, _row,
 )
@@ -56,7 +57,7 @@ from harness.coverage_model_cells import (  # noqa: F401
 from harness.coverage_model_checks import (  # noqa: F401
     ApplicabilityPredicate, Check, ExternalRef, _CLIENT_VALUE_FIELD, _CLIENT_VALUE_PATH,
     _LOOKUP_IDENTIFIERS, _OAUTH_PARAMS, _accepts_body, _accepts_create, _accepts_input,
-    _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _is_reset_flow, _public_backend_only,
+    _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _is_reset_flow, _is_table_export, _is_webmail, _public_backend_only, _sends_a_mail,
     _is_refresh_grant, _is_second_factor_submit,
     _has_auth_endpoint_or_lookup, _has_client_value_field, _has_cookie_or_session,
     _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,

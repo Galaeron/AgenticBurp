@@ -95,10 +95,10 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | INJT-07 | XML injection | P | `xxe_validator`; no XML tag/structure injection |
 | INJT-08 | SSI injection | N | — |
 | INJT-09 | XPath injection | V | `query_injection_validator` (record sets), `inband_injection_validator` (any response) |
-| INJT-10 | IMAP/SMTP injection | N | header_injection explicitly excludes mail headers |
+| INJT-10 | IMAP/SMTP injection | P | `mail_command_validator` (IMAP; SMTP answers prove nothing), `mail_header_validator` (off by default) |
 | INJT-11 | Code injection | A | Adjacent legs (cmdi, SSTI, deserialization); no eval/RFI leg |
 | INJT-12 | Command injection | V | `command_injection_validator` |
-| INJT-13 | Format string | N | — |
+| INJT-13 | Format string | Y | `format_string_validator` (off by default) |
 | INJT-14 | Incubated (second-order) | V | `second_order.py`, stored_xss |
 | INJT-15 | HTTP response splitting | V | `header_injection_validator` |
 | INJT-16 | HTTP request smuggling | V | `http_request_smuggling_validator` |
@@ -106,7 +106,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | INJT-18 | SSTI | V | `ssti_validator` |
 | INJT-19 | SSRF | V | `ssrf_validator` |
 | INJT-20 | Mass assignment | V | api_security, sequence (catalog uses internal AV-MASSASSIGN-01) |
-| INJT-21 | CSV injection | N | — |
+| INJT-21 | CSV injection | Y | `export_formula_validator` (off by default) |
 | INJT-22 | Prototype pollution | N | SKL-3 (deprioritized) |
 | INJT-23 | Insecure deserialization | V | deserialization_oob, deserialization |
 | ERRH-01 | Improper error handling | D | `verbose_error_validator` (passive) |

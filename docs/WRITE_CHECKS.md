@@ -766,3 +766,22 @@ makes itself. Where a write decides (a step, a login, a create), it is repeated 
 passkeys) in a random order that never strictly alternates and at spread places among all requests. Every closing proof ends with 8 reads a side in a secret random order (1 in 12,870).
 
 Tests: `harness/test_session_identity.py`, `harness/test_session_identity_accounts.py`, `harness/test_clean_twin_identity.py`.
+
+# Values that change a mail, a mail command, an export or an output format (`mail_header`, `mail_command`, `export_formula`, `format_string`)
+
+All four are off by default, each behind its own switch, and need `active_enabled`. For a write they need `allow_mutating_replay` and an
+entry of their own in `mutating_ceiling_by_check`; without it nothing is sent.
+
+| Check | Writes | Mails | What stays | Entry needed |
+|---|---|---|---|---|
+| `mail_header` | 1 (which fields reach a header), 2 or 3 a field, 6 for the proof: 8 to 16 | one a write for each declared recipient, one more for a Bcc | what the application keeps of each form that was sent (an invitation, a message); the result says how many | 9 |
+| `export_formula` | 1 object to see the export, at most 6 with a sum behind a sign, 6 for the proof: 13 objects, and as many deletes, which count too | none | nothing: each object is deleted, those of the proof after the last of them; one that cannot be deleted is named (`LEFT CHANGED`) and no other is made | 20 |
+| `mail_command` | none on a GET; on a POST search at most 12, 6 and 1 | none | nothing: only `NOOP`, `CAPABILITY` and `STATUS` are asked | 19, for a POST |
+| `format_string` | none on a GET; on a write at most 12, 6 and 1 | none | a PUT or PATCH ends with the captured value; what a POST made is named (`LEFT CHANGED`) | 19, for a write |
+
+- `mail_header` sends only a captured form in which every address is declared in `mail_sink.addresses`. Its Bcc is such an address too.
+- `export_formula` deletes an object only when the answer, or the object's own page, shows the value the run just sent.
+- No value holds a function, a link or a program. Format directives never write and never ask for more than 60 characters.
+
+Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, `harness/test_output_checks_drive.py`,
+`harness/test_clean_twin_outputs.py`.

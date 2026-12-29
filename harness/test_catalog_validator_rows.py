@@ -52,6 +52,10 @@ def _registered_names() -> set[str]:
                                                 "session_identity": dict.fromkeys(
                                                     ("puzzling", "parallel_sessions", "computable_ids",
                                                      "lookalike_names", "captcha", "passkeys"), True),
+                                                "mail_header": {"enabled": True},
+                                                "mail_command": {"enabled": True},
+                                                "export_formula": {"enabled": True},
+                                                "format_string": {"enabled": True},
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
                                                 "type_confusion": {"enabled": True},

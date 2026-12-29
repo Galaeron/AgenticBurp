@@ -159,6 +159,12 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "reset_without_token": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
     "reset_token_outlives_change": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
     "reset_account_swap": CweRef(639, "Authorization Bypass Through User-Controlled Key", _A01),
+    # P14. The mail command is CWE-77 and not 78 or 88: a mail server reads it, no shell and no command line.
+    "mail_header_injection": CweRef(93, "Improper Neutralization of CRLF Sequences ('CRLF Injection')", _A03),
+    "mail_command_injection": CweRef(77, "Improper Neutralization of Special Elements used in a Command "
+                                         "('Command Injection')", _A03),
+    "formula_injection": CweRef(1236, "Improper Neutralization of Formula Elements in a CSV File", _A03),
+    "format_string": CweRef(134, "Use of Externally-Controlled Format String", _A03),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),

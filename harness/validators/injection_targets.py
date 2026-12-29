@@ -190,6 +190,7 @@ PER_PARAMETER_LOCATIONS = {
     "path_traversal": frozenset({"query", "body_form", "body_json"}),
     "query_injection": frozenset({"query", "body_form", "body_json"}),
     "code_eval": frozenset({"query", "body_form", "body_json"}),
+    "format_string": frozenset({"query", "body_form", "body_json"}),
     "argument_option": frozenset({"query", "body_form", "body_json"}),
     "page_directives": frozenset({"query", "body_form", "body_json"}),
 }

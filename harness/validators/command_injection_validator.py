@@ -123,7 +123,9 @@ class CommandInjectionValidator(Validator):
     polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("command",), exact=frozenset({
-        "rce", "remote code execution", "code injection", "shell injection"}))
+        "rce", "remote code execution", "code injection", "shell injection"}),
+        # mail_command's class: a mail server reads that command, no shell
+        excludes=("mail_command", "mail command"))
     finding_classes = {"command_injection", "command injection", "os command injection",
                        "rce", "remote code execution", "code injection", "shell injection"}
     active = True

@@ -514,6 +514,36 @@ page of the account (or capture one), so that a guest's session is not taken for
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
 `type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
 
+### Values that change a mail, a mail command, an export or an output format (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true                       # for the first two, and for a POST with the others
+  mutating_ceiling_by_check: {mail_header: 9, export_formula: 20, mail_command: 19, format_string: 19}
+  mail_header: {enabled: true}                      # needs mail_sink, see the next section
+  export_formula: {enabled: true}
+  mail_command: {enabled: true}
+  format_string: {enabled: true}
+```
+
+| Switch | What it asks | What proves it |
+|---|---|---|
+| `mail_header` | Can a line break in a form's field add a header to the mail it sends (CWE-93)? | the mail in the run's mailbox has our random header as a header of its own, or a second declared address got a copy |
+| `mail_command` | Does a webmail's value end up as a command to its mail server (CWE-77)? | the mail server's verdict on a harmless command, with the random tag we gave it |
+| `export_formula` | Does an export hand a stored value to a spreadsheet as a formula (CWE-1236)? | a cell of the CSV or XLSX that a spreadsheet computes; the file is read, never opened |
+| `format_string` | Is a value used as a format string (CWE-134)? | exactly as many padded characters as the value asked for |
+
+- **`mail_header`** works on captured forms that name the recipient, and only when every address in the request is declared in
+  `mail_sink.addresses`. For a form that names none, such as a contact form, list its path in `own_forms` when its mail goes to a
+  declared address. One form takes 8 to 16 mails; `mail_sink.max_mails` holds.
+- **`mail_command`** reads IMAP only. A webmail that keeps its mail server's answers to itself cannot be judged this way.
+- **`export_formula`** needs the captured export, a captured request that makes such an object, and a `DELETE` route for it (captured,
+  or in `validators.write_integrity.restore_routes`). It is worth little: somebody has to open the file and agree to run it. It is a
+  finding (low) only where another identity's export holds the author's value, so capture the export of a second identity too;
+  otherwise it is an observation.
+- **`format_string`**: a server error for a directive alone is a lead.
+
 ### The password-reset flow, with a mailbox of the run (off by default)
 
 ```yaml

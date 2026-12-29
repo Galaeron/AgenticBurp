@@ -88,6 +88,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # predictability of the tokens.
     "reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token",
     "reset_token_outlives_change",
+    # P14: a value that changes a mail, a command to a mail server, an exported table or an output format
+    # (mail_header, mail_command, export_formula, format_string). `header_injection` keeps the labels of mail headers it had.
+    "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -366,6 +369,16 @@ _SYNONYMS: dict[str, str] = {
     "passkey_bypass": "passkey_bypass", "passkey bypass": "passkey_bypass",
     "concurrent sessions": "parallel_sessions", "homoglyph username": "lookalike_account",
     "webauthn bypass": "passkey_bypass", "session variable overloading": "session_puzzling",
+    "mail_header_injection": "mail_header_injection", "mail header injection": "mail_header_injection",
+    "mail_command_injection": "mail_command_injection", "mail command injection": "mail_command_injection",
+    "imap injection": "mail_command_injection", "imap_injection": "mail_command_injection",
+    "imap smtp injection": "mail_command_injection",
+    "formula_injection": "formula_injection", "formula injection": "formula_injection",
+    "csv injection": "formula_injection", "csv_injection": "formula_injection",
+    "spreadsheet formula injection": "formula_injection",
+    "format_string": "format_string", "format string": "format_string",
+    "format string injection": "format_string", "format_string_injection": "format_string",
+    "externally controlled format string": "format_string",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",

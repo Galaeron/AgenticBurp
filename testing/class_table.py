@@ -36,7 +36,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
         "jndi_injection", "ldap_injection", "xpath_injection", "query_language_injection",
         "client_template_injection", "dom_clobbering", "html_injection",
-        "code_eval", "argument_injection", "page_directive_injection"),
+        "code_eval", "argument_injection", "page_directive_injection",
+        "mail_header_injection", "mail_command_injection", "formula_injection", "format_string"),
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
