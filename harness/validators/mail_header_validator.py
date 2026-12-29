@@ -231,7 +231,7 @@ class MailHeaderValidator(ProbeLeg):
         out: list[Tried] = [Tried(t[0], t[1], reason="its word reaches no header of the mail")
                             for t in texts if t not in heads]
         for i, target in enumerate(chosen):
-            t = Tried(*target, "incomplete")
+            t = Tried(target[0], target[1], "incomplete")
             out.append(t)
             if i >= MAX_FIELDS:
                 t.verdict, t.reason = "unavailable", f"the limit of {MAX_FIELDS} fields a form"
