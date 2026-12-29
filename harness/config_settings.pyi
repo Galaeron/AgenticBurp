@@ -620,6 +620,7 @@ class ValidatorsBrowserMessagesSettings(BaseModel):
 class ValidatorsBrowserStorageSettings(BaseModel):
     enabled: bool
     stored_credentials: bool
+    login_form: bool
     logout: bool
     cached_pages: bool
     script_policy: bool

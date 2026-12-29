@@ -1696,6 +1696,11 @@ validators:
   # Each part has a switch of its own, and `enabled` has to be on as well:
   # stored_credentials (WSTG-CLNT-12, CWE-922): a credential in localStorage, IndexedDB or Cache Storage that is still
   #   there after the browser was closed and, sent alone, reads the account. 1 page load, at most 35 reads.
+  # login_form (the same row): for an application that stores its token only when somebody fills in the login form.
+  #   Types the login an identity of the run declares (role.login) into the page's own form, once in a run, on that login's
+  #   own origin: 1 login, 1 page load. role.login.page names the page; else a captured page with a password field is
+  #   used. Needs allow_mutating_replay and mutating_ceiling_by_check: {browser_storage: 1}. A captcha, a second
+  #   factor, a form that is not one user and one password field, or one that posts elsewhere is "not tested".
   # logout (AV-CLNT-LOGOUT-01, CWE-613): such a credential is left, and good, after the page's own logout. 2 logins and
   #   2 logouts at most.
   # cached_pages (WSTG-ATHN-06, CWE-525): after the logout the browser shows the account's page without asking the
@@ -1711,6 +1716,7 @@ validators:
   browser_storage:
     enabled: false
     stored_credentials: false
+    login_form: false
     logout: false
     cached_pages: false
     script_policy: false

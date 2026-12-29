@@ -340,7 +340,7 @@ SPECS: dict[str, _Spec] = {
         "parts": frozenset(cls for cls, on in {
             "stored_credential": s.stored_credentials, "credential_kept_after_logout": s.logout,
             "cached_account_page": s.cached_pages, "script_policy_gap": s.script_policy,
-            "service_worker_script": s.service_worker}.items() if on is True),
+            "service_worker_script": s.service_worker, "login_form": s.login_form}.items() if on is True),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # A JSON value of another type, and a name sent twice: reads, a captured POST search, and (types)

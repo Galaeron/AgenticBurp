@@ -505,6 +505,15 @@ the gate and the budget there, and what does not pass is not sent.
 - `stored_credentials`: opens the page, closes the browser, starts it again on the same profile and reads localStorage,
   IndexedDB and Cache Storage. Confirmed when a text found there, sent alone, reads the account's text on a captured page 8 of 8
   times and with four characters changed 0 of 8 times. One in sessionStorage, which a closed tab forgets, stays an observation.
+- `login_form`: many single-page applications store their token only when somebody fills in the login form. This part types the login an
+  identity of the run declares into the page's own form, once for a site in a run, and then judges what is stored as above. Name the
+  page in the declaration (`role.login.page`, for example `"/signin"` or `"/#/login"`); without it a captured page whose HTML holds a password
+  field is used, which a page drawn by script does not. The form must be on the login's own origin, with one user and one password
+  field. "Not tested", and nothing sent: a captcha, a field for a second factor, several such forms, a page that speaks of a locked
+  account, a form that sends the password to another address than the declared login, into an address, or changed (hashed). After a
+  refusal nothing is tried again, and this check makes no other login on that site in the run. The password is in no log,
+  result or evidence. The session it made stays signed in, and the result says so. It is one write: `allow_mutating_replay` and
+  `mutating_ceiling_by_check: {browser_storage: 1}`, or the higher number the other parts need.
 - `logout`: signs in, uses the page's own logout, and looks at what is left. Confirmed when a credential is still in
   the browser and still works, after two logins and two logouts.
 - `cached_pages`: signs in, uses the logout, and opens the page again by the back button or in a new tab. Confirmed when the
