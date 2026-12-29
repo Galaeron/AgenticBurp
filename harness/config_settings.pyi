@@ -611,6 +611,18 @@ class ValidatorsBrowserMessagesSettings(BaseModel):
     wait_ms: int
 
 
+class ValidatorsBrowserStorageSettings(BaseModel):
+    enabled: bool
+    stored_credentials: bool
+    logout: bool
+    cached_pages: bool
+    script_policy: bool
+    service_worker: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBusinessFlowSettings(BaseModel):
     enabled: bool
     read_backs: list[str]
@@ -901,6 +913,7 @@ class ValidatorsSettings(BaseModel):
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
     browser_isolation: ValidatorsBrowserIsolationSettings
+    browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
@@ -909,6 +922,7 @@ class ValidatorsSettings(BaseModel):
     mail_header: ValidatorsMailHeaderSettings
     mail_command: ValidatorsMailCommandSettings
     export_formula: ValidatorsExportFormulaSettings
+    upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
@@ -954,6 +968,21 @@ class ValidatorsUniquenessRaceSettings(BaseModel):
     enabled: bool
     burst_size: int
     mail_domains: list[Any]
+
+
+class ValidatorsUploadDepthSettings(BaseModel):
+    photo_location: bool
+    two_kinds: bool
+    active_content: bool
+    server_settings: bool
+    file_tools: bool
+    remote_include: bool
+    archive_paths: bool
+    upload_race: bool
+    max_files: int
+    max_bytes: int
+    callback_timeout: int | float
+    enabled: bool | None
 
 
 class ValidatorsVerbTamperSettings(BaseModel):
@@ -1443,6 +1472,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['client_inje
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_isolation']) -> ValidatorsBrowserIsolationSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_storage']) -> ValidatorsBrowserStorageSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
@@ -1458,6 +1489,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['mail_header
 def validator_section(validators: ValidatorsSettings, name: Literal['mail_command']) -> ValidatorsMailCommandSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['upload_depth']) -> ValidatorsUploadDepthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
 @overload

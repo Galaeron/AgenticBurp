@@ -157,7 +157,9 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "ssti": ("ssti", "page_directive_injection"),
     "xss": ("xss", "stored_xss", "dom_xss", "web_messaging", "client-side path traversal",
             "html injection", "dom clobbering", "client-side template injection", "client-side prototype pollution",
-            "framed_action", "script_inclusion", "cross_site_leak"),
+            "framed_action", "script_inclusion", "cross_site_leak",
+            "stored_credential", "credential_kept_after_logout", "cached_account_page",
+            "script_policy_gap", "service_worker_script"),
     "xxe": ("xxe",),
     "idor": ("idor", "bfla", "access_control_bypass", "privilege_escalation", "header_identity_trust",
              "forged_authorship", "cross_identity_write"),
@@ -196,7 +198,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "ai_llm": ("ai_llm",),
     "recon": ("recon",),
     "subdomain_takeover": ("subdomain_takeover",),
-    "file_upload": ("file_upload",),
+    "file_upload": ("file_upload", "photo_location",),
 }
 
 

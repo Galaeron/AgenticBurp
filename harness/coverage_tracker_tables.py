@@ -318,6 +318,9 @@ _LEG_CONFIRMATIONS = {
     # Browser isolation (AV-CLNT-FRAME-01, WSTG-CLNT-13, AV-CLNT-LEAK-01): page loads only, a click is held
     # in the browser; readiness needs a captured GET with a login cookie.
     "browser_isolation",
+    # Browser storage (WSTG-CLNT-12, WSTG-ATHN-06, AV-CLNT-LOGOUT-01, AV-CLNT-CSP-01, AV-CLNT-SW-01): page loads and
+    # reads; two parts end a login the check made itself, behind the write gates.
+    "browser_storage",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",
@@ -337,6 +340,8 @@ _LEG_CONFIRMATIONS = {
     # mutating_ceiling_by_check: {mail_header: 9, export_formula: 20}. WSTG-INJT-10 and -13 are reads, plus captured
     # writes only when the write gates admit them.
     "mail_header", "mail_command", "export_formula", "format_string",
+    # validators.upload_depth (P27): each uploads and removes, so it needs the write gate and its own ceiling entry.
+    "upload_photo",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

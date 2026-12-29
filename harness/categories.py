@@ -91,6 +91,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # P14: a value that changes a mail, a command to a mail server, an exported table or an output format
     # (mail_header, mail_command, export_formula, format_string). `header_injection` keeps the labels of mail headers it had.
     "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
+    # P27, what an upload really does (validators.upload_depth):
+    "photo_location",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -112,6 +114,12 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # (CWE-1021), the user's data read by a script tag (CWE-1275), a sign that follows the login
     # or an object's owner (CWE-203). Missing framing headers alone stay "csp".
     "framed_action", "script_inclusion", "cross_site_leak",
+    # What a page keeps in the browser (browser_storage_validator): a working credential in a store
+    # script reads (CWE-922), one that outlives the logout (CWE-613), the account in the browser's cache
+    # (CWE-525); a script policy that lets an injection run (CWE-693); a stranger's script as the
+    # site's service worker (CWE-829). A weak policy by its header alone stays "csp".
+    "stored_credential", "credential_kept_after_logout", "cached_account_page", "script_policy_gap",
+    "service_worker_script",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -364,8 +372,11 @@ _SYNONYMS: dict[str, str] = {
     "session_puzzling": "session_puzzling", "session puzzling": "session_puzzling",
     "parallel_sessions": "parallel_sessions", "parallel sessions": "parallel_sessions",
     "computable_identifier": "computable_identifier", "computable identifier": "computable_identifier",
+    "predictable_identifier": "computable_identifier", "predictable identifier": "computable_identifier",
+    "guessable_identifier": "computable_identifier", "guessable identifier": "computable_identifier",
     "lookalike_account": "lookalike_account", "lookalike account": "lookalike_account",
     "captcha_bypass": "captcha_bypass", "captcha bypass": "captcha_bypass",
+    "guessable_captcha": "captcha_bypass", "guessable captcha": "captcha_bypass",
     "passkey_bypass": "passkey_bypass", "passkey bypass": "passkey_bypass",
     "concurrent sessions": "parallel_sessions", "homoglyph username": "lookalike_account",
     "webauthn bypass": "passkey_bypass", "session variable overloading": "session_puzzling",
@@ -379,6 +390,11 @@ _SYNONYMS: dict[str, str] = {
     "format_string": "format_string", "format string": "format_string",
     "format string injection": "format_string", "format_string_injection": "format_string",
     "externally controlled format string": "format_string",
+    # validators.upload_depth (P27)
+    "photo_location": "photo_location",
+    "photo location": "photo_location",
+    "picture_metadata": "photo_location",
+    "picture metadata": "photo_location",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",
@@ -491,6 +507,18 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "json hijacking": "script_inclusion", "jsonp data leak": "script_inclusion",
     "cross_site_leak": "cross_site_leak", "cross site leak": "cross_site_leak",
     "xs leak": "cross_site_leak", "xs leaks": "cross_site_leak", "xsleak": "cross_site_leak",
+    # browser_storage_validator's classes. "csp bypass" stays the header check's.
+    "stored_credential": "stored_credential", "stored credential": "stored_credential",
+    "credential in browser storage": "stored_credential", "token in local storage": "stored_credential",
+    "token in localstorage": "stored_credential",
+    "credential_kept_after_logout": "credential_kept_after_logout",
+    "credential kept after logout": "credential_kept_after_logout",
+    "cached_account_page": "cached_account_page", "cached account page": "cached_account_page",
+    "browser cache weakness": "cached_account_page", "browser cache weaknesses": "cached_account_page",
+    "script_policy_gap": "script_policy_gap", "script policy gap": "script_policy_gap",
+    "script policy bypass": "script_policy_gap",
+    "service_worker_script": "service_worker_script", "service worker script": "service_worker_script",
+    "service worker takeover": "service_worker_script",
 }
 
 
@@ -517,7 +545,9 @@ _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
     "graphql", "web_messaging", "client_request_path", "client_template_injection",
     "client_prototype_pollution", "dom_clobbering", "html_injection",
-    "framed_action", "script_inclusion", "cross_site_leak"}
+    "framed_action", "script_inclusion", "cross_site_leak",
+    "stored_credential", "credential_kept_after_logout", "cached_account_page", "script_policy_gap",
+    "service_worker_script"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:

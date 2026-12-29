@@ -1688,6 +1688,34 @@ validators:
     max_pages: 40
     page_timeout: 15.0
     wait_ms: 800
+  # What a page keeps in the browser, and whether its script policy holds, shown in a real browser whose
+  # only way out is a port of the harness: its cache, its stores and its service workers work, and every request
+  # they make still passes scope, gate and budget. Needs active_enabled and a local browser (not one over CDP).
+  # Each part has a switch of its own, and `enabled` has to be on as well:
+  # stored_credentials (WSTG-CLNT-12, CWE-922): a credential in localStorage, IndexedDB or Cache Storage that is still
+  #   there after the browser was closed and, sent alone, reads the account. 1 page load, at most 35 reads.
+  # logout (AV-CLNT-LOGOUT-01, CWE-613): such a credential is left, and good, after the page's own logout. 2 logins and
+  #   2 logouts at most.
+  # cached_pages (WSTG-ATHN-06, CWE-525): after the logout the browser shows the account's page without asking the
+  #   target. 9 logins and 9 logouts for a proof, 1 and 1 where nothing is found.
+  #   Both sign in with the login an identity of the run declares (role.login) and end only that session: they also
+  #   need allow_mutating_replay and mutating_ceiling_by_check: {browser_storage: 18} (4 for logout alone).
+  # script_policy (AV-CLNT-CSP-01, CWE-693): the driver puts a marker into the page inside the browser, in the forms the
+  #   policy leaves open. Confirmed only where a parameter really comes back as markup, else an observation.
+  # service_worker (AV-CLNT-SW-01, CWE-829): an address that puts a script of ours into the site's service worker, in a
+  #   browser context that is thrown away. Nothing is stored on the server.
+  # A proof takes 16 page loads after at most 12 to look. max_pages: the loads of a run (at most 100), counted apart
+  # from the other browser checks. page_timeout: 15 s is also the most it accepts. wait_ms: how long a page may work.
+  browser_storage:
+    enabled: false
+    stored_credentials: false
+    logout: false
+    cached_pages: false
+    script_policy: false
+    service_worker: false
+    max_pages: 60
+    page_timeout: 15.0
+    wait_ms: 800
   # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
   # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
   # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or
@@ -1774,6 +1802,23 @@ validators:
   # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
   export_formula:
     enabled: false
+  # What an uploaded file really does. Each check has its switch; all are off. Every file is small and harmless: a random word,
+  # or the product of two random numbers. Each is removed again; one that stays is named first in the result. They need a
+  # captured upload, a captured DELETE of an uploaded object (or a practice target marked resettable), active_enabled,
+  # allow_mutating_replay and an entry in mutating_ceiling_by_check (the least is in brackets). "practice" marks the checks
+  # that run on engagement.practice_targets only; no setting changes that. See docs/WRITE_CHECKS.md.
+  upload_depth:
+    photo_location: false          # a picture shown to visitors with the place it was taken (upload_photo: 4), CWE-1230
+    two_kinds: false               # a picture that is also a page (upload_two_kinds)
+    active_content: false          # practice: a file the server computes (upload_active)
+    server_settings: false         # practice: a settings file for one folder (upload_settings)
+    file_tools: false              # practice: a picture tool that fetches an address (upload_tools)
+    remote_include: false          # practice: a page included from our listener (remote_include)
+    archive_paths: false           # practice: an archive entry one folder up (upload_archive)
+    upload_race: false             # practice: a refused file that is there for a moment (upload_race)
+    max_files: 12                  # files one run uploads, all checks together; 12 is also the most
+    max_bytes: 65536               # the largest file; also the most
+    callback_timeout: 5.0          # seconds to wait for a call to our listener
   # A value used as a format string (WSTG-INJT-13, CWE-134): directives that only read, with a width of 21 to 60
   # characters. Off by default. The same limits as mail_command; a write needs mutating_ceiling_by_check: {format_string: 19}.
   format_string:

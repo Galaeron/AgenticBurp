@@ -63,7 +63,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | ATHN-03 | Lockout | V | `rate_limit_validator` |
 | ATHN-04 | Bypass authentication | V | `missing_auth_probe`, cross_identity anonymous replay |
 | ATHN-05 | Remember password | N | No remember-me/autocomplete logic anywhere |
-| ATHN-06 | Browser cache weaknesses | N | No Cache-Control/no-store check on authenticated responses |
+| ATHN-06 | Browser cache weaknesses | V | `browser_storage_validator`, `cached_pages` (off by default) |
 | ATHN-07 | Weak authentication methods | V | auth_sequence `weak_password_policy` |
 | ATHN-08 | Security questions | N | — |
 | ATHN-09 | Password change/reset | P | `reset_token_validator` (predictability only); `reset_flow_validator` walks the flow with a mailbox of the run (off by default) |
@@ -135,7 +135,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CLNT-09 | Clickjacking | D | csp_validator XFO / frame-ancestors; shown with a held click by `browser_isolation_validator` (off by default) |
 | CLNT-10 | WebSockets | V | `websocket_validator` cross-origin handshake (not in catalog) |
 | CLNT-11 | Web messaging | V | `browser_messages_validator` (off by default) |
-| CLNT-12 | Browser storage | N | — |
+| CLNT-12 | Browser storage | V | `browser_storage_validator`, `stored_credentials` (off by default) |
 | CLNT-13 | XSSI | V | `browser_isolation_validator` (off by default) |
 | CLNT-14 | Reverse tabnabbing | N | — |
 | CLNT-15 | Client-side template injection | V | `client_injection_validator` (off by default) |

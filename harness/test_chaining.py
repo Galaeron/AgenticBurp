@@ -233,6 +233,9 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
         # What another website gets of a page: the same, no chain rule yet.
         "framed_action", "script_inclusion", "cross_site_leak",
+        # What a page keeps in the browser and lets in: the same, no chain rule yet.
+        "stored_credential", "credential_kept_after_logout", "cached_account_page",
+        "script_policy_gap", "service_worker_script",
         # Odd types and repeated names: standalone flaws of one read, no chain rule yet.
         "type_confusion", "repeated_parameter",
         # The reset flow: standalone classes, no chain rule yet.
@@ -243,6 +246,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "passkey_bypass",
         # P14, values that change a mail, a mail command, an export or an output format: standalone classes, no chain rule yet.
         "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
+        # P27, validators.upload_depth: standalone classes, no chain rule yet.
+        "photo_location",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",

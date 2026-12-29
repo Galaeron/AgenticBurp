@@ -230,6 +230,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "passkey_bypass", "passkey bypass",
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
+    # validators.upload_depth (P27)
+    "photo_location", "photo location",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -248,6 +250,10 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
     "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
     "cross_site_leak", "cross site leak",
+    # What a page keeps in the browser (browser_storage_validator -- values as digests, own markers)
+    "stored_credential", "stored credential", "credential_kept_after_logout", "credential kept after logout",
+    "cached_account_page", "cached account page", "script_policy_gap", "script policy gap",
+    "service_worker_script", "service worker script",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -362,6 +368,8 @@ PROVISIONAL_MARKERS = frozenset({
     "passkey_bypass", "passkey bypass",
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
+    # validators.upload_depth (P27)
+    "photo_location", "photo location",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",
@@ -375,6 +383,10 @@ PROVISIONAL_MARKERS = frozenset({
     # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
     "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
     "cross_site_leak", "cross site leak",
+    # What a page keeps in the browser (browser_storage_validator -- values as digests, own markers)
+    "stored_credential", "stored credential", "credential_kept_after_logout", "credential kept after logout",
+    "cached_account_page", "cached account page", "script_policy_gap", "script policy gap",
+    "service_worker_script", "service worker script",
 })
 
 # A leg that is fixture-verified only although its finding class is live-verified
@@ -390,6 +402,8 @@ PROVISIONAL_LEGS = frozenset({
     "client_injection",
     # browser_isolation_validator: no live run
     "browser_isolation",
+    # browser_storage_validator: no live run
+    "browser_storage",
 })
 
 

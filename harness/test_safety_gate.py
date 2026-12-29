@@ -666,6 +666,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "browser_messages_validator.py",
             # browser_isolation_validator.py: the same guard, for the same reason.
             "browser_isolation_validator.py",
+            # browser_storage_validator.py: the same guard. Its login and logout go out through the run's
+            # transport and the gate under the check's own mutating ceiling, never with the capture's method.
+            "browser_storage_validator.py",
             # probe_inputs.py: which captured methods are reads (not_a_search, a guard) and keys of
             # inputs already asked. Pure: no client, gate send or transport.
             "probe_inputs.py",
@@ -687,6 +690,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "lookalike_name_validator.py", "captcha_bypass_validator.py", "passkey_validator.py",
             # P14: the method in the test of the capture's shape; probe_leg.Sender and the run's transport send.
             "export_formula_validator.py", "mail_header_validator.py",
+            # P27: which captured request is an upload or its DELETE (guards), and the check's own upload and removal,
+            # sent through run_visitor.PlacedSender and the run's transport.
+            "upload_leg.py",
         }
 
         violations = []

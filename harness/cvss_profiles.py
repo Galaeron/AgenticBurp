@@ -140,6 +140,12 @@ PROFILES: dict[str, Profile] = {
     "framed_action": _p("N", "L", "N", _NLN, ui="R"),
     "script_inclusion": _p("L", "N", "N", _LNN, ui="R"),
     "cross_site_leak": _p("L", "N", "N", _LNN, ui="R"),
+    # browser_storage: another hole (a script on the page) or the same machine comes first in each.
+    "stored_credential": _p("L", "L", "N", _LLN, ui="R", ac="H"),
+    "credential_kept_after_logout": _p("L", "L", "N", _LLN, ui="R", ac="H"),
+    "cached_account_page": _p("L", "N", "N", _LNN, ui="R", ac="H"),
+    "script_policy_gap": _p("N", "L", "N", _NLN, ui="R"),
+    "service_worker_script": _p("L", "L", "N", _LLN, ui="R"),
     "open_redirect": _p("L", "L", "N", _NLN, ui="R"),
     "cors": _p("H", "N", "N", _LNN, ui="R"),
     "websocket": _p("H", "L", "N", _LNN, ui="R"),
@@ -230,6 +236,8 @@ PROFILES: dict[str, Profile] = {
                                  note="commands that read proved it; the others run with the session's own mailbox rights"),
     "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
+    # P27, validators.upload_depth.
+    "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

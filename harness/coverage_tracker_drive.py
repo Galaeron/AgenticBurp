@@ -95,6 +95,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "optimistic_lock",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss", "browser_messages", "client_injection", "browser_isolation",
+    "browser_storage",
     # multi-step protocol flows, not established safe to overlap
     "oauth", "websocket",
     # finished flows: one browser and one login an account, one request at a time
@@ -105,6 +106,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
     # mails are matched to the request they follow; an export is read back after each object of the run
     "mail_header", "export_formula",
+    # files of the run in one collection: one check at a time
+    "upload_photo",
     # answers of one mail connection: a second request on it could read the first one's
     "mail_command",
 })
