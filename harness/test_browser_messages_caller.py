@@ -29,9 +29,9 @@ PAGES = {"/inbox": bp.MESSAGE_FLAWS["no_check"], "/item": bp.PATH_FLAWS["marks_r
 QUERY = {"/item": "?id=5", "/go": "?next=/home"}
 
 
-def drive(target: Target, *, on: bool, pages=tuple(PAGES), legs=()):
+def drive(target: Target, *, on: bool, pages=tuple(PAGES), legs=(), leg="browser_messages", query=QUERY, **options):
     """investigate_engagement's coverage drive over the captured pages; every browser leg but
-    this one is off, and the agent's probe is stubbed."""
+    `leg` is off, and the agent's probe is stubbed."""
     from harness.orchestrator import Orchestrator
     from harness.orchestrator_helpers import per_run_gate_config
     from harness.run_context import RunContext
@@ -44,7 +44,7 @@ def drive(target: Target, *, on: bool, pages=tuple(PAGES), legs=()):
             state.ingest_role_crawl({"endpoints": [{
                 "method": "GET", "path": path, "by_role": {"customer": 200}, "reachable_roles": ["customer"],
                 "object_scoped": False}], "idor_findings": []})
-            url = f"{base}{path}{QUERY.get(path, '')}"
+            url = f"{base}{path}{query.get(path, '')}"
             state.record_template(url, "GET", HttpExchange(
                 method="GET", url=url, request_headers=dict(LOGIN), response_status=200, response_headers=HTML,
                 response_body="<html></html>"))
@@ -52,7 +52,7 @@ def drive(target: Target, *, on: bool, pages=tuple(PAGES), legs=()):
         return state, SimpleNamespace(auth_bypass_candidates=[], idor_candidates=[], idor_findings=[])
 
     cfg = _config(enabled=legs)
-    cfg["validators"]["browser_messages"].update(enabled=on, wait_ms=300)
+    cfg["validators"][leg].update(enabled=on, **{"wait_ms": 300, **options})
     orch = Orchestrator(cfg)
     orch.engagement_coverage_drive = orch.engagement_coverage_case_drive = True
     orch.run_active_probe = AsyncMock(return_value={

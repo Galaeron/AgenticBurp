@@ -546,8 +546,11 @@ class _IdentityRouter:
             client = self._clients[profile.pool_key] = run_context_destination._target_client(
                 verify=profile.context, timeout=self.timeout_s, http2=False, pins=self.pins)
         client.cookies.clear()   # the browser's jar is the only cookie store
-        return await client.send(client.build_request(method, url, headers=headers,
-                                                      content=body or None))
+        response = await client.send(client.build_request(method, url, headers=headers,
+                                                          content=body or None))
+        if self.probe is not None:
+            self.probe.note_answer(response.content)
+        return response
 
     def _response_headers(self, response, url: str) -> dict:
         """Response headers for fulfill(). The identity's own cookie, re-issued by

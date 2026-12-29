@@ -229,6 +229,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "lost_update",
         # Browser messages: standalone flaws of one page, no chain rule yet.
         "web_messaging", "client_request_path",
+        # Client injection: the same, no chain rule yet.
+        "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
         # Odd types and repeated names: standalone flaws of one read, no chain rule yet.
         "type_confusion", "repeated_parameter",
         # An introspection finding has a rule through its graphql_introspection tag only.

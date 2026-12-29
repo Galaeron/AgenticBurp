@@ -1648,6 +1648,20 @@ validators:
     max_pages: 20
     page_timeout: 15.0
     wait_ms: 1200
+  # Injection only the browser can show, on a captured page (GET): a template its library computes
+  # (WSTG-CLNT-15), a prototype polluted from the address, an element that takes the place of a
+  # script's variable (WSTG-CLNT-16), and forms, frames or styles let through where scripts are not
+  # (WSTG-CLNT-03). Off by default; needs active_enabled and a browser, as browser_messages does. It
+  # sends page loads only, and nothing is submitted. At most 6 loads to examine a page for one of
+  # these, and 16 to prove a flaw, so max_pages 20 covers about one finding in a run. It counts apart
+  # from browser_messages' and accepts at most 100. A hit with fewer than 16 loads left stays a lead,
+  # and a result names the inputs left out for lack of loads.
+  # page_timeout: 15 s is the most. wait_ms: how long a page may work.
+  client_injection:
+    enabled: false
+    max_pages: 20
+    page_timeout: 15.0
+    wait_ms: 1200
   # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
   # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
   # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or
