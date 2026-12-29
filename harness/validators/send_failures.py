@@ -68,6 +68,8 @@ def ceiling_guardrail(gate, case_ref, leg: str, need: int, reason: str = ""):
     """G2a: the ceiling guardrail behind a leg's headroom refusal: the
     `mutating_ceiling_by_check.<leg>` entry missing (or below `need` with no entry, or
     absent where the leg needs an explicit one), below `need`, or spent this run."""
+    if limit := guardrails.finding_limit(gate, case_ref, leg, need):
+        return limit
     _remaining, _used, ceiling = gate.mutating_headroom(case_ref, leg)
     present = leg in (getattr(gate.config, "mutating_ceiling_by_check", None) or {})
     explicit = guardrails.CEILING_LEGS.get(leg, (0, False))[1]
@@ -104,6 +106,8 @@ def write_shortfall(run, leg: str, case_ref: str, method: str, need: int, what: 
     left, _used, ceiling = run.gate.mutating_headroom(case_ref, leg)
     if left >= need:
         return None
+    if limit := guardrails.finding_limit(run.gate, case_ref, leg, need):
+        return f"{what} needs {need} write{'s' if need != 1 else ''}, and {limit.reason}; {unsent}", limit
     why = (f"{what} needs {need} write{'s' if need != 1 else ''} and {left} of {ceiling} are left "
            f"(validators.mutating_ceiling_by_check.{leg} >= {need}); {unsent}")
     return why, ceiling_guardrail(run.gate, case_ref, leg, need, why)
@@ -117,6 +121,9 @@ def within_ceiling(run, leg: str, case_ref: str, method: str, targets: list, cos
     left, _used, ceiling = run.gate.mutating_headroom(case_ref, leg)
     count = next((n for n in range(len(targets), 0, -1) if cost(n) <= left), 0)
     rest = ", ".join(f"{loc} {name!r}" for loc, name in targets[count:])
+    limit = guardrails.finding_limit(run.gate, case_ref, leg, cost(len(targets))) if rest else None
+    if limit:
+        return targets[:count], f" Not tested: {rest}; {cost(len(targets))} writes would be needed, and {limit.reason}."
     return targets[:count], (f" Not tested: {rest}; {cost(len(targets))} writes would be needed and {left} of {ceiling} are left "
                              f"(validators.mutating_ceiling_by_check.{leg})." if rest else "")
 

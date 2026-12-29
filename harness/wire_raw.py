@@ -326,7 +326,7 @@ def _uncount(sends: list[_Send]) -> None:
     """Nothing left for the target: the writes counted at admission go back to their finding."""
     for send in sends:
         if send.counted:
-            send.ctx.gate.give_back(send.mutation_key)
+            send.ctx.gate.give_back(send.mutation_key, send.capability)
             send.counted = False
 
 

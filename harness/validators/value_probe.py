@@ -317,6 +317,9 @@ class ValueProbeValidator(Validator):
             left, used = 0, 0
         if entry and left >= WRITES_NEEDED:
             return "", None
+        limit = guardrails.finding_limit(self.run_context.gate, finding.finding_id, self.name, WRITES_NEEDED)
+        if entry and limit:
+            return f"one input of a write needs {WRITES_NEEDED} requests, and {limit.reason}", limit.to_dict()
         why = (f"one input of a write needs {WRITES_NEEDED} requests; "
                + (f"the ceiling leaves {left}" if entry else "the check has no ceiling of its own")
                + f" (validators.mutating_ceiling_by_check.{self.name})")

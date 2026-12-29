@@ -173,6 +173,8 @@ class SstiValidator(Validator):
             return None
         if left >= need:
             return None
+        if limit := guardrails.finding_limit(gate, getattr(finding, "finding_id", "") or "", self.name, need):
+            return limit
         entry = self.name in (gate.config.mutating_ceiling_by_check or {})
         return guardrails.make("ceiling_reached" if used else "ceiling_too_low" if entry
                                else "ceiling_missing", check=self.name, required=need,
@@ -201,6 +203,8 @@ class SstiValidator(Validator):
             except Exception:  # boundary: fails closed: refuses with the reason
                 return ("the safety gate's mutating-send accounting cannot be read, so the "
                         "restore cannot be guaranteed")
+            if limit := guardrails.finding_limit(run.gate, finding_id, self.name, 2):
+                return f"the plant and the restore need 2 writes, and {limit.reason}"
             if left < 2:
                 return (f"the per-finding write ceiling allows {left} more "
                         f"mutating send(s) ({used}/{ceiling} used); the plant and the restore "

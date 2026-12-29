@@ -46,6 +46,8 @@ def ceiling_guardrail(gate, case: str, capability: str, required: int = 1,
     """G2b: the per-case write ceiling (validators.mutating_ceiling_by_check.<capability>)
     behind a scan or a reproduction the case's headroom refused: spent during the run when
     the case already wrote, else missing (no entry) or too low."""
+    if limit := guardrails.finding_limit(gate, case, capability, required):
+        return limit
     try:
         used = gate.mutating_headroom(case, capability)[1] if case else 0
         entry = capability in (gate.config.mutating_ceiling_by_check or {})

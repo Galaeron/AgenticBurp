@@ -52,6 +52,8 @@ CODES: dict[str, tuple[str, bool, str]] = {
                         "lets this check make the writes it needs on one finding"),
     "ceiling_reached": ("validators.mutating_ceiling_by_check.{check}", True,
                         "lets this check make more writes on one finding (spent during the run)"),
+    # The writes of all checks on one finding together (safety_gate's hard maximum).
+    "finding_limit": ("", False, "20 writes for one finding, by all checks together, is the most the gate allows"),
     "callbacks_disabled": ("validators.oob_callbacks_enabled", True,
                            "opens a callback listener and sends probes that make the target "
                            "call it (blind detection)"),
@@ -141,6 +143,15 @@ def make(code: str, *, check: str = "", setting: str | None = None, reason: str 
     return Guardrail(code=code, setting=setting, reason=reason, unlockable=unlockable and bool(setting),
                      consequence=default_consequence if consequence is None else consequence,
                      required=required)
+
+
+def finding_limit(gate, finding_id: str | None, check: str, need: int) -> Guardrail | None:
+    """The finding's shared limit as what holds `need` writes of `check`; None when its own ceiling does."""
+    try:
+        reason = gate.finding_limit(finding_id, check, need)
+    except Exception:  # boundary: an unreadable gate: the caller names the ceiling, as it did
+        return None
+    return make("finding_limit", reason=reason) if reason else None
 
 
 def unlock_text(g: Guardrail) -> str:
