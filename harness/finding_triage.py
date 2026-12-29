@@ -214,6 +214,11 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # code_eval, argument_option, page_directives (value_probe.py -- random-order repeats)
     "code_eval", "code evaluation", "eval injection", "argument_injection", "argument injection",
     "page_directive_injection", "page directive injection", "ssi injection", "esi injection",
+    # The password-reset flow (reset_flow_validator -- a mail that arrived, a login that works)
+    "reset_link_poisoning", "reset link poisoning", "password reset poisoning",
+    "reset_token_reuse", "reset token reuse", "reset_token_not_revoked", "reset token not revoked",
+    "reset_account_swap", "password reset for another account",
+    "reset_token_unchecked", "reset token not checked",
     # public_backend_validator: a hosted database or file store read as a visitor
     "public_backend_exposure", "public backend exposure",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
@@ -325,6 +330,10 @@ PROVISIONAL_MARKERS = frozenset({
     "query_language_injection", "query language injection",
     "header_identity_trust", "header identity trust",
     "workflow_circumvention", "workflow circumvention",
+    "reset_link_poisoning", "reset link poisoning", "password reset poisoning",
+    "reset_token_reuse", "reset token reuse", "reset_token_not_revoked", "reset token not revoked",
+    "reset_account_swap", "password reset for another account",
+    "reset_token_unchecked", "reset token not checked",
     "public_backend_exposure", "public backend exposure",
     "code_eval", "code evaluation", "eval injection", "argument_injection", "argument injection",
     "page_directive_injection", "page directive injection", "ssi injection", "esi injection",

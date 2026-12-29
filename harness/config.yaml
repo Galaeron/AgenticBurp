@@ -1599,6 +1599,18 @@ validators:
   public_backends:
     enabled: false
     shared_projects: []
+  # The whole password-reset flow (WSTG-ATHN-09, CWE-640 and CWE-639), OFF by default. Only for run
+  # identities with a declared login (role.login) and a declared address (mail_sink.addresses), never for
+  # another one. Host headers that end up in the mailed link; a token that works twice, after the password
+  # was changed on the account page, or for another identity's account; a new password without a token.
+  # Proven only by a mail that arrived or a login that works; the password is put back and the login
+  # checked. Needs mail_sink, allow_mutating_replay and mutating_ceiling_by_check: {reset_flow: 20}
+  # (14 for the link alone). docs/WRITE_CHECKS.md lists the requests of each case.
+  reset_flow:
+    enabled: false
+    timeout: 10.0
+    # A reset link that states a lifetime is waited out only up to this long; 0: not tested.
+    max_wait_seconds: 0.0
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
   # on every other file this run saw refused below the same directory (at most 40 GETs),
@@ -1685,6 +1697,33 @@ validators:
 # pipeline recursively. Deliberately a small, fixed, curated path list for
 # this first pass, not open-ended crawling -- that's recon_validator.py's
 # job, already built.
+# A mailbox for the checks that follow a mail the target sends (validators.reset_flow and others).
+# OFF by default: no port is opened and nothing is read. A mail is parsed in memory, never shown, run
+# or given to a model; a result holds its address, its time, the host of a link and a digest of the token.
+mail_sink:
+  enabled: false
+  # smtp: a small receiver of the harness; point the target's (or its test relay's) outgoing mail at it.
+  #   It takes mail only for `addresses`, refuses every other recipient, never relays and never sends.
+  # folder: a directory with .eml files your own mail setup writes.
+  # http: the interface of a local mail catcher (Mailpit), on loopback or in server.allowed_hosts.
+  source: "smtp"
+  # Whose address each is: the name of a run identity, or any label. No check asks for a mail to an
+  # address that is not here. Example: {alice: alice@shop.example, bob: bob@shop.example}
+  # With it, the check for predictable reset tokens (reset_token) also reads the tokens that are mailed.
+  addresses: {}
+  listen_host: "127.0.0.1"
+  listen_port: 2525
+  folder: ""
+  http_url: ""                   # e.g. http://127.0.0.1:8025
+  max_message_bytes: 1000000
+  max_messages: 200              # kept in memory, and read from a folder or a catcher
+  max_connections: 10            # at the same time
+  connection_seconds: 30.0       # the longest one connection may take
+  # What the checks may cause, all of them together in one run.
+  max_mails: 12
+  mail_interval_seconds: 3.0     # at least this long between two mails asked for
+  wait_seconds: 20.0             # how long one mail is waited for
+
 autonomous_discovery:
   # SAFE DEFAULT: off in the committed config -- this lets the harness send
   # GET probes to URLs no human captured (scoped to server.allowed_hosts). A

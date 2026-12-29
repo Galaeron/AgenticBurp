@@ -104,7 +104,7 @@ def _test_config() -> dict:
     validators["active_enabled"] = True             # arm active legs
     validators["allow_mutating_replay"] = True      # the XML POST is mutating
     validators.setdefault("xxe", {})["enabled"] = True
-    validators["mutating_ceiling_by_check"] = {"xxe": 6}    # the closing repeats of a call
+    validators["mutating_ceiling_by_check"] = {"xxe": 8}    # two entities, and the closing repeats of a call
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
     cfg.setdefault("github_advisories", {})["enabled"] = False
     cfg.setdefault("kev_check", {})["enabled"] = False

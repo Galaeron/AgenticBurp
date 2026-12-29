@@ -615,6 +615,10 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # ceiling, is resent with its own method through the run's gate-routed
             # executor; HEAD and DELETE are refused. No raw client.
             "value_probe.py",
+            # reset_flow, reset_shapes: the captured reset requests (POST, PUT, PATCH) are rebuilt with a
+            # run identity's own values and their own method, only under allow_mutating_replay and the
+            # check's mutating ceiling, through the run's gate-routed executor. No raw client.
+            "reset_flow_validator.py", "reset_shapes.py",
             # optimistic_lock: the captured PUT/PATCH is
             # resent with its own method (positive control, stale write, optional
             # no-token write, restore) through the run's gate-routed executor, charged

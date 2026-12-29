@@ -45,6 +45,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A07:Auth-Failures": (
         "auth", "jwt", "oauth", "saml_signature_bypass", "session_fixation", "session_timeout",
         "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
+        "reset_link_poisoning", "reset_token_reuse", "reset_token_not_revoked", "reset_account_swap", "reset_token_unchecked",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
         "web_messaging"),
     "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "api_security"),

@@ -55,7 +55,8 @@ def _registered_names() -> set[str]:
                                                 "public_backends": {"enabled": True},
                                                 "code_eval": {"enabled": True},
                                                 "argument_option": {"enabled": True},
-                                                "page_directives": {"enabled": True}}})
+                                                "page_directives": {"enabled": True},
+                                                "reset_flow": {"enabled": True}}})
         return set(reg.validators)
     finally:
         reset_default_gate()

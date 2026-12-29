@@ -24,11 +24,12 @@ import base64
 import math
 import re
 import string
+import time
 from urllib.parse import urlsplit, parse_qs
 
 import httpx
 
-from harness import global_throttle, guardrails
+from harness import global_throttle, guardrails, mail_sink
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
@@ -126,6 +127,35 @@ def analyze_tokens(tokens: list[str], *, known_values: list[str] | None = None
                    f"(not constant/sequential/timestamped/below-floor) -- not confirmed")
 
 
+class _Mailed:
+    """The tokens this check's own requests are answered with by mail, one a request."""
+
+    def __init__(self, box: mail_sink.MailBox, address: str, known: set[str], ledger: mail_sink.MailLedger):
+        self.box, self.address, self.known, self.ledger = box, address, known, ledger
+        self.asked = 0.0
+
+    async def turn(self) -> bool:
+        """One more mail of the run's share; the moment it is asked for is the moment its answer counts from."""
+        taken = await self.ledger.take(self.box.settings)
+        self.asked = time.time()
+        return taken
+
+    async def token(self) -> str | None:
+        from .reset_shapes import token_of
+
+        def carried(mail: mail_sink.Mail) -> tuple[str, str] | None:
+            token = next((t for link in mail.links if link.kind == "link" and (t := token_of(link.url))), "")
+            return (mail.key, token) if token and mail.key not in self.known else None
+        try:
+            found = await self.box.wait(self.address, self.asked, carried, self.box.settings.wait_seconds)
+        except mail_sink.MailSinkError:
+            return None
+        if found is None:
+            return None
+        self.known.add(found[0])
+        return found[1]
+
+
 class ResetTokenValidator(Validator):
     name = "reset_token"
     unbound_checks = {
@@ -140,7 +170,9 @@ class ResetTokenValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 samples: int = 5):
+                 samples: int = 5, mailbox: mail_sink.MailBox | None = None):
+        # The run's mailbox (mail_sink), where a token that is mailed can be read; None: not asked.
+        self.mailbox = mailbox
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.samples = max(2, int(samples))
@@ -186,6 +218,31 @@ class ResetTokenValidator(Validator):
             known.append(m.group(0).split("@")[0])
         return known
 
+    async def _mailed(self, exchange: HttpExchange) -> _Mailed | None:
+        """The mailbox of the account this request names; None unless it is a run identity's own
+        (role.login) with a declared address, and the run may still ask for these mails."""
+        from harness.run_context import ScopePolicy
+        from .owned_login import owned_logins
+        from .reset_shapes import ask_shape
+        box, form = self.mailbox, ask_shape(exchange)
+        if box is None or box.unavailable() or form is None:
+            return None
+        named = form.account.strip().lower()
+        for login in owned_logins(self.run_context):
+            address = box.settings.address_of(login.label, login.session.principal_id)  # type: ignore[attr-defined]
+            if not address or ScopePolicy.origin_of(login.url) != ScopePolicy.origin_of(exchange.url) \
+                    or named not in (address, str(login.fields.get(login.user_key) or "").strip().lower()):
+                continue
+            ledger = mail_sink.ledger_of(self.run_context)
+            if ledger.why_ended(address) or ledger.left(box.settings) < self.samples:
+                return None
+            try:
+                box.start()
+                return _Mailed(box, address, {m.key for m in await box.mails(address, 0.0)}, ledger)
+            except mail_sink.MailSinkError:
+                return None
+        return None
+
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
@@ -204,11 +261,14 @@ class ResetTokenValidator(Validator):
         # Samples that got no response: a sample never drawn is not
         # evidence the tokens are random. A refusal stops sampling.
         refused, errors, answered, held = "", [], 0, None
+        mailed = await self._mailed(exchange)
         try:
             async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 for i in range(1, self.samples + 1):
                     await global_throttle.acquire(self.run_context)
+                    if mailed is not None and not await mailed.turn():
+                        break
                     try:
                         resp = await client.request(method, exchange.url,
                                                     headers=headers or None, content=content)
@@ -223,7 +283,7 @@ class ResetTokenValidator(Validator):
                         errors.append(f"sample {i}: {e.__class__.__name__}")
                         continue
                     answered += 1
-                    tok = self._extract_token(resp)
+                    tok = self._extract_token(resp) or (await mailed.token() if mailed is not None else None)
                     if tok:
                         tokens.append(tok)
         except SafetyGateBlocked as e:
@@ -239,6 +299,8 @@ class ResetTokenValidator(Validator):
                                  if held else ""), held)
 
         predictable, reason = analyze_tokens(tokens, known_values=self._known_values(exchange))
+        if mailed is not None:      # what is read in a mailbox is not written into a result
+            reason = re.sub(r" \((?:'[^']*'|\[[^\]]*\]\.\.\.)\)", "", reason)
         if predictable:
             # RETIRED (review 2026-09-09): a predictability PATTERN in a small sample
             # is an OBSERVATION, not proof of exploitability -- two numeric samples

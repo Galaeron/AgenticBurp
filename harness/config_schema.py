@@ -348,6 +348,9 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # browser file-input capture attaches a file and triggers the upload.
     "engagement.form_templates.baseline",
     "driver_capture.file_uploads",
+    # The mailbox, and the checks that make the target send mail and change a password.
+    "mail_sink.enabled",
+    "validators.reset_flow.enabled",
     # Proofs by delay ask the target to wait.
     "validators.timing_proof.enabled",
     # Execution proofs make the target call our listener.

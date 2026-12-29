@@ -279,6 +279,9 @@ _LEG_CONFIRMATIONS = {
     # A write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
+    # The password-reset flow (AV-RESET-*): mails to a declared address, new passwords and logins of
+    # run-owned identities; readiness needs mail_sink and mutating_ceiling_by_check.reset_flow.
+    "reset_flow",
     # WSTG-ATHN-12: ACS posts (POST); readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.saml_signature >= 4 (capability_for_check).
     "saml_signature",

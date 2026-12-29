@@ -239,7 +239,7 @@ SPECS: dict[str, _Spec] = {
         "min_attempts": s.min_attempts, "confirm_reset_answer": s.confirm_reset_answer}),
     "reset_token": (".reset_token_validator:ResetTokenValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "samples": s.samples}),
+        "samples": s.samples, "mailbox": f.mailbox}),
     "toctou": (".toctou_validator:ToctouValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
         "burst_size": s.burst_size}),
@@ -281,6 +281,10 @@ SPECS: dict[str, _Spec] = {
     # a login, on hosted databases and file stores the run's texts name. Default off.
     "public_backends": (".public_backend_validator:PublicBackendValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "shared_projects": s.shared_projects or ()}),
+    # The password-reset flow with a mailbox (mail_sink) of the run. Default off.
+    "reset_flow": (".reset_flow_validator:ResetFlowValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0), "mailbox": f.mailbox,
+        "max_wait_seconds": s.max_wait_seconds}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
@@ -339,7 +343,7 @@ _DEFAULT_OFF = frozenset({
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
     "prompt_canary", "public_backends", "browser_messages",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters"})
+    "type_confusion", "repeated_parameters", "reset_flow"})
 
 
 def validator_class(name: str):
@@ -370,6 +374,12 @@ class ValidatorFactory:
             from harness.collaborator import ConfiguredCollaborator
             self._collaborator = ConfiguredCollaborator(self.config or {})
         return self._collaborator
+
+    @property
+    def mailbox(self):
+        """The configured mailbox (mail_sink): settings only, opened by the first check that waits for a mail."""
+        from harness.mail_sink import MailBox
+        return MailBox.from_config(self.config or {})
 
     @property
     def allow_mutating_replay(self) -> bool:

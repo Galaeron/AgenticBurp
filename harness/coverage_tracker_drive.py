@@ -82,7 +82,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "xxe",  # an XML POST whatever the captured method
     # multi-step writes on run-owned accounts (business flows, the
     # settlement race) and a password change plus restore -- target state
-    "business_flow", "password_change_session",
+    "business_flow", "password_change_session", "reset_flow",
     # SAML ACS posts start sessions and may consume one-time assertion ids
     "saml_signature",
     # a process-wide prototype probe and its revert: never overlapped

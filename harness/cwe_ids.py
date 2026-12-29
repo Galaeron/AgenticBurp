@@ -55,6 +55,7 @@ _A08 = "A08:2021-Software and Data Integrity Failures"
 _A10 = "A10:2021-Server-Side Request Forgery (SSRF)"
 
 _SESSION_EXPIRATION = CweRef(613, "Insufficient Session Expiration", _A07)
+_RECOVERY = CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07)
 _XSS = CweRef(79, "Improper Neutralization of Input During Web Page Generation "
                   "('Cross-site Scripting')", _A03)
 
@@ -99,6 +100,11 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "saml_signature_bypass": CweRef(347, "Improper Verification of Cryptographic Signature", _A02),
     # The reset_token leg proves predictability (sequential, timestamp, constant, low entropy).
     "reset_token": CweRef(330, "Use of Insufficiently Random Values", _A02),
+    # The reset_flow leg. A link that a header of the request turns to another host is a flaw of the
+    # recovery mechanism (it gives the token away), not of the header: CWE-640 for all but the last.
+    "reset_link_poisoning": _RECOVERY, "reset_token_reuse": _RECOVERY, "reset_token_not_revoked": _RECOVERY,
+    "reset_token_unchecked": _RECOVERY,
+    "reset_account_swap": CweRef(639, "Authorization Bypass Through User-Controlled Key", _A01),
     "insecure_transport": CweRef(319, "Cleartext Transmission of Sensitive Information", _A02),
     "session_fixation": CweRef(384, "Session Fixation", _A07),
     # Owner answer 5 (2026-12-02): the live session id carried in the URL (WSTG-SESS-04).

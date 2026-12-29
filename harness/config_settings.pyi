@@ -274,6 +274,7 @@ class HarnessConfig(BaseModel):
     effort_budget: EffortBudgetSettings
     server: ServerSettings
     validators: ValidatorsSettings
+    mail_sink: MailSinkSettings
     autonomous_discovery: AutonomousDiscoverySettings
     surface_prioritization: SurfacePrioritizationSettings
     oracle: OracleSettings
@@ -312,6 +313,23 @@ class KevCheckSettings(BaseModel):
 
 class LegSelfTestSettings(BaseModel):
     enabled: bool
+
+
+class MailSinkSettings(BaseModel):
+    enabled: bool
+    source: str
+    addresses: dict[str, Any]
+    listen_host: str
+    listen_port: int
+    folder: str
+    http_url: str
+    max_message_bytes: int
+    max_messages: int
+    max_connections: int
+    connection_seconds: int | float
+    max_mails: int
+    mail_interval_seconds: int | float
+    wait_seconds: int | float
 
 
 class ModelsSettings(BaseModel):
@@ -753,6 +771,12 @@ class ValidatorsRepeatedParametersSettings(BaseModel):
     enabled: bool
 
 
+class ValidatorsResetFlowSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_wait_seconds: int | float
+
+
 class ValidatorsResetTokenSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -808,6 +832,7 @@ class ValidatorsSettings(BaseModel):
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
     public_backends: ValidatorsPublicBackendsSettings
+    reset_flow: ValidatorsResetFlowSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
@@ -937,6 +962,8 @@ def typed_section(name: Literal['server'], values: dict[str, Any] | None = None)
 @overload
 def typed_section(name: Literal['validators'], values: dict[str, Any] | None = None) -> ValidatorsSettings: ...
 @overload
+def typed_section(name: Literal['mail_sink'], values: dict[str, Any] | None = None) -> MailSinkSettings: ...
+@overload
 def typed_section(name: Literal['autonomous_discovery'], values: dict[str, Any] | None = None) -> AutonomousDiscoverySettings: ...
 @overload
 def typed_section(name: Literal['surface_prioritization'], values: dict[str, Any] | None = None) -> SurfacePrioritizationSettings: ...
@@ -1028,6 +1055,8 @@ def section_from(name: Literal['effort_budget'], value: Any) -> EffortBudgetSett
 def section_from(name: Literal['server'], value: Any) -> ServerSettings: ...
 @overload
 def section_from(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
+@overload
+def section_from(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ...
 @overload
 def section_from(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
@@ -1121,6 +1150,8 @@ def section_of(config: Any, name: Literal['server']) -> ServerSettings: ...
 @overload
 def section_of(config: Any, name: Literal['validators']) -> ValidatorsSettings: ...
 @overload
+def section_of(config: Any, name: Literal['mail_sink']) -> MailSinkSettings: ...
+@overload
 def section_of(config: Any, name: Literal['autonomous_discovery']) -> AutonomousDiscoverySettings: ...
 @overload
 def section_of(config: Any, name: Literal['surface_prioritization']) -> SurfacePrioritizationSettings: ...
@@ -1212,6 +1243,8 @@ def section_types_only(name: Literal['effort_budget'], value: Any) -> EffortBudg
 def section_types_only(name: Literal['server'], value: Any) -> ServerSettings: ...
 @overload
 def section_types_only(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
+@overload
+def section_types_only(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ...
 @overload
 def section_types_only(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
@@ -1326,6 +1359,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['identity_dr
 def validator_section(validators: ValidatorsSettings, name: Literal['workflow_misuse']) -> ValidatorsWorkflowMisuseSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['reset_flow']) -> ValidatorsResetFlowSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload

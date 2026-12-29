@@ -164,6 +164,12 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # P13: INJT-11's row is the JNDI leg's; WSTG has no test for a program's options.
     "AV-CODE-EVAL-01": ("code_eval", "code_eval"),
     "AV-ARG-OPTION-01": ("argument_injection", "argument_option"),
+    # The password-reset flow with a mailbox; ATHN-09's row is the token-sampling leg's.
+    "AV-RESET-LINK-01": ("reset_link_poisoning", "reset_flow"),
+    "AV-RESET-REUSE-01": ("reset_token_reuse", "reset_flow"),
+    "AV-RESET-REVOKE-01": ("reset_token_not_revoked", "reset_flow"),
+    "AV-RESET-SWAP-01": ("reset_account_swap", "reset_flow"),
+    "AV-RESET-UNCHECKED-01": ("reset_token_unchecked", "reset_flow"),
     # P15: a JSON value of another type (CWE-1287); WSTG has no sub-test for it.
     "AV-TYPE-01": ("type_confusion", "type_confusion"),
     # authz-reads: identity read from a request header (CWE-290); closest WSTG: ATHN-04.
@@ -430,7 +436,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 98)
+        self.assertEqual(rep["totals"]["requirements"], 103)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

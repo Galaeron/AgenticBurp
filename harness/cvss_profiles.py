@@ -189,6 +189,14 @@ PROFILES: dict[str, Profile] = {
                               ac_basis="class default: the attacker must already hold a "
                                        "refresh token the victim has rotated"),
     "reset_token": _p("H", "H", "N", _LLN),
+    # reset_flow: the proof is a login of the run's own account with the password that was set.
+    "reset_link_poisoning": _p("H", "H", "N", _LLN, ui="R"),
+    "reset_token_reuse": _p("H", "H", "N", _LLN, ac="H",
+                            ac_basis="class default: the attacker must hold a reset token the victim used"),
+    "reset_token_not_revoked": _p("H", "H", "N", _LLN, ac="H",
+                                  ac_basis="class default: the attacker must hold a reset token of the victim"),
+    "reset_account_swap": _p("H", "H", "N", _LLN, pr="L"),
+    "reset_token_unchecked": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",
                          ac_basis="class default: a race leg needs a timing window"),

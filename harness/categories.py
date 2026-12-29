@@ -73,6 +73,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # P13: a value evaluated as code (CWE-95), taken as a program's option (CWE-88) or read as
     # a server-side or edge-side include (CWE-97): code_eval, argument_option, page_directives.
     "code_eval", "argument_injection", "page_directive_injection",
+    # The password-reset flow with a mailbox of the run (CWE-640, and CWE-639 for another
+    # account's password): reset_flow_validator.
+    "reset_link_poisoning", "reset_token_reuse", "reset_token_not_revoked", "reset_account_swap",
+    "reset_token_unchecked",
     # A server that trusts the type of a JSON value (CWE-1287, AV-TYPE-01), and two layers that
     # read different values of a name sent twice (CWE-235, WSTG-INJT-04).
     "type_confusion", "repeated_parameter",
@@ -262,6 +266,20 @@ _SYNONYMS: dict[str, str] = {
     "sessions not invalidated on password change": "session_after_password_change",
     "session not invalidated after password change": "session_after_password_change",
     "token valid after password change": "session_after_password_change",
+    "reset_link_poisoning": "reset_link_poisoning", "reset link poisoning": "reset_link_poisoning",
+    "password reset poisoning": "reset_link_poisoning", "password_reset_poisoning": "reset_link_poisoning",
+    "password reset link poisoning": "reset_link_poisoning",
+    "host header poisoning of password reset": "reset_link_poisoning",
+    "reset_token_reuse": "reset_token_reuse", "reset token reuse": "reset_token_reuse",
+    "password reset token reuse": "reset_token_reuse", "reset token not single use": "reset_token_reuse",
+    "reset_token_not_revoked": "reset_token_not_revoked", "reset token not revoked": "reset_token_not_revoked",
+    "reset token not invalidated": "reset_token_not_revoked",
+    "password reset token not invalidated": "reset_token_not_revoked",
+    "reset_account_swap": "reset_account_swap", "password reset for another account": "reset_account_swap",
+    "password reset account takeover": "reset_account_swap",
+    "reset_token_unchecked": "reset_token_unchecked", "reset token not checked": "reset_token_unchecked",
+    "password reset without token": "reset_token_unchecked",
+    "missing reset token validation": "reset_token_unchecked",
     "saml_signature_bypass": "saml_signature_bypass", "saml signature bypass": "saml_signature_bypass",
     "saml signature not verified": "saml_signature_bypass",
     "saml signature wrapping": "saml_signature_bypass",

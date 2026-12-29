@@ -223,6 +223,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "public_backend_exposure",
         # P13 (code_eval, argument_option, page_directives): standalone classes, no rule yet.
         "code_eval", "argument_injection", "page_directive_injection",
+        # The password-reset flow (reset_flow): standalone classes, no rule yet.
+        "reset_link_poisoning", "reset_token_reuse", "reset_token_not_revoked", "reset_account_swap", "reset_token_unchecked",
         # One-time credential reuse (one_time_credential): standalone classes, no rule yet.
         "otp_reuse", "refresh_token_reuse",
         # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.

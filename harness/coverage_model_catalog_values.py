@@ -5,6 +5,7 @@ harness.coverage_model, the facade: coverage_model_catalog puts them in CHECK_CA
 from __future__ import annotations
 
 from harness.coverage_model_cells import Phase
+from harness.coverage_model_catalog_mail import RESET_ROWS
 from harness.coverage_model_checks import Check, ExternalRef, _accepts_input
 
 VALUE_ROWS: tuple[Check, ...] = (
@@ -42,4 +43,5 @@ VALUE_ROWS: tuple[Check, ...] = (
               ExternalRef("CWE", "CWE-97", "https://cwe.mitre.org/data/definitions/97.html",
                           "Improper Neutralization of Server-Side Includes (SSI) Within a Web Page"),
           )),
+    *RESET_ROWS,        # the password-reset flow, with a mailbox
 )
