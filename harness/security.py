@@ -679,7 +679,8 @@ def safe_error_summary(error):
 class PrivacyLogFilter(logging.Filter):
     """Sanitize formatted diagnostics before handlers can persist them."""
     def filter(self, record):
-        record.msg = sanitize_text(record.getMessage())
+        from harness import private_sends   # that module knows what its own sends hide
+        record.msg = private_sends.shown_text(sanitize_text(record.getMessage()))
         record.args = ()
         return True
 

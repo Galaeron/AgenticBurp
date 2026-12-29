@@ -76,6 +76,11 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A server that trusts the type of a JSON value (CWE-1287, AV-TYPE-01), and two layers that
     # read different values of a name sent twice (CWE-235, WSTG-INJT-04).
     "type_confusion", "repeated_parameter",
+    # P19: an OAuth flow finished in a way the right client never would (oauth_flow_validator): the code
+    # sent elsewhere (CWE-601), taken without its verifier (CWE-1390), twice (CWE-294), by another client
+    # (CWE-863), linked to another account (CWE-352), or worth more scope than agreed (CWE-863).
+    "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
+    "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -329,6 +334,12 @@ _SYNONYMS: dict[str, str] = {
     "public_backend_exposure": "public_backend_exposure",
     "public backend exposure": "public_backend_exposure",
     "type_confusion": "type_confusion", "type confusion": "type_confusion",
+    "oauth_redirect_address": "oauth_redirect_address", "oauth redirect address": "oauth_redirect_address",
+    "oauth_pkce_bypass": "oauth_pkce_bypass", "oauth pkce bypass": "oauth_pkce_bypass",
+    "oauth_code_replay": "oauth_code_replay", "oauth code replay": "oauth_code_replay",
+    "oauth_code_binding": "oauth_code_binding", "oauth code binding": "oauth_code_binding",
+    "oauth_account_link": "oauth_account_link", "oauth account link": "oauth_account_link",
+    "oauth_scope_upgrade": "oauth_scope_upgrade", "oauth scope upgrade": "oauth_scope_upgrade",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",

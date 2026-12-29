@@ -272,6 +272,16 @@ def _public_backend_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs once per engagement on the page's hosted back ends, not per endpoint"
 
 
+def _is_oauth_flow(endpoint: dict) -> tuple[bool, str]:
+    """oauth_flow: a request that shows a flow (oauth_known.oauth_shape reads the capture itself)."""
+    keys, path = _query_and_body_keys(endpoint), (endpoint.get("path") or "").lower()
+    if {"client_id", "response_type"} <= keys or {"grant_type", "code"} <= keys:
+        return True, "an authorization request or a token request"
+    if "/.well-known/openid-configuration" in path or "/.well-known/oauth-authorization-server" in path:
+        return True, "a discovery document"
+    return False, "no authorization request, token request or discovery document"
+
+
 def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
     """A POST create whose captured body names a unique-looking
     field (email, username, login, handle); the leg re-checks the capture itself."""

@@ -96,6 +96,7 @@ NOT_MEASURED = {
     "probe_leg": "the shared base of two checks; it judges nothing itself",
     "type_confusion_validator": _FIRST_HIT,
     "repeated_parameters_validator": _FIRST_HIT,
+    "oauth_flow_validator": "a flow is finished or it is not; there is no set to count",
     "public_backend_cross": "cross_identity counts for it",
     "public_backend_validator": "one row a table is asked for, so there is no set to count",
     "value_probe": "code_eval, argument_option and page_directives count for it",

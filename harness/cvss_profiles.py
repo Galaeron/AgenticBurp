@@ -82,6 +82,8 @@ def _p(c, i, a, base, **kw) -> Profile:
     return Profile(c, i, a, tuple(base), **kw)
 
 
+_OAUTH_AC = "class default: the attacker must get hold of a victim's unused authorization code"
+_OAUTH_PR = f"{CLASS_DEFAULT}: the attacker needs no account of the application"
 _HHH = ("H", "H", "H")
 _LLN = ("L", "L", "N")
 _LNN = ("L", "N", "N")
@@ -188,6 +190,14 @@ PROFILES: dict[str, Profile] = {
     "refresh_token_reuse": _p("L", "L", "N", _LLN, ac="H",
                               ac_basis="class default: the attacker must already hold a "
                                        "refresh token the victim has rotated"),
+    # oauth_flow: proven on the run's own account. A code sent elsewhere or linked needs the victim to
+    # open a link (UI:R); the token address's flaws need a code the attacker got hold of (AC:H).
+    "oauth_redirect_address": _p("H", "H", "N", _LNN, ui="R", pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "oauth_pkce_bypass": _p("H", "H", "N", _LLN, ac="H", ac_basis=_OAUTH_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "oauth_code_replay": _p("H", "H", "N", _LLN, ac="H", ac_basis=_OAUTH_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "oauth_code_binding": _p("H", "H", "N", _LLN, ac="H", ac_basis=_OAUTH_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "oauth_account_link": _p("H", "H", "N", _LLN, ui="R", pr="L"),
+    "oauth_scope_upgrade": _p("H", "L", "N", _LNN, pr="L"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

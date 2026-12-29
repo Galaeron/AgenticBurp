@@ -137,6 +137,14 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
+    # oauth_flow_validator. CWE-1390: the code verifier shows that whoever redeems the code began the
+    # flow; a server that does without it authenticates weakly, no permission is missing.
+    "oauth_redirect_address": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),
+    "oauth_pkce_bypass": CweRef(1390, "Weak Authentication", _A07),
+    "oauth_code_replay": CweRef(294, "Authentication Bypass by Capture-replay", _A07),
+    "oauth_code_binding": CweRef(863, "Incorrect Authorization", _A01),
+    "oauth_account_link": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    "oauth_scope_upgrade": CweRef(863, "Incorrect Authorization", _A01),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),

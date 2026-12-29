@@ -97,6 +97,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "browser_xss", "dom_xss", "browser_messages",
     # multi-step protocol flows, not established safe to overlap
     "oauth", "websocket",
+    # finished flows: one browser and one login an account, one request at a time
+    "oauth_flow",
 })
 # Read-only legs whose oracle is a response diff, a reflected header or an
 # out-of-band callback on a unique token: safe to overlap on a GET/HEAD/OPTIONS cell.

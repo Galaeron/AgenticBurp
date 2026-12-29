@@ -231,6 +231,9 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "web_messaging", "client_request_path",
         # Odd types and repeated names: standalone flaws of one read, no chain rule yet.
         "type_confusion", "repeated_parameter",
+        # Finished OAuth flows: standalone classes, no chain rule yet.
+        "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
+        "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",
         # An introspection finding has a rule through its graphql_introspection tag only.
         "graphql",
     })

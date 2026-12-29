@@ -166,6 +166,13 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-ARG-OPTION-01": ("argument_injection", "argument_option"),
     # P15: a JSON value of another type (CWE-1287); WSTG has no sub-test for it.
     "AV-TYPE-01": ("type_confusion", "type_confusion"),
+    # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
+    "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
+    "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
+    "AV-OAUTH-REPLAY-01": ("oauth_code_replay", "oauth_flow"),
+    "AV-OAUTH-BINDING-01": ("oauth_code_binding", "oauth_flow"),
+    "AV-OAUTH-LINK-01": ("oauth_account_link", "oauth_flow"),
+    "AV-OAUTH-SCOPE-01": ("oauth_scope_upgrade", "oauth_flow"),
     # authz-reads: identity read from a request header (CWE-290); closest WSTG: ATHN-04.
     "AV-ATHN-HDR-01": ("header_identity_trust", "authz_reads"),
     # owner answer 16 (2026-12-02): the leg's owner-filter and expansion checks; the
@@ -430,7 +437,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 98)
+        self.assertEqual(rep["totals"]["requirements"], 104)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)
