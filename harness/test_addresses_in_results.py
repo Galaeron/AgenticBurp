@@ -209,7 +209,7 @@ class AddressRedactionTests(unittest.TestCase):
                          f"https://a.test/login;jsessionid={HIDDEN}/x")
 
 
-class StillFoundTests(_CallerCase):
+class StillFoundTests(_CallerCase, unittest.TestCase):
     """An ordinary value under such a name reaches the model, the check and a retest."""
 
     def test_an_object_id_and_a_file_path(self):
