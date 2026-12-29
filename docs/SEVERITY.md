@@ -146,6 +146,12 @@ The profile defaults, and the score of the "if confirmed" vector:
 | metrics_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | missing_headers | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |
+| oauth_account_link | L | L | R | U | H/H/N | L/L/N | 7.3 high |
+| oauth_code_binding | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| oauth_code_replay | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| oauth_pkce_bypass | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| oauth_redirect_address | L | N | R | U | H/H/N | L/N/N | 8.1 high |
+| oauth_scope_upgrade | L | L | N | U | H/L/N | L/N/N | 7.1 high |
 | open_redirect | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |

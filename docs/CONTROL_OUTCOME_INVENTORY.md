@@ -94,6 +94,8 @@ or no-leg classes) or return a passive "held" audit:
   version-conflict error behind a passed positive control and the read still shows the
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
+- `oauth_flow` (never `control_held`: a negative covers the ways that were tried; `partial_coverage` when one was not,
+  `not_run` when none was)
 - `type_confusion`, `repeated_parameters` (never `control_held`: a negative covers the types or
   pairs that were sent; `partial_coverage` when an input was left out, `not_run` when none was decided)
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page

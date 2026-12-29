@@ -1691,6 +1691,30 @@ validators:
   # at least). The same limits. Off by default.
   repeated_parameters:
     enabled: false
+  # OAuth and OpenID Connect. The first three lines are the old check (one captured request, one changed
+  # redirect_uri). complete_flows finishes the flows of the clients the captures show, with accounts the run
+  # owns (a declared login or a stored session at the authorization server), and tries what the right client
+  # never would: a changed redirect address (CWE-601), a code without its verifier (CWE-1390), a code twice
+  # (CWE-294), by another client or for another address (CWE-863), one account's code in another's session
+  # (CWE-352), more scope in the token request (CWE-863). A redirect address of ours is read, never visited;
+  # codes and tokens are in no result, log or evidence. Off by default. Every code is a write: also needs
+  # active_enabled, allow_mutating_replay and mutating_ceiling_by_check: {oauth_flow: 20} (16 at least).
+  # A client is examined once a run with at most max_flows codes (8 at most); a proof takes proof_repeats
+  # (3 or 4) attacks and as many controls more, each with a new code. See docs/WRITE_CHECKS.md.
+  oauth:
+    enabled: true
+    timeout: 10.0
+    max_redirects: 0
+    complete_flows: false
+    max_clients: 2                 # in one run; 2 is also the most
+    max_flows: 4                   # codes to examine one client, before the proofs
+    max_steps: 12                  # requests from the authorization request to the code
+    max_requests: 150              # in the examination, and again in each proof
+    # Writes: at most 20 in the examination and in each proof (the gate's own limit), and max_writes for one
+    # client in one run over all of them, so 120 with 2 clients. When it is used up, the open proofs end as
+    # leads. On top come only the revocations of the tokens the check was issued: 2 a token at most.
+    max_writes: 60
+    proof_repeats: 3
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

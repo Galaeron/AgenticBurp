@@ -54,6 +54,17 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   styles let through where scripts are not. Page loads only; nothing is submitted. A proof takes 16 loads, so the default of 20 covers
   about one finding in a run (`max_pages`, at most 100). New classes `client_template_injection`, `client_prototype_pollution`,
   `dom_clobbering`, `html_injection`.
+- `validators.browser_isolation` (off): opens captured addresses from a page of another website, with the login as a browser would
+  really send it. Confirmed: a page that takes a click in a frame there and would write (`framed_action`), data a script tag can read
+  (`script_inclusion`), and a sign that tells whether the visitor is signed in or owns an object (`cross_site_leak`, informational
+  where it only tells who is signed in). The click is held in the browser. Needs a login in a cookie whose Set-Cookie line was seen.
+- `validators.oauth.complete_flows` (off): finishes the OAuth and OpenID Connect flows the captures show, with accounts the run owns, and
+  confirms a server that sends a code to a changed redirect address, takes a code without its verifier, twice, from another client or
+  for another address, or widens the scope, and a client whose callback links a login to somebody else's account. Needs
+  `allow_mutating_replay` and `mutating_ceiling_by_check.oauth_flow: 20`; one client costs at most `validators.oauth.max_writes` (60)
+  writes in a run, plus the revocation of the tokens the check was given.
+- The OAuth redirect probe's evidence names the address and which values it carried, no longer the values. Log records of the HTTP and
+  WebSocket clients are cleaned for every logger and handler. If debug logs of an earlier version were kept, treat them as secret.
 
 ### Excluded paths and the time window hold for every sender
 

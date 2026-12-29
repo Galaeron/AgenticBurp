@@ -139,6 +139,10 @@ SPECS: dict[str, _Spec] = {
                                           "deception_proof": f.section("web_cache_deception").enabled is True}),
     "oauth": (".oauth_validator:OAuthValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "max_redirects": _redirects(0)(s)}),
+    # Finished flows with accounts the run owns; switched on by validators.oauth.complete_flows. Default off.
+    "oauth_flow": (".oauth_flow_validator:OAuthFlowValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts,
+        "settings": importlib.import_module("harness.validators.oauth_finish").Settings.of(f.section("oauth"))}),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
@@ -350,7 +354,7 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation"})
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow"})
 
 
 def validator_class(name: str):
@@ -396,6 +400,8 @@ class ValidatorFactory:
         return setting(self.section(name), key, default)
 
     def enabled(self, name: str) -> bool:
+        if name == "oauth_flow":        # a part of the oauth section, not one of its own
+            return self.section("oauth").complete_flows is True and self.section(name).enabled is not False
         flag = self.section(name).enabled
         return name not in _DEFAULT_OFF if flag is None else flag
 

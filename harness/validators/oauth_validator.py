@@ -25,6 +25,7 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 import httpx
 
+from harness import private_sends
 from . import effects as fx
 from .base import Validator, ValidationResult
 from .readiness import Refusal
@@ -166,7 +167,7 @@ def judge_redirect_probe(tampered: str, status: int, location: str | None) -> OA
             "appended) instead of rejecting it -- validation is not exact-match, which means "
             "an attacker-controlled path under the same origin (or a broader bypass, depending "
             "on how loose the matching is) could receive the authorization code",
-            f"Sent redirect_uri={tampered}, got {status} Location: {location}",
+            f"Sent redirect_uri={tampered}, got {status} Location: {private_sends.Keeper().url(location)}",
             vulnerable=True,
         )
     return OAuthTestResult(
@@ -399,9 +400,11 @@ class OAuthValidator(Validator):
             # Only through the run (Validator's no-run guard).
             from types import SimpleNamespace
             from harness.run_context import TypedRequest
-            outcome = await self.run_context.executor().execute(
-                TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
-                capability=self.get_name(), max_redirects=self.max_redirects)
+            # The answer may be a code or a token: no record of this send keeps its value.
+            with private_sends.hiding(private_sends.AddressKeeper()):
+                outcome = await self.run_context.executor().execute(
+                    TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
+                    capability=self.get_name(), max_redirects=self.max_redirects)
             if not outcome.ok:
                 raise httpx.TransportError(outcome.error or outcome.outcome)
             response = SimpleNamespace(status_code=outcome.status,

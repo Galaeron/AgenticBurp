@@ -217,6 +217,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # public_backend_validator: a hosted database or file store read as a visitor
     "public_backend_exposure", "public backend exposure",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
+    "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
+    "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
+    "oauth_account_link", "oauth account link", "oauth_scope_upgrade", "oauth scope upgrade",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -336,6 +339,9 @@ PROVISIONAL_MARKERS = frozenset({
     "code_eval", "code evaluation", "eval injection", "argument_injection", "argument injection",
     "page_directive_injection", "page directive injection", "ssi injection", "esi injection",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
+    "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
+    "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
+    "oauth_account_link", "oauth account link", "oauth_scope_upgrade", "oauth scope upgrade",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",

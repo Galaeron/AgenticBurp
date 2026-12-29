@@ -47,6 +47,7 @@ def _registered_names() -> set[str]:
                                                 "one_time_credential": {"enabled": True},
                                                 "optimistic_lock": {"enabled": True},
                                                 "browser_messages": {"enabled": True},
+                                                "oauth": {"complete_flows": True},
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
                                                 "type_confusion": {"enabled": True},

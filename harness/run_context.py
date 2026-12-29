@@ -42,7 +42,7 @@ import httpcore
 import httpx
 
 from harness import evidence
-from harness import global_throttle
+from harness import global_throttle, private_sends
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness import form_prerequisites
@@ -296,6 +296,8 @@ class TargetTransport:
                   resp_body: str | None = None, capability: str = "",
                   elapsed_ms: float | None = None,
                   size_bytes: int | None = None) -> "evidence.ExchangeArtifact":
+        url, req_body = private_sends.shown_url(url), private_sends.shown_body(req_body)
+        req_headers, resp_headers = private_sends.shown_headers(req_headers), private_sends.shown_headers(resp_headers)
         artifact = evidence.ExchangeArtifact.make(
             request_ref=url, response_ref="" if status is None else f"HTTP {status}",
             actual_destination=ScopePolicy.origin_of(url), transport_outcome=outcome,

@@ -514,6 +514,32 @@ page of the account (or capture one), so that a guest's session is not taken for
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
 `type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
 
+### Finished OAuth and OpenID Connect flows (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {oauth_flow: 20}
+  oauth: {complete_flows: true}
+```
+
+The old `oauth` check reads one captured request. This one finishes the flow with an account of the run and reports a server that
+sends a code to a changed redirect address, takes a code without its verifier, twice, from another client or for another address,
+or widens the scope in the token request; and a client whose callback links one account's login to another account.
+
+What it needs in the captures:
+
+- the client's authorization request, or its token request together with the server's discovery document;
+- the client's token request, for a client with a secret: the run knows no other way to redeem its codes;
+- a GET of the API that carried a token and answered 200. A token counts only when it opens such a read, and a visitor and a made-up
+  token do not. For the scope, also a GET the account is refused;
+- for a client that sends no `state`, `nonce` or challenge: a second identity's account page, and the request that takes a linked login off.
+
+Declare the login at the authorization server as the identity's `login`, with the full address in `path` when it is another host. The
+server's host must be in `server.allowed_hosts`; one that is not gets nothing, and the result says so. A flow whose pages only work
+with script, or that asks for a captcha or a second factor, is reported as not tested. See `docs/WRITE_CHECKS.md`.
+
 ### Inputs a page accepts but never shows (off by default)
 
 ```yaml

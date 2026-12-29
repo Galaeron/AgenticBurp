@@ -708,6 +708,19 @@ class ValidatorsJwtForgeSettings(BaseModel):
     key_sources: bool
 
 
+class ValidatorsOauthSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_redirects: int
+    complete_flows: bool
+    max_clients: int
+    max_flows: int
+    max_steps: int
+    max_requests: int
+    max_writes: int
+    proof_repeats: int
+
+
 class ValidatorsOneTimeCredentialSettings(BaseModel):
     enabled: bool
     burst_size: int
@@ -830,6 +843,7 @@ class ValidatorsSettings(BaseModel):
     browser_isolation: ValidatorsBrowserIsolationSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
+    oauth: ValidatorsOauthSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1358,6 +1372,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['browser_iso
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

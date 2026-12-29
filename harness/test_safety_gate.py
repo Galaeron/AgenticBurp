@@ -674,6 +674,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # type_confusion_validator.py: the reference is a `== "POST"` guard for the declared
             # login of an owned identity, which is sent through probe_leg's sender.
             "type_confusion_validator.py",
+            # oauth_known.py: a `== "POST"` guard that tells a captured token request; it sends nothing.
+            "oauth_known.py",
         }
 
         violations = []

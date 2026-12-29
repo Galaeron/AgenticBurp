@@ -324,6 +324,9 @@ _LEG_CONFIRMATIONS = {
     # AV-TYPE-01, WSTG-INJT-04: reads; a POST search and an owned login need allow_mutating_replay
     # and an entry in mutating_ceiling_by_check.
     "type_confusion", "repeated_parameters",
+    # AV-OAUTH-*: finished OAuth flows; readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.oauth_flow >= 16.
+    "oauth_flow",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
