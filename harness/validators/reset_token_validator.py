@@ -273,7 +273,11 @@ class ResetTokenValidator(Validator):
                               + (f"; mail_sink.max_mails left {len(tokens)} sample(s)" if room is not None and room.left < 1 else "")
                               + (f"; samples after a guardrail refusal ({held.code}) were not drawn"
                                  if held else ""), held)
+        return self._judged(exchange, tokens, answered, refused, errors, held)
 
+    def _judged(self, exchange: HttpExchange, tokens: list[str], answered: int, refused: str, errors: list[str],
+                held) -> ValidationResult:
+        """The verdict on two tokens or more."""
         predictable, reason = analyze_tokens(tokens, known_values=self._known_values(exchange))
         if predictable:
             # RETIRED (review 2026-09-09): a predictability PATTERN in a small sample

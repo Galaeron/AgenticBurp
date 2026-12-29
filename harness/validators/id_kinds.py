@@ -61,8 +61,10 @@ def kind_of(ids: Iterable[str]) -> str:
     ulids = [_ulid(i) for i in row]
     if all(u is not None and _real((u >> 80) / 1000) for u in ulids):
         return ULID
-    if not all(re.fullmatch(r"[1-9]\d{0,19}", i) for i in row):
-        return ""
+    return _number_kind(row) if all(re.fullmatch(r"[1-9]\d{0,19}", i) for i in row) else ""
+
+
+def _number_kind(row: list[str]) -> str:
     numbers = [int(i) for i in row]
     if min(numbers) >= 10 ** 14:
         for epoch in _EPOCHS_MS:

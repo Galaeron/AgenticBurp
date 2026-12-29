@@ -520,7 +520,7 @@ page of the account (or capture one), so that a guest's session is not taken for
 mail_sink:
   enabled: true
   listen: "127.0.0.1:2525"        # or folder: "C:/mails", or catcher: "http://127.0.0.1:8025" (Mailpit); exactly one
-  addresses: {alice: "alice@test.example", bob: "bob@test.example"}      # run identity -> address
+  addresses: {alice: "alice@shop.test", bob: "bob@shop.test"}      # run identity -> address
 validators:
   active_enabled: true
   allow_mutating_replay: true
