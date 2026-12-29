@@ -18,7 +18,7 @@ Answer = tuple[int, dict[str, str], str]
 class PasswordApp:
     """`admin` has the password `password`. Words: lock_3, lock_5, address_3, soft_2, captcha_2, second_factor,
     any_password, guest, counts, by_chance, turns_2, turns_3, request_2, request_3, page_by_chance,
-    no_logout, other_words_1 (another wrong answer after one), forgets (the page names the account three times only)."""
+    no_logout, other_words_1 (another wrong answer after one), forgets (the page names the account three times only), names_all."""
 
     def __init__(self, *words: str, password: str = "admin", seed: int = 7, own: tuple[str, str] = OWN,
                  name: str = "admin") -> None:
@@ -46,6 +46,8 @@ class PasswordApp:
         if path == "/profile":
             if "page_by_chance" in self.words and self.rng.random() < 0.5:
                 user = "admin"
+            if "names_all" in self.words:
+                return 200, {}, "<h1>Members</h1>" + ", ".join(self.passwords)
             self.shown += bool(user) and user != self.own
             if not user or "forgets" in self.words and user != self.own and self.shown > 3:
                 return 302, {"Location": "/login"}, ""

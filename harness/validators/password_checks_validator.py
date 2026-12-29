@@ -39,7 +39,8 @@ from harness import engagement_terms, password_tries, private_sends
 from harness.access_shown import refusal
 from harness.mail_sink import mailroom
 from harness.models import Finding, HttpExchange
-from harness.password_tries import MOST_TRIES, CountLost, account_name
+from harness.listed_accounts import account_name, address
+from harness.password_tries import MOST_TRIES, CountLost
 from harness.path_keys import is_self_read
 from harness.run_context_scope import ScopePolicy
 from harness.security import is_identity_credential_header
@@ -314,10 +315,10 @@ class _AccountTries:
             known = await asyncio.to_thread(password_tries.known, self.login.url, account.names)
             left = min(self.limits.max_tries_per_account, MOST_TRIES) - known.used
             if known.ended:
-                raise _Undecided(f"ended earlier in this engagement: {known.ended}")
+                raise _Undecided(f"ended earlier, for good: {known.ended}")
             if min(left, self.limits.max_tries_per_login - known.page_used) < FEWEST_TRIES:
-                account.reason = (f"{known.used} tries of this account and {known.page_used} of this login are used in this "
-                                  f"engagement; a proof needs {FEWEST_TRIES} more")
+                account.reason = (f"{known.used} tries of this account and {known.page_used} of this login are used, a count of this "
+                                  f"installation, for good; a proof needs {FEWEST_TRIES} more")
                 return
             if not tried:
                 account.reason = "no default, file entry or name to try"
@@ -494,9 +495,7 @@ def listed_accounts(run: Any, url: str) -> list[tuple[str, ...]]:
     """The accounts the engagement terms list for the login at this address."""
     terms = getattr(run.target_policy, "terms", None) or engagement_terms.current()
 
-    def place(address: str) -> tuple[str, str]:
-        return ScopePolicy.origin_of(address), urlsplit(address).path.rstrip("/") or "/"
-    return [names for login, names in terms.password_accounts if place(login) == place(url)]
+    return [names for login, names in terms.password_accounts if address(login) == address(url)]
 
 
 def _captured_login(exchange: HttpExchange) -> OwnedLogin | str:

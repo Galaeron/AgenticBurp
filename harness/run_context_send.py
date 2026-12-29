@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
                      private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
@@ -312,6 +312,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         ctx.withheld_refusals.append(filled.reason)
         return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
     url, headers, body = filled.url, filled.headers, filled.body
+    if listed := listed_accounts.refusal(ctx, capability, url, body):
+        return call.refuse(transport, "blocked", url, "listed_account", listed, guardrail=_guardrails.make("policy_other", reason=listed))
     # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.

@@ -777,6 +777,9 @@ WSTG-ATHN-02; CWE-1392 for a vendor's default, CWE-521 for another named passwor
 - **How often.** At most 5 tries for an account, for good, counted before each send in `harness/password_tries.db`. The rows are
   keyed hashes; the key is `harness/.password_tries_key`. No setting, restart, new list, host wipe or other engagement store gives
   more. If one of the two files is lost, nothing is tried. `max_tries_per_login` holds all accounts of a login page together.
+- **Nobody else.** A request to the address of a listed login that names a listed account goes out for this check only: every
+  transport of the run refuses it for all others (`harness/listed_accounts.py`), and they report "not tested". The declared login of a
+  run identity, with its own password, still goes out.
 - **What.** The documented default of a product the captures show, the operator's `password_file` (one password a line, or
   `account<TAB>password`), then the company's or product's name with the year or 123. At most two candidates for an account.
 - **When it stops.** At the first answer that speaks of a lockout or a limit, 423, 429, `Retry-After`, a captcha, a second factor,

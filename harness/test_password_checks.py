@@ -133,6 +133,10 @@ class ProofTests(Base):
         result = served(app, prepare=lambda run: run.experiment_context.update(captured=held(app)[::2]))
         self.assertStopped(app, result, 0, "no page of the run shows")
 
+    def test_a_page_that_names_everybody_to_everybody_gives_no_tries(self):
+        app = PasswordApp("names_all")
+        self.assertStopped(app, served(app), 0, "no page of the run shows")
+
     def test_a_page_that_names_the_account_only_at_first_proves_nothing(self):
         app = PasswordApp("forgets")
         self.assertStopped(app, served(app), 5, "every time")
@@ -171,7 +175,7 @@ class StopTests(Base):
                 app = PasswordApp(word, password="admin" if word == "second_factor" else "Not-Known-1")
                 result = served(app, settings={"company": "Acme"})
                 self.assertStopped(app, result, tries, why)
-                self.assertStopped(app, served(app), tries, "ended earlier in this engagement")
+                self.assertStopped(app, served(app), tries, "ended earlier, for good")
 
     def test_a_lockout_after_three_or_five_is_met_or_not_reached(self):
         app = PasswordApp("lock_3", password="Not-Known-1")
@@ -387,7 +391,7 @@ class ListTests(Base):
         root = Path(checks.__file__).parents[1]
         readers = {p.name for p in root.rglob("*.py") if not p.name.startswith("test_") and "testing_fixtures" not in p.parts
                    and any(w in p.read_text(encoding="utf-8") for w in ("password_accounts", "password_file"))}
-        self.assertEqual(readers, {"engagement_terms.py", "config_model.py", "password_checks_validator.py",
+        self.assertEqual(readers, {"engagement_terms.py", "config_model.py", "listed_accounts.py", "password_checks_validator.py",
                                    "coverage_model_catalog_identity.py", "coverage_tracker_tables.py"})
 
 

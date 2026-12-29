@@ -18,7 +18,6 @@ import os
 import secrets
 import sqlite3
 import time
-import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,6 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from harness import store
+from harness.listed_accounts import account_name
 
 MOST_TRIES = 5
 # Accounts with a sign of a lockout that end the check for their login page.
@@ -47,11 +47,6 @@ class PasswordTries:
     used: int
     page_used: int
     ended: str = ""         # why nothing more is sent for this account or this login
-
-
-def account_name(name: str) -> str:
-    """One form for the spellings most logins take as the same account."""
-    return unicodedata.normalize("NFKC", name).strip().casefold()
 
 
 def _files() -> tuple[Path, Path]:
@@ -165,9 +160,9 @@ def reserve(login: str, names: Sequence[str], *, account_limit: int = MOST_TRIES
         if now.ended:
             return now.ended
         if now.used >= limit:
-            return f"its {limit} tries in this engagement are used up"
+            return f"its {limit} tries of this installation, for good, are used up"
         if now.page_used >= page_limit:
-            return f"the {page_limit} tries for this login in this engagement are used up"
+            return f"the {page_limit} tries for this login of this installation, for good, are used up"
         count.add()
         return ""
 

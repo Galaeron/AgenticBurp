@@ -151,14 +151,13 @@ def login_refresher(run_context, login: dict, base_url: str):
     validators.allow_mutating_replay, like any POST) and the budget apply.
     Returns `async () -> dict | None`: the new credential headers, or None.
     Credentials stay in memory; nothing here logs or stores them."""
+    from harness.listed_accounts import login_body
     from harness.run_context_requests import TypedRequest
     from urllib.parse import urljoin
 
     method = str(login.get("method") or "POST").upper()
     url = urljoin(base_url, str(login.get("path") or "/"))
-    body = login.get("body")
-    if body is not None and not isinstance(body, str):
-        body = json.dumps(body)
+    body = login_body(login.get("body"), str(login.get("content_type") or ""))
     headers = {"Content-Type": str(login.get("content_type") or "application/json")} if body else {}
     pointer = str(login.get("token_pointer") or "")
     header_name = str(login.get("header") or "Authorization")

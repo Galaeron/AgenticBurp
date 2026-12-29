@@ -79,7 +79,7 @@ IDENTITY_ROWS: tuple[Check, ...] = (
          "origin, RP ID, user verification, another account's credential id.",
          287, "Improper Authentication"),
     Check("WSTG-ATHN-02", "Default and guessable passwords", Phase.ENDPOINT, "default_credentials", _is_login_path, "password_checks",
-          "For accounts in engagement_terms.password_accounts only, five tries each in the whole engagement: a random password, "
+          "For accounts in engagement_terms.password_accounts only, five tries each for good: a random password, "
           "the recognised product's default or an entry of the operator's file, a second random one, and what worked once more.",
           "Authentication vulnerabilities",
           external_refs=(ExternalRef("CWE", "CWE-1392", "https://cwe.mitre.org/data/definitions/1392.html", "Use of Default Credentials"),
