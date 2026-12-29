@@ -562,6 +562,9 @@ class NosqlValidator(Validator):
                 left, used, ceiling = ctx.gate.mutating_headroom(finding_id, self.name)
             except Exception:  # boundary: fails closed: unknown headroom sends nothing
                 left, used, ceiling = 0, 0, 0
+            if limit := guardrails.finding_limit(ctx.gate, finding_id, self.name, _SENDS_PER_VERDICT):
+                return self._result("skipped", f"the operator differential sends this {method} {_SENDS_PER_VERDICT} times "
+                                               f"per parameter, and {limit.reason}" + note, guardrail=limit)
             if left < _SENDS_PER_VERDICT:
                 entry = self.name in (getattr(ctx.gate.config, "mutating_ceiling_by_check", None) or {})
                 return self._result(

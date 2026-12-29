@@ -241,6 +241,8 @@ class TimingProof:
             return "a POST needs validators.allow_mutating_replay"
         left, need = self._writes_left(), timing_proof.least_requests()
         if left < need:
+            if limit := self.run.gate.finding_limit(self.finding.finding_id, self.leg, need):
+                return f"one input needs at least {need} requests, and {limit}"
             return (f"one input needs at least {need} requests and the write ceiling leaves {left} "
                     f"(validators.mutating_ceiling_by_check.{self.leg})")
         return ""

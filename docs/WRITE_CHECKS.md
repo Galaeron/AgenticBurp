@@ -111,8 +111,8 @@ Both are off. They replay the captured request, whatever its method, with a payl
 only effect is that the target loads or looks up one address of our own listener; the inert twin has none.
 A GET needs `allow_mutating_replay` too. A write also needs `mutating_ceiling_by_check.execution_proof`: 9 for one
 template payload that is confirmed at `repeats: 3` (8, and the captured request once more, so that the last value the target got is its
-own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
-same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
+own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count
+towards the 20 a finding gets from all checks together, so a write may leave too few for an object. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
 
 # What a check needs in the write ceiling
@@ -122,8 +122,13 @@ A request that is not a GET, HEAD or OPTIONS counts against the ceiling of its f
 `max_mutating_requests_per_finding`, 1 as shipped; the gate allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
 sends nothing. Where it has more inputs than the ceiling pays for, it tests the first ones and names the rest.
 A burst counts as the number of its copies. "As shipped" is the ceiling without an entry of your own: the most the check
-sends with the settings of `config.yaml`. Your own entry always wins, also a lower one. The count is kept for the
-finding: a second dispatch, or another check on the same finding, finds what the first one left.
+sends with the settings of `config.yaml`. Your own entry always wins, also a lower one. If you raised a check's own number
+above the shipped one (`burst_size`, `min_attempts`, `max_submissions`, `samples`, `email_race_rounds`), it needs an entry
+of your own; the result names the number.
+
+Each check has its own ceiling for a finding, and a second dispatch of the check gets no new one. All checks together send
+at most 20 writes for a finding. No setting raises that: a check that no longer fits says that it was not tested, and why.
+The check named like the class of the finding is started first.
 A request that undoes an earlier one counts too, but is not held back: at the ceiling it still goes out, at most once
 for each write the finding made.
 

@@ -300,9 +300,10 @@ class PathTraversalValidator(Validator):
         allowance = self._write_allowance(finding, method)
         limited = allowance is not None and allowance < planned
         # The per-finding write ceiling that holds every probe past the allowance.
-        ceiling = guardrails.make("ceiling_reached", check=self.name, required=planned,
+        ceiling = (guardrails.finding_limit(self.run_context.gate, finding.finding_id, self.name, planned)
+                   or guardrails.make("ceiling_reached", check=self.name, required=planned,
                                   reason=f"the write ceiling left room for {allowance} of "
-                                         f"{planned} probe(s)") if limited else None
+                                         f"{planned} probe(s)")) if limited else None
         if limited:
             if allowance == 0:
                 return self._skip("path-traversal replay declined: this finding's mutating-request "

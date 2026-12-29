@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import re
 from .base import Validator
 from .cross_identity_validator import CrossIdentityValidator
 from harness.safety_gate import (SafetyGateConfig, get_default_gate, record_active_enabled,
@@ -289,6 +290,9 @@ class ValidatorRegistry:
         from harness.volatile_params import is_polling_transport
         if is_polling_transport(getattr(exchange, "url", "") or ""):
             matched = [v for v in matched if not getattr(v, "polling_excluded", False)]
+        # The checks on a finding share its write limit: the one named like its class goes first.
+        own = re.sub(r"[\s-]+", "_", (finding.vulnerability_class or "").strip().lower())
+        matched.sort(key=lambda v: getattr(v, "name", "").removesuffix("_validator") != own)
         # Within an active, scoped engagement, auto-arm cross-identity for
         # applicable object-scoped requests when registered identities exist for
         # the host -- no separate cross_identity.enabled opt-in required.

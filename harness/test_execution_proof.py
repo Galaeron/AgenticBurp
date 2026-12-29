@@ -253,7 +253,7 @@ class TemplateTests(Base):
 
     def test_a_post_without_room_for_the_whole_proof_sends_no_payload(self):
         self.template_page("smarty")
-        for ceilings in ({"ssti": 20}, {"ssti": 20, CAPABILITY: 16}):
+        for ceilings in ({"ssti": 20}, {"ssti": 20, CAPABILITY: 8}):
             with self.subTest(ceilings=ceilings):
                 self.app.sent.clear()
                 result = self.ssti(method="POST", path="/hi", body="q=ann", ctx=self.context(ceilings=ceilings))

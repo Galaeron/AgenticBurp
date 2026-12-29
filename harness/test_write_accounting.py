@@ -278,7 +278,7 @@ class CheckTests(unittest.TestCase):
             response_body='{"answer": "q0", "code": "c0"}' if name == "challenge_echo" else "{}")))
 
     def used(self):
-        return self.run.gate.mutating_headroom(FINDING, "")[1]
+        return self.run.gate.finding_writes(FINDING)
 
     def test_the_gate_counts_every_write_the_target_received(self):
         for name in CASES:
@@ -362,7 +362,7 @@ class CheckTests(unittest.TestCase):
                     gate_config={"active_enabled": True, "allow_mutating_replay": True, "max_burst_size": 20,
                                  **({"mutating_ceiling_by_check": {"rate_limit": ceiling}} if ceiling else {})})
                 asyncio.run(leg._failed_login_burst(account, FINDING))
-                self.assertEqual((len(sent), run.gate.mutating_headroom(FINDING, "")[1]), (writes, writes))
+                self.assertEqual((len(sent), run.gate.finding_writes(FINDING)), (writes, writes))
 
     def test_a_create_by_verb_tamper_is_removed_and_counted(self):
         def answer(request):
@@ -469,6 +469,106 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(run.gate.mutating_headroom("case-7", "reset_token")[:2], (0, 5))
         self.assertEqual(len(sent), 5)
         self.assertEqual(lead.finding_id, "")
+
+
+# -- several checks on one finding -----------------------------------------------------------
+
+class SharedFindingTests(unittest.TestCase):
+    """A check's writes count against its own ceiling; all checks together stop at 20 for a finding."""
+
+    def gate(self, **ceilings):
+        return SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True, max_burst_size=20,
+                                           allowed_hosts=frozenset({"127.0.0.1"}), mutating_ceiling_by_check=ceilings))
+
+    @staticmethod
+    def ask(gate, check, undo=False, finding="f"):
+        return gate.authorize(validator_name=check, method="POST", url="http://127.0.0.1/a", finding_id=finding, undo=undo)
+
+    def test_each_check_has_its_own_ceiling(self):
+        gate = self.gate(a=2)
+        self.assertEqual([self.ask(gate, "a").allowed for _ in range(3)], [True, True, False])
+        self.assertTrue(self.ask(gate, "b").allowed, "a check with a ceiling of 1 after another one wrote")
+        refused = self.ask(gate, "b")
+        self.assertEqual((refused.guardrail_code, refused.setting),
+                         ("ceiling_reached", "validators.max_mutating_requests_per_finding"))
+        self.assertEqual((gate.mutating_headroom("f", "a"), gate.mutating_headroom("f", "b")), ((0, 2, 2), (0, 1, 1)))
+        self.assertEqual(gate.finding_writes("f"), 3)
+
+    def test_together_they_stop_at_the_hard_limit(self):
+        gate = self.gate(a=12, b=12)
+        self.assertTrue(all(self.ask(gate, "a").allowed for _ in range(12)))
+        self.assertEqual(gate.mutating_headroom("f", "b"), (8, 0, 12))
+        self.assertEqual([self.ask(gate, "b").allowed for _ in range(9)], [True] * 8 + [False])
+        refused = self.ask(gate, "b")
+        self.assertEqual((refused.guardrail_code, refused.setting), ("finding_limit", ""))
+        self.assertIn("20 writes for this finding, by all checks together", refused.reason)
+        self.assertEqual(self.ask(gate, "a").guardrail_code, "finding_limit", "both are spent: no entry would help")
+        burst = gate.authorize_burst(validator_name="b", method="POST", url="http://127.0.0.1/a",
+                                     requested_burst_size=3, finding_id="f")
+        self.assertEqual((burst.allowed, burst.guardrail_code), (False, "finding_limit"))
+        self.assertTrue(self.ask(gate, "b", finding="other").allowed)
+        undone = [self.ask(gate, "b", undo=True).allowed for _ in range(21)]
+        self.assertEqual(undone, [True] * 20 + [False], "an undo goes out at the limit, once for each write")
+
+    def test_a_reset_and_a_give_back_reach_both_counts(self):
+        gate = self.gate(a=2)
+        self.ask(gate, "a"), self.ask(gate, "b")
+        gate.give_back("f", "a")
+        self.assertEqual((gate.mutating_headroom("f", "a")[1], gate.finding_writes("f")), (0, 1))
+        gate.reset_finding_budget("f")
+        self.assertEqual((gate.mutating_headroom("f", "b")[1], gate.finding_writes("f")), (0, 0))
+
+    def test_threads_never_pass_the_limit_together(self):
+        from concurrent.futures import ThreadPoolExecutor
+        gate = self.gate(a=20, b=20)
+        with ThreadPoolExecutor(8) as pool:
+            allowed = list(pool.map(lambda i: self.ask(gate, "ab"[i % 2]).allowed, range(200)))
+        self.assertEqual((sum(allowed), gate.finding_writes("f")), (20, 20))
+
+    def two(self, together: bool):
+        """toctou and the race check on one finding: (their results, the writes the target received)."""
+        legs, writes = [ToctouValidator(allowed_hosts=["127.0.0.1"]), RaceConditionValidator()], []
+
+        def handler(request):
+            if request.method not in READS:
+                writes.append(request)
+            return httpx.Response(200, json={"id": 1, "name": "a", "role": "user"})
+        run = bind_run(self, legs[0], handler=handler, gate_config={
+            "active_enabled": True, "allow_mutating_replay": True, "max_burst_size": 20})
+        legs[1].run_context = run
+        finding = Finding(vulnerability_class="toctou", confidence=0.5, severity="high", summary="s", evidence="e",
+                          suggested_test="t", basis="derived", finding_id=FINDING)
+        exchange = HttpExchange(url="http://127.0.0.1/users/1", method="PUT", request_body='{"name": "a"}',
+                                request_headers=JSON, response_status=200, response_body="{}")
+
+        async def go():
+            if together:
+                return await asyncio.gather(*(leg.validate(finding, exchange) for leg in legs))
+            return [await leg.validate(finding, exchange) for leg in legs]
+        return asyncio.run(go()), writes, run
+
+    def test_the_second_check_says_what_held_it(self):
+        (first, second), writes, run = self.two(together=False)
+        self.assertEqual((first.status, len(writes)), ("not_confirmed", 12), first.summary)
+        self.assertEqual((second.status, second.guardrail["code"], second.guardrail["setting"]), ("skipped", "finding_limit", ""))
+        self.assertIn("20 writes for this finding, by all checks together", second.summary)
+        self.assertNotIn("mutating_ceiling_by_check", second.summary)
+
+    def test_two_checks_at_once_never_pass_the_limit_together(self):
+        results, writes, run = self.two(together=True)
+        self.assertLessEqual(len(writes), 20)
+        self.assertEqual(run.gate.finding_writes(FINDING), len(writes))
+        self.assertFalse([r.status for r in results if r.status == "confirmed"])
+
+    def test_the_check_named_like_the_class_goes_first(self):
+        from harness.validators.registry import ValidatorRegistry
+        registry = ValidatorRegistry({"validators": {"active_enabled": True}})
+        exchange = HttpExchange(url="http://127.0.0.1/users/1", method="PUT", request_body='{"name": "a"}',
+                                request_headers=JSON, response_status=200, response_body="{}")
+        for label, first in (("toctou", "toctou"), ("TOCTOU", "toctou"), ("race condition", "race_condition_validator")):
+            finding = Finding(vulnerability_class=label, confidence=0.5, severity="high", summary="s", evidence="e",
+                              suggested_test="t", basis="derived")
+            self.assertEqual(registry.for_finding(finding, exchange)[0].name, first)
 
 
 # -- the undo ------------------------------------------------------------------------------

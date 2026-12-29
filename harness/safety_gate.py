@@ -248,6 +248,9 @@ class SafetyGate:
         # mutating sends already reserved this run. Enforced against
         # min(config.max_mutating_requests_per_finding, HARD ceiling).
         self._mutating_counts: dict[str, int] = {}
+        # (finding_id, check) -> the part of them one check sent, held against its own ceiling.
+        self._check_counts: dict[tuple[str, str], int] = {}
+        self._count_lock = threading.Lock()     # a tool's proxy counts from a thread of its own
         # finding_id -> undoing sends allowed past the ceiling (see _reserve_mutating).
         self._undo_counts: dict[str, int] = {}
         # Called with a burst this gate held back (see _note_burst); set by the run.
@@ -260,39 +263,63 @@ class SafetyGate:
 
     def _reserve_mutating(self, finding_id: str | None, n: int, validator_name: str | None = None,
                           *, undo: bool = False) -> tuple[bool, int, int]:
-        """Atomically reserve `n` mutating sends against a finding's budget.
-        Returns (ok, used_before, ceiling). A no-op that always succeeds when no
+        """Atomically reserve `n` mutating sends: against the ceiling of the check for this finding,
+        and against HARD_MAX_MUTATING_REQUESTS_PER_FINDING for all checks on it together.
+        Returns (ok, what the check used before, its ceiling). A no-op that always succeeds when no
         finding_id is supplied (accounting is opt-in per call, so existing callers
         are unaffected) or n<=0. A send that undoes an earlier one (`undo`) counts like
-        any other while there is room; at the ceiling it still goes out, at most once for
+        any other while there is room; at either limit it still goes out, at most once for
         each write the finding made, so that a check never leaves a change for want of it."""
         if not finding_id or n <= 0:
             return True, 0, 0
-        ceiling = self._mutating_ceiling(validator_name)
-        used = self._mutating_counts.get(finding_id, 0)
-        if used + n > ceiling:
-            undone = self._undo_counts.get(finding_id, 0)
-            if undo and undone + n <= used:
-                self._undo_counts[finding_id] = undone + n
-                return True, used, ceiling
-            return False, used, ceiling
-        self._mutating_counts[finding_id] = used + n
+        ceiling, check = self._mutating_ceiling(validator_name), (finding_id, validator_name or "")
+        with self._count_lock:
+            used, total = self._check_counts.get(check, 0), self._mutating_counts.get(finding_id, 0)
+            if used + n > ceiling or total + n > HARD_MAX_MUTATING_REQUESTS_PER_FINDING:
+                undone = self._undo_counts.get(finding_id, 0)
+                if undo and undone + n <= total:
+                    self._undo_counts[finding_id] = undone + n
+                    return True, used, ceiling
+                return False, used, ceiling
+            self._check_counts[check], self._mutating_counts[finding_id] = used + n, total + n
         return True, used, ceiling
 
-    def give_back(self, finding_id: str | None, n: int = 1) -> None:
+    def give_back(self, finding_id: str | None, validator_name: str | None = None, n: int = 1) -> None:
         """Take back `n` reserved writes that were never sent (no connection, no HTTP/2)."""
         if finding_id and n > 0:
-            self._mutating_counts[finding_id] = max(self._mutating_counts.get(finding_id, 0) - n, 0)
+            check = (finding_id, validator_name or "")
+            with self._count_lock:
+                self._check_counts[check] = max(self._check_counts.get(check, 0) - n, 0)
+                self._mutating_counts[finding_id] = max(self._mutating_counts.get(finding_id, 0) - n, 0)
+
+    def finding_writes(self, finding_id: str | None) -> int:
+        """The writes counted for a finding, by all checks together."""
+        return self._mutating_counts.get(finding_id, 0) if finding_id else 0
+
+    def finding_limit(self, finding_id: str | None, validator_name: str | None = None, need: int = 1) -> str:
+        """Why `need` more writes do not fit the finding, when what holds them is the limit of all
+        checks together and not the check's own ceiling (the smaller rest decides); else ""."""
+        total = self.finding_writes(finding_id)
+        if not total:
+            return ""
+        own = self._mutating_ceiling(validator_name) - self._check_counts.get((finding_id or "", validator_name or ""), 0)
+        rest = HARD_MAX_MUTATING_REQUESTS_PER_FINDING - total
+        if rest >= need or rest > own:
+            return ""
+        return (f"{HARD_MAX_MUTATING_REQUESTS_PER_FINDING} writes for this finding, by all checks together, is the most "
+                f"the gate allows and {total} were sent")
 
     def mutating_headroom(self, finding_id: str | None,
                           validator_name: str | None = None) -> tuple[int, int, int]:
-        """Read-only view of a finding's mutating-send budget: (remaining, used,
-        ceiling) under the same ceiling _reserve_mutating enforces. Reserves
+        """Read-only view of a check's mutating-send budget for a finding: (remaining, used by
+        this check, its ceiling) under the limits _reserve_mutating enforces: what remains is the
+        smaller of the rest of its ceiling and the rest of the finding's hard limit. Reserves
         nothing, so a validator can check it can afford a write and its undo
         before sending either."""
         ceiling = self._mutating_ceiling(validator_name)
-        used = self._mutating_counts.get(finding_id, 0) if finding_id else 0
-        return max(ceiling - used, 0), used, ceiling
+        used = self._check_counts.get((finding_id, validator_name or ""), 0) if finding_id else 0
+        rest = HARD_MAX_MUTATING_REQUESTS_PER_FINDING - self.finding_writes(finding_id)
+        return max(min(ceiling - used, rest), 0), used, ceiling
 
     def _ceiling_setting(self, validator_name: str | None) -> str:
         """G1: the config key of the ceiling a refused mutating send ran into."""
@@ -304,9 +331,12 @@ class SafetyGate:
         """Clear the mutating-request budget for one finding, or all of them."""
         if finding_id is None:
             self._mutating_counts.clear()
+            self._check_counts.clear()
             self._undo_counts.clear()
         else:
             self._mutating_counts.pop(finding_id, None)
+            for check in [c for c in self._check_counts if c[0] == finding_id]:
+                del self._check_counts[check]
             self._undo_counts.pop(finding_id, None)
 
     def _graphql_query_read(self, validator_name, method: str, body, url) -> str:
@@ -453,20 +483,28 @@ class SafetyGate:
                 ok, used, ceiling = self._reserve_mutating(finding_id, count, validator_name,
                                                            **({"undo": True} if undo else {}))
                 if not ok:
-                    decision = AuthorizationDecision(
-                        allowed=False, tier=tier,
-                        reason=f"Per-finding mutating-request ceiling reached: {used}/{ceiling} "
+                    decision = self._write_refusal(
+                        tier, finding_id, validator_name, count,
+                        f"Per-finding mutating-request ceiling reached: {used}/{ceiling} "
                                f"mutating send(s) already authorized for finding {finding_id!r} "
                                f"(max_mutating_requests_per_finding, capped at "
                                f"{HARD_MAX_MUTATING_REQUESTS_PER_FINDING}). Refusing further "
-                               f"mutating replay for this finding.",
-                        guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
+                               f"mutating replay for this finding.")
                 else:
                     decision = AuthorizationDecision(allowed=True, tier=tier,
                                                       reason="Mutating method explicitly authorized.")
 
         self._log(validator_name, method, url, decision)
         return decision
+
+    def _write_refusal(self, tier: ActionRiskTier, finding_id: str | None, validator_name: str, n: int,
+                       reason: str) -> AuthorizationDecision:
+        """`n` writes do not fit: the finding's hard limit, which no setting raises, or (`reason`) the check's ceiling."""
+        if limit := self.finding_limit(finding_id, validator_name, n):
+            return AuthorizationDecision(allowed=False, tier=tier, guardrail_code="finding_limit",
+                                         reason=f"Per-finding mutating-request limit reached: {limit}.")
+        return AuthorizationDecision(allowed=False, tier=tier, reason=reason, guardrail_code="ceiling_reached",
+                                     setting=self._ceiling_setting(validator_name))
 
     def authorize_burst(self, *, validator_name: str, method: str, url: str,
                          requested_burst_size: int, body: str | None = None,
@@ -502,11 +540,10 @@ class SafetyGate:
                 self._reserve_mutating(finding_id, effective_burst, validator_name)
                 if base.tier == ActionRiskTier.MUTATING else (True, 0, 0))
             if not reserve_ok:
-                decision = AuthorizationDecision(
-                    allowed=False, tier=base.tier,
-                    reason=f"Per-finding mutating budget exhausted: {used}/{ceiling} already used "
-                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it.",
-                    guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
+                decision = self._write_refusal(
+                    base.tier, finding_id, validator_name, effective_burst,
+                    f"Per-finding mutating budget exhausted: {used}/{ceiling} already used "
+                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it.")
             else:
                 decision = AuthorizationDecision(
                     allowed=True, tier=base.tier,
