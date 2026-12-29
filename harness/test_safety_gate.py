@@ -666,6 +666,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "browser_messages_validator.py",
             # browser_isolation_validator.py: the same guard, for the same reason.
             "browser_isolation_validator.py",
+            # browser_storage_validator.py: the same guard. Its login and logout go out through the run's
+            # transport and the gate under the check's own mutating ceiling, never with the capture's method.
+            "browser_storage_validator.py",
             # probe_inputs.py: which captured methods are reads (not_a_search, a guard) and keys of
             # inputs already asked. Pure: no client, gate send or transport.
             "probe_inputs.py",

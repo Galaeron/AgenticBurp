@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from . import (clean_twin_access, clean_twin_execution, clean_twin_exposure, clean_twin_flows, clean_twin_injected, clean_twin_injection,  # noqa: F401
                clean_twin_inputs, clean_twin_isolation, clean_twin_login, clean_twin_messages, clean_twin_noisy,
-               clean_twin_identity, clean_twin_oauth, clean_twin_outputs, clean_twin_reset, clean_twin_timing,
+               clean_twin_identity, clean_twin_oauth, clean_twin_outputs, clean_twin_reset, clean_twin_storage, clean_twin_timing,
                clean_twin_values)
 from .clean_twin_core import HOST, PAGES, TOKENS, USERS, Capture, Page, Reply, Request, Twin, page
 

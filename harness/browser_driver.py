@@ -81,6 +81,8 @@ from harness.browser_driver_uploads import (  # noqa: E402
     _upload_refusal, _upload_file_input, UPLOAD_CAPABILITY, view_key,
 )
 from harness.browser_driver_probe import PageObservation, PageProbe, PageRequest  # noqa: E402,F401
+from harness.browser_driver_storage import StorageProbe  # noqa: E402
+from harness.browser_driver_tunnel import TunnelKeys, launch_options  # noqa: E402
 from harness.browser_driver_clicks import (  # noqa: E402
     _CLICK_STATE_JS, _MAX_RECIPE_CLICKS, _click_control, _run_recipe_clicks, _quiet_off,
     _end_click,
@@ -670,6 +672,35 @@ class PlaywrightDriver:
             finally:
                 await probe.aclose()
                 await _quietly(launcher.aclose())
+                await _quietly(browser.close())
+
+    @contextlib.asynccontextmanager
+    async def storage_probe(self, url: str, *, scope: "ScopePolicy", headers: dict | None = None, cancel=None,
+                            gate: "SafetyGate | None" = None, budget: "RequestBudget | None" = None, run_context=None,
+                            page_seconds: float = 15.0, wait_ms: int = 800):
+        """A browser for browser_storage whose only way out is browser_driver_tunnel's port, so that its
+        cache, stores and service workers work and every request still meets the identity router. Yields a
+        StorageProbe. Not over CDP: a connected browser takes no launch arguments, so other ways out stay open."""
+        if self.cdp_endpoint:
+            raise BrowserNotUsed("a browser connected over CDP cannot be bound to the harness's own port")
+        from playwright.async_api import async_playwright
+
+        def make_router(identity: dict | None, kind: type[_IdentityRouter]) -> _IdentityRouter:
+            return kind(url=url, headers=identity, scope=scope, cancel=cancel, gate=gate, budget=budget,
+                        timeout_s=page_seconds, label="browser_driver.storage_probe", run_context=run_context)
+        keys = TunnelKeys()
+        async with async_playwright() as p:
+            options = {**launch_options(keys), "timeout": self.launch_timeout_ms}
+            browser = await p.chromium.launch(**options, env=without_model_keys())
+            probe = StorageProbe(
+                url, new_context=browser.new_context, make_router=make_router, keys=keys, page_seconds=page_seconds,
+                open_profile=lambda profile, **kw: p.chromium.launch_persistent_context(
+                    profile, **{**options, **kw}, env=without_model_keys()),
+                wait_ms=wait_ms)
+            try:
+                yield probe
+            finally:
+                await probe.aclose()
                 await _quietly(browser.close())
 
     async def cross_site_submit(self, *, attacker_url: str, victim_url: str,

@@ -785,3 +785,21 @@ entry of their own in `mutating_ceiling_by_check`; without it nothing is sent.
 
 Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, `harness/test_output_checks_drive.py`,
 `harness/test_clean_twin_outputs.py`.
+
+## browser_storage (`logout`, `cached_pages`)
+
+| Part | Logins | Logouts |
+|---|---|---|
+| `logout`, nothing left / proven | 1 / 2 | 1 / 2 |
+| `cached_pages`, nothing kept / proven | 1 / 9 | 1 / 9 |
+
+- Only with the login an identity of the run declares, on the captured page's own origin. The session that is ended is the one the check
+  just made; a captured session is never signed out. Nothing has to be restored.
+- A logout of all devices, or of every session, is not used: it would end the operator's session too. Some applications end every
+  session on any logout: the captured session is read again after each one, and when it no longer works the result says so
+  and no further logout is made on that site in this run.
+- The logout is the page's own: its control is pressed in the browser, and the one request that names a logout passes the gate as a
+  write of the check, whatever its method. Every other write of the page is held.
+- Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (4 or 18); below that the part does not start.
+
+Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.

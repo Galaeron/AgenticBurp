@@ -549,6 +549,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "browser_messages": ("web_messaging", "client_request_path", "open_redirect", "dom_xss"),
     "client_injection": ("client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection"),
     "browser_isolation": ("framed_action", "script_inclusion", "cross_site_leak"),
+    "browser_storage": ("stored_credential", "credential_kept_after_logout", "cached_account_page", "script_policy_gap",
+                        "service_worker_script"),
     "deserialization_validator": ("deserialization",),
     "prototype_pollution": ("prototype_pollution",),
     "deserialization_oob": ("deserialization",),

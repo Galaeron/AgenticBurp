@@ -318,6 +318,9 @@ _LEG_CONFIRMATIONS = {
     # Browser isolation (AV-CLNT-FRAME-01, WSTG-CLNT-13, AV-CLNT-LEAK-01): page loads only, a click is held
     # in the browser; readiness needs a captured GET with a login cookie.
     "browser_isolation",
+    # Browser storage (WSTG-CLNT-12, WSTG-ATHN-06, AV-CLNT-LOGOUT-01, AV-CLNT-CSP-01, AV-CLNT-SW-01): page loads and
+    # reads; two parts end a login the check made itself, behind the write gates.
+    "browser_storage",
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",

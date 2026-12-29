@@ -112,6 +112,12 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # (CWE-1021), the user's data read by a script tag (CWE-1275), a sign that follows the login
     # or an object's owner (CWE-203). Missing framing headers alone stay "csp".
     "framed_action", "script_inclusion", "cross_site_leak",
+    # What a page keeps in the browser (browser_storage_validator): a working credential in a store
+    # script reads (CWE-922), one that outlives the logout (CWE-613), the account in the browser's cache
+    # (CWE-525); a script policy that lets an injection run (CWE-693); a stranger's script as the
+    # site's service worker (CWE-829). A weak policy by its header alone stays "csp".
+    "stored_credential", "credential_kept_after_logout", "cached_account_page", "script_policy_gap",
+    "service_worker_script",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -491,6 +497,18 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "json hijacking": "script_inclusion", "jsonp data leak": "script_inclusion",
     "cross_site_leak": "cross_site_leak", "cross site leak": "cross_site_leak",
     "xs leak": "cross_site_leak", "xs leaks": "cross_site_leak", "xsleak": "cross_site_leak",
+    # browser_storage_validator's classes. "csp bypass" stays the header check's.
+    "stored_credential": "stored_credential", "stored credential": "stored_credential",
+    "credential in browser storage": "stored_credential", "token in local storage": "stored_credential",
+    "token in localstorage": "stored_credential",
+    "credential_kept_after_logout": "credential_kept_after_logout",
+    "credential kept after logout": "credential_kept_after_logout",
+    "cached_account_page": "cached_account_page", "cached account page": "cached_account_page",
+    "browser cache weakness": "cached_account_page", "browser cache weaknesses": "cached_account_page",
+    "script_policy_gap": "script_policy_gap", "script policy gap": "script_policy_gap",
+    "script policy bypass": "script_policy_gap",
+    "service_worker_script": "service_worker_script", "service worker script": "service_worker_script",
+    "service worker takeover": "service_worker_script",
 }
 
 
@@ -517,7 +535,9 @@ _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
     "graphql", "web_messaging", "client_request_path", "client_template_injection",
     "client_prototype_pollution", "dom_clobbering", "html_injection",
-    "framed_action", "script_inclusion", "cross_site_leak"}
+    "framed_action", "script_inclusion", "cross_site_leak",
+    "stored_credential", "credential_kept_after_logout", "cached_account_page", "script_policy_gap",
+    "service_worker_script"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:
