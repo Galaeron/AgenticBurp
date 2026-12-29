@@ -77,6 +77,11 @@ def ceiling_guardrail(gate, case_ref, leg: str, need: int, reason: str = ""):
 _READS = ("GET", "HEAD", "OPTIONS")
 
 
+def case_of(finding) -> str:
+    """What the writes of a check count against: its finding's id, "" for a check run on its own."""
+    return getattr(finding, "finding_id", "") or ""
+
+
 def _counts(run, case_ref: str, method: str) -> bool:
     return bool(case_ref) and method.upper() not in _READS and run.gate.config.allow_mutating_replay
 
