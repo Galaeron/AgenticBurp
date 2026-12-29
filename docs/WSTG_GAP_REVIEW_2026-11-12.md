@@ -132,11 +132,11 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CLNT-05 | CSS injection | N | — |
 | CLNT-06 | Client-side resource manipulation | N | — |
 | CLNT-07 | CORS | V | `cors_validator` (catalog files it as CONF-08) |
-| CLNT-09 | Clickjacking | D | csp_validator XFO / frame-ancestors (not in catalog) |
+| CLNT-09 | Clickjacking | D | csp_validator XFO / frame-ancestors; shown with a held click by `browser_isolation_validator` (off by default) |
 | CLNT-10 | WebSockets | V | `websocket_validator` cross-origin handshake (not in catalog) |
 | CLNT-11 | Web messaging | V | `browser_messages_validator` (off by default) |
 | CLNT-12 | Browser storage | N | — |
-| CLNT-13 | XSSI | N | — |
+| CLNT-13 | XSSI | V | `browser_isolation_validator` (off by default) |
 | CLNT-14 | Reverse tabnabbing | N | — |
 | CLNT-15 | Client-side template injection | N | SSTI leg is server-side only |
 | CLNT-16 | DOM clobbering | N | — |

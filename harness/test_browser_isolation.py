@@ -156,6 +156,7 @@ class FramingTests(IsolationCase):
 
     def test_a_button_everybody_has_is_a_lead(self):
         self.assertEqual(self.judge(ip.FRAME_LEADS["newsletter"], FRAMING).status, "supported")
+        self.assertEqual(self.loads, 3, "a proof was started for a button that is there without the login")
 
     def test_a_lax_login_shows_nobody_a_signed_in_frame(self):
         for line in (LAX, "session=x; Path=/", LAX.replace("Lax", "Strict"), FREE + "; Partitioned"):

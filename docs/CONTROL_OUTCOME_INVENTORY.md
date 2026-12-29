@@ -99,6 +99,9 @@ or no-leg classes) or return a passive "held" audit:
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
   builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;
   `inconclusive` when a message handler could not be read and nothing ran)
+- `browser_isolation` (`control_held` when the browser itself refused to show the page in a frame of
+  another site; `not_run` when nothing was opened or the login cookie's attributes are not known; `""`
+  otherwise; `inconclusive` when a cookie that may be the login was left out)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

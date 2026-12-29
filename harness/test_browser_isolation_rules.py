@@ -15,7 +15,7 @@ from harness.browser_driver_isolation import (
     CookieRule, IsolationObservation, OtherSite, Seat, cookie_rules, literal_digests, visitor_cookies)
 from harness.browser_driver_probe import _digest
 from harness.models import Finding, HttpExchange
-from harness.principals import OwnershipLedger, Principal
+from harness.principals import OwnershipLedger, Principal, declared_reference
 from harness.run_context import RunContext, ScopePolicy
 from harness.run_context_cookies import note_attributes
 from harness.testing_fixtures.fake_store import module_temp_store
@@ -121,11 +121,11 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual([p.value for p in reading.id_parts("http://h/v2/orders/41?id=7&page=3")], ["41", "7"])
 
     def test_whose_object_it_is(self):
-        def owned(**fact):
+        def owned(may=(), **fact):
             ledger = OwnershipLedger()
             ledger.declare("http://shop.example/orders/41", **fact)
             alice = SimpleNamespace(principal_id="alice", name="alice", session_id="s1", ephemeral=False, role="user",
-                                    principal=Principal(id="alice", role="user"))
+                                    principal=Principal(id="alice", expected_permissions=frozenset(may)))
             run = SimpleNamespace(run_id="r", ownership=None, sessions=SimpleNamespace(
                 bind_headers=lambda h: ("s1", h), get=lambda sid: alice))
             capture = _capture("http://shop.example/orders/41")
@@ -134,6 +134,8 @@ class ReadingTests(unittest.TestCase):
         for other in ({"owner": "bob"}, {"owner": "alice", "public": True}, {"owner": "alice", "shared_with": ["bob"]},
                       {"owner": "bob", "shared_with": ["alice"]}):
             self.assertFalse(owned(**other), other)
+        reference = declared_reference("http://shop.example/orders/41")
+        self.assertFalse(owned(may=[reference], owner="bob"), "a permission to read it is not ownership")
 
 
 class SeatTests(unittest.TestCase):
@@ -325,6 +327,34 @@ class ProofTests(_RunCase):
             with self.subTest(name):
                 got = self.judge(make, cls, capture=self.SCRIPT if cls == bi.INCLUSION else None)
                 self.assertEqual(got[0][0], status, got)
+
+    def later(self, kind, signed_in, **fields):
+        """The account page, but from the second load of this kind on it answers with `fields`."""
+        def make():
+            seen = itertools.count()
+
+            def answer(asked, login, url):
+                late = asked == kind and login == signed_in and next(seen) >= 1
+                return self.account(asked, login, url) | (fields if late else {})
+            return answer
+        return make
+
+    def test_what_showed_once_must_show_again(self):
+        for name, cls, make in (
+                ("the click acts once", bi.FRAMING, self.later("framed", True, act="", clicked="")),
+                ("another act", bi.FRAMING, self.later("framed", True, act="POST /other")),
+                ("the button comes without the login too", bi.FRAMING, self.later("framed", False, controls={"close"})),
+                ("the state comes without the login too", bi.FRAMING, self.later("framed", False, lines={"title", "name"})),
+                ("the value comes without the login too", bi.INCLUSION, self.later(
+                    "script", False, answers={"other.field": {"d1"}})),
+                ("the sign comes without the login too", bi.LEAK, self.later("window", False, signs={"frames": 3}))):
+            with self.subTest(name):
+                got = self.judge(make, cls, capture=self.SCRIPT if cls == bi.INCLUSION else None)
+                self.assertEqual(got[0][0], "supported", got)
+
+    def test_a_public_value_ends_with_the_first_two_loads(self):
+        got = self.judge(self.without(script={"answers": {"profile.name": {"d1"}}}), bi.INCLUSION, capture=self.SCRIPT)
+        self.assertEqual(got[0][:2], ("not_confirmed", 3))
 
     def test_a_cookie_that_may_be_the_login_and_is_not_sent_leaves_it_open(self):
         capture = _capture(headers={"Cookie": "sid=1; auth_token=2"})
