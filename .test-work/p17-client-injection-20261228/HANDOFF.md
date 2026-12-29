@@ -1,6 +1,7 @@
 # P17 handoff: injection that only the browser can show
 
-Branch `claude/p17-client-injection`, from `3f3c4b72` (the tip that holds the brief). All four parts are built, as one
+Branch `claude/p17-client-injection`, from `3f3c4b72` (the tip that holds the brief), with
+`claude/tender-darwin-8xspa9` at `923d5e9a` (P13, P15) merged in. All four parts are built, as one
 check behind one switch.
 
 ## What is there
@@ -12,7 +13,7 @@ check behind one switch.
   cause (`bait`), and note which of our numbers stood in a raw answer (`marks`). No second probe was written.
 - `validators.client_injection` (off): `max_pages` 20 (at most 100), `page_timeout` 15 s (the most), `wait_ms` 1200.
 - Classes `client_template_injection` (CWE-1336), `client_prototype_pollution` (CWE-1321), `dom_clobbering` (CWE-79),
-  `html_injection` (CWE-80). Rows WSTG-CLNT-15, AV-CLNT-PROTO-01, WSTG-CLNT-16, WSTG-CLNT-03; the manifest has 97.
+  `html_injection` (CWE-80). Rows WSTG-CLNT-15, AV-CLNT-PROTO-01, WSTG-CLNT-16, WSTG-CLNT-03; the manifest has 102 with P13's and P15's.
 - CWE-79 for clobbering: it has no number of its own, 79 is what published advisories for it carry, and the cause is the same
   (a stranger's markup is put into the page).
 - `coverage_model_catalog.py` stood at 1,200 lines: the browser rows, P11's three too, are now in
@@ -59,11 +60,24 @@ None of the real ones is in the repository or its lock files, so the tests use s
 `VUE_SQUARE`, `ALPINE`, `HTMX`, a nested-name parser and a sanitizer). By hand, outside the repository, on loopback, with the
 npm packages of today: AngularJS, Vue 3 (also with its own delimiters), Vue 2, petite-vue, Alpine, htmx, Knockout,
 `jquery-deparam` and DOMPurify (markup and clobbering) confirmed; `ng-non-bindable`, `v-pre`, a Vue text binding, DOMPurify with
-`b` and `a` only (a lead) and DOMPurify with `SANITIZE_NAMED_PROPS` did not. That was on the code before the last commit, which
-changed limits, result texts and textareas.
+`b` and `a` only (a lead) and DOMPurify with `SANITIZE_NAMED_PROPS` did not. Same verdicts on the merged code, `4855f74`.
 
 ## Checks
-The full suite is running on `37446c9`; its result, smoke and the static checks follow here.
+All on the final code, `4855f74`; only this file changed after it.
+- `python -m harness.suite full --strict-skips`: **exit 0**, 1,699 s; 718 modules, 11,343 tests, 10 skipped (Windows, and one
+  live shell test), 0 modules failed; native 38 passed; evaluation 445 and 60 passed. It holds every touched test module.
+- An earlier full run on `37446c9`, before the merge: exit 1, 2 of 709 modules failed. Both were mine and are fixed: a
+  look-alike page that no longer knew our random words, and `_send_and_fulfill` in the browser router, two lines over its
+  baseline (`test_function_complexity_ratchet`; the hook is now in `_send`).
+- `python -m harness.suite smoke`: exit 0, 302 tests. `harness.test_orchestrator_precondition`: OK.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `python -m harness.config_settings_gen --check`, `tools/error_policy.py`,
+  `tools/history_refs.py`: no findings.
+- 37 deliberate breaks, one at a time: 35 are caught. The other two have no effect: the check's entry in the factory's list of
+  legs that are off by default (the shipped `enabled: false` decides), and leaving script and style text out of the search for a
+  product (a product in there came with the server's answer, which is looked at first). In the first round five more had
+  survived; four needed a better test, and one showed that templates in a `<textarea>` were missed: repaired.
+- Pages that answer by chance, by turns or always: 300 cases for each of the four classes and each kind of page, with a fixed
+  seed for the order; none confirmed.
 
 ## Not tested
 Windows; a live target; a browser over CDP; a real Angular (2+) application, which compiles no templates in the browser as a rule.
