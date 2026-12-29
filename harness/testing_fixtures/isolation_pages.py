@@ -140,6 +140,13 @@ def turning_frames() -> Page:
     return lambda asked: Answer("<!doctype html>" + _frames(next(turn) % 4))
 
 
+def leaves_the_scope() -> Page:
+    """Sends a visitor without a login to a sign-in service the run may not contact. Another page there may
+    look the same to a stranger: what the harness did not load is no sign."""
+    return lambda asked: Answer(f"<!doctype html><h1>Hello {NAME}</h1>{_frames(2)}") if asked.signed_in else Answer(
+        "", status=302, headers=(("Location", "http://sign-in.example/"),))
+
+
 def orders(mode: str) -> Page:
     """/orders/<id>, where 41 is the user's. "leaks": the user's order has frames, everything else is
     404. "public": anyone sees order 41. "foreign": 41 is somebody else's, refused like a missing one."""

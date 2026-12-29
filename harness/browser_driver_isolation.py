@@ -46,6 +46,7 @@ _SMALL_ACT = re.compile(r"(?:^|[/_-])(?:log-?_?(?:in|out|off)|sign-?_?(?:in|out|
 FRAME_WIDTH, FRAME_HEIGHT = 1200, 2000      # nothing of a page this high needs scrolling to
 _MAX_LINES = 400
 _ERROR_PAGE = "chrome-error:"
+_KEPT = "kept from the other site by"
 
 # ---------------------------------------------------------------------------
 # Our page
@@ -227,6 +228,7 @@ class _Asked:
     site: str                       # Sec-Fetch-Site
     top: bool                       # the navigation of a window, not of a frame
     foreign_top: bool               # the window it happens in shows our page
+    ours: bool = False              # our page asked for it, not the target's
     referer: str | None = None      # a redirected navigation keeps the first one's
 
     @property
@@ -255,6 +257,7 @@ class VisitorRouter(_IdentityRouter):
 
     other: "OtherSite"
     context: Any
+    obs: Any
 
     def _who(self, request) -> _Asked:
         navigation, frame = bool(request.is_navigation_request()), None
@@ -276,21 +279,27 @@ class VisitorRouter(_IdentityRouter):
         kind = (request.resource_type or "").lower()
         first = self._hops.pop(request.url, None) if navigation else None
         if first is not None:
-            return _Asked(request.url, kind, first.dest, first.site, first.top, first.foreign_top, first.referer or "")
+            return _Asked(request.url, kind, first.dest, first.site, first.top, first.foreign_top, first.ours, first.referer or "")
         same = ScopePolicy.origin_of(asker) == ScopePolicy.origin_of(request.url)
         site = "same-origin" if same else "same-site" if (
             urlsplit(asker).scheme, ScopePolicy.host_of(asker)) == (
             urlsplit(request.url).scheme, ScopePolicy.host_of(request.url)) else "cross-site"
         dest = "iframe" if navigation and parent is not None else _DESTS.get(kind, kind or "empty")
         return _Asked(request.url, kind, dest, site, navigation and parent is None, foreign_top,
+                      self.other.owns(asker),
                       dict(request.headers).get("referer") if navigation else None)
 
     async def handle(self, route, request) -> None:
-        token = _ASKED.set(self._who(request))
+        asked = self._who(request)
+        token, before = _ASKED.set(asked), len(self.obs.blocked_requests)
         try:
             await super().handle(route, request)
         finally:
             _ASKED.reset(token)
+        # The harness may not go there; a visitor's browser would. What our page sees then is no sign.
+        if asked.ours and not self.obs.not_followed:
+            self.obs.not_followed = next((b for b in self.obs.blocked_requests[before:]
+                                          if not b.startswith(_KEPT)), "")
 
     async def install(self, context) -> None:
         self._hops: dict[str, _Asked] = {}
@@ -330,7 +339,7 @@ class VisitorRouter(_IdentityRouter):
         if asked is not None and asked.site == "cross-site" and asked.dest not in ("document", "iframe"):
             why = refused_by_network(dict(response.headers), response.content, asked.kind)
             if why:
-                self._blocked(f"kept from the other site by {why}")
+                self._blocked(f"{_KEPT} {why}")
                 raise RefusedByNetwork(why)
         return response
 
@@ -377,6 +386,7 @@ class IsolationObservation(PageObservation):
     clicked: str = ""                                       # the button whose click made `act`
     act: str = ""                                           # "POST /path": what the click would have sent
     writes: set[str] = field(default_factory=set)           # every write that was held
+    not_followed: str = ""                                  # why the harness did not go where our page led
     signs: dict[str, Any] = field(default_factory=dict)     # what a page of another site can see
 
     def evidence_fields(self) -> dict:
@@ -386,7 +396,7 @@ class IsolationObservation(PageObservation):
                 "took_the_window": self.took_the_window, "lines_of_text": len(self.lines),
                 "buttons": len(self.controls), "held_click": self.act, "held_writes": sorted(self.writes)[:20],
                 "fields_read": sorted(self.answers), "signs": self.signs,
-                "kept_by_the_browser": [b for b in self.blocked_requests if b.startswith("kept from")][:5]}
+                "kept_by_the_browser": [b for b in self.blocked_requests if b.startswith(_KEPT)][:5]}
 
 
 class OtherSite:
@@ -506,6 +516,8 @@ class IsolationContext(ProbeContext):
             for page in list(self.context.pages):
                 await _quietly(page.close())
             obs.cancelled = obs.cancelled or is_cancelled(self.router.cancel)
+            if obs.not_followed and not obs.load_error:
+                obs.load_error = f"the address leads where this run may not go ({obs.not_followed})"
             obs.navigation_bodies.clear()
         return obs
 

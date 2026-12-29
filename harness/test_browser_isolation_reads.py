@@ -65,6 +65,21 @@ class LeakTests(IsolationCase, unittest.TestCase):
                 self.assertEqual(self.judge(page, LEAK).status, "not_confirmed")
         self.assertIn(self.judge(ip.turning_frames(), LEAK).status, ("supported", "not_confirmed"))
 
+    def test_a_redirect_the_run_may_not_follow_is_no_sign(self):
+        result = self.judge(ip.leaves_the_scope(), LEAK)
+        self.assertEqual(result.status, "inconclusive", result.summary)
+        self.assertIn("where this run may not go", result.summary)
+
+    def test_a_redirect_on_the_same_site_is_followed(self):
+        def page(asked):
+            if asked.path == "/sign-in" or asked.signed_in:
+                return ip.LEAK_FLAWS["frames"](asked)
+            return ip.Answer("", status=302, headers=(("Location", "/sign-in"),))
+        result = self.judge(page, LEAK)
+        self.is_confirmed(result, LEAK)
+        self.assertIn("frame: frames: 3, else 0", result.evidence)
+        self.assertEqual({a.headers.get("sec-fetch-site") for a in self.asked if a.path == "/sign-in"}, {"cross-site"})
+
     def test_an_object_of_the_user_against_one_that_does_not_exist(self):
         result = self.judge(ip.orders("leaks"), LEAK, "/orders/41", owner="alice")
         self.is_confirmed(result, LEAK)
