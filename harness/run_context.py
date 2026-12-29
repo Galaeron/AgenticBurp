@@ -72,6 +72,7 @@ from harness.run_context_sessions import (  # noqa: E402
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
     split_set_cookie, _CASE_BOUND, _case_bound_class, WITHHOLDING_CAPABILITIES, without_unearned_note,
+    binary_request, wire_content,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
@@ -486,7 +487,7 @@ class TargetTransport:
                         resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
                     else:
                         resp = await client.request(method, hop.url, headers=hop.send_headers or None,
-                                                    content=hop.body if isinstance(hop.body, str) else None)
+                                                    content=wire_content(request, hop.body))
                         elapsed_ms = (time.perf_counter() - started) * 1000.0
             except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)

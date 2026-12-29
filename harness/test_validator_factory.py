@@ -77,6 +77,10 @@ class FactoryTest(unittest.TestCase):
                   "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass",
                   "passkey", "password_checks",
                   "mail_header", "mail_command", "export_formula", "format_string",
+                  "upload_photo",
+                  "upload_two_kinds",
+                  "upload_active", "upload_tools", "remote_include",
+                  "upload_settings", "upload_archive", "upload_race",
                   "browser_storage"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])
         self.assertEqual(reg.validators["ssrf"].timeout, 2.5)

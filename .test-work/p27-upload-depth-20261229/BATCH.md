@@ -4,7 +4,7 @@ Rules: [CONTRACT.md](../full-borrow-20261225/CONTRACT.md). For authorised tests 
 Owner's decision D5 (2026-12-29): **harmless files only, removed afterwards; on practice targets only until the owner has reviewed one live trial.**
 
 ## Build 1: practice targets, one place for the rule
-`engagement.practice_targets` (empty): hosts the operator owns for practice. One function says whether an address is one; loopback counts by itself, a name counts only if it is listed. Checks that carry "practice targets only" ask it at **every** send and refuse with a clear reason elsewhere; config cannot turn that off, only a code change
+`engagement.practice_targets` (empty): hosts the operator owns for practice. One function says whether an address is one; every one of them has to be listed, a loopback address too (owner's side, 2026-12-29: a tunnel on 127.0.0.1 can lead elsewhere). Checks that carry "practice targets only" ask it at **every** send and refuse with a clear reason elsewhere; config cannot turn that off, only a code change
 after the owner's review. P23 will use the same function.
 
 ## Build 2: in `file_upload_validator.py` or modules beside it, each with its own switch (off)

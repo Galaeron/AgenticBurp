@@ -46,6 +46,9 @@ class TypedRequest:
     # Non-empty when this send IS a cleanup step: the change log records it as a
     # restore_send with this reference (the cleanup it belongs to).
     restore_ref: str = ""
+    # The bytes of a body that is no text (an uploaded picture or archive). `body` is then their
+    # reading as text, which policy and evidence see; make one with `binary_request`.
+    raw_body: bytes | None = field(default=None, repr=False)
     # Set for a proof by delay (validators/timing_case.py): the seconds the target is asked
     # to wait, 0 for none. The time is then taken at the socket (run_context_send.timed_send),
     # the read may last that much longer, a cancel of the run ends it, nothing is resent.
@@ -61,6 +64,21 @@ class TypedRequest:
     # nothing is resent. Everything else of the send is recorded as ever. Only the
     # capabilities in WITHHOLDING_CAPABILITIES may ask for it: for others it is ignored.
     answer_note: "Callable[[int, str], str] | None" = field(default=None, compare=False, repr=False)
+
+
+def binary_request(method: str, url: str, headers: dict, data: bytes, **kw) -> "TypedRequest":
+    """A request with a body that is no text."""
+    return TypedRequest(method, url, headers=headers, body=data.decode("utf-8", "replace"), raw_body=data, **kw)
+
+
+def wire_content(request: "TypedRequest", body: object) -> "str | bytes | None":
+    """What goes on the wire for `body`, the text the gate admitted for this hop."""
+    raw = request.raw_body
+    if raw is None or not isinstance(body, str):
+        return body if isinstance(body, str) else None
+    if body != raw.decode("utf-8", "replace"):
+        raise ValueError("the bytes of a request are not the text its policy read")
+    return raw
 
 
 def without_unearned_note(request: "TypedRequest", capability: str) -> "TypedRequest":

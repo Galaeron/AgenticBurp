@@ -832,3 +832,38 @@ Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, 
 - Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (1 for `login_form`, 4 or 18 for the others); below that the part does not start.
 
 Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_form.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.
+
+# What an uploaded file really does (`validators.upload_depth`)
+
+All are off by default, each behind its own switch, and need `active_enabled`, `allow_mutating_replay` and an entry of their own in
+`mutating_ceiling_by_check`; without it nothing is sent. An upload is a write and so is its removal. Each check uploads at most
+`max_files` files in one run.
+
+| Check | Where | Writes | What stays | Entry needed |
+|---|---|---|---|---|
+| `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_active` | practice targets only | 6 uploads, 6 removals | nothing | 12 |
+| `upload_tools` | practice targets only | 2 uploads, 2 removals; with a call 10 and 10 | nothing | 4, and 20 to confirm |
+| `remote_include` | practice targets only | none, it only reads | nothing | none |
+| `upload_settings` | practice targets marked `resettable` | 7 uploads, 7 removals | nothing | 14 |
+| `upload_archive` | practice targets marked `resettable` | 8 uploads (at most 10), a removal each | the unpacked files, unless they go with their archive | 16 (20 for a TAR) |
+| `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
+
+- A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
+  `resettable`. An id or address that the captures name, or that two files of the run share, is never deleted.
+- A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded. That holds too when the target stops
+  answering in the middle: a file is named unless a read shows that it is gone.
+- A file that was served nowhere we looked is `REMOVAL NOT VERIFIED` when its `DELETE` was accepted, unless the address of the `DELETE`
+  answered before and answers 404 or 410 after. No other is uploaded then either.
+
+- `upload_settings` cannot put back a settings file that was there before, and a server can hide that one is there, whatever its address
+  answers. So it needs `resettable`, and it never writes over one that can be read. Reset the target afterwards.
+  Each of its nine states is read 8 times (about 110 requests for a confirmed run); the reads are no writes.
+- `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards. An entry
+  that was sent and not found again is named with the words "if the application unpacked it".
+
+Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
+`harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
+`harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
+`harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

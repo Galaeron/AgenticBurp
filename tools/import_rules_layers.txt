@@ -83,6 +83,7 @@ harness.route_templates
 harness.run_observations
 harness.scope_lock
 harness.security
+harness.practice_targets
 harness.withheld_values
 harness.source_identity
 harness.stated_cookies

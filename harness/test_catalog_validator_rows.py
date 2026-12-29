@@ -33,6 +33,7 @@ from harness.coverage_tracker import (
     leg_table_problems,
 )
 from harness.safety_gate import reset_default_gate
+from harness.validators.factory import UPLOAD_DEPTH
 from harness.validators.registry import ValidatorRegistry
 
 
@@ -53,6 +54,7 @@ def _registered_names() -> set[str]:
                                                 "session_identity": dict.fromkeys(
                                                     ("puzzling", "parallel_sessions", "computable_ids",
                                                      "lookalike_names", "captcha", "passkeys"), True),
+                                                "upload_depth": dict.fromkeys(UPLOAD_DEPTH.values(), True),
                                                 "mail_header": {"enabled": True},
                                                 "mail_command": {"enabled": True},
                                                 "export_formula": {"enabled": True},

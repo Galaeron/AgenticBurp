@@ -113,6 +113,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "engagement.max_precondition_legs": StrictInt | StrictStr,
     "engagement.phase_slices": dict[str, _Number],
     "engagement.access_expectations": list[_Mapping],
+    "engagement.practice_targets": list[Any],       # hosts, or {host, resettable} (practice_targets.py)
     "github_advisories.token": Optional[StrictStr],
     "kev_check.local_file": Optional[StrictStr],
     "effort_budget.total_tokens": Optional[StrictInt],

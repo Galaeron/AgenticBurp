@@ -208,8 +208,9 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
                           "this harness never tests one. Remove it.")
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
-    from harness import engagement_terms
+    from harness import engagement_terms, practice_targets
     errors.extend(engagement_terms.config_problems(cfg))
+    errors.extend(practice_targets.config_problems(cfg))
     from harness import unsafe_mode
     errors.extend(unsafe_mode.config_problems(cfg))
     from harness import ownership_declarations
@@ -368,6 +369,15 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.session_identity.lookalike_names",
     "validators.session_identity.captcha",
     "validators.session_identity.passkeys",
+    # Each uploads files of its own and removes them again.
+    "validators.upload_depth.photo_location",
+    "validators.upload_depth.two_kinds",
+    "validators.upload_depth.active_content",
+    "validators.upload_depth.server_settings",
+    "validators.upload_depth.file_tools",
+    "validators.upload_depth.remote_include",
+    "validators.upload_depth.archive_paths",
+    "validators.upload_depth.upload_race",
     # It tries passwords for the accounts the engagement terms list.
     "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.

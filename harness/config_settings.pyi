@@ -184,6 +184,7 @@ class EngagementServerErrorsSettings(BaseModel):
 
 
 class EngagementSettings(BaseModel):
+    practice_targets: list[Any]
     auto_escalate: bool
     max_auto_escalations: int
     driver_execute: bool
@@ -940,6 +941,7 @@ class ValidatorsSettings(BaseModel):
     mail_header: ValidatorsMailHeaderSettings
     mail_command: ValidatorsMailCommandSettings
     export_formula: ValidatorsExportFormulaSettings
+    upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
@@ -985,6 +987,21 @@ class ValidatorsUniquenessRaceSettings(BaseModel):
     enabled: bool
     burst_size: int
     mail_domains: list[Any]
+
+
+class ValidatorsUploadDepthSettings(BaseModel):
+    photo_location: bool
+    two_kinds: bool
+    active_content: bool
+    server_settings: bool
+    file_tools: bool
+    remote_include: bool
+    archive_paths: bool
+    upload_race: bool
+    max_files: int
+    max_bytes: int
+    callback_timeout: int | float
+    enabled: bool | None
 
 
 class ValidatorsVerbTamperSettings(BaseModel):
@@ -1493,6 +1510,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['mail_header
 def validator_section(validators: ValidatorsSettings, name: Literal['mail_command']) -> ValidatorsMailCommandSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['upload_depth']) -> ValidatorsUploadDepthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
 @overload

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
-                     private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
+                     practice_targets, private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
 from harness.run_context_scope import ScopePolicy
@@ -110,6 +110,7 @@ class SendCall:
     cleanup: bool = False       # the request restores what an earlier one changed
     host_name: str = ""         # the Host header sent instead of the URL's (host_name_refusal)
     answer_note: Any = None     # what is kept of an answer with other people's data (TypedRequest)
+    raw_body: bytes | None = None       # the bytes of a body that is no text (TypedRequest)
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -184,7 +185,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     allow_framing_headers=allow_framing_headers,
                     cleanup=bool(getattr(request, "restore_ref", "")),
                     host_name=getattr(request, "host_name", ""),
-                    answer_note=getattr(request, "answer_note", None))
+                    answer_note=getattr(request, "answer_note", None), raw_body=getattr(request, "raw_body", None))
     url = request.url
     if call.host_name:
         why = host_name_refusal(ctx, request, session_ref, capability)
@@ -304,6 +305,9 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     if masked:
         return call.refuse(transport, "blocked", url, "masked_value", masked,
                            guardrail=_guardrails.make("policy_other", reason=masked))
+    # 1a. practice targets -- a check that may run there only is asked at every send, redirects included.
+    if why := practice_targets.send_refusal(ctx, capability, url):
+        return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
     # 1b. withheld values -- a request built from a sanitised capture gets the session's
     #     live values; one whose withheld field the session has no value for is not sent.
     live = session.headers if session and ScopePolicy.origin_of(url) in session.allowed_origins else None
@@ -312,6 +316,9 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         ctx.withheld_refusals.append(filled.reason)
         return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
     url, headers, body = filled.url, filled.headers, filled.body
+    # A body that is no text goes out as its own bytes, or not at all: policy must have read their text.
+    if call.raw_body is not None and isinstance(body, str) and body != call.raw_body.decode("utf-8", "replace"):
+        return call.refuse(transport, "blocked", url, "body_changed", "not sent: the text policy read is not that of the request's bytes")
     if listed := listed_accounts.refusal(ctx, capability, url, body):
         return call.refuse(transport, "blocked", url, "listed_account", listed, guardrail=_guardrails.make("policy_other", reason=listed))
     # 1c. route circuit -- a route that has only ever answered 5xx is not

@@ -81,6 +81,7 @@ its own variant account, and the run identity the proof names is the victim.
 - `client_template_injection`, `client_prototype_pollution`, `dom_clobbering`, `html_injection`;
 - `framed_action`, `script_inclusion`, `cross_site_leak`;
 - `stored_credential`, `credential_kept_after_logout`, `cached_account_page`, `script_policy_gap`, `service_worker_script`;
+- `two_kind_upload`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -116,6 +117,8 @@ The profile defaults, and the score of the "if confirmed" vector:
 | Class | AC | PR | UI | S | Default C/I/A | Base C/I/A | If confirmed |
 |---|---|---|---|---|---|---|---|
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| active_upload | L | L | N | U | H/H/H | L/L/N | 8.8 high |
+| archive_path_traversal | L | N | N | U | N/H/L | N/L/N | 8.2 high |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | cached_account_page | H | N | R | U | L/N/N | L/N/N | 3.1 low |
@@ -133,6 +136,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | deserialization | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
+| file_tool_fetch | L | L | N | U | L/N/N | L/N/N | 4.3 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
 | format_string | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
 | formula_injection | H | L | R | U | L/L/N | N/L/N | 3.7 low |
@@ -163,12 +167,14 @@ The profile defaults, and the score of the "if confirmed" vector:
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
+| photo_location | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
 | public_backend_exposure | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| remote_file_inclusion | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | reset_account_swap | L | L | N | U | H/H/N | L/L/N | 8.1 high |
 | reset_link_poisoning | L | N | R | U | H/H/N | L/L/N | 8.1 high |
@@ -190,7 +196,10 @@ The profile defaults, and the score of the "if confirmed" vector:
 | stored_credential | H | N | R | U | L/L/N | L/L/N | 4.2 medium |
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
+| two_kind_upload | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | type_confusion | L | L | N | U | H/L/N | L/N/N | 7.1 high |
+| upload_race | H | N | N | U | L/L/N | N/L/N | 4.8 medium |
+| upload_server_settings | L | N | N | U | H/H/N | N/L/N | 9.1 critical |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |
