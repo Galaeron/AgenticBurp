@@ -7,10 +7,12 @@ from harness import config_model
 from harness.mail_sink import Settings, mailroom
 from harness.run_context import RunContext
 from harness.testing_fixtures import output_runs, output_server, reset_runs, reset_server
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.validators.mail_header_validator import LEAST, MailHeaderValidator
 from harness.validators.reset_flow import CASES, LEG
 
+setUpModule, tearDownModule = module_temp_store()
 SHIPPED = config_model.shipped_config()["mail_sink"]
 
 
