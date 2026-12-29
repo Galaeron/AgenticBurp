@@ -31,6 +31,7 @@ import io
 import json
 import re
 import tarfile
+import threading
 import time
 import zipfile
 from typing import Any
@@ -198,7 +199,9 @@ def ask(check: Any, words: str = "", *, options: dict[str, Any] | None = None, *
             result: ValidationResult = await check(allowed_hosts=["127.0.0.1"], run_context=run, **(options or {})).validate(
                 _finding(check), world.upload())
             return result, run
-    with LoopbackApp(world) as app:
+    app = LoopbackApp(world)
+    app.thread = threading.Thread(target=app.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)     # ends sooner
+    with app:
         world.base = app.base
         result, run = asyncio.run(go())
         return result, world, run
