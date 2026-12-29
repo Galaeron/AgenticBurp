@@ -50,6 +50,7 @@ def _registered_names() -> set[str]:
                                                 "oauth": {"complete_flows": True},
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
+                                                "browser_storage": {"enabled": True},
                                                 "type_confusion": {"enabled": True},
                                                 "repeated_parameters": {"enabled": True},
                                                 "query_injection": {"enabled": True},

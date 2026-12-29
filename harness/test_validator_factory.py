@@ -73,7 +73,8 @@ class FactoryTest(unittest.TestCase):
                   "identity_drift", "uniqueness_race", "one_time_credential", "workflow_misuse",
                   "optimistic_lock", "jndi_injection", "prompt_canary", "public_backends",
                   "browser_messages", "client_injection", "code_eval", "argument_option", "page_directives",
-                  "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow"}
+                  "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow",
+                  "browser_storage"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])
         self.assertEqual(reg.validators["ssrf"].timeout, 2.5)
         self.assertIs(reg.validators["ssrf"]._collab, reg.collaborator)

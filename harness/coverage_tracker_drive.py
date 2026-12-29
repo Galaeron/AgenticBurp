@@ -95,6 +95,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "optimistic_lock",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss", "browser_messages", "client_injection", "browser_isolation",
+    "browser_storage",
     # multi-step protocol flows, not established safe to overlap
     "oauth", "websocket",
     # finished flows: one browser and one login an account, one request at a time

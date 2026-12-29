@@ -305,6 +305,15 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # What a page keeps in the browser, and whether its script policy holds; a browser of its own kind.
+    "browser_storage": (".browser_storage_validator:BrowserStorageValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
+        "parts": frozenset(cls for cls, on in {
+            "stored_credential": s.stored_credentials, "credential_kept_after_logout": s.logout,
+            "cached_account_page": s.cached_pages, "script_policy_gap": s.script_policy,
+            "service_worker_script": s.service_worker}.items() if on is True),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # A JSON value of another type, and a name sent twice: reads, a captured POST search, and (types)
     # the login of an identity the run owns. Both default off.
     "type_confusion": (".type_confusion_validator:TypeConfusionValidator",
@@ -354,7 +363,8 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow"})
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow",
+    "browser_storage"})
 
 
 def validator_class(name: str):

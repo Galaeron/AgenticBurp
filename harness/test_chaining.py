@@ -233,6 +233,9 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
         # What another website gets of a page: the same, no chain rule yet.
         "framed_action", "script_inclusion", "cross_site_leak",
+        # What a page keeps in the browser and lets in: the same, no chain rule yet.
+        "stored_credential", "credential_kept_after_logout", "cached_account_page",
+        "script_policy_gap", "service_worker_script",
         # Odd types and repeated names: standalone flaws of one read, no chain rule yet.
         "type_confusion", "repeated_parameter",
         # Finished OAuth flows: standalone classes, no chain rule yet.

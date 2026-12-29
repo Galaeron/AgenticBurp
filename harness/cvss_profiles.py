@@ -139,6 +139,12 @@ PROFILES: dict[str, Profile] = {
     "framed_action": _p("N", "L", "N", _NLN, ui="R"),
     "script_inclusion": _p("L", "N", "N", _LNN, ui="R"),
     "cross_site_leak": _p("L", "N", "N", _LNN, ui="R"),
+    # browser_storage: another hole (a script on the page) or the same machine comes first in each.
+    "stored_credential": _p("H", "N", "N", _LLN, ui="R"),
+    "credential_kept_after_logout": _p("H", "N", "N", _LLN, ui="R"),
+    "cached_account_page": _p("L", "N", "N", _LNN, av="P"),
+    "script_policy_gap": _p("L", "N", "N", _NLN, ui="R"),
+    "service_worker_script": _p("L", "N", "N", _LLN, ui="R"),
     "open_redirect": _p("L", "L", "N", _NLN, ui="R"),
     "cors": _p("H", "N", "N", _LNN, ui="R"),
     "websocket": _p("H", "L", "N", _LNN, ui="R"),

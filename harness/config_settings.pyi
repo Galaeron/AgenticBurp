@@ -593,6 +593,18 @@ class ValidatorsBrowserMessagesSettings(BaseModel):
     wait_ms: int
 
 
+class ValidatorsBrowserStorageSettings(BaseModel):
+    enabled: bool
+    stored_credentials: bool
+    logout: bool
+    cached_pages: bool
+    script_policy: bool
+    service_worker: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBusinessFlowSettings(BaseModel):
     enabled: bool
     read_backs: list[str]
@@ -841,6 +853,7 @@ class ValidatorsSettings(BaseModel):
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
     browser_isolation: ValidatorsBrowserIsolationSettings
+    browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
@@ -1368,6 +1381,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['browser_mes
 def validator_section(validators: ValidatorsSettings, name: Literal['client_injection']) -> ValidatorsClientInjectionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_isolation']) -> ValidatorsBrowserIsolationSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_storage']) -> ValidatorsBrowserStorageSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
