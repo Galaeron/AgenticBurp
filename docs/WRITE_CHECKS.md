@@ -838,9 +838,13 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 |---|---|---|---|---|
 | `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
 | `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_active` | practice targets only | 6 uploads, 6 removals | nothing | 12 |
+| `upload_tools` | practice targets only | 2 uploads, 2 removals; with a call 10 and 10 | nothing | 4, and 20 to confirm |
+| `remote_include` | practice targets only | none, it only reads | nothing | none |
 
 - A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
   `resettable`. An id that the captured uploads were given, or one that was given twice, is never deleted.
 - A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
 
-Tests: `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+Tests: `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`,
+`harness/test_remote_include.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

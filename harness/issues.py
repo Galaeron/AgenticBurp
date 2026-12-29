@@ -595,6 +595,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "export_formula": ("formula_injection",), "format_string": ("format_string",),
     "upload_two_kinds": ("two_kind_upload",),
     "upload_photo": ("photo_location",),
+    "upload_active": ("active_upload",), "upload_tools": ("file_tool_fetch",), "remote_include": ("remote_file_inclusion",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1103,6 +1104,9 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "format_string": "User input must be an argument of an output function, never its format.",
     "two_kind_upload": "An uploaded picture must never be served as a page of the application.",
     "photo_location": "A picture shown to others must not say where it was taken.",
+    "active_upload": "An uploaded file must never be run by the server.",
+    "file_tool_fetch": "A tool that reads an uploaded picture must not fetch what the picture refers to.",
+    "remote_file_inclusion": "User input must never choose the file or the address a page is included from.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",
 }

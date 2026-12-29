@@ -21,7 +21,9 @@ from harness.validators.factory import SPECS, UPLOAD_DEPTH, ValidatorFactory, va
 
 setUpModule, tearDownModule = module_temp_store()
 # row -> (leg, the flaw of World that it proves)
-ROWS = {"AV-UPLOAD-PHOTO-01": ("upload_photo", "keeps"), "AV-UPLOAD-KINDS-01": ("upload_two_kinds", "pages")}
+ROWS = {"AV-UPLOAD-PHOTO-01": ("upload_photo", "keeps"), "AV-UPLOAD-KINDS-01": ("upload_two_kinds", "pages"),
+        "AV-UPLOAD-ACTIVE-01": ("upload_active", "runs"), "AV-UPLOAD-TOOLS-01": ("upload_tools", "renders"),
+        "AV-REMOTE-INCLUDE-01": ("remote_include", "includes")}
 FLAWS = " ".join(flaw for _, flaw in ROWS.values())
 CLASSES = {leg: LEGS[leg].finding_class for leg in LEGS}
 
@@ -36,7 +38,7 @@ class DriveTests(unittest.TestCase):
         for name in SPECS:
             if name not in LEGS:
                 validators.setdefault(name, {})["enabled"] = False
-        validators["upload_depth"] = {**validators.get("upload_depth", {}), **switches}
+        validators["upload_depth"] = {**validators.get("upload_depth", {}), "callback_timeout": 0.3, **switches}
         validators["mutating_ceiling_by_check"] = dict.fromkeys(LEGS, 20)
         config.setdefault("engagement", {})["practice_targets"] = ["127.0.0.1"]
 
@@ -115,7 +117,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual({section[name] for name in switches}, {False})
 
     def test_the_least_writes_are_those_the_guardrails_name(self):
-        for leg in UPLOAD_DEPTH:
+        for leg in [leg for leg in UPLOAD_DEPTH if leg != "remote_include"]:        # it only reads
             self.assertEqual(guardrails.CEILING_LEGS[leg], (validator_class(leg).least_writes, True), leg)
             self.assertLessEqual(validator_class(leg).least_writes, 20)
 

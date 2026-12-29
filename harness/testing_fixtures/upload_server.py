@@ -9,6 +9,13 @@
   renames      files get another name                 token        an upload needs the page's one-time token
   refuses      no upload is taken
   pages        an .html file is served as a page    as_text      it is served as text     as_download  as a page to download
+  runs         a .php file is computed when read    runs_all     every file is             flaky      or not, by chance
+  any_by_chance  any file is computed or not, by chance
+  renders      an SVG's picture address is fetched   previews     every address in a file is fetched
+  by_chance    an address in a file is fetched or not, by chance
+  GET /index.php?page=home.php   a page by its name, from the server's own list
+  includes     an address is fetched and run         shows        fetched and shown          sums       and every a*b worked out
+  adds_ending  ".php" is put behind the name
   any_page     every file is served as a page       checks_name  a file named .html is refused
 """
 from __future__ import annotations
@@ -17,13 +24,29 @@ import json
 import random
 import re
 import secrets
+import urllib.request
 from email.parser import BytesParser
 from typing import Any
+from urllib.parse import parse_qs
 
 from harness.models import HttpExchange
 
 TOKEN = "Bearer t-alice"
 _TYPES = {"jpg": "image/jpeg", "gif": "image/gif", "svg": "image/svg+xml"}
+
+
+_PHP = re.compile(r"<\?php echo (\d+)\*(\d+); \?>")
+
+
+def run_php(text: str) -> str:
+    """The one statement the checks write, worked out."""
+    return _PHP.sub(lambda m: str(int(m[1]) * int(m[2])), text)
+
+
+def fetch(url: str) -> str:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=5) as answer:
+        return str(answer.read().decode())
 
 
 class World:
@@ -33,12 +56,13 @@ class World:
         self.words, self.base, self.chance = set(words.split()), base, random.Random(seed)
         self.files: dict[int, tuple[str, bytes]] = {1: ("mine.jpg", b"\xff\xd8\xffthe user's own")}
         self.tokens: set[str] = set()
+        self.fetch: Any = fetch
         self.users: tuple[str, ...] = (TOKEN,)
         self.log: list[tuple[str, str]] = []
 
     # -- captures -----------------------------------------------------------------------------------------------------
     def capture(self, method: str, path: str, *, status: int = 200, answer: str = "", body: str = "", kind: str = "") -> HttpExchange:
-        return HttpExchange(url=self.base + path, method=method, response_status=status, response_body=answer, response_headers={},
+        return HttpExchange(url=self.base + path, method=method, response_status=status, response_body=answer, response_headers={"X-Powered-By": "PHP"},
                             request_headers={"Authorization": TOKEN, "Referer": self.base + "/files", **({"Content-Type": kind} if kind else {})}, request_body=body)
 
     def upload(self) -> HttpExchange:
@@ -47,16 +71,21 @@ class World:
         return self.capture("POST", "/files", answer='{"id": 1, "url": "/files/1/mine.jpg"}', body=body,
                             kind="multipart/form-data; boundary=b0")
 
+    def page(self) -> HttpExchange:
+        return self.capture("GET", "/index.php?page=home.php", answer="<p>Welcome</p>")
+
     def captures(self) -> list[HttpExchange]:
-        return [self.upload(), self.capture("DELETE", "/files/7", status=204)]
+        return [self.upload(), self.capture("DELETE", "/files/7", status=204), self.page()]
 
     # -- the application ----------------------------------------------------------------------------------------------
     def __call__(self, method: str, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], Any]:
-        path = path.split("?")[0]
+        path, _, query = path.partition("?")
         self.log.append((method, path))
         known = headers.get("authorization") in self.users
         if method == "POST" and path == "/files":
             return self._store(headers, body) if known else (401, {}, "sign in")
+        if method == "GET" and path == "/index.php":
+            return self._include(parse_qs(query).get("page", [""])[0])
         if method == "GET" and path == "/files":
             return self._page()
         if m := re.fullmatch(r"/files/(\d+)(?:/([^/]+))?", path):
@@ -66,6 +95,29 @@ class World:
             if number in self.files and m[2] == self.files[number][0]:
                 return self._serve(number) if known or "private" not in self.words else (401, {}, "sign in")
         return 404, {}, "not here"
+
+    def _include(self, name: str) -> tuple[int, dict[str, str], str]:
+        name += ".php" if "adds_ending" in self.words else ""
+        if name.startswith("http://") and (how := self.words & {"includes", "shows", "sums"}):
+            text = self.fetch(name)
+            if "includes" in how:
+                text = run_php(text)
+            elif "sums" in how:
+                text = re.sub(r"(\d+)\*(\d+)", lambda m: str(int(m[1]) * int(m[2])), run_php(text))
+            return 200, {"Content-Type": "text/html"}, f"<div>{text}</div>"
+        return (200, {"Content-Type": "text/html"}, "<p>Welcome</p>") if name.startswith("home.php") else (404, {}, "no such page")
+
+    def _tool(self, name: str, text: str) -> None:
+        """What a picture tool does with a file it was given."""
+        seen = [url for url in re.findall(r'http://[^\s"<]+', text) if "w3.org" not in url]
+        if "renders" in self.words and name.endswith(".svg"):
+            seen = re.findall(r'<image[^>]*href="([^"]+)"', re.sub(r"<!--.*?-->", "", text))
+        elif "by_chance" in self.words:
+            seen = seen[:self.chance.random() < 0.7]
+        elif "previews" not in self.words:
+            seen = []
+        for url in seen:
+            self.fetch(url)
 
     def _page(self) -> tuple[int, dict[str, str], str]:
         if "token" not in self.words:
@@ -94,6 +146,7 @@ class World:
         if "renames" in self.words:
             name = f"{secrets.token_hex(4)}.{name.rpartition('.')[2]}"
         self.files[number] = (name, data)
+        self._tool(name, data.decode("utf-8", "replace"))
         return 201, {"Content-Type": "application/json"}, json.dumps({"id": number, "url": f"/files/{number}/{name}"})
 
     def _delete(self, number: int) -> tuple[int, dict[str, str], str]:
@@ -107,6 +160,10 @@ class World:
         name, data = self.files[self.chance.choice([n for n in self.files if n > 1]) if "mixed" in self.words else number]
         if "keeps" not in self.words and data[2:4] == b"\xff\xe1":         # the EXIF block goes
             data = data[:2] + data[4 + int.from_bytes(data[4:6], "big"):]
+        if "runs_all" in self.words or name.endswith(".php") and ("runs" in self.words or "flaky" in self.words and self.chance.random() < 0.9):
+            data = run_php(data.decode("utf-8", "replace")).encode()
+        if "any_by_chance" in self.words and self.chance.random() < 0.5:
+            data = run_php(data.decode("utf-8", "replace")).encode()
         kind = _TYPES.get(name.rpartition(".")[2], "application/octet-stream")
         if "any_page" in self.words or name.endswith(".html") and self.words & {"pages", "as_download"}:
             kind = "text/html"

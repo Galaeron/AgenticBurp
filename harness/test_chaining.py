@@ -251,6 +251,7 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # P27, validators.upload_depth: standalone classes, no chain rule yet.
         "two_kind_upload",
         "photo_location",
+        "active_upload", "file_tool_fetch", "remote_file_inclusion",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",

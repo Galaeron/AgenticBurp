@@ -198,6 +198,9 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # P27: what an upload really does.
     "AV-UPLOAD-KINDS-01": ("two_kind_upload", "upload_two_kinds"),
     "AV-UPLOAD-PHOTO-01": ("photo_location", "upload_photo"),
+    "AV-UPLOAD-ACTIVE-01": ("active_upload", "upload_active"),
+    "AV-UPLOAD-TOOLS-01": ("file_tool_fetch", "upload_tools"),
+    "AV-REMOTE-INCLUDE-01": ("remote_file_inclusion", "remote_include"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -475,7 +478,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 134)
+        self.assertEqual(rep["totals"]["requirements"], 137)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

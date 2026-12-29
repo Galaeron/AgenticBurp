@@ -241,6 +241,9 @@ PROFILES: dict[str, Profile] = {
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     # P27, validators.upload_depth.
     "two_kind_upload": _p("L", "L", "N", _LLN, ui="R", s="C"),
+    "active_upload": _p("H", "H", "H", _LLN, pr="L", note="a harmless sum proved it; the same way runs any program"),
+    "file_tool_fetch": _p("L", "N", "N", _LNN, pr="L", note="a call to our own listener proved it, not what else can be reached"),
+    "remote_file_inclusion": _p("H", "H", "H", _LLN, note="a harmless sum proved it; the same way runs any program"),
     "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),

@@ -81,7 +81,7 @@ MUTATING_LEGS = frozenset({
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
     "password_checks",
     "mail_header", "export_formula", "upload_two_kinds",
-    "upload_photo"})
+    "upload_photo", "upload_active", "upload_tools"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
     "auth_sequence", "mail_command", "format_string", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
@@ -99,7 +99,7 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "password_checks": (9, True),
     "mail_header": (9, True), "export_formula": (20, True),
     "upload_two_kinds": (4, True),
-    "upload_photo": (4, True)}
+    "upload_photo": (4, True), "upload_active": (12, True), "upload_tools": (4, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
 BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_race",
                         "one_time_credential"})
@@ -115,7 +115,8 @@ OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
 # Legs that need a callback listener (validators.oob_callbacks_enabled): leg -> every
 # case needs one (True), or only the out-of-band cases do and the in-band ones run.
 CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False,
-                 "jwt_forge": False, "argument_option": False, "page_directives": False}
+                 "jwt_forge": False, "argument_option": False, "page_directives": False,
+                 "upload_tools": True, "remote_include": True}
 
 
 @dataclass(frozen=True)

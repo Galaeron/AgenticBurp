@@ -40,7 +40,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
-           "mail_header mail_command export_formula format_string upload_photo upload_two_kinds "
+           "mail_header mail_command export_formula format_string upload_photo upload_two_kinds upload_active upload_tools "
            "browser_storage").split()
 
 
@@ -146,6 +146,8 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         config.setdefault("engagement_terms", {})["one_session_per_account"] = any(p.group == "one_session" for p in known)
         validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
         validators["upload_depth"].update({k: True for k, v in validators["upload_depth"].items() if v is False})
+        validators["upload_depth"]["callback_timeout"] = 0.4
+        config.setdefault("engagement", {})["practice_targets"] = [HOST]
         validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
         config["engagement_terms"]["password_accounts"] = [
             {"login": f"http://{HOST}:{port}/{p.name}/login", "account": LISTED[p.name]} for p in known if p.name in LISTED]

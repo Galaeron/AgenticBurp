@@ -38,12 +38,13 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "jndi_injection", "ldap_injection", "xpath_injection", "query_language_injection",
         "client_template_injection", "dom_clobbering", "html_injection",
         "code_eval", "argument_injection", "page_directive_injection",
-        "mail_header_injection", "mail_command_injection", "formula_injection", "format_string"),
+        "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
+        "remote_file_inclusion"),
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
         "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap",
-        "two_kind_upload"),
+        "two_kind_upload", "active_upload"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),
@@ -57,7 +58,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "reset_link_poisoning", "reset_token_reuse", "reset_without_token", "reset_token_outlives_change"),
     "A08:Integrity-Failures": (
         "service_worker_script", "deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
-    "A10:SSRF": ("ssrf",),
+    "A10:SSRF": ("ssrf", "file_tool_fetch"),
 }
 OWASP_BY_CLASS = {cls: cat for cat, classes in _OWASP_CLASSES.items() for cls in classes}
 # Product classes that name no OWASP 2021 category.

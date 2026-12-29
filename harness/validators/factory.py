@@ -122,7 +122,8 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 
 
 # leg -> its switch in validators.upload_depth.
-UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds"}
+UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds", "upload_active": "active_content",
+                "upload_tools": "file_tools", "remote_include": "remote_include"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
                     **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
@@ -136,6 +137,11 @@ def _session_identity(_section, factory) -> dict:
 def _upload_depth(_section, factory) -> dict:
     settings = importlib.import_module("harness.validators.upload_leg").UploadSettings.of(factory.section("upload_depth"))
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
+def _upload_tools(section, factory) -> dict:
+    oob = _oob(section, factory)
+    return {**_upload_depth(section, factory), "collaborator": oob["collaborator"], "oob_callbacks_enabled": oob["oob_callbacks_enabled"]}
 
 
 def _password_checks(section, factory) -> dict:
@@ -193,6 +199,9 @@ SPECS: dict[str, _Spec] = {
     # P27, what an uploaded file really does; each has its switch in validators.upload_depth. Default off.
     "upload_photo": (".upload_photo_validator:UploadPhotoValidator", _upload_depth),
     "upload_two_kinds": (".upload_two_kinds_validator:UploadTwoKindsValidator", _upload_depth),
+    "upload_active": (".upload_active_validator:UploadActiveValidator", _upload_depth),
+    "upload_tools": (".upload_tools_validator:UploadToolsValidator", _upload_tools),
+    "remote_include": (".remote_include_validator:RemoteIncludeValidator", _oob),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),

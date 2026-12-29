@@ -235,6 +235,7 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # validators.upload_depth (P27)
     "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
+    "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -376,6 +377,7 @@ PROVISIONAL_MARKERS = frozenset({
     # validators.upload_depth (P27)
     "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
+    "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",
