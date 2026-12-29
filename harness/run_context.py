@@ -297,6 +297,7 @@ class TargetTransport:
                   elapsed_ms: float | None = None,
                   size_bytes: int | None = None) -> "evidence.ExchangeArtifact":
         url, req_body = private_sends.shown_url(url), private_sends.shown_body(req_body)
+        url = security.redact_secrets_in_url(url)      # what is written down below is only for a reader
         req_headers, resp_headers = private_sends.shown_headers(req_headers), private_sends.shown_headers(resp_headers)
         artifact = evidence.ExchangeArtifact.make(
             request_ref=url, response_ref="" if status is None else f"HTTP {status}",
@@ -353,18 +354,18 @@ class TargetTransport:
                     if size_bytes is not None:
                         data["bytes"] = size_bytes
                     try:
-                        from harness import security, store
+                        from harness import store
                         req_record = {
                             "method": method,
-                            "url": security.redact_secrets_in_url(url),
+                            "url": url,
                             "headers": security.redact_headers(req_headers or {}),
-                            "body": (security.redact_secrets_in_body(req_body)
+                            "body": (security.redact_stored_body(req_body)
                                      if req_body is not None else None),
                         }
                         resp_record = {
                             "status": status,
-                            "headers": security.redact_headers(resp_headers or {}),
-                            "body": (security.redact_secrets_in_body(resp_body)
+                            "headers": security.stored_headers(resp_headers),
+                            "body": (security.redact_stored_body(resp_body)
                                      if resp_body is not None else None),
                         }
                         req_bytes = json.dumps(req_record, sort_keys=True).encode("utf-8")

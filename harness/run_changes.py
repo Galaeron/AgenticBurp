@@ -21,9 +21,11 @@ run an output directory the log is rewritten atomically to <run_id>.changes.json
 """
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -47,6 +49,9 @@ RESTORE_SEND = "restore_send"       # this send IS a cleanup step
 # Per finding, at most this many distinct objects owned by another identity are touched.
 FOREIGN_OBJECT_CAP = 3
 FOREIGN_OBJECT_CAP_REASON = "foreign_object_cap"
+
+_DIGEST_KEY = secrets.token_bytes(16)
+
 
 def redacted_path(url: str) -> str:
     try:
@@ -357,17 +362,22 @@ class ForeignObjects:
 
 
 def foreign_object_id(url: str) -> str:
-    """The object a send to `url` names: its path and query, secrets redacted."""
+    """The object a send to `url` names: its path and query, secrets redacted. Two objects that differ
+    only in a redacted value stay two: a digest, keyed for this process, tells them apart."""
+    mark = ""
     try:
         from harness import security
-        url = security.redact_secrets_in_url(url or "")
+        shown = security.redact_secrets_in_url(url or "")
+        if shown != url:
+            mark = " #" + hmac.new(_DIGEST_KEY, (url or "").encode("utf-8", "replace"), "sha256").hexdigest()[:8]
+        url = shown
     except Exception:  # boundary: bookkeeping; the raw URL still names the object
         pass
     try:
         parts = urlsplit(url or "")
     except Exception:  # boundary: bookkeeping; the raw URL still names the object
         return url or ""
-    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "") + mark
 
 
 def issue_key_of(finding, url: str, method: str = "") -> str:

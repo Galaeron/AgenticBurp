@@ -15,7 +15,7 @@ from harness.orchestrator_chain_stages import (
     DiscoveryOut, EngagementArgs, EngagementValidators, LegsOut, carry,
 )
 from harness import run_context as _run_context_mod
-from harness import confirmation_gate, evidence, global_throttle, scope_discovery, store
+from harness import confirmation_gate, evidence, global_throttle, scope_discovery, security, store
 from harness.orchestrator_chain_support import (
     _ConfirmationCache,
     _access_control_shape_gap,
@@ -484,10 +484,11 @@ class _EngagementLegs:
             # all for this case. Stamp one summary EXECUTION event from data already
             # in hand here -- instrumentation only, via the SAME evidence_ledger.emit
             # API, never a second ledger.
+            shown = security.redact_secrets_in_url(exchange.url)
             evidence_ledger.emit(
                 evidence_ledger.EventType.EXECUTION, case.case_id,
-                f"{validator_name} probe against {exchange.url}"[:500],
-                data={"request": f"{(exchange.method or 'GET').upper()} {exchange.url}",
+                f"{validator_name} probe against {shown}"[:500],
+                data={"request": f"{(exchange.method or 'GET').upper()} {shown}",
                       "response": (res.evidence or res.summary or "")[:1000]},
                 provenance=evidence_ledger.Provenance.capture(
                     config=getattr(self.orch, "config", {})),

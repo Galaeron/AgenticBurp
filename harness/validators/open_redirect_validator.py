@@ -36,6 +36,7 @@ import httpx
 
 from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
+from harness.private_sends import Keeper
 from harness.run_observations import allowed_redirect_targets
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
@@ -153,6 +154,12 @@ def _bypass_payloads(token: str, allowed: str) -> list[tuple[str, str]]:
     return out
 
 
+def _shown_payload(payload: str) -> str:
+    """A payload for a text: the allowed URL a bypass shape carries was read from the application's own
+    answers, so its values are withheld."""
+    return re.sub(r"(?<=[?#/])https?://.*", lambda m: Keeper().url(m.group()), payload, flags=re.DOTALL)
+
+
 def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
     qs = dict(parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True))
     out = []
@@ -254,7 +261,7 @@ class OpenRedirectValidator(Validator):
         out = [("", payload) for payload in self._payloads(token)]
         if method == "GET" and loc == "query":
             for allowed in self._allowed_targets(exchange, param):
-                out += [(f"{shape} ({allowed})", payload)
+                out += [(f"{shape} ({Keeper().url(allowed)})", payload)
                         for shape, payload in _bypass_payloads(token, allowed)]
         return out
 
@@ -318,7 +325,7 @@ class OpenRedirectValidator(Validator):
             sweep.refused, sweep.held = e.decision.reason, guardrails.from_authorization(e.decision)
             return None
         except httpx.HTTPError as e:
-            sweep.errors.append(f"{param!r} = `{payload}`: {e.__class__.__name__}")
+            sweep.errors.append(f"{param!r} = `{_shown_payload(payload)}`: {e.__class__.__name__}")
             return None
         location = ""
         try:
@@ -337,8 +344,8 @@ class OpenRedirectValidator(Validator):
         if not sweep.candidate and outcome == "candidate":
             why = ("it stays on the target's own origin" if is_redirect
                    else f"HTTP {resp.status_code} is not a redirect status")
-            sweep.candidate = (f"Set {loc} param {param!r} to `{payload}`; the response carried "
-                               f"Location: {location}, but {why}.")
+            sweep.candidate = (f"Set {loc} param {param!r} to `{_shown_payload(payload)}`; the response carried "
+                               f"Location: {Keeper().url(location)}, but {why}.")
         return None
 
     async def _redirect_confirmed(self, sweep: _RedirectSweep, loc: str, param: str, shape: str,
@@ -361,9 +368,9 @@ class OpenRedirectValidator(Validator):
             self.name, "confirmed", "open_redirect", confidence=0.9,
             summary=f"Open redirect confirmed: the {loc} parameter {param!r} controls the "
                     f"Location the server redirects to.",
-            evidence=f"Set {param!r} to `{payload}`; the server responded with HTTP "
+            evidence=f"Set {param!r} to `{_shown_payload(payload)}`; the server responded with HTTP "
                      f"{resp.status_code}, a redirect to the off-origin sentinel host "
-                     f"{_SENTINEL_HOST!r} (Location: {location}).{bypass}",
+                     f"{_SENTINEL_HOST!r} (Location: {Keeper().url(location)}).{bypass}",
             tested_parameters=sweep.tested,
         ).with_artifacts(baseline=baseline, attack=resp, controls=[control])
 

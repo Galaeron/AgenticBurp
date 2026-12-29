@@ -67,7 +67,7 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.intermediary_block import intermediary_block, throttled
 from harness.models import Finding, HttpExchange
-from harness.security import redact_session_ids_in_url
+from harness.private_sends import Keeper
 from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
@@ -484,7 +484,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             try:
                 anon_got = await self._send_alone("GET", url, dict(headers))
             except httpx.HTTPError as e:
-                failed = failed or (f"the anonymous control GET {redact_session_ids_in_url(url)} "
+                failed = failed or (f"the anonymous control GET {Keeper().url(url)} "
                                     f"failed ({type(e).__name__})")
                 continue
             if authed(anon_got.status_code, anon_got.text):
@@ -494,7 +494,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             if denial:
                 return (url, got.status_code, denial, got, anon_got), ""
             failed = failed or (
-                f"the anonymous control GET {redact_session_ids_in_url(url)} answered HTTP "
+                f"the anonymous control GET {Keeper().url(url)} answered HTTP "
                 f"{anon_got.status_code}, which is not an "
                 f"authorization denial (only 401/403, a redirect to a login page or a login page is)")
         return None, failed
@@ -924,12 +924,12 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             location = anon_got.headers.get("location") or ""
             blocker = intermediary_block(anon_got.text or "")
             if 300 <= status < 400 and _MFA_MARKERS.search(location):
-                anon_answer = f"HTTP {status}, a redirect to the second-factor step {location}"
+                anon_answer = f"HTTP {status}, a redirect to the second-factor step {Keeper().url(location)}"
             else:
                 denial = _anonymous_denial(status, anon_got.text or "", location)
                 if not denial:
                     anon_answer = f"HTTP {status}" + (
-                        f" (redirect to {location})" if 300 <= status < 400 and location else "") + (
+                        f" (redirect to {Keeper().url(location)})" if 300 <= status < 400 and location else "") + (
                         f" with an intermediary's block page ({blocker}), not the application's"
                         if blocker else "")
         return False, anon_got, anon_answer, denial

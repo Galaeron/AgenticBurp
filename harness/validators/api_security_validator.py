@@ -59,6 +59,7 @@ from .api_security_exposure import (
 )
 from harness import guardrails
 from harness.intermediary_block import throttled
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 
 if TYPE_CHECKING:
@@ -784,7 +785,7 @@ class ApiSecurityValidator(Validator):
         except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
-        url, before, after_note, loc_url = ma.url, ma.before, ma.after_note, ma.loc_url
+        url, before, after_note, loc_url = ma.url, ma.before, ma.after_note, Keeper().url(ma.loc_url)
         field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(ma.submitted)
         status = ma.response.status_code
         stored = ma.after is not None and _holds(_probe_values(ma.after), ma.submitted)

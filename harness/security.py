@@ -135,7 +135,10 @@ def redact_headers(headers: dict[str, str]) -> dict[str, str]:
                     f"JWT header only: {json.dumps(jwt_header, sort_keys=True)}]"
                 )
                 continue
-        result[k] = REDACTED_PLACEHOLDER if is_secret_header_name(k) else v
+        if is_secret_header_name(k):
+            result[k] = REDACTED_PLACEHOLDER
+        else:
+            result[k] = redact_secrets_in_url(v) if k.lower() in _ADDRESS_HEADERS else v
     return result
 
 
@@ -263,6 +266,25 @@ def is_identity_credential_header(name) -> bool:
             and _REQUEST_BINDING_HEADER_PATTERN.search(name.strip().lower()) is None)
 
 
+# Headers whose value is an address.
+_ADDRESS_HEADERS = frozenset({"location", "content-location", "referer", "refresh"})
+# Parameters that carry a one-time value in an address, under names that mean something harmless in a
+# body or a form (a product `code`, an order's `state`).
+_ONE_TIME_NAME = re.compile(
+    r"(?:^|_)(?:code|state)$|^(?:ticket|nonce|otp|key|hash|sig|signature|assertion|samlresponse|samlart)$"
+    r"|token|secret|passw|verifier")
+_ORDINARY_WORD = re.compile(r"[a-z]+(?:[-_ ][a-z]+)*|[A-Z][a-z]+")     # state=in_progress
+_NOT_IN_A_TICKET = re.compile(r"[\s'\"<>(){}\[\]|\\;]")                  # code=1' OR '1'='1
+
+
+def _is_one_time_value(name: str, value: str) -> bool:
+    """Whether an address parameter holds a one-time value: by its name, and by a value that is
+    neither an ordinary word, nor short, nor an injection payload."""
+    name = re.sub(r"[\s-]|(?<=[a-z])(?=[A-Z])", "_", name.strip()).lower()      # resetCode
+    return (len(value) >= 6 and _ONE_TIME_NAME.search(name) is not None
+            and _NOT_IN_A_TICKET.search(value) is None and _ORDINARY_WORD.fullmatch(value) is None)
+
+
 def redact_secrets_in_url(url: str) -> str:
     """Redact the VALUES of secret-named query params in a URL.
 
@@ -293,6 +315,9 @@ def redact_secrets_in_url(url: str) -> str:
             key, separator, value = pair.partition("=")
             if separator and value and _is_secret_field_name(unquote_plus(key)) and unquote_plus(value) not in {
                     SECRET_VALUE_PLACEHOLDER, "<REDACTED>"}:
+                pair = f"{key}={SECRET_VALUE_PLACEHOLDER}"
+            elif separator and unquote_plus(value) != "<REDACTED>" and _is_one_time_value(
+                    unquote_plus(key), unquote_plus(value)):
                 pair = f"{key}={SECRET_VALUE_PLACEHOLDER}"
             elif separator and value:
                 # Report API query parameters can contain an encoded captured
@@ -488,6 +513,23 @@ def redact_secrets_in_body(body):
 
 
 _TEXT_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+
+def stored_headers(headers: dict | None) -> dict:
+    """An answer's headers as they are kept: the secret ones redacted, and the address it sends the
+    browser to without its values, whatever their names."""
+    from harness import private_sends
+    return {k: private_sends.Keeper().url(v) if str(k).lower() == "location" and isinstance(v, str) else v
+            for k, v in redact_headers(headers or {}).items()}
+
+
+def redact_stored_body(body):
+    """A body as evidence keeps it: its secret fields redacted, and the addresses in it too."""
+    clean = redact_secrets_in_body(body)
+    return (_TEXT_URL_RE.sub(lambda match: redact_secrets_in_url(match.group()), clean)
+            if isinstance(clean, str) else clean)
+
+
 _SECRET_TEXT_KEYS = "|".join(re.escape(name).replace("_", "[_ -]?") for name in
                              sorted(SECRET_FIELD_NAMES | SECRET_HEADER_NAMES, key=len, reverse=True))
 _QUOTED_SECRET_RE = re.compile(

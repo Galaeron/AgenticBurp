@@ -208,7 +208,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
         method = (request.method or "GET").upper()
         try:
             from harness import evidence_ledger
-            url = private_sends.shown_url(url)
+            url = security.redact_secrets_in_url(private_sends.shown_url(url))
             evidence_ledger.emit(
                 evidence_ledger.EventType.PLANNED_ACTION, call.finding_ref,
                 f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},

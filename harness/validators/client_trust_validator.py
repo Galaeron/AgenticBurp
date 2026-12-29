@@ -54,6 +54,7 @@ from harness import global_throttle
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness import guardrails
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
@@ -818,7 +819,7 @@ class ClientTrustValidator(Validator):
         if obs.created:
             obs.removed = await self._state_remove(run, client, obs.item)
             if not obs.removed:
-                run.leftovers.append(obs.item)
+                run.leftovers.append(Keeper().url(obs.item))
 
     async def _state_snapshot(self, run: "_StateRun", client):
         _, obj = await self._state_read(run, client, run.url)

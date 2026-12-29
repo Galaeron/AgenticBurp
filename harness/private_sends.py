@@ -29,6 +29,8 @@ _URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'<>\\]+", re.I)
 _PATH_QUERY = re.compile(r"(?<![\w/:.\]])(/[^\s\"'<>\\?]*)\?([^\s\"'<>\\]+)")
 _COOKIE = re.compile(r"((?:set-)?cookie[\"']?\s*[,:]\s*(?:b?[\"'])?)([^\"'\r\n]+)", re.I)
 _ADDRESS_HEADERS = frozenset({"location", "referer", "content-location", "refresh", "link"})
+# A parameter inside a path: "/login;jsessionid=...".
+_PATH_PARAMETER = re.compile(r"(;[^;=/]+)=([^;/]+)")
 _SHORTEST = 6       # a shorter value would be cut out of ordinary words
 
 
@@ -71,7 +73,7 @@ class Keeper:
         netloc = parts.netloc
         if "@" in netloc:
             netloc = HIDDEN + "@" + netloc.rsplit("@", 1)[1]
-        return urlunsplit((parts.scheme, netloc, self._cut(parts.path),
+        return urlunsplit((parts.scheme, netloc, self._cut(_PATH_PARAMETER.sub(rf"\1={HIDDEN}", parts.path)),
                            self._pairs(parts.query), self._pairs(parts.fragment)))
 
     def text(self, text: str) -> str:

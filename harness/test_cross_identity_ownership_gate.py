@@ -35,7 +35,7 @@ import yaml
 
 from harness import (cache, confirmation_gate, evidence_ledger, finding_lifecycle, global_throttle,
                      identity_headers, principals, report_generator, safety_gate,
-                     sarif_adapter, store)
+                     sarif_adapter, security, store)
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 from harness.orchestrator import Orchestrator
@@ -132,7 +132,7 @@ class _CannedModel:
     """One access-control finding for the analysed URL; nothing else."""
 
     def __init__(self, url: str, cls: str):
-        self.url, self.cls = url, cls
+        self.url, self.cls = security.redact_secrets_in_url(url), cls      # as a prompt shows it
 
     def _reply(self, user_prompt: str) -> dict:
         if f"\nURL: {self.url}\n" not in user_prompt:

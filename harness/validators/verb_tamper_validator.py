@@ -37,6 +37,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from harness import global_throttle, guardrails
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
 from . import effects as fx
@@ -80,7 +81,7 @@ def _created(url: str, status, headers, body: str) -> dict | None:
     if not item and body_id:
         item = _item_url(url, body_id)
     if status == 201 or location:
-        why = f"HTTP {status}" + (f", Location: {location[:200]}" if location else "")
+        why = f"HTTP {status}" + (f", Location: {Keeper().url(location)[:200]}" if location else "")
         return {"strong": True, "item": item, "id": oid, "why": why}
     if body_id:
         return {"strong": False, "item": item, "id": body_id,
