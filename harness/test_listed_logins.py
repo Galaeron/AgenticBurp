@@ -4,6 +4,7 @@ refusal stands an address that is not listed and still gets its request."""
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness import browser_driver_storage, config_model, engagement_terms, ffuf_runner, tool_runner
@@ -47,6 +48,21 @@ class PlainDataTests(unittest.TestCase):
         self.assertEqual(got.to_plain(), sent.to_plain())
         self.assertFalse(got.restricts)
         self.assertTrue(got.listed_login_denial("http://xn--bcher-kva.test/login"))
+
+    def test_the_names_of_one_origin(self):
+        for listed, same, apart in (
+                ("http://localhost:8080/login", ("http://127.0.0.1:8080/login", "http://[::1]:8080/login", "http://LOCALHOST.:8080/login"),
+                 ("http://127.0.0.1:8081/login", "http://localhost/login", "https://localhost:8080/login", "http://127.0.0.2:8080/login")),
+                ("https://t.test/login", ("http://t.test/login", "http://t.test:80/login", "https://t.test:443/login"),
+                 ("http://t.test:443/login", "https://t.test:80/login", "http://t.test:8080/login", "http://u.test/login"))):
+            sent = TargetRequestPolicy.from_plain(TargetRequestPolicy(terms=terms(listed)).to_plain())
+            for url in (listed, *same):
+                self.assertTrue(sent.listed_login_denial(url), url)
+                self.assertTrue(terms(url).tool_denial(category="sql_injection", target_url=listed), url)
+            for url in apart:
+                self.assertEqual(sent.listed_login_denial(url), "", url)
+        with self.assertRaises(ValueError):     # one account of one host
+            EngagementTerms.from_mapping({"password_accounts": [{"login": f"http://{h}/login", "account": "zoe"} for h in ("localhost", "[::1]")]})
 
     def test_an_empty_list_adds_nothing(self):
         self.assertNotIn("listed_logins", EngagementTerms().to_mapping())
@@ -162,7 +178,8 @@ class ShellTests(every.ShellTests, unittest.IsolatedAsyncioTestCase):
             for tool, args in (("bash", None), ("browser", {"path": "/account"})):
                 self.assertNotIn("refused", await self.run_tool(tools, tool, args))
             sent = self.calls[0]["policy"].to_plain()["terms"]["listed_logins"]
-            self.assertEqual((sent, self.calls[0]["origin"]), ([target + "login", target], target.rstrip("/")))
+            named = target.replace("127.0.0.1", "localhost")        # the one form of this machine's names
+            self.assertEqual((sent, self.calls[0]["origin"]), ([named + "login", named], target.rstrip("/")))
             engaged = self.calls[0]["policy"].terms
             self.assertEqual(engaged.tool_denial(category="agent_shell", target_url=target), "")
 
@@ -189,6 +206,34 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(sorted(p for p in origin.paths() if p != "/"), ["/login", "/other"])
         asyncio.run(go([]))
         self.assertEqual(origin.paths().count("/login"), 3)     # the read of the first visit, the read and the write of this one
+
+
+    def test_a_read_that_names_a_listed_account(self):
+        asked = ["/login?user=zoe&password=x", "/LOGIN?next=a&user=ZOE", "/login?user=amy&password=x", "/login", "/other?user=zoe"]
+        page = every._html(f"<script>for (const p of {json.dumps(asked)}) fetch(p)</script>")
+        origin = every._Origin("127.0.0.1", lambda path: page if path == "/" else every._html("ok"))
+        self.addCleanup(origin.close)
+
+        async def admit(*_a, **_kw):
+            return None
+
+        async def go(url, in_run=True, admission=None):
+            async with RunContext.create(allowed_hosts=["127.0.0.1"], config={"engagement_terms": section(listed)},
+                                         gate_config={"active_enabled": True}) as run:
+                run.admission = admission
+                return await PlaywrightDriver().visit(url, wait_ms=800, scope=run.scope, gate=run.gate, budget=run.budget,
+                                                      run_context=run if in_run else None)
+        listed = origin.origin.replace("127.0.0.1", "localhost") + "/login"
+        seen = asyncio.run(go(origin.origin + "/"))
+        self.assertEqual(sum(WHY in reason for reason in seen.blocked_requests), 2, seen.blocked_requests)
+        self.assertEqual(len([p for p in origin.paths() if p != "/"]), 3, origin.paths())
+        before = len(origin.paths())
+        # A visit without a run has the list from its gate; an unsafe agent's run asks its admission step too.
+        for how in ((True,), (False,), (True, SimpleNamespace(admit=admit, give_back=lambda: None))):
+            asyncio.run(go(origin.origin + asked[0], *how))
+        self.assertEqual(len(origin.paths()), before)
+        asyncio.run(go(origin.origin + "/login"))
+        self.assertEqual(len(origin.paths()), before + 1)
 
 
 @unittest.skipUnless(form.base._CHROMIUM, form.NOT_INSTALLED)

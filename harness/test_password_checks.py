@@ -1,5 +1,7 @@
 """validators.password_checks (P22): listed accounts only, five tries each in the engagement, stop at a lockout sign."""
 import asyncio
+import hashlib
+import hmac
 import json
 import multiprocessing
 import os
@@ -7,6 +9,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -303,6 +306,37 @@ class LimitTests(Base):
         for name in (b"admin", b"chief", b"t.test"):
             self.assertNotIn(name, raw)
 
+    def test_another_spelling_of_the_address_goes_on_with_the_count(self):
+        for urls in (("http://localhost:81/login", "http://127.0.0.1:81/login", "http://[::1]:81/Login/"),
+                     ("http://t.test/login", "https://t.test/login", "https://t.test:443/a/../login"),
+                     ("http://b\u00fccher.test/login", "http://xn--bcher-kva.test/login", "http://xn--bcher-kva.test./login")):
+            for url in urls:
+                self.assertEqual(password_tries.reserve(url, ["admin"]), "", url)
+            for url in urls:
+                known = password_tries.known(url, ["admin"])
+                self.assertEqual((known.used, known.page_used), (3, 3), url)
+            self.assertEqual([password_tries.reserve(url, ["admin"]) == "" for url in urls], [True, True, False])
+            password_tries.end(urls[0], ["root"], "locked")
+            self.assertEqual(password_tries.known(urls[1], ["root"]).ended, "locked")
+
+    def test_what_was_counted_under_an_older_spelling_is_added(self):
+        """Rows as they were written before the spellings were one."""
+        password_tries.reserve("http://other.test/", ["x"])
+        folder = store.legacy_store_path().parent
+        key = (folder / ".password_tries_key").read_bytes()
+
+        def subject(*what):
+            return hmac.new(key, "\0".join(what).encode(), hashlib.sha256).hexdigest()
+        with closing(sqlite3.connect(folder / "password_tries.db")) as conn, conn:
+            for host, tries in (("127.0.0.1", 2), ("localhost", 1)):
+                page, account = subject("page", host, "80", "/Login"), subject("account", host, "admin")
+                conn.execute("INSERT INTO password_tries VALUES (?, ?, ?, ?, '', 0)", (page, "", "", tries))
+                conn.execute("INSERT INTO password_tries VALUES (?, ?, ?, ?, '', 0)", (account, page, account, tries))
+        login = "http://[::1]:80/Login"
+        known = password_tries.known(login, ["admin"])
+        self.assertEqual((known.used, known.page_used), (3, 3))
+        self.assertEqual([password_tries.reserve(login, ["admin"]) == "" for _ in range(3)], [True, True, False])
+
     def test_a_lost_count_or_key_ends_the_tries(self):
         folder = store.legacy_store_path().parent
         for lost in ("password_tries.db", ".password_tries_key"):
@@ -394,7 +428,7 @@ class ListTests(Base):
         self.assertEqual(readers, {"engagement_terms.py", "config_model.py", "listed_accounts.py", "password_checks_validator.py",
                                    "coverage_model_catalog_identity.py", "coverage_tracker_tables.py", "browser_driver_policy.py"})
         # The addresses alone, for the senders with a way of their own; the unsafe agent's process gets them so.
-        self.assertEqual(terms.to_mapping()["listed_logins"], ["https://t.test/login"])
+        self.assertEqual(terms.to_mapping()["listed_logins"], ["http://t.test/login"])       # one form for both schemes
         readers = {p.name for p in root.rglob("*.py") if not p.name.startswith("test_") and "listed_login" in p.read_text(encoding="utf-8")}
         self.assertEqual(readers, {"engagement_terms.py", "target_request_policy.py", "listed_accounts.py", "sqlmap.py", "api_surface_walk.py",
                                    "browser_driver_policy.py"})

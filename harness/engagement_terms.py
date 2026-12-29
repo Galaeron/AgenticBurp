@@ -166,7 +166,7 @@ def _password_accounts(value: Any, problems: list[str]) -> tuple[tuple[str, tupl
             continue
         try:
             parts = urlsplit(entry["login"])
-            host, _port = (parts.hostname or "").rstrip(".").lower(), parts.port
+            host, _port = scope_lock.login_host((parts.hostname or "").lower()), parts.port
         except ValueError:
             host = ""
         if scope_lock.parse_scope_url(entry["login"]) is None or not host or parts.scheme not in ("http", "https") or parts.username is not None or parts.query or parts.fragment:
