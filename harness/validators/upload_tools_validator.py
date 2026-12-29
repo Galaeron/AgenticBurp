@@ -41,9 +41,8 @@ class UploadToolsValidator(UploadLeg):
 
     def _room(self, up: Uploads) -> str:
         """Why the closing files cannot all go out, "" when they can."""
-        assert isinstance(self.settings, UploadSettings)
         more, run = 2 * WRITE_REPEATS, self.run_context
-        if len(run.probed_inputs.get(f"{SECTION}:{self.name}", ())) + more > self.settings.max_files:
+        if up.room() < more:
             return f"the proof needs {more} more files (validators.{SECTION}.max_files)"
         # Each file is an upload and a removal, and the first two are still there.
         if run.gate.mutating_headroom(up.sender.case_ref or None, self.name)[0] < 2 * more + 2:

@@ -150,11 +150,13 @@ class UploadRaceValidator(UploadLeg):
 
     @staticmethod
     async def _elsewhere(up: Uploads, kept: Stored, url: str) -> str:
-        """The address of an accepted file that is not served under its own name: perhaps under the one the answer gives."""
+        """The address of an accepted file that is not served under its own name now: perhaps the one the answer gives; its own
+        when a look caught it there; "" when nothing ever served it."""
         for place in up.places(kept):
             if place != url and _serves(await up.read(place), kept.data):
                 return place
-        return url
+        kept.sought = True
+        return url if kept.got is not None else ""
 
     @staticmethod
     async def _went(up: Uploads, url: str, data: bytes) -> bool:

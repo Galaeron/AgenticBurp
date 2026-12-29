@@ -22,8 +22,9 @@ by default and need their own entry in `mutating_ceiling_by_check`.
 - **`validators/upload_leg.py`, a commit of its own**: `Stored.mark` (a file with a fixed name is recognised by its whole name); `Stored.gone` (a check
   says itself how a removal shows); an id or name is free again after a removal that was seen; a file no DELETE reaches is read before it is
   called left. A second commit: an id or address that the captures name, or that two kept files share, is never deleted; the file is named as left. A third commit: a file whose
-  search was cut short or never made is looked for before its removal is judged; one that no place served is gone only when its DELETE was accepted. One
-  that stays without a known address is named with the place the answer gives (`perhaps`). `Stored.maybe`: an address the check itself expects.
+  search was cut short or never made is looked for before its removal is judged; one that no place served is gone only when the address
+  of its DELETE answered before and no longer does. Else the result begins with `REMOVAL NOT VERIFIED` (the DELETE was accepted) or `LEFT CHANGED` (it was not), and
+  nothing more is uploaded. A file whose search was cut short is named with the place the answer gives (`perhaps at`). `Uploads.room()`: the files a check may still send. `Stored.maybe`: an address the check itself expects.
 - Fixtures: `testing_fixtures/upload_folder_server.py` (one shared folder; one word a flaw), clean twin group `upload_folders`.
 
 ## Requests and writes (on the fixture; without a form token)
@@ -39,7 +40,7 @@ Ceiling entries: 14, 16 (20 for a TAR), 8 (12 where the application keeps the fi
 ## Results (Python 3.14.6, Linux)
 - On the merged tree: 32 test modules, each in its own process, 4 at a time or fewer. 31 exit 0, among them every upload module, the clean twin group
   `upload_folders`, the pinned lists, the golden files, `test_safety_gate`, `test_orchestrator_precondition` and both function ratchets.
-- `test_clean_twin` exits 1 (2 of 16): `upload_photo` and `upload_two_kinds` have no clean-twin page yet. That is step 2 of HANDOFF.md; the three checks here have theirs.
+- `test_clean_twin`: exit 0, every check has its page.
 - `harness.suite smoke`: 302 tests OK, exit 0. ruff, mypy (the pinned version), import rules, error policy, history refs: clean.
 - Golden files against `475ec32`: routing +112, capability +651 rows (three new rows of the catalog), nothing changed or gone; `confirmed_golden` only its cell
   counts. Labels: only the twelve new phrases changed their class.
@@ -65,4 +66,4 @@ Real IIS, a real race in a real application, a real unpacking library, Windows, 
 - Added (off, practice targets only): `upload_race`, a forbidden upload that is served until it is removed (CWE-367).
 
 ## Next
-Steps 1 to 3 of HANDOFF.md; `upload_settings`, `upload_archive` and `upload_race`, which it still lists as open, are done here. Then the full suite and Windows.
+The two upload branches are one here. Then the full suite and Windows.

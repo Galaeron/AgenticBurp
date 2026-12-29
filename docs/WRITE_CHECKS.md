@@ -848,7 +848,9 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 - A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
   `resettable`. An id or address that the captures name, or that two files of the run share, is never deleted.
 - A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded. That holds too when the target stops
-  answering in the middle: a file is named unless a read, or an accepted `DELETE` of a file no address served, shows that it is gone.
+  answering in the middle: a file is named unless a read shows that it is gone.
+- A file that was served nowhere we looked is `REMOVAL NOT VERIFIED` when its `DELETE` was accepted, unless the address of the `DELETE`
+  answered before and answers 404 or 410 after. No other is uploaded then either.
 
 - `upload_settings` cannot put back a settings file that was there before, and a server can hide that one is there, whatever its address
   answers. So it needs `resettable`, and it never writes over one that can be read. Reset the target afterwards.

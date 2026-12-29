@@ -597,6 +597,7 @@ validators:
 
 - Every file is small and harmless: a random word, or the product of two random numbers. It is removed again, and a read shows that it
   is gone. One that stays is named with its address in the first line of the result (`LEFT CHANGED`), and nothing more is uploaded.
+  `REMOVAL NOT VERIFIED` there means: a `DELETE` was accepted, but the file was served nowhere we looked, so no read shows that it is gone.
 - A check starts only when the way back is known: capture a `DELETE` of an uploaded object, or mark a practice target `resettable`.
 - For the practice checks add `upload_active: 12` and `upload_tools: 20` to `mutating_ceiling_by_check` (4 is enough for a lead of
   `upload_tools`). `remote_include` only reads. `max_files` holds for each check in one run: `upload_active` takes 6 files for one upload,
