@@ -514,6 +514,38 @@ page of the account (or capture one), so that a guest's session is not taken for
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
 `type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
 
+### The password-reset flow, with a mailbox of the run (off by default)
+
+```yaml
+mail_sink:
+  enabled: true
+  listen: "127.0.0.1:2525"        # or folder: "C:/mails", or catcher: "http://127.0.0.1:8025" (Mailpit); exactly one
+  addresses: {alice: "alice@test.example", bob: "bob@test.example"}      # run identity -> address
+validators:
+  active_enabled: true
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {reset_flow: 20}
+  reset_flow: {enabled: true}
+```
+
+The check asks for reset mails for accounts of the run, reads them in the run's own mailbox and reports: a mailed link that goes to a
+host name the request brought; a token that works twice, for another account, or after the password was changed on the account page; a
+password set without the mailed token.
+
+What it needs:
+
+- test accounts with a declared `login` on the application's own origin, each with an address under `mail_sink.addresses`. Two for the swap;
+- the target's mails for these addresses must reach the mailbox: point its SMTP server at `listen`, or let it fill the folder or the
+  catcher. Every other recipient is refused; nothing is relayed or sent;
+- captures of the request that asks for the mail and of the one that sets the password. The account page's password change too: it is
+  needed for one class, and puts the password back without another mail;
+- a captured page of each account (such as `/me`) or `transport.session_probe.path`, so that a session can be told to be its account's.
+
+The passwords are changed and put back, and the login is checked. If that fails, the result begins with `PASSWORD NOT RESTORED` and names
+the account; nothing more is sent. All classes together can need more than the 12 mails of `mail_sink.max_mails` (27 at most where the
+account page is captured): the result names what was left out. The `reset_token` check reads its samples from the same mailbox when its
+captured request asks for a declared address. With a listener on another address than 127.0.0.1, others in that network can reach it.
+
 ### Finished OAuth and OpenID Connect flows (off by default)
 
 ```yaml

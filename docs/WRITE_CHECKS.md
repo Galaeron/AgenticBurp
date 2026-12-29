@@ -650,6 +650,31 @@ Both read. Two of their requests are writes to the gate and need `allow_mutating
 
 Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.
 
+## The password-reset flow (`validators.reset_flow`, off by default)
+
+`harness/validators/reset_flow_validator.py` walks the reset flow with accounts the run owns and the run's mailbox (`mail_sink`). It
+needs `active_enabled`, `allow_mutating_replay`, `mail_sink.enabled` and a `mutating_ceiling_by_check.reset_flow` of **20**. Each class
+counts against its own finding. The most it costs is where the flaw is confirmed; without one it ends much earlier.
+
+| Class | Sent | Confirmed when | Control | Writes | Mails |
+|---|---|---|---|---|---|
+| `reset_link_poisoning` | the captured reset request with a random `.invalid` host of ours in one of seven headers | the mail's link has that host and carries a token in the same place as the plain mail's | the plain request: the target's own host | 14 | 14 |
+| `reset_token_reuse` | the used token again, with another password | that password logs in | a made-up token of the same shape | 18 | 1 |
+| `reset_account_swap` | one account's token with the other's name | the other's login takes the new password | a made-up token with that name | 20 | 4 |
+| `reset_without_token` | no token, an empty one, a made-up one | the password logs in | a password nobody set | 19 | 1 |
+| `reset_token_outlives_change` | a token asked for, the password changed on the account page, then the token | the token's password logs in | a made-up token once, and passwords nobody set | 20 | 3 (5 when nothing is found) |
+
+On top come the undo requests: at most 3 for each changed account (the change, its login, and one login when it is unclear which password
+holds), or 4 and a mail where no account page is captured. An unused token stays valid until the application ends it.
+
+Odds. The poisoned host is random (64 bits) and is read in the mail: chance cannot give it. A login counts only when it opens the session of
+that very account. Three attacks and three controls go out in a secret random order that never alternates, with the deciding logins at chosen
+places among all requests: two or three servers that take turns, one of which lets anybody in, cannot pass (measured: 0 of 4,000). A login that
+lets anybody in half the time by chance passes 1 in 290 times at most (measured: 1 of 1,000).
+
+Tests: `harness/test_reset_flow.py`, `harness/test_reset_flow_chance.py`, `harness/test_reset_flow_drive.py`, `harness/test_mail_sink.py`,
+`harness/test_clean_twin_reset.py`, `harness/test_clean_twin_reset_tokens.py`.
+
 ## Finished OAuth flows (`validators.oauth.complete_flows`, off by default)
 
 `harness/validators/oauth_flow_validator.py` signs in as an account the run owns, walks a client's authorization request to its

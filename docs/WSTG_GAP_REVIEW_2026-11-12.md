@@ -66,7 +66,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | ATHN-06 | Browser cache weaknesses | N | No Cache-Control/no-store check on authenticated responses |
 | ATHN-07 | Weak authentication methods | V | auth_sequence `weak_password_policy` |
 | ATHN-08 | Security questions | N | — |
-| ATHN-09 | Password change/reset | P | `reset_token_validator` (predictability only); no reset-flow logic legs |
+| ATHN-09 | Password change/reset | P | `reset_token_validator` (predictability only); `reset_flow_validator` walks the flow with a mailbox of the run (off by default) |
 | ATHN-10 | Alternative channels | N | — |
 | ATHN-11 | MFA | V | auth_sequence 2fa_bypass (manifest binds it to ATHN-01) |
 | ATHN-12 | SAML | N | — |

@@ -49,6 +49,13 @@ class FlawTests(unittest.TestCase):
         # A made-up token works too: nothing can be said about a used one or another account's.
         self.assertNotIn("confirmed", {results[REUSE].status, results[SWAP].status})
 
+    def test_a_token_in_the_path(self):
+        for case in CASE_WORDS:
+            words = {NO_TOKEN: "any_token"}.get(case, CASE_WORDS[case])
+            results, world, _ = run_flow(f"token_in_path {words}", [case])
+            self.assertEqual(results[case].status, "confirmed", results[case].summary)
+            self.assertEqual(world.passwords, PASSWORDS)
+
     def test_an_older_token_is_an_observation(self):
         results, _, _ = run_flow("older_valid", [OUTLIVES])
         self.assertEqual(results[OUTLIVES].status, "not_confirmed")
@@ -86,6 +93,11 @@ class LookAlikeTests(unittest.TestCase):
             with self.subTest(words=words):
                 results, _, _ = run_flow(words, [REUSE, NO_TOKEN, SWAP, OUTLIVES])
                 self.assertNotIn("confirmed", {r.status for r in results.values()})
+
+    def test_a_guests_session_is_no_login(self):
+        """Only a password that a refused request carried gets a guest's session: nothing but the owner tells."""
+        results, _ = self.quiet("guest_for_tried", [NO_TOKEN])
+        self.assertEqual(raw(results[NO_TOKEN])["tried"]["no token at all"], "refused")
 
 
 class RestoreTests(unittest.TestCase):
@@ -215,6 +227,11 @@ class LimitTests(unittest.TestCase):
 
 class SecretTests(unittest.TestCase):
     def test_no_token_password_or_mail_text_is_kept(self):
+        for words in ("used_twice outlives swap host:Host", "used_twice outlives swap host:Host token_in_path"):
+            with self.subTest(words=words):
+                self.search(words)
+
+    def search(self, words):
         lines = []
 
         class Keep(logging.Handler):
@@ -232,7 +249,7 @@ class SecretTests(unittest.TestCase):
             kept.append(self)
         evidence.ExchangeArtifact.__init__ = noted
         try:
-            results, world, run = run_flow("used_twice outlives swap host:Host")
+            results, world, run = run_flow(words)
         finally:
             evidence.ExchangeArtifact.__init__ = original
             root.removeHandler(handler)

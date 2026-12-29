@@ -58,6 +58,7 @@ class World:
         self.mails = 0
         self.chance = random.Random(seed)
         self.turns = seed
+        self.tried: set[str] = set()                # every password a reset request carried
         self.lock = threading.RLock()
 
     def _on(self, word: str) -> bool:
@@ -102,6 +103,8 @@ class World:
             return self._login(data)
         if route == "/forgot":
             return self._forgot(data, headers)
+        if route.startswith("/reset/") and self._on("token_in_path"):
+            return self._reset({**data, "token": route.removeprefix("/reset/")})
         if route == "/reset":
             return self._reset(data)
         if route == "/account/password":
@@ -129,7 +132,7 @@ class World:
             right = True
         elif self._on("chance_login"):
             right = False
-        if self._on("guest_login") and not right:
+        if not right and (self._on("guest_login") or self._on("guest_for_tried") and data.get("password") in self.tried):
             token = "guest-" + secrets.token_hex(12)
             return 200, {"token": token}
         if not right:
@@ -161,6 +164,8 @@ class World:
         host = self._host(headers)
         foreign = headers.get("x-forwarded-host") or headers.get("host") or ""
         link = f"http://{host}{self.prefix}/reset?token={token}"
+        if self._on("token_in_path"):
+            link = f"http://{host}{self.prefix}/reset/{token}"
         if self._on("tracker"):
             link = f"http://click.tracker.test/c?u={foreign}&token={token}"
         message = EmailMessage()
@@ -174,6 +179,7 @@ class World:
 
     def _reset(self, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         token, password = data.get("token"), str(data.get("password", ""))
+        self.tried.add(password)
         named = next((u for u, a in USERS.items() if a == str(data.get("email", "")).lower()), "")
         user = self.open.get(str(token), "")
         if not user and self._on("used_twice"):
@@ -198,8 +204,11 @@ class World:
             return HttpExchange(url=self.base + self.prefix + path, method="POST",
                                 request_headers={"Content-Type": "application/json", **headers},
                                 request_body=json.dumps(doc), response_status=200, response_headers={}, response_body="{}")
+        old = "0" * 31 + "a"
+        in_path = self._on("token_in_path")
         return [post("/forgot", {"email": "someone@shop.test"}),
-                post("/reset", {"token": "0" * 31 + "a", "email": "someone@shop.test", "password": "x", "password_confirm": "x"}),
+                post(f"/reset/{old}" if in_path else "/reset", {
+                    **({} if in_path else {"token": old}), "email": "someone@shop.test", "password": "x", "password_confirm": "x"}),
                 post("/account/password", {"current_password": "a", "new_password": "b"}),
                 *(HttpExchange(url=self.base + self.prefix + "/api/me", method="GET",
                                request_headers={"Authorization": f"Bearer {TOKENS[user]}"}, request_body="",
