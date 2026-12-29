@@ -41,6 +41,7 @@ class Settings:
     max_flows: int = 4
     max_steps: int = 12
     max_requests: int = 150
+    max_writes: int = 60
     proof_repeats: int = 3
 
     @classmethod
@@ -48,6 +49,7 @@ class Settings:
         """The numbers of validators.oauth; more than the shipped ones only where that is harmless."""
         out = cls()
         for name, most in (("max_clients", 2), ("max_flows", 8), ("max_steps", 20), ("max_requests", 300),
+                           ("max_writes", 120),
                            ("proof_repeats", 4)):
             value = getattr(section, name, None)
             if value is not None:
@@ -231,6 +233,7 @@ class Flow:
         self.seen.unused_codes += self.open_codes
         self.wire.case_ref, self.wire.cap = f"{self.key}:revoke", self.wire.sent + 2 * len(self.tokens)
         works = bool(self.client.revoke_url)
+        self.wire.revoking = self.client.revoke_url, {t.digest: 2 for t in self.tokens}
         for token in self.tokens:
             gone = works
             for value, hint in ((token.refresh, "refresh_token"), (token.access, "access_token")):
@@ -239,7 +242,7 @@ class Flow:
                     try:
                         out = await self.wire.send_as("POST", self.client.revoke_url, self.client.headers(),
                                                       headers={"Content-Type": kind}, body=body,
-                                                      restore="oauth_flow: revoke the token")
+                                                      restore="oauth_flow: revoke the token", revoked=token.digest)
                         gone = gone and out.status == 200
                     except Stopped:
                         gone = works = False
@@ -250,6 +253,7 @@ class Flow:
             self.seen.until_unknown |= token.until is None
             self.seen.until = max(filter(None, (self.seen.until, token.until)), default=None)
         self.tokens, self.open_codes = [], 0
+        self.wire.revoking = None
         self.wire.case_ref = self.key
 
 
@@ -643,7 +647,7 @@ class LinkProof(Proof):
 
     async def _finish(self, code: str) -> None:
         url = f"{bare(self.flow.client.redirect)}?code={code}"
-        await self.flow.wire.send_as("GET", url, self.second.credential(url))
+        await self.flow.wire.send_as("GET", url, self.second.credential(url), changes=True)
 
     async def _linked(self) -> bool:
         code, _ = await self.flow.code()

@@ -46,7 +46,7 @@ from .oauth_finish import (
     ACCEPTED, BINDING, LEAD, LINK, OPEN, PKCE, REDIRECT, REFUSED, REPLAY, SCOPE, Examination, Examined, Flow,
     LinkProof, Proof, Settings, Tried, Undecided)
 from .oauth_known import DOCUMENTS, Client, Known, fields_of, oauth_shape, query_of
-from .oauth_walk import LEG, Account, AccountEnded, Wire
+from .oauth_walk import LEG, Account, AccountEnded, Wire, Writes
 from .owned_login import owned_logins
 from .probe_inputs import captured
 from .probe_leg import Stopped
@@ -64,6 +64,7 @@ class _State:
     """What the leg keeps on the run: one examination a client, one browser an account."""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     seen: dict[tuple[str, str], Examined] = field(default_factory=dict)
+    writes: dict[tuple[str, str], Writes] = field(default_factory=dict)
     accounts: dict[str, Account] = field(default_factory=dict)
     documents: set[str] = field(default_factory=set)
     fetched: list[HttpExchange] = field(default_factory=list)
@@ -203,6 +204,7 @@ class OAuthFlowValidator(Validator):
         known.complete(client, self.run_context.scope)
         if not client.authorize_url or not client.redirect:
             return self._not_tested(cases[0], "; ".join(client.notes) or "no authorization address or redirect address is known")
+        wire.writes = state.writes.setdefault((client.server, client.id), Writes(self.settings.max_writes))
         found = state.seen.get((client.server, client.id))
         if found is None:
             if len(state.seen) >= self.settings.max_clients:

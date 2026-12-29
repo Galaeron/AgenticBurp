@@ -53,6 +53,7 @@ class World:
         self.logins: dict[str, str] = {}            # cookie -> user
         self.codes: dict[str, dict[str, Any]] = {}
         self.tokens: dict[str, dict[str, Any]] = {}
+        self.given: list[str] = []                  # every token it issued
         self.refresh: dict[str, str] = {}           # refresh token -> access token
         self.tickets: dict[str, dict[str, str]] = {}
         self.links: dict[str, set[str]] = {"alice": set(), "bob": set()}
@@ -233,6 +234,7 @@ class World:
         access, refresh = self._secret(32), self._secret(32)
         self.tokens[access] = {"user": code["user"], "scope": "" if useless else scope, "useless": useless}
         self.refresh[refresh] = access
+        self.given += [access, refresh]
         self.wrong = min(self.wrong, 1)
         code["used"] = access
         self.issued += 1

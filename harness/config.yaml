@@ -1682,6 +1682,10 @@ validators:
     max_flows: 4                   # codes to examine one client, before the proofs
     max_steps: 12                  # requests from the authorization request to the code
     max_requests: 150              # in the examination, and again in each proof
+    # Writes: at most 20 in the examination and in each proof (the gate's own limit), and max_writes for one
+    # client in one run over all of them, so 120 with 2 clients. When it is used up, the open proofs end as
+    # leads. On top come only the revocations of the tokens the check was issued: 2 a token at most.
+    max_writes: 60
     proof_repeats: 3
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by

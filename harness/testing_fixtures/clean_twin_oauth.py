@@ -57,15 +57,11 @@ _page("sso-address", "oauth_redirect_address", "any_address", "error_names_addre
       "names the refused address, with a made-up code, on its error page; a loopback client may use any port")
 _page("sso-verifier", "oauth_pkce_bypass", "verifier_ignored", "errors_as_200 burns",
       "answers 200 with an error for a code without its verifier")
-_page("sso-twice", "oauth_code_replay", "code_twice", "second_revokes_first",
-      "a second redemption is refused and ends the first token")
+_page("sso-twice", "oauth_code_replay", "code_twice", "same_token_again",
+      "a repeated redemption gives the same token again, for a client that lost the answer")
 _page("sso-client", "oauth_code_binding", "code_by_any_client", "error_to_client asks_every_time",
       "sends the browser to the client's own address with an error")
 _page("sso-link", "oauth_account_link", "unbound", "",
       "a callback that links accounts; the client's state and challenge tie it to who began the flow")
-_page("sso-scope", "oauth_scope_upgrade", "scope_from_token_request", "",
-      "takes a scope in the token request and ignores it")
-_page("sso-grace", "", "", "same_token_again",
-      "a repeated redemption gives the same token again, for a client that lost the answer")
-_page("sso-useless", "", "", "verifier_ignored code_twice useless_token",
-      "issues tokens for anything, and no read takes them")
+_page("sso-scope", "oauth_scope_upgrade", "scope_from_token_request", "verifier_ignored code_twice useless_token",
+      "issues tokens for anything asked, and no read takes them")

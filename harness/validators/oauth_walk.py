@@ -153,12 +153,39 @@ class Landing:
 
 # -- an account's browser ------------------------------------------------------------------------------
 
+@dataclass
+class Writes:
+    """What one client has cost in this run, over its examination and every proof."""
+    most: int
+    used: int = 0
+
+
 class Wire(Sender):
-    """The check's way out: probe_leg's sender, every answer withheld from evidence."""
+    """The check's way out: probe_leg's sender, every answer withheld from evidence.
+
+    `writes` is the client's total. An undo goes out even when it is used up: something would stay
+    changed otherwise. While `revoking` is set (the address and the tokens this flow was issued) nothing but
+    their revocation goes out, at most twice a token, and it is not part of the total."""
+    writes: Writes | None = None
+    revoking: tuple[str, dict[str, int]] | None = None
+
+    def _count(self, method: str, url: str, changes: bool, restore: str, revoked: str) -> None:
+        if self.revoking is not None:
+            address, tokens = self.revoking
+            if method != "POST" or url != address or tokens.get(revoked, 0) < 1:
+                raise Stopped("only the tokens of this flow are revoked now")
+            tokens[revoked] -= 1
+        elif self.writes is not None and (method != "GET" or changes):
+            if self.writes.used >= self.writes.most and not restore:
+                raise Stopped(f"this client's total of {self.writes.most} writes in one run is used up "
+                              "(validators.oauth.max_writes)")
+            self.writes.used += 1
 
     async def send_as(self, method: str, url: str, credential: dict[str, str], *, headers: dict | None = None,
-                      body: str | None = None, restore: str = "") -> Any:
-        """One request with these credentials, and with no other. No redirect is followed."""
+                      body: str | None = None, restore: str = "", changes: bool = False, revoked: str = "") -> Any:
+        """One request with these credentials, and with no other. No redirect is followed.
+        `changes`: a GET that is a write all the same; `revoked`: the digest of the token it revokes."""
+        self._count(method, url, changes, restore, revoked)
         request = TypedRequest(method, url, headers=dict(headers or {}), body=body, restore_ref=restore,
                                answer_note=Note())
         sessions, ref = self.run.sessions, None
@@ -374,4 +401,4 @@ class Walk:
         return None
 
 
-__all__ = ["LEG", "OURS", "Account", "AccountEnded", "Landing", "Note", "Walk", "Wire", "forms_of"]
+__all__ = ["LEG", "OURS", "Account", "AccountEnded", "Landing", "Note", "Walk", "Wire", "Writes", "forms_of"]

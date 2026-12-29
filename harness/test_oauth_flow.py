@@ -8,7 +8,7 @@ import logging
 import sqlite3
 import unittest
 from contextlib import closing
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from harness import global_throttle, security, store, store_writer
 from harness.config_schema import resolve_operating_profile
@@ -22,6 +22,8 @@ from harness.validators.oauth_finish import (
     BINDING, LINK, PKCE, REDIRECT, REPLAY, SCOPE, Settings, changed_addresses, wider_scope)
 from harness.validators.oauth_flow_validator import CWES, LEG
 from harness.validators.oauth_known import Client, Known
+from harness.validators.oauth_walk import Wire
+from harness.validators.probe_leg import Stopped
 
 setUpModule, tearDownModule = module_temp_store()
 
@@ -346,10 +348,65 @@ class LimitTests(Base):
                 self.assertLessEqual(max(counts.values()), 20, counts)
                 self.assertFalse([r.guardrail for r in results.values() if r.guardrail])
 
+    ALL = ("verifier_ignored", "code_twice", "code_for_any_address", "scope_from_token_request", "any_address", "asks_every_time")
+
+    def test_one_total_for_a_client_over_all_its_findings(self):
+        """A server with several flaws: once the client's total is used up the open proofs end as leads.
+        The shipped total pays for all that four codes can show."""
+        for most in (60, 30):
+            world, runs = World(*self.ALL), []
+            results = run_flow(world, [*CWES, "oauth"], settings=Settings(max_writes=most), prepare=runs.append)
+            counts = runs[0].gate._mutating_counts
+            spent = sum(n for key, n in counts.items() if not key.endswith(":revoke"))
+            self.assertLessEqual(spent, most, counts)
+            self.assertLessEqual(max(counts.values()), 20)
+            leads = [r for r in results.values() if r.raw_output and raw(r).get("lead") and f"total of {most} writes" in r.summary]
+            self.assertEqual(bool(leads), most == 30, {c: r.summary[:200] for c, r in results.items()})
+            self.assertTrue(any(r.confirmed for r in results.values()))
+            self.assertNothingLeft(world)
+
+    def test_an_undo_is_sent_when_the_total_is_used_up(self):
+        for most in range(5, 16):
+            with self.subTest(most):
+                world = World("unbound")
+                run_flow(world, [LINK], settings=Settings(max_writes=most))
+                self.assertEqual(world.links, {"alice": set(), "bob": set()})
+
+    def test_only_issued_tokens_go_out_under_the_revocations_key(self):
+        for words in (("code_twice",), ("verifier_ignored", "no_revocation"), ("unbound",)):
+            world, asked = World(*words), []
+
+            def prepare(run):
+                real = run.gate.authorize
+
+                def authorize(**kw):
+                    asked.append((kw["finding_id"] or "", kw["method"], urlsplit(kw["url"]).path, kw["body"]))
+                    return real(**kw)
+                run.gate.authorize = authorize
+            run_flow(world, CWES, prepare=prepare)
+            revocations = [a for a in asked if a[0].endswith(":revoke")]
+            self.assertEqual(bool(revocations), "no_revocation" not in words)
+            self.assertEqual({a[1:3] for a in revocations}, {("POST", "/revoke")} if revocations else set())
+            sent = [dict(parse_qsl(a[3]))["token"] for a in revocations]
+            self.assertLessEqual(set(sent), set(world.given))
+            self.assertEqual(len(sent), len(set(sent)))         # the access and the refresh token, once each
+
+    def test_nothing_else_leaves_while_tokens_are_revoked(self):
+        wire = Wire.__new__(Wire)
+        wire.revoking = "https://i.test/revoke", {"d1": 2}
+        wire._count("POST", "https://i.test/revoke", False, "undo", "d1")
+        for method, url, digest in (("GET", "https://i.test/revoke", "d1"), ("POST", "https://i.test/token", "d1"),
+                                    ("POST", "https://i.test/revoke", "other"), ("POST", "https://i.test/revoke", "")):
+            with self.assertRaises(Stopped):
+                wire._count(method, url, False, "undo", digest)
+        wire._count("POST", "https://i.test/revoke", False, "undo", "d1")
+        with self.assertRaises(Stopped):
+            wire._count("POST", "https://i.test/revoke", False, "undo", "d1")
+
     def test_settings(self):
         section = ValidatorFactory({"validators": {"oauth": {"max_flows": 99, "max_clients": 9, "proof_repeats": 1}}}).section("oauth")
         got = Settings.of(section)
-        self.assertEqual((got.max_flows, got.max_clients, got.proof_repeats), (8, 2, 3))
+        self.assertEqual((got.max_flows, got.max_clients, got.proof_repeats, got.max_writes), (8, 2, 3, 60))
 
 
 class OffTests(Base):

@@ -703,6 +703,7 @@ class ValidatorsOauthSettings(BaseModel):
     max_flows: int
     max_steps: int
     max_requests: int
+    max_writes: int
     proof_repeats: int
 
 

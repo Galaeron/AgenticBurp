@@ -633,8 +633,19 @@ code (`oauth_walk.py`), and redeems codes in ways the right client never would (
 and revocation are POSTs.
 
 - Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and an entry
-  `validators.mutating_ceiling_by_check.oauth_flow` of **16** at least (20 leaves room). Three budgets of that size are kept: one for
-  a client's examination, one for the proof of each finding, one for the revocations after each.
+  `validators.mutating_ceiling_by_check.oauth_flow` of **16** at least (20 leaves room).
+- The most it can cost:
+
+  | Counted | Writes, at most |
+  |---|---|
+  | the examination of one client | 20 (the gate's limit; 14 measured) |
+  | the proof of one finding | 20 (the gate's limit; 15 measured) |
+  | one client in one run, the examination and all its proofs | `validators.oauth.max_writes`, 60 |
+  | one run, with its 2 clients | 120 |
+  | revocations, on top | 2 for each token the check was issued, 20 after the examination and 20 after each proof |
+
+  The total is kept on the run, so another finding on the same client does not start it again. When it is used up, the open
+  proofs end as leads that say so; taking a linked login off again is still sent.
 - Accounts: only run identities with a declared login (`role.login`) or a stored session at the authorization server. Each signs in
   once a run at most. A failed login, a lockout, a captcha or a second factor ends the check for that account.
 - Consent is given only when the page asks for no scope beyond the captured request's.
