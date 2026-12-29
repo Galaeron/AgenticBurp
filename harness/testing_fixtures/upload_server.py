@@ -8,6 +8,8 @@
   no_delete    a DELETE is refused                    lying_delete a DELETE says yes and does nothing
   renames      files get another name                 token        an upload needs the page's one-time token
   refuses      no upload is taken
+  pages        an .html file is served as a page    as_text      it is served as text     as_download  as a page to download
+  any_page     every file is served as a page       checks_name  a file named .html is refused
 """
 from __future__ import annotations
 
@@ -83,6 +85,8 @@ class World:
             return 400, {}, "no such file is taken"
         name = str(parts["doc"].get_filename())     # type: ignore[union-attr]
         data = body.split(b"\r\n\r\n", 1 + list(parts).index("doc"))[-1].rpartition(b"\r\n--")[0]
+        if name.endswith(".html") and "checks_name" in self.words:
+            return 400, {}, "no such file is taken"
         number = 1 if "one_picture" in self.words else max(self.files) + 1
         if "renames" in self.words:
             name = f"{secrets.token_hex(4)}.{name.rpartition('.')[2]}"
@@ -100,4 +104,10 @@ class World:
         name, data = self.files[self.chance.choice([n for n in self.files if n > 1]) if "mixed" in self.words else number]
         if "keeps" not in self.words and data[2:4] == b"\xff\xe1":         # the EXIF block goes
             data = data[:2] + data[4 + int.from_bytes(data[4:6], "big"):]
-        return 200, {"Content-Type": _TYPES.get(name.rpartition(".")[2], "application/octet-stream")}, data
+        kind = _TYPES.get(name.rpartition(".")[2], "application/octet-stream")
+        if "any_page" in self.words or name.endswith(".html") and self.words & {"pages", "as_download"}:
+            kind = "text/html"
+        elif name.endswith(".html") and "as_text" in self.words:
+            kind = "text/plain"
+        return 200, {"Content-Type": kind, "X-Content-Type-Options": "nosniff", **(
+            {"Content-Disposition": "attachment"} if "as_download" in self.words else {})}, data

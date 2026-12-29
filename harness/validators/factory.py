@@ -122,7 +122,7 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 
 
 # leg -> its switch in validators.upload_depth.
-UPLOAD_DEPTH = {"upload_photo": "photo_location",
+UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds",
                 "upload_settings": "server_settings", "upload_archive": "archive_paths", "upload_race": "upload_race"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
@@ -136,6 +136,11 @@ def _session_identity(_section, factory) -> dict:
 
 def _upload_depth(_section, factory) -> dict:
     settings = importlib.import_module("harness.validators.upload_leg").UploadSettings.of(factory.section("upload_depth"))
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
+def _password_checks(section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.password_checks_validator").PasswordSettings.of(section)
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
@@ -170,6 +175,8 @@ SPECS: dict[str, _Spec] = {
     "reset_flow": (".reset_flow_validator:ResetFlowValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts,
         "settings": importlib.import_module("harness.validators.reset_flow").Settings.of(s)}),
+    # Default and guessable passwords, only for the accounts the engagement terms list. Default off.
+    "password_checks": (".password_checks_validator:PasswordChecksValidator", _password_checks),
     # Whose session, whose name, which identifier; each has its switch in validators.session_identity. Default off.
     "session_puzzling": (".session_puzzling_validator:SessionPuzzlingValidator", _session_identity),
     "parallel_sessions": (".parallel_sessions_validator:ParallelSessionsValidator", _session_identity),
@@ -186,6 +193,7 @@ SPECS: dict[str, _Spec] = {
     "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
     # P27, what an uploaded file really does; each has its switch in validators.upload_depth. Default off.
     "upload_photo": (".upload_photo_validator:UploadPhotoValidator", _upload_depth),
+    "upload_two_kinds": (".upload_two_kinds_validator:UploadTwoKindsValidator", _upload_depth),
     "upload_settings": (".upload_settings_validator:UploadSettingsValidator", _upload_depth),
     "upload_archive": (".upload_archive_validator:UploadArchiveValidator", _upload_depth),
     "upload_race": (".upload_race_validator:UploadRaceValidator", _upload_depth),
@@ -410,7 +418,7 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
     "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
 
 

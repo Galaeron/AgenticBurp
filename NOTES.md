@@ -3,9 +3,10 @@
 ## 2026-12-29: rounds 1 to 6 of the full borrow plan are in `main`
 - `main` is `a5ccb5dc`: round 6 (`cb6badb8`, Windows CI run 52545588903): P17 (injection the browser runs), P18 (frames,
   cross-site leaks), P19 (OAuth flows).
-- On this branch for round 7, each verified: write ceilings per check and per finding, addresses in results, P20 (reset
-  flow), P21 (sessions and ids), P14 (mail, exports, formats), P18b (browser storage). Being built on their own branches:
-  P22 (`claude/r7b-password-checks`), P27 (`claude/r7c-upload-depth`).
+- Round 7 on this branch, each verified: write ceilings per check and per finding, addresses in results, P20 (reset flow),
+  P21 (sessions and ids), P14 (mail, exports, formats), P18b (browser storage), P22 (passwords of listed accounts), and a
+  browser without a network of its own (`routed_context_options`). In work for round 8: P27 (`claude/r7c-upload-depth`,
+  `claude/r8-upload-practice`), the owner's follow-ups (`claude/r8-owner-followups`), listed logins in outside tools.
 - The plan: [PLAN.md](.test-work/full-borrow-20261225/PLAN.md), 53 batches; rules in its CONTRACT.md. P05 is stopped; the
   owner decides about it.
 
@@ -16,9 +17,8 @@
   P06's advice with a real model, a clean-machine install.
 
 ## Next (exact)
-1. Verify P22 and P27 per CONTRACT.md and merge them here; full suite on Linux; dispatch the Windows run; the owner approved
-   round 7 for `main` once that run passes, and round 8 (briefs in `.test-work/p23-*`, `p24-*`, `p28-*`) right after it.
-   The owner decided D1 to D8 as recommended in PLAN.md.
+1. The owner approved round 7 for `main` once its Windows run passes, and starting round 8 (briefs in `.test-work/p23-*`,
+   `p24-*`, `p28-*`) after it. The owner decided D1 to D8 as recommended in PLAN.md. Round 8 needs a new approval for `main`.
 2. Owner, to upgrade: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.

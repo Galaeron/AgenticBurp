@@ -158,6 +158,8 @@ harness.browser_driver*
 harness.egress_proxy
 harness.ffuf_runner
 harness.resource_governor
+harness.listed_accounts
+harness.password_tries
 harness.run_changes
 harness.run_context*
 harness.run_queue

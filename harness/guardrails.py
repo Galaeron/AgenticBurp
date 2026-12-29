@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-__all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text",
+__all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text", "writes_open",
            "from_readiness", "from_authorization", "from_outcome",
            "burst_clamped", "Groups", "group_rows", "preflight", "render_lines",
            "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS",
@@ -79,7 +79,8 @@ MUTATING_LEGS = frozenset({
     "uniqueness_race", "identity_drift", "one_time_credential", "saml_signature",
     "password_change_session", "prompt_canary", "oauth_flow", "reset_flow",
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
-    "mail_header", "export_formula",
+    "password_checks",
+    "mail_header", "export_formula", "upload_two_kinds",
     "upload_photo",
     "upload_settings", "upload_archive", "upload_race"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
@@ -96,7 +97,9 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "password_change_session": (2, False), "prompt_canary": (3, False),
     "oauth_flow": (16, True), "reset_flow": (20, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
     "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True),
+    "password_checks": (9, True),
     "mail_header": (9, True), "export_formula": (20, True),
+    "upload_two_kinds": (4, True),
     "upload_photo": (4, True),
     "upload_settings": (14, True), "upload_archive": (16, True), "upload_race": (8, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
@@ -160,6 +163,12 @@ def finding_limit(gate, finding_id: str | None, check: str, need: int) -> Guardr
     except Exception:  # boundary: an unreadable gate: the caller names the ceiling, as it did
         return None
     return make("finding_limit", reason=reason) if reason else None
+
+
+def writes_open(config, gate, check: str, least: int) -> bool:
+    """Whether the gate settings let `check` send the `least` writes that one case of it takes."""
+    return bool(config is not None and config.allow_mutating_replay and check in (config.mutating_ceiling_by_check or {})
+                and gate.mutating_headroom(None, check)[2] >= least)
 
 
 def unlock_text(g: Guardrail) -> str:

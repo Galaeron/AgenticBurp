@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from harness import listed_accounts
 from harness.run_context_scope import ScopePolicy
 from harness.unsafe_agent.traffic import excerpt, stored_doc
 
@@ -47,7 +48,8 @@ def _page_check(ex: "Executor", tool: str, args: dict, ctx: "StepContext") -> Ca
     def refusal(url: str) -> str:
         if not ex.target.owns(url):
             return "off the pinned target"
-        return policy.denial_reason(url) or rules("GET", url)
+        return (policy.denial_reason(url) or listed_accounts.refusal(ex.run_context, "unsafe_agent.browse", url, None)
+                or rules("GET", url))
     return refusal
 
 

@@ -257,6 +257,7 @@ transport:
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
 | `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
+| `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
 | `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect, in another spelling (`/%6cogout`, `/Logout`, `/logout.`), with a path parameter (`/logout;x=1`) or named by a rewrite header such as `X-Original-URL`. **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/logout.html` (only whole path parts count); an action named in the query, such as `/?do=logout` |
 | `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
 
@@ -579,13 +580,14 @@ engagement:
 validators:
   active_enabled: true
   allow_mutating_replay: true
-  mutating_ceiling_by_check: {upload_photo: 4}
-  upload_depth: {photo_location: true}
+  mutating_ceiling_by_check: {upload_photo: 4, upload_two_kinds: 4}
+  upload_depth: {photo_location: true, two_kinds: true}
 ```
 
 | Switch | Check | What it asks | What proves it |
 |---|---|---|---|
 | `photo_location` | `upload_photo` | Does a picture still say where it was taken (CWE-1230)? | a visitor without a session reads both made-up coordinates, and none in a picture without them |
+| `two_kinds` | `upload_two_kinds` | Is a picture that is also a page served as a page (CWE-434)? Needs the browser | the script in the picture writes a computed number in the browser, on the application's own origin, and the same bytes named .gif write nothing |
 | `server_settings` (practice) | `upload_settings` | Does a settings file among the uploads change the server (CWE-434)? | a made-up extension gets the type with a new random parameter, 3 of 3 times, and loses it with the file; the same text under a harmless name does nothing |
 | `archive_paths` (practice, resettable) | `upload_archive` | Does an entry named `../` leave its folder (CWE-22)? | the entry is served one level up, 3 of 3 times; one without `../` stays in the folder |
 | `upload_race` (practice) | `upload_race` | Is a forbidden file served until it is removed (CWE-367)? | 2 of 3 are read during their upload, and never before or after it |

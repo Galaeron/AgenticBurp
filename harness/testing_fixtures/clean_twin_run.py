@@ -29,6 +29,7 @@ from harness.testing_fixtures.fake_store import temp_store
 
 from .clean_twin import HOST, PAGES, TOKENS, USERS, Capture, Twin
 from .clean_twin_execution import ZONE, dns_port
+from .clean_twin_passwords import LISTED
 from .clean_twin_reset import ADDRESSES, mail_folder
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
@@ -38,8 +39,8 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
-           "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey "
-           "mail_header mail_command export_formula format_string upload_photo "
+           "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
+           "mail_header mail_command export_formula format_string upload_photo upload_two_kinds "
            "upload_settings upload_archive upload_race "
            "browser_storage").split()
 
@@ -146,6 +147,9 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         config.setdefault("engagement_terms", {})["one_session_per_account"] = any(p.group == "one_session" for p in known)
         validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
         validators["upload_depth"].update({k: True for k, v in validators["upload_depth"].items() if v is False})
+        validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
+        config["engagement_terms"]["password_accounts"] = [
+            {"login": f"http://{HOST}:{port}/{p.name}/login", "account": LISTED[p.name]} for p in known if p.name in LISTED]
         if any(p.group == "upload_folders" for p in known):
             config["engagement"]["practice_targets"] = [{"host": HOST, "resettable": True}]
         for name in ("browser_xss", "dom_xss"):

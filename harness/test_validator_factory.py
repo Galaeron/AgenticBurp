@@ -75,9 +75,10 @@ class FactoryTest(unittest.TestCase):
                   "browser_messages", "client_injection", "code_eval", "argument_option", "page_directives",
                   "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
                   "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass",
-                  "passkey",
+                  "passkey", "password_checks",
                   "mail_header", "mail_command", "export_formula", "format_string",
                   "upload_photo",
+                  "upload_two_kinds",
                   "upload_settings", "upload_archive", "upload_race",
                   "browser_storage"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])

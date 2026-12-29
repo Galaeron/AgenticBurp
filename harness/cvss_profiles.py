@@ -214,6 +214,9 @@ PROFILES: dict[str, Profile] = {
     "lookalike_account": _p("N", "L", "N", _NLN, ui="R"),
     "captcha_bypass": _p("N", "L", "N", _NLN),
     "passkey_bypass": _p("H", "H", "N", _LLN),
+    # validators.password_checks: signs in as a listed account, whose rights are not looked at.
+    "default_credentials": _p("H", "H", "N", _LLN),
+    "guessable_password": _p("H", "H", "N", _LLN),
     # oauth_flow: proven on the run's own account. A code sent elsewhere or linked needs the victim to
     # open a link (UI:R); the token address's flaws need a code the attacker got hold of (AC:H).
     "oauth_redirect_address": _p("H", "H", "N", _LNN, ui="R", pr_from_principal=False, pr_basis=_OAUTH_PR),
@@ -237,6 +240,7 @@ PROFILES: dict[str, Profile] = {
     "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     # P27, validators.upload_depth.
+    "two_kind_upload": _p("L", "L", "N", _LLN, ui="R", s="C"),
     "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
     "upload_server_settings": _p("H", "H", "N", _NLN,
                                  note="a changed type proves that the file is followed; making another file run was not tried"),

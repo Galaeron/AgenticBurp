@@ -177,9 +177,7 @@ class IdentityLeg(ProbeLeg):
     def writes_refusal(cls, q: Any) -> Any:
         """The readiness of a check whose every case is a write."""
         from .readiness import Refusal
-        config = q.gate_config
-        if config is None or not config.allow_mutating_replay or cls.name not in (config.mutating_ceiling_by_check or {}) \
-                or q.run_context.gate.mutating_headroom(None, cls.name)[2] < cls.least_writes:
+        if not guardrails.writes_open(q.gate_config, q.run_context.gate, cls.name, cls.least_writes):
             return Refusal("policy_denied", "mutating_policy_denied",
                            f"it writes: needs allow_mutating_replay and mutating_ceiling_by_check.{cls.name} >= {cls.least_writes}")
         q.mechanism = f"{cls.name}.{cls.finding_class}"

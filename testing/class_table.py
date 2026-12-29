@@ -44,7 +44,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
         "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap",
-        "upload_server_settings", "upload_race"),
+        "two_kind_upload", "upload_server_settings", "upload_race"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),
@@ -54,7 +54,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "session_expiry", "credential_kept_after_logout", "session_after_password_change", "session_id_in_url", "reset_token",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
         "web_messaging", "session_puzzling", "parallel_sessions",
-        "lookalike_account", "captcha_bypass", "passkey_bypass", "oauth_pkce_bypass", "oauth_code_replay",
+        "lookalike_account", "captcha_bypass", "passkey_bypass", "default_credentials", "guessable_password", "oauth_pkce_bypass", "oauth_code_replay",
         "reset_link_poisoning", "reset_token_reuse", "reset_without_token", "reset_token_outlives_change"),
     "A08:Integrity-Failures": (
         "service_worker_script", "deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),

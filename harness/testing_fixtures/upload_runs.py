@@ -9,12 +9,13 @@ from harness.models import Finding
 from harness.run_context import ExecutionOutcome, RunContext
 from harness.validators.base import ValidationResult
 from harness.validators.upload_photo_validator import UploadPhotoValidator
+from harness.validators.upload_two_kinds_validator import UploadTwoKindsValidator
 
 from .loopback_app import LoopbackApp
 from .oauth_runs import InProcess
 from .upload_server import TOKEN, World
 
-LEGS: dict[str, Any] = {"upload_photo": UploadPhotoValidator}
+LEGS: dict[str, Any] = {"upload_photo": UploadPhotoValidator, "upload_two_kinds": UploadTwoKindsValidator}
 GATE = {"active_enabled": True, "allow_mutating_replay": True, "mutating_ceiling_by_check": dict.fromkeys(LEGS, 20)}
 RESETTABLE = [{"host": "127.0.0.1", "resettable": True}]
 

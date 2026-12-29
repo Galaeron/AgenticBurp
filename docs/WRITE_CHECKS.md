@@ -767,6 +767,30 @@ passkeys) in a random order that never strictly alternates and at spread places 
 
 Tests: `harness/test_session_identity.py`, `harness/test_session_identity_accounts.py`, `harness/test_clean_twin_identity.py`.
 
+## Default and guessable passwords (`validators.password_checks`, off by default)
+
+WSTG-ATHN-02; CWE-1392 for a vendor's default, CWE-521 for another named password. Needs `validators.active_enabled`,
+`validators.allow_mutating_replay` and `mutating_ceiling_by_check: {password_checks: 9}` at least. `passive-only` forces it off.
+
+- **Who.** Only accounts in `engagement_terms.password_accounts` (`{login, account, email}`, `email` optional). Without the list
+  nothing is sent. Accounts the run came across are suggested for the list, never tried; an account of the run is not guessed.
+- **How often.** At most 5 tries for an account, for good, counted before each send in `harness/password_tries.db`. The rows are
+  keyed hashes; the key is `harness/.password_tries_key`. No setting, restart, new list, host wipe or other engagement store gives
+  more. If one of the two files is lost, nothing is tried. `max_tries_per_login` holds all accounts of a login page together.
+- **Nobody else.** A request to the address of a listed login that names a listed account goes out for this check only: every
+  transport of the run refuses it for all others (`harness/listed_accounts.py`), and they report "not tested". The declared login of a
+  run identity, with its own password, still goes out.
+- **What.** The documented default of a product the captures show, the operator's `password_file` (one password a line, or
+  `account<TAB>password`), then the company's or product's name with the year or 123. At most two candidates for an account.
+- **When it stops.** At the first answer that speaks of a lockout or a limit, 423, 429, `Retry-After`, a captcha, a second factor,
+  a slower answer, a mail about it (`mail_sink`), or any wrong answer unlike the first. That ends the account for good; two
+  accounts end the login page. At the end the run's own login is used once; if it fails, that is said first.
+
+Writes for one account: at most 5 tries, 2 logins of the run's own account and 2 logouts. A session that signed in only reads the
+page that names its account, and is logged out the way that page or a capture shows; otherwise the result says it was left open.
+
+Tests: `harness/test_password_checks.py`, `harness/test_password_checks_chance.py`, `harness/test_clean_twin_passwords.py`.
+
 # Values that change a mail, a mail command, an export or an output format (`mail_header`, `mail_command`, `export_formula`, `format_string`)
 
 All four are off by default, each behind its own switch, and need `active_enabled`. For a write they need `allow_mutating_replay` and an
@@ -813,6 +837,7 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 | Check | Where | Writes | What stays | Entry needed |
 |---|---|---|---|---|
 | `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
 | `upload_settings` | practice targets | 7 uploads, 7 removals | nothing | 14 |
 | `upload_archive` | practice targets marked `resettable` | 8 uploads (at most 10), a removal each | the unpacked files, unless they go with their archive | 16 (20 for a TAR) |
 | `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
@@ -826,4 +851,5 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 - `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards.
 
 Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
-`harness/test_upload_depth_practice.py`, `harness/test_upload_photo.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+`harness/test_upload_depth_practice.py`, `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
+ `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

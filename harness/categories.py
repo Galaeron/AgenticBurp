@@ -79,6 +79,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # validators.session_identity: whose session, whose name, which identifier (P21).
     "session_puzzling", "parallel_sessions", "computable_identifier", "lookalike_account", "captcha_bypass",
     "passkey_bypass",
+    # validators.password_checks: a vendor's default (CWE-1392) or another named password (CWE-521) signs in.
+    "default_credentials", "guessable_password",
     # P19: an OAuth flow finished in a way the right client never would (oauth_flow_validator): the code
     # sent elsewhere (CWE-601), taken without its verifier (CWE-1390), twice (CWE-294), by another client
     # (CWE-863), linked to another account (CWE-352), or worth more scope than agreed (CWE-863).
@@ -92,6 +94,7 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # (mail_header, mail_command, export_formula, format_string). `header_injection` keeps the labels of mail headers it had.
     "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
     # P27, what an upload really does (validators.upload_depth):
+    "two_kind_upload",
     "photo_location",
     "upload_server_settings", "archive_path_traversal", "upload_race",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
@@ -379,6 +382,9 @@ _SYNONYMS: dict[str, str] = {
     "captcha_bypass": "captcha_bypass", "captcha bypass": "captcha_bypass",
     "guessable_captcha": "captcha_bypass", "guessable captcha": "captcha_bypass",
     "passkey_bypass": "passkey_bypass", "passkey bypass": "passkey_bypass",
+    "default_credentials": "default_credentials", "default credentials": "default_credentials",
+    "default_password": "default_credentials", "default password": "default_credentials",
+    "guessable_password": "guessable_password", "guessable password": "guessable_password",
     "concurrent sessions": "parallel_sessions", "homoglyph username": "lookalike_account",
     "webauthn bypass": "passkey_bypass", "session variable overloading": "session_puzzling",
     "mail_header_injection": "mail_header_injection", "mail header injection": "mail_header_injection",
@@ -392,6 +398,10 @@ _SYNONYMS: dict[str, str] = {
     "format string injection": "format_string", "format_string_injection": "format_string",
     "externally controlled format string": "format_string",
     # validators.upload_depth (P27)
+    "two_kind_upload": "two_kind_upload",
+    "two kind upload": "two_kind_upload",
+    "polyglot upload": "two_kind_upload",
+    "polyglot_upload": "two_kind_upload",
     "photo_location": "photo_location",
     "photo location": "photo_location",
     "picture_metadata": "photo_location",

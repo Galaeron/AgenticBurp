@@ -89,6 +89,15 @@ _UNFORWARDED_RESPONSE_HEADERS = frozenset({
     "content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"})
 
 
+def routed_context_options(*, sockets: bool = False) -> dict:
+    """new_context options for a context an _IdentityRouter answers: the browser has no network of
+    its own. Chromium sends a request itself once nobody holds it any more, which is what happens to
+    the held requests of a page that closes; here it can only ask a proxy whose name never resolves.
+    `sockets` leaves WebSockets, which the router does not carry, their direct way."""
+    bypass = "<-loopback>" + (",ws://*,wss://*" if sockets else "")
+    return {"service_workers": "block", "proxy": {"server": "http://no-network.invalid:9", "bypass": bypass}}
+
+
 def _redirect_method(status: int, method: str) -> str:
     return "GET" if status == 303 or (status in (301, 302) and method == "POST") else method
 

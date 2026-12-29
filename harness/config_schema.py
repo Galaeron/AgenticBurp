@@ -378,6 +378,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.upload_depth.remote_include",
     "validators.upload_depth.archive_paths",
     "validators.upload_depth.upload_race",
+    # It tries passwords for the accounts the engagement terms list.
+    "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

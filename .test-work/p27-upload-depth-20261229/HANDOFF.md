@@ -1,6 +1,7 @@
-# P27 handoff: UNFINISHED. Build 1 is done; of build 2 the shared leg and one check (upload_photo) stand, not registered
+# P27 handoff: UNFINISHED. The shared section, upload_photo and upload_two_kinds are done and registered; three checks of this part are open
 
-Branch `claude/r7c-upload-depth`, from `e7480239`. A fresh session goes on here. P18b is not merged.
+Branch `claude/r7c-upload-depth`, holds `claude/tender-darwin-8xspa9` at `df942c8a`. Two parts: this one builds `upload_active`, `upload_tools`,
+`remote_include`; another session builds `upload_settings`, `upload_archive`, `upload_race` on `claude/r8-upload-practice`.
 
 ## Decided by the orchestrating session (2026-12-29)
 1. Loopback does not count by itself: every practice target stands in `engagement.practice_targets`. **Done** (rule, config comment, brief, test).
@@ -8,48 +9,46 @@ Branch `claude/r7c-upload-depth`, from `e7480239`. A fresh session goes on here.
 3. A body the run changed: `run_context_send.admit_hop` refuses the hop before the gate, so no write is counted. **Done**, with a test.
 
 ## Done
-- **Practice targets**: `harness/practice_targets.py`. An entry is `host` or `{host: ..., resettable: true}`; a name needs the address pin. Another
-  check (P23, round 8) adds its validator name to `PRACTICE_ONLY`; `run_context_send.admit_hop` then asks at every send and redirect.
-  `refusal(run, url)` gives the skip text, `can_be_reset(run, url)` the way back.
-- **Binary bodies**: `run_context_requests.binary_request`. Not for `wait_seconds` sends or bursts: those two still send the text.
-- **Files**: `validators/upload_probe_files.py`.
-- **`validators/upload_leg.py`** (shared): `UploadLeg.validate` holds every gate, then calls `examine(up)` and always clears up. `Uploads` has `put`
-  (fresh form token each time, `max_files` a run, size limit), `find(stored, fits)`, `read(url, visitor=)`, `remove`, `clear`. It never deletes an id the
-  captured uploads had or one given twice. A file that stays: `LEFT CHANGED: <address>` first in summary and evidence, no further upload.
-- **`validators/upload_photo_validator.py`**: written and tested, class `photo_location`, CWE-1230. **Not registered**: no switch, no factory entry, no
-  table row, so no run can start it yet.
-- Test server and runner: `testing_fixtures/upload_server.py` (one word a flaw; add the words of the next checks there), `upload_runs.py` (`ask` over
-  a socket, `in_process` for seeds; add the check to `LEGS`). `LoopbackApp` hands bytes to a handler with `takes_bytes`.
+- **Section `validators.upload_depth`**: eight switches, all false, all forced off by passive-only (`config_schema`). Switch names: `photo_location`, `two_kinds`,
+  `active_content`, `server_settings`, `file_tools`, `remote_include`, `archive_paths`, `upload_race`. Numbers: `max_files`, `max_bytes`, `callback_timeout`.
+  A switch whose check is not built yet does nothing.
+- **`upload_photo`**: registered. Class `photo_location`, CWE-1230, row `AV-UPLOAD-PHOTO-01`.
+- **`upload_two_kinds`**: `validators/upload_two_kinds_validator.py`. Class `two_kind_upload`, CWE-434, row `AV-UPLOAD-KINDS-01`. The same GIF bytes named .html and .gif;
+  the browser's console line and origin decide. A server that calls every file a page (the .gif runs too) is a lead, not a finding.
+- **Shared parts from before**: `practice_targets.py`, `upload_leg.py`, `upload_probe_files.py`, binary bodies in the transport.
+- **Tests**: `test_upload_photo`, `test_upload_two_kinds` (Chromium, with a stand-in for the odds), `test_upload_depth_drive` (through the coverage drive: each flaw, a
+  sound application, the off state against a run with the checks taken out of the factory; the switches; the least writes).
 
 ## Requests, writes, odds
-| case (upload_photo) | requests | writes |
+| case | requests | writes |
 |---|---|---|
-| place kept, confirmed | 30 (28 with a form token) | 4 |
-| place removed, or a visitor is not let in | 7 | 2 |
+| upload_photo, confirmed | 30 (28 with a form token) | 4 |
+| upload_photo, place removed or no visitor let in | 7 | 2 |
+| upload_two_kinds, confirmed (16 closing page loads are in it) | 29 | 4 |
+| upload_two_kinds, served as text or as a download type | 7 | 2 |
+| upload_two_kinds, a file named .html refused | 3 | 1 |
 
-Odds: 8 + 8 visitor reads in a secret random order, once in 12,870. A server that serves any uploaded file by chance: 0 of 300 seeds confirmed; with
-the comparison taken out more than 10 of 20. A server that cleans the picture only on some reads can be confirmed (1 of 400 at one half): it
-does show visitors the place, so that is a true finding and no test counts it.
+Odds, both: 8 + 8 in a secret random order, once in 12,870. By chance: 0 of 300 seeds each; with the comparison taken out more than 10 of 20.
 
-## Results (Python 3.14.6, Linux)
-- Each module in its own process, 4 at a time, all exit 0: test_practice_targets 15, test_upload_photo 11, test_connect_address_pin 12,
-  test_file_upload_run_gate 7, test_file_upload_busl08 22, test_run_context 24, test_no_orphan_test_files 20, test_unsafe_agent_network_census 6,
-  test_function_complexity_ratchet 3, test_function_size_ratchet 6, test_runtime_split_facade 38, test_config_settings_gen 7, test_output_checks 32,
-  test_write_accounting 32, test_security_and_changelog 10, test_withheld_values 14. After the last typing changes the first two were run again, with
-  test_orchestrator_precondition 74.
-- `harness.suite smoke`: the first run exited 1, because the two upload test modules wrote to the harness's own database (they had no temporary
-  store; test_practice_targets had that since build 1). Both now use `module_temp_store()` (a new test module needs it too) and pass again. Second
-  run: 302 tests OK, no real file touched; its own exit code was not recorded, the coverage manifest check on that run's evidence exits 0.
-- ruff, mypy (the pinned 2.4.1), import rules, error policy, history refs: clean.
-- Not run: full suite, clean twin, the pinned lists and golden files, the coverage tests of the assignment, Windows, a browser, a live target.
+## A new check: the places
+`factory.UPLOAD_DEPTH` and `SPECS`; `coverage_model_catalog_uploads.UPLOAD_ROWS`; `ROWS` in `test_upload_depth_drive.py`; `LEGS` in `upload_runs.py`; flaw words in
+`upload_server.py`; then every place `git grep -n "upload_two_kinds\|two_kind_upload" -- harness testing docs` shows. The requirement count in `test_wstg_catalog_ids.py` goes
+up by one (now 134). Golden files: `--record` for capability and confirmed. The routing file has no recorder: write `engagement_routes()` and
+`registry_routes()` without the empty routes, keys sorted, no spaces, no final newline. Compare with the version before: additions only.
+
+## Results (Python 3.14.6, Linux, the packages of requirements.lock, Chromium)
+- After the merge of `df942c8a`: 60 module runs, each in its own process, 838 tests, all exit 0, none skipped. Among them the touched modules,
+  `test_proof_class_binding`, `test_guardrail_legs`, both function ratchets, import rules and every smoke module.
+- `harness.suite smoke` in one piece on the merged tree: 302 tests OK, exit 0, the coverage gate included.
+- ruff, mypy (the pinned version), the settings stub: clean.
+- Golden files against `df942c8a`: routing +48, capability +3,906, nothing changed or gone; `confirmed_golden` only its cell counts.
+- Not run: full suite, clean twin, Windows, a live target.
 
 ## Exact next step
-1. Register `upload_photo`, and with it the section all eight share: `validators.upload_depth` in config.yaml (eight switches, all false; `max_files: 12`,
-   `max_bytes: 65536`, `callback_timeout: 5.0`), config_schema (`_PASSIVE_FORCE_OFF_KNOBS`), config_settings_gen, factory (a table like `SESSION_IDENTITY`,
-   settings from `upload_leg.UploadSettings.of`), then the tables. The places: `git grep -n export_formula -- harness testing docs`. Leg numbers for
-   `guardrails.CEILING_LEGS`: upload_photo 4. Compare all labels before and after. Then the off-state test (same requests as before).
-2. The other seven in this order: `upload_two_kinds`, `upload_active`, `upload_settings`, `upload_tools`, `remote_include`, `upload_archive`, `upload_race`; each with
-   its test, committed and pushed when finished. Not (P): `upload_two_kinds`, `upload_photo`; the others stand in `PRACTICE_ONLY`.
+1. `upload_active`, then `upload_tools`, then `remote_include`; each with its test, registered, committed and pushed when finished. All three are in `PRACTICE_ONLY`.
+2. Clean twin: a group `uploads` with a page for each check (`Request.raw_body` has the bytes). `clean_twin_run.py` already turns every switch of the section on;
+   **no clean-twin page exists yet for `upload_photo` and `upload_two_kinds`**. Practice targets have to be listed there for the practice checks.
+3. The label comparison and the chance measurement for the three; the final list of the assignment.
 
 Design of the open ones (not built, not tested):
 - `upload_active`: 3 + 3 files in `out_of_step` order, then `reads_follow` (8 a side). Only `word product word` counts. 12 writes with deletes.
@@ -57,15 +56,12 @@ Design of the open ones (not built, not tested):
   unless the address answers 404 before, require `can_be_reset`: overwriting a real one cannot be undone by a delete. 14 writes.
 - `upload_archive`: a delete does not reach a file one level up, so require `can_be_reset`. First a harmless archive to learn the folder. Not
   tested when that folder is the root.
-- `upload_two_kinds`: `gif_page` as `.html`, the same bytes as `.gif` for the control; `default_driver().visit`, console text equal to `result`, same origin.
 - `upload_tools`: 1 + 1 first, then `closing_calls` with 4 a side: 10 files, 1 in 1,024 for a server that fetches by chance; 20 writes with deletes.
   With less room a lead.
 - `upload_race`: learn the folder with a kept file (it must be served 8 of 8 times), then 3 refused files, 10 reads each during the upload, then 8 reads
   that find it gone. Caught twice confirms, once is a lead. CWE-367.
 - `remote_include`: `Collaborator.document(..., "text/plain")`, PHP only, GET only, also with `?` behind the address; the control is `Computed.plain()`.
-- Then: tables, catalog rows, fixtures and docs as `git diff e7480239^1 e7480239 --stat` shows for P14; label comparison; clean twin (`Request.raw_body`
-  has the bytes); off-state comparison; chance measurement; the final list of the assignment. `rfi` and `file inclusion` belong to `path_traversal`: leave them.
-- Merge `origin/claude/tender-darwin-8xspa9` once when all checks are finished (requirement count there 131), then record the golden files.
+- `rfi` and `file inclusion` belong to `path_traversal`: leave them.
 
 ## Deviations
 1. `localhost` must be listed, since it is a name.
@@ -76,6 +72,9 @@ Design of the open ones (not built, not tested):
 5. A file whose upload got no usable answer is named as left ("if the application kept it").
 
 ## Changelog lines
+- Added: `validators.upload_depth`, what an uploaded file really does; eight switches, all off.
+- Added: `upload_photo`, a picture that still tells every visitor where it was taken (CWE-1230, low).
+- Added: `upload_two_kinds`, a picture that is served as a page and whose script runs (CWE-434).
 - Added: `engagement.practice_targets`, the machines the operator owns for practice, loopback included; checks marked "practice targets only" are refused
   elsewhere at every send.
 - Added: the run's transport carries bodies that are no text; one whose text the run changed is not sent.

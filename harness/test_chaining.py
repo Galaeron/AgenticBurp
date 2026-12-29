@@ -244,9 +244,12 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # validators.session_identity: standalone classes, no chain rule yet.
         "session_puzzling", "parallel_sessions", "computable_identifier", "lookalike_account", "captcha_bypass",
         "passkey_bypass",
+        # validators.password_checks: no chain rule yet.
+        "default_credentials", "guessable_password",
         # P14, values that change a mail, a mail command, an export or an output format: standalone classes, no chain rule yet.
         "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
         # P27, validators.upload_depth: standalone classes, no chain rule yet.
+        "two_kind_upload",
         "photo_location",
         "upload_server_settings", "archive_path_traversal", "upload_race",
         # Finished OAuth flows: standalone classes, no chain rule yet.

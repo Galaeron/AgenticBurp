@@ -145,6 +145,9 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "lookalike_account": CweRef(1007, "Insufficient Visual Distinction of Homoglyphs Presented to User", _A07),
     "captcha_bypass": CweRef(804, "Guessable CAPTCHA", _A07),
     "passkey_bypass": CweRef(287, "Improper Authentication", _A07),
+    # validators.password_checks.
+    "default_credentials": CweRef(1392, "Use of Default Credentials", _A07),
+    "guessable_password": CweRef(521, "Weak Password Requirements", _A07),
     # oauth_flow_validator. CWE-1390: the code verifier shows that whoever redeems the code began the
     # flow; a server that does without it authenticates weakly, no permission is missing.
     "oauth_redirect_address": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),
@@ -166,6 +169,7 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "formula_injection": CweRef(1236, "Improper Neutralization of Formula Elements in a CSV File", _A03),
     "format_string": CweRef(134, "Use of Externally-Controlled Format String", _A03),
     # P27, validators.upload_depth.
+    "two_kind_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "photo_location": CweRef(1230, "Exposure of Sensitive Information Through Metadata", _A01),
     "upload_server_settings": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "archive_path_traversal": CweRef(22, "Improper Limitation of a Pathname to a Restricted Directory "

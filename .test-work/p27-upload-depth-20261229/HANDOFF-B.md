@@ -1,7 +1,7 @@
 # P27 handoff B: upload_settings, upload_archive and upload_race are built, tested and registered
 
-Branch `claude/r8-upload-practice`, from `0807181`; `claude/r7c-upload-depth` at `67380ac` is merged in. The other half (`upload_two_kinds`,
-`upload_active`, `upload_tools`, `remote_include`) is in [HANDOFF.md](HANDOFF.md) on that branch. All three run on practice targets only, are off
+Branch `claude/r8-upload-practice`, from `0807181`; `claude/r7c-upload-depth` at `475ec32` is merged in. The other half (`upload_active`,
+`upload_tools`, `remote_include` are open there) is in [HANDOFF.md](HANDOFF.md) on that branch. All three run on practice targets only, are off
 by default and need their own entry in `mutating_ceiling_by_check`.
 
 ## Built
@@ -22,14 +22,23 @@ by default and need their own entry in `mutating_ceiling_by_check`.
 | case | requests | writes |
 |---|---|---|
 | `upload_settings` confirmed / no effect | 49 / 15 | 14 / 4 |
-| `upload_archive` ZIP / TAR / TAR where ZIP is unpacked safely | 77 / 93 / 107 | 16 / 18 / 20 |
+| `upload_archive` ZIP / TAR / TAR where ZIP is unpacked safely | 77 / 93 / 98 | 16 / 18 / 20 |
 | `upload_archive` unpacked safely | 37 | 6 |
 | `upload_race` refused / removed after a yes / kept, no race | 83 / 89 / 52 | 5 / 8 / 6 |
 
 Ceiling entries: 14, 16 (20 for a TAR), 8 (12 where the application keeps the first kind). Files a run (`max_files`, all checks together, 12): 7, 8 to 10, 4 to 5.
 
 ## Results (Python 3.14.6, Linux)
-RESULTS
+- On the merged tree: 32 test modules, each in its own process, 4 at a time or fewer. 31 exit 0, among them every upload module, the clean twin group
+  `upload_folders`, the pinned lists, the golden files, `test_safety_gate`, `test_orchestrator_precondition` and both function ratchets.
+- `test_clean_twin` exits 1 (2 of 16): `upload_photo` and `upload_two_kinds` have no clean-twin page yet. That is step 2 of HANDOFF.md; the three checks here have theirs.
+- `harness.suite smoke`: 302 tests OK, exit 0. ruff, mypy (the pinned version), import rules, error policy, history refs: clean.
+- Golden files against `475ec32`: routing +112, capability +651 rows (three new rows of the catalog), nothing changed or gone; `confirmed_golden` only its cell
+  counts. Labels: only the twelve new phrases changed their class.
+- `upload_settings` against a real Apache 2.4 on 127.0.0.1 (AllowOverride FileInfo): confirmed, nothing left. With AllowOverride None: no finding; with
+  Indexes only: a lead, since the folder answers 500 until the file is removed.
+- By chance, on a server that serves any uploaded file for any other: 0 of 200 (settings), 0 of 100 (archive), 0 of 200 (race). With the control
+  taken out, look-alikes are confirmed (settings, archive, race), so a test fails without it.
 
 ## Not tested
 Real IIS, a real race in a real application, a real unpacking library, Windows, the full suite, a live target.
@@ -46,4 +55,4 @@ Real IIS, a real race in a real application, a real unpacking library, Windows, 
 - Added (off, practice targets only): `upload_race`, a forbidden upload that is served until it is removed (CWE-367).
 
 ## Next
-Merge with the other half (both add to the same tables; record the golden files again), then the list at the end of the assignment.
+Steps 1 to 3 of HANDOFF.md; `upload_settings`, `upload_archive` and `upload_race`, which it still lists as open, are done here. Then the full suite and Windows.
