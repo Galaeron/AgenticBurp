@@ -116,7 +116,7 @@ class BrowserIsolationValidator(Validator):
     name = "browser_isolation"
     mechanism_class = FRAMING
     finding_classes = {
-        FRAMING, "framed action", "ui redress", "ui redressing", "clickjacked action",
+        FRAMING, "framed action", "clickjacked action",
         INCLUSION, "script inclusion", "cross site script inclusion", "cross-site script inclusion", "xssi",
         "json hijacking", "jsonp data leak",
         LEAK, "cross site leak", "cross-site leak", "xs-leak", "xs leak", "xsleak", "xs-leaks"}

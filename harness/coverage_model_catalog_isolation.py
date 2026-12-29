@@ -36,7 +36,7 @@ ISOLATION_ROWS: tuple[Check, ...] = (
           "Clickjacking",
           external_refs=(ExternalRef("CWE", "CWE-1021", _CWE + "1021.html",
                                      "Improper Restriction of Rendered UI Layers or Frames"),),
-          specific_classes=("framed_action", "framed action", "ui redress", "ui redressing", "clickjacked action")),
+          specific_classes=("framed_action", "framed action", "clickjacked action")),
     Check("WSTG-CLNT-13", "Cross Site Script Inclusion", Phase.ENDPOINT,
           "script_inclusion", _is_login_read, "browser_isolation",
           "Load the address by a script tag of another site and read what it leaves there (a callback, a "

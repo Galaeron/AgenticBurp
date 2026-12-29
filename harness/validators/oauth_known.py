@@ -73,7 +73,7 @@ def oauth_shape(exchange: HttpExchange) -> str:
 
 
 @dataclass
-class Client:
+class KnownClient:
     """One client of one authorization server, as the captures show it."""
     id: str
     authorize_url: str = ""
@@ -149,7 +149,7 @@ class Known:
 
     def __init__(self, exchanges: Iterable[HttpExchange]):
         self.exchanges = list(exchanges)
-        self.clients: list[Client] = []
+        self.clients: list[KnownClient] = []
         self.documents: dict[str, dict[str, Any]] = {}      # origin -> discovery document
         for exchange in self.exchanges:
             if is_authorization_request(exchange.url):
@@ -160,11 +160,11 @@ class Known:
             if is_document(exchange.url):
                 self.learn_document(exchange.url, exchange.response_status, exchange.response_body)
 
-    def _client(self, name: str, origin: str) -> Client:
+    def _client(self, name: str, origin: str) -> KnownClient:
         for client in self.clients:
             if client.id == name and (client.server == origin or not client.server):
                 return client
-        self.clients.append(Client(name))
+        self.clients.append(KnownClient(name))
         return self.clients[-1]
 
     def _authorization(self, exchange: HttpExchange) -> None:
@@ -201,7 +201,7 @@ class Known:
             return {}
         return self.documents.setdefault(ScopePolicy.origin_of(url), doc)
 
-    def complete(self, client: Client, scope: ScopePolicy) -> None:
+    def complete(self, client: KnownClient, scope: ScopePolicy) -> None:
         """Fill in from the discovery document what the captures do not show. An address outside
         the scope is named in the client's notes and left out."""
         doc = self.document(client)
@@ -216,7 +216,7 @@ class Known:
         if not client.asked and client.authorize_url and client.redirects:
             client.asked = {"response_type": "code", "client_id": client.id, "redirect_uri": client.redirects[0]}
 
-    def document(self, client: Client) -> dict[str, Any]:
+    def document(self, client: KnownClient) -> dict[str, Any]:
         for url in (client.authorize_url, client.token_url):
             if url and (doc := self.documents.get(ScopePolicy.origin_of(url))):
                 return doc
@@ -239,7 +239,7 @@ class Known:
         return next((c for c in self.exchanges if (c.method or "GET").upper() in ("POST", "DELETE")
                      and ScopePolicy.origin_of(c.url) == origin and _UNLINK.search(urlsplit(c.url).path)), None)
 
-    def observed(self, client: Client) -> list[str]:
+    def observed(self, client: KnownClient) -> list[str]:
         """What the server's document and pages say about themselves. Facts to look at, no finding."""
         doc, out = self.document(client), []
         grants = doc.get("grant_types_supported")
@@ -257,5 +257,5 @@ class Known:
         return out
 
 
-__all__ = ["DOCUMENTS", "Client", "Known", "bare", "fields_of", "is_authorization_request", "is_document",
+__all__ = ["DOCUMENTS", "KnownClient", "Known", "bare", "fields_of", "is_authorization_request", "is_document",
            "is_token_request", "oauth_shape", "query_of"]

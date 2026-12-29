@@ -1,4 +1,4 @@
-"""The clean twin's pages about OAuth flows, with P19's finished flows on."""
+"""The clean twin's OAuth pages about where a code goes and the verifier (others: oauth_codes, oauth_rights)."""
 import unittest
 
 from harness.testing_fixtures.clean_twin_cases import GroupCases

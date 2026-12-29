@@ -45,7 +45,7 @@ from .base import ValidationResult, Validator, artifact_id_of
 from .oauth_finish import (
     ACCEPTED, BINDING, LEAD, LINK, OPEN, PKCE, REDIRECT, REFUSED, REPLAY, SCOPE, Examination, Examined, Flow,
     LinkProof, Proof, Settings, Tried, Undecided)
-from .oauth_known import DOCUMENTS, Client, Known, fields_of, oauth_shape, query_of
+from .oauth_known import DOCUMENTS, KnownClient, Known, fields_of, oauth_shape, query_of
 from .oauth_walk import LEG, Account, AccountEnded, Wire, Writes
 from .owned_login import owned_logins
 from .probe_inputs import captured
@@ -138,7 +138,7 @@ class OAuthFlowValidator(Validator):
     def _state(self) -> _State:
         return self.run_context.probed_inputs.setdefault(LEG, _State())
 
-    def _accounts(self, state: _State, client: Client) -> list[Account]:
+    def _accounts(self, state: _State, client: KnownClient) -> list[Account]:
         """The run identities that can use this server: a declared login there, or a stored session."""
         logins: dict[str, Any] = {getattr(login.session, "session_id", ""): login for login in owned_logins(self.run_context)}
         out = []
@@ -167,7 +167,7 @@ class OAuthFlowValidator(Validator):
                     break
         return known
 
-    def _client_of(self, known: Known, exchange: HttpExchange) -> Client | None:
+    def _client_of(self, known: Known, exchange: HttpExchange) -> KnownClient | None:
         name = query_of(exchange.url).get("client_id") or fields_of(exchange)[0].get("client_id")
         origin = ScopePolicy.origin_of(exchange.url)
         return next((c for c in known.clients if c.id == name), None) or next(
@@ -229,13 +229,13 @@ class OAuthFlowValidator(Validator):
         return self._result("inconclusive", case, f"Not tested: {why}", limitation=why, control_outcome=CONTROL_NOT_RUN,
                             guardrail=guardrail.to_dict() if guardrail else None)
 
-    def _other(self, known: Known, client: Client) -> Client | None:
+    def _other(self, known: Known, client: KnownClient) -> KnownClient | None:
         return next((c for c in known.clients if c.id != client.id and (not c.server or c.server == client.server)), None)
 
     def _open_redirects(self) -> list[tuple[str, str, str]]:
         return self.run_context.observations.redirects_to(_SENTINEL)
 
-    async def _examine(self, state: _State, known: Known, client: Client, wire: Wire, key: str,
+    async def _examine(self, state: _State, known: Known, client: KnownClient, wire: Wire, key: str,
                        keeper: private_sends.Keeper) -> Examined | ValidationResult:
         accounts = self._accounts(state, client)
         usable = [a for a in accounts if not a.ended]

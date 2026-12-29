@@ -32,7 +32,7 @@ def _server(mark):
     return handler
 
 
-class ProbeEvidenceTests(_CallerCase):
+class ProbeEvidenceTests(_CallerCase, unittest.TestCase):
     def test_no_value_is_stored_or_exported(self):
         for mark in ("?", "#"):
             with self.subTest(mark), LoopbackApp(_server(mark)) as app:

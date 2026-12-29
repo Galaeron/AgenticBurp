@@ -25,7 +25,7 @@ from harness.access_shown import refusal
 from harness.run_context_requests import TypedRequest
 from harness.run_context_scope import ScopePolicy
 from harness.security import is_identity_credential_header
-from .oauth_known import Client, bare
+from .oauth_known import KnownClient, bare
 from .owned_login import OwnedLogin
 from .probe_leg import Sender, Stopped
 
@@ -242,7 +242,7 @@ class Account:
 class Walk:
     """Authorization requests of one client, as one account."""
 
-    def __init__(self, wire: Wire, client: Client, account: Account, keeper: private_sends.Keeper, max_steps: int):
+    def __init__(self, wire: Wire, client: KnownClient, account: Account, keeper: private_sends.Keeper, max_steps: int):
         self.wire, self.client, self.account, self.keeper, self.max_steps = wire, client, account, keeper, max_steps
         self.scope = wire.run.scope
 
