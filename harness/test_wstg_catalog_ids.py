@@ -131,6 +131,12 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
     # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
     "WSTG-CLNT-11": ("Web Messaging", "web_messaging", "browser_messages"),
+    # client-injection-20261228: injection without script of ours, proven in the browser.
+    "WSTG-CLNT-03": ("HTML Injection", "html_injection", "client_injection"),
+    "WSTG-CLNT-15": ("Client-side Template Injection", "client_template_injection", "client_injection"),
+    "WSTG-CLNT-16": ("DOM Clobbering", "dom_clobbering", "client_injection"),
+    # browser-isolation-20261228: the user's data read by a script tag of another site (CWE-1275).
+    "WSTG-CLNT-13": ("Cross Site Script Inclusion", "script_inclusion", "browser_isolation"),
     # P15: a value that is refused alone and gets through beside an allowed one (CWE-235).
     "WSTG-INJT-04": ("HTTP Parameter Pollution", "repeated_parameter", "repeated_parameters"),
 }
@@ -166,6 +172,13 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-ARG-OPTION-01": ("argument_injection", "argument_option"),
     # P15: a JSON value of another type (CWE-1287); WSTG has no sub-test for it.
     "AV-TYPE-01": ("type_confusion", "type_confusion"),
+    # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
+    "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
+    "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
+    "AV-OAUTH-REPLAY-01": ("oauth_code_replay", "oauth_flow"),
+    "AV-OAUTH-BINDING-01": ("oauth_code_binding", "oauth_flow"),
+    "AV-OAUTH-LINK-01": ("oauth_account_link", "oauth_flow"),
+    "AV-OAUTH-SCOPE-01": ("oauth_scope_upgrade", "oauth_flow"),
     # authz-reads: identity read from a request header (CWE-290); closest WSTG: ATHN-04.
     "AV-ATHN-HDR-01": ("header_identity_trust", "authz_reads"),
     # owner answer 16 (2026-12-02): the leg's owner-filter and expansion checks; the
@@ -187,6 +200,9 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
     "AV-CLNT-PATH-01": ("client_request_path", "browser_messages"),
     "AV-CLNT-REDIRECT-01": ("open_redirect", "browser_messages"),
+    "AV-CLNT-PROTO-01": ("client_prototype_pollution", "client_injection"),
+    "AV-CLNT-FRAME-01": ("framed_action", "browser_isolation"),
+    "AV-CLNT-LEAK-01": ("cross_site_leak", "browser_isolation"),
 }
 
 
@@ -430,7 +446,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 98)
+        self.assertEqual(rep["totals"]["requirements"], 111)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

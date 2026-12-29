@@ -353,6 +353,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Execution proofs make the target call our listener.
     "validators.ssti.execution_proof",
     "validators.deserialization.execution_proof",
+    # Finished OAuth flows sign in and redeem codes.
+    "validators.oauth.complete_flows",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

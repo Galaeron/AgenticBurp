@@ -137,6 +137,14 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
+    # oauth_flow_validator. CWE-1390: the code verifier shows that whoever redeems the code began the
+    # flow; a server that does without it authenticates weakly, no permission is missing.
+    "oauth_redirect_address": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),
+    "oauth_pkce_bypass": CweRef(1390, "Weak Authentication", _A07),
+    "oauth_code_replay": CweRef(294, "Authentication Bypass by Capture-replay", _A07),
+    "oauth_code_binding": CweRef(863, "Incorrect Authorization", _A01),
+    "oauth_account_link": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    "oauth_scope_upgrade": CweRef(863, "Incorrect Authorization", _A01),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),
@@ -154,6 +162,22 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # that a link makes send a write the user never asked for, with the user's credentials.
     "web_messaging": CweRef(346, "Origin Validation Error", _A07),
     "client_request_path": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    # client_injection. Clobbering has no number of its own: 79 is what published advisories for it
+    # carry, and what is wrong is the same (markup of a stranger is put into the page).
+    "client_template_injection": CweRef(1336, "Improper Neutralization of Special Elements Used in a "
+                                              "Template Engine", _A03),
+    "client_prototype_pollution": CweRef(1321, "Improperly Controlled Modification of Object Prototype "
+                                               "Attributes ('Prototype Pollution')", _A08),
+    "dom_clobbering": CweRef(79, "Improper Neutralization of Input During Web Page Generation "
+                                 "('Cross-site Scripting')", _A03),
+    "html_injection": CweRef(80, "Improper Neutralization of Script-Related HTML Tags in a Web Page "
+                                 "(Basic XSS)", _A03),
+    # browser_isolation: a page that acts inside another site's frame; the user's data in a script tag of
+    # another site, which every time needs a login cookie that is sent there (1275 names that
+    # cause); an answer that differs in a way a stranger can see.
+    "framed_action": CweRef(1021, "Improper Restriction of Rendered UI Layers or Frames", _A04),
+    "script_inclusion": CweRef(1275, "Sensitive Cookie with Improper SameSite Attribute", _A01),
+    "cross_site_leak": CweRef(203, "Observable Discrepancy", _A01),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

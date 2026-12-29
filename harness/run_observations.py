@@ -230,6 +230,11 @@ class RunObservations:
         with self._lock:
             return list(self._targets.get(key, ()))
 
+    def redirects_to(self, host: str) -> list[tuple[str, str, str]]:
+        """(origin, path, parameter) of each endpoint seen redirecting to `host`."""
+        with self._lock:
+            return [key for key, values in self._targets.items() if any(_host(v) == host for v in values)]
+
     def record_public_key(self, url: str, kind: str, kid: str, material: str) -> None:
         with self._lock:
             if len(self._keys) >= MAX_PUBLIC_KEYS:

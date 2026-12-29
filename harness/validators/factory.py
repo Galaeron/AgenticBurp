@@ -139,6 +139,10 @@ SPECS: dict[str, _Spec] = {
                                           "deception_proof": f.section("web_cache_deception").enabled is True}),
     "oauth": (".oauth_validator:OAuthValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "max_redirects": _redirects(0)(s)}),
+    # Finished flows with accounts the run owns; switched on by validators.oauth.complete_flows. Default off.
+    "oauth_flow": (".oauth_flow_validator:OAuthFlowValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts,
+        "settings": importlib.import_module("harness.validators.oauth_finish").Settings.of(f.section("oauth"))}),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
@@ -291,6 +295,16 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # Templates, prototypes, clobbered names and markup inside the page; the same browser.
+    "client_injection": (".client_injection_validator:ClientInjectionValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # What a page of another website can read, trigger or tell; the same browser.
+    "browser_isolation": (".browser_isolation_validator:BrowserIsolationValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # A JSON value of another type, and a name sent twice: reads, a captured POST search, and (types)
     # the login of an identity the run owns. Both default off.
     "type_confusion": (".type_confusion_validator:TypeConfusionValidator",
@@ -338,8 +352,9 @@ _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
     "prompt_canary", "public_backends", "browser_messages",
+    "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters"})
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow"})
 
 
 def validator_class(name: str):
@@ -385,6 +400,8 @@ class ValidatorFactory:
         return setting(self.section(name), key, default)
 
     def enabled(self, name: str) -> bool:
+        if name == "oauth_flow":        # a part of the oauth section, not one of its own
+            return self.section("oauth").complete_flows is True and self.section(name).enabled is not False
         flag = self.section(name).enabled
         return name not in _DEFAULT_OFF if flag is None else flag
 

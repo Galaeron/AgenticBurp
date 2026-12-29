@@ -579,6 +579,13 @@ class ValidatorsAuthzReadsSettings(BaseModel):
     account_ids: dict[str, Any]
 
 
+class ValidatorsBrowserIsolationSettings(BaseModel):
+    enabled: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBrowserMessagesSettings(BaseModel):
     enabled: bool
     max_pages: int
@@ -602,6 +609,13 @@ class ValidatorsChallengeEchoSettings(BaseModel):
     confirm: bool
     active_submit: bool
     max_submissions: int
+
+
+class ValidatorsClientInjectionSettings(BaseModel):
+    enabled: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
 
 
 class ValidatorsCodeEvalSettings(BaseModel):
@@ -692,6 +706,19 @@ class ValidatorsJwtForgeSettings(BaseModel):
     enabled: bool
     timeout: int | float
     key_sources: bool
+
+
+class ValidatorsOauthSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_redirects: int
+    complete_flows: bool
+    max_clients: int
+    max_flows: int
+    max_steps: int
+    max_requests: int
+    max_writes: int
+    proof_repeats: int
 
 
 class ValidatorsOneTimeCredentialSettings(BaseModel):
@@ -812,8 +839,11 @@ class ValidatorsSettings(BaseModel):
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
     browser_messages: ValidatorsBrowserMessagesSettings
+    client_injection: ValidatorsClientInjectionSettings
+    browser_isolation: ValidatorsBrowserIsolationSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
+    oauth: ValidatorsOauthSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1335,9 +1365,15 @@ def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_messages']) -> ValidatorsBrowserMessagesSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['client_injection']) -> ValidatorsClientInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_isolation']) -> ValidatorsBrowserIsolationSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

@@ -28,16 +28,18 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
         "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
-        "public_backend_exposure"),
+        "public_backend_exposure", "script_inclusion", "cross_site_leak", "oauth_redirect_address",
+        "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
         "jndi_injection", "ldap_injection", "xpath_injection", "query_language_injection",
+        "client_template_injection", "dom_clobbering", "html_injection",
         "code_eval", "argument_injection", "page_directive_injection"),
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
-        "type_confusion", "repeated_parameter"),
+        "type_confusion", "repeated_parameter", "framed_action"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),
@@ -46,8 +48,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "auth", "jwt", "oauth", "saml_signature_bypass", "session_fixation", "session_timeout",
         "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
-        "web_messaging"),
-    "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "api_security"),
+        "web_messaging", "oauth_pkce_bypass", "oauth_code_replay"),
+    "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
     "A10:SSRF": ("ssrf",),
 }
 OWASP_BY_CLASS = {cls: cat for cat, classes in _OWASP_CLASSES.items() for cls in classes}

@@ -1,5 +1,6 @@
-"""Page probes for validators.browser_messages: one page at a time in a browser context,
-what its script did, and messages sent to it from a page of ours at another origin.
+"""Page probes for validators.browser_messages and client_injection: one page at a time in a
+browser context, what its script did, what stands in its tree, and messages sent to it from a
+page of ours at another origin.
 
 Part of the browser driver: PlaywrightDriver.page_probe opens the browser and the contexts
 (the only place that may), and hands them to `PageProbe`. Every request of the target still
@@ -12,7 +13,8 @@ goes through the identity router; `Interceptor` sits in front of it and only eve
   the top navigation the probe itself makes; any other request to our origins is dropped;
 - a request that is not a read is noted and dropped, and so is a script's read of an
   address that acts when read (destructive_urls);
-- the top window's navigation to a host the probe watches for is noted and dropped.
+- the top window's navigation to a host the probe watches for is noted and dropped, and so is
+  any request that only our own markup can have caused (`bait`: a random host or path word).
 
 Page data never leaves this module: a message the page answers with is kept as field names
 with a digest of each value. No Playwright import; never imports the browser_driver facade.
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import re
 import secrets
@@ -48,6 +51,8 @@ _MARKER = re.compile(r"(?:alert:)?\d{10,14},https?://[\w.:\[\]-]{1,260}")    # "
 # messages, how many of our messages arrived, and which fetches leave the cookies out.
 _WATCH_JS = """(() => {
   const state = {handlers: [], arrived: 0, omitted: []};
+  const born = new Set(Object.getOwnPropertyNames(window));
+  state.native = name => born.has(name) || name in Window.prototype;    // before any script of the page
   Object.defineProperty(window, %(key)s, {value: state});
   // A proxy keeps the name, length and "[native code]" text of the function it stands for.
   const watch = (fn, apply) => new Proxy(fn, {apply});
@@ -146,6 +151,9 @@ class PageObservation:
     messages_sent: int = 0
     messages_arrived: int = 0
     answers: dict[str, set[str]] = field(default_factory=dict)
+    baited: list[str] = field(default_factory=list)      # requests for our random hosts or words, dropped
+    answered: set[str] = field(default_factory=set)      # which of the `marks` a raw answer held
+    seen: dict = field(default_factory=dict)             # what the caller's `inspect` script returned
 
     @property
     def loaded(self) -> bool:
@@ -156,7 +164,9 @@ class PageObservation:
         or showed, only text of a marker's form is kept; the rest is counted."""
         def told(texts: list[str]) -> dict:
             return {"count": len(texts), "markers": [t for t in texts if _MARKER.fullmatch(t)][:20]}
-        return {"url": self.url, "final_url": self.final_url, "load_error": self.load_error,
+        looked = {"baited_requests": self.baited[:10], "marks_in_answers": sorted(self.answered),
+                  "seen": self.seen} if self.seen else {}
+        return {**looked, "url": self.url, "final_url": self.final_url, "load_error": self.load_error,
                 "navigation_status": self.navigation_status, "requests_sent": self.requests_sent,
                 "console": told(self.console), "dialogs": told(self.dialogs),
                 "requests": [f"{r.method} {r.url}{' (held)' if r.held else ''}"
@@ -217,9 +227,10 @@ class Interceptor:
     """What one load may not do; asked by the router before its own decision."""
 
     def __init__(self, obs: PageObservation, sender: SenderPage, run_origin: str,
-                 watched: Iterable[str] = ()) -> None:
+                 watched: Iterable[str] = (), bait: Iterable[str] = (), marks: Iterable[str] = ()) -> None:
         self.obs, self.sender, self.run_origin = obs, sender, run_origin
         self.watched = frozenset(h.lower() for h in watched)
+        self.bait, self.marks = frozenset(w.lower() for w in bait), tuple(marks)
         self.page: Any = None       # the page under test
         self.stopped = asyncio.Event()      # a watched navigation was stopped: the load has its answer
 
@@ -229,6 +240,11 @@ class Interceptor:
         navigation = bool(request.is_navigation_request())
         if self.sender.owns(request.url):
             await self._own_page(route, request, method, navigation)
+            return True
+        if self.bait and self._baited(request.url):
+            if len(self.obs.baited) < _MAX_NOTED:
+                self.obs.baited.append(request.url)
+            await _IdentityRouter._drop_held(route, request)
             return True
         if navigation and self.watched and self._top_window(request):
             host = (urlsplit(request.url).hostname or "").lower()
@@ -248,6 +264,19 @@ class Interceptor:
         if held:
             await _IdentityRouter._drop_held(route, request)
         return held
+
+    def _baited(self, url: str) -> bool:
+        """A request for one of the bait words as the first label of its host, or as its whole path."""
+        parts = urlsplit(url)
+        return (parts.hostname or "").split(".", 1)[0] in self.bait or parts.path.strip("/").lower() in self.bait
+
+    def note_answer(self, body: bytes) -> None:
+        """Which of the marks an answer of the target holds, before any script of the page saw it:
+        as they are, or written as character references or script escapes."""
+        if self.marks:
+            text = body.decode("latin-1")
+            spelled = html.unescape(re.sub(r"\\(?:u00|x)([0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), text))
+            self.obs.answered.update(m for m in self.marks if m in text or m in spelled)
 
     async def _own_page(self, route, request, method: str, navigation: bool) -> None:
         if navigation and method == "GET" and request.url == self.sender.expected:
@@ -346,9 +375,14 @@ class ProbeContext:
             self._obs.dialogs.append(f"{dialog.type}:{dialog.message[:2000]}")
         await _quietly(dialog.dismiss())
 
-    async def load(self, url: str, *, watched: Iterable[str] = ()) -> PageObservation:
-        """Open `url` as the captured identity and wait; nothing is sent to the page."""
-        return await self._bounded(url, watched, self._load)
+    async def load(self, url: str, *, watched: Iterable[str] = (), bait: Iterable[str] = (),
+                   marks: Iterable[str] = (),
+                   inspect: tuple[str, Callable[[PageObservation], dict]] | None = None) -> PageObservation:
+        """Open `url` as the captured identity and wait; nothing is sent to the page. `inspect`: a
+        script that reads the finished page, and what makes its argument from the observation."""
+        async def run(seat: Interceptor) -> None:
+            await self._load(seat, inspect)
+        return await self._bounded(url, watched, run, bait, marks)
 
     async def message(self, url: str, messages: list, *, sender: str = "") -> PageObservation:
         """Open `url` from our own page and send it `messages`, in order (none: listen only).
@@ -358,13 +392,15 @@ class ProbeContext:
         return await self._bounded(url, (), run)
 
     async def _bounded(self, url: str, watched: Iterable[str],
-                       run: Callable[[Interceptor], Awaitable[None]]) -> PageObservation:
+                       run: Callable[[Interceptor], Awaitable[None]], bait: Iterable[str] = (),
+                       marks: Iterable[str] = ()) -> PageObservation:
         obs = self._obs = self.router.obs = PageObservation(url)
         if is_cancelled(self.router.cancel):
             obs.cancelled, obs.load_error = True, "cancelled before navigation"
             return obs
         self._waiting.clear()
-        seat = self.router.probe = Interceptor(obs, self.sender, self.router.run_origin, watched)
+        seat = self.router.probe = Interceptor(obs, self.sender, self.router.run_origin, watched,
+                                                     bait, marks)
         try:
             await asyncio.wait_for(self._until_stopped(seat, run), self.page_seconds)
         except TimeoutError:
@@ -405,12 +441,16 @@ class ProbeContext:
             stopped.cancel()
             await asyncio.gather(work, stopped, return_exceptions=True)
 
-    async def _load(self, seat: Interceptor) -> None:
+    async def _load(self, seat: Interceptor,
+                    inspect: tuple[str, Callable[[PageObservation], dict]] | None = None) -> None:
         page = seat.page = await self.context.new_page()
         response = await self.router.goto(page, seat.obs.url, int(self.page_seconds * 1000))
         seat.obs.navigation_status = response.status if response else None
         await self._settle(page)
         await self._read_page(page, seat.obs)
+        if inspect is not None:
+            script, argument = inspect
+            seat.obs.seen = await page.evaluate(script, {**argument(seat.obs), "key": self.watch_key}) or {}
 
     async def _message(self, seat: Interceptor, messages: list, sender: str) -> None:
         obs, limit = seat.obs, int(self.page_seconds * 1000)
@@ -455,7 +495,7 @@ class PageProbe:
 
     def __init__(self, target_url: str, *, new_context: Callable[[], Awaitable[Any]],
                  close_context: Callable[[Any], Awaitable[None]],
-                 make_router: Callable[[dict | None], _IdentityRouter],
+                 make_router: Callable[..., _IdentityRouter],
                  page_seconds: float, wait_ms: int) -> None:
         self._new_context, self._close_context, self._make_router = new_context, close_context, make_router
         self.page_seconds, self.wait_ms = page_seconds, wait_ms

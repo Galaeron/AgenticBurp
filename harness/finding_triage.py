@@ -217,6 +217,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # public_backend_validator: a hosted database or file store read as a visitor
     "public_backend_exposure", "public backend exposure",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
+    "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
+    "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
+    "oauth_account_link", "oauth account link", "oauth_scope_upgrade", "oauth scope upgrade",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -228,6 +231,13 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Flaws inside the browser (browser_messages_validator -- computed marker, held requests)
     "web_messaging", "web messaging", "postmessage",
     "client_request_path", "client-side path traversal", "client side path traversal",
+    # Injection only the browser shows (client_injection_validator)
+    "client_template_injection", "client-side template injection", "client side template injection",
+    "client_prototype_pollution", "client-side prototype pollution", "client side prototype pollution",
+    "dom_clobbering", "dom clobbering", "html_injection", "html injection", "css injection",
+    # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
+    "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
+    "cross_site_leak", "cross site leak",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -329,12 +339,22 @@ PROVISIONAL_MARKERS = frozenset({
     "code_eval", "code evaluation", "eval injection", "argument_injection", "argument injection",
     "page_directive_injection", "page directive injection", "ssi injection", "esi injection",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
+    "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
+    "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
+    "oauth_account_link", "oauth account link", "oauth_scope_upgrade", "oauth scope upgrade",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",
     "lost_update", "lost update", "optimistic_lock_bypass",
     "web_messaging", "web messaging", "postmessage",
     "client_request_path", "client-side path traversal", "client side path traversal",
+    # Injection only the browser shows (client_injection_validator)
+    "client_template_injection", "client-side template injection", "client side template injection",
+    "client_prototype_pollution", "client-side prototype pollution", "client side prototype pollution",
+    "dom_clobbering", "dom clobbering", "html_injection", "html injection", "css injection",
+    # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
+    "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
+    "cross_site_leak", "cross site leak",
 })
 
 # A leg that is fixture-verified only although its finding class is live-verified
@@ -346,6 +366,10 @@ PROVISIONAL_LEGS = frozenset({
     "graphql_authz",
     # browser_messages_validator: also proves open_redirect and dom_xss (live through others)
     "browser_messages",
+    # client_injection_validator: its classes have no live run either
+    "client_injection",
+    # browser_isolation_validator: no live run
+    "browser_isolation",
 })
 
 

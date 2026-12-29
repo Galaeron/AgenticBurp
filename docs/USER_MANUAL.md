@@ -435,6 +435,51 @@ context, and the same steps with a harmless value must show nothing. At most 6 l
 the proof just named), 20 in a run (about two to four pages), one at a time, 15 s each. What was left out is said in the result. A page
 that needs a click before it listens is not covered.
 
+**Injection that only the browser shows.** `validators.client_injection.enabled: true` (off as shipped; it
+also needs `validators.active_enabled` and a browser) opens captured pages with values in their query and
+fragment and reads what the browser made of them. No script of ours has to run:
+
+- *Client-side templates.* Where the page loads a library that computes templates (AngularJS, Vue,
+  petite-vue, Alpine, htmx, Knockout), confirmed when the page holds the product of two random numbers and
+  no raw answer of the server does. A product in the server's answer is a lead for `ssti`.
+- *Prototype pollution from the address.* Confirmed when a fresh `{}` in the page has our property. That
+  shows the page can be polluted, not a way to use it; libraries with a known use are named as a lead.
+- *DOM clobbering.* Confirmed when a script uses the address of our element in place of a variable that
+  nothing defined. The element alone is a lead.
+- *Markup without script.* A form, a button that redirects the page's own form (medium), a frame or a style
+  (low) that stands in the page as an element. Only `<b>`, links or images: a lead with the list of what
+  passes. Where event handlers pass too, it is a lead that names `dom_xss` or `browser_xss`.
+
+The target receives page loads only, and nothing is submitted. A proof is 16 loads in random order, 8 with
+the value and 8 with a harmless twin; the first that does not fit ends it. `max_pages` (20 in a run, at
+most 100) counts apart from `browser_messages`: 20 is enough for one proof, so raise it for a site with many pages.
+A hit with fewer than 16 loads left stays a lead and says so; inputs left out for lack of loads are named.
+
+**What another website can read or trigger.** `validators.browser_isolation.enabled: true` (off as shipped;
+it also needs `validators.active_enabled` and a browser) opens captured addresses from a page of another
+website. That page has a random name and is answered inside the browser; nothing listens and nothing is
+sent to it. It looks at three things:
+
+- *A click in a frame.* Confirmed when the page shows the signed-in state inside a frame of the other site
+  and a click on one of its visible buttons makes it send a write. The click is made in the browser and what
+  it sends is held there. A page that only lacks the headers stays the header finding it was.
+- *The user's data by a script tag.* Confirmed when a callback or a variable gives the other site a value that
+  came with the login only. Values are compared as digests; the result names the fields.
+- *Signs that tell something.* The number of frames, an error, an image's size, a cut window, a message or the
+  focus that differ between a visitor who is signed in and one who is not (informational), or between an object
+  `authz.owners` or this run's own records give to the user and one that does not exist (low). No time is measured.
+
+The login travels as a browser of today would send it: the driver puts the captured cookies into the browser with
+the attributes the target set, and the browser decides. With `SameSite=Lax`, or none, only a window it opens is
+signed in; a frame or a script tag is signed in with `SameSite=None; Secure` alone. For that the harness must have
+seen a `Set-Cookie` for the login: in the capture, in an answer of this run (a declared login gives one) or in the
+page's own answer. Without one, and for a login in a header, the result is "not tested" with that reason.
+
+Each proof takes 8 loads with and 8 without the login, in random order, each in a fresh browser context, and the
+address must answer on its own site as it did when it was captured. At most 6 loads to examine an address and 18
+for a proof; `max_pages` (40, at most 100) counts them for the run and covers about two findings. It counts
+apart from the other browser checks. A hit with too few loads left is a lead that says so.
+
 **Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
 and command injection checks ask an input to wait, when nothing else confirmed. The statements are
 built in and only wait. It confirms when twelve answers in a random order follow the delay that was
@@ -468,6 +513,32 @@ identity. Without either, most inputs are reported as not tested. For the login,
 page of the account (or capture one), so that a guest's session is not taken for the account's. They read; a captured POST search or the login also needs
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
 `type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
+
+### Finished OAuth and OpenID Connect flows (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {oauth_flow: 20}
+  oauth: {complete_flows: true}
+```
+
+The old `oauth` check reads one captured request. This one finishes the flow with an account of the run and reports a server that
+sends a code to a changed redirect address, takes a code without its verifier, twice, from another client or for another address,
+or widens the scope in the token request; and a client whose callback links one account's login to another account.
+
+What it needs in the captures:
+
+- the client's authorization request, or its token request together with the server's discovery document;
+- the client's token request, for a client with a secret: the run knows no other way to redeem its codes;
+- a GET of the API that carried a token and answered 200. A token counts only when it opens such a read, and a visitor and a made-up
+  token do not. For the scope, also a GET the account is refused;
+- for a client that sends no `state`, `nonce` or challenge: a second identity's account page, and the request that takes a linked login off.
+
+Declare the login at the authorization server as the identity's `login`, with the full address in `path` when it is another host. The
+server's host must be in `server.allowed_hosts`; one that is not gets nothing, and the result says so. A flow whose pages only work
+with script, or that asks for a captcha or a second factor, is reported as not tested. See `docs/WRITE_CHECKS.md`.
 
 ### Inputs a page accepts but never shows (off by default)
 

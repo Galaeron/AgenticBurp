@@ -76,6 +76,11 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A server that trusts the type of a JSON value (CWE-1287, AV-TYPE-01), and two layers that
     # read different values of a name sent twice (CWE-235, WSTG-INJT-04).
     "type_confusion", "repeated_parameter",
+    # P19: an OAuth flow finished in a way the right client never would (oauth_flow_validator): the code
+    # sent elsewhere (CWE-601), taken without its verifier (CWE-1390), twice (CWE-294), by another client
+    # (CWE-863), linked to another account (CWE-352), or worth more scope than agreed (CWE-863).
+    "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
+    "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -91,6 +96,12 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # messages from any origin (CWE-346, WSTG-CLNT-11), and a page whose own request goes to
     # another path when its address says so (client-side path traversal, AV-CLNT-PATH-01).
     "web_messaging", "client_request_path",
+    # Injection only the browser can show (client_injection_validator): CWE-1336, 1321, 79, 80.
+    "client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection",
+    # What another website gets (browser_isolation_validator): a click in a framed page that acts
+    # (CWE-1021), the user's data read by a script tag (CWE-1275), a sign that follows the login
+    # or an object's owner (CWE-203). Missing framing headers alone stay "csp".
+    "framed_action", "script_inclusion", "cross_site_leak",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -329,6 +340,12 @@ _SYNONYMS: dict[str, str] = {
     "public_backend_exposure": "public_backend_exposure",
     "public backend exposure": "public_backend_exposure",
     "type_confusion": "type_confusion", "type confusion": "type_confusion",
+    "oauth_redirect_address": "oauth_redirect_address", "oauth redirect address": "oauth_redirect_address",
+    "oauth_pkce_bypass": "oauth_pkce_bypass", "oauth pkce bypass": "oauth_pkce_bypass",
+    "oauth_code_replay": "oauth_code_replay", "oauth code replay": "oauth_code_replay",
+    "oauth_code_binding": "oauth_code_binding", "oauth code binding": "oauth_code_binding",
+    "oauth_account_link": "oauth_account_link", "oauth account link": "oauth_account_link",
+    "oauth_scope_upgrade": "oauth_scope_upgrade", "oauth scope upgrade": "oauth_scope_upgrade",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",
@@ -415,7 +432,32 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "missing postmessage origin check": "web_messaging",
     "client_request_path": "client_request_path", "client side path traversal": "client_request_path",
     "client_side_path_traversal": "client_request_path", "cspt": "client_request_path",
+    # client_injection_validator's classes; the server's templates and objects keep their own.
+    "client_template_injection": "client_template_injection",
+    "client side template injection": "client_template_injection", "csti": "client_template_injection",
+    "client_side_template_injection": "client_template_injection",
+    "angularjs template injection": "client_template_injection",
+    "vue template injection": "client_template_injection",
+    "client_prototype_pollution": "client_prototype_pollution",
+    "client side prototype pollution": "client_prototype_pollution", "cspp": "client_prototype_pollution",
+    "client_side_prototype_pollution": "client_prototype_pollution",
+    "dom based prototype pollution": "client_prototype_pollution",
+    "dom_clobbering": "dom_clobbering", "dom clobbering": "dom_clobbering",
+    "html id clobbering": "dom_clobbering",
+    "html_injection": "html_injection", "html injection": "html_injection",
+    "css_injection": "html_injection", "css injection": "html_injection",
+    "markup injection": "html_injection", "style injection": "html_injection",
+    "form injection": "html_injection",
     "client side redirect": "open_redirect", "dom based open redirect": "open_redirect",
+    # browser_isolation_validator's classes. "clickjacking" and "ui redressing" stay the
+    # header finding (csp).
+    "framed_action": "framed_action", "framed action": "framed_action",
+    "clickjacked action": "framed_action",
+    "script_inclusion": "script_inclusion", "script inclusion": "script_inclusion",
+    "cross site script inclusion": "script_inclusion", "xssi": "script_inclusion",
+    "json hijacking": "script_inclusion", "jsonp data leak": "script_inclusion",
+    "cross_site_leak": "cross_site_leak", "cross site leak": "cross_site_leak",
+    "xs leak": "cross_site_leak", "xs leaks": "cross_site_leak", "xsleak": "cross_site_leak",
 }
 
 
@@ -440,7 +482,9 @@ def _normalize(text: str) -> str:
 # The canonical set before the finding-dedup classes were added (legacy fingerprint).
 _LEGACY_CATEGORIES = frozenset(CANONICAL_CATEGORIES) - {
     "insecure_transport", "missing_headers", "bfla", "ldap_injection", "xpath_injection",
-    "graphql", "web_messaging", "client_request_path"}
+    "graphql", "web_messaging", "client_request_path", "client_template_injection",
+    "client_prototype_pollution", "dom_clobbering", "html_injection",
+    "framed_action", "script_inclusion", "cross_site_leak"}
 
 
 def _lookup(key: str, categories, table: dict[str, str]) -> str | None:

@@ -546,6 +546,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
     "browser_messages": ("web_messaging", "client_request_path", "open_redirect", "dom_xss"),
+    "client_injection": ("client_template_injection", "client_prototype_pollution", "dom_clobbering", "html_injection"),
+    "browser_isolation": ("framed_action", "script_inclusion", "cross_site_leak"),
     "deserialization_validator": ("deserialization",),
     "prototype_pollution": ("prototype_pollution",),
     "deserialization_oob": ("deserialization",),
@@ -575,6 +577,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "auth_sequence": ("auth", "session_fixation", "session_timeout", "session_expiry"),
     "reset_token": ("reset_token",),
     "oauth_validator": ("oauth",),
+    "oauth_flow": ("oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay", "oauth_code_binding",
+                   "oauth_account_link", "oauth_scope_upgrade"),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.

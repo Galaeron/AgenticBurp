@@ -42,7 +42,7 @@ import httpcore
 import httpx
 
 from harness import evidence
-from harness import global_throttle
+from harness import global_throttle, private_sends
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness import form_prerequisites
@@ -296,6 +296,8 @@ class TargetTransport:
                   resp_body: str | None = None, capability: str = "",
                   elapsed_ms: float | None = None,
                   size_bytes: int | None = None) -> "evidence.ExchangeArtifact":
+        url, req_body = private_sends.shown_url(url), private_sends.shown_body(req_body)
+        req_headers, resp_headers = private_sends.shown_headers(req_headers), private_sends.shown_headers(resp_headers)
         artifact = evidence.ExchangeArtifact.make(
             request_ref=url, response_ref="" if status is None else f"HTTP {status}",
             actual_destination=ScopePolicy.origin_of(url), transport_outcome=outcome,
@@ -773,6 +775,9 @@ class RunContext:
     # E7: the run's durable journal of finished units (run_journal.RunJournal), set by the
     # server when runs.journal is on; None means the run is not journaled or resumed.
     run_journal: object = field(default=None, repr=False, compare=False)
+    # How the target set each cookie an answer of this run brought (run_context_cookies.note_attributes):
+    # (host, name) -> its Set-Cookie lines without the value.
+    cookie_attributes: dict = field(default_factory=dict, repr=False, compare=False)
     # The model review outcome of each captured exchange (review_outcome.ReviewLedger).
     review_ledger: object = field(default=None, repr=False, compare=False)
     # Why a request was not sent for want of a withheld value (withheld_values.fill).
