@@ -33,6 +33,7 @@ class World:
         self.words, self.base, self.chance = set(words.split()), base, random.Random(seed)
         self.files: dict[int, tuple[str, bytes]] = {1: ("mine.jpg", b"\xff\xd8\xffthe user's own")}
         self.tokens: set[str] = set()
+        self.users: tuple[str, ...] = (TOKEN,)
         self.log: list[tuple[str, str]] = []
 
     # -- captures -----------------------------------------------------------------------------------------------------
@@ -53,7 +54,7 @@ class World:
     def __call__(self, method: str, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], Any]:
         path = path.split("?")[0]
         self.log.append((method, path))
-        known = headers.get("authorization") == TOKEN
+        known = headers.get("authorization") in self.users
         if method == "POST" and path == "/files":
             return self._store(headers, body) if known else (401, {}, "sign in")
         if method == "GET" and path == "/files":
@@ -74,7 +75,9 @@ class World:
                          f'value="{token}"><input type="file" name="doc"><input type="submit"></form>')
 
     def _store(self, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], str]:
-        message = BytesParser().parsebytes(b"Content-Type: " + headers["content-type"].encode() + b"\r\n\r\n" + body)
+        message = BytesParser().parsebytes(b"Content-Type: " + headers.get("content-type", "").encode() + b"\r\n\r\n" + body)
+        if not message.is_multipart():
+            return 400, {}, "no file in the request"
         parts = {str(p.get_param("name", header="content-disposition")): p for p in message.get_payload()}      # type: ignore[union-attr]
         if "token" in self.words:
             token = bytes(parts["csrf"].get_payload(decode=True)).decode() if "csrf" in parts else ""   # type: ignore[union-attr]
