@@ -17,4 +17,12 @@ UPLOAD_ROWS: tuple[Check, ...] = (
           "File upload vulnerabilities",
           external_refs=(_ref(1230, "Exposure of Sensitive Information Through Metadata"),),
           specific_classes=("photo_location", "photo location", "picture_metadata", "picture metadata")),
+    Check("AV-UPLOAD-KINDS-01", "A picture that is also a page", Phase.ENDPOINT, "two_kind_upload", _is_file_upload_write,
+          "upload_two_kinds",
+          "Upload a valid GIF whose comment holds a harmless script, once named .html and once named .gif, open both in the browser "
+          "and remove them; confirm only when every load of the first writes the product of two random numbers on the application's "
+          "own origin and no load of the second does, 8 loads each in a random order.",
+          "File upload vulnerabilities",
+          external_refs=(_ref(434, "Unrestricted Upload of File with Dangerous Type"),),
+          specific_classes=("two_kind_upload", "two kind upload", "polyglot upload", "polyglot_upload")),
 )

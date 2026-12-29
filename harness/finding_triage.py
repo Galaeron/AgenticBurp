@@ -231,6 +231,7 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
     # validators.upload_depth (P27)
+    "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
@@ -369,6 +370,7 @@ PROVISIONAL_MARKERS = frozenset({
     "mail_header_injection", "mail header injection", "mail_command_injection", "mail command injection",
     "imap injection", "formula_injection", "formula injection", "csv injection", "format_string", "format string",
     # validators.upload_depth (P27)
+    "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",

@@ -42,7 +42,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
-        "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap"),
+        "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap",
+        "two_kind_upload"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),

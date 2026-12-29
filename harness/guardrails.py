@@ -79,7 +79,7 @@ MUTATING_LEGS = frozenset({
     "uniqueness_race", "identity_drift", "one_time_credential", "saml_signature",
     "password_change_session", "prompt_canary", "oauth_flow", "reset_flow",
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
-    "mail_header", "export_formula",
+    "mail_header", "export_formula", "upload_two_kinds",
     "upload_photo"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
@@ -96,6 +96,7 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "oauth_flow": (16, True), "reset_flow": (20, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
     "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True),
     "mail_header": (9, True), "export_formula": (20, True),
+    "upload_two_kinds": (4, True),
     "upload_photo": (4, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
 BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_race",

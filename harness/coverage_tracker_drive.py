@@ -107,6 +107,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     # mails are matched to the request they follow; an export is read back after each object of the run
     "mail_header", "export_formula",
     # files of the run in one collection: one check at a time
+    "upload_two_kinds",
     "upload_photo",
     # answers of one mail connection: a second request on it could read the first one's
     "mail_command",

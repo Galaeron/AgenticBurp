@@ -579,13 +579,14 @@ engagement:
 validators:
   active_enabled: true
   allow_mutating_replay: true
-  mutating_ceiling_by_check: {upload_photo: 4}
-  upload_depth: {photo_location: true}
+  mutating_ceiling_by_check: {upload_photo: 4, upload_two_kinds: 4}
+  upload_depth: {photo_location: true, two_kinds: true}
 ```
 
 | Switch | Check | What it asks | What proves it |
 |---|---|---|---|
 | `photo_location` | `upload_photo` | Does a picture still say where it was taken (CWE-1230)? | a visitor without a session reads both made-up coordinates, and none in a picture without them |
+| `two_kinds` | `upload_two_kinds` | Is a picture that is also a page served as a page (CWE-434)? Needs the browser | the script in the picture writes a computed number in the browser, on the application's own origin, and the same bytes named .gif write nothing |
 
 - Every file is small and harmless: a random word, or the product of two random numbers. It is removed again, and a read shows that it
   is gone. One that stays is named with its address in the first line of the result (`LEFT CHANGED`), and nothing more is uploaded.

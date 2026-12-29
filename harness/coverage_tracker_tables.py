@@ -341,6 +341,7 @@ _LEG_CONFIRMATIONS = {
     # writes only when the write gates admit them.
     "mail_header", "mail_command", "export_formula", "format_string",
     # validators.upload_depth (P27): each uploads and removes, so it needs the write gate and its own ceiling entry.
+    "upload_two_kinds",
     "upload_photo",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,

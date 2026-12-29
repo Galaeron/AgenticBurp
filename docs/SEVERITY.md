@@ -81,6 +81,7 @@ its own variant account, and the run identity the proof names is the victim.
 - `client_template_injection`, `client_prototype_pollution`, `dom_clobbering`, `html_injection`;
 - `framed_action`, `script_inclusion`, `cross_site_leak`;
 - `stored_credential`, `credential_kept_after_logout`, `cached_account_page`, `script_policy_gap`, `service_worker_script`;
+- `two_kind_upload`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -191,6 +192,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | stored_credential | H | N | R | U | L/L/N | L/L/N | 4.2 medium |
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
+| two_kind_upload | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | type_confusion | L | L | N | U | H/L/N | L/N/N | 7.1 high |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |

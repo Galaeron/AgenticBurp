@@ -813,9 +813,10 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 | Check | Where | Writes | What stays | Entry needed |
 |---|---|---|---|---|
 | `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
 
 - A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
   `resettable`. An id that the captured uploads were given, or one that was given twice, is never deleted.
 - A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
 
-Tests: `harness/test_upload_photo.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+Tests: `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

@@ -39,7 +39,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey "
-           "mail_header mail_command export_formula format_string upload_photo "
+           "mail_header mail_command export_formula format_string upload_photo upload_two_kinds "
            "browser_storage").split()
 
 

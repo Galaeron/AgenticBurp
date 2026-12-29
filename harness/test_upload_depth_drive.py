@@ -21,7 +21,7 @@ from harness.validators.factory import SPECS, UPLOAD_DEPTH, ValidatorFactory, va
 
 setUpModule, tearDownModule = module_temp_store()
 # row -> (leg, the flaw of World that it proves)
-ROWS = {"AV-UPLOAD-PHOTO-01": ("upload_photo", "keeps")}
+ROWS = {"AV-UPLOAD-PHOTO-01": ("upload_photo", "keeps"), "AV-UPLOAD-KINDS-01": ("upload_two_kinds", "pages")}
 FLAWS = " ".join(flaw for _, flaw in ROWS.values())
 CLASSES = {leg: LEGS[leg].finding_class for leg in LEGS}
 

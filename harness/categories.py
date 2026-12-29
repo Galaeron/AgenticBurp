@@ -92,6 +92,7 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # (mail_header, mail_command, export_formula, format_string). `header_injection` keeps the labels of mail headers it had.
     "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
     # P27, what an upload really does (validators.upload_depth):
+    "two_kind_upload",
     "photo_location",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
@@ -391,6 +392,10 @@ _SYNONYMS: dict[str, str] = {
     "format string injection": "format_string", "format_string_injection": "format_string",
     "externally controlled format string": "format_string",
     # validators.upload_depth (P27)
+    "two_kind_upload": "two_kind_upload",
+    "two kind upload": "two_kind_upload",
+    "polyglot upload": "two_kind_upload",
+    "polyglot_upload": "two_kind_upload",
     "photo_location": "photo_location",
     "photo location": "photo_location",
     "picture_metadata": "photo_location",

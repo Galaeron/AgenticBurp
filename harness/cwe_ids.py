@@ -166,6 +166,7 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "formula_injection": CweRef(1236, "Improper Neutralization of Formula Elements in a CSV File", _A03),
     "format_string": CweRef(134, "Use of Externally-Controlled Format String", _A03),
     # P27, validators.upload_depth.
+    "two_kind_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "photo_location": CweRef(1230, "Exposure of Sensitive Information Through Metadata", _A01),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),

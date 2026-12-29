@@ -247,6 +247,7 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # P14, values that change a mail, a mail command, an export or an output format: standalone classes, no chain rule yet.
         "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
         # P27, validators.upload_depth: standalone classes, no chain rule yet.
+        "two_kind_upload",
         "photo_location",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",

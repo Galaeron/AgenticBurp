@@ -1809,7 +1809,7 @@ validators:
   # that run on engagement.practice_targets only; no setting changes that. See docs/WRITE_CHECKS.md.
   upload_depth:
     photo_location: false          # a picture shown to visitors with the place it was taken (upload_photo: 4), CWE-1230
-    two_kinds: false               # a picture that is also a page (upload_two_kinds)
+    two_kinds: false               # a picture that is also a page (upload_two_kinds: 4), CWE-434; needs the browser
     active_content: false          # practice: a file the server computes (upload_active)
     server_settings: false         # practice: a settings file for one folder (upload_settings)
     file_tools: false              # practice: a picture tool that fetches an address (upload_tools)
