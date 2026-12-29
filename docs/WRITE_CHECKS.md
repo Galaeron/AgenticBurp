@@ -665,12 +665,19 @@ counts against its own finding. The most it costs is where the flaw is confirmed
 | `reset_token_outlives_change` | a token asked for, the password changed on the account page, then the token | the token's password logs in | a made-up token once, and passwords nobody set | 20 | 3 (5 when nothing is found) |
 
 On top come the undo requests: at most 3 for each changed account (the change, its login, and one login when it is unclear which password
-holds), or 4 and a mail where no account page is captured. An unused token stays valid until the application ends it.
+holds), or 4 and a mail where no account page is captured. Where no login was refused before, one wrong password is tried first: a login that
+takes it cannot show which password holds, and the result says "was set again, and could not be verified". An unused token stays valid until
+the application ends it.
+
+Lockout. After a plain refusal of the request that sets a password, no login follows: it could not confirm anything. A right login goes before a
+third wrong one, and three controls never stand together. So a sound application gets at most 2 wrong logins in a row. In the proof of
+`reset_account_swap` and `reset_token_outlives_change`, and of `reset_without_token` where only the made-up token works, the ceiling has no room
+for that right login: a third wrong one follows two controls if a way that had worked before stops working.
 
 Odds. The poisoned host is random (64 bits) and is read in the mail: chance cannot give it. A login counts only when it opens the session of
 that very account. Three attacks and three controls go out in a secret random order that never alternates, with the deciding logins at chosen
-places among all requests: two or three servers that take turns, one of which lets anybody in, cannot pass (measured: 0 of 4,000). A login that
-lets anybody in half the time by chance passes 1 in 290 times at most (measured: 1 of 1,000).
+places among all requests: two or three servers that take turns, one of which lets anybody in, cannot pass (measured: 0 of 8,000). A login that
+lets anybody in half the time by chance passes 1 in 290 times at most (measured: 4 of 2,000).
 
 Tests: `harness/test_reset_flow.py`, `harness/test_reset_flow_chance.py`, `harness/test_reset_flow_drive.py`, `harness/test_mail_sink.py`,
 `harness/test_clean_twin_reset.py`, `harness/test_clean_twin_reset_tokens.py`.

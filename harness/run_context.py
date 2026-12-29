@@ -974,7 +974,11 @@ class RunContext:
 
     async def aclose(self) -> None:
         while self.closers:
-            await self.closers.pop()()
+            try:
+                await self.closers.pop()()
+            except Exception as exc:  # boundary: a check's own cleanup; the clients below are closed all the same
+                logging.getLogger(__name__).warning(
+                    "closing what a check opened for this run failed (%s)", type(exc).__name__)
         if self._default_client is not None:
             await self._default_client.aclose()
             self._default_client = None

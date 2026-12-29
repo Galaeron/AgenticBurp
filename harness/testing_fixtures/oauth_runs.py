@@ -34,7 +34,7 @@ class InProcess:
     async def execute(self, request: Any, *, capability: str = "", case_ref: str = "",
                       session_ref: str | None = None, **_: Any) -> ExecutionOutcome:
         admitted = self.run.gate.authorize(validator_name=capability, method=request.method, url=request.url,
-                                           body=request.body, finding_id=case_ref)
+                                           body=request.body, finding_id=case_ref, undo=bool(request.restore_ref))
         if not admitted.allowed:
             return ExecutionOutcome("blocked", error=admitted.reason)
         self.sent += 1

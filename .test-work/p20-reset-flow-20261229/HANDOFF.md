@@ -21,11 +21,20 @@ classes where the account page is captured, so the shipped 12 leave some undone,
 
 ## Odds
 - Poisoned link: a random 64-bit host read in the mail; three with it, three plain, in a random order.
-- Logins by turns (two or three servers, one lets anybody in; by login or by request): 0 of 4,000 confirmed. The order never alternates
+- Logins by turns (two or three servers, one lets anybody in; by login or by request): 0 of 8,000 confirmed. The order never alternates
   strictly, and the deciding logins stand at chosen places among all requests. Without the rule on the order a test fails.
-- A login that lets anybody in half the time by chance: at most 1 in 290 by calculation (without token), 1 of 1,000 measured. More logins
+- A login that lets anybody in half the time by chance: at most 1 in 290 by calculation (without token), 4 of 2,000 measured. More logins
   would go over the hard limit of 20 writes a finding.
 - Four and more servers in turns, and turns that count only some requests, were not measured.
+
+## The borrowed account
+- After a plain refusal of the request that sets a password there is no login. Never more than 2 wrong logins in a row on a sound application:
+  tried with a server that locks at 3, with every class and many orders; it ends unlocked with its own password.
+- Exceeded only here: in the proof of swap, "outlives a change", and "without token" when only the made-up token works, a third wrong login follows
+  two controls if a way that already worked stops working. The 20 writes have no room for a right login before it.
+- A login that accepts any password: the password goes back by the normal route, the result says "was set again, and could not be verified
+  because this login accepts any password", and `password_restored` is false in its data.
+- `RunContext.aclose` goes on when a closer raises, and logs it.
 
 ## Deviations
 - `random_order.random_order` with the two rules above instead of `follows`.
@@ -38,8 +47,8 @@ classes where the account page is captured, so the shipped 12 leave some undone,
 - The mailbox does not check who sends a mail. Use the receiver on 127.0.0.1 or in a closed network.
 
 ## Results (Python 3.14.6, Linux, Playwright 1.63.0)
-- `python -m unittest harness.<module>`, each in its own process, all exit 0: test_mail_sink (18 tests), test_reset_flow (24),
-  test_reset_flow_chance (3), test_reset_flow_drive (2), test_clean_twin, test_clean_twin_reset, test_clean_twin_reset_tokens,
+- `python -m unittest harness.<module>`, each in its own process, all exit 0: test_mail_sink (19 tests), test_reset_flow (27),
+  test_reset_flow_chance (4), test_reset_flow_drive (2), test_clean_twin, test_clean_twin_reset, test_clean_twin_reset_tokens,
   test_safety_gate, test_transport_inventory, test_no_orphan_test_files, test_unsafe_agent_network_census,
   test_coverage_shared_class_attribution, the three golden modules, the catalog, class, factory, chaining, configuration, severity, OAuth
   flow, guardrail, write accounting and run context modules, test_api_contract, test_orchestrator_precondition.

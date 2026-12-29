@@ -167,6 +167,8 @@ class ResetFlowValidator(Validator):
                     keeper.forget()
         if verdict.kind != OPEN:
             state.closed.add((origin, case))
+        if walk.unverified:
+            verdict.facts = verdict.facts | {"password_unverified": True}
         return self._told(case, verdict, home, state.broken, exchange, accounts[0].name)
 
     def _missing(self, case: str, known: Known, accounts: list[Account]) -> str:
@@ -190,8 +192,8 @@ class ResetFlowValidator(Validator):
         where = f"{(exchange.method or 'POST').upper()} {urlsplit(exchange.url).path}"
         first = f"{broken}. " if broken else ""
         after = f" Afterwards: {home}." if home and not broken else ""
-        raw = {"endpoint": where, "identity": name, "verdict": verdict.kind, "password_restored": not broken, **verdict.facts}
-        limitation = broken
+        raw = {"endpoint": where, "identity": name, "verdict": verdict.kind, "password_restored": not broken and not verdict.facts.get("password_unverified"), **verdict.facts}
+        limitation = broken or (home if verdict.facts.get("password_unverified") else "")
         if verdict.kind == CONFIRMED:
             text = f"{first}{_TITLES[case]} ({CWES[case]}) at {where}: {verdict.text}."
             result = self._result("confirmed", case, text, raw=raw, confidence=0.9, limitation=limitation,

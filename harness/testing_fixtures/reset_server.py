@@ -58,6 +58,8 @@ class World:
         self.mails = 0
         self.chance = random.Random(seed)
         self.turns = seed
+        self.wrong: dict[str, int] = {}             # "locks": wrong logins in a row, three lock the account
+        self.most_wrong = 0
         self.tried: set[str] = set()                # every password a reset request carried
         self.lock = threading.RLock()
 
@@ -132,6 +134,10 @@ class World:
             right = True
         elif self._on("chance_login"):
             right = False
+        count = 0 if right else self.wrong.get(user, 0) + 1
+        if self._on("locks") and self.wrong.get(user, 0) >= 3:
+            right, count = False, 3
+        self.wrong[user], self.most_wrong = count, max(self.most_wrong, count)
         if not right and (self._on("guest_login") or self._on("guest_for_tried") and data.get("password") in self.tried):
             token = "guest-" + secrets.token_hex(12)
             return 200, {"token": token}

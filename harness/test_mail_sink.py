@@ -242,6 +242,23 @@ class SwitchTests(unittest.TestCase):
                 await asyncio.open_connection("127.0.0.1", port)
         asyncio.run(go())
 
+    def test_a_closer_that_fails_keeps_nothing_open(self):
+        async def go():
+            closed = []
+
+            async def fails():
+                raise RuntimeError("no")
+
+            async def works():
+                closed.append(True)
+            run = RunContext.create(allowed_hosts=["127.0.0.1"], config={})
+            client = run.default_client()
+            run.closers += [works, fails]
+            with self.assertLogs("harness", "WARNING"):
+                await run.aclose()
+            self.assertEqual((closed, client.is_closed), ([True], True))
+        asyncio.run(go())
+
     def test_passive_only_forces_it_off(self):
         import yaml
         shipped = yaml.safe_load((Path(mail_sink.__file__).parent / "config.yaml").read_text(encoding="utf-8"))

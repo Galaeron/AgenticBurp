@@ -181,6 +181,39 @@ class MailedTokenTests(unittest.TestCase):
                 self.assertEqual((result.status, world.mails), ("skipped", mails))
 
 
+    def test_a_sound_application_that_locks_an_account_is_left_unlocked(self):
+        for words in ("locks", "locks says_ok"):
+            for case in CASE_WORDS:
+                with self.subTest(words=words, case=case):
+                    results, world, _ = run_flow(words, [case])
+                    self.assertEqual(results[case].status, "not_confirmed", results[case].summary)
+                    self.assertLessEqual(world.most_wrong, 2)
+                    self.assertEqual(set(world.wrong.values()) | {0}, {0})
+                    self.assertEqual(world.passwords, PASSWORDS)
+        # Refused in so many words, no password is tried at all: the one wrong login checks the way home.
+        _, world, _ = run_flow("locks", [NO_TOKEN])
+        self.assertEqual(world.most_wrong, 1)
+
+    def test_a_flaw_beside_the_lock_is_still_found(self):
+        for case, words in CASE_WORDS.items():
+            with self.subTest(case=case):
+                results, world, _ = run_flow(f"locks {words}", [case])
+                self.assertEqual(results[case].status, "confirmed", results[case].summary)
+                self.assertLessEqual(world.most_wrong, 2)
+                self.assertEqual(world.passwords, PASSWORDS)
+
+    def test_a_login_that_takes_any_password_verifies_nothing(self):
+        for words in ("any_login", "any_login says_ok"):
+            for case in (REUSE, NO_TOKEN, SWAP, OUTLIVES):
+                with self.subTest(words=words, case=case):
+                    results, world, _ = run_flow(words, [case])
+                    self.assertNotEqual(results[case].status, "confirmed")
+                    self.assertIn("could not be verified because this login accepts any password", results[case].summary)
+                    self.assertNotIn("is back and logs in", results[case].summary)
+                    self.assertFalse(raw(results[case])["password_restored"])
+                    self.assertEqual(world.passwords, PASSWORDS)       # the way home itself worked
+
+
 class LimitTests(unittest.TestCase):
     def test_nothing_is_sent_without_what_it_needs(self):
         for name, options, says in (

@@ -91,6 +91,10 @@ class Account:
     current: str = field(default="", repr=False)                    # the password that last logged in
     tried: list[str] = field(default_factory=list, repr=False)      # what a request since then may have set
     credential: dict = field(default_factory=dict, repr=False)
+    taken: list[str] = field(default_factory=list, repr=False)      # every one a request set, or did not refuse to
+    wrong: int = 0                  # wrong logins since the last right one: some applications lock an account at three
+    refuses: bool = False           # the login page was seen to refuse a password
+    lax: bool = False               # it was seen to take one that nobody set
 
     @property
     def name(self) -> str:
@@ -144,6 +148,7 @@ class Walk:
         self.wire = Wire(run, LEG, exchange, case_ref, settings.max_requests)
         self.run, self.room, self.known, self.state, self.keeper, self.settings = run, room, known, state, keeper, settings
         self.used: list[Account] = []
+        self.unverified = False         # a password was set again, and no login could show it
         self.place: int | None = None   # where the next deciding login goes, see _prove
         self.failed = ""                # which side of a proof ended it
         self.last: dict[str, Any] = {}
@@ -172,13 +177,22 @@ class Walk:
         return out
 
     async def sign_in(self, account: Account, password: str, undo: str = "") -> bool:
-        """Whether this password opens this account's own session."""
+        """Whether this password opens this account's own session; if so, it is taken for the one that holds."""
+        credential = await self._opens(account, password, undo)
+        if credential:
+            account.current, account.credential = password, credential
+            account.tried.clear()
+        return bool(credential)
+
+    async def _opens(self, account: Account, password: str, undo: str = "") -> dict:
+        """The credential of this account's own session, or {}."""
         request = account.login.request(password)
         out = await self._send(request.method, request.url, request.headers, request.body or "", undo=undo)
         self.last["login"] = out
         credential = account.login.credential_headers(out.status, out.body, out.headers)
         if refusal(out.status, out.body or "") or not credential:
-            return False
+            account.wrong, account.refuses = account.wrong + 1, True
+            return {}
         self.keeper.keep(*credential.values(), *(v.partition(" ")[2] or v.partition("=")[2] for v in credential.values()))
         if account.owner is None:                   # the first login, with the declared password
             account.owner = SessionOwner(self.wire, account.login)
@@ -186,10 +200,16 @@ class Walk:
         mine = await account.owner.same(credential)
         if mine is None:
             raise Undecided(MISSING)
-        if mine:
-            account.current, account.credential = password, credential
-            account.tried.clear()
-        return bool(mine)
+        if not mine:
+            account.wrong, account.refuses = account.wrong + 1, True
+            return {}
+        account.wrong = 0
+        return credential
+
+    async def _steady(self, account: Account) -> None:
+        """A right login before a third wrong one in a row."""
+        if account.wrong >= 2:
+            await self.sign_in(account, account.current)
 
     async def begin(self, account: Account) -> None:
         """The declared login works, and the run can tell whose session a login opens."""
@@ -259,50 +279,63 @@ class Walk:
         assert self.known.set is not None
         step = self.known.set
         self.keeper.keep(password)
-        for touched in (account, holder):
-            if touched is not None:
-                touched.tried.append(password)
+        touched = [a for a in (account, holder) if a is not None]
+        for each in touched:
+            each.tried.append(password)
         url, body = step.request(token, password, self._named(account))
-        return await self._send(step.method, url, step.headers, body, undo=undo)
+        return _noted(await self._send(step.method, url, step.headers, body, undo=undo), password, touched)
 
     async def sets(self, token: str | None, account: Account, holder: Account | None = None, side: str = "attack") -> bool:
-        """Whether a new password goes in with this token: only a login with it says so."""
+        """Whether a new password goes in with this token: only a login with it says so. After a plain refusal no
+        attack logs in: it could not be confirmed, and a wrong login may lock the account. A control always does."""
         password = _password()
         answer = await self.set_password(token, password, account, holder)
+        if _says_no(answer) and side != "control":
+            return False
         await self._take_place()
         worked = await self.sign_in(account, password)
-        if worked and _says_no(answer):     # a login that lets anybody in now and then
-            raise Undecided("the application refused to set a password, and that password logs in all the same")
         self.last[side] = self.last["login"]
         return worked
 
-    async def change(self, account: Account, password: str, undo: str = "") -> Any:
-        """The account page's own password change, in the session of the last login."""
+    async def change(self, account: Account, password: str, undo: str = "", holds: str = "") -> Any:
+        """The account page's own password change, in the session of the last login. `holds`: the current password."""
         assert self.known.change is not None
         exchange, (_where, kind, fields, current, new, again) = self.known.change
-        filled = {**fields, current: account.current, new: password, **({again: password} if again else {})}
+        filled = {**fields, current: holds or account.current, new: password, **({again: password} if again else {})}
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host", "authorization", "cookie")}
         self.keeper.keep(password)
         account.tried.append(password)
         method = (exchange.method or "POST").upper()
-        return await self._send(method, exchange.url, headers, json.dumps(filled) if kind == "json" else urlencode(filled),
-                                credential=account.credential, undo=undo)
+        return _noted(await self._send(method, exchange.url, headers, json.dumps(filled) if kind == "json" else urlencode(filled),
+                                       credential=account.credential, undo=undo), password, [account])
 
     async def _prove(self, attack: Callable[[], Awaitable[bool]], control: Callable[[], Awaitable[bool]],
-                     logins: bool = True) -> bool:
+                     account: Account | None = None, cost: int = 0, seen: bool = True) -> bool:
         """Attacks and controls, REPEATS each, in a secret random order; every one must be its own side's.
 
-        Two or three servers that take turns, one of which lets anybody in, could give that pattern too often. So
-        the order never alternates strictly, which excludes turns by login; and the logins that decide a side stand
-        at places 0, 1 and 2 (mod 6) of all requests, so that no turn by request serves one side with one server.
-        Harmless reads of the start page fill the gaps."""
+        `account`: whose logins decide (None: no login does); `cost`: the writes of the six turns. Two or three
+        servers that take turns, one of which lets anybody in, could give that pattern too often. So the order never
+        alternates strictly, which excludes turns by login; and the logins that decide a side stand at places 0, 1
+        and 2 (mod 6) of all requests, so that no turn by request serves one side with one server. Harmless reads of
+        the start page fill the gaps.
+
+        Three controls never follow each other: each is a wrong login. Where no attack was `seen` to work yet, one
+        goes first, so that a sound application gets one wrong login and no more. A right login goes before a
+        turn that could be the third wrong one, as far as the ceiling pays for it."""
+        def fits(order: list[bool]) -> bool:
+            return (any(a == b for a, b in zip(order, order[1:])) and (seen or order[0])
+                    and not any(not (a or b or c) for a, b, c in zip(order, order[1:], order[2:])))
         order = random_order(REPEATS)
-        while all(a != b for a, b in zip(order, order[1:])):
+        while account is not None and not fits(order):
             order = random_order(REPEATS)
+        spare = self.run.gate.mutating_headroom(self.wire.case_ref, LEG)[0] - cost
         places = {True: shuffled(REPEATS), False: shuffled(REPEATS)}
         for attacking in order:
-            self.place = places[attacking].pop() if logins else None
+            if account is not None and account.wrong >= 2 and spare > 0:
+                spare -= 1
+                await self._steady(account)
+            self.place = places[attacking].pop() if account is not None else None
             if not await (attack if attacking else control)():
                 self.failed = "attack" if attacking else "control"
                 return False
@@ -317,7 +350,8 @@ class Walk:
     async def _refused(self, account: Account, password: str) -> bool:
         """The control: a password nobody set does not log in."""
         await self._take_place()
-        refused = not await self.sign_in(account, password)
+        refused = not await self._opens(account, password)
+        account.lax = account.lax or not refused
         self.last["control"] = self.last["login"]
         return refused
 
@@ -394,7 +428,7 @@ class Walk:
                 again = await self.ask(account)
                 self.last["control"] = again.out
                 return bool(again.link and again.link.host == link.host)
-            if await self._prove(attack, control, logins=False):
+            if await self._prove(attack, control):
                 return self._found(f"the host in {header} becomes the host of the mailed link, which carries the reset token",
                                    facts, plain.out)
             return Verdict(LEAD, f"with our host in {header} the mailed link went to it once, and not each time", facts)
@@ -413,7 +447,7 @@ class Walk:
         baseline = self.last["baseline"]
         if await self.sets(token, account):
             facts["expiry"] = self._expiry_said(asked)
-            if await self._prove(lambda: self.sets(token, account), lambda: self._made_up(token, account)):
+            if await self._prove(lambda: self.sets(token, account), lambda: self._made_up(token, account), account, 12):
                 return self._found("a used token sets another password, and that password logs in", facts, baseline)
             return self._unproven("a used token set another password", facts)
         said = stated_expiry(asked.mail.text, token)
@@ -448,7 +482,8 @@ class Walk:
             asked = await self.token(account)
             assert asked.link is not None
             return await self.sets(asked.link.token, other, account)
-        if await self._prove(attack, lambda: self._made_up(spent, other, account)):
+        if await self._prove(attack, lambda: self._made_up(spent, other, account), other, 15,
+                             seen=False):
             return self._found(f"a token mailed to {account.name!r} sets the password of {other.name!r}, whose login then takes it",
                                facts, baseline)
         if self.failed == "control":
@@ -467,12 +502,13 @@ class Walk:
         if self.known.set.token.where != "path":
             ways.insert(0, ("no token at all", lambda: None))
         for way, token in ways:
+            await self._steady(account)
             if not await self.sets(token(), account):
                 tried[way] = "refused"
                 continue
             tried[way] = "taken"
             if await self._prove(lambda t=token: self.sets(t(), account),       # type: ignore[misc]
-                                 lambda: self._refused(account, _password())):
+                                 lambda: self._refused(account, _password()), account, 9):
                 return self._found(f"the password is set with {way}, and it logs in", facts, baseline)
             return self._unproven(f"the password was set with {way}", facts)
         return Verdict(CLEAR, "without the mailed token no password is set", facts)
@@ -501,7 +537,7 @@ class Walk:
                 facts["made_up_refused"] = await self._refused(account, wrong)
                 return bool(facts["made_up_refused"])
             return await self._refused(account, wrong)
-        if await self._prove(attack, control):
+        if await self._prove(attack, control, account, 19, seen=False):
             return self._found("a token asked for before the password was changed on the account page still sets a password, "
                                "which logs in", facts, baseline)
         if self.failed != "attack":
@@ -533,25 +569,32 @@ class Walk:
         self.wire.going_home = True
         for account in self.used:
             original = account.login.password
-            if account.current == original and not account.tried:
+            if not account.taken and not account.tried:
                 continue
+            why = ""
             try:
                 done = await self._put_back(account, original)
             except Stopped as stopped:
-                done = False
-                why = f" ({stopped.reason})"
-            else:
-                why = ""
+                done, why = False, f" ({stopped.reason})"
             if not done:
                 self.state.broken = (f"PASSWORD NOT RESTORED: run identity {account.name!r} is left with a changed password "
                                      f"(not recorded here){why}; reset it by hand")
                 said.insert(0, self.state.broken)
+            elif account.lax:
+                self.unverified = True
+                said.append(f"the password of {account.name!r} was set again, and could not be verified because this login "
+                            "accepts any password")
             else:
                 said.append(f"the original password of {account.name!r} is back and logs in")
         return "; ".join(said)
 
     async def _put_back(self, account: Account, original: str) -> bool:
         undo = f"{LEG}:{account.name}"
+        # A login proves nothing where any password opens it: one wrong password is tried, unless one was refused already.
+        if not account.lax and (not account.refuses or self.failed == "control"):
+            account.lax = bool(await self._opens(account, _password(), undo))
+        if account.lax:
+            return await self._set_again(account, original, undo)
         # Which password holds now: the last one that logged in, unless a request since then may have set another.
         for password in dict.fromkeys([account.current, *reversed(account.tried[-3:]), original] if account.tried else []):
             if password and await self.sign_in(account, password, undo=undo):
@@ -559,18 +602,38 @@ class Walk:
         else:
             if account.tried:
                 return False
-        if account.current == original and not account.tried:
+        if account.current == original:
             return True
         if self.known.change is not None:
             await self.change(account, original, undo=undo)
             if await self.sign_in(account, original, undo=undo):
                 return True
+        return not _says_no(await self._by_mail(account, original, undo)) and await self.sign_in(account, original, undo=undo)
+
+    async def _set_again(self, account: Account, original: str, undo: str) -> bool:
+        """The same ways home, for a login that cannot tell which password holds: whether one was not refused."""
+        if self.known.change is not None:
+            for holds in list(dict.fromkeys([*reversed(account.taken), original]))[:4]:
+                if not _says_no(await self.change(account, original, undo=undo, holds=holds)):
+                    return True
+        return not _says_no(await self._by_mail(account, original, undo))
+
+    async def _by_mail(self, account: Account, password: str, undo: str) -> Any:
         if self.known.set is None:
-            return False
+            raise Undecided("no capture sets a password")
         asked = await self.token(account, undo=undo)
         assert asked.link is not None
-        await self.set_password(asked.link.token, original, account, undo=undo)
-        return await self.sign_in(account, original, undo=undo)
+        return await self.set_password(asked.link.token, password, account, undo=undo)
+
+
+def _noted(answer: Any, password: str, accounts: list[Account]) -> Any:
+    """`answer`, once each account knows whether this password may hold now: not after a plain refusal."""
+    for account in accounts:
+        if not _says_no(answer):
+            account.taken.append(password)
+        elif password in account.tried:
+            account.tried.remove(password)
+    return answer
 
 
 def _says_no(out: Any) -> bool:

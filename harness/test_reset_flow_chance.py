@@ -7,7 +7,7 @@ from collections import Counter
 from unittest import mock
 
 from harness.testing_fixtures.reset_runs import in_process
-from harness.testing_fixtures.reset_server import CASE_WORDS
+from harness.testing_fixtures.reset_server import CASE_WORDS, PASSWORDS, World
 from harness.validators.reset_flow import CASES, NO_TOKEN, OUTLIVES, POISON, REUSE, SWAP
 
 
@@ -37,6 +37,22 @@ class ChanceTests(unittest.TestCase):
                 for jwt in (False, True):
                     with self.subTest(words=words, case=case, jwt=jwt):
                         self.assertEqual(self.count(words, case, 20, jwt=jwt)["confirmed"], 0)
+
+    def test_no_order_locks_an_account(self):
+        """The order is random, so the lock at three wrong logins in a row is tried with many."""
+        worlds = []
+
+        class Noted(World):
+            def __init__(self, *args, **kw):
+                super().__init__(*args, **kw)
+                worlds.append(self)
+        with mock.patch("harness.testing_fixtures.reset_runs.World", Noted):
+            for case in (REUSE, SWAP, NO_TOKEN, OUTLIVES):
+                for words, status in (("locks says_ok", "not_confirmed"), (f"locks {CASE_WORDS[case]}", "confirmed")):
+                    with self.subTest(case=case, words=words):
+                        self.assertEqual(self.count(words, case, 20), {status: 20})
+        self.assertLessEqual(max(w.most_wrong for w in worlds), 2)
+        self.assertEqual([w.passwords for w in worlds if w.passwords != PASSWORDS], [])
 
     def test_the_flaw_itself_is_always_found(self):
         for case in CASES:
