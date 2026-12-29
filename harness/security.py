@@ -685,8 +685,49 @@ class PrivacyLogFilter(logging.Filter):
         return True
 
 
+# The HTTP and WebSocket clients, and every logger below them.
+_WIRE_LOGGERS = ("httpx", "httpcore", "websockets")
+# A header as those clients print it: a pair of (byte) strings, or a line with its direction.
+_LOGGED_PAIR = re.compile(r"""(\(b?(['"])([A-Za-z0-9_-]+)\2, b?)(['"])((?:\\.|(?!\4)[^\\])*)\4\)""")
+_LOGGED_LINE = re.compile(r"(?m)^([<>] ([A-Za-z0-9_-]+): )([^\r\n]*)")
+
+
+def _wire_text(text: str) -> str:
+    """A client's log message without the secrets of the message it describes."""
+    from harness import private_sends
+
+    def shown(name: str, value: str) -> str:
+        if is_secret_header_name(name):
+            return SECRET_VALUE_PLACEHOLDER
+        return private_sends.Keeper().url(value) if name.lower() == "location" else value
+    text = _LOGGED_PAIR.sub(lambda m: f"{m[1]}{m[4]}{shown(m[3], m[5])}{m[4]})", text)
+    text = _LOGGED_LINE.sub(lambda m: m[1] + shown(m[2], m[3]), text)
+    return private_sends.shown_text(sanitize_text(text))
+
+
+def _guard_wire_records() -> None:
+    """Clean the clients' records where they are made. A filter of a logger does not see the records
+    of its children, and one of a handler only those of that handler; a record is made once, before
+    anybody listens. No level changes, and other loggers' records are left alone."""
+    make = logging.getLogRecordFactory()
+    if getattr(make, "guards_wire_records", False):
+        return
+
+    def guarded(name, *args, **kwargs):
+        record = make(name, *args, **kwargs)
+        if isinstance(name, str) and name.split(".", 1)[0] in _WIRE_LOGGERS:
+            try:
+                record.msg, record.args = _wire_text(record.getMessage()), ()
+            except (TypeError, ValueError, KeyError):    # logging itself reports a message that does not format
+                pass
+        return record
+    guarded.guards_wire_records = True      # type: ignore[attr-defined]
+    logging.setLogRecordFactory(guarded)
+
+
 def install_privacy_log_filters():
-    """Protect HTTP diagnostics and the harness server's existing handlers."""
+    """Protect HTTP and WebSocket diagnostics, and the harness server's existing handlers."""
+    _guard_wire_records()
     for destination in [logging.getLogger("httpx"), logging.getLogger("httpcore"),
                         *logging.getLogger().handlers]:
         if not any(isinstance(item, PrivacyLogFilter) for item in destination.filters):
