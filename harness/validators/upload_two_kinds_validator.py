@@ -32,7 +32,7 @@ class UploadTwoKindsValidator(UploadLeg):
     finding_class = "two_kind_upload"
     finding_classes = {"two_kind_upload", "two kind upload", "polyglot upload", "polyglot_upload"}
     cwe = "CWE-434"
-    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BROWSER})
     mechanism_version = "1"
     least_writes = 4        # two uploads, two removals
     driver: Any = None      # a test's own

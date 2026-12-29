@@ -23,6 +23,7 @@ from harness import guardrails, practice_targets
 from harness.models import Finding, HttpExchange
 from harness.run_context_requests import TypedRequest, binary_request
 from harness.run_context_scope import ScopePolicy
+from . import effects as fx
 from .base import ValidationResult
 from .file_upload_validator import FileUploadValidator, _serving_candidates
 from .probe_inputs import captured
@@ -330,6 +331,7 @@ class Uploads:
 class UploadLeg(IdentityLeg):
     """A check that uploads files of its own to a captured upload."""
     cwe = "CWE-434"
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     needs_reset = False         # its files can land where no captured DELETE reaches
 
     def __init__(self, *, allowed_hosts: Any = None, run_context: Any = None, ownership: Any = None,
